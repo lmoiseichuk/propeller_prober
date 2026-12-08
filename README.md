@@ -86,6 +86,25 @@ what is still to measure is in [open questions](doc/readme.md#open-questions).
 | [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
 | [doc/analysis.md](doc/analysis.md) | the analysis: what an experiment collects, what the board computes and why only that, and what the host's analyzer computes from the ZIP packs: thrust and efficiency, acoustics, diagnostics, comparisons |
 
+### Where to look, for a review
+
+Nothing is built yet, so a review helps most on the choices and the estimates:
+
+- **By interest:** propellers, [readme.md](doc/readme.md) and [analysis.md](doc/analysis.md);
+  mechanics, [stand.md](doc/stand.md) with its drawings, then [assembly.md](doc/assembly.md);
+  electronics, [pinmap.md](doc/pinmap.md); use and firmware, [protocol.md](doc/protocol.md), its
+  seven steps first; safety, [the rules](doc/readme.md#safety) and
+  [the limits](doc/protocol.md#limits-the-watch-and-stops).
+- **Open choices:** the motor's seat on the cell, settled once the cell is in hand
+  ([stand.md](doc/stand.md#the-motor-on-the-cell)); the wake probe's optional sleeve
+  ([stand.md](doc/stand.md#the-holder-the-cell-and-the-support)); microphone leads unplugged
+  before the cage lifts off ([stand.md](doc/stand.md#the-microphones-places)); an optical blade
+  counter, not built ([readme.md](doc/readme.md#what-each-sensor-resolves)).
+- **Estimates waiting for the bench:** the cell's bend, the motor's screws, the propeller
+  adapter's thread, length and mass, the ESC's idle draw, the cage's drop test, and the I2C bus
+  with its 0.55 m lead to the SDP810; each is marked where it is used, and
+  [open questions](doc/readme.md#open-questions) lists what is left to measure.
+
 The drawings are generated, never edited by hand: change their source, the parameters in
 tools/stand.py or the connections in doc/pinmap.md, and run the script. Both scripts use the
 Python 3 standard library only, run from any folder and write SVG into doc/:

@@ -1,0 +1,280 @@
+# propeller-prober: assembly
+
+How the stand is built: the parts list, then nine stages in order, each with its picture, its steps
+and the checks that a meter, the voltmeter or the board shows. The wires are
+[pinmap.md](pinmap.md)'s and the dimensions [stand.md](stand.md)'s; once the board boots on the
+charger, [bringup.md](bringup.md) takes over.
+
+## Parts
+
+The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
+
+| Part | Name | Quantity | Note |
+|---|---|---|---|
+| ESP32-P4 board on its IO board, and a 32 GB SDHC microSD card | P4 | 1 each | built with DFRobot's FireBeetle 2 ESP32-P4 kit (DFR1237), whose pins [pinmap.md](pinmap.md#the-p4s-pins) gives; any ESP32-P4 board with a Wi-Fi co-processor and a microSD slot serves; the card of a high-endurance type |
+| ESC, Lumenier Razor Pro F4 45A 2-6S AM32 | ESC | 1 | |
+| capacitor, 220 µF 35 V, low-ESR electrolytic | CAPACITOR | 1 | comes with the ESC |
+| brushless outrunner, C10 2900 KV, sold as MM1404A | MOTOR | 1 | with its M2 screws |
+| USB-C PD trigger module, 20 V 5 A | PD_TRIGGER | 1 | its voltage set by switches |
+| USB-C PD charger, and a USB-C cable rated 3 A, 1 m or shorter | CHARGER | 1 each | 3 A at 9 V on its label |
+| panel voltmeter, 3-30 V, two wires | VOLTMETER | 1 | shows what the charger and the trigger give |
+| Mini360 step-down module | MINI360 | 1 | the usual chip is an MP2307: read the marking |
+| 1N5817 Schottky diode | DIODE | 1 | |
+| INA226 module, CJMCU-226 type | INA226 | 1 | R010 replaces R100 on the module: 10 mΩ, 1 %, size 2512, 0.5 W or more |
+| HX711 module | HX711 | 1 | one supply pin, VCC |
+| TAL221 100 g straight-bar load cell | LOAD_CELL | 1 | |
+| INMP441-class I2S microphone module | MIC_TOP, MIC_PLANE, MIC_BOTTOM | 3 | a small open-cell foam cap, as on a lapel microphone, for MIC_BOTTOM |
+| 6-pin keyed connector, and a 6-core flexible lead | MIC_TOP_SOCKET, MIC_PLANE_SOCKET, MIC_BOTTOM_SOCKET | 3 each | the socket on the perfboard, the plug on the lead; the leads cut to the length [stand.md](stand.md#the-microphones-places) gives |
+| 4-core shielded cable | | about 0.5 m | the cell's lead; two twisted pairs if it has them |
+| 0.5 mm² silicone wire, and 2 mm bullet connectors | | 3 × 0.5 m, 3 pairs | the motor's phase leads: they lengthen its own in the channel and meet the ESC's at the base's edge |
+| perfboard, about 90 × 150 mm | | 1 | its wires reach the IO board's pins as Dupont jumper wires |
+| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 30 | from the perfboard to the IO board's pins |
+| propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920, or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
+| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid |
+| M3 brass heat-set inserts, and M3 × 10 screws | | 2 each | the seat on the cell's free end |
+| two-part epoxy, slow-setting | | 1 | the cell's end block into the holder |
+| hook-up wire, double-sided foam tape, small cable ties, heat-shrink tubing | | | heavy wire for the supply leads, thin for the rest, in [pinmap.md](pinmap.md)'s colours |
+
+Spares, outside the build: a second board kit and card, a second TAL221 100 g and a 750 g cell, two
+HX711 modules, a second motor, three microphone modules. Not listed: a computer (HOST in
+[pinmap.md](pinmap.md#the-host-usb-and-wi-fi)), a phone, and bench tools, among them three that
+bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale and a small loudspeaker.
+
+## The build in order
+
+1. [Printing](#1-printing): the parts measured, the lattice drop-tested, every part printed.
+2. [The holder, the cell and the motor](#2-the-holder-the-cell-and-the-motor): the cell glued in.
+3. [The cage and the microphones](#3-the-cage-and-the-microphones): the twist lock, the microphones.
+4. [Power](#4-power): the PD trigger, the voltmeter, the Mini360 set with the board as its load.
+5. [The ESC and the motor leads](#5-the-esc-and-the-motor-leads): capacitor, signal and phases.
+6. [The INA226](#6-the-ina226): its shunt replaced, then the ESC's supply through it.
+7. [The HX711 and the load cell](#7-the-hx711-and-the-load-cell): the cell's lead to the HX711.
+8. [The microphones' leads](#8-the-microphones-leads): the sockets, the leads and their plugs.
+9. [First power-on](#9-first-power-on): the firmware, the ESC's tones, the page on a phone.
+
+Throughout: the charger and the board's USB are out while anything is soldered, and the board's USB
+goes in only with the charger out ([why](pinmap.md#the-host-usb-and-wi-fi)). Each wire is one row of
+its section's table in [pinmap.md](pinmap.md), in that row's colour. No propeller goes on and
+nothing makes the motor turn: that begins in [bringup.md](bringup.md).
+
+## 1. Printing
+
+![The stand in a side section](stand_side.svg)
+
+*The printed parts in place: the base with the holder, the support, the seat, the cage and its lid.*
+
+1. Measure with calipers what the prints must fit: the motor's length and its mounting holes, the
+   cell's end blocks, the inserts, the adapter's thread and length; with the cell in hand, settle
+   the seat's form ([stand.md](stand.md#the-motor-on-the-cell)). Where one differs from
+   [tools/stand.py](../tools/stand.py)'s parameters, set the measured value and run it again; then
+   model each part in CAD from [stand.md](stand.md)'s dimensions and the script's printout.
+2. Print a coupon of the cage's lattice as the wall will be printed, and drop-test it as
+   [stand.md](stand.md#the-cage) sets out, a tube guiding the mass onto the bars.
+3. Print in ASA: the base with the holder, the support and the lockers, in one piece; the seat; the
+   channel's pin; the cage wall with its feet, in one piece; the lid. Print the holder, the support
+   and the seat solid.
+4. Set the seat's two inserts with the soldering iron's insert tip, square to the face and flush.
+
+- **Check:** nothing went through the coupon; if anything did, the lattice changes before the wall.
+- **Check:** the cell's end block slides into the holder's pocket without force, the seat sits flat
+  on the cell's free end, and the lid clips onto the wall's top band.
+
+## 2. The holder, the cell and the motor
+
+![The cell's mount, enlarged](stand_cell.svg)
+
+*The holder and the glued end block, the support, the wire channel and its pin, the seat and motor.*
+
+1. Clamp the base to the bench, level both ways on a small spirit level, shimmed if needed.
+2. Off the stand, cut the motor's leads to 51, 45 and 39 mm, each bared 6 mm, and solder the phase
+   wire onto each, lapped, under 12 mm of heat-shrink 3 mm across at most; then fit the adapter and
+   tighten its collet, so that this push never reaches the cell, and screw the motor to the seat.
+3. Screw the seat to the cell's free end with its two screws from below, the cell's arrow pointing
+   down. Hold the free end block while they tighten, so that the beam takes no torque.
+4. Splice the shielded extension to the cell's four leads, its cores paired as
+   [pinmap.md](pinmap.md#the-hx711-and-the-load-cell) gives, each joint under heat-shrink, the
+   shield cut back and insulated here.
+5. Fit dry, nothing glued. Feed the extension down the channel and out at the base's edge until
+   the splice lies at the turn ([stand.md](stand.md#the-holder-the-cell-and-the-support)); lay the
+   motor's leads in through the notch in the support's side, flat, a short slack loop left at the
+   motor, and feed them out the same way. Then set the fixed end block in the pocket.
+6. Glue the fixed end block with two-part epoxy on its underside and sides only, never on the beam,
+   which carries the gauges. Push it home and wipe off what squeezes out. Nothing else loads the
+   cell until the epoxy has cured fully, as its label gives.
+7. Press the pin across the channel, over the seven wires; tie the extension down at the tie point.
+8. After the cure, holding the seat, tighten its two screws again with a 2.5 mm hex key from the
+   support's slot ([stand.md](stand.md#the-motor-on-the-cell)): prints relax.
+
+- **Check:** in the dry fit and again after gluing, a strip of paper passes all round the beam's
+  narrow middle and between the cell and the support: only the end blocks touch anything.
+- **Check:** a 1 mm drill shank slides between the cell and the support.
+- **Check:** a pull on the wires at the base's edge moves nothing in the loop or at the cell, and
+  the loop touches only the motor and the channel.
+- **Tip:** a stiff wire pushed through the channel first pulls the leads after it.
+- **Tip:** from here on, hold the motor's bell, never the propeller or the adapter, whenever
+  anything on the motor is pushed or turned ([why](stand.md#the-holder-the-cell-and-the-support)).
+
+## 3. The cage and the microphones
+
+![The cage from the side](stand_cage.svg)
+
+*The cage: lattice wall, lid, feet and lockers, and the three microphones at their heights.*
+
+![The stand from above](stand_plan.svg)
+
+*From above: the microphones on the side facing the electronics, where the cables leave the cage.*
+
+1. Clip the lid onto the wall's top band.
+2. Set the cage over the stand, each foot beside its locker, and twist it home. Pencil one mark
+   across the cage's bottom band and the base.
+3. Cut the three microphone leads to the one length [stand.md](stand.md#the-microphones-places)
+   gives, solder each to its module as [pinmap.md](pinmap.md#the-microphones) lists the wires, and
+   label each lead's far end top, plane or bottom.
+4. Lift the cage off and lay it on its side. Stick each module to the inside of the wall with
+   double-sided foam tape, on the side that faces the electronics when the cage is home: the three
+   on one vertical line at the heights [stand.md](stand.md#the-microphones-places) gives, clear of
+   the bands, each sound port facing the motor's axis. Pass each lead out through the lattice beside
+   its module, and pencil each module's outline on the wall.
+5. Fit the foam cap over the bottom microphone's port.
+
+- **Check:** pulled firmly by hand, the lid holds.
+- **Check:** each foot locks under its locker. Lifted off and twisted home five times, the cage
+  brings its mark back to the base's within about 1 mm.
+- **Check:** seen through the lattice, the wall is the same distance from the motor's bell all
+  round, within about 2 mm, and touches nothing.
+- **Check:** with the cage home, the microphones' line is on the electronics side, as in the plan.
+- **Tip:** the microphones move with the cage, so a cage that does not come home to its mark moves
+  them too: trim the feet or the lockers until it does.
+- **Tip:** a module taken off goes back inside its outline, on fresh tape.
+
+## 4. Power
+
+![The power wiring](wiring_power.svg)
+
+*The charger, the PD trigger, the voltmeter, the Mini360, the diode and the board's VIN.*
+
+1. Place the parts on the perfboard: the PD trigger at one edge, its USB-C socket outwards; the ESC
+   with its motor pads towards the cage; the three microphone sockets on the edge facing the cage;
+   the HX711 at the far end, about 10 cm from the Mini360 and the ESC.
+2. Set the PD trigger to 9 V with its switches. Plug the charger in with nothing on the trigger's
+   output, read that output with a multimeter, and unplug.
+3. Wire the voltmeter across the trigger's output, where it can be read from the bench.
+4. Wire the rest of [pinmap.md's Power section](pinmap.md#power) but the heavy lead to the
+   INA226, which waits for [stage 6](#6-the-ina226). The Mini360's IN- lead goes on last: on the
+   ESC's LiPo- pad, it is the one joint between the motor's ground and the logic ground.
+5. Set the Mini360 with the board as its load. First, with the VIN and GND jumpers off the board
+   and the charger in, turn the trimmer down until the output stops falling. Then unplug the
+   charger, put the VIN and GND jumpers on (the board's USB out), plug the charger in again and turn
+   the trimmer up until VIN at the board reads 5.0-5.05 V, about 5.25 V at the Mini360. Lock the
+   trimmer with a drop of glue: the stand vibrates.
+
+- **Check:** the trigger's output on the multimeter: about 9 V, positive on OUT+; once it is wired,
+  the voltmeter within about 0.1 V of the multimeter.
+- **Check:** the ESC's LiPo- pad to the board's GND: open before the Mini360's IN- lead goes on,
+  0 Ω after.
+- **Check:** the charger out and a computer on the board's USB: the Mini360's output near 0 V, the
+  diode keeping the computer's 5 V off it.
+- **Tip:** the voltmeter shows at once what a charger gives: some offer no 12 V, some no 9 V; 15 or
+  20 V where 9 V was set means a switch is not closed, and many triggers then ask for the highest
+  voltage: unplug before anything else is wired.
+- **Tip:** before a setting above 9 V, read the Mini360's chip marking: its input rating must pass
+  that setting's `supply_max_mv` ([protocol.md](protocol.md#the-supply)); an MP2307's 23 V does.
+
+## 5. The ESC and the motor leads
+
+![The ESC wiring](wiring_esc.svg)
+
+*The ESC with its capacitor, the signal line from the board and the phase leads to the motor.*
+
+1. Solder the capacitor across the ESC's LiPo+ and LiPo- pads on its own short leads, its stripe
+   to LiPo-. The ESC's positive supply waits for [stage 6](#6-the-ina226).
+2. Wire the signal wire and its ground return, twisted together, as
+   [pinmap.md's ESC section](pinmap.md#the-esc-and-the-motor) lists.
+3. Twist the three phase leads together, solder them to the ESC's motor pads and run them to the
+   base's edge, where the motor's leads come out of the channel. Join each pair there with a 2 mm
+   bullet connector, in any order for now, and cover every joint with heat-shrink.
+
+- **Check:** with everything unplugged, the ESC's LiPo+ to LiPo- on the ohms range: a reading that
+  climbs as the capacitor charges, never a short.
+- **Check:** the signal wire reads 0 Ω end to end and open to every other pin; its return reads 0 Ω
+  to the board's GND.
+- **Check:** the three pairs of phases, read at the ESC's motor pads, read alike.
+- **Tip:** bring-up swaps two of the bullets if the motor turns the wrong way
+  ([bringup.md](bringup.md#first-turns-and-stops)).
+- **Tip:** the signal and its return are Dupont jumpers on the board's pins: setting the ESC takes
+  them off there ([bringup.md](bringup.md#the-escs-settings)).
+- **Tip:** outside the channel, keep the phase leads away from the cell's and microphones' leads.
+
+## 6. The INA226
+
+![The INA226 wiring](wiring_ina226.svg)
+
+*The INA226 in the ESC's supply, with its VBS wire and its I2C leads to the board.*
+
+1. Replace the module's R100 with the R010, with hot air or an iron on each end.
+2. Wire the heavy lead from the trigger's output to IN+ ([Power](pinmap.md#power)), then
+   [pinmap.md's INA226 section](pinmap.md#the-ina226): the VBS wire, the I2C leads to the board,
+   and last the heavy lead from IN- onto the ESC's LiPo+.
+
+- **Check:** with everything unplugged, IN+ to IN- reads as the meter's probes touching each other,
+  and so does the trigger's OUT+ to the ESC's LiPo+; LiPo+ to LiPo- still climbs, never a short.
+- **Tip:** the shunt's value goes into config.json in [bringup.md](bringup.md#the-ina226s-shunt).
+
+## 7. The HX711 and the load cell
+
+![The HX711 wiring](wiring_hx711.svg)
+
+*The cell's four leads through the shielded lead to the HX711, and the HX711 to the board.*
+
+1. Check that the HX711 module ties RATE (the chip's pin 15) low
+   ([why](pinmap.md#the-hx711-and-the-load-cell)); if not, cut its trace and tie it to ground.
+2. Run the cell's extension from the base's edge to the HX711, and wire
+   [pinmap.md's HX711 section](pinmap.md#the-hx711-and-the-load-cell), the shield on the HX711's
+   ground only.
+
+- **Check:** at the HX711's end, before it is wired: about 1.09 kΩ across the E+ and E- leads and
+  about 1.00 kΩ across S+ and S-, the cell's bridge through the splice; nothing to the shield.
+- **Check:** the board on a computer's USB, the charger out: a little under 3.3 V between the
+  HX711's E+ and E-.
+
+## 8. The microphones' leads
+
+![The microphones' wiring](wiring_microphones.svg)
+
+*Each microphone on its own lead, socket and bus.*
+
+1. Fix the three sockets along the perfboard's edge facing the cage, labelled top, plane and
+   bottom, and wire each as [pinmap.md's microphone section](pinmap.md#the-microphones) lists.
+2. Tie each lead down the wall's outside with small cable ties, from where it leaves the lattice to
+   the bottom band.
+3. Fit each lead's plug, and plug it into the socket its label names.
+
+- **Check:** with a meter, each plug pin reaches its module's pin and no other, and at each socket
+  L/R reads 0 Ω to GND.
+- **Check:** with the cage home, no lead pulls taut; unplugged, the cage twists off, lifts clear and
+  goes home again, and each plug goes back into the socket its label names.
+- **Check:** the board on a computer's USB, the charger out: 3.3 V between each socket's 3V3 and GND
+  pins.
+
+## 9. First power-on
+
+![Every part and wire](wiring.svg)
+
+*The whole stand's wiring, drawn by tools/wiring.py from pinmap.md's tables.*
+
+1. With the charger out and a computer on the board's USB, flash the firmware.
+2. Over the same USB, set the access point with
+   `wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n>`
+   ([protocol.md](protocol.md#transport)).
+3. Unplug the USB and plug the charger into the trigger.
+4. Join the stand's Wi-Fi with a phone and open its page ([protocol.md](protocol.md#the-pages)
+   gives the address).
+
+- **Check:** after flashing, the console shows a `boot` line and no `warning` line about the HX711
+  or the INA226 ([protocol.md](protocol.md#other-lines)).
+- **Check:** with the charger in, the voltmeter shows 9 V and the ESC plays its power-on tones once.
+  Tones twice: the charger tripped on the capacitor's charge ([the fix](pinmap.md#power)).
+- **Check:** the page loads on the phone, with the big red STOP.
+
+The stand is built. [bringup.md](bringup.md) continues from here: the card, the ESC's settings,
+calibration and the first turns.

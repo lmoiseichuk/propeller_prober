@@ -1,30 +1,99 @@
 # propeller-prober
-probe propeller efficiency for noise, thrust etc. over some range of scope. 
 
-# idea of probing
+Probes small propellers for static thrust, electrical power and sound by frequency, over a ladder
+of speeds held in turn, up and then down. It is built for iterations of 3D-printed propellers 50 to
+100 mm across, to tell whether the next print is better than the last.
 
-there are many parameters could be used for describing efficiency of engine, most interesting:
-- thrust 
-- noise (over different frequences)
-- power consumption
+## How it works
 
-all samples nice to collect over range of RPMs from e.g. 50 to 3000:
-- select current RPMs
-- keep 5-30s on this position
-- measure noise from 1-3 microphones, thrust, power consumption of motor
-- go for next level
-- could be back walk from top RPMs down to bottom maybe with different steps e.g. up 50, 150, 250 ... 3000, down 2900,... 100
+The motor stands on the free end of a single bar load cell, axis vertical, with the propeller on
+top pulling up: thrust unloads the cell, and a propeller that comes off flies up into the lid of
+the cage, a printed lattice that stands over the motor and the cell like an upside-down bin and
+carries the microphones. The electronics sit on the bench outside: the board, and a perfboard with
+the PD trigger, the ESC, the cell's amplifier and the power monitor; only the motor's, the cell's
+and the microphones' leads go into the cage. Each speed of a sweep is held for a dwell, 10 s by
+default; the board averages thrust, power and speed over every dwell, records and analyses the
+sound, and compares the experiment with a base, any saved experiment
+([the base](doc/protocol.md#the-base)).
 
-make a comparison charts over diff of trust, power and noise over differeent RPMs. each point handled by python-written
-host controlling application.
+![The stand from the side](doc/stand_overview.svg)
 
-# hardware
+*The stand from the side: the motor on its load cell inside the cage, the electronics on the bench.*
 
-initial list of modules which could be required:
-- control over USB, so ch32v006, ch32x035, esp32s3/c3/5/6/rpi2350 are possible
-- motor to make load: drv8833 + GA12 N20 Encoder DC 6V 3000 RPM on some wire down
-- thrust measurements: HX711 + something like Mini Load Cell - 100g, Straight Bar TAL221
-- noise measurement: 1, 2 or 3 microphones max4466, MS3625 (I2S), or just 6050 Mini MIC Capsule Electret Condenser Microphone
-  or combo for all 3 looking from the same or different directions.
-- power consumption: maybe ina226 if drv8833 cannot it handle
+## The hardware
 
+- **Drive:** a C10 brushless outrunner, sold as MM1404A, on a Lumenier Razor Pro AM32 ESC, which
+  reports the motor's speed back over bidirectional DShot.
+- **Thrust:** a TAL221 100 g bar load cell, read by an HX711.
+- **Power:** an INA226 on the ESC's supply: the voltage, and the current of the ESC and the motor.
+- **Sound:** three I2S MEMS microphones (INMP441 class) on the cage's wall, one at each height, each
+  on its own lead and its own I2S bus.
+- **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
+  FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
+- **Supply:** a USB-C PD charger, and a PD trigger that asks it for one voltage, 9 V by default
+  ([the supply](doc/protocol.md#the-supply)); a small panel voltmeter shows what the trigger
+  delivers; a Mini360 step-down converter and a diode feed the board.
+- **Storage:** a 32 GB microSD card: [config.json](doc/protocol.md#configjson) and the experiments.
+- **Clients:** a browser on the stand's own Wi-Fi access point is the working interface: setup,
+  runs, results and STOP. A computer on the board's USB, with the Python tool, is for debugging the
+  firmware, testing and deep analysis.
+
+## Using it
+
+1. **Mount the propeller** with the charger and the three microphone plugs out.
+2. **Close the cage** over the stand, twist it home and plug each microphone in by its label.
+3. **Plug in the charger**: the voltmeter shows the trigger's voltage, the board boots and the ESC
+   plays its tones.
+4. **Join the stand's Wi-Fi**, open its page, and set up the experiment or keep the last setup.
+5. **Press Start** ([an experiment](doc/protocol.md#an-experiment)).
+
+Nothing starts by itself: only Start, or `experiment start` on the console, starts an experiment.
+**Unplugging the charger is the hard stop and the safe state for hands**: it switches the motor
+off, and the board too unless a computer on its USB keeps it up.
+
+## What it produces
+
+One folder per experiment on the card, downloaded as one ZIP or read in a card reader: the setup,
+the telemetry, a row per dwell, the events, a WAV file per dwell and microphone, the analysis, and
+report.html, which opens offline ([data files](doc/protocol.md#data-files)). The report draws
+thrust, power and each microphone's A-weighted level against measured RPM beside the base, the
+differences from it, the spectra at any point, and other experiments on the same charts
+([the report](doc/protocol.md#the-report)).
+
+## Safety
+
+The cage keeps large pieces in and its lid catches a propeller that comes off; even so, eye
+protection for everyone near is the rule, and nobody stands in the rotor plane. The big red STOP on
+every page, the Escape key or `stop` on the console stops the motor, and so do the board's own
+limits, its watch for a propeller failing during a dwell, and the loss of the last page or console
+following a run. Read [the rules](doc/readme.md#safety) before the first run.
+
+## Status
+
+In design, as of 2026-12-08: nothing is built, and the firmware (Rust) and the Python tool are not
+started. The figures come from datasheets, sellers' listings, a few measurements and computation;
+what is still to measure is in [open questions](doc/readme.md#open-questions).
+
+## The documents
+
+| Page | Holds |
+|---|---|
+| [doc/readme.md](doc/readme.md) | the design and the method: what is measured, the numbers to expect, resolution, comparing propellers, sound, printed-propeller strength, safety, risks, open questions |
+| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the motor on the cell, the cage, the microphones' places and the propeller mount, with the stand's dimensions and checks |
+| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the HX711, the microphones, the host, grounds and levels |
+| [doc/assembly.md](doc/assembly.md) | the parts list, and the build in stages, each with its steps and checks, to the first power-on |
+| [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the ESC's settings, calibration, first turns and stops, the pole count, the speed loop, the microphones, the tap test, the first baseline, the watch, the cage's effect |
+| [doc/protocol.md](doc/protocol.md) | operation: experiments and sweeps, the base, limits, the watch and stops, the supply, the commands, the pages, the files on the card, the analysis and the report |
+
+The drawings are generated, never edited by hand: change their source, the parameters in
+tools/stand.py or the connections in doc/pinmap.md, and run the script. Both scripts use the
+Python 3 standard library only, run from any folder and write SVG into doc/:
+
+```
+python3 tools/stand.py     # the stand's drawings, and the numbers doc/stand.md quotes
+python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
+```
+
+## License
+
+MIT License: see [LICENSE](LICENSE).

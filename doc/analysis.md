@@ -1,0 +1,250 @@
+# propeller-prober: analysis
+
+What an experiment collects, what the board computes and why only that, and what the analyzer
+computes, for one question: **at a given thrust and a given power, how loud is the propeller, and at
+which frequencies?** Against the base, each shows what it adds or saves. A design: no code yet.
+
+## What is collected
+
+Each experiment is one folder on the card, in open formats for offline analysis in any tool
+([data files](protocol.md#data-files)); the experiments page packs any set into one ZIP with an
+index ([download](protocol.md#download)).
+
+| What | Measured as | Kept | Used for |
+|---|---|---|---|
+| The setup | the setup page, and the device's config.json at the start | the experiment's config.json ([its keys](protocol.md#configjson)), complete on its own: the propeller and its mass weighed on the cell ([weighing](protocol.md#using-the-stand)), the supply, the base, the room temperature if typed, the stops, the calibration, the microphones' offsets, the stand's modes | every calculation |
+| Thrust | the HX711's counts, 10 a second ([pinmap.md](pinmap.md#the-hx711-and-the-load-cell)) | every sample in telemetry.csv; each window's thrust, mean count and standard deviation in points.csv | thrust, net lift, the cell's drift and scatter |
+| Speed | the ESC's electrical period over DShot, about 1,000 replies a second, ÷ `pole_pairs` | each telemetry line's mean, 20 lines a second ([telemetry](protocol.md#telemetry-and-status-lines)); each window's mean | the x axis, the coefficients, the shaft's angle |
+| Voltage, current, power | the INA226, a result every 67.7 ms ([the board's analysis](protocol.md#analysis)) | its registers in telemetry.csv; each window's means, V × I, and V × I less the ESC's idle draw | efficiency, the motor model |
+| Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
+| The silence; the zeros | sound with the motor still; the cell and the idle current before, at the turn and after each sweep | audio/; points.csv | the backgrounds, the zero lines, the idle draw |
+| Events | commands, stops, warnings, notes | events.csv | what happened, and when |
+
+[Sizes](protocol.md#audio): 4.32 MB a 10 s dwell, about 100 MB a 23-point sweep, nearly all of it
+sound. **Not collected**: torque, air pressure, a mark on the shaft, vibration beyond the cell's
+scatter, sound in the ramps; so shaft power, air density and the shaft's angle are estimates.
+
+## What the board computes
+
+What [the board's analysis](protocol.md#analysis) lists, and no more: sums, medians and one filter a
+sample, cheap, checkable and ready in time for the run, the watch and the results page. Spectra,
+models and comparisons would compete with the recordings and the card's writes and tie each method
+to a firmware release; on a computer they rerun on old experiments.
+
+## What the host computes
+
+Python 3 with numpy and scipy, and [MOSQITO](https://github.com/Eomys/MoSQITo), optional, for the
+psychoacoustic models; each number per dwell and microphone, drawn against speed, thrust and power.
+
+### Thrust and efficiency
+
+**Thrust** comes from telemetry.csv's counts and the zero lines ([steps](protocol.md#steps)), which
+keep the propeller's weight out; its mass is a cost instead: **net lift**, thrust less that mass, is
+what a craft gains. The ground effect ([stand.md](stand.md#checks)) and the cage's effect
+([bring-up](bringup.md#the-cages-effect)), alike in every run of a diameter, are optional
+corrections for absolute numbers; across diameters [a bias stays](readme.md#comparing-propellers).
+
+**Efficiency.** C_T and C_P as [readme.md](readme.md#ranges-and-expected-numbers) defines them, ρ
+from the typed room temperature and standard pressure (3 °C or 1 kPa is 1 % of ρ, computed). Shaft
+power comes from a motor model: the motor's current I solves P = E I + R I², with E = N ÷ kv for N
+in RPM, R between two leads (the experiment's [config.json](protocol.md#configjson)) and P the power
+less the idle draw times the ESC's [97-99 % efficiency](readme.md#comparing-propellers); shaft power
+is E (I − I₀), I₀ solving the same on the baseline at that speed: an estimate, poor at light load.
+**The figure of merit** FM = √(2/π) C_T^1.5 ÷ C_P, ideal power by momentum theory over power spent
+(0.45 at readme.md's coefficients, computed), rates the propeller on shaft power, the drive on
+electrical. **Thrust per watt** (g/W) is read against thrust, the fair way; its **efficient band**
+is the thrust range within 5 % of its best. Electrical g/W peaks where the drive's fixed losses stop
+dominating; the propeller's own is read on the figure of merit, as even an ideal propeller's g/W
+falls as 1/√T. **Energy**: the power to hold a target thrust, and the minutes a battery lasts at it.
+
+**Hysteresis and repeatability.** Each leg is read at the other's speeds; a gap beyond the sweeps'
+scatter points at warmth (the zero lines remove only straight drift), a creeping print, a slipping
+hub, or air recirculating in the room, which raised some of a rotor's harmonics by over 15 dB in a
+closed chamber (Stephenson and others). Means across sweeps carry 95 % intervals (Student's t),
+differences between experiments intervals for unequal scatter (Welch's t-test); a propeller
+remounted and measured again gives the scatter between mountings, which comparisons include.
+
+### Acoustics
+
+**Levels.** Pascals by each microphone's nominal sensitivity less its swap-test offset
+([readme.md](readme.md#what-each-sensor-resolves)); per dwell the Z-, A- and C-weighted levels
+(IEC 61672-1) and 25 one-third-octave bands, 50 Hz-12.5 kHz (IEC 61260-1). **Two backgrounds**: the
+silence, the room's, and the baseline at the same speed, which adds the drive's, a real source at
+these sizes (Zawodny and others), though quieter unloaded; so a propeller's own sound is the total
+less the baseline alone. A band within 3 dB of its background is an upper bound, flagged and left
+out; 3-10 dB above, it is corrected to L + 10 lg(1 − 10^(−ΔL/10)).
+
+**Spectra.** Welch's method, Hann windows overlapping by half, of 32,768 samples (1.46 Hz) for tones
+and 4,096 (11.7 Hz) for broadband: over a 10 s dwell a broadband bin scatters by −1.8/+1.5 dB and
+±0.6 dB (95 %, computed), so bands and smoothed spectra are compared, never bins. A spectrogram of a
+dwell shows what its mean hides: the speed hunting, near tones beating, recirculation building.
+
+**Orders and the synchronous average.** Each recording is resampled to the shaft's angle (computed
+order tracking; Fyfe and Munck), keeping orders sharp as the speed wanders: 0.5 % spreads a 5 kHz
+harmonic over ±25 Hz. With no mark on the shaft, the angle is the blade-passing tone's phase in a
+band narrower than the shaft rate, which keeps blade differences out; telemetry's speed centres it.
+Time-synchronous averaging over a 10 s dwell's 470-3,800 revolutions keeps what is locked to the
+shaft and lowers the rest by 27-36 dB (computed; Braun): the average is the tonal part, the residual
+the broadband, their energies the tonal share: a lower bound, as tones whose phase wanders leak out.
+
+**Harmonics against tip speed**, on logarithmic axes, for each blade-passing harmonic k × B × n and
+each broadband band: the slope in dB per decade is ten times the power of speed a source follows, 50
+for turbulent trailing-edge noise (Brooks, Pope and Marcolini), 60 for a compact dipole (Curle). A
+change of slope marks a new mechanism: a resonance, laminar vortex shedding, a blade that flexes.
+
+**Modulation, impulses, coherence.** The envelope (Hilbert transform) of a broadband band, 2-8 kHz
+say, has a line at the blade-passing frequency when each blade's noise swells as it passes, and at
+the shaft's when one blade is louder. Kurtosis and crest factor by band (spectral kurtosis; Antoni)
+flag impulses, a loose hub or a rattling lid, against the base's (a sine's kurtosis is 1.5, noise's
+3). Coherence between microphones is near 1 at the tones; noise at one microphone alone, growing
+fast with speed, is flow on its port, which the coherent output power removes (Bendat and Piersol).
+
+**Directivity, crudely.** The places lie 41° above the plane, in it and 38° below
+([stand.md](stand.md#the-microphones-places)). Steady loading's tones vanish on the axis; in Gutin's
+formula thrust's term adds to torque's on the wake side, so they peak up to 17° below the plane,
+2-11 dB louder at the bottom microphone than the top (computed); thickness noise peaks in the plane;
+thrust fluctuating as each blade passes the cell radiates along the axis. Below 285-376 Hz the
+microphones are in the hub's near field; the base and lid reflect; the holder shades the bottom one.
+
+### The cepstrum
+
+The **power cepstrum** is the inverse Fourier transform of the log power spectrum, here Welch's
+average, so the noise between harmonics is averaged before the logarithm magnifies it (Bogert, Healy
+and Tukey took its power spectrum; see Randall). The **complex cepstrum** keeps the unwrapped phase:
+invertible, so an edited signal transforms back, but only a deterministic one whose phase unwraps
+cleanly, such as the synchronous average (Childers, Skinner and Kemerait). For a propeller:
+
+- **Rahmonics** at the blade-passing period 1/(B n) and its multiples, about 0.8-11 ms over the
+  [windows](readme.md#ranges-and-expected-numbers): one peak for a family of harmonics, standing out
+  when single harmonics drown in broadband noise. On the order-tracked signal the quefrency is in
+  revolutions, so they stay at 1/B and 1 revolution at every speed and a sweep's cepstra line up.
+- **Blade against blade.** Alike blades repeat every passage, every B-th rahmonic landing on a
+  multiple of the shaft period 1/n; blades unlike in pitch, tracking or mass repeat only once a
+  revolution, lifting the rahmonics at multiples of 1/n above their neighbours: the ratio indexes
+  the difference. The motor's tones, at pole pairs × n, do too, so the baseline is the reference.
+- **Liftering.** A short-pass lifter below the first rahmonic keeps the envelope: the broadband
+  shape, with the cage's and the microphone's responses. A comb lifter clearing the rahmonics gives
+  back, with the original phase, the signal without its tones (cepstral editing); keeping only
+  quefrency 0 whitens it (pre-whitening; Borghesani and others) for a rattle's envelope spectrum.
+- **Echoes.** An echo of strength r at delay τ adds log|1 + r e^(−j2πfτ)| to the log spectrum, a
+  ripple of period 1/τ, so a peak at quefrency τ and smaller ones at 2τ, 3τ, alternating in sign.
+  For a source at the hub (computed from [the places](stand.md#the-microphones-places)), the base
+  returns 0.75, 0.55 and 0.15 ms after the direct sound at the top, plane and bottom microphones,
+  the last mostly blocked by the holder; the lid 0.06, 0.50 and 0.69 ms; the far wall 0.79, 0.87 and
+  0.80 ms; sources round a 100 mm disc spread each by up to ±0.2 ms. The half-open lattice reflects
+  more at a few kilohertz than at the fundamentals (an estimate), so the peaks are weak, clearest in
+  the synchronous average's residual: a comb samples the ripple only at its harmonics. Echoes stay
+  put across speeds while rahmonics move as 1/n, meeting only at the fastest three-blade points; the
+  room's, several milliseconds, meet them everywhere, so the room stays as it was between A and B.
+- **Cepstral distance** over the coefficients a lifter keeps, quefrency 0 left out: by Parseval's
+  theorem the RMS difference of two smoothed log spectra, in dB. Only quefrency 0 carries a gain,
+  and a microphone's response and the cage's echoes add the same terms to every propeller at one
+  place, so a difference cancels them; between sweeps of one propeller it gives the floor.
+- **Timbre**: the cosine transform of log band energies (mel-frequency cepstral coefficients; Davis
+  and Mermelstein), the first terms the spectrum's tilt and curvature: a few numbers a dwell.
+
+**Where newer methods do better.** The cepstrum detects a family and times an echo, but a rahmonic
+mixes its harmonics through the logarithm: levels and phases come from the order spectrum and the
+synchronous average. Broadband noise the blades modulate is cyclostationary: its spectral
+correlation shows which band carries which modulation (Antoni). A swept sine from a loudspeaker at
+the hub's place measures the cage's response directly.
+
+### Psychoacoustics
+
+Per dwell and microphone: loudness in sone, N5 for a varying sound (ISO 532-1, Zwicker's method);
+sharpness (DIN 45692); roughness, from modulation at about 15-300 Hz, and fluctuation strength, from
+slower modulation (ECMA-418-2, or Fastl and Zwicker); tonality (ECMA-418-2) and each tone's
+tone-to-noise and prominence ratios (ECMA-418-1); and psychoacoustic annoyance, which combines them
+(Fastl and Zwicker). MOSQITO computes loudness, sharpness, roughness and the two ratios; tonality,
+fluctuation strength and annoyance need code of their own. **Calibrated or relative:** levels, bands
+and spectra compared at one microphone, the two ratios, the tonal share, kurtosis, coherence and the
+cepstrum need no calibration: a sensitivity error cancels or never enters. The models depend on the
+absolute level, through the hearing threshold and their compression: the nominal sensitivity's
+[±3 dB](readme.md#what-each-sensor-resolves) moves loudness by about ±23 % where it doubles every
+10 dB (computed), alike for A and B, so rankings hold well above threshold and values in sone do
+not. None predicts what a listener outside hears: the cage's near field is nobody's ear.
+
+### Diagnostics
+
+- **Imbalance**: order 1 and the cell's scatter rising with speed, against the base's, as
+  [bring-up](bringup.md#the-cages-effect) checks the first propeller.
+- **Blades unlike**: the shaft orders between the blade-passing ones (for two blades, half the
+  blade-passing frequency and its odd multiples), the cepstral index, and the synchronous average
+  less its own average over one blade passage: what differs between the blades, as a waveform.
+- **The drive**: the motor's tones at pole pairs × n and their multiples, and its bearings' at
+  orders that are not whole numbers, are in the baseline too; baselines over months track its wear.
+- **The stand**: a waterfall of every dwell's spectrum against speed, a Campbell diagram, draws
+  orders as rays from the origin and [the tap test](bringup.md#the-tap-test)'s modes as vertical
+  lines; a tone swelling where they cross is the stand's. Lines fixed in frequency and present in
+  the silence are electrical ([the microphones](bringup.md#the-microphones)).
+
+### Comparisons and verdicts
+
+A, B and C are set against their base at equal thrust, equal electrical power and equal speed,
+interpolated within the ranges they share, never extrapolated ([the base](protocol.md#the-base)):
+each microphone's level, A-weighted and unweighted; the spectra at the target thrusts, overlaid; the
+difference in each one-third-octave band and blade-passing order, with a 95 % interval from the
+sweeps' scatter or, with one sweep, a floor from the dwell's Welch segments, so marked, as they
+leave out the scatter between sweeps and mountings. A short table at a few target thrusts or powers
+(`--thrust`, `--power`) gives each one's power or thrust, g/W, level, dominant frequencies and
+difference to the base. **The Pareto view** puts each propeller at a target thrust as a point of g/W
+against loudness: those no other beats on both form the front. **Verdicts** come with the numbers
+behind them, so that a reader can disagree: *quieter at the same thrust*, *cheaper at the same
+loudness*, both, or *louder but more efficient*, naming the bands or orders that make the
+difference; *efficient but narrow* (a high best figure of merit, a narrow band) or *forgiving* (a
+lower best, a wide band); *quiet and economical but weak* (low loudness and good g/W, the target
+thrust out of reach in its window); *tonal* or *broadband* (the tonal share, the strongest tone's
+tone-to-noise ratio); *harsh* (sharpness or roughness above the others' at equal loudness);
+*unbalanced* or *blades unlike* (order 1 or the blade index above the base's); *hysteretic* (legs
+apart beyond the scatter); *no difference* (every interval spans zero).
+
+## The analyzer
+
+```
+python3 analyze.py INPUT ... [--base ID] [--thrust GRAMS,...] [--power WATTS,...] [--out FOLDER]
+```
+
+A command-line Python program. It takes ZIP packs, folders copied from the card and loose WAV files,
+such as bring-up's in manual/, of which it gives only spectra and levels; it finds each experiment
+by its config.json and its base by the pack's index (a missing base is named and its deltas left
+out), and writes into one folder an HTML report, self-contained, with every chart above; CSV tables
+per dwell and microphone, per point, per experiment, per comparison and per target; and a JSON file
+of every number with the analyzer's version and settings. **The check of the board's numbers** comes
+first: it recomputes every mean and level in points.csv from telemetry.csv and the WAV files, by the
+board's own window rules and A-weighting filter, and trusts the board's numbers when every mean
+agrees within 0.01 %, or 0.001 of its unit near zero, and every level within 0.01 dB, a failure
+naming the dwell and the quantity. It runs on [the first baseline](bringup.md#the-first-baseline)
+and after every firmware change; the filter is checked once against IEC 61672-1's tolerances.
+
+## What runs where
+
+| Work | The board, during the run | The analyzer, afterwards |
+|---|---|---|
+| Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
+| The watch | in real time | its headroom, from points.csv |
+| Deltas to the base, means across sweeps, basic charts; ZIP packs | the results and experiments pages | the same with intervals; read |
+| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
+
+## References
+
+- IEC 61672-1:2013, sound level meters, with the A, C and Z weightings: <https://webstore.iec.ch/en/publication/5708>
+- IEC 61260-1:2014, octave-band and fractional-octave-band filters: <https://webstore.iec.ch/en/publication/5063>
+- ISO 532-1:2017, loudness by Zwicker's method: <https://www.iso.org/standard/63077.html>
+- DIN 45692:2009-08, sharpness: <https://www.dinmedia.de/en/standard/din-45692/117635111>
+- ECMA-418-1, prominent discrete tones, and ECMA-418-2, the Sottek hearing model: <https://ecma-international.org/publications-and-standards/standards/ecma-418/>
+- Welch, 1967, the averaged periodogram: <https://doi.org/10.1109/TAU.1967.1161901>
+- Childers, Skinner and Kemerait, 1977, "The cepstrum: a guide to processing": <https://doi.org/10.1109/PROC.1977.10747>
+- Randall, 2017, "A history of cepstrum analysis and its application to mechanical problems": <https://doi.org/10.1016/j.ymssp.2016.12.026>
+- Borghesani, Pennacchi, Randall, Sawalhi and Ricci, 2013, cepstrum pre-whitening: <https://doi.org/10.1016/j.ymssp.2012.11.001>
+- Fyfe and Munck, 1997, "Analysis of computed order tracking": <https://doi.org/10.1006/mssp.1996.0056>
+- Braun, 2011, "The synchronous (time domain) average revisited": <https://doi.org/10.1016/j.ymssp.2010.07.016>
+- Antoni, 2006, "The spectral kurtosis": <https://doi.org/10.1016/j.ymssp.2004.09.001>
+- Antoni, 2009, "Cyclostationarity by examples": <https://doi.org/10.1016/j.ymssp.2008.10.010>
+- Davis and Mermelstein, 1980, mel-frequency cepstral coefficients: <https://doi.org/10.1109/TASSP.1980.1163420>
+- Bendat and Piersol, Random Data, 4th edition, 2010: <https://doi.org/10.1002/9781118032428>
+- Gutin, "On the sound field of a rotating propeller", NACA TM 1195, 1948: <https://ntrs.nasa.gov/citations/20030068996>
+- Curle, 1955, aerodynamic sound and solid boundaries: <https://doi.org/10.1098/rspa.1955.0191>
+- Brooks, Pope and Marcolini, "Airfoil self-noise and prediction", NASA RP-1218, 1989: <https://ntrs.nasa.gov/citations/19890016302>
+- Zawodny, Boyd and Burley, 2016, small rotors' and their motors' noise: <https://ntrs.nasa.gov/citations/20160009054>
+- Stephenson, Weitsman and Zawodny, 2019, recirculation in closed anechoic chambers: <https://doi.org/10.1121/1.5092213>
+- Fastl and Zwicker, Psychoacoustics: Facts and Models, 3rd edition, 2007: <https://doi.org/10.1007/978-3-540-68888-4>

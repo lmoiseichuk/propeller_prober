@@ -263,12 +263,9 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 *The whole stand's wiring, drawn by tools/wiring.py from pinmap.md's tables.*
 
 1. With the charger out and a computer on the board's USB, flash the firmware.
-2. Over the same USB, set the access point with
-   `wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n>`
-   ([protocol.md](protocol.md#transport)).
-3. Unplug the USB and plug the charger into the trigger.
-4. Join the stand's Wi-Fi with a phone and open its page ([protocol.md](protocol.md#the-pages)
-   gives the address).
+2. Unplug the USB and plug the charger into the trigger.
+3. Join the stand's Wi-Fi on its defaults with a phone and open its page
+   ([protocol.md](protocol.md#transport) gives the network and the address).
 
 - **Check:** after flashing, the console shows a `boot` line and no `warning` line about the HX711
   or the INA226 ([protocol.md](protocol.md#other-lines)).
@@ -276,5 +273,5 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
   Tones twice: the charger tripped on the capacitor's charge ([the fix](pinmap.md#power)).
 - **Check:** the page loads on the phone, with the big red STOP.
 
-The stand is built. [bringup.md](bringup.md) continues from here: the card, the ESC's settings,
-calibration and the first turns.
+The stand is built. [bringup.md](bringup.md) continues from here: the network, the card, the ESC's
+settings, calibration and the first turns.

@@ -12,8 +12,8 @@ the cage, a printed lattice that stands over the motor and the cell like an upsi
 carries the microphones. The electronics sit on the bench outside: the board, and a perfboard with
 the PD trigger, the ESC, the cell's amplifier and the power monitor; only the motor's, the cell's
 and the microphones' leads go into the cage. Each speed of a sweep is held for a dwell, 10 s by
-default; the board averages thrust, power and speed over every dwell, records and analyses the
-sound, and compares the experiment with a base, any saved experiment
+default; the board averages thrust, power and speed over every dwell, records the sound and
+measures its level, and compares the experiment with a base, any saved experiment
 ([the base](doc/protocol.md#the-base)).
 
 ![The stand from the side](doc/stand_overview.svg)
@@ -44,7 +44,8 @@ sound, and compares the experiment with a base, any saved experiment
 2. **Close the cage** over the stand, twist it home and plug each microphone in by its label.
 3. **Plug in the charger**: the voltmeter shows the trigger's voltage, the board boots and the ESC
    plays its tones.
-4. **Join the stand's Wi-Fi**, open its page, and set up the experiment or keep the last setup.
+4. **Join the stand's Wi-Fi** ([the network](doc/bringup.md#the-web-pages)) and open its page: it
+   shows the propeller's mass, weighed on the cell. Set up the experiment or keep the last setup.
 5. **Press Start** ([an experiment](doc/protocol.md#an-experiment)).
 
 Nothing starts by itself: only Start, or `experiment start` on the console, starts an experiment.
@@ -53,12 +54,11 @@ off, and the board too unless a computer on its USB keeps it up.
 
 ## What it produces
 
-One folder per experiment on the card, downloaded as one ZIP or read in a card reader: the setup,
-the telemetry, a row per dwell, the events, a WAV file per dwell and microphone, the analysis, and
-report.html, which opens offline ([data files](doc/protocol.md#data-files)). The report draws
-thrust, power and each microphone's A-weighted level against measured RPM beside the base, the
-differences from it, the spectra at any point, and other experiments on the same charts
-([the report](doc/protocol.md#the-report)).
+Each experiment is one folder on the card: its config.json with the setup, the telemetry, a row per
+dwell, the events, a WAV file per dwell and microphone, and report.html, which opens offline and
+draws thrust, power and each microphone's level against measured RPM beside the base, and the
+differences ([data files](doc/protocol.md#data-files)). The experiments page packs any set into one
+ZIP for the host's analyzer, which does the detailed analysis ([analysis.md](doc/analysis.md)).
 
 ## Safety
 
@@ -82,8 +82,9 @@ what is still to measure is in [open questions](doc/readme.md#open-questions).
 | [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the motor on the cell, the cage, the microphones' places and the propeller mount, with the stand's dimensions and checks |
 | [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the HX711, the microphones, the host, grounds and levels |
 | [doc/assembly.md](doc/assembly.md) | the parts list, and the build in stages, each with its steps and checks, to the first power-on |
-| [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the ESC's settings, calibration, first turns and stops, the pole count, the speed loop, the microphones, the tap test, the first baseline, the watch, the cage's effect |
-| [doc/protocol.md](doc/protocol.md) | operation: experiments and sweeps, the base, limits, the watch and stops, the supply, the commands, the pages, the files on the card, the analysis and the report |
+| [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the ESC's settings, calibration, first turns and stops, the pole count, the speed loop, the microphones, the tap test, the first baseline, the watch, the cage's effect |
+| [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
+| [doc/analysis.md](doc/analysis.md) | the analysis: what an experiment collects, what the board computes and why only that, and what the host's analyzer computes from the ZIP packs: thrust and efficiency, acoustics, diagnostics, comparisons |
 
 The drawings are generated, never edited by hand: change their source, the parameters in
 tools/stand.py or the connections in doc/pinmap.md, and run the script. Both scripts use the

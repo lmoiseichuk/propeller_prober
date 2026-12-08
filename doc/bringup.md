@@ -2,23 +2,31 @@
 
 The one-time procedures after the build ([assembly.md](assembly.md)), in the order they are done.
 
+## The web pages
+
+After the [first power-on](assembly.md#9-first-power-on) the board serves
+[the pages](protocol.md#the-pages), the stand's working interface, on its own Wi-Fi network.
+
+| Do | Expect | If not |
+|---|---|---|
+| Join the stand's network by [its default name and passphrase](protocol.md#transport) | the home page opens by itself in a captive-portal window, a limited browser that may not download, and closing it in an experiment with no other page open stops the motor: work in a browser at [the stand's address](protocol.md#transport) | open that address in a browser; a phone that will not load the page needs its mobile data off |
+| On the device page, or with `wifi set` over USB ([protocol.md](protocol.md#commands)): a new name and passphrase, since the default one is public, and the channel, the transmit power or the address if needed | the settings kept on the board, never on the card, for its next start ([protocol.md](protocol.md#transport) says where, and that the network reaches nothing beyond the stand); until then the stand stays on the old network | — |
+| Restart the board, with Restart on the device page or by unplugging the charger and plugging it in again; join the new network | the home page, at the address set | `wifi defaults` over USB, or [the BOOT button](protocol.md#transport) held while the board runs, brings the defaults back at the next start; held while it powers up, BOOT starts the chip's download mode instead |
+
 ## Before the first run
 
-After the [first power-on](assembly.md#9-first-power-on) the board needs the charger's current and a
-tested card. The procedures below fill [config.json](protocol.md#configjson) with the ESC's
-settings, the calibration, the shunt, the pole pairs, the lowest steady speed, the 5 V test, the
-loop's gains, the microphones' offsets, the stand's modes, kv and the Wi-Fi heartbeat.
+The board needs the charger's current and a tested card; the procedures below then fill the device's
+[config.json](protocol.md#configjson) with the ESC's settings, the calibration, the shunt, the pole
+pairs, the lowest steady speed, the 5 V test, the loop's gains, the microphones' offsets, the
+stand's modes, kv and the Wi-Fi heartbeat. **The charger's current** at each voltage it offers goes
+from its label into `charger_current_ma` on the device page: `arm` sets the stand's current and
+power limits from it ([protocol.md](protocol.md#the-supply)).
 
 **The console** is the Python tool on a computer's USB ([protocol.md](protocol.md#transport)), on
-the lead [pinmap.md](pinmap.md#the-host-usb-and-wi-fi) gives for the charger in or out. Hands go on
-the stand only with the charger out ([readme.md](readme.md#safety)), and the cage lifts off only
-with its three microphone plugs out ([protocol.md](protocol.md#using-the-stand)).
-
-**Wi-Fi** was set at the [first power-on](assembly.md#9-first-power-on), on a fixed channel at a low
-power ([protocol.md](protocol.md#transport)); `wifi set` over USB changes them. A phone that will
-not load the page needs its mobile data off. **The charger's current** at each voltage it offers
-goes from its label into `charger_current_ma` on the device page: `arm` sets the stand's current and
-power limits from it ([protocol.md](protocol.md#the-supply)).
+the lead [pinmap.md](pinmap.md#the-host-usb-and-wi-fi) gives for the charger in or out; the same
+computer runs the [analyzer](analysis.md#the-analyzer). Hands go on the stand only with the charger
+out ([readme.md](readme.md#safety)), and the cage lifts off only with its three microphone plugs out
+([protocol.md](protocol.md#using-the-stand)).
 
 **The card** is formatted on a computer by the SD Association's SD Memory Card Formatter as one
 FAT32 volume with 32 KB clusters, labelled, and pushed into its slot with the board unplugged.
@@ -45,33 +53,35 @@ back on their pins. **Leaves in config.json:** the version and these settings, o
 
 ## Calibrating the load cell
 
-Two numbers turn the cell's counts into grams, `counts_per_gram` and `moving_mass_g`, both taken
-from the motor assembly's weight, with the board on for 15 minutes first so that the cell is warm.
+Three numbers come from the motor assembly's weight, with the board on for 15 minutes first so that
+the cell is warm: `counts_per_gram`, `moving_mass_g` and `empty_counts`, the empty cell's reading,
+against which the board weighs the propeller ([protocol.md](protocol.md#using-the-stand)).
 
 1. The charger out: `get cell_rating_g` answers `cell_rating_g=100`, the TAL221's rating; if not,
    `set cell_rating_g=100` first, since a change clears the calibration.
-2. Lift the motor assembly off the cell's free end: holding the seat, so that the beam takes no
-   push or twist, turn its two screws out with a 2.5 mm hex key from the support's slot
+2. Lift the motor assembly off the cell's free end: holding the seat, so that the beam takes no push
+   or twist, turn its two screws out with a 2.5 mm hex key from the support's slot
    ([stand.md](stand.md#the-motor-on-the-cell)); free its leads from under the channel's pin, parted
-   at their bullets. Weigh it on a calibrated 0.01 g scale, the leads past their slack loop laid on a
-   block as high as the pan, so that the scale carries what the cell does: the motor and its loop,
+   at their bullets. Weigh it on a calibrated 0.01 g scale, the leads past their slack loop laid on
+   a block as high as the pan, so that the scale carries what the cell does: the motor and its loop,
    its seat, all their screws, the propeller adapter with its washer and nut; no propeller.
 3. Rest it on the base, clear of the cell, and send `zero duration_ms=5000`. Lead its leads back
    under the pin, join their bullets, screw it back, and send `average duration_ms=10000`.
-4. `set counts_per_gram=<value> moving_mass_g=<grams>`, then `save`: the value is the mean of the
-   `average` line that answered `average`, less that of the one that answered `zero`, divided by the
-   weighed mass, with its sign.
+4. `set counts_per_gram=<value> moving_mass_g=<grams> empty_counts=<counts>`, then `save`: the
+   counts are the mean of the `average` line that answered `zero`, and the value is the mean of the
+   one that answered `average`, less those counts, divided by the weighed mass, with its sign.
 
 | Check | Expect | If not |
 |---|---|---|
 | `counts_per_gram` | 9,700-16,100, of either sign (computed from the cell's rated output, ±25 %, at the HX711's gain of 128) | far outside: another gain or channel, or a cell lead on the wrong pad |
 | Each `average` line's `deviation` | about 35 counts, the HX711's own noise ([readme.md](readme.md#what-each-sensor-resolves)) | more: a loose lead, or the cell's lead near the phase leads |
 | Lifted off, zeroed and averaged again | within about 0.5 % of the first value | something touches the beam or pulls on it |
+| The setup page with no propeller on, then with one weighed first on the 0.01 g scale | a propeller of about 0 g, then of the scale's mass, each within the weighing's accuracy ([protocol.md](protocol.md#using-the-stand)) | far off: `empty_counts` not saved, or something touching the free end |
 
 Weighed whole on the pan, the leads would add their own weight, several grams against about 16 g
 ([stand.md](stand.md#the-motor-on-the-cell)); on the block, what remains is small and the same in
 every run, so it cancels. Calibrate again after any change to the moving parts or the leads' route.
-**Leaves in config.json:** both numbers, the date, the weighed mass and the two averages.
+**Leaves in config.json:** the three numbers, the date, the weighed mass and the two averages.
 
 ## The INA226's shunt
 
@@ -115,7 +125,7 @@ propeller, a sturdy two-blade 100 mm print in PETG, inspected and balanced
 ([readme.md](readme.md#safety)), as [stand.md](stand.md#the-propeller-mount) shows; cage home,
 charger in. `zero duration_ms=5000`; `arm`; then `throttle value=120`, then 160 and 200, recording
 10 s at each (`record id=21 duration_ms=10000`, then 22 and 23) and noting the telemetry's
-`electrical_rpm`. In each spectrum, from the Python tool, the blade-passing tone f is the strongest
+`electrical_rpm`. In each spectrum, from the analyzer, the blade-passing tone f is the strongest
 line that moves with the throttle; for two blades, pole pairs = 2 × electrical RPM ÷ (60 × f).
 
 Expect the same whole number at every throttle within 1 %, most likely 7, half the magnets seen
@@ -129,7 +139,7 @@ ESC. **Leaves in config.json:** `pole_pairs` and its check; the lowest steady sp
 The loop's gains, `kp` and `ki`, are tuned once on the motor alone, and the [throttle
 ceiling](protocol.md#the-supply) is shown to hold. The propeller off, the cage home; disarmed,
 `set speed_cap_rpm=<n>` a little above the top speed to try, within a [motor-alone run's
-limit](protocol.md#the-base); `arm`; `speed rpm=3000`, then 10 % higher each time to the cap and
+limit](protocol.md#points); `arm`; `speed rpm=3000`, then 10 % higher each time to the cap and
 back down.
 
 | Check | Expect | If not |
@@ -144,14 +154,14 @@ back down.
 
 That each microphone records cleanly at its [place](stand.md#the-microphones-places), on the bus
 config.json gives it, and how the three differ in sensitivity. Recordings land in `manual/` on the
-card, where the Python tool fetches them with `file get` ([protocol.md](protocol.md#data-files)).
+card, where the Python tool fetches them with `file get` for the analyzer.
 
 | Do | Expect | If not |
 |---|---|---|
 | `record id=31 duration_ms=2000` | `recorded` with `dropped=0`, then `saved` with `files=3`: three files of 288,512 bytes | dropped frames: the firmware; a position missing: `microphones` or `microphone_buses` in config.json |
 | Fingers snapped by each microphone in turn, during `record id=32 duration_ms=10000` | a clean signal, loudest in that position's file | silence: that microphone's lead or socket; loudest in another's file: two plugs swapped, or `microphone_buses`; spikes: the lead ([pinmap.md](pinmap.md#the-microphones)) |
-| `record id=33 duration_ms=10000`, the motor still and the ESC unarmed; the A-weighted levels from the Python tool | between the microphones' own 33 dB(A) ([readme.md](readme.md#what-each-sensor-resolves)) and the room's level, the three within a few dB | far below: the conversion; all about 6 dB off: one bit misaligned; one high: a faulty module |
-| The board on a plain lead with `wifi off`, then on the charger with a page open: each time `average duration_ms=10000` and 10 s recorded | the cell's `deviation` about 35 counts both times; no comb of lines 9.77 Hz apart, the access point's beacons | the comb, or more noise with the radio on: a lower `power_dbm`; more noise on the charger: the Mini360 further from the HX711 and the leads |
+| `record id=33 duration_ms=10000`, the motor still and the ESC unarmed; the A-weighted levels from the analyzer | between the microphones' own 33 dB(A) ([readme.md](readme.md#what-each-sensor-resolves)) and the room's level, the three within a few dB | far below: the conversion; all about 6 dB off: one bit misaligned; one high: a faulty module |
+| The board on a plain lead with `wifi off`, then, after `wifi on`, on the charger with a page open: each time `average duration_ms=10000` and 10 s recorded | the cell's `deviation` about 35 counts both times; no comb of lines 9.77 Hz apart, the access point's beacons | the comb, or more noise with the radio on: a lower `power_dbm`; more noise on the charger: the Mini360 further from the HX711 and the leads |
 
 **The swap test**, once per build and after a microphone changes: a small loudspeaker on the base
 plays pink noise, every one-third-octave band from 100 Hz to 10 kHz 20 dB above the silence. Record
@@ -179,7 +189,7 @@ pencil three or four times, a second apart, while recording; read the spectrum j
 
 The whole chain on the motor alone: it measures kv and becomes the first propeller's base. On the
 setup page, a new baseline at 9 V: start at 1.2 times the lowest steady speed, top as high as the
-page accepts ([protocol.md](protocol.md#the-base)), 1,500 RPM steps, down leg offset by half a step.
+page accepts ([protocol.md](protocol.md#points)), 1,500 RPM steps, down leg offset by half a step.
 
 | Check | Expect | If not |
 |---|---|---|
@@ -188,12 +198,12 @@ page accepts ([protocol.md](protocol.md#the-base)), 1,500 RPM steps, down leg of
 | kv, which the baseline sets | within about 10 % of the motor's rating | 12-17 % off: the pole count |
 | The files | a WAV file for every dwell and position, and for the silence; no `card_error` | [the card](#before-the-first-run) |
 | The ZIP from the experiments page, timed, with `average duration_ms=10000` and 10 s recorded meanwhile | about 3 MB/s ([protocol.md](protocol.md#download)); the deviation and the spectra as with the radio idle | under 1 MB/s: a weak signal, or take the card to a reader; more noise: a lower `power_dbm` |
-| The Python tool on the ZIP | the board's numbers, within what [protocol.md](protocol.md#the-report) allows | the board's numbers are not trusted until they agree |
+| The analyzer on the ZIP | its check of the board's means passes ([analysis.md](analysis.md#the-analyzer)) | the board's numbers are not trusted until they agree |
 | `clients` | each page's `longest_gap_ms` under 1,000 | longer: a busy channel, or a device's power saving |
 | The motor, the charger out | warm, not hot | over about 50 °C: longer pauses between runs |
 
 `set heartbeat_wifi_ms=<three times the longest gap>`, within its [range](protocol.md#parameters),
-then `save`. **Leaves in config.json:** `kv` with `kv_source`, and `heartbeat_wifi_ms`.
+then `save`. **Leaves in the device's config.json:** `kv` with `kv_source`, and `heartbeat_wifi_ms`.
 
 ## The watch
 
@@ -223,8 +233,8 @@ adapter shows a slip; the rules of [readme.md](readme.md#safety) hold throughout
 
 | Experiment | Expect | If not |
 |---|---|---|
-| The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; the once-per-revolution tone within 6 dB of the baseline's; the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
+| The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
 | The same with the cage lifted off and set beside the base, its microphones unplugged (a `microphone_silent` warning each, and no sound watch), the first as its base; nobody near, the operator on the pages out of the rotor plane | the report's thrust and power deltas: the cage's effect, the same in every run of one diameter | — |
 | The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the setup page, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,000 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
 
-**Leaves in config.json:** nothing; the experiments and their reports stay on the card.
+**Leaves in the device's config.json:** nothing; the experiments and their reports stay on the card.

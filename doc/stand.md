@@ -80,7 +80,6 @@ the lid's top, standing over the stand like an upside-down bin. Its wall is a di
 deep, 2 mm bars at ±45° with 5 mm openings, 51 % open, with a 6 mm solid band at each end. The wall
 prints whole with its feet, 290 mm tall, on a bed of 330 mm or more (the base needs 350); in ASA
 about 1.5 kg, the lid 0.4 kg (estimates). A 100 mm propeller's tips are 100 mm from the wall.
-
 **The lid**, the same lattice, sits on the top band on three clips and stays on: it catches a
 propeller that comes off. The whole cage lifts off to change a propeller.
 
@@ -137,7 +136,6 @@ thrust, at about 13,800 RPM, below its window's top, and stop climbing there
 100 mm propeller (scaled from the seller's figure; an estimate), would put 121.8 g up on the cell:
 past the force limit, where the board stops the motor, and under the 150 % safe overload. At the
 50 g budget the range rule moves to 140 g of thrust, above any window's top: 88 g up at most.
-
 **Ground effect.** The propeller turns 3.0, 2.0 and 1.5 diameters above the base at 50, 75 and
 100 mm: the base adds about 0.17, 0.39 and 0.70 % to the thrust, the same in every run.
 
@@ -147,4 +145,6 @@ stiffness, so the shaft's or the blades' frequency crosses it in every window (a
 but 50 mm). The holder sways at about 800 Hz across the cell and 1,200 Hz along it, 690 and 1,030 Hz
 at the budget (estimates): all but the 1,200 among the three-blade tones. The tap test measures them
 ([bringup.md](bringup.md#the-tap-test)); the setup warns of a point near one
-([protocol.md](protocol.md#points)).
+([protocol.md](protocol.md#points)). **A rubber washer** under the motor keeps the mean thrust and
+changes little: its screws clamp past it, and the cell, read ten times a second, averages these
+modes away. Soft grommets would isolate but let the motor bob and rock; the tap test decides.

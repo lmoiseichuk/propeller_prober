@@ -75,9 +75,9 @@ swap of two measures their difference ([the microphones](bringup.md#the-micropho
 ## Comparing propellers
 
 **Against thrust, not only speed.** Designs compare fairly at equal thrust: one quieter at a given
-speed that needs more speed for the same thrust is no better ([the report](protocol.md#the-report)).
+speed that needs more speed for the same thrust is no better ([analysis.md](analysis.md)).
 
-**The base.** Any saved experiment can be the base, with steps of its own: the report draws both
+**The base.** Any saved experiment can be the base, its points copied or not: the report draws both
 against measured RPM, so they compare by eye, and each delta takes the base's value interpolated at
 the point's measured RPM, never extrapolated ([the base](protocol.md#the-base)).
 
@@ -107,7 +107,7 @@ Student's t at 95 % confidence (two-sided, equal sweeps of each propeller) resol
   replacements; a second microphone at a height, if ever wanted, joins that height's I2S bus in the
   stereo frame's right slot, with no new pin ([the microphones](pinmap.md#the-microphones)).
 - **Weighting.** Two blades at the bottom of the 100 and 75 mm windows pass at 93-167 Hz, which
-  A-weighting cuts by 13-20 dB (computed): tones are read unweighted, the overall level A-weighted.
+  A-weighting cuts by 13-20 dB (computed): levels are A-weighted, [tones](analysis.md) unweighted.
 
 ## Printed-propeller strength
 
@@ -163,8 +163,8 @@ layer strength over density, both typed at setup. What fails first:
 4. **The cage's own effect** on thrust and power, measured once; on sound, the same in every run.
 5. **Low Reynolds number**, about 7,000-40,000 over the windows (chord at 0.75 of the radius taken
    as D/10; computed): a ranking at one speed may not hold at another ([references](#references)).
-6. **The ESC's settings** change losses and noise, so config.json records them; its lowest steady
-   speed may lie above a large propeller's useful start.
+6. **The ESC's settings** change losses and noise, so each experiment's config.json records them;
+   its lowest steady speed may lie above a large propeller's useful start.
 7. **Interference** from the ESC, the step-down converter and the radio on the cell's and the
    microphones' leads, checked with the motor still and turning.
 8. **The supply**: the ESC's capacitor may trip a charger at plug-in ([the fix](pinmap.md#power)); a
@@ -174,8 +174,8 @@ layer strength over density, both typed at setup. What fails first:
     can reset the board, so the console is attached between experiments.
 11. **Runs out of reach of the charger's plug**: only the software stops act; a supply cut the
     board can open, a relay or a load switch, is the option, not built.
-12. **New firmware**: card writes are kept out of every measurement window, and the Python tool
-    reruns the analysis from the raw files and is its gate ([the report](protocol.md#the-report)).
+12. **New firmware**: card writes are kept out of every measurement window, and the host's analyzer
+    checks the board's means against the raw files ([analysis.md](analysis.md#the-analyzer)).
 13. **A base from another day** carries that day's air and motor temperature: the setup warns of
     it, and nothing corrects it ([the base](protocol.md#the-base)).
 

@@ -29,7 +29,7 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | 0.5 mm² silicone wire, and 2 mm bullet connectors | | 3 × 0.5 m, 3 pairs | the motor's phase leads: they lengthen its own in the channel and meet the ESC's at the base's edge |
 | perfboard, about 90 × 150 mm | | 1 | its wires reach the IO board's pins as Dupont jumper wires |
 | Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 30 | from the perfboard to the IO board's pins |
-| propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920, or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
+| propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920; or the MECCANIXITY 2 mm × 4.7 mm, a pack of two (Amazon B0D17G2S44); or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
 | printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid |
 | M3 brass heat-set inserts, and M3 × 10 screws | | 2 each | the seat on the cell's free end |
 | two-part epoxy, slow-setting | | 1 | the cell's end block into the holder |

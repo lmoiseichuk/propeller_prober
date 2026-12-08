@@ -18,8 +18,8 @@ or thicker.
 
 | pin | use | goes to |
 |---|---|---|
-| GPIO7 | I2C data (SDA) | INA226.SDA |
-| GPIO8 | I2C clock (SCL) | INA226.SCL |
+| GPIO7 | I2C data (SDA) | INA226.SDA, SDP810.SDA |
+| GPIO8 | I2C clock (SCL) | INA226.SCL, SDP810.SCL |
 | GPIO20 | the HX711's data out (DT) | HX711.DT |
 | GPIO21 | the HX711's clock (SCK) | HX711.SCK |
 | GPIO28 | I2S bus 0, bit clock (SCK) | MIC_PLANE_SOCKET.SCK |
@@ -102,9 +102,8 @@ add a 1 kΩ pull-up from the signal to 3.3 V on the perfboard.
 
 The INA226 module sits in the ESC's supply lead: the current passes its shunt from IN+ to IN-, and
 VBS, joined to IN- on the module, reads the supply's voltage there. Its shunt is the R010 that
-replaces the module's R100 ([parts](assembly.md#parts)). Its logic plugs into any of the I2C
-block's three identical columns (the table names the one nearest the board's edge), takes 3.3 V
-there, answers at address 0x40 and needs no pull-ups: the board has them on GPIO7 and GPIO8.
+replaces the module's R100 ([parts](assembly.md#parts)). Its logic, at address 0x40, plugs into any
+of the I2C block's three identical columns (the table names the one nearest the board's edge).
 
 | from | to | colour | note |
 |---|---|---|---|
@@ -114,6 +113,27 @@ there, answers at address 0x40 and needs no pull-ups: the board has them on GPIO
 | P4.GND | INA226.GND | black | I2C block, column 3 |
 | P4.GPIO7 | INA226.SDA | blue | I2C block, column 3, printed 7/D |
 | P4.GPIO8 | INA226.SCL | yellow | I2C block, column 3, printed 8/C |
+
+## The SDP810
+
+![The SDP810's wiring](wiring_sdp810.svg)
+
+*The SDP810 in the cage and the P4 in colour, the rest faded.*
+
+The SDP810-500Pa stands barbs up on [the wake probe](stand.md#the-holder-the-cell-and-the-support)
+in the cage: **P+, opposite the "1"** as blowing into it shows, is the mouth, and P- is tubed out to
+still air. Its 550 mm 4-core lead, beyond the 20 cm Sensirion advises, joins the INA226's bus, which
+the FireBeetle pulls up with 2.2 kΩ (its R18 and R19): the SDP810 answers at 0x25, the INA226 at
+0x40. The lead adds about 50-100 pF a line to the rest's 50 (estimates), so lines rise in 0.8473 RC,
+190-280 ns ([UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf), 7.1), near the 300 ns of
+400 kHz: **the bus runs at 100 kHz**, under a tenth busy. SDA and SCL lie apart in the lead (7.5).
+
+| from | to | colour | note |
+|---|---|---|---|
+| P4.3V3 | SDP810.VDD | red | I2C block, column 2 |
+| P4.GND | SDP810.GND | black | I2C block, column 2 |
+| P4.GPIO7 | SDP810.SDA | blue | I2C block, column 2, printed 7/D |
+| P4.GPIO8 | SDP810.SCL | yellow | I2C block, column 2, printed 8/C |
 
 ## The HX711 and the load cell
 
@@ -196,5 +216,5 @@ close a loop; so each logic ground is its own wire to an IO-board GND pin, never
 the perfboard. The charger's output floats, and a computer joins only at its USB socket.
 
 The P4's pins are 3.3 V (high above 2.47 V, low below 0.82 V, at most 3.6 V): nothing drives 5 V
-into one. The HX711, the INA226's logic and the microphones run on the IO board's 3.3 V, the
-INA226's IN+, IN- and VBS at the supply's voltage, under 36 V; VIN takes 5 V from the diode or USB.
+into one. The HX711, the INA226's logic, the SDP810 and the microphones take the IO board's 3.3 V,
+the INA226's IN+, IN- and VBS the supply's voltage, under 36 V; VIN takes 5 V from the diode or USB.

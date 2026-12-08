@@ -28,6 +28,7 @@ from pathlib import Path
 DIAMETERS = (50, 75, 100)                           # mm
 PROPELLER_MASS = {50: 1.0, 75: 2.0, 100: 3.0}       # g, a printed two-blade propeller (estimates)
 WINDOW_TOP = {50: 23000, 75: 19800, 100: 14900}     # RPM: the top of each suggested window
+WINDOW_BOTTOM = {50: 11000, 75: 5000, 100: 2800}    # RPM: the bottom of each suggested window
 FULL_THROTTLE = {50: 24000, 75: 22490, 100: 18600}  # RPM at full throttle on 9 V (estimates, doc/readme.md's ranges)
 WORST_THRUST = 141.0        # g: the seller's 128 g with a 100 mm propeller at 8.5 V, scaled to 9 V (estimate)
 THRUST_COEFFICIENT = 0.11   # C_T, static
@@ -74,6 +75,8 @@ SEAT_RELIEF = 0.5           # a step under the seat over the beam, so that it be
 SCREW_HEAD = (3.0, 5.5)     # the seat's two M3 screws, from below: head height, diameter
 INSERT = (4.0, 4.6)         # an M3 brass heat-set insert in the seat: length, diameter
 KEY = (2.5, 18.0)           # the hex key for the seat's screws: size, short arm (ISO 2936)
+KEY_IN_HEAD = 2.0           # how far its short arm goes into a screw head's hex socket, at the deepest
+                            # (ISO 4762 asks at least 1.3 mm for M3; an estimate)
 THREAD_PITCH = 0.5          # M3, for the support's optional screw
 
 # ---- the holder, the support and the base: one ASA print with the cage's three lockers
@@ -135,6 +138,58 @@ LEAD_STEP = 50.0            # the leads are cut to a multiple of this
 LEAD_SLACK = 100.0          # mm: ties, bends and a hand's slack
 LEADS_STAY_PLUGGED = False  # True: cut long enough to set the cage aside still plugged in; False: unplugged first
 
+# ---- the wake probe: the SDP810-500Pa itself stands in the cage, its barbs up, screwed to a printed
+#      tray on a post, and the open end of its P+ barb is the mouth.  A silicone tube on its P- barb
+#      runs, with its four wires, down the post, along a groove in the base and out under the wall to
+#      still air at the electronics, under a hood.  The part's sizes are Sensirion's: the SDP8xx
+#      datasheet's Figure 2 (SDP81x, the tube version), linked from
+#      https://sensirion.com/products/catalog/SDP810-500Pa with its STEP model.  Across the cell's
+#      line, +1 is the side behind the cell in the side views, above it in the plan.
+WAKE_RADIUS = 15.0          # the P+ barb's open end from the motor's axis, across the cell's line
+WAKE_SIDE = 1               # the side of the cell's line the probe stands on
+LEADS_SIDE = -1             # the side of the support the phase leads' notch is cut in
+P_MINUS_ALONG = -1          # the side of P+ that P- lies on, along the cell: -1, towards the support's tip,
+                            # puts its tube downstream of the mouth in a counter-clockwise propeller's swirl
+SENSOR_BODY = (29.0, 18.0, 10.25)   # the SDP810's body: length, width, and height from its barbs' face to
+                                    # its pins' face
+SENSOR_BARBS = (12.6, 4.5)  # its two barbs: their axes apart, along its length; in from one long face
+BARB = ((0.0, 4.0), (2.6, 4.0), (2.6, 8.0), (3.85, 8.0), (3.85, 4.0), (7.0, 4.0), (7.0, 5.2),
+        (11.0, 3.5), (13.5, 3.5))  # a barb's outline, out from the face to its open end: (distance, across)
+BARB_BORE = (2.0, 2.5)      # a barb's bore, and its opening, chamfered at the end
+SENSOR_UNDER = 3.4          # what stands out of the pins' face, at most: the pins, 2.7 ± 0.7 mm, and the hooks, 3.3
+SENSOR_PINS = (2.0, 2.75)   # its four pins: pitch, along its length; their row off its middle, away from the
+                            # barbs.  From the P+ end: SDA, GND, VDD, SCL, marked "1"
+SENSOR_EARS = (24.0, 2.9)   # its two holes, through it on its middle line: apart, across
+SENSOR_SCREW = (2.5, 14.0)  # the M2.5 screws through them, from above into brass inserts in the tray: size, length
+                            # (Sensirion asks 0.1 N m, 0.2 at most)
+SENSOR_MASS = 6.0           # g, at most
+SLEEVE = (6.0, 30.0, 2.5)   # the optional printed sleeve on the P+ barb's end: across, its rim sharp; the cone
+                            # inside, from the rim to the barb's end, its angle across (Gracey's best open
+                            # tube, NACA Report 1303, has one of 30° or less); how far it reaches over the end
+OPEN_TUBE = (28.0, 20.0)    # degrees off its axis within which an open tube reads within 1 % of the dynamic
+                            # pressure (NACA Report 1303): a sharp rim with a cone of 30° or less, the sleeve; a
+                            # blunt end opening 0.6-0.8 of its width, the bare barb, between Gracey's tubes
+                            # opening 0.125 and 0.98 of theirs, 11° and 23° (his figure 5: an estimate)
+TRAY = 7.0                  # the tray under the pins' face, which the body is screwed to: thick; a recess in it
+                            # takes the pins, their joints and the wires; two pockets take the hooks
+JOINT = 1.5                 # a wire's soldered joint on a pin, beyond the pin's end (estimate)
+POST = (10.0, 10.0, 8.0)    # the post under the tray at the P- barb: along the cell, across, its socket's depth
+U_TURN = 11.5               # the P- tube's bend over to the post's outer face: its radius, to the tube's middle
+WAKE_CLEARANCE = 2.0        # the least gap from the probe to a moving part or the support
+WAKE_TIP = 0.9              # a share of R: a mouth centred further out would read the tip vortices
+PROBE_OUT_FOR_KEY = True    # True: the probe comes out of its socket before the seat's screws are turned
+KEY_LONG = 56.0             # the hex key's long arm (ISO 2936)
+TUBE = (4.0, 6.0)           # the P- tube, silicone: bore (Sensirion's choice for the SDP8xx), outside
+TUBE_BEND = 10.0            # the least radius the tube bends to without a kink
+LEAD4 = 3.5                 # the SDP810's four wires as one round lead, across (estimate)
+BORE_WALL = 1.0             # the least print round a hole or a bore
+PROBE_GROOVE = (10.0, 7.0)  # the open groove in the base for the tube and the lead side by side: width, depth
+I2C_IN = 100.0              # the I2C block, where the four wires end and the tube opens under its hood: in from
+                            # the perfboard's edge facing the cage, by the INA226 (an estimate)
+SENSOR_RANGE = 500.0        # Pa: the SDP810-500Pa's full scale, either way
+SENSOR_FLOW = (6.17e-7, 62.0)   # Sensirion's constants for an SDP8xx's own flow: q_c in kg/s, dp_c in Pa
+AIR_VISCOSITY = 1.82e-5     # Pa s, at 20 °C
+
 # ---- the pictures
 ELECTRONICS = (190.0, 90.0) # the electronics' box beside the cage: along, across (a place, not a size)
 
@@ -148,6 +203,79 @@ def below(top, thickness):
 
 def middle(pair):
     return (pair[0] + pair[1]) / 2
+
+
+def contraction(depth, radius):
+    """The slipstream's radius this far below a disc of this radius, as a share of the radius it
+    left the disc at.  Actuator-disc theory: the air speeds up from v at the disc to
+    v (1 + z / sqrt(z² + R²)) on the axis, and a stream tube narrows as its air speeds up."""
+    return math.sqrt(1 / (1 + depth / math.sqrt(depth ** 2 + radius ** 2)))
+
+
+def height_gap(low, high):
+    """How far apart two height ranges are; zero or less when they share some height."""
+    return max(high[0] - low[1], low[0] - high[1])
+
+
+def apart(across, up):
+    """The gap between two parts whose nearest faces are this far apart across and up: a part
+    beside another, sharing some of its height, is only as far away as across says."""
+    if across <= 0 and up <= 0:
+        return max(across, up)
+    return math.hypot(max(across, 0.0), max(up, 0.0))
+
+
+def barb_bands(face):
+    """A barb as (bottom, top, radius) bands, from its face at this height to its open end; a band
+    that tapers takes its larger radius, on the safe side."""
+    bands = []
+    for (low, low_across), (high, high_across) in zip(BARB, BARB[1:]):
+        if high > low:
+            bands.append((face + low, face + high, max(low_across, high_across) / 2))
+    return bands
+
+
+def collar(face):
+    """The barb's widest part, its collar: (bottom, top) above the base."""
+    widest = max(across for _, across in BARB)
+    heights = [distance for distance, across in BARB if across == widest]
+    return (face + min(heights), face + max(heights))
+
+
+def in_key_sweep(x_pair, across_pair, grow):
+    """Whether a rectangle seen from above, along the cell and across its line (unsigned, on the
+    probe's side), grown by this much, meets the sweep of the hex key's long arm: from the seat's
+    screw on that side, out of the support's side, as far either way as the slot's ends let it, as
+    long as the arm.  Tested on a 0.5 mm grid."""
+    pivot = CELL_HOLE_SPACING / 2
+    swing = math.atan2(SLOT[0] / 2, SUPPORT[0] / 2 - pivot)
+    low_x, high_x = min(x_pair) - grow, max(x_pair) + grow
+    low_y, high_y = min(across_pair) - grow, max(across_pair) + grow
+    steps_x = int(math.ceil((high_x - low_x) / 0.5))
+    steps_y = int(math.ceil((high_y - low_y) / 0.5))
+    for i in range(steps_x + 1):
+        x = low_x + (high_x - low_x) * i / steps_x
+        for j in range(steps_y + 1):
+            y = low_y + (high_y - low_y) * j / steps_y - pivot
+            if y > 0 and math.atan2(abs(x), y) <= swing and math.hypot(x, y) <= KEY_LONG:
+                return True
+    return False
+
+
+def plan_overlap(first, second):
+    """Whether two shapes seen from above share any area: each a ('box', x pair, across pair) or a
+    ('circle', x, across, radius), across unsigned on the probe's side."""
+    if first[0] == "circle" and second[0] == "box":
+        first, second = second, first
+    if first[0] == "box" and second[0] == "box":
+        return (min(first[1][1], second[1][1]) > max(first[1][0], second[1][0])
+                and min(first[2][1], second[2][1]) > max(first[2][0], second[2][0]))
+    if first[0] == "box":
+        _, x, y, radius = second
+        nearest_x = min(max(x, first[1][0]), first[1][1])
+        nearest_y = min(max(y, first[2][0]), first[2][1])
+        return math.hypot(x - nearest_x, y - nearest_y) < radius
+    return math.hypot(first[1] - second[1], first[2] - second[2]) < first[3] + second[3]
 
 
 def layout():
@@ -203,6 +331,50 @@ def layout():
     g["port"] = g["inner"] - MODULE[2]
     g["microphones"] = (("MIC_TOP", g["bands"][1][0] - rise), ("MIC_PLANE", plane),
                         ("MIC_BOTTOM", g["bands"][0][1] + rise))
+    # The wake probe: the SDP810 itself, barbs up, screwed by its ears to a tray, the tray on a post,
+    # the post in a socket in the base; one print, the tray and the post.  Heights: the P+ barb's open
+    # end, the mouth, at the cell's top; down the barb to the barbs' face; the body; its pins' face,
+    # with the pins and hooks under it in the tray's recess; the tray.  Along the cell: P+ on the
+    # motor's axis, P- SENSOR_BARBS[0] from it on the side P_MINUS_ALONG gives.  Across the cell's
+    # line the distances are unsigned, WAKE_SIDE giving the side: the barbs on WAKE_RADIUS, the body's
+    # long face nearer the line SENSOR_BARBS[1] nearer still, so that the body lies beyond the barbs.
+    g["wake_mouth"] = g["cell"][1]
+    g["wake_depth"] = plane - g["wake_mouth"]
+    g["barb_face"] = g["wake_mouth"] - BARB[-1][0]
+    g["sensor"] = below(g["barb_face"], SENSOR_BODY[2])
+    g["sensor_under"] = g["sensor"][0] - SENSOR_UNDER
+    g["tray"] = below(g["sensor"][0], TRAY)
+    g["minus_x"] = P_MINUS_ALONG * SENSOR_BARBS[0]
+    body_x = g["minus_x"] / 2
+    g["sensor_x"] = (body_x - SENSOR_BODY[0] / 2, body_x + SENSOR_BODY[0] / 2)
+    g["sensor_across"] = (WAKE_RADIUS - SENSOR_BARBS[1], WAKE_RADIUS - SENSOR_BARBS[1] + SENSOR_BODY[1])
+    g["pins_across"] = middle(g["sensor_across"]) + SENSOR_PINS[1]
+    g["pins_x"] = []
+    for step in (-1.5, -0.5, 0.5, 1.5):          # SDA, GND, VDD, SCL, from the P+ end
+        g["pins_x"].append(body_x + P_MINUS_ALONG * step * SENSOR_PINS[0])
+    g["collar"] = collar(g["barb_face"])
+    # The optional sleeve over the P+ barb's end: its cone runs from its sharp rim down to the barb's
+    # end at SLEEVE[1] across, so the rim stands that much higher.
+    tip = BARB[-1][1]
+    g["sleeve"] = (g["wake_mouth"] - SLEEVE[2],
+                   g["wake_mouth"] + (SLEEVE[0] - tip) / 2 / math.tan(math.radians(SLEEVE[1] / 2)))
+    # The P- tube: pushed onto its barb as far as the collar, then over in a half circle to the post's
+    # outer face, the side away from the cell's line, down it, and bent along the base into the
+    # groove, open on top, from the post to the base's edge, the tube on its side nearer the line and
+    # the lead beside it.  The post stands under the tray's far edge at the P- barb, inside the tube.
+    g["tube_down"] = WAKE_RADIUS + 2 * U_TURN
+    g["u_top"] = g["wake_mouth"] + U_TURN + TUBE[1] / 2
+    g["post_x"] = (g["minus_x"] - POST[0] / 2, g["minus_x"] + POST[0] / 2)
+    g["post_across"] = (g["tube_down"] - TUBE[1] / 2 - POST[1], g["tube_down"] - TUBE[1] / 2)
+    g["groove_across"] = (g["post_across"][1], g["post_across"][1] + PROBE_GROOVE[0])
+    g["tube_z"] = TUBE[1] / 2 - PROBE_GROOVE[1]
+    g["lead_across"] = g["groove_across"][1] - LEAD4 / 2
+    g["lead_z"] = LEAD4 / 2 - PROBE_GROOVE[1]
+    # The hex key's long arm, under the seat's screw heads: at its highest the short arm's tip is in a
+    # head; at its lowest the screw has backed out of its insert.
+    g["key_top"] = g["heads"][0] + KEY_IN_HEAD - KEY[1] + KEY[0]
+    g["key_band"] = (g["key_top"] - KEY[0] - INSERT[0], g["key_top"])
+    g["lift"] = POST[2] + 2                      # the probe lifted out of its socket, and 2 mm more
 
     failures = []
     # The slot: room round the heads, a tip left beyond it, and depth for the key's short arm
@@ -250,6 +422,108 @@ def layout():
         failures.append("the wall or the base does not fit the bed")
     if math.hypot(HOLDER[1], HOLDER[2] / 2) > g["inner"] - 1 - LOCKER[0] - 5:
         failures.append("the holder reaches the cage's lockers")
+    # The wake probe stands on the static side and touches nothing that moves: its P+ barb, and the
+    # sleeve when fitted, beside the seat, the cell and the motor; the P- tube's bend beside the seat
+    # and the motor; the body and the tray beside the support, under the cell's height.  The phase
+    # leads come down on the support's other side.
+    sleeve_radius = SLEEVE[0] / 2
+    widest = max(across for _, across in BARB) / 2
+    bend_in = math.hypot(g["minus_x"], WAKE_RADIUS) - TUBE[1] / 2      # the P- tube's nearest to the axis
+    bend_z = (g["collar"][1], g["u_top"])
+    seat_gaps, cell_gaps, motor_gaps = [], [], []
+    for low, high, radius in barb_bands(g["barb_face"]) + [(g["sleeve"][0], g["sleeve"][1], sleeve_radius)]:
+        seat_gaps.append(apart(WAKE_RADIUS - radius - SEAT[1] / 2, height_gap((low, high), g["seat"])))
+        cell_gaps.append(apart(WAKE_RADIUS - radius - CELL_SIZE[1] / 2, height_gap((low, high), g["cell"])))
+        motor_gaps.append(apart(WAKE_RADIUS - radius - MOTOR[1] / 2, height_gap((low, high), g["motor"])))
+    seat_gaps.append(apart(bend_in - SEAT[1] / 2, height_gap(bend_z, g["seat"])))
+    motor_gaps.append(apart(bend_in - MOTOR[1] / 2, height_gap(bend_z, g["motor"])))
+    cell_gaps.append(apart(g["sensor_across"][0] - CELL_SIZE[1] / 2, height_gap(g["sensor"], g["cell"])))
+    probe_z = (-POST[2], g["barb_face"])                     # the post's foot to the body's top
+    g["wake_gaps"] = (("seat", min(seat_gaps)), ("cell", min(cell_gaps)), ("motor", min(motor_gaps)),
+                      ("support", apart(g["sensor_across"][0] - SUPPORT[0] / 2,
+                                        height_gap(probe_z, (0.0, g["support_top"])))))
+    for name, gap in g["wake_gaps"]:
+        if gap < WAKE_CLEARANCE:
+            failures.append(f"the wake probe comes within {WAKE_CLEARANCE:g} mm of the {name}")
+    if WAKE_SIDE == LEADS_SIDE:
+        failures.append("the wake probe stands on the phase leads' side, where it meets their loop")
+    # A propeller turning counter-clockwise, seen from above, swirls its wake the same way: on the
+    # probe's side the air passes the mouth going towards -WAKE_SIDE along the cell.  P- and its tube
+    # stand downstream, where their own wake misses the mouth.
+    if P_MINUS_ALONG != -WAKE_SIDE:
+        failures.append("the P- barb's tube stands upstream of the mouth in a counter-clockwise propeller's swirl")
+    # The hex key's long arm sweeps a fan, at the heights key_band gives, out of the support's side.
+    # Whatever of the probe lies in it keeps the key out: then the probe comes out of its socket before
+    # the seat's screws are turned.
+    low_parts = ((g["sensor_x"], g["sensor_across"], (g["tray"][0], g["sensor"][1])),
+                 (g["post_x"], g["post_across"], (-POST[2], g["tray"][1])))
+    g["key_blocked"] = False
+    for x_pair, across_pair, z_pair in low_parts:
+        if height_gap(z_pair, g["key_band"]) < WAKE_CLEARANCE and in_key_sweep(x_pair, across_pair, KEY[0] / 2):
+            g["key_blocked"] = True
+    if g["key_blocked"] and not PROBE_OUT_FOR_KEY:
+        failures.append("the wake probe stands in the hex key's swing")
+    # It lifts straight out of its socket, by g["lift"], with nothing of the stand over any part of it
+    # in that height: each part seen from above against the seat, the motor, the largest propeller,
+    # the cell and the seat's screws, whose bottoms the lift must not reach.
+    probe_shapes = ((("box", g["sensor_x"], g["sensor_across"]), g["barb_face"]),
+                    (("circle", 0.0, WAKE_RADIUS, max(widest, sleeve_radius)), g["sleeve"][1]),
+                    (("circle", g["minus_x"], WAKE_RADIUS, widest), g["wake_mouth"]),
+                    (("box", (g["minus_x"] - TUBE[1] / 2, g["minus_x"] + TUBE[1] / 2),
+                      (WAKE_RADIUS - TUBE[1] / 2, g["tube_down"] + TUBE[1] / 2)), g["u_top"]),
+                    (("box", g["post_x"], g["post_across"]), g["tray"][1]))
+    heads = (CELL_HOLE_SPACING + SCREW_HEAD[1]) / 2
+    stand_shapes = (("the seat", ("circle", 0.0, 0.0, SEAT[1] / 2), g["seat"][0]),
+                    ("the motor", ("circle", 0.0, 0.0, MOTOR[1] / 2), g["motor"][0]),
+                    ("a propeller", ("circle", 0.0, 0.0, max(DIAMETERS) / 2), g["hub"][0]),
+                    ("the cell", ("box", g["cell_x"], (-CELL_SIZE[1] / 2, CELL_SIZE[1] / 2)), g["cell"][0]),
+                    ("the seat's screws", ("box", (-SCREW_HEAD[1] / 2, SCREW_HEAD[1] / 2), (-heads, heads)),
+                     g["heads"][0]))
+    for shape, top in probe_shapes:
+        for name, other, bottom in stand_shapes:
+            message = f"the wake probe does not lift out of its socket from under {name}"
+            if plan_overlap(shape, other) and bottom < top + g["lift"] and message not in failures:
+                failures.append(message)
+    # Its mouth samples every propeller's slipstream, bare and with the sleeve: inside its edge,
+    # outside the shadow of the hub and the motor under it, and short of the tip.  The tip check
+    # takes the mouth's centre: with the sleeve, a 50 mm propeller's rim nears its slipstream's edge.
+    for name, height, opening in (("the barb's", g["wake_mouth"], BARB_BORE[1]),
+                                  ("the sleeve's", g["sleeve"][1], SLEEVE[0])):
+        for d in DIAMETERS:
+            share = contraction(plane - height, d / 2)
+            if WAKE_RADIUS + opening / 2 > d / 2 * share:
+                failures.append(f"a {d} mm propeller's slipstream misses {name} mouth's outer edge")
+            if (WAKE_RADIUS - opening / 2) / share < max(HUB[1], MOTOR[1]) / 2:
+                failures.append(f"{name} mouth samples the shadow of a {d} mm propeller's hub and the motor")
+            if WAKE_RADIUS / share > WAKE_TIP * d / 2:
+                failures.append(f"{name} mouth samples a {d} mm propeller's tip")
+    # The sleeve: a cone 30° across or less from its sharp rim to the barb's end, a wall round the
+    # end, gripping only the end's straight part.
+    straight = 0.0
+    if BARB[-1][1] == BARB[-2][1]:
+        straight = BARB[-1][0] - BARB[-2][0]
+    if SLEEVE[1] > 30 or (SLEEVE[0] - tip) / 2 < BORE_WALL or not 0 < SLEEVE[2] <= straight:
+        failures.append("the sleeve is not a cone of 30° or less round the barb's end, on its straight part")
+    # The tray's recess takes the pins and their joints over a 2 mm floor; the post carries the tray's
+    # far edge, and the lead passes through its top to its outer face; the tube bends over to it
+    # without a kink.
+    if TRAY < SENSOR_UNDER + JOINT + 2:
+        failures.append("the tray's recess does not take the pins and their joints over a 2 mm floor")
+    if not SENSOR_BODY[2] + 2 <= SENSOR_SCREW[1] <= SENSOR_BODY[2] + TRAY - 1:
+        failures.append("the SDP810's screws do not reach 2 mm into the tray, or come out under it")
+    if g["post_across"][0] > g["sensor_across"][1] - 2 or LEAD4 + 2 * BORE_WALL > POST[0]:
+        failures.append("the post does not reach 2 mm under the tray, or the lead does not pass through its top")
+    if U_TURN < TUBE_BEND:
+        failures.append("the P- tube bends over to the post tighter than it can without a kink")
+    # The groove: the tube and the lead side by side in it, the base's floor 2 mm under it and under
+    # the post's socket; it passes the holder's side with 1 mm of print, and 3 mm from the wire
+    # channel's tie slots, CHANNEL_WIDE's width and 2 mm either side, as the plan draws them.
+    if TUBE[1] + LEAD4 + 0.5 > PROBE_GROOVE[0] or max(TUBE[1], LEAD4) + 0.5 > PROBE_GROOVE[1]:
+        failures.append("the P- tube and the lead do not lie side by side in their groove")
+    if max(PROBE_GROOVE[1], POST[2]) > BASE_THICKNESS - 2:
+        failures.append("the probe's groove or its post's socket leaves the base's floor thinner than 2 mm")
+    if g["groove_across"][0] < max(HOLDER[2] / 2 + 1, CHANNEL_WIDE[0] / 2 + 2 + 3):
+        failures.append("the probe's groove passes the holder with under 1 mm of print, or the tie slots within 3 mm")
     if failures:
         raise SystemExit("stand.py: " + "; ".join(failures))
     return g
@@ -273,6 +547,50 @@ def speed_for(diameter, grams, coefficient):
 def frequency(stiffness, grams):
     """A mass on a spring, in Hz."""
     return math.sqrt(stiffness / (grams / 1000)) / (2 * math.pi)
+
+
+def shortfall(length, pressure):
+    """How much lower a flow-through SDP8xx reads, as a share of its reading, through tubes of this
+    length in mm (both barbs' together) and TUBE's bore, at this pressure in Pa.  The sensor needs a
+    small flow, which loses pressure along the tube (Hagen-Poiseuille's law): Sensirion's formula,
+    in its differential pressure engineering guide, section 4.2.2,
+    https://sensirion.com/media/documents/C3059EE6/667E9FD4/DP_AN_Engineering_Guide_V1.0.pdf"""
+    flow, reference = SENSOR_FLOW
+    loss = 64 * length / 1000 * AIR_VISCOSITY * flow / (math.pi * (TUBE[0] / 1000) ** 4 * AIR_DENSITY * pressure)
+    epsilon = -loss * (math.sqrt(1 + 8 * pressure / reference) - 1)
+    return 1 / (1 + epsilon) - 1
+
+
+def sampling(height, opening, diameter):
+    """Where a mouth this high, its opening this wide, samples a propeller of this diameter: its depth
+    below the disc in radii, the radius on the disc its air came through and that radius's share of
+    R, the shares at the opening's two edges, and the slipstream's edge at its height."""
+    radius = diameter / 2
+    depth = PROPELLER_PLANE - height
+    share = contraction(depth, radius)
+    return (depth / radius, WAKE_RADIUS / share, WAKE_RADIUS / share / radius,
+            (WAKE_RADIUS - opening / 2) / share / radius, (WAKE_RADIUS + opening / 2) / share / radius,
+            radius * share)
+
+
+def covered(boxes, edge):
+    """The area in mm² of these boxes together, seen from above, (x pair, across pair) each, that lies
+    inside a circle of this radius round the motor's axis: counted on a 0.25 mm grid."""
+    step = 0.25
+    low_x, high_x = min(min(x) for x, _ in boxes), max(max(x) for x, _ in boxes)
+    low_y, high_y = min(min(y) for _, y in boxes), max(max(y) for _, y in boxes)
+    count = 0
+    for i in range(int(round((high_x - low_x) / step))):
+        x = low_x + (i + 0.5) * step
+        for j in range(int(round((high_y - low_y) / step))):
+            y = low_y + (j + 0.5) * step
+            if math.hypot(x, y) > edge:
+                continue
+            for x_pair, y_pair in boxes:
+                if min(x_pair) <= x <= max(x_pair) and min(y_pair) <= y <= max(y_pair):
+                    count += 1
+                    break
+    return count * step * step
 
 
 def figures(g, budget=False):
@@ -434,6 +752,63 @@ def figures(g, budget=False):
     f["lead_cuts_motor"] = []
     for back in (0, 1, 2):
         f["lead_cuts_motor"].append(MOTOR_LEADS[0] - back * PHASE_JOINT[1] + PHASE_JOINT[1])
+
+    # The wake probe.  For each propeller, where the bare barb's opening, and the sleeve's rim when
+    # it is fitted, sample it: sampling's depth, ring, shares and slipstream's edge.
+    f["wake"], f["wake_sleeve"] = {}, {}
+    for d in DIAMETERS:
+        f["wake"][d] = sampling(g["wake_mouth"], BARB_BORE[1], d)
+        f["wake_sleeve"][d] = sampling(g["sleeve"][1], SLEEVE[0], d)
+    # What the mouth's reading is set against: the average loading, thrust over the disc's area, in
+    # Pa, at each window's bottom and top, and at its top with C_T at the top of its spread.
+    f["loading"] = {}
+    f["heaviest"] = 0.0
+    for d in DIAMETERS:
+        area = math.pi * (d / 2000) ** 2
+        f["loading"][d] = (newtons(thrust(d, WINDOW_BOTTOM[d])) / area, newtons(thrust(d, WINDOW_TOP[d])) / area,
+                           newtons(thrust(d, WINDOW_TOP[d], heavy)) / area)
+        f["heaviest"] = max(f["heaviest"], f["loading"][d][2])
+    # The P- tube: on its barb from the collar to the end, over in its half circle to the post, down
+    # it to the bend into the groove, along the groove to the base's edge, down to the bench, on to
+    # the perfboard's edge facing the cage, where the microphones' sockets are, and in to the I2C
+    # block, where it opens under its hood; cut, like their leads, with LEAD_SLACK to a whole
+    # LEAD_STEP.  The P+ barb has no tube, so the line is the P- tube alone: how much lower the
+    # sensor reads through it, at the least and the greatest average loading of any window.
+    bench = g["outer"] + SOCKET_GAP - g["base_half"]
+    route = ((g["wake_mouth"] - g["collar"][1]) + math.pi * U_TURN + (g["wake_mouth"] - g["tube_z"] - TUBE_BEND)
+             + math.pi / 2 * TUBE_BEND + (g["base_half"] - g["minus_x"] - TUBE_BEND)
+             + (BASE_THICKNESS + g["tube_z"]) + bench + I2C_IN)
+    cut = LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP)
+    least, most = None, 0.0
+    for low, high, _ in f["loading"].values():
+        if least is None or low < least:
+            least = low
+        most = max(most, high)
+    f["tube"] = (route, cut, least, shortfall(cut, least), most, shortfall(cut, most))
+    # The four wires: from their joints at the pins' ends, through the tray's recess and the post's
+    # top to its outer face, down it with the tube, along the groove beside it and on to the I2C
+    # block; cut the same way.  Along the base they run lead_across from the cell's line, where the
+    # phase leads run.
+    route = (math.hypot(middle((g["pins_x"][0], g["pins_x"][-1])) - g["minus_x"], g["post_across"][1] - g["pins_across"])
+             + (g["sensor_under"] - g["lead_z"]) + (g["base_half"] - g["minus_x"])
+             + (BASE_THICKNESS + g["lead_z"]) + bench + I2C_IN)
+    f["lead"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
+    # The probe in the slipstream, seen from above at the body's top: the share of each propeller's
+    # slipstream there that the body covers, and that the body, the P- tube's bend and the post cover;
+    # and, crudely, the thrust it adds: the ground effect of a plane at the body's top, as above, in
+    # that share.
+    body = (g["sensor_x"], g["sensor_across"])
+    bend = ((g["minus_x"] - TUBE[1] / 2, g["minus_x"] + TUBE[1] / 2),
+            (WAKE_RADIUS - TUBE[1] / 2, g["tube_down"] + TUBE[1] / 2))
+    post = (g["post_x"], g["post_across"])
+    depth = PROPELLER_PLANE - g["barb_face"]
+    f["blockage"] = {}
+    for d in DIAMETERS:
+        edge = d / 2 * contraction(depth, d / 2)
+        area = math.pi * edge ** 2
+        share = covered([body], edge) / area
+        plane_gain = 1 / (1 - (d / 2 / (4 * depth)) ** 2) - 1
+        f["blockage"][d] = (edge, share, covered([body, bend, post], edge) / area, share * plane_gain)
     return f
 
 
@@ -461,6 +836,10 @@ def report(g, f, budget):
     row("cage: the gap under the wall, the wall, the lid",
         f"0 to {g['wall'][0]:.0f}, to {g['wall'][1]:.0f}, to {g['lid'][1]:.0f}")
     row("microphones", ", ".join(f"{name} {z:.0f}" for name, z in g["microphones"]))
+    row("the wake probe's mouth, the P+ barb's open end", f"{g['wake_mouth']:.1f}",
+        f"{WAKE_RADIUS:g} mm from the axis, {g['wake_depth']:.1f} mm below the propeller's plane")
+    row("the SDP810's body, its tray", f"{g['sensor'][0]:.2f} to {g['sensor'][1]:.1f}, {g['tray'][0]:.2f} to "
+        f"{g['tray'][1]:.2f}", f"its pins and hooks down to {g['sensor_under']:.2f}")
 
     group("The holder, the support and the wire channel")
     row("holder", f"{HOLDER[1] - HOLDER[0]:.0f} x {HOLDER[2]:.0f} mm, {g['pocket'][0]:.0f} mm tall",
@@ -617,6 +996,98 @@ def report(g, f, budget):
         f"the longest, {f['lead_longest']:.0f} mm, and {LEAD_SLACK:.0f} mm of slack; {verdict}; {how}")
     row("cut for home / set aside plugged in", f"{f['lead_cuts'][0]:.0f} / {f['lead_cuts'][1]:.0f} mm",
         "LEADS_STAY_PLUGGED chooses")
+
+    group(f"The wake probe: the SDP810-{SENSOR_RANGE:.0f}Pa in the cage, barbs up, its P+ barb's open end the "
+          "mouth (the contraction from actuator-disc theory)")
+    row("the mouth, the P+ barb's open end: from the axis", f"{WAKE_RADIUS:g} mm",
+        f"across the cell's line, on the side away from the phase leads; a Ø{BARB_BORE[0]:g} mm bore opening to "
+        f"Ø{BARB_BORE[1]:g} in a Ø{BARB[-1][1]:g} mm end")
+    row("its plane: above the base / below the disc", f"{g['wake_mouth']:.1f} / {g['wake_depth']:.1f} mm",
+        "at the cell's top")
+    row("the SDP810 (Sensirion's datasheet, the SDP81x)",
+        f"{SENSOR_BODY[0]:g} x {SENSOR_BODY[1]:g} x {SENSOR_BODY[2]:g} mm",
+        f"its barbs {BARB[-1][0]:g} mm long, {SENSOR_BARBS[0]:g} mm apart, {SENSOR_BARBS[1]:g} mm in from a long "
+        f"face; {SENSOR_MASS:g} g at most")
+    if P_MINUS_ALONG < 0:
+        towards = "towards the support's tip"
+    else:
+        towards = "towards the holder"
+    row("its P- barb, from P+ along the cell", f"{SENSOR_BARBS[0]:g} mm {towards}",
+        f"{math.hypot(g['minus_x'], WAKE_RADIUS):.1f} mm from the axis; downstream of the mouth in the swirl of "
+        "a propeller turning counter-clockwise seen from above")
+    row("its body: along the cell / across the line",
+        f"{g['sensor_x'][0]:.1f} to {g['sensor_x'][1]:.1f} / {g['sensor_across'][0]:.1f}-{g['sensor_across'][1]:.1f} mm",
+        f"{g['sensor'][0]:.2f}-{g['sensor'][1]:.1f} mm above the base, its pins and hooks under it to "
+        f"{g['sensor_under']:.2f}; the pins, SDA to SCL from the P+ end, {g['pins_x'][0]:.1f} to "
+        f"{g['pins_x'][-1]:.1f} along, {g['pins_across']:.2f} across")
+    row("the tray, under its pins' face", f"{TRAY:g} mm thick",
+        f"{g['tray'][0]:.2f}-{g['tray'][1]:.2f} mm above the base; the body screwed to it through its two holes, "
+        f"Ø{SENSOR_EARS[1]:g} and {SENSOR_EARS[0]:g} mm apart, by M{SENSOR_SCREW[0]:g} x {SENSOR_SCREW[1]:g} screws "
+        "into brass inserts; a recess under the pins for them, their joints and the wires, and pockets for its two "
+        "hooks")
+    row("the post, under the tray's far edge", f"{POST[0]:g} x {POST[1]:g} mm",
+        f"{g['post_x'][0]:.1f} to {g['post_x'][1]:.1f} along the cell, {g['post_across'][0]:.1f}-"
+        f"{g['post_across'][1]:.1f} across; its foot in a socket {POST[2]:g} mm deep, out of which it lifts; one "
+        "print with the tray")
+    row("the optional sleeve on the P+ barb's end", f"Ø{SLEEVE[0]:g} mm, a {SLEEVE[1]:g}° cone",
+        f"{g['sleeve'][1] - g['wake_mouth']:.1f} mm deep from its sharp rim to the barb's end, the rim "
+        f"{g['sleeve'][1]:.1f} mm above the base; it grips the end's last {SLEEVE[2]:g} mm")
+    row("read within 1 %: with the sleeve / the bare barb", f"±{OPEN_TUBE[0]:g}° / ±{OPEN_TUBE[1]:g}°",
+        "off the barb's axis (NACA Report 1303; the bare barb's an estimate)")
+    names, gaps = [], []
+    for name, gap in g["wake_gaps"]:
+        names.append(name)
+        gaps.append(f"{gap:.1f}")
+    row("gaps: " + " / ".join(names), " / ".join(gaps) + " mm", f"at least {WAKE_CLEARANCE:g} mm, the sleeve fitted")
+    if g["key_blocked"]:
+        verdict = "the probe stands in its swing: lift it out before the seat's screws are turned"
+    else:
+        verdict = "clear of the probe"
+    row("the hex key's long arm", f"{g['key_band'][0]:.1f}-{g['key_band'][1]:.1f} mm above the base",
+        f"{verdict}; it lifts {g['lift']:g} mm straight up out of its socket, nothing of the stand over it")
+    for d in DIAMETERS:
+        depth, sampled, share, inner, outer, edge = f["wake"][d]
+        row(f"{d} mm: the disc's ring the barb samples", f"{sampled:.1f} mm, {share:.2f} R",
+            f"its opening {inner:.2f}-{outer:.2f} R; {depth:.2f} R below the disc, where the slipstream's edge is "
+            f"{edge:.1f} mm from the axis")
+    for d in DIAMETERS:
+        depth, sampled, share, inner, outer, edge = f["wake_sleeve"][d]
+        row(f"{d} mm: the ring with the sleeve", f"{sampled:.1f} mm, {share:.2f} R",
+            f"its rim {inner:.2f}-{outer:.2f} R; {depth:.2f} R below the disc, the slipstream's edge "
+            f"{edge - WAKE_RADIUS - SLEEVE[0] / 2:.1f} mm past the rim")
+    for d in DIAMETERS:
+        low, high, heavy_high = f["loading"][d]
+        row(f"{d} mm: average loading T/A over its window", f"{low:.1f}-{high:.1f} Pa",
+            f"{WINDOW_BOTTOM[d]:,}-{WINDOW_TOP[d]:,} RPM; C_T +{SPREAD * 100:.0f} %: {heavy_high:.1f} Pa at the top")
+    row("the sensor's range", f"±{SENSOR_RANGE:.0f} Pa",
+        f"{SENSOR_RANGE / f['heaviest']:.1f} times the heaviest average loading, {f['heaviest']:.1f} Pa")
+    route, cut, least, least_short, most, most_short = f["tube"]
+    row(f"the P- tube, {TUBE[0]:g} mm bore, {TUBE[1]:g} mm outside", f"{route:.0f} mm, cut to {cut:.0f}",
+        f"bent over to the post's outer face at a radius of {U_TURN:g} mm, down it, along an open {PROBE_GROOVE[0]:g} x "
+        f"{PROBE_GROOVE[1]:g} mm groove {g['groove_across'][0]:.0f}-{g['groove_across'][1]:.0f} mm from the cell's "
+        f"line, past the holder and under the wall, to the I2C block, {I2C_IN:.0f} mm in from the perfboard's edge, "
+        f"where it opens under a hood; and {LEAD_SLACK:.0f} mm of slack")
+    row(f"through those {cut:.0f} mm the sensor reads low by", f"{least_short * 100:.1f} / {most_short * 100:.1f} %",
+        f"at {least:.1f} / {most:.1f} Pa (Sensirion's formula); the same in every run")
+    route, cut = f["lead"]
+    row("the four wires, as one lead", f"{route:.0f} mm, cut to {cut:.0f}",
+        f"from the pins through the tray and the post's top, down the post with the tube, beside it in the groove, "
+        f"{g['lead_across']:.0f} mm from the phase leads along the base, to the I2C block; and "
+        f"{LEAD_SLACK:.0f} mm of slack")
+    shares, totals, gains = [], [], []
+    for d in DIAMETERS:
+        edge, body, everything, gain = f["blockage"][d]
+        shares.append(f"{body * 100:.0f}")
+        totals.append(f"{everything * 100:.0f}")
+        gains.append(f"{gain * 100:.1f}")
+    sizes = " / ".join(f"{d}" for d in DIAMETERS)
+    row("the body seen from above, at its top", f"{SENSOR_BODY[0] * SENSOR_BODY[1]:.0f} mm²",
+        f"{PROPELLER_PLANE - g['barb_face']:.1f} mm under the disc, it covers " + " / ".join(shares)
+        + f" % of a {sizes} mm propeller's slipstream there; with the P- tube's bend and the post, "
+        + " / ".join(totals) + " %")
+    row("the thrust it adds, crudely", " / ".join(gains) + " %",
+        "the ground effect of a plane at its top, in the share it covers; the same in every run, and a sweep with "
+        "the probe lifted out measures it")
     return rows
 
 
@@ -687,6 +1158,21 @@ text {{ font-family: {FONT}; fill: #1b2631; }}
 .arrowhead {{ fill: #1d8348; }}
 .inset {{ fill: #ffffff; stroke: #1b2631; stroke-width: 1.2; }}
 .marker {{ fill: none; stroke: #1b2631; stroke-width: 1.2; }}
+"""
+
+# The wake probe's classes, added only to the pictures that draw it, so that the others stay as they were.
+PROBE_STYLE = """.probe { fill: #d6eaf8; stroke: #1f618d; stroke-width: 1; }
+.probehidden { fill: none; stroke: #1f618d; stroke-width: 1.2; stroke-dasharray: 4 2.5; }
+.sensor { fill: #34495e; stroke: #17202a; stroke-width: 1; }
+.sensorhidden { fill: none; stroke: #17202a; stroke-width: 1.2; stroke-dasharray: 4 2.5; }
+.bore { fill: #ffffff; stroke: none; }
+.tubefill { fill: #a3e4d7; stroke: #148f77; stroke-width: 1; }
+.tube { fill: none; stroke: #148f77; stroke-width: 2.2; stroke-linecap: round; }
+.tubehidden { fill: none; stroke: #148f77; stroke-width: 1.4; stroke-dasharray: 5 3; }
+.lead { fill: none; stroke: #1a5276; stroke-width: 2.2; stroke-linecap: round; }
+.slipstream { fill: none; stroke: #6c3483; stroke-width: 1.1; stroke-dasharray: 5 3; }
+.streamline { fill: none; stroke: #6c3483; stroke-width: 1.3; }
+.streamhead { fill: #6c3483; }
 """
 
 
@@ -810,6 +1296,7 @@ class Sheet:
         self.leaders = []
         self.texts = []
         self.title = title
+        self.style = ""
 
     def add(self, *items):
         for item in items:
@@ -854,7 +1341,8 @@ class Sheet:
         head = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width}" height="{self.height}" '
                 f'viewBox="0 0 {self.width} {self.height}">\n'
                 "<!-- Generated by tools/stand.py: do not edit. Change its parameters and run it again. -->\n"
-                f"<title>{escape(self.title)}</title>\n<style>{STYLE}</style>\n<defs>{''.join(self.defs)}</defs>\n")
+                f"<title>{escape(self.title)}</title>\n<style>{STYLE}{self.style}</style>\n"
+                f"<defs>{''.join(self.defs)}</defs>\n")
         return head + "\n".join(self.shapes + self.leaders + self.texts) + "\n</svg>\n"
 
 
@@ -943,6 +1431,125 @@ def draw_cage_section(view, g, sheet):
     sheet.add(view.box((-outer, -inner), (0, g["wall"][0]), "band"))
     sheet.add(view.box((-inner, -inner + TAB[0]), (0, TAB[1]), "band"))
     sheet.add(view.shape([(-r, z) for r, z in locker_outline(g)], "fixed"))
+
+
+def barb_outline(face, centre):
+    """A barb's outline seen from its side, in (across, height) millimetres: up one side from its
+    face at this height to its open end and down the other, round its axis at this distance."""
+    up, down = [], []
+    for distance, across in BARB:
+        up.append((centre + across / 2, face + distance))
+        down.append((centre - across / 2, face + distance))
+    return up + down[::-1]
+
+
+def probe_side(g, bottom):
+    """The wake probe seen from the side, along the cell's line, as (points, class) in drawing
+    order: the tray on its post, broken off at the bottom; the SDP810's body and its two barbs; and
+    the P- tube over the P- barb and up into its bend, which hides the bend's far leg."""
+    post, body, tray = g["post_x"], g["sensor_x"], g["tray"]
+    printed = [(post[0], bottom), (post[0], tray[0]), (body[0], tray[0]), (body[0], tray[1]), (body[1], tray[1]),
+               (body[1], tray[0]), (post[1], tray[0]), (post[1], bottom)]
+    sensor = [(body[0], g["sensor"][0]), (body[1], g["sensor"][0]), (body[1], g["sensor"][1]),
+              (body[0], g["sensor"][1])]
+    half = TUBE[1] / 2
+    tube = [(g["minus_x"] - half, g["collar"][1]), (g["minus_x"] + half, g["collar"][1]),
+            (g["minus_x"] + half, g["u_top"]), (g["minus_x"] - half, g["u_top"])]
+    return ((printed, "probe"), (sensor, "sensor"), (barb_outline(g["barb_face"], 0.0), "sensor"),
+            (barb_outline(g["barb_face"], g["minus_x"]), "sensor"), (tube, "tubefill"))
+
+
+def bend_outline(g, bottom, side):
+    """The P- tube seen along the cell, in (across, height) millimetres on the probe's side: up from
+    the barb's collar, over in its half circle to the post's outer face, and down it to this height."""
+    half, centre = TUBE[1] / 2, WAKE_RADIUS + U_TURN
+    outer, inner = [], []
+    for step in range(25):
+        angle = math.pi * step / 24
+        outer.append((side * (centre - (U_TURN + half) * math.cos(angle)),
+                      g["wake_mouth"] + (U_TURN + half) * math.sin(angle)))
+        inner.append((side * (centre - (U_TURN - half) * math.cos(angle)),
+                      g["wake_mouth"] + (U_TURN - half) * math.sin(angle)))
+    return ([(side * (WAKE_RADIUS - half), g["collar"][1])] + outer
+            + [(side * (g["tube_down"] + half), bottom), (side * (g["tube_down"] - half), bottom)]
+            + inner[::-1] + [(side * (WAKE_RADIUS + half), g["collar"][1])])
+
+
+def draw_probe_end(g, sheet, left, top, scale):
+    """The wake probe seen along the cell, cut through the motor's axis and seen from the electronics
+    side, its side to the right: beyond the cut, the post and the P- tube bent over to it; the stack
+    on the free end and the support's tip behind the slot; the SDP810 and its tray cut through, with
+    the P+ barb's bore and, dashed, the optional sleeve on its end; and each propeller's slipstream
+    narrowing from its tip (actuator-disc theory), with the air that reaches the mouth.  Returns the
+    view."""
+    span, heights = (-14.0, 54.0), (62.0, 156.0)
+    width, height = (span[1] - span[0]) * scale, (heights[1] - heights[0]) * scale
+    view = View(scale, left - span[0] * scale, top + heights[1] * scale)
+    side = WAKE_SIDE
+
+    def across(*distances):
+        """Distances from the cell's line, put on the probe's side, in the view's left-to-right order."""
+        placed = []
+        for value in distances:
+            placed.append(side * value)
+        return (min(placed), max(placed))
+
+    sheet.defs.append(f'<clipPath id="probe">{rect(left, top, width, height, "inset")}</clipPath>')
+    sheet.add(rect(left, top, width, height, "inset"), '<g clip-path="url(#probe)">')
+    plane = g["plane"]
+    sheet.add(line(*view(span[0], plane), *view(span[1], plane), "plane"),
+              line(*view(0, heights[0]), *view(0, heights[1]), "axis"))
+    # The slipstreams' edges, from each propeller's tip, marked on the plane, down past the mouth.
+    for d in DIAMETERS:
+        edge = []
+        for step in range(41):
+            z = plane - (plane - heights[0]) * step / 40
+            edge.append(view(side * d / 2 * contraction(plane - z, d / 2), z))
+        tip = view(side * d / 2, plane)
+        sheet.add(polyline(edge, "slipstream"), line(tip[0], tip[1] - 5, tip[0], tip[1] + 5, "streamline"))
+    # Beyond the cut: the post up to the tray's top, and the P- tube from its barb, behind the P+ barb,
+    # over to the post and down it.
+    sheet.add(view.box(across(*g["post_across"]), (heights[0], g["tray"][1]), "probe"),
+              view.shape(bend_outline(g, heights[0], side), "tubefill"))
+    # The stack and the support's tip behind the slot, as in the side views; the screws' heads cut through.
+    sheet.add(view.box((-SUPPORT[0] / 2, SUPPORT[0] / 2), (heights[0], g["support_top"]), "fixed"))
+    for centre in (-CELL_HOLE_SPACING / 2, CELL_HOLE_SPACING / 2):
+        sheet.add(view.box((centre - SCREW_HEAD[1] / 2, centre + SCREW_HEAD[1] / 2), g["heads"], "steel"))
+    sheet.add(view.box((-CELL_SIZE[1] / 2, CELL_SIZE[1] / 2), g["cell"], "cell"),
+              view.box((-SEAT[1] / 2, SEAT[1] / 2), g["seat"], "seat"),
+              view.box((-MOTOR[1] / 2, MOTOR[1] / 2), g["motor"], "motor"))
+    draw_adapter(view, g, sheet)
+    # The tray and the SDP810's body cut through, and the P+ barb cut through its axis, its bore
+    # white and chamfered at the open end; the sleeve's two walls dashed over the barb's end.
+    sheet.add(view.box(across(*g["sensor_across"]), g["tray"], "probe"),
+              view.box(across(*g["sensor_across"]), g["sensor"], "sensor"))
+    outline = []
+    for x, z in barb_outline(g["barb_face"], WAKE_RADIUS):
+        outline.append((side * x, z))
+    sheet.add(view.shape(outline, "sensor"))
+    bore, opening, mouth = BARB_BORE[0] / 2, BARB_BORE[1] / 2, g["wake_mouth"]
+    chamfer = mouth - (opening - bore)
+    sheet.add(view.shape([(side * (WAKE_RADIUS - bore), g["barb_face"]), (side * (WAKE_RADIUS + bore), g["barb_face"]),
+                          (side * (WAKE_RADIUS + bore), chamfer), (side * (WAKE_RADIUS + opening), mouth),
+                          (side * (WAKE_RADIUS - opening), mouth), (side * (WAKE_RADIUS - bore), chamfer)], "bore"))
+    tip, rim = BARB[-1][1] / 2, SLEEVE[0] / 2
+    for sign in (-1, 1):
+        sheet.add(view.shape([(side * (WAKE_RADIUS + sign * tip), g["sleeve"][0]),
+                              (side * (WAKE_RADIUS + sign * rim), g["sleeve"][0]),
+                              (side * (WAKE_RADIUS + sign * rim), g["sleeve"][1]),
+                              (side * (WAKE_RADIUS + sign * tip), mouth)], "probehidden"))
+    # The air the mouth reads, from the disc down: the middle propeller's.
+    middle_diameter = DIAMETERS[len(DIAMETERS) // 2]
+    start = WAKE_RADIUS / contraction(g["wake_depth"], middle_diameter / 2)
+    stream = []
+    for step in range(21):
+        z = plane - (plane - mouth - 2) * step / 20
+        stream.append(view(side * start * contraction(plane - z, middle_diameter / 2), z))
+    sheet.add(polyline(stream, "streamline"),
+              arrowhead(*stream[-1], math.atan2(stream[-1][1] - stream[-2][1], stream[-1][0] - stream[-2][0]),
+                        "streamhead", 6.0))
+    sheet.add("</g>", rect(left, top, width, height, "marker"))
+    return view
 
 
 def draw_microphones(view, g, sheet):
@@ -1062,9 +1669,11 @@ def draw_side(g):
 
 def draw_cell_view(g):
     """The holder, the cell and the support enlarged: the glued end, the 1 mm gap, the channel and
-    its pin, the motor on its seat, the phase leads' loop and the adapter."""
+    its pin, the motor on its seat, the phase leads' loop and the adapter; and the wake probe, dashed
+    behind the support, and drawn again seen along the cell."""
     sheet = Sheet(1000, 620, "The holder, the cell and the support",
-                  "Seen from the side, enlarged; what lies inside the prints is dashed.")
+                  "Seen from the side, enlarged; what lies inside or behind the prints is dashed.")
+    sheet.style = PROBE_STYLE
     view = View(4.5, 326, 799)
     bottom = 55.0
     # The support and the holder, broken off above the base.
@@ -1086,9 +1695,9 @@ def draw_cell_view(g):
                          "phasehidden"))
     sheet.add(view.trace([(CHANNEL_DOWN + 1, g["pocket"][0]), (CHANNEL_DOWN + 1, bottom + 1.5)], "cellhidden"))
     sheet.add(circle(*view(CHANNEL_DOWN, PIN[0]), PIN[1] / 2 * view.scale, "pin"))
-    # The plane, behind the stack.
+    # The plane, behind the stack, short of the probe's own picture.
     left, plane_y = view(-28, g["plane"])
-    right, _ = view(100, g["plane"])
+    right, _ = view(40, g["plane"])
     sheet.add(line(left, plane_y, right, plane_y, "plane"))
     # The cell, the screws' heads over the slot, the seat, the motor, the adapter.
     draw_cell(view, g, sheet)
@@ -1113,6 +1722,11 @@ def draw_cell_view(g):
         start_x = g["joints_x"][0] + index * PHASE_JOINT[1]
         sheet.add(view.box((start_x + 0.4, start_x + PHASE_JOINT[1] - 0.4),
                            (joint_low, joint_low + PHASE_JOINT[0]), "phasehidden"))
+    # The wake probe behind the support and the cell, dashed over them: its tray on its post, the
+    # SDP810 and its barbs, and the P- tube rising into its bend, which runs away from the cell's line.
+    hidden = {"probe": "probehidden", "sensor": "sensorhidden", "tubefill": "tubehidden"}
+    for points, css in probe_side(g, bottom + 1.5):
+        sheet.add(view.shape(points, hidden[css]))
 
     # The gap, enlarged in a circle above the beam.
     source = (24.0, g["support_top"] + SUPPORT[2] / 2)
@@ -1153,7 +1767,7 @@ def draw_cell_view(g):
     sheet.label(190, view(0, 80)[1] + 6, [f"support: {SUPPORT[2]:g} mm under the", "cell, one print with the",
                                           "holder and the base"], [view(g["support_x"][0], 75)], "end")
     sheet.label(190, view(0, 64)[1], ["slot across the support:", "the seat's screws are", "turned from here"],
-                [view(0, 74)], "end")
+                [view(0, middle((g["slot"][1], g["tray"][0])))], "end")
     sheet.label(view(0, 0)[0], view(0, middle(g["motor"]))[1] + 4, ["motor"], align="middle")
     sheet.label(view(0, 0)[0], view(0, middle(g["seat"]))[1] - 6, ["seat, the", "heat break"], align="middle",
                 css="small")
@@ -1168,6 +1782,47 @@ def draw_cell_view(g):
     sheet.label(right_x, view(0, 78)[1], ["wire channel (dashed): from", "the notch under the cell,",
                                           "down the holder, wider there,", "out along the base"],
                 [view(g["down_x"][1], 72)])
+    # Its leaders go to the P- tube and to the end of the P- barb's collar, both above the phase
+    # leads' leaders, which a leader to the body, lower down, would cross.
+    collar_end = g["minus_x"] - max(across for _, across in BARB) / 2
+    sheet.label(190, view(0, 116)[1], ["wake probe (dashed), behind", "the support: the SDP810,",
+                                       "barbs up, on its tray and", "post; its P- tube"],
+                [view(g["minus_x"] - TUBE[1] / 2, g["u_top"] - 3), view(collar_end, middle(g["collar"]))],
+                "end")
+
+    # The wake probe seen along the cell, beside the stack.
+    left, top, scale = 520, 94, 2.15
+    end = draw_probe_end(g, sheet, left, top, scale)
+    sheet.add(text(left, top - 20, "The wake probe, seen along the cell", "bold"),
+              text(left, top - 5, "cut at the motor's axis, seen from the electronics side", "small"))
+    side = WAKE_SIDE
+    if side > 0:
+        align = "start"
+    else:
+        align = "end"
+    for d in DIAMETERS:
+        foot = end(side * d / 2 * contraction(g["plane"] - 125, d / 2), 125)
+        sheet.label(foot[0] + 3 * side, foot[1] + 4, [f"{d}"], align=align, css="dimtext")
+    stream_start = WAKE_RADIUS / contraction(g["wake_depth"], DIAMETERS[len(DIAMETERS) // 2] / 2)
+    label_x = end(54, 0)[0] + 18
+    sheet.label(label_x, end(0, 152)[1] + 4,
+                ["the air the mouth reads left the", f"disc about {stream_start:.0f} mm out"],
+                [end(side * stream_start, g["plane"])])
+    largest = max(DIAMETERS)
+    sheet.label(label_x, end(0, 137)[1] + 4, ["the slipstreams' edges, dashed, from",
+                                              "the tips of " + ", ".join(f"{d}" for d in DIAMETERS[:-1])
+                                              + f" and {largest} mm propellers"],
+                [end(side * largest / 2 * contraction(g["plane"] - 137, largest / 2), 137)])
+    bend = math.radians(60)
+    sheet.label(label_x, end(0, 121)[1] + 4, ["the P- tube, from its barb behind P+,", "over to the post and down it"],
+                [end(side * (WAKE_RADIUS + U_TURN + (U_TURN + TUBE[1] / 2) * math.cos(bend)),
+                     g["wake_mouth"] + (U_TURN + TUBE[1] / 2) * math.sin(bend))])
+    sheet.label(label_x, end(0, 104)[1] + 4, ["the mouth, the P+ barb's open end, " f"{WAKE_RADIUS:g} mm",
+                                              f"from the axis, {g['wake_depth']:.0f} mm under the plane;",
+                                              "dashed, the optional sleeve"],
+                [end(side * (WAKE_RADIUS + SLEEVE[0] / 2), g["sleeve"][1])])
+    sheet.label(label_x, end(0, 81)[1] + 4, ["the SDP810 cut through, on its tray"],
+                [end(side * (g["sensor_across"][1] - 3), middle(g["sensor"]))])
     # A scale bar.
     bar_left, bar_y = 726, 596
     sheet.add(line(bar_left, bar_y, bar_left + 10 * view.scale, bar_y, "dimension"),
@@ -1283,10 +1938,12 @@ def draw_cage(g):
 
 
 def draw_plan(g):
-    """The stand from above: which side the microphones are on, the electronics side."""
+    """The stand from above: which side the microphones are on, the electronics side, and the wake
+    probe with the way out of its tube and its wires."""
     sheet = Sheet(1000, 560, "The stand from above",
-                  "The lid is not drawn. Every cable leaves the cage on one side, towards the electronics, "
-                  "and the microphones are on that side.")
+                  "The lid is not drawn. Every cable and the P- tube leave the cage on one side, towards the "
+                  "electronics, and the microphones are on that side.")
+    sheet.style = PROBE_STYLE
     view = View(1.05, 360, 330)
     inner, outer, half = g["inner"], g["outer"], g["base_half"]
     sheet.add(view.box((-half, half), (-half, half), "baseplan"))
@@ -1328,12 +1985,31 @@ def draw_plan(g):
                           (inside_right, narrow), (inside_left, narrow), (inside_left, wide), (left, wide)], "cell"))
     sheet.add(circle(*view(0, 0), MOTOR[1] / 2 * view.scale, "motor"),
               circle(*view(0, 0), 50 * view.scale, "discplan"))
+    # The wake probe: its groove along the base, dashed; the post's part beyond the SDP810's body,
+    # which hides the tray; the optional sleeve's rim round the P+ barb's open end, the mouth; and the
+    # P- tube from its barb over to the post.
+    side = WAKE_SIDE
+
+    def placed(pair):
+        """Distances from the cell's line, put on the probe's side."""
+        return (side * pair[0], side * pair[1])
+
+    mouth_y = side * WAKE_RADIUS
+    sheet.add(view.box((g["post_x"][0], half), placed(g["groove_across"]), "hidden"),
+              view.box(g["post_x"], placed(g["post_across"]), "probe"),
+              view.box(g["sensor_x"], placed(g["sensor_across"]), "sensor"),
+              circle(*view(0, mouth_y), SLEEVE[0] / 2 * view.scale, "probe"),
+              circle(*view(0, mouth_y), BARB_BORE[1] / 2 * view.scale, "port"),
+              view.box((g["minus_x"] - TUBE[1] / 2, g["minus_x"] + TUBE[1] / 2),
+                       placed((WAKE_RADIUS - TUBE[1] / 2, g["tube_down"] + TUBE[1] / 2)), "tubefill"))
     # The wires in the base's channel out to the edge, the tie point, the microphone, its leads,
-    # the electronics.
+    # the electronics; the P- tube and the probe's lead along their groove.
     sheet.add(view.box((HOLDER[1], half), (-CHANNEL_WIDE[0] / 2, CHANNEL_WIDE[0] / 2), "hidden"))
     box_x = (g["outer"] + SOCKET_GAP, g["outer"] + SOCKET_GAP + ELECTRONICS[0])
     sheet.add(view.trace([(HOLDER[1], -1.2), (box_x[0], -1.2)], "phase"),
-              view.trace([(HOLDER[1], 1.2), (box_x[0], 1.2)], "cellwire"))
+              view.trace([(HOLDER[1], 1.2), (box_x[0], 1.2)], "cellwire"),
+              view.trace([(g["minus_x"], side * g["tube_down"]), (box_x[0], side * g["tube_down"])], "tube"),
+              view.trace([(g["minus_x"], side * g["lead_across"]), (box_x[0], side * g["lead_across"])], "lead"))
     for offset in (8.0, 10.0, 12.0):
         sheet.add(view.trace([(g["inner"], offset), (box_x[0], offset)], "micwire"))
     tie_x = half - TIE
@@ -1368,6 +2044,13 @@ def draw_plan(g):
                 [view(half + 10, 10)], css="bold")
     sheet.label(view(outer + 30, 0)[0], view(0, -62)[1], ["tie point: a cable tie round", "the cell's extension"],
                 [view(tie_x, -CHANNEL_WIDE[0] / 2 - 1.5)], css="small")
+    # The first line short, clear of the locker over its end.
+    sheet.label(view(-93, 0)[0], view(0, side * 112)[1], ["wake probe: the SDP810,",
+                                                          "barbs up, on a post, its P+ barb's",
+                                                          f"open end the mouth, {WAKE_RADIUS:g} mm from the",
+                                                          "axis; the P- tube and the four wires",
+                                                          "down the post, along a groove in the base"],
+                [view(0, mouth_y)], css="small")
     return sheet
 
 

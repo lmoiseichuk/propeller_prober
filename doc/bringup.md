@@ -16,11 +16,11 @@ After the [first power-on](assembly.md#9-first-power-on) the board serves
 ## Before the first run
 
 The board needs the charger's current and a tested card; the procedures below then fill the device's
-[config.json](protocol.md#configjson) with the ESC's settings, the calibration, the shunt, the pole
-pairs, the lowest steady speed, the 5 V test, the loop's gains, the microphones' offsets, the
-stand's modes, kv and the Wi-Fi heartbeat. **The charger's current** at each voltage it offers goes
-from its label into `charger_current_ma` on the device page: `arm` sets the stand's current and
-power limits from it ([protocol.md](protocol.md#the-supply)).
+[config.json](protocol.md#configjson) with the ESC's settings, the calibration, the shunt, the wake
+probe's place, the pole pairs, the lowest steady speed, the 5 V test, the loop's gains, the
+microphones' offsets, the stand's modes, kv and the Wi-Fi heartbeat. **The charger's current** at
+each voltage it offers goes from its label into `charger_current_ma` on the device page: `arm` sets
+the stand's current and power limits from it ([protocol.md](protocol.md#the-supply)).
 
 **The console** is the Python tool on a computer's USB ([protocol.md](protocol.md#transport)), on
 the lead [pinmap.md](pinmap.md#the-host-usb-and-wi-fi) gives for the charger in or out; the same
@@ -28,12 +28,15 @@ computer runs the [analyzer](analysis.md#the-analyzer). Hands go on the stand on
 out ([readme.md](readme.md#safety)), and the cage lifts off only with its three microphone plugs out
 ([protocol.md](protocol.md#using-the-stand)).
 
-**The card** is formatted on a computer by the SD Association's SD Memory Card Formatter as one
-FAT32 volume with 32 KB clusters, labelled, and pushed into its slot with the board unplugged.
+**The card**, a 128 GB microSDXC, comes as exFAT, which ESP-IDF leaves out of its FatFs
+([Espressif](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/storage/fatfs.html#optional-exfat-support)).
+It becomes one FAT32 volume with 64 KB clusters, the largest, for an 8 MB FAT, which FatFs scans
+when told not to trust the card's free count: `mkfs.fat -F 32 -s 128` on Linux, as the SD
+Association's formatter and Windows' own make none this large. It goes in with the board unplugged.
 
 | Do | Expect | If not |
 |---|---|---|
-| `card test size_mb=100`: 100 MB written and read back | `write_mb_per_s` 2 or more, so that a dwell's recordings reach the card while the next point settles; `longest_write_ms` under the 250 ms a card may take ([protocol.md](protocol.md#audio)) | format it again with the overwrite option, then try another card |
+| `card test size_mb=100`: 100 MB written and read back | `write_mb_per_s` 2 or more, so that a dwell's recordings reach the card while the next point settles; `longest_write_ms` under the 250 ms a card may take ([protocol.md](protocol.md#audio)) | erase it with the SD Association's formatter and its overwrite option, make it FAT32 again, then try another card |
 | Power cuts, since unplugging the charger is the hard stop: `record id=1 duration_ms=2000`, then ten times `record id=<2 to 11> duration_ms=30000`, the charger unplugged each time between its `recorded` and `saved` lines | the board boots and the card mounts each time; afterwards, in a card reader, `fsck.vfat -n` finds no errors and recording 1's three files are whole, 288,512 bytes each | twice unmountable: retire the card; errors on a second card too: the firmware's order of writes |
 
 ## The ESC's settings
@@ -60,11 +63,11 @@ against which the board weighs the propeller ([protocol.md](protocol.md#using-th
 1. The charger out: `get cell_rating_g` answers `cell_rating_g=100`, the TAL221's rating; if not,
    `set cell_rating_g=100` first, since a change clears the calibration.
 2. Lift the motor assembly off the cell's free end: holding the seat, so that the beam takes no push
-   or twist, turn its two screws out with a 2.5 mm hex key from the support's slot
-   ([stand.md](stand.md#the-motor-on-the-cell)); free its leads from under the channel's pin, parted
-   at their bullets. Weigh it on a calibrated 0.01 g scale, the leads past their slack loop laid on
-   a block as high as the pan, so that the scale carries what the cell does: the motor and its loop,
-   its seat, all their screws, the propeller adapter with its washer and nut; no propeller.
+   or twist, turn its two screws out with a 2.5 mm hex key from the support's slot, the wake probe
+   lifted out ([stand.md](stand.md#the-motor-on-the-cell)); free its leads from under the channel's
+   pin, parted at their bullets. Weigh it on a calibrated 0.01 g scale, the leads past their slack
+   loop laid on a block as high as the pan, so the scale carries what the cell does: the motor and
+   its loop, its seat, all their screws, the adapter with its washer and nut; no propeller.
 3. Rest it on the base, clear of the cell, and send `zero duration_ms=5000`. Lead its leads back
    under the pin, join their bullets, screw it back, and send `average duration_ms=10000`.
 4. `set counts_per_gram=<value> moving_mass_g=<grams> empty_counts=<counts>`, then `save`: the
@@ -89,6 +92,12 @@ The INA226's current comes from the shunt's value, the R010 fitted in the build
 ([assembly.md](assembly.md#6-the-ina226)): `get shunt_milliohm` answers `shunt_milliohm=10`, the
 default; for another shunt, `set shunt_milliohm=<its value>` and `save`. The ESC's idle current
 checks it ([First turns and stops](#first-turns-and-stops)). **Leaves in config.json:** the value.
+
+## The wake probe
+
+| Do | Expect | If not |
+|---|---|---|
+| The charger out, the board on a computer's USB, the cage off, the probe home in its socket: the mouth's place measured at the P+ barb's end, sleeve or not ([stand.md](stand.md#the-holder-the-cell-and-the-support)); `show telemetry=on`, then a gentle blow at the mouth from a hand's breadth | the place as stand.md gives it, or typed on the device page as `wake_radius_mm` and `wake_height_mm`; `wake_pa` rising with each breath and falling back; a hard blow pins it near +546 Pa, with a `wake_full_scale` warning, harmlessly | negative: the tube on P+, the barb opposite the "1", instead of on P-, at the "1" ([pinmap.md](pinmap.md#the-sdp810)); unchanged: the P- tube kinked or its end closed, so that no air passes the sensor; `-` with a `wake_silent` warning: the SDP810's lead |
 
 ## First turns and stops
 
@@ -236,5 +245,6 @@ adapter shows a slip; the rules of [readme.md](readme.md#safety) hold throughout
 | The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
 | The same with the cage lifted off and set beside the base, its microphones unplugged (a `microphone_silent` warning each, and no sound watch), the first as its base; nobody near, the operator on the pages out of the rotor plane | the report's thrust and power deltas: the cage's effect, the same in every run of one diameter | — |
 | The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the setup page, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,000 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
+| The first experiment's setup again, three sweeps, no trip; in one dwell, a cup set over P-'s hood for a few seconds, `show telemetry=on` | points.csv's `wake_pa` within about ±0.5 Pa at the zeros, positive and rising with speed at every dwell; in the analyzer, its ratio to the average loading ([analysis.md](analysis.md#thrust-and-efficiency)) the same from sweep to sweep within a few percent; telemetry's `wake_pa` with no step under the cup; no `i2c` warning or `i2c_error` flag | a zero off: a draught at P-'s hood; negative: the tube on the wrong barb; near zero throughout: the probe lifted out, the P- tube kinked or its end sealed, or the mouth out of the wake; a drifting ratio: a leak at the P- barb, or the probe not home in its socket; a step under the cup: the cage's outflow reaches P-, so turn the hood's opening away; an `i2c` warning: the SDP810's lead too near the phase leads, or a poor joint on it |
 
 **Leaves in the device's config.json:** nothing; the experiments and their reports stay on the card.

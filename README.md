@@ -6,15 +6,14 @@ of speeds held in turn, up and then down. It is built for iterations of 3D-print
 
 ## How it works
 
-The motor stands on the free end of a single bar load cell, axis vertical, with the propeller on
-top pulling up: thrust unloads the cell, and a propeller that comes off flies up into the lid of
-the cage, a printed lattice that stands over the motor and the cell like an upside-down bin and
-carries the microphones. The electronics sit on the bench outside: the board, and a perfboard with
-the PD trigger, the ESC, the cell's amplifier and the power monitor; only the motor's, the cell's
-and the microphones' leads go into the cage. Each speed of a sweep is held for a dwell, 10 s by
-default; the board averages thrust, power and speed over every dwell, records the sound and
-measures its level, and compares the experiment with a base, any saved experiment
-([the base](doc/protocol.md#the-base)).
+The motor stands on the free end of a single bar load cell, axis vertical, with the propeller on top
+pulling up: thrust unloads the cell, and a propeller that comes off flies up into the lid of the
+cage, a printed lattice that stands over the motor and the cell like an upside-down bin and carries
+the microphones. The electronics sit on the bench outside: the board, and a perfboard with the PD
+trigger, the ESC, the cell's amplifier and the power monitor; the cage holds only one more part, the
+wake's pressure sensor. Each speed of a sweep is held for a dwell, 10 s by default; the board
+averages thrust, power and speed over every dwell, records the sound and measures its level, and
+compares the experiment with a base, any saved experiment ([the base](doc/protocol.md#the-base)).
 
 ![The stand from the side](doc/stand_overview.svg)
 
@@ -28,12 +27,13 @@ measures its level, and compares the experiment with a base, any saved experimen
 - **Power:** an INA226 on the ESC's supply: the voltage, and the current of the ESC and the motor.
 - **Sound:** three I2S MEMS microphones (INMP441 class) on the cage's wall, one at each height, each
   on its own lead and its own I2S bus.
+- **Wake pressure:** an SDP810-500Pa differential pressure sensor in the wake, its P- in still air.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Supply:** a USB-C PD charger, and a PD trigger that asks it for one voltage, 9 V by default
   ([the supply](doc/protocol.md#the-supply)); a small panel voltmeter shows what the trigger
   delivers; a Mini360 step-down converter and a diode feed the board.
-- **Storage:** a 32 GB microSD card: [config.json](doc/protocol.md#configjson) and the experiments.
+- **Storage:** a 128 GB microSD card: [config.json](doc/protocol.md#configjson) and the experiments.
 - **Clients:** a browser on the stand's own Wi-Fi access point is the working interface: setup,
   runs, results and STOP. A computer on the board's USB, with the Python tool, is for debugging the
   firmware, testing and deep analysis.
@@ -79,10 +79,10 @@ what is still to measure is in [open questions](doc/readme.md#open-questions).
 | Page | Holds |
 |---|---|
 | [doc/readme.md](doc/readme.md) | the design and the method: what is measured, the numbers to expect, resolution, comparing propellers, sound, printed-propeller strength, safety, risks, open questions |
-| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the motor on the cell, the cage, the microphones' places and the propeller mount, with the stand's dimensions and checks |
-| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the HX711, the microphones, the host, grounds and levels |
+| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the motor on the cell, the cage, the microphones' places and the propeller mount, with the stand's dimensions and checks |
+| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the HX711, the microphones, the host, grounds and levels |
 | [doc/assembly.md](doc/assembly.md) | the parts list, and the build in stages, each with its steps and checks, to the first power-on |
-| [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the ESC's settings, calibration, first turns and stops, the pole count, the speed loop, the microphones, the tap test, the first baseline, the watch, the cage's effect |
+| [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the ESC's settings, calibration, the shunt, the wake probe, first turns and stops, the pole count, the speed loop, the microphones, the tap test, the first baseline, the watch, the cage's effect |
 | [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
 | [doc/analysis.md](doc/analysis.md) | the analysis: what an experiment collects, what the board computes and why only that, and what the host's analyzer computes from the ZIP packs: thrust and efficiency, acoustics, diagnostics, comparisons |
 

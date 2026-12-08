@@ -16,12 +16,13 @@ index ([download](protocol.md#download)).
 | Thrust | the HX711's counts, 10 a second ([pinmap.md](pinmap.md#the-hx711-and-the-load-cell)) | every sample in telemetry.csv; each window's thrust, mean count and standard deviation in points.csv | thrust, net lift, the cell's drift and scatter |
 | Speed | the ESC's electrical period over DShot, about 1,000 replies a second, ÷ `pole_pairs` | each telemetry line's mean, 20 lines a second ([telemetry](protocol.md#telemetry-and-status-lines)); each window's mean | the x axis, the coefficients, the shaft's angle |
 | Voltage, current, power | the INA226, a result every 67.7 ms ([the board's analysis](protocol.md#analysis)) | its registers in telemetry.csv; each window's means, V × I, and V × I less the ESC's idle draw | efficiency, the motor model |
+| The wake's pressure | the SDP810 in the cage, its P+ barb's open end the mouth in the wake, P- tubed out to still air, read at least 50 times a second; the ring of the disc it samples, per diameter, in [stand.md](stand.md#the-holder-the-cell-and-the-support); at 50 mm the bare barb's opening reaches 0.89 R and a sleeve's rim 0.98 R, by the slipstream's edge, where the tip vortices pass | each telemetry line's mean in telemetry.csv; each window's mean and standard deviation in points.csv | the local loading ([below](#thrust-and-efficiency)) |
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
-| The silence; the zeros | sound with the motor still; the cell and the idle current before, at the turn and after each sweep | audio/; points.csv | the backgrounds, the zero lines, the idle draw |
+| The silence; the zeros | sound with the motor still; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/; points.csv | the backgrounds, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 
 [Sizes](protocol.md#audio): 4.32 MB a 10 s dwell, about 100 MB a 23-point sweep, nearly all of it
-sound. **Not collected**: torque, air pressure, a mark on the shaft, vibration beyond the cell's
+sound. **Not collected**: torque, ambient pressure, a mark on the shaft, vibration beyond the cell's
 scatter, sound in the ramps; so shaft power, air density and the shaft's angle are estimates.
 
 ## What the board computes
@@ -63,6 +64,14 @@ hub, or air recirculating in the room, which raised some of a rotor's harmonics 
 closed chamber (Stephenson and others). Means across sweeps carry 95 % intervals (Student's t),
 differences between experiments intervals for unequal scatter (Welch's t-test); a propeller
 remounted and measured again gives the scatter between mountings, which comparisons include.
+
+**Local loading.** The mouth faces up into the wake: by momentum theory its total-pressure rise is
+the **local loading** of the disc's ring that air came through, further out as the wake contracts
+([per diameter](#what-is-collected)). Its **ratio** to the average, thrust over area, is that ring's
+share: at equal thrust and diameter it tells apart blades that load the disc differently. Cautions:
+swirl meets the mouth at about 10-30° (estimated) and adds 1-12 %; the barb reads to 1 % within
+about ±20°, a coned sleeve ±28° (Gracey); turbulence adds a few percent, which no dwell removes; the
+motor and seat bend the wake's core, so the ring is estimated; the probe sounds in each wake.
 
 ### Acoustics
 
@@ -242,6 +251,7 @@ and after every firmware change; the filter is checked once against IEC 61672-1'
 - Antoni, 2009, "Cyclostationarity by examples": <https://doi.org/10.1016/j.ymssp.2008.10.010>
 - Davis and Mermelstein, 1980, mel-frequency cepstral coefficients: <https://doi.org/10.1109/TASSP.1980.1163420>
 - Bendat and Piersol, Random Data, 4th edition, 2010: <https://doi.org/10.1002/9781118032428>
+- Gracey, "Wind-tunnel investigation of a number of total-pressure tubes at high angles of attack", NACA Report 1303, 1957: <https://ntrs.nasa.gov/citations/19930092297>
 - Gutin, "On the sound field of a rotating propeller", NACA TM 1195, 1948: <https://ntrs.nasa.gov/citations/20030068996>
 - Curle, 1955, aerodynamic sound and solid boundaries: <https://doi.org/10.1098/rspa.1955.0191>
 - Brooks, Pope and Marcolini, "Airfoil self-noise and prediction", NASA RP-1218, 1989: <https://ntrs.nasa.gov/citations/19890016302>

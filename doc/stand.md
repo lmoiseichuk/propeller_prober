@@ -19,9 +19,9 @@ The holder, the cables and the microphones are all on one side: the side facing 
 
 ## The holder, the cell and the support
 
-![The holder, the load cell, the support and the motor, enlarged](stand_cell.svg)
+![The holder, the load cell, the support, the motor and the wake probe, enlarged](stand_cell.svg)
 
-*The cell's mount seen from the side; the circle magnifies the gap under the cell.*
+*The cell's mount from the side; the circle magnifies the gap under it; right, the wake probe.*
 
 **The holder** is a post 40 × 60 mm, 96 mm tall. The cell's fixed end, the end its cable leaves
 from, sits on its top in a pocket with 4 mm walls at its near face, glued by the end block only
@@ -53,6 +53,16 @@ leads end. A printed pin, 3 mm across, crosses the channel in the holder over th
 pull on a cable outside stops short of the cell and the motor. A cable tie through the base's tie
 point, 5 mm in from its edge, grips the extension's jacket, so that a pull on it stops before the
 splice. From the motor to the base's edge the phase leads run about 280 mm, the cell's cable 230 mm.
+
+**The wake probe.** The SDP810-500Pa stands barbs up in the cage on a post, its P+ barb's open end
+the mouth: at the cell's top, 102 mm above the base, 15 mm from the axis across the cell's line, as
+far from the seat as a 50 mm propeller's slipstream allows. As the wake contracts, it samples the
+disc 20 mm out: 0.39 R of a 100 mm propeller, 0.53 R of a 75 mm, 0.82 R of a 50 mm. The bare barb
+reads to 1 % within about ±20° of its axis, a sleeve coned 30° to a sharp rim, to ±28°: recommended
+for the swirl's 10-30°. P-, downstream in the swirl, is tubed with the four wires down the post,
+along a groove and under the wall to the I2C block, its end under a hood: 600 mm of tube, 550 of
+wire. The body covers 12-18 % of the slipstream, adding noise and some thrust, alike every run; the
+probe, in the hex key's swing, lifts out before the seat's screws turn, and for the quietest runs.
 
 ## The motor on the cell
 
@@ -97,7 +107,7 @@ full throttle on 9 V. Nothing may pass through; dented or cracked bars are allow
 
 ![The stand from above, the electronics to the right](stand_plan.svg)
 
-*The stand from above, lid left out: the cables and the microphones are on the electronics side.*
+*From above, lid left out: the cables, the P- tube and the microphones are on the electronics side.*
 
 The three microphones sit inside the wall, one above the other, on the electronics side:
 

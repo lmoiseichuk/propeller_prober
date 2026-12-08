@@ -60,7 +60,7 @@ steps of 1,000, down offset 500: 12 points up and 11 down, about 6.5 minutes (an
 | Finding | When |
 |---|---|
 | Refused | a top above the propeller's strength limit ([readme.md](readme.md#printed-propeller-strength)); in a baseline, a top above 23,000 RPM, the highest a planned propeller uses, or above 90 % of `supply_top_rpm`; no clock; no card; less free space than the experiment plus 64 MB; `pole_pairs` or the calibration not set; over 60 points in a leg; a field out of range |
-| Warned | a top above `supply_top_rpm`; a start below 1.2 times the motor's lowest steady speed; a point whose rotation frequency, or one of its first three blade-passing harmonics, is within 5 % of a mode of the stand; a base whose conditions differ: the date (over 30 days), the room temperature (over 5 °C, if both were typed), the supply setting, the firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a microphone reading only zeros, as an unplugged one does; a weighed mass under −0.5 g or over 20 g (a foreign object, a lead caught, a stale calibration), over 0.5 g in a baseline or under 0.3 g with a propeller |
+| Warned | a top above `supply_top_rpm`; a start below 1.2 times the motor's lowest steady speed; a point whose rotation frequency, or one of its first three blade-passing harmonics, is within 5 % of a mode of the stand; a base whose conditions differ: the date (over 30 days), the room temperature (over 5 °C, if both were typed), the supply setting, the firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a microphone reading only zeros, as an unplugged one does; the SDP810 not answering, the experiment then running without the wake's pressure; a weighed mass under −0.5 g or over 20 g (a foreign object, a lead caught, a stale calibration), over 0.5 g in a baseline or under 0.3 g with a propeller |
 
 ### Steps
 
@@ -68,11 +68,11 @@ steps of 1,000, down offset 500: 12 points up and 11 down, about 6.5 minutes (an
 |---|---|
 | 0. Silence | once, first: each microphone records a dwell's length, the motor still and the ESC unarmed, and the propeller is weighed |
 | 1. Arm | zero throttle for `arm_ms` (the ESC arms after about 1 s), while the board sets `speed_cap_rpm` to the top × 1.03 and its limits from the supply ([The supply](#the-supply)) |
-| 2. Zero before | the motor still for 3 s, then the cell and the current, the armed ESC's idle draw, averaged for 5 s |
+| 2. Zero before | the motor still for 3 s, then the cell, the wake's pressure and the current, the armed ESC's idle draw, averaged for 5 s |
 | 3. The up leg | point by point: **ramp** to the target; **settle**, the 0.5 s mean speed within ±0.5 % of it for 2 s (not in 15 s: the target is sent again, then the point is flagged `unsettled` and the leg goes on); **dwell**, one recording `dwell_s` long, **10 s by default, 5 to 30 s**, thrust, power and speed averaged over exactly its window; **save**, during the next settle: the WAV files, then the analysis, which the next dwell waits for, so that a slow card lengthens a settle and costs no sample |
 | 4. Turn | `speed rpm=0`, and the motor coasts; once the speed reads 0, 3 s more, then a zero |
 | 5. The down leg | as step 3; then **the zero after**, as at the turn, which starts the next sweep; after the last, `disarm`, the results and the report; zeros more than 0.1 g apart flag the sweep `zero_drift` |
-| The zero line | runs straight from each zero to the next: thrust = (zero − raw) ÷ `counts_per_gram`, as thrust unloads the cell, and zeros taken with the propeller on and still keep its and the motor's weight out of the thrust |
+| The zero line | runs straight from each zero to the next: thrust = (zero − raw) ÷ `counts_per_gram`, as thrust unloads the cell, and zeros taken with the propeller on and still keep its and the motor's weight out of the thrust; the wake's pressure is the SDP810's reading less its own zero line, which takes out the sensor's offset |
 
 ### The range rule
 
@@ -181,10 +181,11 @@ step early.
 
 ## Data files
 
-Everything is on the 32 GB microSD card, prepared as [bringup.md](bringup.md#before-the-first-run)
-says, in open formats any tool reads offline: uncompressed PCM WAV; CSV, JSON and text in plain
-ASCII, C locale (a point for decimals, no thousands separators), LF line endings. A JSON file is
-written as `<name>.new`, then renamed, at boot if a power cut came between.
+Everything is on the 128 GB microSD card, one FAT32 volume prepared as
+[bringup.md](bringup.md#before-the-first-run) says, in open formats any tool reads offline:
+uncompressed PCM WAV; CSV, JSON and text in plain ASCII, C locale (a point for decimals, no
+thousands separators), LF line endings. A JSON file is written as `<name>.new`, then renamed, at
+boot if a power cut came between.
 
 ```
 config.json                 the device's: the stand's configuration and every default
@@ -217,7 +218,7 @@ read years later needs nothing else. Neither holds the Wi-Fi settings ([Transpor
 | `charger_current_ma` | the charger's current at each setting, from its label, 3,000 at each by default: `current_max_ma` and the soft limit follow ([The supply](#the-supply)) |
 | `calibration` | the cell's last calibration: its date, the weighed mass and the two averages behind `empty_counts`, `counts_per_gram` and `moving_mass_g` ([bringup.md](bringup.md#calibrating-the-load-cell)); each microphone's offset in dB from the swap test ([bringup.md](bringup.md#the-microphones)) |
 | `motor`, `esc` | `lowest_steady_rpm`, the lowest speed the bare motor holds, how `pole_pairs` was confirmed, `runs_at_5_v` (yes or no), and `resistance_ohm`, the motor's resistance between two leads, from a meter's four-wire range or the seller, for [the analyzer](analysis.md#thrust-and-efficiency); the ESC's firmware and its settings ([bringup.md](bringup.md#the-escs-settings)) |
-| `stand` | `modes_hz`, the stand's modes from the tap test ([bringup.md](bringup.md#the-tap-test)), and its date |
+| `stand` | `modes_hz`, the stand's modes from the tap test ([bringup.md](bringup.md#the-tap-test)), and its date; `wake_radius_mm` and `wake_height_mm`, the wake probe's mouth from the motor's axis and above the base, 15 mm and the height [stand.md](stand.md#the-holder-the-cell-and-the-support) gives by default, as measured at [bring-up](bringup.md#the-wake-probe) |
 | **Added in an experiment's** | |
 | `kind`, `id`, `name`, `state`, `firmware` | `propeller` or `baseline`; `<YYYY-MM-DD>_<HHMM>_<name>`; the name; `running`, `done`, `ended` or `interrupted`; the firmware's version |
 | `description`, `room_temperature_c`, `started`, `finished` | as typed at setup; the wall times of its start and end, in ISO 8601 |
@@ -225,6 +226,7 @@ read years later needs nothing else. Neither holds the Wi-Fi settings ([Transpor
 | `supply`, `propeller` | the setting, with the voltage at rest at the start and the end; the propeller's fields, its weighed mass ([Using the stand](#using-the-stand)) and its strength limit |
 | `sweep`, `base` | the sweep's fields, `speed_cap_rpm`, and `points_from`, the experiment whose points were copied (`copy_points=yes`), if any; the base's id |
 | `stops` | each stop's reason, value, sweep, leg and point, and when its inspection was confirmed |
+| `wake_sensor`, `wake_scale` | the SDP810 found at Start, by its product id, `SDP810-500Pa`, and the counts per pascal it streams, 60; empty without one |
 
 ### The CSV files
 
@@ -240,6 +242,7 @@ header; **events.csv**: `time_us`, `client` (empty for the board), `kind` (`comm
 | `flags` | separated by `;`: `unsettled`, `aborted`, `throttle_limited`, `in_range`, `near_power`, `zero_drift`, `card_error` |
 | `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w` | the window's means ([Analysis](#analysis)), to six significant digits: thrust from the zero line; the cell's raw count, with its standard deviation; speed, voltage, current, V × I, and V × I less the ESC's idle draw |
 | `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba` | each microphone's A-weighted level over the window ([Analysis](#analysis)), to 0.001 dB |
+| `wake_pa`, `wake_deviation_pa` | the wake's pressure over the window less its zero line, and the standard deviation of telemetry's values in it ([Analysis](#analysis)), in Pa to 0.001; for a zero or the silence, the mean as read; empty without the SDP810 |
 | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed` | each rule's largest excursion at the point, signed, as a share of its band: the headroom [bring-up](bringup.md#the-watch) reads |
 
 ### Audio
@@ -248,11 +251,12 @@ header; **events.csv**: `time_us`, `client` (empty for the board), `kind` (`comm
 `audio/silence_<position>.wav`: mono, 24-bit PCM at 48,000 samples/s, after a header of exactly
 512 bytes (`fmt `, then a padding chunk) so that the samples start on a sector: 144,000 bytes/s,
 1,440,512 bytes for 10 s. Three microphones make 4.32 MB a 10 s dwell and 12.96 MB at 30 s, written
-in 2.2-6.5 s at 6-2 MB/s; telemetry.csv adds about 2 kB/s, and a 32 GB card, about 31 GB usable,
-holds about 300 such sweeps. Every I2S bus clocks from boot and never stops, as an INMP441 sends
-zeros for about 85 ms after power-up; a 30 s recording and telemetry's 256 KB need 13.2 MB of PSRAM
-(computed). No card write falls inside a recording, a zero or an average: a card may stay busy for
-250 ms, and its current pulses would disturb the measurement.
+in 2.2-6.5 s at 6-2 MB/s; telemetry.csv adds about 2 kB/s, and a 128 GB card, about 125 GB usable,
+holds about 1,200 experiments like [the 100 mm example](#points). Every I2S bus clocks from boot and
+never stops, as an INMP441 sends zeros for about 85 ms after power-up; a 30 s recording and
+telemetry's 256 KB need 13.2 MB of PSRAM (computed). No card write falls inside a recording, a zero
+or an average: a card may stay busy for 250 ms, and its current pulses would disturb the
+measurement.
 
 ### Download
 
@@ -271,9 +275,10 @@ and comparisons are the host's, and [its analyzer](analysis.md#the-analyzer) che
 
 | Quantity | The board's rule |
 |---|---|
-| The window | an HX711 sample counts when ready at least 100 ms after the dwell's window opens, as it covers the 100 ms before; an INA226 result at least 68 ms after, as it covers 67.7 ms (16 averages of a bus and a shunt conversion, 2.116 ms each) |
+| The window | an HX711 sample counts when ready at least 100 ms after the dwell's window opens, as it covers the 100 ms before; an INA226 result at least 68 ms after, as it covers 67.7 ms (16 averages of a bus and a shunt conversion, 2.116 ms each); a telemetry line's `wake_pa` at least `telemetry_period_ms` after, as it covers the period before |
 | Thrust, speed | thrust from the zero line ([Steps](#steps)); speed n̄, the mean electrical RPM weighted by each line's good replies, ÷ `pole_pairs` |
 | Voltage, current, power | V = `ina226_bus_raw` × 1.25 mV; I = `ina226_shunt_raw` × 2.5 µV ÷ `shunt_milliohm`; P_el, the mean of V × I; and P_el less V × the ESC's idle draw, its line run between the zeros as thrust's is |
+| The wake's pressure | the SDP810 samples 2,000 times a second and averages until read, an exact mean while the reads come at most 25 ms apart (the SDP8xx datasheet), so the board reads it at least 50 times a second, a whole number of times per telemetry line (three at 50 ms), and the line carries their mean, raw ÷ 60, the 500 Pa part's scale, in Pa. `wake_pa` is the window's mean of those lines less its zero line ([Steps](#steps)), and `wake_deviation_pa` their standard deviation: the total-pressure rise at the mouth ([analysis.md](analysis.md#thrust-and-efficiency)). Sensirion calibrates the SDP810 at 966 hPa, so in a room at p hPa it reads p ÷ 966 times the true value: about 5 % high at sea level, and 1-2 % more or less with the weather, which a ratio between days carries ([Sensirion](https://sensirion.com/media/documents/FEAE3023/667EC183/DP_AN_Signal_Compensation_V1.0_1.pdf), 3.1). A probe lifted out of the cage for the quietest acoustic runs, its mouth capped, reads its zero throughout; their base is recorded the same way. The firmware reuses an existing Rust driver for the SDP8xx |
 | Sound | per dwell and microphone, and for the silence: the A-weighted RMS level in dB from the nominal sensitivity, p = x × √2 ÷ 420,426 Pa for x counts ([readme.md](readme.md#what-each-sensor-resolves)), less the unit's offset from the swap test |
 | Deltas | to the base, as [The base](#the-base) describes; with two or more sweeps, each point's mean and range across them, the legs averaged |
 
@@ -371,7 +376,8 @@ At 9 V, at 8,000 RPM in the 100 mm example; each is one line on the wire, times 
 ```
 telemetry sequence=5925 time_us=296512340 state=run target_rpm=8000 set_point_rpm=8000 throttle=671
   good_replies=50 bad_replies=0 electrical_rpm=56014 cell_time_us=296471902 cell_raw=104125
-  ina226_time_us=296498117 ina226_bus_raw=7189 ina226_shunt_raw=1344 recording=7 flags=watch_armed
+  ina226_time_us=296498117 ina226_bus_raw=7189 ina226_shunt_raw=1344 wake_pa=21.550 recording=7
+  flags=watch_armed
 status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=8986
   supply_setting_v=9 supply_top_rpm=26059 state=run experiment=2026-12-06_1510_p08a
   experiment_state=running phase=dwell sweep=1 sweeps=2 leg=up point=6 points=12 remaining_s=651
@@ -382,7 +388,7 @@ status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=
 
 | Line | Holds |
 |---|---|
-| `telemetry` | every `telemetry_period_ms`, raw: the HX711's 24-bit count and the INA226's registers (1.25 mV and 2.5 µV, signed, per step), each with the time its sample was ready and `-` in the lines after, so that none is lost at 50 ms or less; a gap in `sequence` is a dropped line |
+| `telemetry` | every `telemetry_period_ms`, raw: the HX711's 24-bit count and the INA226's registers (1.25 mV and 2.5 µV, signed, per step), each with the time its sample was ready and `-` in the lines after, so that none is lost at 50 ms or less; `wake_pa`, the mean of the SDP810's reads over the line's period ([Analysis](#analysis)), before its zero line, in Pa to 0.001, `-` without it; a gap in `sequence` is a dropped line |
 | `status` | every `status_period_ms` and on `status`, what the pages show, averaged over its interval: `phase` is `silence`, `arm`, `zero`, `ramp`, `settle`, `dwell`, `save` or `turn`; `remaining_s` counts the points to come at the mean time a point has taken, the `sound_` levels are A-weighted over 0.5 s, and `watch_percent` is the nearest rule's excursion in % of its band |
 | `flags` | words separated by commas, gathered over the interval, `-` for none: `in_range`, `near_power`, `throttle_limited`, `above_9v`, `watch_armed`, `near_speed_cap` (above 95 % of the cap), `heartbeat_late` (past half the liveness timeout), `hx711_late` (no cell sample for 300 ms), `lost_sample`, `i2c_error`, `audio_overrun`, `card_error`, `link_drop` (this client's lines dropped) |
 
@@ -396,5 +402,5 @@ status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=
 | `event time_us=<n> kind=<kind> text=<words>` | the sequencer's progress: `start`, `silence`, `sweep`, `point`, `turn`, `range` and `power` (the up leg turned by [the range or the power rule](#the-range-rule)), `zero_drift`, `inspected`, `retry`, `done`, `ended`, `interrupted`; and `clock`, `client`, `card`, `report` |
 | `dwell sweep=<n> leg=<up\|down> point=<n> rpm=<n> thrust_g=<x> power_w=<x> sound_top_dba=<x> sound_plane_dba=<x> sound_bottom_dba=<x> flags=<words>` | when a dwell's analysis ends: what the run page draws as the sweep goes |
 | `stop time_us=<n> reason=<reason> value=<value>` | the board stopped the motor: [Limits](#limits) lists the reasons and values |
-| `warning time_us=<n> code=<code> text=<words>` | something is wrong, and the motor runs on: `hx711_late`; `i2c` (naming the device); `bad_replies` (over 10 % of the ESC's replies failed in the last second); `audio_overrun`; `microphone_silent` (a microphone read only zeros through the silence: unplugged, or its lead broken; the experiment goes on without it, its zeros kept out of the watch and the analysis); `link_full` (naming the client); `esc_runaway` (no slowing 0.5 s after a stop: the frames stopped; unplug the charger); `supply` (the voltage near no setting, or the setting changed); `config` (the device's config.json unreadable: the built-in defaults in use); `card` (a write failed or the card is full: the experiment ends after the dwell); `card_slow` (a write over 500 ms); `card_low` (under 1 GB free); `wifi` (the Wi-Fi did not start: USB only) |
+| `warning time_us=<n> code=<code> text=<words>` | something is wrong, and the motor runs on: `hx711_late`; `i2c` (naming the device); `bad_replies` (over 10 % of the ESC's replies failed in the last second); `audio_overrun`; `microphone_silent` (a microphone read only zeros through the silence: unplugged, or its lead broken; the experiment goes on without it, its zeros kept out of the watch and the analysis); `wake_silent` (the SDP810 not answering at boot, or no good read for 1 s although its stream was restarted: the experiment goes on without the wake's pressure, which no limit or rule of the watch reads; a part that holds the bus low silences the INA226 too, and `ina226_silent` stops the motor, so the board clocks the bus free, nine clocks on SCL, at boot and after an `i2c` warning); `wake_full_scale` (a read beyond the SDP810's ±500 Pa, its output railing at about ±546 Pa: that window's mean is then a bound); `link_full` (naming the client); `esc_runaway` (no slowing 0.5 s after a stop: the frames stopped; unplug the charger); `supply` (the voltage near no setting, or the setting changed); `config` (the device's config.json unreadable: the built-in defaults in use); `card` (a write failed or the card is full: the experiment ends after the dwell); `card_slow` (a write over 500 ms); `card_low` (under 1 GB free); `wifi` (the Wi-Fi did not start: USB only) |
 | `item`, `check`, `file_data`, `file_end` | in answer to the command that asked, to that client only ([Commands](#commands)) |

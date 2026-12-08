@@ -10,6 +10,7 @@ What the stand measures and how well, how propellers compare, sound, strength, s
 | Electrical power | an INA226 on the ESC's supply: its voltage, and its current through a shunt | what the ESC and the motor draw ([why not the motor alone](#comparing-propellers)); thrust per watt |
 | Speed | the ESC's electrical speed over bidirectional DShot, divided by the motor's pole pairs | the x axis, the speed loop, the tones' frequencies |
 | Sound | three I2S MEMS microphones (INMP441 class) on the cage's wall, recorded through each dwell | spectra, one-third-octave bands, the A-weighted level |
+| Wake pressure | an SDP810-500Pa differential pressure sensor in the cage: its P+ barb open in the wake 15 mm from the axis, P- tubed out to still air outside the cage ([stand.md](stand.md#the-holder-the-cell-and-the-support)) | how one ring of the disc is loaded against the average, thrust over the disc's area ([analysis.md](analysis.md#thrust-and-efficiency)) |
 
 Everything is static: still air, no forward speed; torque, shaft power and air density are not
 measured. How each quantity is averaged over a dwell: [analysis](protocol.md#analysis).
@@ -71,6 +72,9 @@ of about 20-25 m/s (an estimate): 7,600-9,500 RPM at 50 mm, 5,100-6,400 at 75 mm
 100 mm. Levels are relative: nominally dB SPL ≈ dBFS + 120 (−26 dBFS at 94 dB SPL), but a genuine
 INMP441 is specified to ±3 dB and a clone not at all, so each microphone keeps its position and a
 swap of two measures their difference ([the microphones](bringup.md#the-microphones)).
+
+**Wake pressure.** The SDP810's zero repeats to 0.05 Pa and its span to 0.5 % (its datasheet),
+against 4-104 Pa of average loading; its P- tube makes it 1.2-2.7 % low, alike every run (computed).
 
 ## Comparing propellers
 
@@ -165,8 +169,8 @@ layer strength over density, both typed at setup. What fails first:
    as D/10; computed): a ranking at one speed may not hold at another ([references](#references)).
 6. **The ESC's settings** change losses and noise, so each experiment's config.json records them;
    its lowest steady speed may lie above a large propeller's useful start.
-7. **Interference** from the ESC, the step-down converter and the radio on the cell's and the
-   microphones' leads, checked with the motor still and turning.
+7. **Interference** from the ESC, the step-down converter and the radio on the cell's, the
+   microphones' and the SDP810's leads, checked with the motor still and turning.
 8. **The supply**: the ESC's capacitor may trip a charger at plug-in ([the fix](pinmap.md#power)); a
    wrong trigger setting shows on the voltmeter, and the limits follow the measured voltage.
 9. **The board's 5 V input** has no fuse or clamp: a failed converter could pass the supply to it.
@@ -198,3 +202,4 @@ measure, and, over the first experiments, the scatter from sweep to sweep.
 - HX711 (Avia Semiconductor): <https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf>
 - INA226 (Texas Instruments): <https://www.ti.com/product/INA226>
 - INMP441 (TDK InvenSense), datasheet revision 1.1, linked from <https://www.digikey.com/en/products/detail/tdk-invensense/INMP441ACEZ-R7/2606606>
+- SDP8xx (Sensirion), datasheet linked from <https://sensirion.com/products/catalog/SDP810-500Pa>

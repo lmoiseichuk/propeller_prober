@@ -23,24 +23,33 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | INA226 module, CJMCU-226 type | INA226 | 1 | R010 replaces R100 on the module: 10 mΩ, 1 %, size 2512, 0.5 W or more |
 | differential pressure sensor, Sensirion SDP810-500Pa, and a 4-core flexible lead | SDP810 | 1, and about 0.6 m | the version with tube barbs, at address 0x25: not the SDP800, which has no barbs, nor the SDP811, at 0x26; the lead unshielded, about Ø3.5 mm, as a shield would add to the bus's capacitance ([pinmap.md](pinmap.md#the-sdp810)) |
 | silicone tube, 4 mm bore (4 × 6 mm) | | about 0.6 m | from the SDP810's P- barb out of the cage to its hood; the bore [Sensirion's guide](https://sensirion.com/media/documents/C3059EE6/667E9FD4/DP_AN_Engineering_Guide_V1.0.pdf) recommends for its barbs |
+| DFRobot SEN0253, Gravity 10DOF (BNO055 and BMP280), with its 4-pin lead | SEN0253 | 1 | on 3.3 V; the BMP280 read, the BNO055 asleep |
+| SHT45 breakout | SHT45 | 1 | its pull-ups cut if it has them |
+| 4-core flexible lead | | about 1 m | the split lead from I2C column 1 to the SEN0253 and the SHT45 |
 | HX711 module | HX711 | 1 | one supply pin, VCC |
 | TAL221 100 g straight-bar load cell | LOAD_CELL | 1 | |
+| QMI8658C six-axis module, 8 pins, 21 × 16 mm, no header pins | QMI8658C | 1 | I2C only, its INT is the chip's INT1 on the board sold ([bring-up](bringup.md#the-vibration-sensor) checks) |
+| 1.27 mm flat ribbon, 28 AWG (3M 3302 type), 5 cores; a 6-pin keyed connector | QMI8658C_SOCKET | about 0.6 m, 1 | the ribbon cut to the length [stand.md](stand.md#the-holder-the-cell-and-the-support) gives and soldered to the module's pads; the socket on the perfboard, the plug on the ribbon |
 | INMP441-class I2S microphone module | MIC_TOP, MIC_PLANE, MIC_BOTTOM | 3 | a small open-cell foam cap, as on a lapel microphone, for MIC_BOTTOM |
 | 6-pin keyed connector, and a 6-core flexible lead | MIC_TOP_SOCKET, MIC_PLANE_SOCKET, MIC_BOTTOM_SOCKET | 3 each | the socket on the perfboard, the plug on the lead; the leads cut to the length [stand.md](stand.md#the-microphones-places) gives |
 | 4-core shielded cable | | about 0.5 m | the cell's lead; two twisted pairs if it has them |
 | 0.5 mm² silicone wire, and 2 mm bullet connectors | | 3 × 0.5 m, 3 pairs | the motor's phase leads: they lengthen its own in the channel and meet the ESC's at the base's edge |
 | perfboard, about 90 × 150 mm | | 1 | its wires reach the IO board's pins as Dupont jumper wires |
-| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 30 | from the perfboard to the IO board's pins; four, cut, end the SDP810's lead |
+| 2.8-inch 240 × 320 SPI display, ILI9341, no touch, with an SD socket (LCDwiki's MSP2806 type) | DISPLAY | 1 | 3.3 V only: no regulator fitted, its VCC feeds the panel; the SD socket unused |
+| 10 kΩ resistor, and a 1 µF ceramic capacitor | RESET_RESISTOR, RESET_CAPACITOR | 1 each | the display's power-on reset, at its header |
+| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 45 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SDP810's lead |
 | propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920; or the MECCANIXITY 2 mm × 4.7 mm, a pack of two (Amazon B0D17G2S44); or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
-| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero |
-| M3 brass heat-set inserts and M3 × 10 screws; M2.5 inserts and M2.5 × 14 screws | | 2 each | the seat on the cell's free end; the SDP810 on the wake probe's tray |
+| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's groove, the two slots for its tie and the SHT45's socket; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's post ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees |
+| M3 brass heat-set inserts and M3 × 10 screws | | 16 each | 2 the seat on the cell's free end, 8 the electronics' tray, 4 the display on its stand, 2 the stand on the perfboard |
+| M2.5 brass heat-set inserts and M2.5 × 14 screws; M2 inserts and M2 × 6 screws | | 2 each | the SDP810 on the wake probe's tray; the vibration sensor on the holder |
 | two-part epoxy, slow-setting | | 1 | the cell's end block into the holder |
 | hook-up wire, double-sided foam tape, small cable ties, heat-shrink tubing, silicone sealant | | | heavy wire for the supply leads, thin for the rest, in [pinmap.md](pinmap.md)'s colours |
 
 Spares, outside the build: a second board kit and card, a second TAL221 100 g and a 750 g cell, two
 HX711 modules, a second motor, three microphone modules. Not listed: a computer (HOST in
-[pinmap.md](pinmap.md#the-host-usb-and-wi-fi)), a phone, and bench tools, among them three that
-bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale and a small loudspeaker.
+[pinmap.md](pinmap.md#the-host-usb-and-wi-fi)), a phone, and bench tools, among them five that
+bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale, a small loudspeaker, a two-channel
+oscilloscope and a logic analyzer.
 
 ## The build in order
 
@@ -49,10 +58,11 @@ bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale and a small louds
 3. [The cage and the microphones](#3-the-cage-and-the-microphones): the twist lock, the microphones.
 4. [Power](#4-power): the PD trigger, the voltmeter, the Mini360 set with the board as its load.
 5. [The ESC and the motor leads](#5-the-esc-and-the-motor-leads): capacitor, signal and phases.
-6. [The INA226](#6-the-ina226): the shunt, the supply through it; the SDP810 and the wake probe.
-7. [The HX711 and the load cell](#7-the-hx711-and-the-load-cell): the cell's lead to the HX711.
+6. [The INA226](#6-the-ina226): the shunt, the supply through it; the SDP810, the room's sensors.
+7. [The HX711, the load cell and the vibration sensor](#7-the-hx711-the-load-cell-and-the-vibration-sensor):
+   the cell's lead to the HX711; the module on the holder.
 8. [The microphones' leads](#8-the-microphones-leads): the sockets, the leads and their plugs.
-9. [First power-on](#9-first-power-on): the firmware, the ESC's tones, the page on a phone.
+9. [First power-on](#9-first-power-on): the display, the perfboard, the firmware, the codes.
 
 Throughout: the charger and the board's USB are out while anything is soldered, and the board's USB
 goes in only with the charger out ([why](pinmap.md#the-host-usb-and-wi-fi)). Each wire is one row of
@@ -66,16 +76,17 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 *The printed parts in place: the base with the holder, the support, the seat, the cage and its lid.*
 
 1. Measure with calipers what the prints must fit: the motor's length and its mounting holes, the
-   cell's end blocks, the inserts, the adapter's thread and length; with the cell in hand, settle
-   the seat's form ([stand.md](stand.md#the-motor-on-the-cell)). Where one differs from
-   [tools/stand.py](../tools/stand.py)'s parameters, set the measured value and run it again; then
-   model each part in CAD from [stand.md](stand.md)'s dimensions and the script's printout.
+   cell's end blocks, the inserts, the adapter's thread and length, the vibration sensor; with the
+   cell in hand, settle the seat's form ([stand.md](stand.md#the-motor-on-the-cell)). Where one
+   differs from [tools/stand.py](../tools/stand.py)'s parameters, set it there and run it again;
+   then model each part in CAD from [stand.md](stand.md)'s dimensions and the script's printout.
 2. Print a coupon of the cage's lattice as the wall will be printed, and drop-test it as
    [stand.md](stand.md#the-cage) sets out, a tube guiding the mass onto the bars.
 3. Print in ASA: the base with the holder, the support and the lockers, in one piece; the seat; the
    channel's pin; the cage wall with its feet, in one piece; the lid; the wake probe, its sleeve if
-   wanted and the P- tube's hood. Print the holder, the support, the seat and the wake probe solid.
-4. Set the seat's two inserts and the probe's two with the iron's insert tip, square and flush.
+   wanted and the P- tube's hood; the SHT45's post, the electronics' tray and the display's stand.
+   Print the holder, the support, the seat and the wake probe solid.
+4. Set every insert of [the parts list](#parts) with the iron's insert tip, square and flush.
 
 - **Check:** nothing went through the coupon; if anything did, the lattice changes before the wall.
 - **Check:** the cell's end block slides into the holder's pocket without force, the seat sits flat
@@ -156,15 +167,18 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 *The charger, the PD trigger, the voltmeter, the Mini360, the diode and the board's VIN.*
 
 1. Place the parts on the perfboard: the PD trigger at one edge, its USB-C socket outwards; the ESC
-   with its motor pads towards the cage; the three microphone sockets on the edge facing the cage;
-   the HX711 at the far end, about 10 cm from the Mini360 and the ESC.
-2. Set the PD trigger to 9 V with its switches. Plug the charger in with nothing on the trigger's
+   with its motor pads towards the cage; the three microphone sockets and QMI8658C_SOCKET on the
+   edge facing the cage; the HX711 at the far end, about 10 cm from the Mini360 and the ESC: the
+   display's stand goes over it, facing where the operator sits.
+2. Screw the IO board to the tray's short posts, its I2C-block end outwards, and clamp the tray
+   beside the base; the perfboard goes onto the tall posts in [stage 9](#9-first-power-on).
+3. Set the PD trigger to 9 V with its switches. Plug the charger in with nothing on the trigger's
    output, read that output with a multimeter, and unplug.
-3. Wire the voltmeter across the trigger's output, where it can be read from the bench.
-4. Wire the rest of [pinmap.md's Power section](pinmap.md#power) but the heavy lead to the
+4. Wire the voltmeter across the trigger's output, where it can be read from the bench.
+5. Wire the rest of [pinmap.md's Power section](pinmap.md#power) but the heavy lead to the
    INA226, which waits for [stage 6](#6-the-ina226). The Mini360's IN- lead goes on last: on the
    ESC's LiPo- pad, it is the one joint between the motor's ground and the logic ground.
-5. Set the Mini360 with the board as its load. First, with the VIN and GND jumpers off the board
+6. Set the Mini360 with the board as its load. First, with the VIN and GND jumpers off the board
    and the charger in, turn the trimmer down until the output stops falling. Then unplug the
    charger, put the VIN and GND jumpers on (the board's USB out), plug the charger in again and turn
    the trimmer up until VIN at the board reads 5.0-5.05 V, about 5.25 V at the Mini360. Lock the
@@ -226,6 +240,10 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    wall ([stand.md](stand.md#the-holder-the-cell-and-the-support)): the lead's end, on four jumpers'
    female ends, onto the I2C block's column 2; the tube's end under its hood. P+ closed by a
    fingertip, a gentle suck on that end holds. Leave the part whole: no barb cut, nothing taken off.
+5. Lay the SEN0253 on the perfboard where the display's stand will shade it, in the air through the
+   stand's open ends. Solder the 4-core lead to the SHT45's breakout, tie it to the top of its post
+   in its socket ([stand.md](stand.md#overview)), the lead along the base's edge; at the perfboard,
+   four jumpers from I2C column 1 split to both ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)).
 
 - **Check:** with everything unplugged, IN+ to IN- reads as the meter's probes touching each other,
   and so does the trigger's OUT+ to the ESC's LiPo+; LiPo+ to LiPo- still climbs, never a short.
@@ -233,7 +251,7 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 - **Tip:** the shunt's value goes into config.json in [bringup.md](bringup.md#the-ina226s-shunt).
 - **Tip:** the probe stands where the seat's hex key swings: lift it out before those screws turn.
 
-## 7. The HX711 and the load cell
+## 7. The HX711, the load cell and the vibration sensor
 
 ![The HX711 wiring](wiring_hx711.svg)
 
@@ -244,11 +262,17 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 2. Run the cell's extension from the base's edge to the HX711, and wire
    [pinmap.md's HX711 section](pinmap.md#the-hx711-and-the-load-cell), the shield on the HX711's
    ground only.
+3. Off the stand, solder the ribbon's cores, cut as stand.md gives, to the module's pads from the
+   top, in the order [pinmap.md](pinmap.md#the-qmi8658c) gives, trimmed flush underneath. Screw the
+   module to the holder's top, tie and lay the ribbon
+   ([stand.md](stand.md#the-holder-the-cell-and-the-support)), fit its plug and wire its socket.
 
 - **Check:** at the HX711's end, before it is wired: about 1.09 kΩ across the E+ and E- leads and
   about 1.00 kΩ across S+ and S-, the cell's bridge through the splice; nothing to the shield.
 - **Check:** the board on a computer's USB, the charger out: a little under 3.3 V between the
   HX711's E+ and E-.
+- **Check:** each pin of the ribbon's plug reaches its pad on the module and no other; with the
+  board on USB as above, 3.3 V at the module's VCC and 3.2-3.3 V at its pull-ups.
 
 ## 8. The microphones' leads
 
@@ -275,16 +299,27 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 
 *The whole stand's wiring, drawn by tools/wiring.py from pinmap.md's tables.*
 
-1. With the charger out and a computer on the board's USB, flash the firmware.
-2. Unplug the USB and plug the charger into the trigger.
-3. Join the stand's Wi-Fi on its defaults with a phone and open its page
-   ([protocol.md](protocol.md#transport) gives the network and the address).
+1. Screw the display to its stand, its header at the left seen from the front, as the firmware
+   draws, and wire it as [pinmap.md](pinmap.md#the-display) lists: at the header, tie LED to VCC and
+   solder the reset's resistor and capacitor. Its VCC jumper goes on last: on the board's USB, the
+   charger out, its free end reads 3.3 V, never 5 V. Screw the stand to the perfboard by its feet.
+2. Put the perfboard onto its four tall posts, its jumpers already on the IO board's pins.
+3. With the charger out and a computer on the board's USB, flash the firmware.
+4. Unplug the USB and plug the charger into the trigger.
+5. Scan the screen's join code with a phone; the page opens ([protocol.md](protocol.md#the-screen)).
 
-- **Check:** after flashing, the console shows a `boot` line and no `warning` line about the HX711,
-  the INA226 or the SDP810 ([protocol.md](protocol.md#other-lines)).
-- **Check:** with the charger in, the voltmeter shows 9 V and the ESC plays its power-on tones once.
-  Tones twice: the charger tripped on the capacitor's charge ([the fix](pinmap.md#power)).
-- **Check:** the page loads on the phone, with the big red STOP.
+- **Check:** the perfboard set on its posts, 30 mm over the IO board, leaves 25 mm or more of the IO
+  board's I2C-block end out: the USB-C sockets, BOOT, the card slot and the power block at hand, the
+  card's side free of jumpers, nothing to reach under the display's stand; the Wi-Fi antenna 19 mm
+  under its copper, past the 15 mm Espressif recommends.
+- **Check:** after flashing, the console shows a `boot` line and no `warning` line about a sensor
+  ([protocol.md](protocol.md#other-lines)).
+- **Check:** with the charger in, the voltmeter shows 9 V and the ESC plays its power-on tones once
+  on plugging in; a second set within about a second: the charger tripped
+  ([the fix](pinmap.md#power)); a set every 2.6 s or so is AM32 waiting for frames
+  ([bring-up](bringup.md#the-escs-settings)).
+- **Check:** the screen shows the logo for 5 s, then both codes, every part found but the card and
+  config.json, which bring-up adds; the codes go once the page loads, with its big red STOP.
 
 The stand is built. [bringup.md](bringup.md) continues from here: the network, the card, the ESC's
 settings, calibration and the first turns.

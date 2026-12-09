@@ -54,13 +54,20 @@ the cables leaving the cage on the side facing the electronics, to the right.
 Every part is drawn roughly as it looks (the IO board with the FireBeetle
 seated on it, the green HX711 module, the round microphone boards, the bar
 load cell, the motor's bell from above, the SDP810 from its side, barbs up as
-it stands in the cage) with its pads in their physical order, and placed where
-it sits. Two outlines follow the parts: a circle, the cage, centred on the
-motor's axis, round every part in it, and a rectangle, the perfboard, round
-every part on it. A socket is drawn with its plug in it, each pin straight
-through, with an end on either face. Wires are polylines in the table's
-colours, supply wires thicker and heavy leads thicker still; they carry no
-labels, since each runs from a named pad to a named pad.
+it stands in the cage, the purple vibration sensor lying on the holder with
+the axes it prints, the black SEN0253 with its Gravity connector, the SHT45's
+breakout on its post, the display from its back, where its header and the
+parts soldered at it are) with its pads in their physical order, and placed
+where it sits. Three differ from the bench, as the whole drawing's subtitle
+says: the IO board is drawn beside the perfboard, not under it as it is
+built, the SEN0253 by the I2C block, not under the display's stand, and the
+display flat, not on its stand: the drawing shows wires, not the stack. Two
+outlines follow the parts: a circle, the cage, centred on the motor's axis,
+round every part in it, and a rectangle, the perfboard, round every part on
+it. A socket is drawn with its plug in it, each pin straight through, with an
+end on either face. Wires are polylines in the table's colours, supply wires
+thicker and heavy leads thicker still; they carry no labels, since each runs
+from a named pad to a named pad.
 
 The whole drawing has everything in colour. Each section's drawing has the
 same layout and the same routes, so that the drawings compare at a glance: the
@@ -77,8 +84,13 @@ fans from the module's two rows of pads into its socket's order, and the load
 cell's four leads run side by side to the HX711, both nested so that no wire of
 the cable crosses another; the SDP810's lead leaves the cage as one bundle, up
 beside the perfboard and along the lanes above it to the I2C block, where its
-cores meet their pins in another order (lead_paths below). Everything else is
-routed around them.
+cores meet their pins in another order; the vibration sensor's ribbon runs flat
+in its socket's order and fans out to the module's pads, crossing only where a
+core must reach a pad out of that order; the SHT45's lead goes round the
+outside of everything, from its column of the I2C block over the top, down the
+far edge and along the bottom to the post; and the wires soldered at the
+display's header run in the strip behind it, nested round the reset resistor
+and capacitor (lead_paths below). Everything else is routed around them.
 
 Every pad sits on a grid point. Each wire is routed in turn with A*, a
 shortest-path search that also charges for bends, for crossing another wire
@@ -89,8 +101,9 @@ lane taken by one wire cannot be shared lengthwise by another, so wires never
 lie on top of each other; they may only cross at right angles, and never turn
 where they cross. Part bodies and lettering are closed to wires, and so is the
 cage's outline except on the side facing the perfboard, where the cables cross
-it. The IO board is open (on the bench the jumpers run above it) but costs a
-little, so wires leave it by the shortest way; three rules keep it readable:
+it; inside the cage is closed to every wire that ends nowhere in it. The IO
+board is open (on the bench the jumpers run above it) but costs a little, so
+wires leave it by the shortest way; three rules keep it readable:
 
 - inside the IO block wires run only between its rows, and inside the I2C
   block only between its columns, after a stub of at most two lanes from the
@@ -135,6 +148,7 @@ WIRE_COLOURS = {
     "yellow": ("#e0a800", "#ffffff"),
     "blue": ("#1f66d1", "#ffffff"),
     "purple": ("#8e44ad", "#ffffff"),
+    "pink": ("#e0529c", "#ffffff"),
     "orange": ("#f07800", "#ffffff"),
     "brown": ("#8b5a2b", "#ffffff"),
     "grey": ("#8c8c8c", "#ffffff"),
@@ -142,6 +156,11 @@ WIRE_COLOURS = {
     "white": ("#ffffff", "#6f6f6f"),
 }
 THIN, SUPPLY, CABLE, HEAVY = 2.4, 3.2, 4.2, 5.6      # px, stroke widths
+# The display's header: three lanes between pins, two of them for the wires soldered at the
+# header to leave a pin between its neighbours' rows; and the strip behind it, deep enough
+# for those wires, the parts they reach and a strap round them.
+DISPLAY_PITCH = 3 * GRID
+DISPLAY_STRIP = 11.5 * GRID
 
 GOLD = "#c9a227"
 GOLD_DARK = "#8f7420"
@@ -160,7 +179,7 @@ CONTEXT = "#8d959d"              # the cage's outline, drawn faintly behind the 
 # Arial or Helvetica, so lettering that fits here fits in a browser too.
 
 WIDTH_CHARACTERS = (" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                    "[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~µΩ°±·–—→×²≈")
+                    "[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~µΩ°±·–—→×²≈−")
 WIDTH_REGULAR = (
     651, 821, 942, 1716, 1303, 1946, 1597, 563, 799, 799, 1024, 1716, 651, 739, 651, 690,
     1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 690, 690, 1716, 1716, 1716,
@@ -168,7 +187,7 @@ WIDTH_REGULAR = (
     1532, 1612, 1235, 1612, 1423, 1300, 1251, 1499, 1401, 2025, 1403, 1251, 1403, 799, 690,
     799, 1716, 1024, 1024, 1255, 1300, 1126, 1300, 1260, 721, 1300, 1298, 569, 569, 1186,
     569, 1995, 1298, 1253, 1300, 1300, 842, 1067, 803, 1298, 1212, 1675, 1212, 1212, 1075,
-    1303, 690, 1303, 1716, 1303, 1565, 1024, 1716, 651, 1024, 2048, 1716, 1716, 821, 1716)
+    1303, 690, 1303, 1716, 1303, 1565, 1024, 1716, 651, 1024, 2048, 1716, 1716, 821, 1716, 1716)
 WIDTH_BOLD = (
     713, 934, 1067, 1716, 1425, 2052, 1786, 627, 936, 936, 1071, 1716, 778, 850, 778, 748,
     1425, 1425, 1425, 1425, 1425, 1425, 1425, 1425, 1425, 1425, 819, 819, 1716, 1716, 1716,
@@ -176,7 +195,7 @@ WIDTH_BOLD = (
     1714, 1741, 1501, 1741, 1577, 1475, 1397, 1663, 1585, 2259, 1579, 1483, 1485, 936, 748,
     936, 1716, 1024, 1024, 1382, 1466, 1214, 1466, 1389, 891, 1466, 1458, 702, 702, 1362,
     702, 2134, 1458, 1407, 1466, 1466, 1010, 1219, 979, 1458, 1335, 1892, 1321, 1335, 1192,
-    1458, 748, 1458, 1716, 1507, 1741, 1024, 1716, 778, 1024, 2048, 1716, 1716, 897, 1716)
+    1458, 748, 1458, 1716, 1507, 1741, 1024, 1716, 778, 1024, 2048, 1716, 1716, 897, 1716, 1716)
 REGULAR_WIDTHS = dict(zip(WIDTH_CHARACTERS, WIDTH_REGULAR))
 BOLD_WIDTHS = dict(zip(WIDTH_CHARACTERS, WIDTH_BOLD))
 
@@ -295,13 +314,14 @@ def snap(value):
 # on the part, or on its leads, as the tables on the page write them.
 
 class Part:
-    def __init__(self, ref, kind, edges, zone, words="", leads=None):
+    def __init__(self, ref, kind, edges, zone, words="", leads=None, pin_one="top"):
         self.ref = ref
         self.kind = kind
         self.edges = [list(edge) for edge in edges]
         self.zone = zone
         self.words = words
         self.leads = leads or {}        # a lead's colour, for parts with leads of their own
+        self.pin_one = pin_one          # a socket: the end its pin 1 is at, "top" or "bottom"
 
     def pad_names(self):
         return [name for edge in self.edges for name in edge]
@@ -331,6 +351,12 @@ P4_PRINTS = {"GPIO30": "30/MI", "GPIO29": "29/MO", "GPIO28": "28/SCK", "GPIO37":
 
 MICROPHONE_PADS = (("SCK", "WS", "L/R"), ("SD", "VCC", "GND"))
 SOCKET_PADS = (("SCK", "WS", "L/R", "GND", "3V3", "SD"),)     # pin 1 to pin 6
+# The vibration sensor's socket: its ribbon's five cores on pins 1 to 5, pin 6 empty (a pad
+# with no name, which no table can reach).
+VIBRATION_SOCKET_PADS = (("SDA", "3V3", "GND", "SCL", "INT", ""),)
+# The display's header, pin 1 to pin 9, and the prints of a Gravity module's connector.
+DISPLAY_PADS = (("VCC", "GND", "CS", "RESET", "DC", "SDI", "SCK", "LED", "SDO"),)
+GRAVITY_PRINTS = {"VCC": "+", "GND": "−", "SCL": "C", "SDA": "D"}
 
 PARTS = [
     Part("P4", "p4", [P4_IO_ROWS + P4_IO_COLUMNS[1:]] + list(P4_PORTS.values()) +
@@ -359,6 +385,21 @@ PARTS = [
     Part("MIC_TOP_SOCKET", "socket", SOCKET_PADS, "perfboard"),
     Part("MIC_PLANE_SOCKET", "socket", SOCKET_PADS, "perfboard"),
     Part("MIC_BOTTOM_SOCKET", "socket", SOCKET_PADS, "perfboard"),
+    # The vibration sensor, its pads in their printed order, and its socket, turned end for
+    # end on the perfboard so that its pins meet the module's pads and the P4's rows with the
+    # fewest crossings.
+    Part("QMI8658C", "imu", [("VCC", "GND", "SCL", "SDA", "XDA", "XCL", "ADO", "INT")], "cage",
+         "six-axis"),
+    Part("QMI8658C_SOCKET", "socket", VIBRATION_SOCKET_PADS, "perfboard", pin_one="bottom"),
+    # The room's air: the SEN0253 on the perfboard and the SHT45 on its post at the base's
+    # corner, outside the cage and the perfboard.
+    Part("SEN0253", "gravity", [("VCC", "GND", "SCL", "SDA")], "perfboard", "BMP280, BNO055"),
+    Part("SHT45", "breakout", [("VCC", "GND", "SCL", "SDA")], "bench", "on its post"),
+    # The display stands on the perfboard; its reset resistor and capacitor are soldered at its
+    # header and drawn there, after it, so that they lie on it.
+    Part("DISPLAY", "display", DISPLAY_PADS, "perfboard", "2.8-inch ILI9341"),
+    Part("RESET_RESISTOR", "resistor", [("1",), ("2",)], "perfboard", "10 kΩ"),
+    Part("RESET_CAPACITOR", "ceramic", [("2",), ("1",)], "perfboard", "1 µF"),
 ]
 
 
@@ -610,7 +651,9 @@ def colour_meanings(page):
             for colour, what in re.findall(rf"\b({names}) ([^,)]+)", lead.group(1)):
                 meanings.setdefault("lead " + colour, what.strip())
         body = re.sub(r"\([^)]*\)", "", body)
-        pattern = rf"\b({names}) for (.+?)(?=, | and (?:{names}) for |;|$)"
+        # A meaning runs to the next colour's "for", so it may hold a comma of its own:
+        # "purple for word select and the display's CS, DC and RESET, pink for ...".
+        pattern = rf"\b({names}) for (.+?)(?=,? and (?:{names}) for |, (?:{names}) for |;|$)"
         for colour, meaning in re.findall(pattern, body):
             meanings.setdefault(colour, meaning.strip())
     heavy = re.search(r"[Hh]eavy leads? (?:is|are) (.*?)(?:\.\s|\.$)", prose)
@@ -1154,12 +1197,13 @@ def build_voltmeter(part, frame_at):
 
 
 def build_socket(part, frame_at):
-    """A 6-pin socket on the perfboard with the plug of a microphone's lead in it, drawn as
-    one block, pin 1 at the top: the plug (grey, its pin-1 triangle moulded on) on the west,
-    where the lead leaves for the cage, and the socket (black) on the east, where the board's
-    wires arrive. Each pin has an end on either face: a wire that runs through the pin
-    arrives on one face and leaves by the other, and a wire that only ends at a pin takes
-    the face towards its other end."""
+    """A 6-pin socket on the perfboard with the plug of a lead in it, drawn as one block, pin
+    1 at the top, or at the bottom for a socket turned end for end: the plug (grey, its pin-1
+    triangle moulded on) on the west, where the lead leaves for the cage, and the socket
+    (black) on the east, where the board's wires arrive. Each pin has an end on either face:
+    a wire that runs through the pin arrives on one face and leaves by the other, and a wire
+    that only ends at a pin takes the face towards its other end. A pin with no name is an
+    empty one, drawn without lettering."""
     g = GRID
     names = part.pad_names()
     pitch = 2 * g
@@ -1168,9 +1212,13 @@ def build_socket(part, frame_at):
     sketch = Sketch(part.ref, "socket", frame)
     sketch.box(1 * g, 0, 2.4 * g, height, "#8a9097", "#30353a", 1.2, 2, body=True)
     sketch.box(2.4 * g, 0, 5.8 * g, height, "#1d1d1f", "#000000", 1.2, 2, body=True)
-    sketch.polygon([(1.2 * g, 0.35 * g), (2.2 * g, 0.35 * g), (1.7 * g, 1.15 * g)], "#ffffff")
+    if part.pin_one == "bottom":
+        sketch.polygon([(1.2 * g, height - 0.35 * g), (2.2 * g, height - 0.35 * g),
+                        (1.7 * g, height - 1.15 * g)], "#ffffff")
+    else:
+        sketch.polygon([(1.2 * g, 0.35 * g), (2.2 * g, 0.35 * g), (1.7 * g, 1.15 * g)], "#ffffff")
     for index, name in enumerate(names):
-        v = (index + 1) * pitch
+        v = (index + 1) * pitch if part.pin_one != "bottom" else (len(names) - index) * pitch
         sketch.line([(0, v), (1.4 * g, v)], GOLD, 3, cap="butt")
         sketch.line([(5.4 * g, v), (7 * g, v)], GOLD, 3, cap="butt")
         board = sketch.pad(name, 7 * g, v, "E")
@@ -1178,8 +1226,190 @@ def build_socket(part, frame_at):
         lead = Pad(part.ref, name, int(round(x)), int(round(y)), frame.side("W"))
         sketch.extra_pads.append(lead)
         sketch.faces[name] = (lead, board)
-        sketch.write(4.0 * g, v, name, 7.5, SILK, keep_clear=False)
+        if name:
+            sketch.write(4.0 * g, v, name, 7.5, SILK, keep_clear=False)
     sketch.caption("N", [(part.ref, 10, INK, "bold")], gap=4, on_canvas=True)
+    return sketch
+
+
+def build_imu(part, frame_at):
+    """The vibration sensor's module, of the common purple kind, seen from above as it lies on
+    the holder: its pads in one row along a long edge, VCC's square one first, the ribbon's
+    cores soldered into them with no header pins; its two mounting holes at the far corners;
+    its regulator, the chip and the power LED; and the chip's axes as the module prints them,
+    X away from the pads and Y along them towards VCC, so that the drawing shows which way
+    round it lies."""
+    g = GRID
+    names = edge_pads(part, 0)
+    frame = Frame(frame_at[0], frame_at[1], 18 * g, 14 * g, frame_at[2])
+    sketch = Sketch(part.ref, "imu", frame)
+    sketch.box(0.5 * g, 0, 17.5 * g, 13 * g, "#6e2a85", "#3a0f4c", 1.2, 4, body=True)
+    for u in (2.2 * g, 15.8 * g):
+        sketch.disc(u, 1.8 * g, 0.95 * g, "#ffffff", "#b58cc6", 1.4)
+    # The regulator and its capacitors, the chip, the power LED.
+    sketch.box(1.5 * g, 3.4 * g, 3.7 * g, 5.0 * g, "#1f1f1f", radius=1)
+    for u in (4.5 * g, 5.7 * g):
+        sketch.box(u, 3.3 * g, u + 0.8 * g, 4.9 * g, "#b7a48a", radius=0.8)
+    sketch.box(10.6 * g, 2.9 * g, 12.8 * g, 5.1 * g, "#1b1b1b", "#000000", 0.8, 1)
+    sketch.box(14.5 * g, 3.5 * g, 16.3 * g, 4.3 * g, "#e9eef2", radius=0.8)
+    # The axes, an arrow each: X up, away from the pads; Y to the left, towards VCC.
+    origin = (9.2 * g, 2.6 * g)
+    sketch.line([origin, (9.2 * g, 0.9 * g)], "#ffffff", 1.2)
+    sketch.polygon([(8.85 * g, 1.2 * g), (9.55 * g, 1.2 * g), (9.2 * g, 0.6 * g)], "#ffffff")
+    sketch.line([origin, (7.3 * g, 2.6 * g)], "#ffffff", 1.2)
+    sketch.polygon([(7.6 * g, 2.25 * g), (7.6 * g, 2.95 * g), (7.0 * g, 2.6 * g)], "#ffffff")
+    sketch.write(9.95 * g, 1.1 * g, "X", 7, "#ffffff", "bold", keep_clear=False)
+    sketch.write(7.4 * g, 1.75 * g, "Y", 7, "#ffffff", "bold", keep_clear=False)
+    # The pads: plated holes near the edge, each with its core leaving over the edge.
+    places = spread(len(names), 9 * g, 2 * g)
+    upright = frame.side("S") in "NS" and any(text_width(name, 7) > 2 * g - 3 for name in names)
+    for index, (name, u) in enumerate(zip(names, places)):
+        if index == 0:
+            sketch.box(u - 0.55 * g, 11.65 * g, u + 0.55 * g, 12.75 * g, GOLD, GOLD_DARK, 1)
+        else:
+            sketch.disc(u, 12.2 * g, 0.55 * g, GOLD, GOLD_DARK, 1)
+        sketch.pad(name, u, 14 * g, "S", pin_from=(u, 12.2 * g), label=name,
+                   label_at=(u, 10.4 * g), label_size=7, vertical=upright)
+    cx, cy = frame.point(8.6 * g, 6.4 * g)
+    sketch.write_at(cx, cy - 6, part.ref, 9, "#ffffff", "bold", keep_clear=False)
+    sketch.write_at(cx, cy + 6, part.words, 7, "#e3cdeb", keep_clear=False)
+    return sketch
+
+
+def build_gravity(part, frame_at):
+    """A DFRobot Gravity module, the SEN0253 here (a BNO055 and a BMP280), seen from above: a
+    black board with two large mounting holes at one end and the Gravity connector, cream, at
+    the other, its four pins printed +, −, C and D for VCC, GND, SCL and SDA; the pin header
+    along one long edge, not used; the chips between."""
+    g = GRID
+    names = edge_pads(part, 0)
+    frame = Frame(frame_at[0], frame_at[1], 16 * g, 12 * g, frame_at[2])
+    sketch = Sketch(part.ref, "gravity", frame)
+    sketch.box(0, 0, 14.6 * g, 12 * g, "#1b1d20", "#000000", 1.2, 5, body=True)
+    for v in (2.2 * g, 9.8 * g):
+        sketch.disc(2.2 * g, v, 1.5 * g, "#d4a650", "#9c7426", 1)
+        sketch.disc(2.2 * g, v, 0.85 * g, "#ffffff")
+    sketch.box(5.2 * g, 4.2 * g, 7.8 * g, 6.8 * g, "#2b2e33", "#000000", 0.8, 1)     # the BNO055
+    sketch.box(4.0 * g, 7.6 * g, 5.4 * g, 9.0 * g, "#e9ebee", radius=1)             # the BMP280
+    for index in range(7):
+        u = 4.4 * g + index * 1.3 * g
+        sketch.box(u, 10.7 * g, u + 1.0 * g, 11.7 * g, "#3a3d42", "#5b6168", 0.6, 1)
+    # The Gravity connector, its four pins leaving the board's end, each printed as the board
+    # prints it.
+    sketch.box(11.2 * g, 2.2 * g, 14.2 * g, 9.8 * g, "#f6ecd2", "#b9a77c", 1, 1.5)
+    for name, v in zip(names, spread(len(names), 6 * g, 2 * g)):
+        sketch.pad(name, 16 * g, v, "E", pin_from=(14.0 * g, v))
+        sketch.write(10.2 * g, v, GRAVITY_PRINTS.get(name, name), 8.5, SILK, "bold",
+                     keep_clear=False)
+    cx, cy = frame.point(6.6 * g, 2.0 * g)
+    sketch.write_at(cx, cy, part.ref, 9.5, "#ffffff", "bold", keep_clear=False)
+    cx, cy = frame.point(6.6 * g, 3.3 * g)
+    sketch.write_at(cx, cy, part.words, 6.5, "#c8ccd1", keep_clear=False)
+    return sketch
+
+
+def build_breakout(part, frame_at):
+    """A small sensor breakout, the SHT45 here: a dark board with the sensor, a 1.5 mm square
+    with its opening, at one end, and its pins in a row at the other."""
+    g = GRID
+    names = edge_pads(part, 0)
+    frame = Frame(frame_at[0], frame_at[1], 11 * g, 10 * g, frame_at[2])
+    sketch = Sketch(part.ref, "breakout", frame)
+    sketch.box(0, 0.6 * g, 9.6 * g, 9.4 * g, "#20262c", "#000000", 1.2, 3, body=True)
+    sketch.box(1.4 * g, 4.2 * g, 2.8 * g, 5.8 * g, "#c9cdd2", "#5b6168", 0.8, 1)
+    sketch.disc(2.1 * g, 5.0 * g, 0.3 * g, "#3a3d42")
+    for name, v in zip(names, spread(len(names), 5 * g, 2 * g)):
+        sketch.disc(8.4 * g, v, 0.5 * g, GOLD, GOLD_DARK, 1)
+        sketch.pad(name, 11 * g, v, "E", pin_from=(8.4 * g, v), label=name,
+                   label_at=(6.2 * g, v), label_size=7)
+    sketch.caption("N", [(part.ref, 10, INK, "bold"), (part.words, 8, MUTED, "normal")], gap=4,
+                   on_canvas=True)
+    return sketch
+
+
+def build_display(part, frame_at):
+    """The display: a 2.8-inch SPI module of the red ILI9341 kind, seen from its back, where
+    its header, its SD socket and its prints are. Held with the header at the bottom, its
+    pins run from SDO at the left to VCC, pin 1, at the right, as the back prints them; the
+    SD socket's own pins, at the far end, are not used.
+
+    The header's pins are holes a lane in from the board's edge, and every wire ends at its
+    pin's hole: a jumper leaves over the edge, and a wire soldered at the header runs back over
+    the board, between two pins' rows, to the small parts soldered there (header_wiring lays
+    those out). The strip behind the header where they run is closed to every other wire, and
+    the pins' names are printed in it, clear of them."""
+    g = GRID
+    names = edge_pads(part, 0)
+    pitch = DISPLAY_PITCH
+    width = (len(names) - 1) * pitch + 4 * g
+    height = 36 * g
+    frame = Frame(frame_at[0], frame_at[1], width, height, frame_at[2])
+    sketch = Sketch(part.ref, "display", frame)
+    header = height - g
+    strip = header - DISPLAY_STRIP
+    sketch.box(0, 0, width, height, "#c42b2b", "#7a1616", 1.2, 4)
+    sketch.bodies.append(frame.rect(0, 0, width, strip))
+    sketch.keepouts.append(frame.rect(0, strip, width, header - 0.5 * g))
+    for u in (2.2 * g, width - 2.2 * g):
+        for v in (2.2 * g, strip - 2.2 * g):
+            sketch.disc(u, v, 1.1 * g, "#ffffff", "#e4b4b4", 1.4)
+    # The SD socket, a metal shell, and its own four pins at the board's far end.
+    sketch.box(width * 0.5, 4.0 * g, width - 3.6 * g, 15.0 * g, "#c3c8cd", "#7d848b", 1, 2)
+    sketch.box(width * 0.5 + 1.0 * g, 5.0 * g, width - 4.6 * g, 14.0 * g, "#aeb4ba", radius=1.5)
+    cx, cy = frame.point(width * 0.75 - 1.8 * g, 9.5 * g)
+    sketch.write_at(cx, cy, "SD socket, not used", 7, "#3a3f45", keep_clear=False)
+    for u in spread(4, width * 0.3, 2 * g):
+        sketch.box(u - 0.45 * g, 0.75 * g, u + 0.45 * g, 1.65 * g, GOLD, GOLD_DARK, 0.8)
+    # The header.
+    for index, name in enumerate(names):
+        u = width - 2 * g - index * pitch
+        if index == 0:
+            sketch.box(u - 0.6 * g, header - 0.6 * g, u + 0.6 * g, header + 0.6 * g, GOLD,
+                       GOLD_DARK, 1)
+        else:
+            sketch.disc(u, header, 0.6 * g, GOLD, GOLD_DARK, 1)
+        sketch.pad(name, u, header, "S")
+        sketch.write(u, header - 2 * g, name, 7.5, SILK)
+    cx, cy = frame.point(width * 0.42, strip * 0.72)
+    sketch.write_at(cx, cy - 8, part.ref, 12, "#ffffff", "bold", keep_clear=False)
+    sketch.write_at(cx, cy + 8, part.words + ", from its back", 8, "#f1d3d3", keep_clear=False)
+    return sketch
+
+
+def build_resistor(part, frame_at):
+    """A through-hole resistor standing between two of a header's pins: its leads to pad 1 at
+    the top and pad 2 at the bottom, its colour bands (10 kΩ: brown, black, orange, then
+    gold), and its name and value along it."""
+    g = GRID
+    span = 9 * g
+    frame = Frame(frame_at[0], frame_at[1], 3 * g, span, frame_at[2])
+    sketch = Sketch(part.ref, "resistor", frame)
+    top, bottom = edge_pads(part, 0)[0], edge_pads(part, 1)[0]
+    sketch.line([(2 * g, 0), (2 * g, span)], "#9a9a9a", 1.6)
+    sketch.box(1.55 * g, 1.6 * g, 2.45 * g, span - 1.6 * g, "#d9c08f", "#8f7a4f", 0.8, 3, body=True)
+    for v, colour in ((2.6 * g, "#7b4a1e"), (3.4 * g, "#1b1b1b"), (4.2 * g, "#f07800"),
+                      (span - 2.6 * g, GOLD)):
+        sketch.box(1.55 * g, v - 0.25 * g, 2.45 * g, v + 0.25 * g, colour)
+    sketch.pad(top, 2 * g, 0, "N")
+    sketch.pad(bottom, 2 * g, span, "S")
+    sketch.write(0.7 * g, span / 2, f"{part.ref} {part.words}", 7, SILK, vertical=True)
+    return sketch
+
+
+def build_ceramic(part, frame_at):
+    """A ceramic capacitor standing between two of a header's pins: a small dipped body on two
+    leads, its value on it and its name along it."""
+    g = GRID
+    span = 4 * g
+    frame = Frame(frame_at[0], frame_at[1], 3 * g, span, frame_at[2])
+    sketch = Sketch(part.ref, "ceramic", frame)
+    top, bottom = edge_pads(part, 0)[0], edge_pads(part, 1)[0]
+    sketch.line([(2 * g, 0), (2 * g, span)], "#9a9a9a", 1.6)
+    sketch.box(1.5 * g, 0.7 * g, 2.5 * g, span - 0.7 * g, "#2f6fd0", "#16407e", 0.8, 4, body=True)
+    sketch.write(2 * g, span / 2, part.words, 5.5, "#ffffff", vertical=True, keep_clear=False)
+    sketch.pad(top, 2 * g, 0, "N")
+    sketch.pad(bottom, 2 * g, span, "S")
+    sketch.write(0.7 * g, span / 2, part.ref, 7, SILK, vertical=True)
     return sketch
 
 
@@ -1198,21 +1428,23 @@ def build_charger(part, frame_at):
 
 
 def build_computer(part, frame_at):
+    """A laptop seen from above, its USB port on its near edge, towards the board it serves."""
     g = GRID
-    frame = Frame(frame_at[0], frame_at[1], 26 * g, 17 * g, frame_at[2])
+    frame = Frame(frame_at[0], frame_at[1], 26 * g, 18 * g, frame_at[2])
     sketch = Sketch(part.ref, "computer", frame)
-    sketch.box(1 * g, 0, 26 * g, 17 * g, "#dfe3e7", "#8d959d", 1.2, 10, body=True)
-    sketch.box(2 * g, 0.6 * g, 25 * g, 2.0 * g, "#30353a", radius=3)
+    sketch.box(0, 0, 26 * g, 17 * g, "#dfe3e7", "#8d959d", 1.2, 10, body=True)
+    sketch.box(1 * g, 0.6 * g, 25 * g, 2.0 * g, "#30353a", radius=3)
     for row in range(4):
         for column in range(11):
-            u = 7 * g + column * 1.6 * g
+            u = 6 * g + column * 1.6 * g
             v = 4.6 * g + row * 1.6 * g
             sketch.box(u, v, u + 1.3 * g, v + 1.3 * g, "#c5cbd1", radius=1.5)
-    sketch.box(10.5 * g, 11.6 * g, 16.5 * g, 15.6 * g, "#cfd4d9", "#aab1b8", 0.8, 3)
+    sketch.box(9.5 * g, 11.6 * g, 15.5 * g, 15.6 * g, "#cfd4d9", "#aab1b8", 0.8, 3)
     names = part.pad_names()
-    for name, v in zip(names, spread(len(names), 9 * g, 4 * g)):
-        sketch.box(1 * g, v - 0.6 * g, 2.2 * g, v + 0.6 * g, "#6c737a", radius=1)
-        sketch.pad(name, 0, v, "W", label=name, label_at=(4.2 * g, v), label_fill=MUTED, label_size=8)
+    for name, u in zip(names, spread(len(names), 5 * g, 4 * g)):
+        sketch.box(u - 0.6 * g, 15.8 * g, u + 0.6 * g, 17 * g, "#6c737a", radius=1)
+        sketch.pad(name, u, 18 * g, "S", label=name, label_at=(u + 2.4 * g, 15.2 * g),
+                   label_fill=MUTED, label_size=8, vertical=False)
     sketch.write(20.5 * g, 13 * g, part.ref, 12, INK, "bold", keep_clear=False)
     sketch.write(20.5 * g, 14.8 * g, part.words, 8, MUTED, keep_clear=False)
     return sketch
@@ -1466,6 +1698,8 @@ BUILDERS = {
     "pd_trigger": build_pd_trigger,
     "step_down": build_step_down, "charger": build_charger, "computer": build_computer,
     "diode": build_diode, "voltmeter": build_voltmeter, "socket": build_socket,
+    "imu": build_imu, "gravity": build_gravity, "breakout": build_breakout,
+    "display": build_display, "resistor": build_resistor, "ceramic": build_ceramic,
 }
 
 
@@ -1475,58 +1709,77 @@ BUILDERS = {
 # The bench seen from above, not to scale, the cables leaving the cage on its
 # side facing the electronics, to the right. From left to right: the cage with
 # the motor at its middle, the SDP810 beside it, the cell from the motor
-# towards the electronics and the microphones on the wall on that side; the
-# perfboard, with the microphones' sockets at its edge facing the cage; the
-# P4, turned so its IO block and ports face the perfboard; and above them the
-# bench's charger and computer. The cables reach the cage in this order, from
+# towards the electronics, the vibration sensor on the cell's holder and the
+# microphones on the wall on that side; the perfboard, with the sockets at its
+# edge facing the cage; the P4, turned so its IO block and ports face the
+# perfboard; and around them the bench's charger, computer and, at the base's
+# corner, the SHT45 on its post. The cables reach the cage in this order, from
 # the top: the SDP810's lead (to the I2C block, round the top of the
 # perfboard), the phase leads (the ESC sits with the motor's supply, by the
-# I2C block, the power block and row 52, its DShot pin), the microphones'
-# leads, and the cell's leads (rows 20 and 21, the HX711 at the perfboard's
-# far end from the ESC); the cage's contents sit in that order, so no cable
-# crosses another on its way in. The SDP810 stands barbs up on its post beside
-# the motor; it is drawn from its side, above the motor here, its P+ barb, the
-# mouth, level with the motor's axis and its P- barb towards the support's
-# tip, as the plan shows them. The three microphones stand one over another on
-# the wall; seen from above they are drawn apart, in the order of their
-# heights: MIC_TOP, MIC_PLANE (the SPI port's bus), MIC_BOTTOM (rows 31 to
-# 33), which also routes with fewer crossings than the order of their pins.
-# Each entry is the canvas position of the part's top-left corner once turned,
-# and the turn in degrees clockwise; positions are multiples of GRID so every
-# pad lands on a lane.
+# I2C block, the power block and row 52, its DShot pin), MIC_TOP's lead, the
+# vibration sensor's ribbon, the other microphones' leads, and the cell's
+# leads (rows 20 and 21, the HX711 at the perfboard's far end from the ESC);
+# the cage's contents sit in that order, so no cable crosses another on its way
+# in. The SDP810 stands barbs up on its post beside the motor; it is drawn from
+# its side, above the motor here, its P+ barb, the mouth, level with the
+# motor's axis and its P- barb towards the support's tip, as the plan shows
+# them. The vibration sensor lies on the holder on the probe's side of the
+# cell, its pads towards the electronics, as it is screwed down. The three
+# microphones stand one over another on the wall; seen from above they are
+# drawn apart, in the order of their heights: MIC_TOP, MIC_PLANE (the SPI
+# port's bus), MIC_BOTTOM (rows 31 to 33), which also routes with fewer
+# crossings than the order of their pins. Each entry is the canvas position of
+# the part's top-left corner once turned, and the turn in degrees clockwise;
+# positions are multiples of GRID so every pad lands on a lane.
 
-CANVAS = (2700, 1800)
-LEGEND = (40, 100, 1180, 290)            # the legend's box; the caption runs along the bottom
+CANVAS = (2780, 2260)
+LEGEND = (40, 100, 1180, 310)            # the legend's box; the caption runs along the bottom
+DISPLAY_AT = (1560, 1800, 270)
 LAYOUT = {
     # the cage: the motor at its middle, the cell from it towards the electronics, the
-    # SDP810 above the motor, its pins down, and the microphones on the wall on that side,
-    # each level with its socket
+    # SDP810 above the motor, its pins down, the vibration sensor on the holder beside the
+    # cell, its pads towards the electronics, and the microphones on the wall on that side,
+    # spaced so that the ribbon passes between MIC_TOP's lead and MIC_PLANE's
     "MOTOR": (530, 1080, 270),
     "SDP810": (480, 640, 180),
     "LOAD_CELL": (660, 1130, 0),
+    "QMI8658C": (660, 900, 270),
     "MIC_TOP": (900, 900, 0),
-    "MIC_PLANE": (900, 1110, 0),
-    "MIC_BOTTOM": (900, 1320, 0),
+    "MIC_PLANE": (900, 1170, 0),
+    "MIC_BOTTOM": (900, 1380, 0),
     # the perfboard's top: the trigger under the charger with its voltmeter, the INA226 by
-    # the P4's I2C block, the ESC with its capacitor by the cage, and the Mini360 and its
-    # diode by the P4's power block
+    # the P4's I2C block, the SEN0253 under it, whose wires reach column 1 from under the
+    # block, the ESC with its capacitor by the cage, and the Mini360 and its diode by the
+    # P4's power block
     "PD_TRIGGER": (1460, 300, 90),
     "VOLTMETER": (1250, 330, 0),
-    "INA226": (1700, 560, 180),
+    "INA226": (1700, 420, 180),
+    "SEN0253": (1700, 600, 0),
     "ESC": (1240, 780, 0),
     "CAPACITOR": (1560, 800, 0),
     "MINI360": (1680, 780, 0),
     "DIODE": (1850, 790, 0),
-    # the microphones' sockets at the perfboard's edge facing the cage, each level with its
-    # microphone; the HX711 by rows 20 and 21, away from the ESC and the Mini360
+    # the sockets at the perfboard's edge facing the cage, each level with its lead, the
+    # vibration sensor's a step in, clear of MIC_PLANE's lead where the ribbon fans in; the
+    # HX711 by rows 20 and 21, away from the ESC and the Mini360
     "MIC_TOP_SOCKET": (1260, 920, 0),
-    "MIC_PLANE_SOCKET": (1260, 1130, 0),
-    "MIC_BOTTOM_SOCKET": (1260, 1340, 0),
-    "HX711": (1520, 1500, 0),
+    "QMI8658C_SOCKET": (1360, 1080, 0),
+    "MIC_PLANE_SOCKET": (1260, 1240, 0),
+    "MIC_BOTTOM_SOCKET": (1260, 1450, 0),
+    "HX711": (1520, 1620, 0),
+    # the perfboard's far end from the ESC: the display, its header facing the P4, and its
+    # reset resistor and capacitor at the header, seven and four lanes behind the pins, each
+    # lead a lane off the row of the pin it joins, where header_wiring meets them
+    "DISPLAY": DISPLAY_AT,
+    "RESET_RESISTOR": (DISPLAY_AT[0] + 260, DISPLAY_AT[1] + 30, 0),
+    "RESET_CAPACITOR": (DISPLAY_AT[0] + 290, DISPLAY_AT[1] + 60, 0),
     "P4": (1960, 560, 180),
-    # the bench, above the perfboard and the P4
+    # the bench: the charger above the perfboard, the computer above the P4's CDC socket,
+    # and the SHT45 on its post at the base's corner farthest from the perfboard, on the
+    # side away from the wake probe
     "CHARGER": (1430, 110, 180),
-    "HOST": (2350, 110, 0),
+    "HOST": (2450, 300, 0),
+    "SHT45": (60, 2060, 0),
 }
 
 
@@ -1641,6 +1894,8 @@ class Router:
         self.anchors = {}                   # point -> wires that end there
         self.ports = {}                     # point -> directions already used there
         self.cables = {}                    # wire -> the pair of parts it joins
+        self.inside = bytearray(count)      # 1: inside the cage, closed to the outsiders' wires
+        self.outsiders = set()              # wires with neither end in the cage
 
     def reset(self):
         """Forget every routed wire, keep the parts: ready for another attempt."""
@@ -1752,6 +2007,8 @@ class Router:
         blocked, extra, only = self.blocked, self.extra, self.only
         across, down, turned = self.across, self.down, self.turned
         anchors = self.anchors
+        # A wire that ends nowhere in the cage stays out of it: the cage is not a short cut.
+        inside = self.inside if wire in self.outsiders else None
         # Wires between the same two parts are one cable: they may run side by side.
         cables = self.cables
         cable = cables.get(wire)
@@ -1796,6 +2053,8 @@ class Router:
                         continue
                 else:
                     if blocked[there] or there in anchors:
+                        continue
+                    if inside is not None and inside[there]:
                         continue
                     if only[there] and only[there] != 1 + direction % 2:
                         # Against the one way of a block of pins: allowed only for the two
@@ -2320,6 +2579,15 @@ class Bench:
                 board_y = (self.board[1] + self.board[3]) / 2
                 facing = math.atan2(board_y - self.cage[1], board_x - self.cage[0])
             router.close_ring(self.cage[0], self.cage[1], self.cage[2], facing, CAGE_OPENING)
+            # Inside the wall, for the wires that do not end in the cage.
+            cx, cy, radius = self.cage
+            for point in range(len(router.inside)):
+                x, y = router.point(point)
+                if math.hypot(x - cx, y - cy) < radius:
+                    router.inside[point] = 1
+            caged = {ref for ref in self.drawn if self.parts[ref].zone == "cage"}
+            router.outsiders = {wire.index for wire in self.wires
+                                if wire.start.ref not in caged and wire.end.ref not in caged}
         router.charge_halo(NEAR)
         for sketch in self.sketches.values():
             for rect, axis in sketch.one_way:
@@ -2397,8 +2665,10 @@ class Bench:
                    "through a socket and are drawn on both its faces. Drawn by tools/wiring.py "
                    "from doc/pinmap.md.")
         subtitle = ("propeller-prober: the wiring", "The bench seen from above, not to scale: "
-                    "each part drawn roughly as it looks and placed where it sits; each wire is one "
-                    "row of a table in pinmap.md.")
+                    "each part drawn roughly as it looks and placed where it sits, but the IO "
+                    "board, drawn beside the perfboard it sits under, the SEN0253, drawn by the "
+                    "I2C block, not under the display's stand, and the display, drawn flat from "
+                    "its back; each wire is one row of a table in pinmap.md.")
         result = [(self.pictures.get("", "wiring.svg"),
                    drawing(self, caption, subtitle), caption)]
         sections = []
@@ -2503,14 +2773,12 @@ def lead_paths(bench, router):
                                        (pad.x, pad.y)])
         plans.append(plan)
 
-    for ref, sketch in bench.sketches.items():
-        if sketch.kind == "sdp810":
-            plan = sensor_lead(bench, router, ref)
-            if plan:
-                plans.append(plan)
-
     fixed = {}
-    for plan in plans:
+    taken = set()               # the inner points of every run laid out so far
+
+    def lay(plan):
+        """Keep a plan whose runs are all clear: of parts, lettering, pins and the runs laid
+        out before it."""
         laid = {}
         for index, (wire, corners) in plan.items():
             # From the wire's start to its end, as the router would have it.
@@ -2518,13 +2786,120 @@ def lead_paths(bench, router):
                 corners = list(reversed(corners))
             points = lane_points(router, corners)
             inner = points[1:-1]
-            if any(router.blocked[point] or point in router.anchors for point in inner):
-                laid = None
-                break
+            if any(router.blocked[point] or point in router.anchors or point in taken
+                   for point in inner):
+                return
             laid[index] = points
-        if laid:
-            fixed.update(laid)
+        fixed.update(laid)
+        for points in laid.values():
+            taken.update(points[1:-1])
+
+    for plan in plans:
+        lay(plan)
+    for ref, sketch in bench.sketches.items():
+        if sketch.kind == "sdp810":
+            plan = sensor_lead(bench, router, ref)
+            if plan:
+                lay(plan)
+        if sketch.kind == "breakout":
+            plan = post_lead(bench, router, ref, taken)
+            if plan:
+                lay(plan)
+        if sketch.kind == "imu":
+            plan = ribbon_lead(bench, router, ref, taken)
+            if plan:
+                lay(plan)
+    for ref, sketch in bench.sketches.items():
+        if sketch.kind == "display":
+            fixed.update(header_wiring(bench, router, ref))
     return fixed
+
+
+def header_wiring(bench, router, ref):
+    """The wires soldered at a display's header, laid out rather than routed: they run in the
+    strip behind the header, which is closed to every other wire, so they are laid out
+    through it here.
+
+    A wire from a pin to a part soldered in the strip leaves the pin along the header, one
+    lane towards the part, between two pins' rows, then runs straight back to the part's
+    lead. A strap from one pin to another leaves each pin on the side away from the other and
+    runs round everything between them, three lanes deeper than the deepest part. Nested so,
+    none crosses another, and none crosses a jumper, which leaves its pin over the edge.
+    Returns each wire's path, or nothing when a wire does not sit this way (an end elsewhere,
+    two wires on one lane, a wire over lettering); the router then has them."""
+    g = GRID
+    sketch = bench.sketches[ref]
+    keepouts = sketch.keepouts
+    if not keepouts:
+        return {}
+    strip = keepouts[0]
+    # The header's direction (towards pin 1) and the way into the board, one lane each.
+    ax, ay = (int(round(value)) for value in sketch.frame.vector(g, 0))
+    ix, iy = (int(round(value)) for value in sketch.frame.vector(0, -g))
+    origin = sketch.pads[edge_pads(bench.parts[ref], 0)[0]]
+
+    def lanes(pad):
+        """A pad's place in lanes: along the header from pin 1, and its depth into the board."""
+        dx, dy = pad.x - origin.x, pad.y - origin.y
+        return (dx * ax + dy * ay) // (g * g), (dx * ix + dy * iy) // (g * g)
+
+    def point(along, depth):
+        return (origin.x + along * ax + depth * ix, origin.y + along * ay + depth * iy)
+
+    # The parts in the strip: every one of their pads inside it.
+    def inside(pad):
+        return strip[0] <= pad.x <= strip[2] and strip[1] <= pad.y <= strip[3]
+
+    members = {ref}
+    for other, other_sketch in bench.sketches.items():
+        pads = other_sketch.all_pads()
+        if other != ref and pads and all(inside(pad) for pad in pads):
+            members.add(other)
+    wires = [wire for wire in bench.wires
+             if wire.start.ref in members and wire.end.ref in members]
+    deepest = max([lanes(pad)[1] for other in members if other != ref
+                   for pad in bench.sketches[other].all_pads()] + [0])
+    plans = {}
+    for wire in wires:
+        ends = [wire.start, wire.end]
+        on_header = [pad for pad in ends if pad.ref == ref]
+        if len(on_header) == 2:
+            # A strap: from the pin further along to the other, round the outside.
+            near, far = sorted(on_header, key=lambda pad: lanes(pad)[0])
+            low, high = lanes(near)[0], lanes(far)[0]
+            depth = deepest + 3
+            corners = [(near.x, near.y), point(low - 1, 0), point(low - 1, depth),
+                       point(high + 1, depth), point(high + 1, 0), (far.x, far.y)]
+            if (wire.start.x, wire.start.y) != corners[0]:
+                corners.reverse()
+        elif len(on_header) == 1:
+            pin = on_header[0]
+            lead = wire.end if wire.start is pin else wire.start
+            along, _ = lanes(pin)
+            lead_along, lead_depth = lanes(lead)
+            if lead_along == along:
+                return {}
+            step = 1 if lead_along > along else -1
+            corners = [(pin.x, pin.y), point(along + step, 0), point(along + step, lead_depth),
+                       (lead.x, lead.y)]
+            if wire.start is not pin:
+                corners.reverse()
+        else:
+            return {}
+        corners = [corner for k, corner in enumerate(corners) if k == 0 or corner != corners[k - 1]]
+        plans[wire.index] = lane_points(router, corners)
+    # Every inner point the plans' own, none on a pin or under lettering.
+    seen = set()
+    letters = [rect for other in members for rect in bench.sketches[other].letters]
+    for path in plans.values():
+        for here in path[1:-1]:
+            x, y = router.point(here)
+            if here in seen or here in router.anchors or any(
+                    rect[0] - 2 <= x <= rect[2] + 2 and rect[1] - 2 <= y <= rect[3] + 2
+                    for rect in letters):
+                return {}
+            seen.add(here)
+    return plans
 
 
 def lane_points(router, corners):
@@ -2621,6 +2996,130 @@ def sensor_lead(bench, router, ref):
             ways.append((crossed, routes))
         # The fewest crossings first and, among equals, the first tried: sorted keeps order.
         for crossed, routes in sorted(ways, key=lambda way: way[0]):
+            if all(clear(route) for route in routes):
+                return {wire.index: (wire, route) for (wire, _, _), route in zip(members, routes)}
+    return None
+
+
+def ribbon_lead(bench, router, ref, taken):
+    """A module's flat lead into its socket (the vibration sensor's ribbon), laid out as the
+    cable it is, as a plan lead_paths keeps, or None to leave its wires to the router.
+
+    The pads face the socket across the cage's opening. The ribbon runs as one flat bundle,
+    its cores in the socket's order, top to bottom; at each end every core leaves the bundle
+    in a column of its own, the module's end just clear of its pads and the socket's just
+    clear of its lettering. A core soldered to a pad out of the bundle's order has to cross
+    others to reach it, as the cores do on the real module; of every order of the columns,
+    the one whose cores cross fewest is kept. The bundle takes the first lanes clear between
+    the module and the socket."""
+    g = GRID
+    members = []
+    for wire in bench.wires:
+        if ref not in (wire.start.ref, wire.end.ref):
+            continue
+        pad, pin = (wire.start, wire.end) if wire.start.ref == ref else (wire.end, wire.start)
+        socket = bench.sketches[pin.ref]
+        if socket.kind != "socket" or pad.side != "E" or pin.side != "W" or pin.x <= pad.x:
+            return None
+        members.append((wire, pad, pin))
+    if not members or len({pin.ref for _, _, pin in members}) != 1:
+        return None
+    socket = bench.sketches[members[0][2].ref]
+    count = len(members)
+    # The bundle's order is the socket's, top to bottom.
+    members.sort(key=lambda member: member[2].y)
+    pad_x = members[0][1].x
+    nearest = min([socket.frame.x - g] + [box[0] - 5 for box in socket.captions])
+    nearest = int(nearest // g) * g
+
+    def best(order_count, build):
+        """The column order whose wires cross least, of every order; the first on a tie."""
+        chosen = None
+        for order in itertools.permutations(range(order_count)):
+            routes = build(order)
+            crossed = sum(crossings_between(routes[i], routes[j])
+                          for i in range(len(routes)) for j in range(i + 1, len(routes)))
+            if chosen is None or crossed < chosen[0]:
+                chosen = (crossed, order)
+        return chosen[1]
+
+    top_pad = min(pad.y for _, pad, _ in members)
+    for top in range(top_pad, max(pin.y for _, _, pin in members) + g, g):
+        lanes = [top + k * g for k in range(count)]
+        # The module's end: wire k leaves its pad, turns at column first[k], meets lane k.
+        first = best(count, lambda order: [
+            [(pad.x, pad.y), (pad_x + (order[k] + 1) * g, pad.y),
+             (pad_x + (order[k] + 1) * g, lanes[k]), (pad_x + (count + 1) * g, lanes[k])]
+            for k, (_, pad, _) in enumerate(members)])
+        # The socket's end: wire k leaves lane k at column last[k] and runs in to its pin.
+        last = best(count, lambda order: [
+            [(nearest - count * g, lanes[k]), (nearest - order[k] * g, lanes[k]),
+             (nearest - order[k] * g, pin.y), (pin.x, pin.y)]
+            for k, (_, _, pin) in enumerate(members)])
+        routes = []
+        for k, (wire, pad, pin) in enumerate(members):
+            column_in = pad_x + (first[k] + 1) * g
+            column_out = nearest - last[k] * g
+            routes.append([(pad.x, pad.y), (column_in, pad.y), (column_in, lanes[k]),
+                           (column_out, lanes[k]), (column_out, pin.y), (pin.x, pin.y)])
+        if all(not any(router.blocked[point] or point in router.anchors or point in taken
+                       for point in lane_points(router, route)[1:-1]) for route in routes):
+            return {wire.index: (wire, route) for (wire, _, _), route in zip(members, routes)}
+    return None
+
+
+def post_lead(bench, router, ref, taken):
+    """The lead of a sensor on a post at the base's corner (the SHT45), laid out as one bundle,
+    as a plan lead_paths keeps, or None to leave its wires to the router.
+
+    Its wires come from one column of the I2C block, which the INA226's and the SDP810's
+    columns hem in on the side of the perfboard, so the bundle goes round the outside of
+    everything: up out of the block, the top pin's wire straight up the column and each lower
+    pin's a lane further out, east under the drawing's title, down beyond the IO board's far
+    edge, and west along the drawing's bottom to the post, where each wire rises to its pad.
+    Nested so, no wire crosses another; the first lanes found clear are kept, from the top
+    and the far edge inwards. None is returned when a wire would end elsewhere or no lanes
+    are clear."""
+    g = GRID
+    members = []
+    for wire in bench.wires:
+        if ref not in (wire.start.ref, wire.end.ref):
+            continue
+        pad, pin = (wire.start, wire.end) if wire.start.ref == ref else (wire.end, wire.start)
+        if pin.ref != "P4" or pin.block != "i2c" or pad.side != "E":
+            return None
+        members.append((wire, pad, pin))
+    if not members or len({pin.column for _, _, pin in members}) != 1:
+        return None
+    # From the column's top pin down: wire k leaves its pin k lanes out from the column, and
+    # is k lanes in from the outside of the bundle all the way round.
+    members.sort(key=lambda member: member[2].y)
+    count = len(members)
+    column = members[0][2].x
+    width, height = CANVAS
+    lowest_pad = max(pad.y for _, pad, _ in members)
+    pad_x = members[0][1].x
+
+    def clear(corners):
+        return not any(router.blocked[point] or point in router.anchors or point in taken
+                       for point in lane_points(router, corners)[1:-1])
+
+    # The bottom run takes the lowest lanes clear of the caption; the top run and the far edge
+    # are searched from the outside in.
+    bottom = height - 7 * g
+    if bottom - count * g <= lowest_pad:
+        return None
+    for top in range(100, members[0][2].y, g):
+        for right in range(width - 2 * g, column, -g):
+            routes = []
+            for k, (wire, pad, pin) in enumerate(members):
+                rise = column + k * g
+                across = top + k * g
+                down = right - k * g
+                back = bottom - k * g
+                turn = pad_x + (k + 2) * g      # the bundle's lowest wire rises furthest out
+                routes.append([(pin.x, pin.y), (rise, pin.y), (rise, across), (down, across),
+                               (down, back), (turn, back), (turn, pad.y), (pad.x, pad.y)])
             if all(clear(route) for route in routes):
                 return {wire.index: (wire, route) for (wire, _, _), route in zip(members, routes)}
     return None

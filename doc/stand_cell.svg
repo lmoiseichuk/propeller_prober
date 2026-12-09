@@ -65,6 +65,10 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 .slipstream { fill: none; stroke: #6c3483; stroke-width: 1.1; stroke-dasharray: 5 3; }
 .streamline { fill: none; stroke: #6c3483; stroke-width: 1.3; }
 .streamhead { fill: #6c3483; }
+.vibration { fill: #8e44ad; stroke: #4a235a; stroke-width: 0.8; }
+.part { fill: #1b2631; stroke: none; }
+.ribbon { fill: none; stroke: #7f8c8d; stroke-width: 3; stroke-linejoin: round; }
+.room { fill: #1a5276; stroke: #0b2f4a; stroke-width: 0.8; }
 </style>
 <defs><clipPath id="inset"><circle cx="434" cy="236.5" r="49.5" class="inset"/></clipPath><clipPath id="probe"><rect x="520" y="94" width="146.2" height="202.1" class="inset"/></clipPath></defs>
 <rect x="0" y="0" width="1000" height="620" class="paper"/>
@@ -104,6 +108,14 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <polygon points="335,400.75 335,389.05 344,389.05 344,383.43 335,383.43 335,369.25 337.7,369.25 333.88,351.25 333.88,340 318.12,340 318.12,351.25 314.3,369.25 317,369.25 317,383.43 308,383.43 308,389.05 317,389.05 317,400.75" class="sensorhidden"/>
 <polygon points="278.3,400.75 278.3,389.05 287.3,389.05 287.3,383.43 278.3,383.43 278.3,369.25 281,369.25 277.18,351.25 277.18,340 261.43,340 261.43,351.25 257.6,369.25 260.3,369.25 260.3,383.43 251.3,383.43 251.3,389.05 260.3,389.05 260.3,400.75" class="sensorhidden"/>
 <polygon points="255.8,383.43 282.8,383.43 282.8,274.75 255.8,274.75" class="tubehidden"/>
+<rect x="623" y="359.8" width="72" height="7.2" class="vibration"/>
+<rect x="638.3" y="355.75" width="9" height="4.05" class="part"/>
+<rect x="642.8" y="354.4" width="13.5" height="5.4" class="part"/>
+<rect x="623" y="367" width="16.2" height="13.5" class="hidden"/>
+<rect x="626.6" y="380.5" width="9" height="6.3" class="hidden"/>
+<rect x="622.55" y="353.95" width="17.1" height="5.85" class="steel"/>
+<polyline points="689.15,357.78 697.7,357.78 704,364.97 710.53,371.5 710.53,544.75" class="ribbon"/>
+<polyline points="705.8,389.5 716.15,389.5" class="tie"/>
 <circle cx="434" cy="369.25" r="8" class="marker"/>
 <line x1="434" y1="361.25" x2="434" y2="286" class="marker"/>
 <circle cx="434" cy="236.5" r="49.5" class="inset"/>
@@ -173,11 +185,15 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="483.5" cy="340" r="2" class="dot"/>
 <line x1="792" y1="333.31" x2="512.75" y2="358" class="leader"/>
 <circle cx="512.75" cy="358" r="2" class="dot"/>
-<line x1="792" y1="355.7" x2="542" y2="353.5" class="leader"/>
-<circle cx="542" cy="353.5" r="2" class="dot"/>
-<line x1="792" y1="405.31" x2="551" y2="416.5" class="leader"/>
+<line x1="792" y1="352.55" x2="649.55" y2="354.4" class="leader"/>
+<circle cx="649.55" cy="354.4" r="2" class="dot"/>
+<line x1="792" y1="384.27" x2="710.53" y2="380.5" class="leader"/>
+<circle cx="710.53" cy="380.5" r="2" class="dot"/>
+<line x1="792" y1="410.46" x2="555.5" y2="385" class="leader"/>
+<circle cx="555.5" cy="385" r="2" class="dot"/>
+<line x1="792" y1="437.46" x2="551" y2="416.5" class="leader"/>
 <circle cx="551" cy="416.5" r="2" class="dot"/>
-<line x1="792" y1="475.17" x2="569" y2="475" class="leader"/>
+<line x1="792" y1="482.46" x2="569" y2="475" class="leader"/>
 <circle cx="569" cy="475" r="2" class="dot"/>
 <line x1="193" y1="288.31" x2="255.8" y2="288.25" class="leader"/>
 <circle cx="255.8" cy="288.25" r="2" class="dot"/>
@@ -213,13 +229,16 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <text x="795" y="290.5" class="label halo" text-anchor="start">load cell, TAL221 100 g</text>
 <text x="795" y="322" class="label halo" text-anchor="start">fixed end, glued into the</text>
 <text x="795" y="337.86" class="label halo" text-anchor="start">pocket in the holder's top</text>
-<text x="795" y="360.25" class="label halo" text-anchor="start">the cell's cable</text>
-<text x="795" y="394" class="label halo" text-anchor="start">pin across the channel:</text>
-<text x="795" y="409.86" class="label halo" text-anchor="start">it holds the wires</text>
-<text x="795" y="448" class="label halo" text-anchor="start">wire channel (dashed): from</text>
-<text x="795" y="463.86" class="label halo" text-anchor="start">the notch under the cell,</text>
-<text x="795" y="479.72" class="label halo" text-anchor="start">down the holder, wider there,</text>
-<text x="795" y="495.58" class="label halo" text-anchor="start">out along the base</text>
+<text x="795" y="357.1" class="label halo" text-anchor="start">vibration sensor, screwed flat</text>
+<text x="795" y="372.96" class="label halo" text-anchor="start">on the holder's top; its ribbon</text>
+<text x="795" y="388.82" class="label halo" text-anchor="start">tied, then down the far face</text>
+<text x="795" y="415.01" class="label halo" text-anchor="start">the cell's cable</text>
+<text x="795" y="442.01" class="label halo" text-anchor="start">pin across the channel:</text>
+<text x="795" y="457.88" class="label halo" text-anchor="start">it holds the wires</text>
+<text x="795" y="487.01" class="label halo" text-anchor="start">wire channel (dashed): from</text>
+<text x="795" y="502.88" class="label halo" text-anchor="start">the notch under the cell,</text>
+<text x="795" y="518.74" class="label halo" text-anchor="start">down the holder, wider there,</text>
+<text x="795" y="534.6" class="label halo" text-anchor="start">out along the base</text>
 <text x="190" y="277" class="label halo" text-anchor="end">wake probe (dashed), behind</text>
 <text x="190" y="292.86" class="label halo" text-anchor="end">the support: the SDP810,</text>
 <text x="190" y="308.72" class="label halo" text-anchor="end">barbs up, on its tray and</text>

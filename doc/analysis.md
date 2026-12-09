@@ -12,18 +12,20 @@ index ([download](protocol.md#download)).
 
 | What | Measured as | Kept | Used for |
 |---|---|---|---|
-| The setup | the setup page, and the device's config.json at the start | the experiment's config.json ([its keys](protocol.md#configjson)), complete on its own: the propeller and its mass weighed on the cell ([weighing](protocol.md#using-the-stand)), the supply, the base, the room temperature if typed, the stops, the calibration, the microphones' offsets, the stand's modes | every calculation |
+| The setup | the setup page, and the device's config.json at the start | the experiment's config.json ([its keys](protocol.md#configjson)), complete on its own: the propeller and its mass weighed on the cell ([weighing](protocol.md#using-the-stand)), the supply, the base, the room's temperature at the start, the stops, the calibration, the microphones' offsets, the stand's modes | every calculation |
 | Thrust | the HX711's counts, 10 a second ([pinmap.md](pinmap.md#the-hx711-and-the-load-cell)) | every sample in telemetry.csv; each window's thrust, mean count and standard deviation in points.csv | thrust, net lift, the cell's drift and scatter |
 | Speed | the ESC's electrical period over DShot, about 1,000 replies a second, ÷ `pole_pairs` | each telemetry line's mean, 20 lines a second ([telemetry](protocol.md#telemetry-and-status-lines)); each window's mean | the x axis, the coefficients, the shaft's angle |
 | Voltage, current, power | the INA226, a result every 67.7 ms ([the board's analysis](protocol.md#analysis)) | its registers in telemetry.csv; each window's means, V × I, and V × I less the ESC's idle draw | efficiency, the motor model |
 | The wake's pressure | the SDP810 in the cage, its P+ barb's open end the mouth in the wake, P- tubed out to still air, read at least 50 times a second; the ring of the disc it samples, per diameter, in [stand.md](stand.md#the-holder-the-cell-and-the-support); at 50 mm the bare barb's opening reaches 0.89 R and a sleeve's rim 0.98 R, by the slipstream's edge, where the tip vortices pass | each telemetry line's mean in telemetry.csv; each window's mean and standard deviation in points.csv | the local loading ([below](#thrust-and-efficiency)) |
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
-| The silence; the zeros | sound with the motor still; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/; points.csv | the backgrounds, the zero lines, the idle draw |
+| Vibration | the vibration sensor on the cell's holder, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
+| The room's air | the BMP280 under the screen and the SHT45 at the base's corner, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
+| The silence; the zeros | sound and vibration with the motor still; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/ and vibration/; points.csv | the backgrounds, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 
-[Sizes](protocol.md#audio): 4.32 MB a 10 s dwell, about 100 MB a 23-point sweep, nearly all of it
-sound. **Not collected**: torque, ambient pressure, a mark on the shaft, vibration beyond the cell's
-scatter, sound in the ramps; so shaft power, air density and the shaft's angle are estimates.
+[Sizes](protocol.md#audio): 4.32 MB of sound and 0.15 MB of vibration a 10 s dwell, about 103 MB a
+23-point sweep, nearly all of it sound. **Not collected**: torque, a mark on the shaft, sound in the
+ramps; so shaft power and the shaft's angle are estimates.
 
 ## What the board computes
 
@@ -46,7 +48,8 @@ what a craft gains. The ground effect ([stand.md](stand.md#checks)) and the cage
 corrections for absolute numbers; across diameters [a bias stays](readme.md#comparing-propellers).
 
 **Efficiency.** C_T and C_P as [readme.md](readme.md#ranges-and-expected-numbers) defines them, ρ
-from the typed room temperature and standard pressure (3 °C or 1 kPa is 1 % of ρ, computed). Shaft
+per dwell by CIPM-2007 from the room's pressure, temperature and humidity (to 0.11 %, computed);
+without them, a typed temperature and standard pressure (3 °C or 1 kPa is 1 % of ρ, computed). Shaft
 power comes from a motor model: the motor's current I solves P = E I + R I², with E = N ÷ kv for N
 in RPM, R between two leads (the experiment's [config.json](protocol.md#configjson)) and P the power
 less the idle draw times the ESC's [97-99 % efficiency](readme.md#comparing-propellers); shaft power
@@ -65,8 +68,9 @@ closed chamber (Stephenson and others). Means across sweeps carry 95 % intervals
 differences between experiments intervals for unequal scatter (Welch's t-test); a propeller
 remounted and measured again gives the scatter between mountings, which comparisons include.
 
-**Local loading.** The mouth faces up into the wake: by momentum theory its total-pressure rise is
-the **local loading** of the disc's ring that air came through, further out as the wake contracts
+**Local loading.** The mouth faces up into the wake: by momentum theory its total-pressure rise, the
+SDP810's reading × 966 ÷ p for the room's pressure p in hPa ([why](protocol.md#analysis)), is the
+**local loading** of the disc's ring that air came through, further out as the wake contracts
 ([per diameter](#what-is-collected)). Its **ratio** to the average, thrust over area, is that ring's
 share: at equal thrust and diameter it tells apart blades that load the disc differently. Cautions:
 swirl meets the mouth at about 10-30° (estimated) and adds 1-12 %; the barb reads to 1 % within
@@ -173,10 +177,29 @@ absolute level, through the hearing threshold and their compression: the nominal
 10 dB (computed), alike for A and B, so rankings hold well above threshold and values in sone do
 not. None predicts what a listener outside hears: the cage's near field is nobody's ear.
 
+### Vibration
+
+Per dwell and axis, from the [vibration files](protocol.md#vibration) at the window's measured rate:
+**spectra** by Welch's method, 2,048-sample Hann windows (0.9 Hz), in mg; **orders 1 and 2**,
+tracked with the audio's shaft angle ([above](#acoustics)): order 1 is imbalance. Known only within
+a blade passage, that angle cannot say where to balance: the **four-run method** does, from order 1
+without and then with a trial mass at three places 120° apart. **Blade-passing orders** where the
+band, about 500 Hz, holds them: below about 15,000 RPM with two blades, 10,000 with three
+(computed). **The Campbell diagram** with [the tap test](bringup.md#the-tap-test)'s modes and their
+damping. **Coherence** with the microphones below the band's edge tells the stand's shaking from the
+air's sound. A, B and the base compare as their sound does. **Cautions** (computed): the chip's
+filter is specified only to its band, so levels near the edge read low, and lines above the Nyquist
+frequency, about 940 Hz, fold back: the holder's sway and three blades' tones to between about
+600 Hz and the Nyquist frequency, above the band; second blade-passing harmonics near 1.5-2.3 kHz
+into it; the gyroscope's drive, 12.5 times the rate, to exactly half the rate, a fixed line, and its
+second harmonic to 0 Hz, which the mean removes; the ESC's PWM, 24 kHz by default, anywhere below
+the Nyquist frequency as the rate varies within its ±5 %, placed by each dwell's measured rate. The
+analyzer marks lines fixed in frequency or off the shaft's orders.
+
 ### Diagnostics
 
-- **Imbalance**: order 1 and the cell's scatter rising with speed, against the base's, as
-  [bring-up](bringup.md#the-cages-effect) checks the first propeller.
+- **Imbalance**: order 1, in the sound and the vibration, and the cell's scatter rising with speed,
+  against the base's, as [bring-up](bringup.md#the-cages-effect) checks the first propeller.
 - **Blades unlike**: the shaft orders between the blade-passing ones (for two blades, half the
   blade-passing frequency and its odd multiples), the cepstral index, and the synchronous average
   less its own average over one blade passage: what differs between the blades, as a waveform.
@@ -219,7 +242,7 @@ by its config.json and its base by the pack's index (a missing base is named and
 out), and writes into one folder an HTML report, self-contained, with every chart above; CSV tables
 per dwell and microphone, per point, per experiment, per comparison and per target; and a JSON file
 of every number with the analyzer's version and settings. **The check of the board's numbers** comes
-first: it recomputes every mean and level in points.csv from telemetry.csv and the WAV files, by the
+first: it recomputes the means and levels in points.csv from telemetry.csv and the WAV files, by the
 board's own window rules and A-weighting filter, and trusts the board's numbers when every mean
 agrees within 0.01 %, or 0.001 of its unit near zero, and every level within 0.01 dB, a failure
 naming the dwell and the quantity. It runs on [the first baseline](bringup.md#the-first-baseline)
@@ -231,8 +254,9 @@ and after every firmware change; the filter is checked once against IEC 61672-1'
 |---|---|---|
 | Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
 | The watch | in real time | its headroom, from points.csv |
+| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; spectra and orders |
 | Deltas to the base, means across sweeps, basic charts; ZIP packs | the results and experiments pages | the same with intervals; read |
-| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
+| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
 
 ## References
 
@@ -258,3 +282,4 @@ and after every firmware change; the filter is checked once against IEC 61672-1'
 - Zawodny, Boyd and Burley, 2016, small rotors' and their motors' noise: <https://ntrs.nasa.gov/citations/20160009054>
 - Stephenson, Weitsman and Zawodny, 2019, recirculation in closed anechoic chambers: <https://doi.org/10.1121/1.5092213>
 - Fastl and Zwicker, Psychoacoustics: Facts and Models, 3rd edition, 2007: <https://doi.org/10.1007/978-3-540-68888-4>
+- Picard and others, 2008, "Revised formula for the density of moist air (CIPM-2007)": <https://doi.org/10.1088/0026-1394/45/2/004>

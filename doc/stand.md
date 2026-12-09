@@ -16,6 +16,9 @@ every screw into a print goes into a brass heat-set insert. The base, 340 mm squ
 is one print with the holder, the support and the cage's three lockers, so no joint can creep, and
 it is clamped to the bench. The propeller turns 150 mm above the base, half-way up the 300 mm cage.
 The holder, the cables and the microphones are all on one side: the side facing the electronics.
+Outside the cage, at the base's corner farthest from the electronics and the wake probe, a
+10 × 10 mm post in a socket 8 mm deep holds the SHT45 at the propeller's height, 150 mm, its lead
+along the base's edge, cut to 850 mm ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)).
 
 ## The holder, the cell and the support
 
@@ -63,6 +66,17 @@ for the swirl's 10-30°. P-, downstream in the swirl, is tubed with the four wir
 along a groove and under the wall to the I2C block, its end under a hood: 600 mm of tube, 550 of
 wire. The body covers 12-18 % of the slipstream, adding noise and some thrust, alike every run; the
 probe, in the hex key's swing, lifts out before the seat's screws turn, and for the quietest runs.
+
+**The vibration sensor.** The QMI8658C's module ([pinmap.md](pinmap.md#the-qmi8658c)) lies flat on
+the holder's top on the probe's side, 66-82 mm from the axis along the cell and 5-26 mm across, its
+pins 3 mm in from the far face, outside every slipstream, whose edge passes 18-38 mm out there. Two
+M2 × 6 screws hold it through its holes into brass inserts, never foam tape, which would ring inside
+its band; so held, the board rings first near 5 kHz. Its X points away from its pins, Y along them,
+Z up: in the stand's right-handed axes, x along the cell towards the electronics, z up and y towards
+the probe, these lie along -x, -y and z (`vibration_axes`). Its ribbon, tied down 8 mm from the
+pins, runs down the far face, 31 mm from the phase leads inside the holder, flat over the probe's
+groove, then in its own, 42 mm from theirs, under the wall to the perfboard: cut to 400 mm. Its
+1.8 g lower the holder's sway by 0.9 % ([below](#checks)).
 
 ## The motor on the cell
 
@@ -152,8 +166,9 @@ past the force limit, where the board stops the motor, and under the 150 % safe 
 **Vibration.** The motor on the cell is a mass on a spring: 168-265 Hz without a propeller and
 155-245 Hz with a 100 mm one (95-150 Hz at the budget), the spread being the cell's unknown
 stiffness, so the shaft's or the blades' frequency crosses it in every window (at the budget, all
-but 50 mm). The holder sways at about 800 Hz across the cell and 1,200 Hz along it, 690 and 1,030 Hz
-at the budget (estimates): all but the 1,200 among the three-blade tones. The tap test measures them
+but 50 mm). The holder sways at 794 Hz across the cell and 1,197 Hz along it, 685 and 1,033 Hz at
+the budget, and the vibration sensor's 1.8 g on its top lower them to 787 and 1,186 Hz, 681 and
+1,026 Hz (estimates): all but the 1,186 among the three-blade tones. The tap test measures them
 ([bringup.md](bringup.md#the-tap-test)); the setup warns of a point near one
 ([protocol.md](protocol.md#points)). **A rubber washer** under the motor keeps the mean thrust and
 changes little: its screws clamp past it, and the cell, read ten times a second, averages these

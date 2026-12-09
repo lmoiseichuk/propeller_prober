@@ -11,9 +11,11 @@ What the stand measures and how well, how propellers compare, sound, strength, s
 | Speed | the ESC's electrical speed over bidirectional DShot, divided by the motor's pole pairs | the x axis, the speed loop, the tones' frequencies |
 | Sound | three I2S MEMS microphones (INMP441 class) on the cage's wall, recorded through each dwell | spectra, one-third-octave bands, the A-weighted level |
 | Wake pressure | an SDP810-500Pa differential pressure sensor in the cage: its P+ barb open in the wake 15 mm from the axis, P- tubed out to still air outside the cage ([stand.md](stand.md#the-holder-the-cell-and-the-support)) | how one ring of the disc is loaded against the average, thrust over the disc's area ([analysis.md](analysis.md#thrust-and-efficiency)) |
+| Vibration | a QMI8658C six-axis sensor on the cell's holder, its accelerometer's three axes read about 1,880 times a second, band about 500 Hz ([pinmap.md](pinmap.md#the-qmi8658c)) | imbalance and the stand's modes, against the base ([analysis.md](analysis.md#vibration)) |
+| The room's air | the BMP280 of a SEN0253 under the screen, and an SHT45 on a post at the base's corner ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) | the air's density per dwell, and the wake probe's correction ([analysis.md](analysis.md#thrust-and-efficiency)) |
 
-Everything is static: still air, no forward speed; torque, shaft power and air density are not
-measured. How each quantity is averaged over a dwell: [analysis](protocol.md#analysis).
+Everything is static: still air, no forward speed; torque and shaft power are not measured. How
+each quantity is averaged over a dwell: [analysis](protocol.md#analysis).
 
 ## Ranges and expected numbers
 
@@ -75,6 +77,15 @@ swap of two measures their difference ([the microphones](bringup.md#the-micropho
 
 **Wake pressure.** The SDP810's zero repeats to 0.05 Pa and its span to 0.5 % (its datasheet),
 against 4-104 Pa of average loading; its P- tube makes it 1.2-2.7 % low, alike every run (computed).
+
+**Vibration.** The QMI8658C's band, about 500 Hz, holds the shaft's rate, 47-383 Hz, so imbalance,
+and the stand's vertical modes, 95-265 Hz ([stand.md](stand.md#checks)); the holder's sway,
+681-1,186 Hz, and higher blade tones are the microphones'. Its noise, 3.3-4.5 mg RMS per axis,
+0.17-0.24 mg in a 0.9 Hz bin (computed), lets imbalance show from mid-window up (an estimate).
+
+**The room's air.** Once the BMP280 is checked at [bring-up](bringup.md#the-rooms-air), the air's
+density holds to about 0.11 % (computed), and the analyzer corrects the wake's reading for the
+room's pressure ([why](protocol.md#analysis)).
 
 ## Comparing propellers
 
@@ -169,8 +180,8 @@ layer strength over density, both typed at setup. What fails first:
    as D/10; computed): a ranking at one speed may not hold at another ([references](#references)).
 6. **The ESC's settings** change losses and noise, so each experiment's config.json records them;
    its lowest steady speed may lie above a large propeller's useful start.
-7. **Interference** from the ESC, the step-down converter and the radio on the cell's, the
-   microphones' and the SDP810's leads, checked with the motor still and turning.
+7. **Interference** from the ESC, the step-down converter and the radio on every sensor's lead,
+   checked with the motor still and turning; the screen's SPI and refresh, with the motor still.
 8. **The supply**: the ESC's capacitor may trip a charger at plug-in ([the fix](pinmap.md#power)); a
    wrong trigger setting shows on the voltmeter, and the limits follow the measured voltage.
 9. **The board's 5 V input** has no fuse or clamp: a failed converter could pass the supply to it.
@@ -180,15 +191,19 @@ layer strength over density, both typed at setup. What fails first:
     board can open, a relay or a load switch, is the option, not built.
 12. **New firmware**: card writes are kept out of every measurement window, and the host's analyzer
     checks the board's means against the raw files ([analysis.md](analysis.md#the-analyzer)).
-13. **A base from another day** carries that day's air and motor temperature: the setup warns of
-    it, and nothing corrects it ([the base](protocol.md#the-base)).
+13. **A base from another day** carries that day's air and motor temperature: the setup warns of it;
+    the coefficients take each dwell's measured air density, and nothing corrects the motor's
+    temperature ([the base](protocol.md#the-base)).
+14. **Aliasing in the vibration sensor**, whose filter is specified only to its band: lines above
+    940 Hz fold into the record, and the analyzer marks them ([analysis.md](analysis.md#vibration)).
 
 ## Open questions
 
-**Still to settle:** the seat's form on the cell ([stand.md](stand.md#the-motor-on-the-cell)).
-**Still to measure:** the motor's length and screw pattern, the cell's real deflection, the wall's
-drop test, everything the [first power-on](assembly.md#9-first-power-on) and [bring-up](bringup.md)
-measure, and, over the first experiments, the scatter from sweep to sweep.
+**Still to settle:** the seat's form on the cell ([stand.md](stand.md#the-motor-on-the-cell)), the
+vibration module's interrupt line and the ESC's chirps in idle. **Still to measure:** the motor's
+length and screw pattern, the cell's real deflection, the wall's drop test, the vibration sensor's
+rejection above 940 Hz, everything the [first power-on](assembly.md#9-first-power-on) and
+[bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep.
 
 ## References
 
@@ -203,3 +218,8 @@ measure, and, over the first experiments, the scatter from sweep to sweep.
 - INA226 (Texas Instruments): <https://www.ti.com/product/INA226>
 - INMP441 (TDK InvenSense), datasheet revision 1.1, linked from <https://www.digikey.com/en/products/detail/tdk-invensense/INMP441ACEZ-R7/2606606>
 - SDP8xx (Sensirion), datasheet linked from <https://sensirion.com/products/catalog/SDP810-500Pa>
+- QMI8658C (QST), datasheet linked from <https://www.lcsc.com/product-detail/C2842151.html>
+- BMP280 (Bosch Sensortec): <https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmp280-ds001.pdf>
+- SHT4x (Sensirion), datasheet linked from <https://sensirion.com/products/catalog/SHT45>
+- ILI9341 (Ilitek): <https://cdn-shop.adafruit.com/datasheets/ILI9341.pdf>
+- CIPM-2007, the density of moist air: Picard and others, Metrologia 45 (2008) 149-155: <https://doi.org/10.1088/0026-1394/45/2/004>

@@ -2,7 +2,8 @@
 
 # propeller-prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 
-"""Draw the stand's pictures and print every number doc/stand.md quotes.
+"""Draw the stand's pictures and print every number doc/stand.md quotes, and the electronics'
+heights doc/assembly.md quotes.
 
 Writes five SVG files into doc/: stand_overview.svg (the README's picture),
 stand_side.svg, stand_cell.svg, stand_cage.svg and stand_plan.svg.  Lengths
@@ -190,6 +191,57 @@ SENSOR_RANGE = 500.0        # Pa: the SDP810-500Pa's full scale, either way
 SENSOR_FLOW = (6.17e-7, 62.0)   # Sensirion's constants for an SDP8xx's own flow: q_c in kg/s, dp_c in Pa
 AIR_VISCOSITY = 1.82e-5     # Pa s, at 20 °C
 
+# ---- the vibration sensor: a QMI8658C on its 8-pin module, flat on the holder's top on the probe's side of the
+#      cell's line, its pin row across the cell near the holder's far face, held by two M2 screws through its two
+#      holes into brass inserts (doc/pinmap.md, The QMI8658C).  The module's sizes are read off the listing's
+#      dimensioned photograph: measure it before printing.
+VIBRATION_BOARD = (21.0, 16.0, 1.6) # the module: along its pin row, across it, thick
+VIBRATION_PARTS = 1.2       # its parts over the board, at most (estimate)
+VIBRATION_HOLES = (2.1, 17.5, 1.8)  # its two holes: across, their centres apart along the pin row, and in from the
+                                    # edge away from the pins (estimates)
+VIBRATION_PADS = 1.3        # its pads' centres in from the pin edge (estimate)
+VIBRATION_PIN_EDGE = 3.0    # the pin edge in from the holder's far face
+VIBRATION_ACROSS = 5.0      # the module's near edge from the cell's line
+VIBRATION_EDGE = 2.0        # the least print between the module and the holder's edges, the pocket or the channel
+VIBRATION_MASS = (0.1, 0.7) # g: its parts; its two screws, two inserts, the ribbon's end and the solder (estimates);
+                            # its board's from its size
+FR4 = (1.85, 18e9)          # the module's board: g/cm³, and its modulus in Pa (estimate)
+M2_INSERT = (3.0, 3.6)      # an M2 brass heat-set insert: length, diameter (estimate: measure it)
+M2_SCREW = (6.0, 3.8, 1.3)  # the module's two M2 screws: length, the pan head's diameter and height
+RIBBON = (5, 1.27, 0.9)     # its lead, flat ribbon of 28 AWG (3M 3302 type): cores, pitch, thickness
+RIBBON_TIE = (5.0, 10.0)    # a small cable tie through two slots in the holder's far face holds the ribbon this far
+                            # below the top, so that the module's pin edge stays down; the farthest from the pins it
+                            # may be
+RIBBON_GROOVE = (8.0, 3.0, 2.0)     # the ribbon's own groove along the base, beyond the probe's: width, depth, and the
+                                    # print between the two
+RIBBON_APART = 30.0         # the least distance from the phase leads and the cell's extension where it runs beside them
+
+# ---- the room's air: an SHT45 breakout on a slim printed post outside the cage, at the base's corner farthest from
+#      the electronics, on the side away from the wake probe, at the propeller's height; its lead splits from the
+#      SEN0253's on the perfboard (doc/pinmap.md, The SEN0253 and the SHT45).
+SHT45_POST = (10.0, 8.0)    # the post: its side, square, and its socket's depth in the base
+SHT45_IN = 10.0             # the post's centre in from the base's two edges at its corner
+SPLIT_IN = 120.0            # where its lead meets the SEN0253's: in from the perfboard's edge facing the cage, by the
+                            # SEN0253 under the display's stand (an estimate)
+
+# ---- the electronics beside the cage: one printed tray, clamped to the bench like the base, holds the IO board with
+#      the P4 board on four short posts and, over it on four tall ones, the perfboard, its edge facing the cage
+#      SOCKET_GAP from the cage; the display stands on the perfboard's far end on a printed A-frame
+#      (doc/assembly.md, 4. Power).  The leads are still measured down to the bench and across to the perfboard's
+#      edge or the I2C block, the perfboard's height over the bench left to their LEAD_SLACK.
+PERFBOARD = (150.0, 1.6)    # the perfboard: along, from its edge facing the cage; thick
+IO_BOARD = (45.0, 1.6)      # the IO board seen from the side, across its sockets (DFRobot's drawing); thick
+P4_TOP = 16.0               # the P4 board's top over the IO board's: its socket, pins, board and USB-C (estimate)
+ANTENNA = (11.0, 15.0)      # the Wi-Fi module's antenna under the P4 board, at its far end: its top over the IO
+                            # board's (estimate); the least clearance to copper Espressif recommends
+ELECTRONICS_TRAY = (3.0, 5.0, 5.0)  # the electronics' tray: its floor, the IO board's short posts, its margin round
+                                    # the perfboard (estimates)
+JUMPERS = (2.5, 14.0, 8.0, 5.0)     # over the IO board's top: its pins' plastic, a Dupont housing, the wire's bend (a
+                                    # 5 mm radius and 3 mm straight) and room to spare, under the perfboard (estimates)
+DISPLAY = (50.0, 4.4, 4.0)  # the display module in landscape: its height, its thickness without the header (LCDwiki's
+                            # MSP2806), and the A-frame's face beyond it, top and bottom
+EYES = (400.0, 700.0)       # a seated person's eyes over the bench and away from the display (estimates)
+
 # ---- the pictures
 ELECTRONICS = (190.0, 90.0) # the electronics' box beside the cage: along, across (a place, not a size)
 
@@ -203,6 +255,22 @@ def below(top, thickness):
 
 def middle(pair):
     return (pair[0] + pair[1]) / 2
+
+
+def cross(first, second):
+    """The cross product of two vectors given as (x, y, z)."""
+    return (first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2],
+            first[0] * second[1] - first[1] * second[0])
+
+
+def axis_name(vector):
+    """A vector along one of the stand's axes, named as config.json's vibration_axes names it: x, -y and so on."""
+    for name, component in zip("xyz", vector):
+        if component > 0:
+            return name
+        if component < 0:
+            return "-" + name
+    raise ValueError("a zero vector names no axis")
 
 
 def contraction(depth, radius):
@@ -375,6 +443,48 @@ def layout():
     g["key_top"] = g["heads"][0] + KEY_IN_HEAD - KEY[1] + KEY[0]
     g["key_band"] = (g["key_top"] - KEY[0] - INSERT[0], g["key_top"])
     g["lift"] = POST[2] + 2                      # the probe lifted out of its socket, and 2 mm more
+    # The vibration sensor on the holder's top, across the cell's line on the probe's side like the probe, the
+    # distances unsigned: its pin edge VIBRATION_PIN_EDGE in from the far face, its pin row across the cell from
+    # VIBRATION_ACROSS out, and its two holes along the edge away from the pins.
+    g["vibration_x"] = (HOLDER[1] - VIBRATION_PIN_EDGE - VIBRATION_BOARD[1], HOLDER[1] - VIBRATION_PIN_EDGE)
+    g["vibration_across"] = (VIBRATION_ACROSS, VIBRATION_ACROSS + VIBRATION_BOARD[0])
+    g["vibration_z"] = (g["pocket"][0], g["pocket"][0] + VIBRATION_BOARD[2])
+    g["vibration_pads"] = g["vibration_x"][1] - VIBRATION_PADS
+    holes_x, holes_across = g["vibration_x"][0] + VIBRATION_HOLES[2], middle(g["vibration_across"])
+    g["vibration_holes"] = ((holes_x, holes_across - VIBRATION_HOLES[1] / 2),
+                            (holes_x, holes_across + VIBRATION_HOLES[1] / 2))
+    g["vibration_near"] = math.hypot(g["vibration_x"][0], g["vibration_across"][0])
+    # Every propeller's slipstream at the height of the module's parts, where it is widest over the module.
+    parts_top = g["vibration_z"][1] + VIBRATION_PARTS
+    g["vibration_slipstream"] = []
+    for d in DIAMETERS:
+        g["vibration_slipstream"].append(d / 2 * contraction(plane - parts_top, d / 2))
+    # Its ribbon: from the pads over the pin edge to the far face, tied there, down it at the module's middle, out
+    # along the base's top at the far face's foot, flat across the probe's groove, then in a groove of its own,
+    # RIBBON_GROOVE[2] beyond the probe's, to the base's edge.
+    g["ribbon_across"] = middle(g["vibration_across"])
+    g["ribbon_groove"] = (g["groove_across"][1] + RIBBON_GROOVE[2],
+                          g["groove_across"][1] + RIBBON_GROOVE[2] + RIBBON_GROOVE[0])
+    g["ribbon_turn"] = HOLDER[1] + RIBBON_GROOVE[0] / 2     # the leg across the base, along the far face's foot
+    g["ribbon_tie"] = g["pocket"][0] - RIBBON_TIE[0]
+    # The SHT45's post: at the base's corner away from the electronics, on the side away from the probe, in signed
+    # distances along the cell and across its line; its top at the propeller's plane.
+    corner = g["base_half"] - SHT45_IN
+    g["sht45"] = (-corner, -WAKE_SIDE * corner)
+    g["sht45_near"] = math.hypot(corner - SHT45_POST[0] / 2, corner - SHT45_POST[0] / 2)
+    # The electronics, heights above the base's top: the tray on the bench, the IO board on its short posts, the
+    # perfboard JUMPERS over the IO board, to a whole millimetre; the display's face tilted back from vertical
+    # by the angle at which a seated person's eyes look down on it.
+    g["perfboard_x"] = (g["outer"] + SOCKET_GAP, g["outer"] + SOCKET_GAP + PERFBOARD[0])
+    io_top = -BASE_THICKNESS + ELECTRONICS_TRAY[0] + ELECTRONICS_TRAY[1] + IO_BOARD[1]
+    g["io_board"] = below(io_top, IO_BOARD[1])
+    jumpers = 0.0
+    for length in JUMPERS:
+        jumpers += length
+    g["jumpers"] = jumpers
+    g["rise"] = math.ceil(jumpers)
+    g["perfboard"] = (g["io_board"][1] + g["rise"], g["io_board"][1] + g["rise"] + PERFBOARD[1])
+    g["tilt"] = math.degrees(math.atan2(EYES[0], EYES[1]))
 
     failures = []
     # The slot: room round the heads, a tip left beyond it, and depth for the key's short arm
@@ -524,6 +634,54 @@ def layout():
         failures.append("the probe's groove or its post's socket leaves the base's floor thinner than 2 mm")
     if g["groove_across"][0] < max(HOLDER[2] / 2 + 1, CHANNEL_WIDE[0] / 2 + 2 + 3):
         failures.append("the probe's groove passes the holder with under 1 mm of print, or the tie slots within 3 mm")
+    # The vibration sensor: VIBRATION_EDGE inside the holder's top, and as far from the pocket and from the channel's
+    # turn down through the holder; its inserts in solid print, BORE_WALL from the channel and the holder's faces;
+    # its screws long enough to pass through their inserts; outside every slipstream, by WAKE_CLEARANCE.
+    module = ("box", g["vibration_x"], g["vibration_across"])
+    if (g["vibration_x"][0] < HOLDER[0] + VIBRATION_EDGE or g["vibration_x"][1] > HOLDER[1] - VIBRATION_EDGE
+            or g["vibration_across"][1] > HOLDER[2] / 2 - VIBRATION_EDGE):
+        failures.append(f"the vibration sensor is not {VIBRATION_EDGE:g} mm inside the holder's top")
+    pocket_across = CELL_SIZE[1] / 2 + POCKET[1] + VIBRATION_EDGE
+    turn_across = CHANNEL_WIDE[0] / 2 + VIBRATION_EDGE
+    for name, x_pair, across_pair in (("the pocket", g["pocket_x"], (-pocket_across, pocket_across)),
+                                      ("the channel's turn down", g["down_x"], (-turn_across, turn_across))):
+        grown = ("box", (x_pair[0] - VIBRATION_EDGE, x_pair[1] + VIBRATION_EDGE), across_pair)
+        if plan_overlap(module, grown):
+            failures.append(f"the vibration sensor comes within {VIBRATION_EDGE:g} mm of {name}")
+    turn = ("box", g["down_x"], (-CHANNEL_WIDE[0] / 2, CHANNEL_WIDE[0] / 2))
+    message = "an M2 insert under the vibration sensor is not in solid print"
+    for x, across in g["vibration_holes"]:
+        reach = M2_INSERT[1] / 2 + BORE_WALL
+        if (plan_overlap(("circle", x, across, reach), turn) or x - reach < HOLDER[0] or x + reach > HOLDER[1]
+                or across + reach > HOLDER[2] / 2) and message not in failures:
+            failures.append(message)
+    if M2_SCREW[0] - VIBRATION_BOARD[2] < M2_INSERT[0]:
+        failures.append("the vibration sensor's M2 screws do not pass through their inserts")
+    for d, edge in zip(DIAMETERS, g["vibration_slipstream"]):
+        if edge + WAKE_CLEARANCE > g["vibration_near"]:
+            failures.append(f"the vibration sensor stands in a {d} mm propeller's slipstream")
+    # Its ribbon: tied within RIBBON_TIE[1] of the pins; flat in its groove over 2 mm of floor; RIBBON_APART from the
+    # phase leads and the cell's extension where it runs beside them, down the far face from their turn inside the
+    # holder and along the base from their channel, and never in that channel; flat over the probe's tube and lead,
+    # which lie under the base's top.
+    width = RIBBON[0] * RIBBON[1]
+    if VIBRATION_PIN_EDGE + RIBBON_TIE[0] > RIBBON_TIE[1]:
+        failures.append(f"the ribbon is tied down more than {RIBBON_TIE[1]:g} mm from the vibration sensor's pins")
+    if width + 0.5 > RIBBON_GROOVE[0] or RIBBON[2] > RIBBON_GROOVE[1] or RIBBON_GROOVE[1] > BASE_THICKNESS - 2:
+        failures.append("the ribbon's groove does not take it flat over 2 mm of floor")
+    if (HOLDER[1] - g["down_x"][1] < RIBBON_APART or g["ribbon_groove"][0] - CHANNEL_WIDE[0] / 2 < RIBBON_APART
+            or g["ribbon_across"] - width / 2 < CHANNEL_WIDE[0] / 2):
+        failures.append(f"the ribbon runs within {RIBBON_APART:g} mm of the phase leads, or into their channel")
+    if g["tube_z"] + TUBE[1] / 2 > 0 or g["lead_z"] + LEAD4 / 2 > 0:
+        failures.append("the ribbon does not lie flat over the probe's tube and lead")
+    # The SHT45's post: print round its socket and under it, and outside the cage's wall.
+    if SHT45_IN - SHT45_POST[0] / 2 < 2 or SHT45_POST[1] > BASE_THICKNESS - 2:
+        failures.append("the SHT45's socket leaves under 2 mm of print round it or under it")
+    if g["sht45_near"] <= g["outer"]:
+        failures.append("the SHT45's post stands under the cage's wall")
+    # The electronics: the perfboard's copper ANTENNA[1] or more over the Wi-Fi module's antenna.
+    if g["rise"] - ANTENNA[0] < ANTENNA[1]:
+        failures.append(f"the perfboard's copper comes within {ANTENNA[1]:g} mm of the Wi-Fi antenna")
     if failures:
         raise SystemExit("stand.py: " + "; ".join(failures))
     return g
@@ -670,8 +828,16 @@ def figures(g, budget=False):
         f["modes"][d] = pair
     # The holder swaying with what it carries; a cantilever's own mass counts 33/140 at its top.
     top_mass = CELL_MASS + f["moving"] + PROPELLER_MASS[largest] + 33 / 140 * area * g["pocket"][0] * ASA_DENSITY / 1000
-    f["sway"] = (frequency(3 * ASA_MODULUS * across * 1e-12 / height ** 3 * JOINT_SHARE, top_mass),
-                 frequency(3 * ASA_MODULUS * along * 1e-12 / height ** 3 * JOINT_SHARE, top_mass))
+    sway_stiffness = (3 * ASA_MODULUS * across * 1e-12 / height ** 3 * JOINT_SHARE,
+                      3 * ASA_MODULUS * along * 1e-12 / height ** 3 * JOINT_SHARE)
+    f["sway"] = (frequency(sway_stiffness[0], top_mass), frequency(sway_stiffness[1], top_mass))
+    # And with the vibration sensor on the holder's top: its board from its size, its parts and fixings as listed.
+    f["vibration_board"] = VIBRATION_BOARD[0] * VIBRATION_BOARD[1] * VIBRATION_BOARD[2] / 1000 * FR4[0]
+    f["vibration_mass"] = f["vibration_board"]
+    for grams in VIBRATION_MASS:
+        f["vibration_mass"] += grams
+    loaded = top_mass + f["vibration_mass"]
+    f["sway_sensor"] = (frequency(sway_stiffness[0], loaded), frequency(sway_stiffness[1], loaded))
     f["tones"] = []
     for order in (1, 2, 3):
         highest = 0.0
@@ -793,6 +959,30 @@ def figures(g, budget=False):
              + (g["sensor_under"] - g["lead_z"]) + (g["base_half"] - g["minus_x"])
              + (BASE_THICKNESS + g["lead_z"]) + bench + I2C_IN)
     f["lead"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
+    # The vibration sensor's ribbon, from its pads: over the pin edge to the far face, down it from the module's top,
+    # along the far face's foot to its groove, along the groove to the base's edge, down to the bench and on to its
+    # socket at the perfboard's edge facing the cage, beside the microphones'; cut the same way.
+    route = ((HOLDER[1] - g["vibration_pads"]) + g["vibration_z"][1] + (middle(g["ribbon_groove"]) - g["ribbon_across"])
+             + (g["base_half"] - g["ribbon_turn"]) + BASE_THICKNESS + bench)
+    f["ribbon"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
+    # The module held by its screws alone, its pin edge free: a cantilever of FR4 from under the screws' heads,
+    # whose first mode is 3.516 / 2π √(E I / (ρ A)) / L², with I / A = t² / 12.
+    free = (VIBRATION_BOARD[1] - VIBRATION_HOLES[2] - M2_SCREW[1] / 2) / 1000
+    thickness = VIBRATION_BOARD[2] / 1000
+    f["vibration_ring"] = (3.516 / (2 * math.pi) * thickness / free ** 2
+                           * math.sqrt(FR4[1] / (12 * FR4[0] * 1000)))
+    # The module's axes in the stand's: x along the cell towards the electronics, z up and y = z × x, so that the
+    # three are right-handed.  Its printed X points away from its pins, which face the holder's far face, and its
+    # Z up; its Y is Z × X, as the chip's axes are right-handed too.
+    module_x, module_z = (-1, 0, 0), (0, 0, 1)
+    f["vibration_axes"] = (module_x, cross(module_z, module_x), module_z)
+    # The SHT45's lead: down its post, over the base to its edge and down to the bench, along the base's edge to its
+    # corner on the electronics side, and straight across the bench to where it meets the SEN0253's lead.
+    x, y = g["sht45"]
+    split = g["perfboard_x"][0] + SPLIT_IN - g["base_half"]
+    route = (g["plane"] + (g["base_half"] - abs(y)) + BASE_THICKNESS + (g["base_half"] - x)
+             + math.hypot(split, g["base_half"]))
+    f["sht45_lead"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
     # The probe in the slipstream, seen from above at the body's top: the share of each propeller's
     # slipstream there that the body covers, and that the body, the P- tube's bend and the post cover;
     # and, crudely, the thrust it adds: the ground effect of a plane at the body's top, as above, in
@@ -937,6 +1127,9 @@ def report(g, f, budget):
     row("the holder under the free end", f"{f['holder'] / 1e6:.1f} MN/m",
         f"in series with the cell's {f['cell_stiffness'][0] / 1e3:.1f}-{f['cell_stiffness'][1] / 1e3:.1f} kN/m")
     row("the holder's sway, across / along the cell", f"{f['sway'][0]:,.0f} / {f['sway'][1]:,.0f} Hz", "estimates")
+    row(f"  with the vibration sensor's {f['vibration_mass']:.1f} g on its top",
+        f"{f['sway_sensor'][0]:,.0f} / {f['sway_sensor'][1]:,.0f} Hz",
+        f"{(f['sway_sensor'][0] / f['sway'][0] - 1) * 100:+.1f} %")
     row("the highest tones: shaft / 2 blades / 3 blades", " / ".join(f"{tone:,.0f}" for tone in f["tones"]) + " Hz")
 
     group("The cage")
@@ -975,6 +1168,9 @@ def report(g, f, budget):
         row(f"vertical mode, {name}", f"{low:.0f}-{high:.0f} Hz")
     row("the holder's sway, across / along the cell", f"{budget['sway'][0]:,.0f} / {budget['sway'][1]:,.0f} Hz",
         "estimates")
+    row(f"  with the vibration sensor's {budget['vibration_mass']:.1f} g on its top",
+        f"{budget['sway_sensor'][0]:,.0f} / {budget['sway_sensor'][1]:,.0f} Hz",
+        f"{(budget['sway_sensor'][0] / budget['sway'][0] - 1) * 100:+.1f} %")
 
     group(f"Microphones: ports {g['port']:.0f} mm from the axis, {MODULE[2]:.0f} mm in from the wall "
           f"(estimate), modules {MODULE_CLEARANCE:.0f} mm clear of the bands")
@@ -1088,6 +1284,81 @@ def report(g, f, budget):
     row("the thrust it adds, crudely", " / ".join(gains) + " %",
         "the ground effect of a plane at its top, in the share it covers; the same in every run, and a sweep with "
         "the probe lifted out measures it")
+
+    group("The vibration sensor: the QMI8658C on its module, flat on the holder's top")
+    row("the module (the listing's photograph)",
+        f"{VIBRATION_BOARD[0]:g} x {VIBRATION_BOARD[1]:g} x {VIBRATION_BOARD[2]:g} mm",
+        f"its parts up to {VIBRATION_PARTS:g} mm; two Ø{VIBRATION_HOLES[0]:g} mm holes "
+        f"{VIBRATION_HOLES[1]:g} mm apart, {VIBRATION_HOLES[2]:g} mm in from the edge away from its pins (estimates: "
+        "measure it)")
+    if WAKE_SIDE > 0:
+        plus_y = "+y"
+    else:
+        plus_y = "-y"
+    row("on the holder's top: along the cell / across",
+        f"{g['vibration_x'][0]:.0f}-{g['vibration_x'][1]:.0f} / {g['vibration_across'][0]:.0f}-"
+        f"{g['vibration_across'][1]:.0f} mm",
+        f"{g['vibration_z'][0]:.0f} mm above the base, on the probe's side ({plus_y}); its pin row across the cell, "
+        f"{VIBRATION_PIN_EDGE:g} mm in from the holder's far face; {VIBRATION_EDGE:g} mm or more from the holder's "
+        f"edges, the pocket and the channel's turn down, {g['vibration_x'][0] - g['down_x'][1]:.0f} mm from that turn")
+    (hole_x, low), (_, high) = g["vibration_holes"]
+    row(f"two M2 x {M2_SCREW[0]:g} screws into inserts: along / across", f"{hole_x:.1f} / {low:.1f} and {high:.1f} mm",
+        f"Ø{M2_INSERT[1]:g} x {M2_INSERT[0]:g} mm brass inserts in solid print; the screws "
+        f"{M2_SCREW[0] - VIBRATION_BOARD[2]:.1f} mm into the print")
+    row("the slipstream's edge there: " + " / ".join(f"{d}" for d in DIAMETERS) + " mm",
+        " / ".join(f"{edge:.0f}" for edge in g["vibration_slipstream"]) + " mm from the axis",
+        f"at its parts' top, {g['vibration_z'][1] + VIBRATION_PARTS:.1f} mm above the base; the module's nearest "
+        f"corner {g['vibration_near']:.0f} mm")
+    row("its mass on the holder's top", f"{f['vibration_mass']:.1f} g",
+        f"the board {f['vibration_board']:.1f} g from its size at {FR4[0]:g} g/cm³; its parts, screws, inserts, the "
+        "ribbon's end and the solder estimates")
+    row("held by its screws alone, it rings first at", f"{f['vibration_ring'] / 1000:.1f} kHz",
+        "a cantilever of FR4 from under the screws' heads, its pin edge free (the modulus an estimate)")
+    names = []
+    for vector in f["vibration_axes"]:
+        names.append(axis_name(vector))
+    row("its printed X, Y, Z in the stand's axes", ",".join(names),
+        "config.json's vibration_axes; x along the cell towards the electronics, z up, y = z × x, so " + plus_y
+        + " is the probe's side: X points away from its pins, Z up, Y = Z × X")
+    route, cut = f["ribbon"]
+    row(f"its ribbon, {RIBBON[0]} cores {RIBBON[1]:g} mm apart", f"{route:.0f} mm, cut to {cut:.0f}",
+        f"tied {VIBRATION_PIN_EDGE + RIBBON_TIE[0]:g} mm from its pins; down the holder's far face, "
+        f"{HOLDER[1] - g['down_x'][1]:.0f} mm from the phase leads' turn inside it; across the probe's groove flat "
+        f"over its tube and lead; along its own groove, {RIBBON_GROOVE[0]:g} x {RIBBON_GROOVE[1]:g} mm, "
+        f"{g['ribbon_groove'][0]:.0f}-{g['ribbon_groove'][1]:.0f} mm from the cell's line, "
+        f"{g['ribbon_groove'][0] - CHANNEL_WIDE[0] / 2:.0f} mm from the phase leads' channel; under the wall to its "
+        f"socket at the perfboard's edge; and {LEAD_SLACK:.0f} mm of slack")
+
+    group("The room's air: the SHT45 on its post, outside the cage")
+    x, y = g["sht45"]
+    row("the post", f"{SHT45_POST[0]:g} x {SHT45_POST[0]:g} mm, its top at {g['plane']:.0f} mm",
+        f"the SHT45 at its top, at the propeller's height; its foot in a socket {SHT45_POST[1]:g} mm deep: printed "
+        f"{g['plane'] + SHT45_POST[1]:.0f} mm long")
+    row("its middle from the axis: x / y", f"{x:.0f} / {y:.0f} mm",
+        f"the base's corner away from the electronics and from the probe; its nearest corner "
+        f"{g['sht45_near'] - g['outer']:.0f} mm outside the cage's wall, where "
+        f"{g['base_half'] * math.sqrt(2) - g['outer']:.0f} mm of base lie beyond the wall")
+    route, cut = f["sht45_lead"]
+    row("its lead", f"{route:.0f} mm, cut to {cut:.0f}",
+        f"down the post, along the base's edge to its corner on the electronics side, across the bench to where it "
+        f"meets the SEN0253's lead on the perfboard, {SPLIT_IN:.0f} mm in from its edge (an estimate); and "
+        f"{LEAD_SLACK:.0f} mm of slack")
+
+    group("The electronics beside the cage: the tray, the IO board, the perfboard and the display's stand")
+    row("the perfboard's underside over the IO board's top", f"{g['rise']:.0f} mm",
+        " + ".join(f"{length:g}" for length in JUMPERS) + f" = {g['jumpers']:g} mm: the pins' plastic, a Dupont "
+        "housing, the wire's bend and room to spare (estimates), to a whole mm")
+    row("the tray's posts: short / tall",
+        f"{ELECTRONICS_TRAY[1]:g} / {ELECTRONICS_TRAY[1] + g['rise'] + IO_BOARD[1]:g} mm",
+        f"the tall ones {g['rise'] + IO_BOARD[1]:g} mm taller: the {g['rise']:.0f} mm and the IO board's "
+        f"{IO_BOARD[1]:g} (the short ones an estimate)")
+    row("the P4 board's top under the perfboard", f"{g['rise'] - P4_TOP:.0f} mm",
+        f"its top {P4_TOP:g} mm over the IO board's (estimate)")
+    row("the Wi-Fi antenna under the perfboard's copper", f"{g['rise'] - ANTENNA[0]:.0f} mm",
+        f"{ANTENNA[1]:g} mm or more, as Espressif recommends; the antenna's top {ANTENNA[0]:g} mm over the IO board "
+        "(estimate)")
+    row("the display's face", f"tilted back {g['tilt']:.0f}°",
+        f"towards eyes {EYES[0] / 1000:g} m over the bench and {EYES[1] / 1000:g} m away (estimates)")
     return rows
 
 
@@ -1173,6 +1444,19 @@ PROBE_STYLE = """.probe { fill: #d6eaf8; stroke: #1f618d; stroke-width: 1; }
 .slipstream { fill: none; stroke: #6c3483; stroke-width: 1.1; stroke-dasharray: 5 3; }
 .streamline { fill: none; stroke: #6c3483; stroke-width: 1.3; }
 .streamhead { fill: #6c3483; }
+"""
+
+# The vibration sensor's and the SHT45's classes, for the two pictures that draw them.
+SENSOR_STYLE = """.vibration { fill: #8e44ad; stroke: #4a235a; stroke-width: 0.8; }
+.part { fill: #1b2631; stroke: none; }
+.ribbon { fill: none; stroke: #7f8c8d; stroke-width: 3; stroke-linejoin: round; }
+.room { fill: #1a5276; stroke: #0b2f4a; stroke-width: 0.8; }
+"""
+
+# The electronics' classes, for the README's picture.
+ELECTRONICS_STYLE = """.perfboard { fill: #d4b483; stroke: #7e5109; stroke-width: 0.8; }
+.display { fill: #c0392b; stroke: #78281f; stroke-width: 0.8; }
+.glass { fill: #1b2631; stroke: none; }
 """
 
 
@@ -1559,6 +1843,82 @@ def draw_microphones(view, g, sheet):
         sheet.add(circle(*view(g["port"], z), 2.0, "port"))
 
 
+def draw_vibration_side(view, g, sheet, bottom):
+    """The vibration sensor on the holder's top seen from the side, one screw behind the other: its board, its chip
+    and its tallest part, the regulator, a screw's head and, dashed in the holder, its insert and the screw's end;
+    then its ribbon from the pads over the far face's top edge and down it to this height, and the tie that holds
+    it there."""
+    edge, pins = g["vibration_x"]           # the edge away from the pins, and the pin edge
+    low, high = g["vibration_z"]
+    sheet.add(view.box((edge, pins), (low, high), "vibration"))
+    # The chip and the regulator, read off the photograph: from the edge away from the pins, their length, height.
+    for start, length, tall in ((3.4, 2.0, 0.9), (4.4, 3.0, VIBRATION_PARTS)):
+        sheet.add(view.box((edge + start, edge + start + length), (high, high + tall), "part"))
+    hole = g["vibration_holes"][0][0]
+    sheet.add(view.box((hole - M2_INSERT[1] / 2, hole + M2_INSERT[1] / 2), (low - M2_INSERT[0], low), "hidden"),
+              view.box((hole - 1.0, hole + 1.0), (high - M2_SCREW[0], low - M2_INSERT[0]), "hidden"),
+              view.box((hole - M2_SCREW[1] / 2, hole + M2_SCREW[1] / 2), (high, high + M2_SCREW[2]), "steel"))
+    half = RIBBON[2] / 2
+    sheet.add(view.trace([(g["vibration_pads"], high + half), (pins + 0.6, high + half), (HOLDER[1] - 1.0, low + half),
+                          (HOLDER[1] + half, low - 1.0), (HOLDER[1] + half, bottom)], "ribbon"))
+    sheet.add(view.trace([(HOLDER[1] - 0.6, g["ribbon_tie"]), (HOLDER[1] + RIBBON[2] + 0.8, g["ribbon_tie"])], "tie"))
+
+
+def draw_electronics(view, g, sheet):
+    """The electronics beside the cage, seen from the side as the stand is: the tray on the bench with its posts,
+    the IO board on the short ones and the P4 board on it, the perfboard on the tall ones with a socket at its edge
+    facing the cage, and on its far end the display's A-frame, the display on the face towards the seated person
+    and the SEN0253 under it.  Returns points for the labels: the display, the SEN0253, the perfboard's far end and
+    the P4 board."""
+    near, far = g["perfboard_x"]
+    margin = ELECTRONICS_TRAY[2]
+    floor = -BASE_THICKNESS + ELECTRONICS_TRAY[0]
+    io_middle = near + I2C_IN                   # the IO board's I2C block, I2C_IN in from the perfboard's edge
+    io_edges = (io_middle - IO_BOARD[0] / 2, io_middle + IO_BOARD[0] / 2)
+    sheet.add(view.box((near - margin, far + margin), (-BASE_THICKNESS, floor), "fixed"))
+    for x in (near + 3.5, far - 3.5):           # the tall posts at the perfboard's corners
+        sheet.add(view.box((x - 3.5, x + 3.5), (floor, g["perfboard"][0]), "fixed"))
+    for x in (io_middle - 16, io_middle + 16):  # the short posts under the IO board's holes, 32 mm apart
+        sheet.add(view.box((x - 3, x + 3), (floor, g["io_board"][0]), "fixed"))
+    sheet.add(view.box(io_edges, g["io_board"], "steel"))
+    # The P4 board on its two socket rows, near the IO board's edge, and a USB-C socket on its top at the far end.
+    board_edges = (io_edges[0] + 3, io_edges[0] + 28)
+    top = g["io_board"][1] + P4_TOP
+    for x in (board_edges[0], board_edges[1] - 2.5):
+        sheet.add(view.box((x, x + 2.5), (g["io_board"][1], top - 4.8), "steel"))
+    sheet.add(view.box(board_edges, (top - 4.8, top - 3.2), "steel"),
+              view.box((middle(board_edges) - 4.5, middle(board_edges) + 4.5), (top - 3.2, top), "adapter"))
+    sheet.add(view.box((near, far), g["perfboard"], "perfboard"),
+              view.box((near + 1, near + 6), (g["perfboard"][1], g["perfboard"][1] + 7), "steel"))
+    # The A-frame: its face, the display's height and DISPLAY[2] more top and bottom, tilted back g["tilt"] from
+    # vertical towards the cage; its back leg the same; 3 mm thick.  The display lies on the face, the SEN0253
+    # on the perfboard under the ridge.
+    face = DISPLAY[0] + 2 * DISPLAY[2]
+    tilt = math.radians(g["tilt"])
+    base = g["perfboard"][1]
+    foot = far - 3.0
+    ridge = (foot - face * math.sin(tilt), base + face * math.cos(tilt))
+    back = ridge[0] - face * math.sin(tilt)
+    out = (math.cos(tilt), math.sin(tilt))      # the face's outward normal, towards the seated person
+    sheet.add(view.shape([(foot, base), ridge, (back, base), (back + 3.5, base), (ridge[0], ridge[1] - 4.0),
+                          (foot - 3.5, base)], "fixed"))
+    sheet.add(view.box((ridge[0] - 16, ridge[0] + 16), (base, base + 4), "steel"))
+    up = (-math.sin(tilt), math.cos(tilt))      # along the face, from its foot to the ridge
+    start = (foot + DISPLAY[2] * up[0], base + DISPLAY[2] * up[1])
+    end = (start[0] + DISPLAY[0] * up[0], start[1] + DISPLAY[0] * up[1])
+    thick = DISPLAY[1]
+    sheet.add(view.shape([start, end, (end[0] + thick * out[0], end[1] + thick * out[1]),
+                          (start[0] + thick * out[0], start[1] + thick * out[1])], "display"))
+    # The panel's glass on the display's face, 4 mm short of its two ends.
+    corners = []
+    for along, depth in ((4, thick), (DISPLAY[0] - 4, thick), (DISPLAY[0] - 4, thick - 1.6), (4, thick - 1.6)):
+        corners.append((start[0] + along * up[0] + depth * out[0], start[1] + along * up[1] + depth * out[1]))
+    sheet.add(view.shape(corners, "glass"))
+    centre = middle((start[0], end[0])) + thick * out[0], middle((start[1], end[1])) + thick * out[1]
+    return {"display": view(*centre), "sen0253": view(ridge[0] + 10, base + 2), "perfboard": view(far - 10, base),
+            "p4": view(middle(board_edges), top - 4)}
+
+
 # ============================================================== the pictures
 
 
@@ -1582,16 +1942,13 @@ def draw_overview(g):
         sheet.add(view.trace([(inner, z), (lead_x, z)], "micwire"))
     sheet.add(view.trace([(lead_x, g["microphones"][0][1]), (lead_x, 2), (half, 2), (half + 4, -BASE_THICKNESS + 3)],
                          "micwire"))
-    box_x = (280.0, 480.0)
-    box_left, box_top = view(box_x[0], 60)
-    box_right, _ = view(box_x[1], 60)
-    start = view(half + 4, -BASE_THICKNESS + 3)
-    sheet.add(line(start[0], start[1], box_left, start[1], "bundle"))
-    sheet.add(rect(box_left, box_top, box_right - box_left, bench_top - box_top, "box"))
-    centre = (box_left + box_right) / 2
-    sheet.add(text(centre, box_top + 26, "electronics", "bold", "middle"),
-              text(centre, box_top + 45, "the P4 board, the perfboard,", "small", "middle"),
-              text(centre, box_top + 60, "the USB-C charger", "small", "middle"))
+    # The electronics on their tray, and the cables in one bundle up to the perfboard's edge facing the cage.
+    sheet.style = ELECTRONICS_STYLE
+    points = draw_electronics(view, g, sheet)
+    sheet.add(text(view(g["perfboard_x"][0] + 10, 0)[0], view(0, g["perfboard"][1] + 13)[1], "electronics", "bold"))
+    socket = g["perfboard"][1] + 3.5
+    sheet.add(view.curve((half + 4, -BASE_THICKNESS + 3), (g["perfboard_x"][0] - 18, -BASE_THICKNESS + 3),
+                         (g["perfboard_x"][0] - 12, socket), (g["perfboard_x"][0], socket), css="bundle"))
 
     sheet.label(24, 118, ["lid: it catches a", "propeller that comes off"], [view(-105, 296)])
     sheet.label(24, 196, ["cage: a printed lattice", "cylinder, twisted onto", "the base"], [view(-155, 225)])
@@ -1602,7 +1959,12 @@ def draw_overview(g):
     sheet.label(24, 506, ["base, clamped to the bench"], [view(-120, -5)])
     sheet.label(598, 232, ["three microphones, on the", "wall's inside, on the side", "facing the electronics"],
                 [view(inner, z) for _, z in g["microphones"]])
-    sheet.label(590, 446, ["one cable bundle"])
+    sheet.label(805, 366, ["the display on its", "printed stand, the", "SEN0253 under it"],
+                [points["display"], points["sen0253"]], css="small")
+    sheet.label(805, 420, ["the perfboard, on", "four posts"], [points["perfboard"]], css="small")
+    sheet.label(805, 454, ["the P4 board, on the tray"], [points["p4"]], css="small")
+    middle_x = g["perfboard_x"][0] - 14
+    sheet.label(view(middle_x, 0)[0], 506, ["one cable bundle"], [view(middle_x, 16)], "middle")
     return sheet
 
 
@@ -1673,7 +2035,7 @@ def draw_cell_view(g):
     behind the support, and drawn again seen along the cell."""
     sheet = Sheet(1000, 620, "The holder, the cell and the support",
                   "Seen from the side, enlarged; what lies inside or behind the prints is dashed.")
-    sheet.style = PROBE_STYLE
+    sheet.style = PROBE_STYLE + SENSOR_STYLE
     view = View(4.5, 326, 799)
     bottom = 55.0
     # The support and the holder, broken off above the base.
@@ -1727,6 +2089,8 @@ def draw_cell_view(g):
     hidden = {"probe": "probehidden", "sensor": "sensorhidden", "tubefill": "tubehidden"}
     for points, css in probe_side(g, bottom + 1.5):
         sheet.add(view.shape(points, hidden[css]))
+    # The vibration sensor on the holder's top, and its ribbon down the far face.
+    draw_vibration_side(view, g, sheet, bottom + 1.5)
 
     # The gap, enlarged in a circle above the beam.
     source = (24.0, g["support_top"] + SUPPORT[2] / 2)
@@ -1776,11 +2140,15 @@ def draw_cell_view(g):
     sheet.label(right_x, view(0, 113)[1], [f"load cell, TAL221 {CELL_RATING:.0f} g"], [view(35, g["cell"][1])])
     sheet.label(right_x, view(0, 106)[1], ["fixed end, glued into the", "pocket in the holder's top"],
                 [view(middle(g["pocket_x"]), middle(g["pocket"]))])
-    sheet.label(right_x, view(0, 97.5)[1], ["the cell's cable"], [view(CHANNEL_DOWN - 2, exit_z)])
-    sheet.label(right_x, view(0, 90)[1], ["pin across the channel:", "it holds the wires"],
+    sheet.label(right_x, view(0, 98.2)[1], ["vibration sensor, screwed flat", "on the holder's top; its ribbon",
+                                            "tied, then down the far face"],
+                [view(g["vibration_x"][0] + 5.9, g["vibration_z"][1] + VIBRATION_PARTS),
+                 view(HOLDER[1] + RIBBON[2] / 2, g["pocket"][0] - 3)])
+    sheet.label(right_x, view(0, 85.33)[1], ["the cell's cable"], [view(CHANNEL_DOWN + 1, 92)])
+    sheet.label(right_x, view(0, 79.33)[1], ["pin across the channel:", "it holds the wires"],
                 [view(CHANNEL_DOWN, PIN[0])])
-    sheet.label(right_x, view(0, 78)[1], ["wire channel (dashed): from", "the notch under the cell,",
-                                          "down the holder, wider there,", "out along the base"],
+    sheet.label(right_x, view(0, 69.33)[1], ["wire channel (dashed): from", "the notch under the cell,",
+                                             "down the holder, wider there,", "out along the base"],
                 [view(g["down_x"][1], 72)])
     # Its leaders go to the P- tube and to the end of the P- barb's collar, both above the phase
     # leads' leaders, which a leader to the body, lower down, would cross.
@@ -1943,7 +2311,7 @@ def draw_plan(g):
     sheet = Sheet(1000, 560, "The stand from above",
                   "The lid is not drawn. Every cable and the P- tube leave the cage on one side, towards the "
                   "electronics, and the microphones are on that side.")
-    sheet.style = PROBE_STYLE
+    sheet.style = PROBE_STYLE + SENSOR_STYLE
     view = View(1.05, 360, 330)
     inner, outer, half = g["inner"], g["outer"], g["base_half"]
     sheet.add(view.box((-half, half), (-half, half), "baseplan"))
@@ -2002,6 +2370,17 @@ def draw_plan(g):
               circle(*view(0, mouth_y), BARB_BORE[1] / 2 * view.scale, "port"),
               view.box((g["minus_x"] - TUBE[1] / 2, g["minus_x"] + TUBE[1] / 2),
                        placed((WAKE_RADIUS - TUBE[1] / 2, g["tube_down"] + TUBE[1] / 2)), "tubefill"))
+    # The vibration sensor on the holder's top with its two screws' heads, and its ribbon's groove along the base,
+    # dashed.
+    sheet.add(view.box((HOLDER[1], half), placed(g["ribbon_groove"]), "hidden"),
+              view.box(g["vibration_x"], placed(g["vibration_across"]), "vibration"))
+    for x, across in g["vibration_holes"]:
+        sheet.add(circle(*view(x, side * across), M2_SCREW[1] / 2 * view.scale, "steel"))
+    # The SHT45's post at its corner, the sensor dark on its top.
+    post_x, post_y = g["sht45"]
+    reach = SHT45_POST[0] / 2
+    sheet.add(view.box((post_x - reach, post_x + reach), (post_y - reach, post_y + reach), "probe"),
+              circle(*view(post_x, post_y), 2.0, "room"))
     # The wires in the base's channel out to the edge, the tie point, the microphone, its leads,
     # the electronics; the P- tube and the probe's lead along their groove.
     sheet.add(view.box((HOLDER[1], half), (-CHANNEL_WIDE[0] / 2, CHANNEL_WIDE[0] / 2), "hidden"))
@@ -2012,37 +2391,58 @@ def draw_plan(g):
               view.trace([(g["minus_x"], side * g["lead_across"]), (box_x[0], side * g["lead_across"])], "lead"))
     for offset in (8.0, 10.0, 12.0):
         sheet.add(view.trace([(g["inner"], offset), (box_x[0], offset)], "micwire"))
+    # The vibration sensor's ribbon: over the holder's top to the far face, along its foot across the probe's
+    # groove, along its own groove and on to the electronics' corner.
+    groove = side * middle(g["ribbon_groove"])
+    across = side * g["ribbon_across"]
+    sheet.add(view.trace([(g["vibration_pads"], across), (g["ribbon_turn"], across), (g["ribbon_turn"], groove),
+                          (half, groove), (box_x[0], side * (ELECTRONICS[1] / 2 - 1))], "ribbon"))
+    # The SHT45's lead: from its post to the base's edge, along the bench beside it, and to the perfboard's far end.
+    edge = math.copysign(half + 3, post_y)
+    split_x = g["perfboard_x"][0] + SPLIT_IN
+    sheet.add(view.trace([(post_x, post_y), (post_x, edge), (split_x, edge),
+                          (split_x, math.copysign(ELECTRONICS[1] / 2, post_y))], "lead"))
     tie_x = half - TIE
     sheet.add(view.trace([(tie_x, -CHANNEL_WIDE[0] / 2 - 2), (tie_x, CHANNEL_WIDE[0] / 2 + 2)], "tie"))
     sheet.add(view.box((g["port"], g["inner"]), (-MODULE[1] / 2, MODULE[1] / 2), "microphone"))
     sheet.add(view.box(box_x, (-ELECTRONICS[1] / 2, ELECTRONICS[1] / 2), "box"))
     centre = view(middle(box_x), 0)
     sheet.add(text(centre[0], centre[1] - 8, "electronics", "bold", "middle"),
-              text(centre[0], centre[1] + 10, "the P4 board,", "small", "middle"),
-              text(centre[0], centre[1] + 25, "the perfboard", "small", "middle"))
+              text(centre[0], centre[1] + 10, "the perfboard, the display", "small", "middle"),
+              text(centre[0], centre[1] + 25, "on it, the P4 board under it", "small", "middle"))
 
     # Labels.
-    sheet.label(view(-half, 0)[0], view(0, half)[1] - 14, [f"base, {2 * half:.0f} mm square: one print with the "
-                                                           "holder, the support and the lockers"],
+    sheet.label(view(-half, 0)[0], view(0, half)[1] - 28, [f"base, {2 * half:.0f} mm square: one print with",
+                                                           "the holder, the support and the lockers"],
                 [view(-half + 12, half - 8)], css="small")
     sheet.label(view(-half, 0)[0] - 10, view(0, 32)[1], ["feet: three, 120° apart,", "none on the electronics",
                                                          f"side; a {TWIST:.0f}° twist locks", "them under the lockers"],
                 [view(-outer + 4, 0), twist[6]], "end", "small")
     sheet.label(view(-110, 0)[0], view(0, -66)[1], ["the stand: holder, support,", "cell, motor; a 100 mm",
                                                     "propeller's circle, dashed"], [view(20, -3)], css="small")
-    angle = math.radians(235)
-    sheet.label(view(-half + 18, 0)[0], view(0, -half)[1] + 26, [f"cage wall: Ø{CAGE_INNER:.0f} inside, "
-                                                                 f"Ø{2 * outer:.0f} outside"],
-                [view(155 * math.cos(angle), 155 * math.sin(angle))], css="small")
+    angle = math.radians(205)
+    sheet.label(view(-half, 0)[0] - 10, view(0, -62)[1], [f"cage wall: Ø{CAGE_INNER:.0f} inside,",
+                                                          f"Ø{2 * outer:.0f} outside"],
+                [view(155 * math.cos(angle), 155 * math.sin(angle))], "end", "small")
+    sheet.label(view(-half, 0)[0] - 10, view(0, -132)[1], ["the SHT45 on its post,", "outside the cage, its",
+                                                           "lead along the base's", "edge to the electronics"],
+                [view(post_x - reach, post_y + reach)], "end", "small")
     angle = math.radians(FEET_ANGLES[2])
-    sheet.label(view(95, 0)[0], view(0, -half)[1] + 26, ["locker on the base, inside the wall"],
+    sheet.label(view(outer + 30, 0)[0] - 14, view(0, -118)[1], ["locker on the base,", "inside the wall"],
                 [view(140 * math.cos(angle), 140 * math.sin(angle))], css="small")
+    sheet.label(view(outer + 30, 0)[0], view(0, 215)[1], ["the vibration sensor's ribbon: down the",
+                                                          "holder's far face, flat over the probe's",
+                                                          "groove, then in a groove of its own"],
+                [view(125, groove)])
+    sheet.label(view(43, 0)[0], view(0, -49.5)[1], ["vibration", "sensor on the", "holder's top"],
+                [view(middle(g["vibration_x"]), side * g["vibration_across"][0])], css="small")
     sheet.label(view(outer + 30, 0)[0], view(0, 140)[1], ["the three microphones, one above the other,",
                                                           "on the wall's inside, on the electronics side"],
                 [view(middle((g["port"], g["inner"])), MODULE[1] / 2)])
     sheet.label(view(outer + 30, 0)[0], view(0, 90)[1], ["the electronics side: every cable", "leaves the cage here"],
                 [view(half + 10, 10)], css="bold")
-    sheet.label(view(outer + 30, 0)[0], view(0, -62)[1], ["tie point: a cable tie round", "the cell's extension"],
+    sheet.label(view(outer + 30, 0)[0], view(0, -62)[1], ["tie point: a cable", "tie round the cell's",
+                                                          "extension"],
                 [view(tie_x, -CHANNEL_WIDE[0] / 2 - 1.5)], css="small")
     # The first line short, clear of the locker over its end.
     sheet.label(view(-93, 0)[0], view(0, side * 112)[1], ["wake probe: the SDP810,",

@@ -65,6 +65,10 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 .slipstream { fill: none; stroke: #6c3483; stroke-width: 1.1; stroke-dasharray: 5 3; }
 .streamline { fill: none; stroke: #6c3483; stroke-width: 1.3; }
 .streamhead { fill: #6c3483; }
+.vibration { fill: #8e44ad; stroke: #4a235a; stroke-width: 0.8; }
+.part { fill: #1b2631; stroke: none; }
+.ribbon { fill: none; stroke: #7f8c8d; stroke-width: 3; stroke-linejoin: round; }
+.room { fill: #1a5276; stroke: #0b2f4a; stroke-width: 0.8; }
 </style>
 <defs></defs>
 <rect x="0" y="0" width="1000" height="560" class="paper"/>
@@ -95,6 +99,12 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="360" cy="314.25" r="3.15" class="probe"/>
 <circle cx="360" cy="314.25" r="1.31" class="port"/>
 <rect x="343.62" y="286.95" width="6.3" height="30.45" class="tubefill"/>
+<rect x="449.25" y="272.25" width="89.25" height="8.4" class="hidden"/>
+<rect x="429.3" y="302.7" width="16.8" height="22.05" class="vibration"/>
+<circle cx="431.19" cy="322.91" r="1.99" class="steel"/>
+<circle cx="431.19" cy="304.54" r="1.99" class="steel"/>
+<rect x="186.75" y="492.75" width="10.5" height="10.5" class="probe"/>
+<circle cx="192" cy="498" r="2" class="room"/>
 <rect x="449.25" y="324.75" width="89.25" height="10.5" class="hidden"/>
 <polyline points="449.25,331.26 575.25,331.26" class="phase"/>
 <polyline points="449.25,328.74 575.25,328.74" class="cellwire"/>
@@ -103,13 +113,15 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <polyline points="517.5,321.6 575.25,321.6" class="micwire"/>
 <polyline points="517.5,319.5 575.25,319.5" class="micwire"/>
 <polyline points="517.5,317.4 575.25,317.4" class="micwire"/>
+<polyline points="444.74,313.73 453.45,313.73 453.45,276.45 538.5,276.45 575.25,283.8" class="ribbon"/>
+<polyline points="192,498 192,511.65 701.25,511.65 701.25,377.25" class="lead"/>
 <polyline points="533.25,337.35 533.25,322.65" class="tie"/>
 <rect x="512.25" y="322.65" width="5.25" height="14.7" class="microphone"/>
 <rect x="575.25" y="282.75" width="199.5" height="94.5" class="box"/>
 <text x="675" y="322" class="bold" text-anchor="middle">electronics</text>
-<text x="675" y="340" class="small" text-anchor="middle">the P4 board,</text>
-<text x="675" y="355" class="small" text-anchor="middle">the perfboard</text>
-<line x1="194.1" y1="142.1" x2="194.1" y2="159.9" class="leader"/>
+<text x="675" y="340" class="small" text-anchor="middle">the perfboard, the display</text>
+<text x="675" y="355" class="small" text-anchor="middle">on it, the P4 board under it</text>
+<line x1="194.1" y1="142.13" x2="194.1" y2="159.9" class="leader"/>
 <circle cx="194.1" cy="159.9" r="2" class="dot"/>
 <line x1="174.5" y1="334.46" x2="196.2" y2="330" class="leader"/>
 <circle cx="196.2" cy="330" r="2" class="dot"/>
@@ -117,10 +129,16 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="187.19" cy="352.75" r="2" class="dot"/>
 <line x1="381" y1="388.38" x2="381" y2="333.15" class="leader"/>
 <circle cx="381" cy="333.15" r="2" class="dot"/>
-<line x1="266.65" y1="523.58" x2="266.65" y2="463.32" class="leader"/>
-<circle cx="266.65" cy="463.32" r="2" class="dot"/>
-<line x1="456.75" y1="530.48" x2="433.5" y2="457.31" class="leader"/>
+<line x1="174.5" y1="405.11" x2="212.5" y2="398.78" class="leader"/>
+<circle cx="212.5" cy="398.78" r="2" class="dot"/>
+<line x1="174.5" y1="492.64" x2="186.75" y2="492.75" class="leader"/>
+<circle cx="186.75" cy="492.75" r="2" class="dot"/>
+<line x1="542.5" y1="463.9" x2="433.5" y2="457.31" class="leader"/>
 <circle cx="433.5" cy="457.31" r="2" class="dot"/>
+<line x1="556.5" y1="131.42" x2="491.25" y2="276.45" class="leader"/>
+<circle cx="491.25" cy="276.45" r="2" class="dot"/>
+<line x1="437.7" y1="371.05" x2="437.7" y2="324.75" class="leader"/>
+<circle cx="437.7" cy="324.75" r="2" class="dot"/>
 <line x1="556.5" y1="194.31" x2="514.88" y2="322.65" class="leader"/>
 <circle cx="514.88" cy="322.65" r="2" class="dot"/>
 <line x1="556.5" y1="246.81" x2="549" y2="319.5" class="leader"/>
@@ -129,7 +147,8 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="533.25" cy="336.82" r="2" class="dot"/>
 <line x1="360" y1="273.12" x2="360" y2="314.25" class="leader"/>
 <circle cx="360" cy="314.25" r="2" class="dot"/>
-<text x="181.5" y="137.5" class="small halo" text-anchor="start">base, 340 mm square: one print with the holder, the support and the lockers</text>
+<text x="181.5" y="123.5" class="small halo" text-anchor="start">base, 340 mm square: one print with</text>
+<text x="181.5" y="137.53" class="small halo" text-anchor="start">the holder, the support and the lockers</text>
 <text x="171.5" y="296.4" class="small halo" text-anchor="end">feet: three, 120° apart,</text>
 <text x="171.5" y="310.43" class="small halo" text-anchor="end">none on the electronics</text>
 <text x="171.5" y="324.46" class="small halo" text-anchor="end">side; a 15° twist locks</text>
@@ -137,14 +156,27 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <text x="244.5" y="399.3" class="small halo" text-anchor="start">the stand: holder, support,</text>
 <text x="244.5" y="413.33" class="small halo" text-anchor="start">cell, motor; a 100 mm</text>
 <text x="244.5" y="427.36" class="small halo" text-anchor="start">propeller's circle, dashed</text>
-<text x="200.4" y="534.5" class="small halo" text-anchor="start">cage wall: Ø300 inside, Ø320 outside</text>
-<text x="459.75" y="534.5" class="small halo" text-anchor="start">locker on the base, inside the wall</text>
+<text x="171.5" y="395.1" class="small halo" text-anchor="end">cage wall: Ø300 inside,</text>
+<text x="171.5" y="409.13" class="small halo" text-anchor="end">Ø320 outside</text>
+<text x="171.5" y="468.6" class="small halo" text-anchor="end">the SHT45 on its post,</text>
+<text x="171.5" y="482.63" class="small halo" text-anchor="end">outside the cage, its</text>
+<text x="171.5" y="496.66" class="small halo" text-anchor="end">lead along the base's</text>
+<text x="171.5" y="510.69" class="small halo" text-anchor="end">edge to the electronics</text>
+<text x="545.5" y="453.9" class="small halo" text-anchor="start">locker on the base,</text>
+<text x="545.5" y="467.93" class="small halo" text-anchor="start">inside the wall</text>
+<text x="559.5" y="104.25" class="label halo" text-anchor="start">the vibration sensor's ribbon: down the</text>
+<text x="559.5" y="120.11" class="label halo" text-anchor="start">holder's far face, flat over the probe's</text>
+<text x="559.5" y="135.97" class="label halo" text-anchor="start">groove, then in a groove of its own</text>
+<text x="405.15" y="381.98" class="small halo" text-anchor="start">vibration</text>
+<text x="405.15" y="396" class="small halo" text-anchor="start">sensor on the</text>
+<text x="405.15" y="410.04" class="small halo" text-anchor="start">holder's top</text>
 <text x="559.5" y="183" class="label halo" text-anchor="start">the three microphones, one above the other,</text>
 <text x="559.5" y="198.86" class="label halo" text-anchor="start">on the wall's inside, on the electronics side</text>
 <text x="559.5" y="235.5" class="bold halo" text-anchor="start">the electronics side: every cable</text>
 <text x="559.5" y="251.36" class="bold halo" text-anchor="start">leaves the cage here</text>
-<text x="559.5" y="395.1" class="small halo" text-anchor="start">tie point: a cable tie round</text>
-<text x="559.5" y="409.13" class="small halo" text-anchor="start">the cell's extension</text>
+<text x="559.5" y="395.1" class="small halo" text-anchor="start">tie point: a cable</text>
+<text x="559.5" y="409.13" class="small halo" text-anchor="start">tie round the cell's</text>
+<text x="559.5" y="423.16" class="small halo" text-anchor="start">extension</text>
 <text x="262.35" y="212.4" class="small halo" text-anchor="start">wake probe: the SDP810,</text>
 <text x="262.35" y="226.43" class="small halo" text-anchor="start">barbs up, on a post, its P+ barb's</text>
 <text x="262.35" y="240.46" class="small halo" text-anchor="start">open end the mouth, 15 mm from the</text>

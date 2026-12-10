@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# propeller-prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+# propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 
 """Draw the stand's pictures and print every number doc/stand.md quotes, and the electronics'
 heights doc/assembly.md quotes.
@@ -1924,7 +1924,7 @@ def draw_electronics(view, g, sheet):
 
 def draw_overview(g):
     """The README's picture: the stand in its cage, the electronics beside it, no wiring."""
-    sheet = Sheet(960, 530, "propeller-prober: the stand and the electronics",
+    sheet = Sheet(960, 530, "propeller_prober: the stand and the electronics",
                   "Side view, cut through the motor's axis. The propeller pulls up; the cage stands over the "
                   "stand; the electronics sit beside it.")
     view = View(1.15, 380, 455)

@@ -1,4 +1,4 @@
-# propeller-prober
+# propeller_prober
 
 Probes small propellers for static thrust, electrical power and sound by frequency, over a ladder
 of speeds held in turn, up and then down. It is built for iterations of 3D-printed propellers 50 to

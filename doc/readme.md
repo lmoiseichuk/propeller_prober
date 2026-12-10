@@ -1,4 +1,4 @@
-# propeller-prober: design and method
+# propeller_prober: design and method
 
 What the stand measures and how well, how propellers compare, sound, strength, safety and risks.
 

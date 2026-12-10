@@ -1,4 +1,4 @@
-# propeller-prober: bring-up
+# propeller_prober: bring-up
 
 The one-time procedures after the build ([assembly.md](assembly.md)), in the order they are done.
 

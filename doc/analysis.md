@@ -1,4 +1,4 @@
-# propeller-prober: analysis
+# propeller_prober: analysis
 
 What an experiment collects, what the board computes and why only that, and what the analyzer
 computes, for one question: **at a given thrust and a given power, how loud is the propeller, and at

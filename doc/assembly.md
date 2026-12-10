@@ -1,4 +1,4 @@
-# propeller-prober: assembly
+# propeller_prober: assembly
 
 How the stand is built: the parts list, then nine stages in order, each with its picture, its steps
 and the checks that a meter, the voltmeter or the board shows. The wires are

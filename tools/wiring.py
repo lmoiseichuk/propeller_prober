@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 
-# propeller-prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+# propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 
-"""Draw the propeller-prober's wiring from doc/pinmap.md.
+"""Draw the propeller_prober's wiring from doc/pinmap.md.
 
     python3 tools/wiring.py                       # from any folder
     python3 tools/wiring.py doc/pinmap.md doc     # or name the page and the folder to write in
@@ -2431,7 +2431,7 @@ def drawing(bench, caption, subtitle, runs=None, refs=None):
            "and run python3 tools/wiring.py. -->",
            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
            f'viewBox="0 0 {width} {height}" font-family="{FONT}">',
-           "<title>propeller-prober wiring</title>",
+           "<title>propeller_prober wiring</title>",
            f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
            svg_text(40, 34, subtitle[0], 22, INK, "bold", "start"),
            svg_text(40, 60, subtitle[1], 12, MUTED, anchor="start"),
@@ -2664,7 +2664,7 @@ class Bench:
         caption = (f"{len(self.drawn)} parts drawn, {total} connections; {through} of them run "
                    "through a socket and are drawn on both its faces. Drawn by tools/wiring.py "
                    "from doc/pinmap.md.")
-        subtitle = ("propeller-prober: the wiring", "The bench seen from above, not to scale: "
+        subtitle = ("propeller_prober: the wiring", "The bench seen from above, not to scale: "
                     "each part drawn roughly as it looks and placed where it sits, but the IO "
                     "board, drawn beside the perfboard it sits under, the SEN0253, drawn by the "
                     "I2C block, not under the display's stand, and the display, drawn flat from "
@@ -2692,7 +2692,7 @@ class Bench:
             caption = (f"{section}: {rows} of the {total} connections, and the {len(refs)} parts "
                        "they reach, in colour; the rest faded. Drawn by tools/wiring.py from "
                        "doc/pinmap.md.")
-            subtitle = (f"propeller-prober: {section}", "The section of pinmap.md in colour, "
+            subtitle = (f"propeller_prober: {section}", "The section of pinmap.md in colour, "
                         "its wires and the parts they reach, and the rest of wiring.svg faded, "
                         "laid out the same.")
             result.append((self.pictures[section], drawing(self, caption, subtitle, runs, refs),

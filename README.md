@@ -11,11 +11,12 @@ pulling up: thrust unloads the cell, and a propeller that comes off flies up int
 cage, a printed lattice that stands over the motor and the cell like an upside-down bin and carries
 the microphones. The electronics sit on the bench outside: a perfboard with the PD trigger, the ESC,
 the cell's amplifier, the power monitor and the room's pressure sensor, the screen on a stand over
-it and the board under it; the cage holds two more parts, the wake's pressure sensor and the
-vibration sensor on the cell's holder; the room's temperature and humidity sensor stands on a post
-at a corner of the base. Each speed of a sweep is held for a dwell, 10 s by default; the board
-averages thrust, power and speed over every dwell, records the sound and the vibration, measures the
-sound's level, and compares the experiment with a base, any saved experiment
+it, the board under it and the room's temperature and humidity sensor beside it; the cage holds two
+more parts, the wake's pressure sensor and the vibration sensor on the cell's holder, and
+[plugs](doc/assembly.md#the-plugs-between-the-tower-and-the-perfboard) join it and the base to
+the electronics. Each speed of a sweep is held for a dwell, 10 s by default; the board averages
+thrust, power and speed over every dwell, records the sound and the vibration, measures the sound's
+level, and compares the experiment with a base, any saved experiment
 ([the base](doc/protocol.md#the-base)).
 
 ![The stand from the side](doc/stand_overview.svg)
@@ -32,16 +33,16 @@ sound's level, and compares the experiment with a base, any saved experiment
   on its own lead and its own I2S bus.
 - **Wake pressure:** an SDP810-500Pa differential pressure sensor in the wake, its P- in still air.
 - **Vibration:** a QMI8658C six-axis sensor on the cell's holder, its accelerometer read about 1,880
-  times a second on its own I2C bus.
-- **The room's air:** the BMP280 of a DFRobot SEN0253 under the screen, and an SHT45 on a post at
-  the base's corner, for the air's density.
+  times a second over I2C at 400 kHz, on a bus it shares with the SDP810.
+- **The room's air:** the BMP280 of a DFRobot SEN0253 under the screen, and an SHT45 in a slot of
+  its own beside the electronics, for the air's density.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Screen:** a 2.8-inch ILI9341 display, 320 by 240 pixels, on a printed stand over the perfboard.
 - **Supply:** a USB-C PD charger, and a PD trigger that asks it for one voltage, 9 V by default
   ([the supply](doc/protocol.md#the-supply)); a small panel voltmeter shows what the trigger
   delivers; a Mini360 step-down converter and a diode feed the board.
-- **Storage:** a 128 GB microSD card: [config.json](doc/protocol.md#configjson) and the experiments.
+- **Storage:** a 64 GB microSD card: [config.json](doc/protocol.md#configjson) and the experiments.
 - **Clients:** a browser on the stand's own Wi-Fi access point is the working interface: setup,
   runs, results and STOP. A computer on the board's USB, with the Python tool, is for debugging the
   firmware, testing and deep analysis.
@@ -50,8 +51,8 @@ sound's level, and compares the experiment with a base, any saved experiment
 
 1. **Mount the propeller** with the charger and the three microphone plugs out.
 2. **Close the cage** over the stand, twist it home and plug each microphone in by its label.
-3. **Plug in the charger**: the voltmeter shows the trigger's voltage, the board boots and the ESC
-   plays its tones; the screen shows the logo, then two codes.
+3. **Plug in the charger**: the voltmeter shows the trigger's voltage, the lamps in the cage light,
+   the board boots and the ESC plays its tones; the screen shows the logo, then two codes.
 4. **Join the stand's Wi-Fi** with the screen's join code: its page opens by itself, or with the
    page's code ([the network](doc/bringup.md#the-web-pages)), and shows the propeller's mass,
    weighed on the cell. Set up the experiment or keep the last setup.
@@ -79,7 +80,7 @@ following a run. Read [the rules](doc/readme.md#safety) before the first run.
 
 ## Status
 
-In design, as of 2026-12-09: nothing is built, and the firmware (Rust) and the Python tool are not
+In design, as of 2026-12-11: nothing is built, and the firmware (Rust) and the Python tool are not
 started. The figures come from datasheets, sellers' listings, a few measurements and computation;
 what is still to measure is in [open questions](doc/readme.md#open-questions).
 
@@ -88,9 +89,9 @@ what is still to measure is in [open questions](doc/readme.md#open-questions).
 | Page | Holds |
 |---|---|
 | [doc/readme.md](doc/readme.md) | the design and the method: what is measured, the numbers to expect, resolution, comparing propellers, sound, printed-propeller strength, safety, risks, open questions |
-| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the vibration sensor on the holder, the motor on the cell, the cage, the microphones' places, the SHT45's post and the propeller mount, with the stand's dimensions and checks |
+| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the vibration sensor on the holder, the motor on the cell, the cage, the microphones' places, the SHT45's slot and the propeller mount, with the stand's dimensions and checks |
 | [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the SEN0253 and the SHT45, the HX711, the vibration sensor, the microphones, the display, the host, grounds and levels |
-| [doc/assembly.md](doc/assembly.md) | the parts list, and the build in stages, each with its steps and checks, to the first power-on |
+| [doc/assembly.md](doc/assembly.md) | the parts list, the plugs that join the cage and the base to the electronics, and the build in stages, each with its steps and checks, to the first power-on |
 | [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the screen, the ESC's settings, calibration, the shunt, the wake probe, the room's air, first turns and stops, the pole count, the speed loop, the microphones, the vibration sensor, the tap test, the first baseline, the watch, the cage's effect |
 | [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the screen, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
 | [doc/analysis.md](doc/analysis.md) | the analysis: what an experiment collects, what the board computes and why only that, and what the host's analyzer computes from the ZIP packs: thrust and efficiency, acoustics, vibration, diagnostics, comparisons |
@@ -108,13 +109,12 @@ Nothing is built yet, so a review helps most on the choices and the estimates:
   ([stand.md](doc/stand.md#the-motor-on-the-cell)); the wake probe's optional sleeve
   ([stand.md](doc/stand.md#the-holder-the-cell-and-the-support)); microphone leads unplugged before
   the cage lifts off ([stand.md](doc/stand.md#the-microphones-places)); an optical blade counter,
-  not built ([readme.md](doc/readme.md#what-each-sensor-resolves)); the vibration module's interrupt
-  line, INT1 or INT2, settled at bring-up ([bringup.md](doc/bringup.md#the-vibration-sensor)).
+  not built ([readme.md](doc/readme.md#what-each-sensor-resolves)).
 - **Estimates waiting for the bench:** the cell's bend, the motor's screws, the propeller adapter's
-  thread, length and mass, the ESC's idle draw, the cage's drop test, the I2C buses with the
-  SDP810's 0.55 m lead, the SHT45's lead and the vibration sensor's ribbon, and the display's
-  current; each is marked where it is used, and [open questions](doc/readme.md#open-questions) lists
-  what is left to measure.
+  thread, length and mass, the ESC's idle draw, the cage's drop test, the two I2C buses' rise times
+  and the I2C driver's gap between transactions on the tower's bus
+  ([protocol.md](doc/protocol.md#analysis)), and the display's current; each is marked where it is
+  used, and [open questions](doc/readme.md#open-questions) lists what is left to measure.
 
 The drawings are generated, never edited by hand: change their source, the parameters in
 tools/stand.py or the connections in doc/pinmap.md, and run the script. Both scripts use the

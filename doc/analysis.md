@@ -19,7 +19,7 @@ index ([download](protocol.md#download)).
 | The wake's pressure | the SDP810 in the cage, its P+ barb's open end the mouth in the wake, P- tubed out to still air, read at least 50 times a second; the ring of the disc it samples, per diameter, in [stand.md](stand.md#the-holder-the-cell-and-the-support); at 50 mm the bare barb's opening reaches 0.89 R and a sleeve's rim 0.98 R, by the slipstream's edge, where the tip vortices pass | each telemetry line's mean in telemetry.csv; each window's mean and standard deviation in points.csv | the local loading ([below](#thrust-and-efficiency)) |
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
 | Vibration | the vibration sensor on the cell's holder, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
-| The room's air | the BMP280 under the screen and the SHT45 at the base's corner, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
+| The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
 | The silence; the zeros | sound and vibration with the motor still; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/ and vibration/; points.csv | the backgrounds, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 
@@ -48,7 +48,7 @@ what a craft gains. The ground effect ([stand.md](stand.md#checks)) and the cage
 corrections for absolute numbers; across diameters [a bias stays](readme.md#comparing-propellers).
 
 **Efficiency.** C_T and C_P as [readme.md](readme.md#ranges-and-expected-numbers) defines them, ρ
-per dwell by CIPM-2007 from the room's pressure, temperature and humidity (to 0.11 %, computed);
+per dwell by CIPM-2007 from the room's pressure, temperature and humidity (to 0.15 %, computed);
 without them, a typed temperature and standard pressure (3 °C or 1 kPa is 1 % of ρ, computed). Shaft
 power comes from a motor model: the motor's current I solves P = E I + R I², with E = N ÷ kv for N
 in RPM, R between two leads (the experiment's [config.json](protocol.md#configjson)) and P the power

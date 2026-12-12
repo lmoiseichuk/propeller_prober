@@ -12,7 +12,7 @@ What the stand measures and how well, how propellers compare, sound, strength, s
 | Sound | three I2S MEMS microphones (INMP441 class) on the cage's wall, recorded through each dwell | spectra, one-third-octave bands, the A-weighted level |
 | Wake pressure | an SDP810-500Pa differential pressure sensor in the cage: its P+ barb open in the wake 15 mm from the axis, P- tubed out to still air outside the cage ([stand.md](stand.md#the-holder-the-cell-and-the-support)) | how one ring of the disc is loaded against the average, thrust over the disc's area ([analysis.md](analysis.md#thrust-and-efficiency)) |
 | Vibration | a QMI8658C six-axis sensor on the cell's holder, its accelerometer's three axes read about 1,880 times a second, band about 500 Hz ([pinmap.md](pinmap.md#the-qmi8658c)) | imbalance and the stand's modes, against the base ([analysis.md](analysis.md#vibration)) |
-| The room's air | the BMP280 of a SEN0253 under the screen, and an SHT45 on a post at the base's corner ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) | the air's density per dwell, and the wake probe's correction ([analysis.md](analysis.md#thrust-and-efficiency)) |
+| The room's air | the BMP280 of a SEN0253 under the screen, and an SHT45 in a slot of its own beside the electronics ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) | the air's density per dwell, and the wake probe's correction ([analysis.md](analysis.md#thrust-and-efficiency)) |
 
 Everything is static: still air, no forward speed; torque and shaft power are not measured. How
 each quantity is averaged over a dwell: [analysis](protocol.md#analysis).
@@ -84,8 +84,8 @@ and the stand's vertical modes, 95-265 Hz ([stand.md](stand.md#checks)); the hol
 0.17-0.24 mg in a 0.9 Hz bin (computed), lets imbalance show from mid-window up (an estimate).
 
 **The room's air.** Once the BMP280 is checked at [bring-up](bringup.md#the-rooms-air), the air's
-density holds to about 0.11 % (computed), and the analyzer corrects the wake's reading for the
-room's pressure ([why](protocol.md#analysis)).
+density holds to about 0.15 % (computed, [the SHT45's place](stand.md#overview) included), and the
+analyzer corrects the wake's reading for the room's pressure ([why](protocol.md#analysis)).
 
 ## Comparing propellers
 
@@ -199,10 +199,10 @@ layer strength over density, both typed at setup. What fails first:
 
 ## Open questions
 
-**Still to settle:** the seat's form on the cell ([stand.md](stand.md#the-motor-on-the-cell)), the
-vibration module's interrupt line and the ESC's chirps in idle. **Still to measure:** the motor's
-length and screw pattern, the cell's real deflection, the wall's drop test, the vibration sensor's
-rejection above 940 Hz, everything the [first power-on](assembly.md#9-first-power-on) and
+**Still to settle:** the seat's form on the cell ([stand.md](stand.md#the-motor-on-the-cell)) and
+the ESC's chirps in idle. **Still to measure:** the motor's length and screw pattern, the cell's
+real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the I2C
+driver's gap between transactions, everything the [first power-on](assembly.md#9-first-power-on) and
 [bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep.
 
 ## References

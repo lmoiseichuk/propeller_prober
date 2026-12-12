@@ -16,9 +16,11 @@ every screw into a print goes into a brass heat-set insert. The base, 340 mm squ
 is one print with the holder, the support and the cage's three lockers, so no joint can creep, and
 it is clamped to the bench. The propeller turns 150 mm above the base, half-way up the 300 mm cage.
 The holder, the cables and the microphones are all on one side: the side facing the electronics.
-Outside the cage, at the base's corner farthest from the electronics and the wake probe, a
-10 × 10 mm post in a socket 8 mm deep holds the SHT45 at the propeller's height, 150 mm, its lead
-along the base's edge, cut to 850 mm ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)).
+The SHT45 stands among the electronics, upright in a printed slot of its own, 16 × 10 mm and open
+above and below, beside the perfboard on the I2C block's side, 95 mm from the cage; its lead to
+column 2 is cut to 200 mm ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)). There it reads the air
+the propeller draws within a few tenths of a degree, 0.1 % of its density, while it stands beside or
+below the ESC, the shunt and the Mini360, never above their warm air (estimates).
 
 ## The holder, the cell and the support
 
@@ -56,6 +58,8 @@ leads end. A printed pin, 3 mm across, crosses the channel in the holder over th
 pull on a cable outside stops short of the cell and the motor. A cable tie through the base's tie
 point, 5 mm in from its edge, grips the extension's jacket, so that a pull on it stops before the
 splice. From the motor to the base's edge the phase leads run about 280 mm, the cell's cable 230 mm.
+The phase leads go on to MOTOR_PLUG by the ESC, cut 450 mm from the motor: parted, it lets them
+slide 172 mm back in the channel for the motor's [weighing](bringup.md#calibrating-the-load-cell).
 
 **The wake probe.** The SDP810-500Pa stands barbs up in the cage on a post, its P+ barb's open end
 the mouth: at the cell's top, 102 mm above the base, 15 mm from the axis across the cell's line, as
@@ -63,9 +67,10 @@ far from the seat as a 50 mm propeller's slipstream allows. As the wake contract
 disc 20 mm out: 0.39 R of a 100 mm propeller, 0.53 R of a 75 mm, 0.82 R of a 50 mm. The bare barb
 reads to 1 % within about ±20° of its axis, a sleeve coned 30° to a sharp rim, to ±28°: recommended
 for the swirl's 10-30°. P-, downstream in the swirl, is tubed with the four wires down the post,
-along a groove and under the wall to the I2C block, its end under a hood: 600 mm of tube, 550 of
-wire. The body covers 12-18 % of the slipstream, adding noise and some thrust, alike every run; the
-probe, in the hex key's swing, lifts out before the seat's screws turn, and for the quietest runs.
+along a groove and under the wall: 600 mm of tube to its hood at the I2C block, 450 mm of wire to
+TOWER_I2C_SOCKET's plug. The body covers 12-18 % of the slipstream, adding noise and some thrust,
+alike every run; the probe, in the hex key's swing, lifts out before the seat's screws turn, and
+for the quietest runs.
 
 **The vibration sensor.** The QMI8658C's module ([pinmap.md](pinmap.md#the-qmi8658c)) lies flat on
 the holder's top on the probe's side, 66-82 mm from the axis along the cell and 5-26 mm across, its
@@ -75,8 +80,8 @@ its band; so held, the board rings first near 5 kHz. Its X points away from its 
 Z up: in the stand's right-handed axes, x along the cell towards the electronics, z up and y towards
 the probe, these lie along -x, -y and z (`vibration_axes`). Its ribbon, tied down 8 mm from the
 pins, runs down the far face, 31 mm from the phase leads inside the holder, flat over the probe's
-groove, then in its own, 42 mm from theirs, under the wall to the perfboard: cut to 400 mm. Its
-1.8 g lower the holder's sway by 0.9 % ([below](#checks)).
+groove, then in its own, 42 mm from theirs, under the wall to the plug it shares with the SDP810's
+wires: cut to 400 mm. Its 1.8 g lower the holder's sway by 0.9 % ([below](#checks)).
 
 ## The motor on the cell
 
@@ -133,7 +138,7 @@ The three microphones sit inside the wall, one above the other, on the electroni
 
 Each module's port faces the motor's axis, about 5 mm in from the wall (an estimate), its edge 2 mm
 clear of the nearest band; MIC_BOTTOM's port has a foam cap against the wake that leaves under the
-wall. Each lead runs down the wall's outside to its socket on the perfboard beside the cage
+wall. Each lead runs down the wall's outside to its plug at the perfboard beside the cage
 ([pinmap.md](pinmap.md#the-microphones)). MIC_TOP's needs 345 mm with the cage home, so all three
 are cut to 450 mm and unplugged before the cage lifts off; to set it aside plugged in, 800 mm.
 

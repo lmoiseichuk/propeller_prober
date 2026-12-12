@@ -11,7 +11,7 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 
 | Part | Name | Quantity | Note |
 |---|---|---|---|
-| ESP32-P4 board on its IO board, and a 128 GB SDXC microSD card | P4 | 1 each | built with DFRobot's FireBeetle 2 ESP32-P4 kit (DFR1237), whose pins [pinmap.md](pinmap.md#the-p4s-pins) gives; any ESP32-P4 board with a Wi-Fi co-processor and a microSD slot serves; the card of a high-endurance type |
+| ESP32-P4 board on its IO board, and a 64 GB microSDXC card | P4 | 1 each | built with DFRobot's FireBeetle 2 ESP32-P4 kit (DFR1237), whose pins [pinmap.md](pinmap.md#the-p4s-pins) gives; any ESP32-P4 board with a Wi-Fi co-processor and a microSD slot serves; the card of a high-endurance type, formatted FAT32 ([bring-up](bringup.md#before-the-first-run)); 128 GB serves too |
 | ESC, Lumenier Razor Pro F4 45A 2-6S AM32 | ESC | 1 | |
 | capacitor, 220 µF 35 V, low-ESR electrolytic | CAPACITOR | 1 | comes with the ESC |
 | brushless outrunner, C10 2900 KV, sold as MM1404A | MOTOR | 1 | with its M2 screws |
@@ -21,35 +21,53 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | Mini360 step-down module | MINI360 | 1 | the usual chip is an MP2307: read the marking |
 | 1N5817 Schottky diode | DIODE | 1 | |
 | INA226 module, CJMCU-226 type | INA226 | 1 | R010 replaces R100 on the module: 10 mΩ, 1 %, size 2512, 0.5 W or more |
-| differential pressure sensor, Sensirion SDP810-500Pa, and a 4-core flexible lead | SDP810 | 1, and about 0.6 m | the version with tube barbs, at address 0x25: not the SDP800, which has no barbs, nor the SDP811, at 0x26; the lead unshielded, about Ø3.5 mm, as a shield would add to the bus's capacitance ([pinmap.md](pinmap.md#the-sdp810)) |
+| differential pressure sensor, Sensirion SDP810-500Pa | SDP810 | 1 | the version with tube barbs, at address 0x25: not the SDP800, which has no barbs, nor the SDP811, at 0x26 |
 | silicone tube, 4 mm bore (4 × 6 mm) | | about 0.6 m | from the SDP810's P- barb out of the cage to its hood; the bore [Sensirion's guide](https://sensirion.com/media/documents/C3059EE6/667E9FD4/DP_AN_Engineering_Guide_V1.0.pdf) recommends for its barbs |
 | DFRobot SEN0253, Gravity 10DOF (BNO055 and BMP280), with its 4-pin lead | SEN0253 | 1 | on 3.3 V; the BMP280 read, the BNO055 asleep |
 | SHT45 breakout | SHT45 | 1 | its pull-ups cut if it has them |
-| 4-core flexible lead | | about 1 m | the split lead from I2C column 1 to the SEN0253 and the SHT45 |
+| 4-core flexible lead, unshielded, about Ø3.5 mm | | about 1 m | the SDP810's lead, to the tower's I2C plug, and the SHT45's, to I2C column 2: no shield, which would add to a bus's capacitance ([pinmap.md](pinmap.md#the-sdp810)) |
 | HX711 module | HX711 | 1 | one supply pin, VCC |
 | TAL221 100 g straight-bar load cell | LOAD_CELL | 1 | |
-| QMI8658C six-axis module, 8 pins, 21 × 16 mm, no header pins | QMI8658C | 1 | I2C only, its INT is the chip's INT1 on the board sold ([bring-up](bringup.md#the-vibration-sensor) checks) |
-| 1.27 mm flat ribbon, 28 AWG (3M 3302 type), 5 cores; a 6-pin keyed connector | QMI8658C_SOCKET | about 0.6 m, 1 | the ribbon cut to the length [stand.md](stand.md#the-holder-the-cell-and-the-support) gives and soldered to the module's pads; the socket on the perfboard, the plug on the ribbon |
+| QMI8658C six-axis module, 8 pins, 21 × 16 mm, no header pins | QMI8658C | 1 | I2C only: its INT pad stays unwired, the board polling ([pinmap.md](pinmap.md#the-qmi8658c)) |
+| 1.27 mm flat ribbon, 28 AWG (3M 3302 type), 4 cores | | about 0.6 m | the vibration sensor's lead, cut to the length [stand.md](stand.md#the-holder-the-cell-and-the-support) gives; it joins the SDP810's lead behind the tower's I2C plug |
 | INMP441-class I2S microphone module | MIC_TOP, MIC_PLANE, MIC_BOTTOM | 3 | a small open-cell foam cap, as on a lapel microphone, for MIC_BOTTOM |
-| 6-pin keyed connector, and a 6-core flexible lead | MIC_TOP_SOCKET, MIC_PLANE_SOCKET, MIC_BOTTOM_SOCKET | 3 each | the socket on the perfboard, the plug on the lead; the leads cut to the length [stand.md](stand.md#the-microphones-places) gives |
-| 4-core shielded cable | | about 0.5 m | the cell's lead; two twisted pairs if it has them |
-| 0.5 mm² silicone wire, and 2 mm bullet connectors | | 3 × 0.5 m, 3 pairs | the motor's phase leads: they lengthen its own in the channel and meet the ESC's at the base's edge |
+| JST XH connector, 5 pins, or a clone sold as XH2.54: a shrouded header, and a housing with its crimps; a 5-core flexible lead | MIC_TOP_SOCKET, MIC_PLANE_SOCKET, MIC_BOTTOM_SOCKET | 3 each | the header on the perfboard, the housing on the lead; 2.5 mm pitch, which fits 2.54 mm perfboard at five pins or fewer; crimps SXH-001T-P0.6 (28-22 AWG), or the clone's own, one wire each; the leads cut to the length [stand.md](stand.md#the-microphones-places) gives |
+| JST XH connector, 4 pins, as above; a 2.2 kΩ resistor | TOWER_I2C_SOCKET, LOAD_CELL_SOCKET; TOWER_SDA_PULLUP, TOWER_SCL_PULLUP | 1 each | the housings on the tower's I2C lead and on the cell's extension, both labelled, being alike; the resistors, the tower's I2C pull-ups at its socket ([pinmap.md](pinmap.md#the-qmi8658c)) |
+| green LED, a plain one of about 2 V (565-575 nm), and a 1.5 kΩ resistor, both size 1206 | MIC_TOP_LAMP, MIC_PLANE_LAMP, MIC_BOTTOM_LAMP, SDP810_LAMP; MIC_TOP_LAMP_RESISTOR, MIC_PLANE_LAMP_RESISTOR, MIC_BOTTOM_LAMP_RESISTOR, SDP810_LAMP_RESISTOR | 4 each | each LED in series with its resistor near the far end of a lead, by the part it shows: lit while its plug is in and powered, dark, or a microphone's dimmer, if a supply core breaks before it ([pinmap.md](pinmap.md#the-microphones)) |
+| 4-core shielded cable | | about 0.5 m | the cell's extension, to LOAD_CELL_SOCKET's plug; two twisted pairs if it has them |
+| 0.5 mm² silicone wire | | 3 × 0.6 m | the motor's phase leads: they lengthen its own in the channel and run out under the cage's wall to MOTOR_PLUG, at the perfboard's edge by the ESC; short ones join the plug to the ESC's motor pads |
+| servo extension lead of the JR or Futaba kind: three pins at 2.54 mm, with a latch | MOTOR_PLUG | 1 | cut into two pigtails, each 3 cm or shorter (9 cm if its wire is 22 AWG, not 26), so that its thin wire adds no more than its contacts: the male, its pins, on the motor's phase leads; the female, its sockets shrouded, on the ESC's, live when the plug is parted; no maker rates such contacts, but similar crimp contacts are rated 3 A on 22 AWG wire, enough for the phases at 9 V ([pinmap.md](pinmap.md#the-esc-and-the-motor)) |
 | perfboard, about 90 × 150 mm | | 1 | its wires reach the IO board's pins as Dupont jumper wires |
 | 2.8-inch 240 × 320 SPI display, ILI9341, no touch, with an SD socket (LCDwiki's MSP2806 type) | DISPLAY | 1 | 3.3 V only: no regulator fitted, its VCC feeds the panel; the SD socket unused |
 | 10 kΩ resistor, and a 1 µF ceramic capacitor | RESET_RESISTOR, RESET_CAPACITOR | 1 each | the display's power-on reset, at its header |
-| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 45 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SDP810's lead |
+| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 45 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SHT45's lead |
 | propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920; or the MECCANIXITY 2 mm × 4.7 mm, a pack of two (Amazon B0D17G2S44); or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
-| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's groove, the two slots for its tie and the SHT45's socket; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's post ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees |
+| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's groove and the two slots for its tie; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's slot, open above and below ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees |
 | M3 brass heat-set inserts and M3 × 10 screws | | 16 each | 2 the seat on the cell's free end, 8 the electronics' tray, 4 the display on its stand, 2 the stand on the perfboard |
 | M2.5 brass heat-set inserts and M2.5 × 14 screws; M2 inserts and M2 × 6 screws | | 2 each | the SDP810 on the wake probe's tray; the vibration sensor on the holder |
 | two-part epoxy, slow-setting | | 1 | the cell's end block into the holder |
-| hook-up wire, double-sided foam tape, small cable ties, heat-shrink tubing, silicone sealant | | | heavy wire for the supply leads, thin for the rest, in [pinmap.md](pinmap.md)'s colours |
+| hook-up wire, double-sided foam tape, small cable ties, heat-shrink tubing, silicone sealant | | | heavy wire for the supply leads, thin for the rest, in [pinmap.md](pinmap.md)'s colours; clear heat-shrink over the SDP810's lamp |
 
 Spares, outside the build: a second board kit and card, a second TAL221 100 g and a 750 g cell, two
 HX711 modules, a second motor, three microphone modules. Not listed: a computer (HOST in
-[pinmap.md](pinmap.md#the-host-usb-and-wi-fi)), a phone, and bench tools, among them five that
-bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale, a small loudspeaker, a two-channel
-oscilloscope and a logic analyzer.
+[pinmap.md](pinmap.md#the-host-usb-and-wi-fi)), a phone, and bench tools, among them a crimping tool
+for the XH contacts and six that bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale, a
+small loudspeaker, a two-channel oscilloscope, a logic analyzer and a current-limited bench supply.
+
+### The plugs between the tower and the perfboard
+
+The tower is the cage and the base, with all that stands on them; each name links its pin order.
+
+| Name | Pins | Carries | Where it sits | Comes out |
+|---|---|---|---|---|
+| [MIC_TOP_SOCKET](pinmap.md#the-microphones) | 5 | the top microphone's I2S bus and its supply | the perfboard's edge facing the cage | before the cage lifts off |
+| [MIC_PLANE_SOCKET](pinmap.md#the-microphones) | 5 | the plane microphone's I2S bus and its supply | the same edge | before the cage lifts off |
+| [MIC_BOTTOM_SOCKET](pinmap.md#the-microphones) | 5 | the bottom microphone's I2S bus and its supply | the same edge | before the cage lifts off |
+| [TOWER_I2C_SOCKET](pinmap.md#the-qmi8658c) | 4 | the tower's I2C bus and its supply: the vibration sensor and the SDP810 | the same edge | only to part the base from the electronics |
+| [MOTOR_PLUG](pinmap.md#the-esc-and-the-motor) | 3 | the motor's three phases | the same edge, by the ESC | to part the base from the electronics; at bring-up, to [weigh the motor](bringup.md#calibrating-the-load-cell) and to [test a stop](bringup.md#first-turns-and-stops) |
+| [LOAD_CELL_SOCKET](pinmap.md#the-hx711-and-the-load-cell) | 4 | the load cell's excitation and signal | the perfboard's far end, beside the HX711 | only to part the base from the electronics |
+
+The one link that is not a plug is the SDP810's P- tube, its end under its hood.
 
 ## The build in order
 
@@ -60,7 +78,7 @@ oscilloscope and a logic analyzer.
 5. [The ESC and the motor leads](#5-the-esc-and-the-motor-leads): capacitor, signal and phases.
 6. [The INA226](#6-the-ina226): the shunt, the supply through it; the SDP810, the room's sensors.
 7. [The HX711, the load cell and the vibration sensor](#7-the-hx711-the-load-cell-and-the-vibration-sensor):
-   the cell's lead to the HX711; the module on the holder.
+   the cell's plug; the module on the holder and the tower's I2C plug.
 8. [The microphones' leads](#8-the-microphones-leads): the sockets, the leads and their plugs.
 9. [First power-on](#9-first-power-on): the display, the perfboard, the firmware, the codes.
 
@@ -84,7 +102,7 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    [stand.md](stand.md#the-cage) sets out, a tube guiding the mass onto the bars.
 3. Print in ASA: the base with the holder, the support and the lockers, in one piece; the seat; the
    channel's pin; the cage wall with its feet, in one piece; the lid; the wake probe, its sleeve if
-   wanted and the P- tube's hood; the SHT45's post, the electronics' tray and the display's stand.
+   wanted and the P- tube's hood; the SHT45's slot, the electronics' tray and the display's stand.
    Print the holder, the support, the seat and the wake probe solid.
 4. Set every insert of [the parts list](#parts) with the iron's insert tip, square and flush.
 
@@ -115,6 +133,7 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    which carries the gauges. Push it home and wipe off what squeezes out. Nothing else loads the
    cell until the epoxy has cured fully, as its label gives.
 7. Press the pin across the channel, over the seven wires; tie the extension down at the tie point.
+   Solder MOTOR_PLUG's male pigtail onto the phase wires, cut as stand.md gives, under heat-shrink.
 8. After the cure, holding the seat, tighten its two screws again with a 2.5 mm hex key from the
    support's slot ([stand.md](stand.md#the-motor-on-the-cell)): prints relax.
 
@@ -141,8 +160,9 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 2. Set the cage over the stand, each foot beside its locker, and twist it home. Pencil one mark
    across the cage's bottom band and the base.
 3. Cut the three microphone leads to the one length [stand.md](stand.md#the-microphones-places)
-   gives, solder each to its module as [pinmap.md](pinmap.md#the-microphones) lists the wires, and
-   label each lead's far end top, plane or bottom.
+   gives, solder each to its module as [pinmap.md](pinmap.md#the-microphones) lists the wires, the
+   module's L/R pad linked to its GND pad and its lamp across VCC and GND on the sound port's face,
+   clear of the port and not shining into it; label each lead's far end top, plane or bottom.
 4. Lift the cage off and lay it on its side. Stick each module to the inside of the wall with
    double-sided foam tape, on the side that faces the electronics when the cage is home: the three
    on one vertical line at the heights [stand.md](stand.md#the-microphones-places) gives, clear of
@@ -167,9 +187,9 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 *The charger, the PD trigger, the voltmeter, the Mini360, the diode and the board's VIN.*
 
 1. Place the parts on the perfboard: the PD trigger at one edge, its USB-C socket outwards; the ESC
-   with its motor pads towards the cage; the three microphone sockets and QMI8658C_SOCKET on the
-   edge facing the cage; the HX711 at the far end, about 10 cm from the Mini360 and the ESC: the
-   display's stand goes over it, facing where the operator sits.
+   with its motor pads towards the cage; the three microphone sockets and TOWER_I2C_SOCKET on the
+   edge facing the cage; the HX711 at the far end, about 10 cm from the Mini360 and the ESC, with
+   LOAD_CELL_SOCKET beside it: the display's stand goes over the HX711, facing the operator's seat.
 2. Screw the IO board to the tray's short posts, its I2C-block end outwards, and clamp the tray
    beside the base; the perfboard goes onto the tall posts in [stage 9](#9-first-power-on).
 3. Set the PD trigger to 9 V with its switches. Plug the charger in with nothing on the trigger's
@@ -206,17 +226,15 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    to LiPo-. The ESC's positive supply waits for [stage 6](#6-the-ina226).
 2. Wire the signal wire and its ground return, twisted together, as
    [pinmap.md's ESC section](pinmap.md#the-esc-and-the-motor) lists.
-3. Twist the three phase leads together, solder them to the ESC's motor pads and run them to the
-   base's edge, where the motor's leads come out of the channel. Join each pair there with a 2 mm
-   bullet connector, in any order for now, and cover every joint with heat-shrink.
+3. Solder short phase wires to the ESC's motor pads and MOTOR_PLUG's female pigtail onto them, in
+   any order, under heat-shrink; tie them at the perfboard's edge and join the plug, latched.
 
 - **Check:** with everything unplugged, the ESC's LiPo+ to LiPo- on the ohms range: a reading that
   climbs as the capacitor charges, never a short.
 - **Check:** the signal wire reads 0 Ω end to end and open to every other pin; its return reads 0 Ω
   to the board's GND.
-- **Check:** the three pairs of phases, read at the ESC's motor pads, read alike.
-- **Tip:** bring-up swaps two of the bullets if the motor turns the wrong way
-  ([bringup.md](bringup.md#first-turns-and-stops)).
+- **Check:** MOTOR_PLUG latched, the three pairs of phases read alike at the ESC's motor pads.
+- **Tip:** a wrong direction is set right in [the ESC's settings](bringup.md#the-escs-settings).
 - **Tip:** the signal and its return are Dupont jumpers on the board's pins: setting the ESC takes
   them off there ([bringup.md](bringup.md#the-escs-settings)).
 - **Tip:** outside the channel, keep the phase leads away from the sensors' leads, the SDP810's too.
@@ -231,19 +249,20 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 2. Wire the heavy lead from the trigger's output to IN+ ([Power](pinmap.md#power)), then
    [pinmap.md's INA226 section](pinmap.md#the-ina226): the VBS wire, the I2C leads to the board,
    and last the heavy lead from IN- onto the ESC's LiPo+.
-3. With the cage off, thread the 4-core lead up through the post's top into the tray and solder it
+3. With the cage off, thread a 4-core lead up through the post's top into the tray and solder it
    to the SDP810's pins as [pinmap.md's SDP810 section](pinmap.md#the-sdp810) lists, SDA and SCL on
    cores that do not touch, the barbs covered against flux. Screw the part to the tray, barbs up,
    the "1" towards the support's tip, the joints in the recess: snug, 0.1 N m as Sensirion asks.
+   Low on the post, above the groove, fit its lamp across VDD and GND, under clear heat-shrink.
 4. Push the tube onto the P- barb, at the "1", to its collar; seal the sleeve, if fitted, onto P+.
    Tie tube and lead to the post, set it in its socket and lay them along the groove and under the
-   wall ([stand.md](stand.md#the-holder-the-cell-and-the-support)): the lead's end, on four jumpers'
-   female ends, onto the I2C block's column 2; the tube's end under its hood. P+ closed by a
-   fingertip, a gentle suck on that end holds. Leave the part whole: no barb cut, nothing taken off.
+   wall ([stand.md](stand.md#the-holder-the-cell-and-the-support)): the lead's end for the tower's
+   I2C plug in stage 7, the tube's end under its hood. P+ closed by a fingertip, a gentle suck on
+   that end holds. Leave the part whole: no barb cut, nothing taken off.
 5. Lay the SEN0253 on the perfboard where the display's stand will shade it, in the air through the
-   stand's open ends. Solder the 4-core lead to the SHT45's breakout, tie it to the top of its post
-   in its socket ([stand.md](stand.md#overview)), the lead along the base's edge; at the perfboard,
-   four jumpers from I2C column 1 split to both ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)).
+   stand's open ends, its own lead on I2C column 1. Solder a 4-core lead to the SHT45's breakout,
+   set the breakout in its slot ([stand.md](stand.md#overview)) and plug the lead's four jumper
+   ends onto column 2 ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)).
 
 - **Check:** with everything unplugged, IN+ to IN- reads as the meter's probes touching each other,
   and so does the trigger's OUT+ to the ESC's LiPo+; LiPo+ to LiPo- still climbs, never a short.
@@ -255,24 +274,25 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 
 ![The HX711 wiring](wiring_hx711.svg)
 
-*The cell's four leads through the shielded lead to the HX711, and the HX711 to the board.*
+*The cell's leads through the shielded lead and its plug to the HX711, and the HX711 to the board.*
 
 1. Check that the HX711 module ties RATE (the chip's pin 15) low
    ([why](pinmap.md#the-hx711-and-the-load-cell)); if not, cut its trace and tie it to ground.
-2. Run the cell's extension from the base's edge to the HX711, and wire
-   [pinmap.md's HX711 section](pinmap.md#the-hx711-and-the-load-cell), the shield on the HX711's
-   ground only.
+2. Fit LOAD_CELL_SOCKET, labelled, beside the HX711 and wire both as
+   [pinmap.md](pinmap.md#the-hx711-and-the-load-cell) lists. Run the cell's extension to it and
+   crimp on its plug, the shield joined to the E- core before its crimp: grounded at this end only.
 3. Off the stand, solder the ribbon's cores, cut as stand.md gives, to the module's pads from the
    top, in the order [pinmap.md](pinmap.md#the-qmi8658c) gives, trimmed flush underneath. Screw the
    module to the holder's top, tie and lay the ribbon
-   ([stand.md](stand.md#the-holder-the-cell-and-the-support)), fit its plug and wire its socket.
+   ([stand.md](stand.md#the-holder-the-cell-and-the-support)) to where the SDP810's lead ends.
+4. Fit and wire TOWER_I2C_SOCKET, labelled, with its pull-ups ([pinmap.md](pinmap.md#the-qmi8658c)).
+   Behind its plug, splice the ribbon's and the SDP810's cores pin by pin, each under heat-shrink.
 
-- **Check:** at the HX711's end, before it is wired: about 1.09 kΩ across the E+ and E- leads and
+- **Check:** at the extension's end, before its plug goes on: about 1.09 kΩ across E+ and E- and
   about 1.00 kΩ across S+ and S-, the cell's bridge through the splice; nothing to the shield.
-- **Check:** the board on a computer's USB, the charger out: a little under 3.3 V between the
-  HX711's E+ and E-.
-- **Check:** each pin of the ribbon's plug reaches its pad on the module and no other; with the
-  board on USB as above, 3.3 V at the module's VCC and 3.2-3.3 V at its pull-ups.
+- **Check:** the board on a computer's USB, the charger out: a little under 3.3 V across E+ and E-.
+- **Check:** each pin of the tower's I2C plug reads 0 Ω to its pad on the module and on the SDP810,
+  and to no other; plugged in, the board on USB as above: SDP810_LAMP lit, SDA and SCL at 3.2-3.3 V.
 
 ## 8. The microphones' leads
 
@@ -284,14 +304,14 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    bottom, and wire each as [pinmap.md's microphone section](pinmap.md#the-microphones) lists.
 2. Tie each lead down the wall's outside with small cable ties, from where it leaves the lattice to
    the bottom band.
-3. Fit each lead's plug, and plug it into the socket its label names.
+3. Crimp on each lead's plug and push it into the socket its label names.
 
-- **Check:** with a meter, each plug pin reaches its module's pin and no other, and at each socket
-  L/R reads 0 Ω to GND.
+- **Check:** with a meter, each plug pin reads 0 Ω to its module's pad and to no other, and each
+  module's L/R 0 Ω to its GND.
 - **Check:** with the cage home, no lead pulls taut; unplugged, the cage twists off, lifts clear and
   goes home again, and each plug goes back into the socket its label names.
 - **Check:** the board on a computer's USB, the charger out: 3.3 V between each socket's 3V3 and GND
-  pins.
+  pins, and each lamp lit once its plug is in.
 
 ## 9. First power-on
 

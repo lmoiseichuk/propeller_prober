@@ -2,17 +2,18 @@
 
 This page holds every P4 pin the stand uses and every wire between the parts, section by section;
 the parts are listed in [assembly.md](assembly.md#parts). Dupont jumpers join the perfboard and the
-display to the IO board's pins, one for each P4 end below, the split lead's branches sharing one.
-The drawings follow the tables: change one, then run [tools/wiring.py](../tools/wiring.py).
+display to the IO board's pins, one for each P4 end below; the tower's leads, from the cage and the
+base, end in [plugs](assembly.md#the-plugs-between-the-tower-and-the-perfboard). The drawings follow
+the tables: change one, then run [tools/wiring.py](../tools/wiring.py).
 
 ![Every part and wire](wiring.svg)
 
 *The bench from above, not to scale; each wire is one row of a table below.*
 
 Colours: red for a positive supply, black for ground, yellow for clocks, blue for data, purple for
-word select and the display's CS, DC and RESET, pink for the vibration sensor's interrupt, orange
-for the DShot line, brown for the motor's phases, grey for USB cables; the load cell's leads keep
-their own (red E+, black E-, green S+, white S-). Heavy leads are 0.5 mm² (20 AWG) or thicker.
+word select and the display's CS, DC and RESET, orange for the DShot line, brown for the motor's
+phases, grey for USB cables; the load cell's leads keep their own (red E+, black E-, green S+,
+white S-). Heavy leads are 0.5 mm² (20 AWG) or thicker.
 
 ## The P4's pins
 
@@ -20,19 +21,18 @@ their own (red E+, black E-, green S+, white S-). Heavy leads are 0.5 mm² (20 A
 |---|---|---|
 | GPIO4 | the display's SPI clock (SCK) | DISPLAY.SCK |
 | GPIO5 | the display's SPI data out (MOSI) | DISPLAY.SDI |
-| GPIO7 | I2C data (SDA), 100 kHz | INA226.SDA, SDP810.SDA, SEN0253.SDA, SHT45.SDA |
-| GPIO8 | I2C clock (SCL), 100 kHz | INA226.SCL, SDP810.SCL, SEN0253.SCL, SHT45.SCL |
+| GPIO7 | the internal bus's I2C data (SDA), 100 kHz | INA226.SDA, SEN0253.SDA, SHT45.SDA |
+| GPIO8 | the internal bus's I2C clock (SCL), 100 kHz | INA226.SCL, SEN0253.SCL, SHT45.SCL |
 | GPIO20 | the HX711's data out (DT) | HX711.DT |
 | GPIO21 | the HX711's clock (SCK) | HX711.SCK |
-| GPIO22 | the vibration sensor's I2C data (SDA), its own bus at 400 kHz | QMI8658C_SOCKET.SDA |
-| GPIO23 | the vibration sensor's I2C clock (SCL) | QMI8658C_SOCKET.SCL |
+| GPIO22 | the tower's I2C data (SDA), 400 kHz | TOWER_I2C_SOCKET.SDA |
+| GPIO23 | the tower's I2C clock (SCL), 400 kHz | TOWER_I2C_SOCKET.SCL |
 | GPIO28 | I2S bus 0, bit clock (SCK) | MIC_PLANE_SOCKET.SCK |
 | GPIO29 | I2S bus 0, word select (WS) | MIC_PLANE_SOCKET.WS |
 | GPIO30 | I2S bus 0, data in (SD) | MIC_PLANE_SOCKET.SD |
 | GPIO31 | I2S bus 2, bit clock (SCK) | MIC_BOTTOM_SOCKET.SCK |
 | GPIO32 | I2S bus 2, word select (WS) | MIC_BOTTOM_SOCKET.WS |
 | GPIO33 | I2S bus 2, data in (SD) | MIC_BOTTOM_SOCKET.SD |
-| GPIO34 | the vibration sensor's interrupt (INT), an input with the P4's pull-down | QMI8658C_SOCKET.INT |
 | GPIO36 | the display's chip select (CS), held high through reset by the board's pull-up | DISPLAY.CS |
 | GPIO38 | the display's data or command select (DC); UART0's RX, so the console runs on USB Serial/JTAG only | DISPLAY.DC |
 | GPIO49 | I2S bus 1, bit clock (SCK) | MIC_TOP_SOCKET.SCK |
@@ -42,17 +42,18 @@ their own (red E+, black E-, green S+, white S-). Heavy leads are 0.5 mm² (20 A
 | VIN | the board's 5 V input | DIODE.K |
 | USB_CDC | the USB console and flashing | HOST.USB |
 
-GPIO7 and GPIO8 are the P4's I2C controller 0 at 100 kHz, GPIO22 and GPIO23 its controller 1 at
-400 kHz, the board's own parts on neither. GPIO4 and GPIO5 are the pad JTAG's MTMS and MTDO, idle
-with JTAG on USB. Of the strapping pins
+GPIO7 and GPIO8 are the P4's I2C controller 0, GPIO22 and GPIO23 its controller 1, the board's own
+parts on neither. GPIO4 and GPIO5 are the pad JTAG's MTMS and MTDO, idle with JTAG on USB. Of the
+strapping pins
 ([ESP32-P4 datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-p4_datasheet_en.pdf),
-tables 3-3 and 3-7), GPIO34 is read only with an eFuse never burnt, GPIO36 only with BOOT held, and
-GPIO38 only with GPIO35 and GPIO36 both low, which the board's pull-up on GPIO36 (its R3) rules out
-while nothing pulls GPIO36 low at reset; GPIO35 is BOOT, read for its 5 s hold with its own pull-up
-on, the board's R24 not fitted: never loaded. Spare: GPIO37, the UART port's 37/T, where the ROM
-prints at every boot (never shorted), and GPIO48, on the card's IO supply (only a load that takes
-it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its microphone),
-GPIO6, GPIO14 to GPIO19 and GPIO54 (Wi-Fi), GPIO24 and GPIO25 (USB) and GPIO39 to GPIO45 (the card).
+tables 3-3 and 3-7), GPIO36 is read only with BOOT held, and GPIO38 only with GPIO35 and GPIO36 both
+low, which the board's pull-up on GPIO36 (its R3) rules out while nothing pulls GPIO36 low at reset;
+GPIO35 is BOOT, read for its 5 s hold with its own pull-up on, the board's R24 not fitted: never
+loaded. Spare: GPIO34, a strapping pin read only with an eFuse never burnt; GPIO37, the UART port's
+37/T, where the ROM prints at every boot (never shorted); and GPIO48, on the card's IO supply (only
+a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
+microphone), GPIO6, GPIO14 to GPIO19 and GPIO54 (Wi-Fi), GPIO24 and GPIO25 (USB) and GPIO39 to
+GPIO45 (the card).
 
 ## Power
 
@@ -87,26 +88,28 @@ starts, about 100 µF across the diode's cathode and the Mini360's OUT-, or a fe
 
 ![The ESC's wiring](wiring_esc.svg)
 
-*The ESC, its capacitor, the motor, the Mini360 and the P4 in colour, the rest faded.*
+*The ESC, its capacitor, MOTOR_PLUG, the motor, the Mini360 and the P4 in colour, the rest faded.*
 
 The ESC takes the supply on its LiPo pads, with the capacitor across them, and drives the motor's
-three phases on heavy leads twisted together as far as the base's edge. GPIO52 sends bidirectional
-DShot and hears the ESC's electrical speed on the same wire: it transmits push-pull, then is
-released to an input with the P4's internal pull-up while the ESC answers. The ESC has no
-signal-ground pad, so the signal's return is a wire from the Mini360's OUT- to the GND pin beside
-GPIO52 on its row, twisted with the signal as far as the perfboard. The firmware holds the line low
-while the ESC is unpowered ([protocol.md](protocol.md#states)). If the ESC's replies do not decode,
-add a 1 kΩ pull-up from the signal to 3.3 V on the perfboard.
+three phases on heavy leads through MOTOR_PLUG (pins A, B, C), a latched servo connector beside it
+that fixes their order: the direction is AM32's setting ([bring-up](bringup.md#the-escs-settings)).
+Each phase carries up to about 3 A RMS through the plug in steady running at 9 V, more above it
+(estimates). GPIO52 sends bidirectional DShot and hears the ESC's electrical speed on the same wire:
+it transmits push-pull, then is released to an input with the P4's internal pull-up while the ESC
+answers. The ESC has no signal-ground pad, so the signal's return is a wire from the Mini360's OUT-
+to the GND pin beside GPIO52 on its row, twisted with the signal as far as the perfboard. The
+firmware holds the line low while the ESC is unpowered ([protocol.md](protocol.md#states)). If the
+ESC's replies do not decode, add a 1 kΩ pull-up from the signal to 3.3 V on the perfboard.
 
-| from | to | colour | note |
-|---|---|---|---|
-| CAPACITOR.+ | ESC.LiPo+ | red | the capacitor's own lead, as short as it goes |
-| CAPACITOR.- | ESC.LiPo- | black | the capacitor's own lead, on its striped side |
-| ESC.A | MOTOR.A | brown | heavy lead into the cage |
-| ESC.B | MOTOR.B | brown | heavy lead into the cage |
-| ESC.C | MOTOR.C | brown | heavy lead into the cage |
-| P4.GPIO52 | ESC.PWM | orange | row 52's IO pin; under 0.2 m, twisted with the next |
-| P4.GND | MINI360.OUT- | black | row 52's GND pin: the signal's return |
+| from | through | to | colour | note |
+|---|---|---|---|---|
+| CAPACITOR.+ | | ESC.LiPo+ | red | the capacitor's own lead, as short as it goes |
+| CAPACITOR.- | | ESC.LiPo- | black | the capacitor's own lead, on its striped side |
+| ESC.A | MOTOR_PLUG.A | MOTOR.A | brown | heavy lead, short from the ESC to the plug, then through the channel to the motor |
+| ESC.B | MOTOR_PLUG.B | MOTOR.B | brown | heavy lead, as A |
+| ESC.C | MOTOR_PLUG.C | MOTOR.C | brown | heavy lead, as A |
+| P4.GPIO52 | | ESC.PWM | orange | row 52's IO pin; under 0.2 m, twisted with the next |
+| P4.GND | | MINI360.OUT- | black | row 52's GND pin: the signal's return |
 
 ## The INA226
 
@@ -116,8 +119,8 @@ add a 1 kΩ pull-up from the signal to 3.3 V on the perfboard.
 
 The INA226 module sits in the ESC's supply lead: the current passes its shunt from IN+ to IN-, and
 VBS, joined to IN- on the module, reads the supply's voltage there. Its shunt is the R010 that
-replaces the module's R100 ([parts](assembly.md#parts)). Its logic, at address 0x40, plugs into any
-of the I2C block's three identical columns (the table names the one nearest the board's edge).
+replaces the module's R100 ([parts](assembly.md#parts)). Its logic, at 0x40, takes column 3 of the
+I2C block, nearest the board's edge, on the internal bus ([below](#the-sen0253-and-the-sht45)).
 
 | from | to | colour | note |
 |---|---|---|---|
@@ -132,21 +135,25 @@ of the I2C block's three identical columns (the table names the one nearest the 
 
 ![The SDP810's wiring](wiring_sdp810.svg)
 
-*The SDP810 in the cage and the P4 in colour, the rest faded.*
+*The SDP810, its lamp and TOWER_I2C_SOCKET in colour, the rest faded.*
 
 The SDP810-500Pa stands barbs up on [the wake probe](stand.md#the-holder-the-cell-and-the-support)
 in the cage: **P+, opposite the "1"** as blowing into it shows, is the mouth, and P- is tubed out to
-still air. Its 550 mm 4-core lead, beyond the 20 cm Sensirion advises, joins the INA226's bus, which
-the FireBeetle pulls up with 2.2 kΩ (its R18 and R19): the SDP810 answers at 0x25, the INA226 at
-0x40. SDA and SCL lie apart in the lead ([UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf),
-7.5); the bus's load and speed are [below](#the-sen0253-and-the-sht45).
+still air. Its 4-core lead, longer than the 20 cm Sensirion advises, joins the vibration sensor's
+ribbon core to core behind TOWER_I2C_SOCKET's plug: the tower's bus, at 400 kHz, where it answers at
+0x25 and the QMI8658C at 0x6B. SDA and SCL lie apart in the lead
+([UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf), 7.5); the bus's load, its pull-ups
+and the order of its reads are [below](#the-qmi8658c).
 
 | from | to | colour | note |
 |---|---|---|---|
-| P4.3V3 | SDP810.VDD | red | I2C block, column 2 |
-| P4.GND | SDP810.GND | black | I2C block, column 2 |
-| P4.GPIO7 | SDP810.SDA | blue | I2C block, column 2, printed 7/D |
-| P4.GPIO8 | SDP810.SCL | yellow | I2C block, column 2, printed 8/C |
+| TOWER_I2C_SOCKET.3V3 | SDP810.VDD | red | the lead's core, joined to the ribbon's 3V3 core behind the plug |
+| TOWER_I2C_SOCKET.GND | SDP810.GND | black | joined to the ribbon's GND core, as VDD's |
+| TOWER_I2C_SOCKET.SDA | SDP810.SDA | blue | joined to the ribbon's SDA core |
+| TOWER_I2C_SOCKET.SCL | SDP810.SCL | yellow | joined to the ribbon's SCL core |
+| SDP810.VDD | SDP810_LAMP_RESISTOR.1 | red | the [lamp](#the-microphones), on the lead's VDD core low on the post's outer face, above the groove |
+| SDP810_LAMP_RESISTOR.2 | SDP810_LAMP.+ | red | end to end, under clear heat-shrink |
+| SDP810_LAMP.- | SDP810.GND | black | on the lead's GND core, beside the resistor |
 
 ## The SEN0253 and the SHT45
 
@@ -154,89 +161,107 @@ the FireBeetle pulls up with 2.2 kΩ (its R18 and R19): the SDP810 answers at 0x
 
 *The SEN0253, the SHT45 and the P4 in colour, the rest faded.*
 
-The BMP280 of a DFRobot SEN0253, under the display's stand, and an SHT45 on a post at the base's
-corner ([stand.md](stand.md#overview)) read the room's air, both on I2C column 1 by a split lead
-that branches at the perfboard. The BMP280 answers at 0x76, the SHT45 at 0x44; the BNO055, at 0x28,
-is kept asleep. Both take 3.3 V only: the SEN0253's pull-ups go to its VCC, and the SHT45 breakout's
-are cut. A line sinks 2.2-2.5 mA, under UM10204's 3 mA, and with 200-410 pF (estimates, the top past
-its 400 pF) rises in 306-626 ns through the board's 2.2 kΩ and the SEN0253's bus-side 10 kΩ, under
-the 1,000 ns of 100 kHz unless the level shifter slows it: [bring-up](bringup.md#the-rooms-air)
-checks SCL. **The bus stays at 100 kHz** and never takes a general call, which stops the SDP810's
-stream and clears the INA226's calibration: each part is reset by its own command.
+The BMP280 of a DFRobot SEN0253, under the display's stand, and an SHT45 in its own slot beside the
+perfboard, out of the electronics' box ([stand.md](stand.md#overview)), read the room's air on the
+internal bus, each on its own column of the I2C block, 1 and 2. The BMP280 answers at 0x76, the
+SHT45 at 0x44; the BNO055, at 0x28, is kept asleep. Both take 3.3 V only: the SEN0253's pull-ups go
+to its VCC, and the SHT45 breakout's are cut. With the leads and the SEN0253's level shifter,
+150-450 pF (estimates, the top mostly its MOSFETs while they conduct), a line rises in 230-690 ns
+through the board's 2.2 kΩ (its R18 and R19) and the SEN0253's bus-side 10 kΩ, under the 1,000 ns of
+100 kHz, and sinks 2.2-2.5 mA, under UM10204's 3 mA; [bring-up](bringup.md#the-rooms-air) checks
+SCL. **This bus stays at 100 kHz**, and neither bus ever takes a general call, which would stop the
+SDP810's stream and clear the INA226's calibration: each part is reset by its own command.
 
 | from | to | colour | note |
 |---|---|---|---|
-| P4.3V3 | SEN0253.VCC | red | I2C block, column 1: the split lead; the module's + pin |
+| P4.3V3 | SEN0253.VCC | red | I2C block, column 1; the module's + pin |
 | P4.GND | SEN0253.GND | black | I2C block, column 1; the module's - pin |
 | P4.GPIO7 | SEN0253.SDA | blue | I2C block, column 1, printed 7/D; the module's D pin |
 | P4.GPIO8 | SEN0253.SCL | yellow | I2C block, column 1, printed 8/C; the module's C pin |
-| P4.3V3 | SHT45.VCC | red | I2C block, column 1: the split lead's long branch, along the base's edge |
-| P4.GND | SHT45.GND | black | I2C block, column 1, as the SHT45's VCC |
-| P4.GPIO7 | SHT45.SDA | blue | I2C block, column 1, as the SHT45's VCC |
-| P4.GPIO8 | SHT45.SCL | yellow | I2C block, column 1, as the SHT45's VCC |
+| P4.3V3 | SHT45.VCC | red | I2C block, column 2: the SHT45's own 4-core lead |
+| P4.GND | SHT45.GND | black | I2C block, column 2 |
+| P4.GPIO7 | SHT45.SDA | blue | I2C block, column 2, printed 7/D |
+| P4.GPIO8 | SHT45.SCL | yellow | I2C block, column 2, printed 8/C |
 
 ## The HX711 and the load cell
 
 ![The load cell's wiring](wiring_hx711.svg)
 
-*The HX711, the load cell and the P4 in colour, the rest faded.*
+*The HX711, LOAD_CELL_SOCKET, the load cell and the P4 in colour, the rest faded.*
 
 The HX711 reads the cell on channel A at a gain of 128, its RATE pin low for 10 samples/s: it pulls
 DT low when a result is ready, and the firmware clocks it out on SCK. On 3.3 V the module excites
 the bridge at about 3.1-3.2 V, which costs only signal: the reading is ratiometric. The cell's four
-leads join a shielded 4-core extension, colours kept; calibration takes out a reversed sign.
+leads join a shielded 4-core extension, colours kept, that ends in LOAD_CELL_SOCKET's plug (pins 1
+to 4: E+, E-, S+, S-), its shield joined there to E-, the module's ground; TOWER_I2C_SOCKET has 3V3
+and GND where this has E+ and E-, so swapping their plugs only silences the sensors. The plug adds
+under 0.004 % to the bridge's 1.09 kΩ, which calibration absorbs, as it takes out a reversed sign.
 
-| from | to | colour | note |
-|---|---|---|---|
-| P4.3V3 | HX711.VCC | red | row 20's 3V3 pin |
-| P4.GND | HX711.GND | black | row 20's GND pin; the extension's shield goes on the HX711's GND pad |
-| P4.GPIO20 | HX711.DT | blue | row 20's IO pin |
-| P4.GPIO21 | HX711.SCK | yellow | row 21's IO pin |
-| HX711.E+ | LOAD_CELL.E+ | red | E+ and E- on one twisted pair of the extension |
-| HX711.E- | LOAD_CELL.E- | black | as E+ |
-| HX711.A+ | LOAD_CELL.S+ | green | S+ and S- on the other pair |
-| HX711.A- | LOAD_CELL.S- | white | as S+ |
+| from | through | to | colour | note |
+|---|---|---|---|---|
+| P4.3V3 | | HX711.VCC | red | row 20's 3V3 pin |
+| P4.GND | | HX711.GND | black | row 20's GND pin |
+| P4.GPIO20 | | HX711.DT | blue | row 20's IO pin |
+| P4.GPIO21 | | HX711.SCK | yellow | row 21's IO pin |
+| HX711.E+ | LOAD_CELL_SOCKET.E+ | LOAD_CELL.E+ | red | E+ and E- on one twisted pair of the extension |
+| HX711.E- | LOAD_CELL_SOCKET.E- | LOAD_CELL.E- | black | as E+; the extension's shield joined to it in the plug |
+| HX711.A+ | LOAD_CELL_SOCKET.S+ | LOAD_CELL.S+ | green | S+ and S- on the other pair |
+| HX711.A- | LOAD_CELL_SOCKET.S- | LOAD_CELL.S- | white | as S+ |
 
 ## The QMI8658C
 
 ![The vibration sensor's wiring](wiring_qmi8658c.svg)
 
-*The QMI8658C, its socket and the P4 in colour, the rest faded.*
+*The QMI8658C, TOWER_I2C_SOCKET with its pull-ups, and the P4 in colour, the rest faded.*
 
 The vibration sensor, a QMI8658C on a module screwed to the holder
-([stand.md](stand.md#the-holder-the-cell-and-the-support)), has a bus of its own at 400 kHz, the
-chip's fast mode, for its reads ([protocol.md](protocol.md#analysis)); a breakout bringing out CS
-would give 7,520 samples/s over SPI. XDA and XCL, a magnetometer's bus, and ADO, pulled down on the
-module for address 0x6B, stay unwired. The module's regulator passes 3.2-3.3 V (an estimate) to the
-chip, within its 1.71-3.6 V, and to its 4.7 kΩ pull-ups. INT, on GPIO34 with the P4's pull-down on,
-is the chip's INT1 by the seller's account; [bring-up](bringup.md#the-vibration-sensor) checks it.
-The ribbon keeps UM10204's order, and its lines rise in 180-220 ns (estimates), under fast mode's
-300 ns; if bring-up measures more, 4.7 kΩ from each line to row 22's 3V3 halves that.
+([stand.md](stand.md#the-holder-the-cell-and-the-support)), shares the tower's bus with the SDP810
+at 400 kHz, the chip's fast mode; a breakout bringing out CS would give 7,520 samples/s over SPI.
+XDA and XCL, a magnetometer's bus, ADO, pulled down on the module for address 0x6B, and INT stay
+unwired: the board polls the chip, and each SDP810 read follows a burst at once
+([protocol.md](protocol.md#analysis)). The module's regulator passes 3.2-3.3 V (an estimate) to the
+chip, within its 1.71-3.6 V, and to its 4.7 kΩ pull-ups. The 4-core ribbon keeps UM10204's order
+(SDA, 3V3, GND, SCL) to TOWER_I2C_SOCKET's plug (pins 1 to 4: 3V3, GND, SDA, SCL), behind which it
+meets the SDP810's lead. Both leads, the jumpers and the pins put 55-105 pF on the bus (estimates),
+which the module's 4.7 kΩ alone would raise in 220-420 ns, past fast mode's 300 ns: 2.2 kΩ from SDA
+and from SCL to 3V3 at the socket make 1.5 kΩ, a rise of 70-135 ns and a sink of 1.9 mA at 0.4 V
+(UM10204 allows 3 mA), and hold GPIO22 and GPIO23 high while the tower is unplugged;
+[bring-up](bringup.md#the-vibration-sensor) measures the rise.
 
 | from | through | to | colour | note |
 |---|---|---|---|---|
-| P4.GPIO22 | QMI8658C_SOCKET.SDA | QMI8658C.SDA | blue | row 22's IO pin; the ribbon's core 1 |
-| P4.3V3 | QMI8658C_SOCKET.3V3 | QMI8658C.VCC | red | row 22's 3V3 pin; core 2 |
-| P4.GND | QMI8658C_SOCKET.GND | QMI8658C.GND | black | row 22's GND pin; core 3 |
-| P4.GPIO23 | QMI8658C_SOCKET.SCL | QMI8658C.SCL | yellow | row 23's IO pin; core 4 |
-| P4.GPIO34 | QMI8658C_SOCKET.INT | QMI8658C.INT | pink | row 34's IO pin; core 5 |
+| P4.GPIO22 | TOWER_I2C_SOCKET.SDA | QMI8658C.SDA | blue | row 22's IO pin; the ribbon's core 1 |
+| P4.3V3 | TOWER_I2C_SOCKET.3V3 | QMI8658C.VCC | red | row 22's 3V3 pin; core 2 |
+| P4.GND | TOWER_I2C_SOCKET.GND | QMI8658C.GND | black | row 22's GND pin; core 3 |
+| P4.GPIO23 | TOWER_I2C_SOCKET.SCL | QMI8658C.SCL | yellow | row 23's IO pin; core 4 |
+| TOWER_I2C_SOCKET.3V3 | | TOWER_SDA_PULLUP.1 | red | on the perfboard, at the socket: 2.2 kΩ |
+| TOWER_SDA_PULLUP.2 | | TOWER_I2C_SOCKET.SDA | blue | the SDA pull-up |
+| TOWER_I2C_SOCKET.3V3 | | TOWER_SCL_PULLUP.1 | red | as SDA's |
+| TOWER_SCL_PULLUP.2 | | TOWER_I2C_SOCKET.SCL | yellow | the SCL pull-up |
 
 ## The microphones
 
 ![The microphones' wiring](wiring_microphones.svg)
 
-*The three microphones, their sockets and the P4 in colour, the rest faded.*
+*The three microphones, their sockets and lamps, and the P4 in colour, the rest faded.*
 
 I2S has no addresses, unlike I2C: a bus carries one frame with a left and a right slot, so two
 microphones at most can share one. Here each has a bus of its own, so the three are wired alike: a
-6-pin socket on the perfboard (pins 1 to 6: SCK, WS, L/R, GND, 3V3, SD) takes its 6-wire lead, each
-wire to the module's pad of the same name (VCC for 3V3). The socket's L/R pin is tied to its GND
-pin, which puts every microphone in the left slot of its bus and makes the leads and the modules
-interchangeable; the table gives the default buses, which [config.json](protocol.md#configjson) can
-change. SD needs no resistor: the P4's internal pull-down holds it outside the microphone's slot.
-Each lead is under 1 m, for the module's weak data output; if samples come back corrupted, try a
-shorter lead or a lower rate first, then 33 Ω in series with SCK and WS on the perfboard, where the
-jumpers from the P4 land.
+5-pin socket on the perfboard (pins 1 to 5: SCK, WS, GND, 3V3, SD) takes its 5-core lead, each core
+to the module's pad of the same name (VCC for 3V3). Each module's L/R pad is tied to its GND pad on
+the module, which puts every microphone in the left slot of its bus and keeps the leads and the
+modules interchangeable; the table gives the default buses, which
+[config.json](protocol.md#configjson) can change. SD needs no resistor: the P4's internal pull-down
+holds it outside the microphone's slot. Each lead is under 1 m, for the module's weak data output;
+if samples come back corrupted, try a shorter lead or a lower rate first, then 33 Ω in series with
+SCK and WS on the perfboard, where the jumpers from the P4 land.
+
+The lamps: a green LED in series with 1.5 kΩ across a lead's 3V3 and GND near its far end, on each
+microphone's module and on the SDP810's lead: lit while its plug is in; a supply core broken before
+it leaves it dark, or a microphone's dimmer, fed by its clocks through the chip's input diodes. A
+plain green of about 2 V draws about 0.95 mA of the 3.3 V buck's spare ([below](#the-display)); a
+blue, white or InGaN green one lights too, at 0.4-0.6 mA. The vibration sensor, which the boot
+checks show if missing, has none, nor the cell, whose excitation it would load, nor the motor.
 
 | from | through | to | colour | note |
 |---|---|---|---|---|
@@ -245,19 +270,28 @@ jumpers from the P4 land.
 | P4.GPIO51 | MIC_TOP_SOCKET.SD | MIC_TOP.SD | blue | |
 | P4.3V3 | MIC_TOP_SOCKET.3V3 | MIC_TOP.VCC | red | row 49's 3V3 pin |
 | P4.GND | MIC_TOP_SOCKET.GND | MIC_TOP.GND | black | row 49's GND pin |
-| MIC_TOP.L/R | MIC_TOP_SOCKET.L/R | MIC_TOP_SOCKET.GND | black | tied at the socket: the left slot |
+| MIC_TOP.L/R | | MIC_TOP.GND | black | tied on the module: the left slot |
+| MIC_TOP.VCC | | MIC_TOP_LAMP_RESISTOR.1 | red | the lamp, on the module, clear of its sound port and taped face |
+| MIC_TOP_LAMP_RESISTOR.2 | | MIC_TOP_LAMP.+ | red | end to end |
+| MIC_TOP_LAMP.- | | MIC_TOP.GND | black | on the module |
 | P4.GPIO28 | MIC_PLANE_SOCKET.SCK | MIC_PLANE.SCK | yellow | SPI port, printed 28/SCK |
 | P4.GPIO29 | MIC_PLANE_SOCKET.WS | MIC_PLANE.WS | purple | SPI port, printed 29/MO |
 | P4.GPIO30 | MIC_PLANE_SOCKET.SD | MIC_PLANE.SD | blue | SPI port, printed 30/MI |
 | P4.3V3 | MIC_PLANE_SOCKET.3V3 | MIC_PLANE.VCC | red | SPI port |
 | P4.GND | MIC_PLANE_SOCKET.GND | MIC_PLANE.GND | black | SPI port |
-| MIC_PLANE.L/R | MIC_PLANE_SOCKET.L/R | MIC_PLANE_SOCKET.GND | black | tied at the socket: the left slot |
+| MIC_PLANE.L/R | | MIC_PLANE.GND | black | tied on the module: the left slot |
+| MIC_PLANE.VCC | | MIC_PLANE_LAMP_RESISTOR.1 | red | the lamp, on the module, clear of its sound port and taped face |
+| MIC_PLANE_LAMP_RESISTOR.2 | | MIC_PLANE_LAMP.+ | red | end to end |
+| MIC_PLANE_LAMP.- | | MIC_PLANE.GND | black | on the module |
 | P4.GPIO31 | MIC_BOTTOM_SOCKET.SCK | MIC_BOTTOM.SCK | yellow | |
 | P4.GPIO32 | MIC_BOTTOM_SOCKET.WS | MIC_BOTTOM.WS | purple | |
 | P4.GPIO33 | MIC_BOTTOM_SOCKET.SD | MIC_BOTTOM.SD | blue | |
 | P4.3V3 | MIC_BOTTOM_SOCKET.3V3 | MIC_BOTTOM.VCC | red | row 31's 3V3 pin |
 | P4.GND | MIC_BOTTOM_SOCKET.GND | MIC_BOTTOM.GND | black | row 31's GND pin |
-| MIC_BOTTOM.L/R | MIC_BOTTOM_SOCKET.L/R | MIC_BOTTOM_SOCKET.GND | black | tied at the socket: the left slot |
+| MIC_BOTTOM.L/R | | MIC_BOTTOM.GND | black | tied on the module: the left slot |
+| MIC_BOTTOM.VCC | | MIC_BOTTOM_LAMP_RESISTOR.1 | red | the lamp, on the module, clear of its sound port and taped face |
+| MIC_BOTTOM_LAMP_RESISTOR.2 | | MIC_BOTTOM_LAMP.+ | red | end to end |
+| MIC_BOTTOM_LAMP.- | | MIC_BOTTOM.GND | black | on the module |
 
 ## The display
 
@@ -306,10 +340,10 @@ The motor's ground meets the logic ground at one place only: the Mini360's IN- l
 LiPo- pad, where the return lead starts. Anywhere else it would put the return lead's drop, tens of
 millivolts at 3 A, into the DShot signal's ground and the INA226's reading, and a second joint would
 close a loop; so each logic ground is its own wire to an IO-board GND pin, never a shared strip on
-the perfboard, the SEN0253 and the SHT45 sharing their split lead's. The charger's output floats,
-and a computer joins only at its USB socket.
+the perfboard, the tower's two I2C parts sharing theirs, joined behind their plug. The charger's
+output floats, and a computer joins only at its USB socket.
 
 The P4's pins are 3.3 V (high above 2.47 V, low below 0.82 V, at most 3.6 V): nothing drives 5 V
 into one. Every logic part takes the IO board's 3.3 V, the display never 5 V; the board's 2.2 kΩ
-pull GPIO7 and GPIO8 up to it, the vibration module's 4.7 kΩ GPIO22 and GPIO23. The INA226's IN+,
+pull GPIO7 and GPIO8 up to it, the 2.2 kΩ at TOWER_I2C_SOCKET GPIO22 and GPIO23. The INA226's IN+,
 IN- and VBS take the supply's voltage, under 36 V; VIN takes 5 V from the diode or USB.

@@ -27,11 +27,11 @@ Its rules are [protocol.md](protocol.md#the-screen)'s.
 
 The board needs the charger's current and a tested card; the procedures below then fill the device's
 [config.json](protocol.md#configjson) with the ESC's settings, the calibration, the shunt, the wake
-probe's place, the room's pressure offset, the pole pairs, the lowest steady speed, the 5 V test,
-the loop's gains, the microphones' offsets, the vibration sensor's axes, the stand's modes, kv and
-the Wi-Fi heartbeat. **The charger's current** at each voltage it offers goes from its label into
-`charger_current_ma` on the device page: `arm` sets the stand's current and power limits from it
-([protocol.md](protocol.md#the-supply)).
+probe's place, the room's pressure offset, the motor's resistance, the pole pairs, the lowest steady
+speed, the 5 V test, the loop's gains, the microphones' offsets, the vibration sensor's axes, the
+stand's modes, kv and the Wi-Fi heartbeat. **The charger's current** at each voltage it offers goes
+from its label into `charger_current_ma` on the device page: `arm` sets the stand's current and
+power limits from it ([protocol.md](protocol.md#the-supply)).
 
 **The console** is the Python tool on a computer's USB ([protocol.md](protocol.md#transport)), on
 the lead [pinmap.md](pinmap.md#the-host-usb-and-wi-fi) gives for the charger in or out; the same
@@ -39,11 +39,11 @@ computer runs the [analyzer](analysis.md#the-analyzer). Hands go on the stand on
 out ([readme.md](readme.md#safety)), and the cage lifts off only with its three microphone plugs out
 ([protocol.md](protocol.md#using-the-stand)).
 
-**The card**, a 128 GB microSDXC, comes as exFAT, which ESP-IDF leaves out of its FatFs
-([Espressif](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/storage/fatfs.html#optional-exfat-support)).
-It becomes one FAT32 volume with 64 KB clusters, the largest, for an 8 MB FAT, which FatFs scans
-when told not to trust the card's free count: `mkfs.fat -F 32 -s 128` on Linux, as the SD
-Association's formatter and Windows' own make none this large. It goes in with the board unplugged.
+**The card**, a 64 GB microSDXC, comes as exFAT, which ESP-IDF's FatFs has switched off, with no
+menuconfig option to turn it on ([Espressif](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/storage/fatfs.html#optional-exfat-support)).
+It becomes one FAT32 volume of 64 KB clusters, a 3.9 MB FAT, which FatFs reads once for the free
+space when its ffconf.h sets FF_FS_NOFSINFO to 1: `mkfs.fat -F 32 -s 128` on Linux. A FAT32 card
+serves with clusters of 32 KB or more (`sudo fsck.fat -n -v`). It goes in with the board unplugged.
 
 | Do | Expect | If not |
 |---|---|---|
@@ -59,9 +59,10 @@ off the board's pins onto a one-wire link, such as AM32's
 (a Nano, the signal on its D3); with the charger in, AM32's configuration tool reads the ESC's
 firmware version and settings through it. No ESC found: the link's wiring.
 
-Set the reversible ("3D") mode off and the direction normal, since two motor leads set it; zero
-throttle to coast where the firmware offers that, otherwise brake on stop and complementary PWM off;
-any other brake off; sine start-up off, as AM32 reports no speed while it turns the motor that way,
+Set "3D mode", the reversible one, off, and "Reversed" off until the motor's first turns show its
+direction ([below](#first-turns-and-stops)), since MOTOR_PLUG fixes the leads' order; zero throttle
+to coast where the firmware offers that, otherwise brake on stop and complementary PWM off; any
+other brake off; sine start-up off, as AM32 reports no speed while it turns the motor that way,
 which the `no_rotation` stop ([protocol.md](protocol.md#limits)) would take for a motor that does
 not turn; the beacon off, to keep the silence recordings silent; a current limit near the charger's
 current at 9 V, if offered. Write them, read them back, then the charger out and the leads back on
@@ -84,11 +85,12 @@ against which the board weighs the propeller ([protocol.md](protocol.md#using-th
 2. Lift the motor assembly off the cell's free end: holding the seat, so that the beam takes no push
    or twist, turn its two screws out with a 2.5 mm hex key from the support's slot, the wake probe
    lifted out ([stand.md](stand.md#the-motor-on-the-cell)); free its leads from under the channel's
-   pin, parted at their bullets. Weigh it on a calibrated 0.01 g scale, the leads past their slack
-   loop laid on a block as high as the pan, so the scale carries what the cell does: the motor and
-   its loop, its seat, all their screws, the adapter with its washer and nut; no propeller.
+   pin and part MOTOR_PLUG, so that they slide in the channel. Weigh it on a calibrated 0.01 g scale
+   on the base beside the support, the leads past their slack loop laid on a block as high as the
+   pan, so the scale carries what the cell does: the motor and its loop, its seat, all their screws,
+   the adapter with its washer and nut; no propeller.
 3. Rest it on the base, clear of the cell, and send `zero duration_ms=5000`. Lead its leads back
-   under the pin, join their bullets, screw it back, and send `average duration_ms=10000`.
+   under the pin, join MOTOR_PLUG, screw it back, and send `average duration_ms=10000`.
 4. `set counts_per_gram=<value> moving_mass_g=<grams> empty_counts=<counts>`, then `save`: the
    counts are the mean of the `average` line that answered `zero`, and the value is the mean of the
    one that answered `average`, less those counts, divided by the weighed mass, with its sign.
@@ -116,7 +118,7 @@ checks it ([First turns and stops](#first-turns-and-stops)). **Leaves in config.
 
 | Do | Expect | If not |
 |---|---|---|
-| The charger out, the board on a computer's USB, the cage off, the probe home in its socket: the mouth's place measured at the P+ barb's end, sleeve or not ([stand.md](stand.md#the-holder-the-cell-and-the-support)); `show telemetry=on`, then a gentle blow at the mouth from a hand's breadth | the place as stand.md gives it, or typed on the device page as `wake_radius_mm` and `wake_height_mm`; `wake_pa` rising with each breath and falling back; a hard blow pins it near +546 Pa, with a `wake_full_scale` warning, harmlessly | negative: the tube on P+, the barb opposite the "1", instead of on P-, at the "1" ([pinmap.md](pinmap.md#the-sdp810)); unchanged: the P- tube kinked or its end closed, so that no air passes the sensor; `-` with a `wake_silent` warning: the SDP810's lead |
+| The charger out, the board on a computer's USB, the cage off, the probe home in its socket: the mouth's place measured at the P+ barb's end, sleeve or not ([stand.md](stand.md#the-holder-the-cell-and-the-support)); `show telemetry=on`, then a gentle blow at the mouth from a hand's breadth | the place as stand.md gives it, or typed on the device page as `wake_radius_mm` and `wake_height_mm`; `wake_pa` rising with each breath and falling back; a hard blow pins it near +546 Pa, with a `wake_full_scale` warning, harmlessly | negative: the tube on P+, the barb opposite the "1", instead of on P-, at the "1" ([pinmap.md](pinmap.md#the-sdp810)); unchanged: the P- tube kinked or its end closed, so that no air passes the sensor; `-` with a `wake_silent` warning: the SDP810's lead or TOWER_I2C_SOCKET's plug |
 
 ## The room's air
 
@@ -125,9 +127,9 @@ corrects the wake's reading ([protocol.md](protocol.md#analysis)) once the BMP28
 
 | Do | Expect | If not |
 |---|---|---|
-| `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly | within about 4 hPa: the station's less the reading, in Pa, typed on the device page as `room_pressure_offset_pa` | `-` with a `room_silent` warning: the split lead on column 1; further off: a station's pressure not reduced to sea level, or the bench's height |
-| `get room_temperature_c`, the SHT45 in still air beside a thermometer | within a few tenths of a degree | further off: the sun or a draught on one of them |
-| The oscilloscope on SCL at the I2C block, every I2C part on | each rise, from 30 to 70 % of 3.3 V, under 1,000 ns | slower: a lower clock in the firmware, or the SEN0253's level shifter bridged on this 3.3 V-only board ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) |
+| `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly | within about 4 hPa: the station's less the reading, in Pa, typed on the device page as `room_pressure_offset_pa` | `-` with a `room_silent` warning: the SEN0253's lead on column 1; further off: a station's pressure not reduced to sea level, or the bench's height |
+| `get room_temperature_c`, the charger in for 15 minutes, a thermometer in still air beside the cage at the propeller's height, outside the wall | within a few tenths of a degree | `-` with a `room_silent` warning: the SHT45's lead on column 2; further off: the sun or a draught on one of them, or the electronics' warm air reaching the SHT45's slot ([stand.md](stand.md#overview)) |
+| The oscilloscope on SCL at the I2C block, the INA226, the SEN0253 and the SHT45 on it | each rise, from 30 to 70 % of 3.3 V, under 1,000 ns | slower: a lower clock in the firmware, or the SEN0253's level shifter bridged on this 3.3 V-only board ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) |
 
 ## First turns and stops
 
@@ -139,23 +141,24 @@ low by `throttle_manual_max`; `set current_max_ma=1000` after each `arm` stops a
 
 | Do | Expect | If not |
 |---|---|---|
+| The charger out, MOTOR_PLUG latched: a bench supply set to 1 V and 1 A across each pair of the ESC's motor pads, a meter's millivolts on the same two pads | the three alike, about 400 mV (an estimate): their mean, in ohms at 1 A, typed on the device page as `resistance_ohm` | one higher: a poor contact in the plug or a joint |
 | Plug the charger in ten times, a few seconds apart | each time the voltmeter at 9 V, the ESC's tones once, no second set within about a second (later repeats, about every 2.6 s, are AM32 without frames: [the ESC's settings](#the-escs-settings)), and `supply_setting_v=9` in the `status` line | a second set within a second, a lower voltage or a restart: the trigger does not reach its setting with the ESC's capacitor on the rail ([the fix](pinmap.md#power)) |
 | `status` | `state=idle`; `supply_mv` at the charger's voltage; `current_ma` about 15-40, the ESC's idle current (an estimate) | no voltage: the INA226's wiring; ten times the current: the module's R100 still on; negative: its IN+ and IN- swapped |
 | `arm` | `ok arm`; after `show telemetry=on status=on`, `good_replies` about 50 in each `telemetry` line, `bad_replies` near 0 | `esc_silent`: the DShot lead, then, if frames leave and no reply decodes, the pull-up of [pinmap.md](pinmap.md#the-esc-and-the-motor); `supply`: no setting matches the voltage |
 | `throttle value=40`, then up by 20 to the lowest throttle that turns the motor steadily | smooth; about 18,000 electrical RPM at 10 % if the motor has 7 pole pairs (an estimate); the current well under the seller's no-load 0.5 A; the cell's reading as with the motor still | stutters or will not start: a phase lead (a `no_rotation` stop if it will not start); near 1 A: something drags; the cell's reading moves: a lead pulls on the cell |
 | The lowest throttle at which the bare motor holds its electrical speed within about 1 % for 10 s | it holds: note that speed for [the pole count](#the-pole-count) | no steady low speed: a poor joint in the phase leads |
-| With the charger out, tape a light thread to the support so that its free end rests on the bell; the cage home, the charger in, the motor at that speed | the thread dragged counter-clockwise seen from above, through the lid, the way a usual propeller turns ([stand.md](stand.md#the-propeller-mount)) | the other way: the charger out, and two of the three bullets swapped |
+| With the charger out, tape a light thread to the support so that its free end rests on the bell; the cage home, the charger in, the motor at that speed | the thread dragged counter-clockwise seen from above, through the lid, the way a usual propeller turns ([stand.md](stand.md#the-propeller-mount)) | the other way: "Reversed" ticked at [the ESC's settings](#the-escs-settings), then this row again |
 | `stop` | `stop` with `reason=client value=usb`; the motor coasting, `supply_mv` steady; `arm` accepted at once: a client's own stop needs no inspection | it brakes, or the voltage rises: [the ESC's settings](#the-escs-settings) |
 | The big red STOP on a phone's page, then the Escape key on a laptop's | each time a `stop` naming that page's client, the motor coasting | go no further |
 | The Python tool closed | a `heartbeat` stop after `heartbeat_usb_ms` | go no further |
 | `disarm` | the ESC's own failsafe stops the motor once the frames stop: note how long it takes | it runs on: the board's last resort cannot work ([protocol.md](protocol.md#a-stop)) |
-| With the charger out, two of the three bullets at the base's edge parted, their ends apart; the charger in, `arm`, `throttle value=40` | a `no_rotation` stop about 0.6 s after the throttle rises, nothing turning; `arm` then answers `inspection_needed` until the charger is unplugged; the charger out, the bullets joined again | no stop within a second: go no further |
+| With the charger out, MOTOR_PLUG parted, all three phases open; the charger in, `arm`, `throttle value=40` | a `no_rotation` stop about 0.6 s after the throttle rises, nothing turning; `arm` then answers `inspection_needed` until the charger is unplugged; the charger out, the plug joined again | no stop within a second: go no further |
 | The charger unplugged | the motor coasts and the board restarts; with the charger back, nothing turns until `arm` | go no further |
 | The INA226's I2C lead unplugged at the board | an `ina226_silent` stop within about 0.3 s ([protocol.md](protocol.md#limits)); the lead back in, `supply_mv` back; then `arm` answers `inspection_needed`, as after any limit, until the charger is unplugged, as the next rows do | it runs on: the voltage, current and power limits are blind: go no further |
 | Before a setting above 9 V is first used: the ten plug-ins again at it | as at 9 V, and the alarm: a banner on every page, `above_9v` among the flags | a trip: [the fix](pinmap.md#power); no alarm: go no further |
 | The 5 V setting, below the ESC's rated range: the charger out, the trigger's switches at 5 V, a plain lead, which 5 V allows, the charger in; `arm`, then `throttle value=40` up to `throttle_manual_max`; the plain lead out before 9 V again | the voltmeter near 5 V; the motor turning steadily, or the ESC refusing to arm or cutting out (a `no_rotation` stop follows, as AM32 answers frames before it arms; `esc_silent` if it restarts): note it as `runs_at_5_v` | — |
 
-**Leaves in config.json:** `runs_at_5_v`; the lowest steady speed goes in with the pole count.
+**Leaves in config.json:** `resistance_ohm` and `runs_at_5_v`.
 
 ## The pole count
 
@@ -193,11 +196,12 @@ back down.
 ## The microphones
 
 That each microphone records cleanly at its [place](stand.md#the-microphones-places), on the bus
-config.json gives it, and how the three differ in sensitivity. Recordings land in `manual/` on the
-card, where the Python tool fetches them with `file get` for the analyzer.
+config.json gives it, how the three differ in sensitivity, and that the lamps in the cage light.
+Recordings land in the card's `manual/`, where the Python tool fetches them with `file get`.
 
 | Do | Expect | If not |
 |---|---|---|
+| The charger in, every plug in | MIC_TOP_LAMP, MIC_PLANE_LAMP, MIC_BOTTOM_LAMP and SDP810_LAMP lit alike, each by the part it shows; with its plug out, each is dark | one dark, or clearly dimmer than the others, with its plug in: a supply core broken on its lead (a microphone's clocks then feed it through the chip), the plug, or the LED the wrong way round |
 | `record id=31 duration_ms=2000` | `recorded` with `dropped=0`, then `saved` with `files=4`: three of 288,512 bytes and the vibration's, about 30 kB | dropped frames: the firmware; a position missing: `microphones` or `microphone_buses` in config.json |
 | Fingers snapped by each microphone in turn, during `record id=32 duration_ms=10000` | a clean signal, loudest in that position's file | silence: that microphone's lead or socket; loudest in another's file: two plugs swapped, or `microphone_buses`; spikes: the lead ([pinmap.md](pinmap.md#the-microphones)) |
 | `record id=33 duration_ms=10000`, the motor still and the ESC unarmed; the A-weighted levels from the analyzer | between the microphones' own 33 dB(A) ([readme.md](readme.md#what-each-sensor-resolves)) and the room's level, the three within a few dB | far below: the conversion; all about 6 dB off: one bit misaligned; one high: a faulty module |
@@ -215,15 +219,16 @@ config.json:** the offsets, and `microphone_buses` if changed.
 
 ## The vibration sensor
 
-That the vibration sensor answers, reads every sample once and lies as mounted; the motor still, the
-logic analyzer and the oscilloscope at its socket on the perfboard.
+That the vibration sensor answers, reads every sample once and lies as mounted, and that the
+SDP810's reads fit between its own on the tower's bus at 400 kHz; the motor still, the logic
+analyzer and the oscilloscope at TOWER_I2C_SOCKET on the perfboard.
 
 | Do | Expect | If not |
 |---|---|---|
-| The charger in | the QMI8658C among the screen's boot checks; no `vibration_silent` warning after `boot`; telemetry's `vibration_mg` a number, not `-` | the ribbon, its plug or the order of its cores ([pinmap.md](pinmap.md#the-qmi8658c)) |
-| The logic analyzer on the INT core, and on SDA and SCL | on INT, either pulses at the sample rate, the chip's INT2, on whose edge the board reads, or none, INT1, the board then polling; on SDA and SCL, one 11-byte burst at address 0x6B per step of the counter | no bursts: the ribbon's SDA or SCL; 0x6A instead: the module's ADO is high, which the firmware also accepts |
-| The oscilloscope on SDA and SCL | each rise, from 30 to 70 % of 3.3 V, under 300 ns; the real SCL frequency, noted | slower: the pull-ups [pinmap.md](pinmap.md#the-qmi8658c) adds on the perfboard |
-| A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps while the board polls: the ribbon's INT core moved from the module's INT pad to the chip's INT2, at the end of the module's INT2 pull-up that is not on 3.3 V, so that the board reads on INT2's edge; z off: the module not flat on the holder ([stand.md](stand.md#the-holder-the-cell-and-the-support)), or `vibration_axes` in config.json not `-x,-y,z`, as mounted |
+| The charger in | the QMI8658C among the screen's boot checks; no `vibration_silent` warning after `boot`; telemetry's `vibration_mg` a number, not `-` | the ribbon, TOWER_I2C_SOCKET's plug or the order of its cores ([pinmap.md](pinmap.md#the-qmi8658c)) |
+| The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6B and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under 65 µs ([protocol.md](protocol.md#analysis)) | no bursts: the ribbon's SDA or SCL; 0x6A instead: the module's ADO is high, which the firmware also accepts; longer gaps: the firmware's I2C driver |
+| The oscilloscope on SDA and SCL, the SDP810 streaming | each rise, from 30 to 70 % of 3.3 V, under fast mode's 300 ns, 70-135 ns expected; the real SCL frequency, noted | slower: the 2.2 kΩ pull-ups at TOWER_I2C_SOCKET ([pinmap.md](pinmap.md#the-qmi8658c)) |
+| A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat on the holder ([stand.md](stand.md#the-holder-the-cell-and-the-support)), or `vibration_axes` in config.json not `-x,-y,z`, as mounted |
 
 ## The tap test
 

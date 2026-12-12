@@ -185,8 +185,8 @@ TUBE_BEND = 10.0            # the least radius the tube bends to without a kink
 LEAD4 = 3.5                 # the SDP810's four wires as one round lead, across (estimate)
 BORE_WALL = 1.0             # the least print round a hole or a bore
 PROBE_GROOVE = (10.0, 7.0)  # the open groove in the base for the tube and the lead side by side: width, depth
-I2C_IN = 100.0              # the I2C block, where the four wires end and the tube opens under its hood: in from
-                            # the perfboard's edge facing the cage, by the INA226 (an estimate)
+I2C_IN = 100.0              # the I2C block, where the tube opens under its hood: in from the perfboard's edge
+                            # facing the cage, by the INA226 (an estimate)
 SENSOR_RANGE = 500.0        # Pa: the SDP810-500Pa's full scale, either way
 SENSOR_FLOW = (6.17e-7, 62.0)   # Sensirion's constants for an SDP8xx's own flow: q_c in kg/s, dp_c in Pa
 AIR_VISCOSITY = 1.82e-5     # Pa s, at 20 °C
@@ -208,7 +208,7 @@ VIBRATION_MASS = (0.1, 0.7) # g: its parts; its two screws, two inserts, the rib
 FR4 = (1.85, 18e9)          # the module's board: g/cm³, and its modulus in Pa (estimate)
 M2_INSERT = (3.0, 3.6)      # an M2 brass heat-set insert: length, diameter (estimate: measure it)
 M2_SCREW = (6.0, 3.8, 1.3)  # the module's two M2 screws: length, the pan head's diameter and height
-RIBBON = (5, 1.27, 0.9)     # its lead, flat ribbon of 28 AWG (3M 3302 type): cores, pitch, thickness
+RIBBON = (4, 1.27, 0.9)     # its lead, flat ribbon of 28 AWG (3M 3302 type): cores, pitch, thickness
 RIBBON_TIE = (5.0, 10.0)    # a small cable tie through two slots in the holder's far face holds the ribbon this far
                             # below the top, so that the module's pin edge stays down; the farthest from the pins it
                             # may be
@@ -216,13 +216,12 @@ RIBBON_GROOVE = (8.0, 3.0, 2.0)     # the ribbon's own groove along the base, be
                                     # print between the two
 RIBBON_APART = 30.0         # the least distance from the phase leads and the cell's extension where it runs beside them
 
-# ---- the room's air: an SHT45 breakout on a slim printed post outside the cage, at the base's corner farthest from
-#      the electronics, on the side away from the wake probe, at the propeller's height; its lead splits from the
-#      SEN0253's on the perfboard (doc/pinmap.md, The SEN0253 and the SHT45).
-SHT45_POST = (10.0, 8.0)    # the post: its side, square, and its socket's depth in the base
-SHT45_IN = 10.0             # the post's centre in from the base's two edges at its corner
-SPLIT_IN = 120.0            # where its lead meets the SEN0253's: in from the perfboard's edge facing the cage, by the
-                            # SEN0253 under the display's stand (an estimate)
+# ---- the room's air: an SHT45 breakout upright in a printed slot of its own, open above and below, out of the
+#      electronics' box on the long side the I2C block is on, at the perfboard's height: beside the ESC, the shunt and
+#      the Mini360, never above them in their rising warm air; its own lead to the I2C block's column 2 (doc/pinmap.md,
+#      The SEN0253 and the SHT45).
+SHT45_ALONG = 50.0          # the slot's middle along that side, in from the perfboard's edge facing the cage
+SHT45_SLOT = (16.0, 10.0)   # the slot seen from above: along the side, and out from it (estimates)
 
 # ---- the electronics beside the cage: one printed tray, clamped to the bench like the base, holds the IO board with
 #      the P4 board on four short posts and, over it on four tall ones, the perfboard, its edge facing the cage
@@ -467,11 +466,6 @@ def layout():
                           g["groove_across"][1] + RIBBON_GROOVE[2] + RIBBON_GROOVE[0])
     g["ribbon_turn"] = HOLDER[1] + RIBBON_GROOVE[0] / 2     # the leg across the base, along the far face's foot
     g["ribbon_tie"] = g["pocket"][0] - RIBBON_TIE[0]
-    # The SHT45's post: at the base's corner away from the electronics, on the side away from the probe, in signed
-    # distances along the cell and across its line; its top at the propeller's plane.
-    corner = g["base_half"] - SHT45_IN
-    g["sht45"] = (-corner, -WAKE_SIDE * corner)
-    g["sht45_near"] = math.hypot(corner - SHT45_POST[0] / 2, corner - SHT45_POST[0] / 2)
     # The electronics, heights above the base's top: the tray on the bench, the IO board on its short posts, the
     # perfboard JUMPERS over the IO board, to a whole millimetre; the display's face tilted back from vertical
     # by the angle at which a seated person's eyes look down on it.
@@ -485,6 +479,8 @@ def layout():
     g["rise"] = math.ceil(jumpers)
     g["perfboard"] = (g["io_board"][1] + g["rise"], g["io_board"][1] + g["rise"] + PERFBOARD[1])
     g["tilt"] = math.degrees(math.atan2(EYES[0], EYES[1]))
+    # The SHT45's slot beside the perfboard: its middle along the cell's line from the motor's axis.
+    g["sht45_x"] = g["perfboard_x"][0] + SHT45_ALONG
 
     failures = []
     # The slot: room round the heads, a tip left beyond it, and depth for the key's short arm
@@ -674,11 +670,9 @@ def layout():
         failures.append(f"the ribbon runs within {RIBBON_APART:g} mm of the phase leads, or into their channel")
     if g["tube_z"] + TUBE[1] / 2 > 0 or g["lead_z"] + LEAD4 / 2 > 0:
         failures.append("the ribbon does not lie flat over the probe's tube and lead")
-    # The SHT45's post: print round its socket and under it, and outside the cage's wall.
-    if SHT45_IN - SHT45_POST[0] / 2 < 2 or SHT45_POST[1] > BASE_THICKNESS - 2:
-        failures.append("the SHT45's socket leaves under 2 mm of print round it or under it")
-    if g["sht45_near"] <= g["outer"]:
-        failures.append("the SHT45's post stands under the cage's wall")
+    # The SHT45's slot: beside the perfboard along its whole length.
+    if not SHT45_SLOT[0] / 2 <= SHT45_ALONG <= PERFBOARD[0] - SHT45_SLOT[0] / 2:
+        failures.append("the SHT45's slot does not stand beside the perfboard")
     # The electronics: the perfboard's copper ANTENNA[1] or more over the Wi-Fi module's antenna.
     if g["rise"] - ANTENNA[0] < ANTENNA[1]:
         failures.append(f"the perfboard's copper comes within {ANTENNA[1]:g} mm of the Wi-Fi antenna")
@@ -900,6 +894,15 @@ def figures(g, budget=False):
     wire_z = middle(g["channel"])
     out = g["base_half"] - CHANNEL_DOWN
     f["phase_run"] = LEAD_LOOP + (CHANNEL_DOWN - CHANNEL_MOUTH) + (wire_z - g["base_groove"]) + out
+    # From the base's edge the phase leads go down to the bench and across it, with the other tower leads, to
+    # MOTOR_PLUG by the ESC at the perfboard's edge facing the cage; cut like those leads, with LEAD_SLACK to a whole
+    # LEAD_STEP, from the motor.  Parted, the plug frees them to slide back in the channel, so that the motor, lifted
+    # off the cell, reaches a scale on the base beside the support (doc/bringup.md, Calibrating the load cell):
+    # phase_back is how far they slide before the plug's half on them reaches the base's edge.
+    bench = g["outer"] + SOCKET_GAP - g["base_half"]      # across the bench, the base's edge to the perfboard's edge
+    f["phase_route"] = f["phase_run"] + (BASE_THICKNESS + g["base_groove"]) + bench
+    f["phase_cut"] = LEAD_STEP * math.ceil((f["phase_route"] + LEAD_SLACK) / LEAD_STEP)
+    f["phase_back"] = f["phase_cut"] - f["phase_run"]
     to_channel = CHANNEL_DOWN - g["cell_x"][1]
     down = middle(g["cell"]) - g["base_groove"]
     f["cell_run"] = to_channel + down + out
@@ -940,7 +943,6 @@ def figures(g, budget=False):
     # block, where it opens under its hood; cut, like their leads, with LEAD_SLACK to a whole
     # LEAD_STEP.  The P+ barb has no tube, so the line is the P- tube alone: how much lower the
     # sensor reads through it, at the least and the greatest average loading of any window.
-    bench = g["outer"] + SOCKET_GAP - g["base_half"]
     route = ((g["wake_mouth"] - g["collar"][1]) + math.pi * U_TURN + (g["wake_mouth"] - g["tube_z"] - TUBE_BEND)
              + math.pi / 2 * TUBE_BEND + (g["base_half"] - g["minus_x"] - TUBE_BEND)
              + (BASE_THICKNESS + g["tube_z"]) + bench + I2C_IN)
@@ -952,16 +954,18 @@ def figures(g, budget=False):
         most = max(most, high)
     f["tube"] = (route, cut, least, shortfall(cut, least), most, shortfall(cut, most))
     # The four wires: from their joints at the pins' ends, through the tray's recess and the post's
-    # top to its outer face, down it with the tube, along the groove beside it and on to the I2C
-    # block; cut the same way.  Along the base they run lead_across from the cell's line, where the
-    # phase leads run.
+    # top to its outer face, down it with the tube, along the groove beside it and on to the plug
+    # they share with the vibration sensor's ribbon, TOWER_I2C_SOCKET's, at the perfboard's edge
+    # facing the cage; cut the same way.  Along the base they run lead_across from the cell's line,
+    # where the phase leads run.
     route = (math.hypot(middle((g["pins_x"][0], g["pins_x"][-1])) - g["minus_x"], g["post_across"][1] - g["pins_across"])
              + (g["sensor_under"] - g["lead_z"]) + (g["base_half"] - g["minus_x"])
-             + (BASE_THICKNESS + g["lead_z"]) + bench + I2C_IN)
+             + (BASE_THICKNESS + g["lead_z"]) + bench)
     f["lead"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
     # The vibration sensor's ribbon, from its pads: over the pin edge to the far face, down it from the module's top,
-    # along the far face's foot to its groove, along the groove to the base's edge, down to the bench and on to its
-    # socket at the perfboard's edge facing the cage, beside the microphones'; cut the same way.
+    # along the far face's foot to its groove, along the groove to the base's edge, down to the bench and on to the
+    # plug it shares with the SDP810's lead at the perfboard's edge facing the cage, beside the microphones'; cut the
+    # same way.
     route = ((HOLDER[1] - g["vibration_pads"]) + g["vibration_z"][1] + (middle(g["ribbon_groove"]) - g["ribbon_across"])
              + (g["base_half"] - g["ribbon_turn"]) + BASE_THICKNESS + bench)
     f["ribbon"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
@@ -976,12 +980,9 @@ def figures(g, budget=False):
     # Z up; its Y is Z × X, as the chip's axes are right-handed too.
     module_x, module_z = (-1, 0, 0), (0, 0, 1)
     f["vibration_axes"] = (module_x, cross(module_z, module_x), module_z)
-    # The SHT45's lead: down its post, over the base to its edge and down to the bench, along the base's edge to its
-    # corner on the electronics side, and straight across the bench to where it meets the SEN0253's lead.
-    x, y = g["sht45"]
-    split = g["perfboard_x"][0] + SPLIT_IN - g["base_half"]
-    route = (g["plane"] + (g["base_half"] - abs(y)) + BASE_THICKNESS + (g["base_half"] - x)
-             + math.hypot(split, g["base_half"]))
+    # The SHT45's lead: from the breakout, at the perfboard's height in its slot, out of the slot, along the box's
+    # side to the I2C block and down to the IO board's top, where its column 2 is; cut the same way.
+    route = SHT45_SLOT[1] + abs(I2C_IN - SHT45_ALONG) + (g["perfboard"][1] - g["io_board"][1])
     f["sht45_lead"] = (route, LEAD_STEP * math.ceil((route + LEAD_SLACK) / LEAD_STEP))
     # The probe in the slipstream, seen from above at the body's top: the share of each propeller's
     # slipstream there that the body covers, and that the body, the P- tube's bend and the post cover;
@@ -1064,6 +1065,11 @@ def report(g, f, budget):
         "outside the wall: two slots, either side of the channel, for a cable tie round the extension")
     row("phase leads, the motor to the base's edge", f"{f['phase_run']:.0f} mm",
         f"after a {LEAD_LOOP:.0f} mm slack loop")
+    row("on to MOTOR_PLUG, at the perfboard's edge", f"{f['phase_route']:.0f} mm, cut to {f['phase_cut']:.0f}",
+        f"from the motor: down to the bench and across it with the other tower leads, to the plug by the ESC; and "
+        f"{LEAD_SLACK:.0f} mm of slack: the plug parted, they slide {f['phase_back']:.0f} mm back in the channel "
+        "before its half on them reaches the base's edge, so that the motor, lifted off the cell, reaches a scale on "
+        "the base beside the support")
     if abs(f["cell_lead_end"]) < 3:
         where = "at the channel's turn into the base"
     else:
@@ -1268,8 +1274,8 @@ def report(g, f, budget):
     route, cut = f["lead"]
     row("the four wires, as one lead", f"{route:.0f} mm, cut to {cut:.0f}",
         f"from the pins through the tray and the post's top, down the post with the tube, beside it in the groove, "
-        f"{g['lead_across']:.0f} mm from the phase leads along the base, to the I2C block; and "
-        f"{LEAD_SLACK:.0f} mm of slack")
+        f"{g['lead_across']:.0f} mm from the phase leads along the base, to the plug it shares with the ribbon at "
+        f"TOWER_I2C_SOCKET, on the perfboard's edge; and {LEAD_SLACK:.0f} mm of slack")
     shares, totals, gains = [], [], []
     for d in DIAMETERS:
         edge, body, everything, gain = f["blockage"][d]
@@ -1326,23 +1332,20 @@ def report(g, f, budget):
         f"{HOLDER[1] - g['down_x'][1]:.0f} mm from the phase leads' turn inside it; across the probe's groove flat "
         f"over its tube and lead; along its own groove, {RIBBON_GROOVE[0]:g} x {RIBBON_GROOVE[1]:g} mm, "
         f"{g['ribbon_groove'][0]:.0f}-{g['ribbon_groove'][1]:.0f} mm from the cell's line, "
-        f"{g['ribbon_groove'][0] - CHANNEL_WIDE[0] / 2:.0f} mm from the phase leads' channel; under the wall to its "
-        f"socket at the perfboard's edge; and {LEAD_SLACK:.0f} mm of slack")
+        f"{g['ribbon_groove'][0] - CHANNEL_WIDE[0] / 2:.0f} mm from the phase leads' channel; under the wall to the "
+        f"plug it shares with the SDP810's lead at TOWER_I2C_SOCKET, on the perfboard's edge; and "
+        f"{LEAD_SLACK:.0f} mm of slack")
 
-    group("The room's air: the SHT45 on its post, outside the cage")
-    x, y = g["sht45"]
-    row("the post", f"{SHT45_POST[0]:g} x {SHT45_POST[0]:g} mm, its top at {g['plane']:.0f} mm",
-        f"the SHT45 at its top, at the propeller's height; its foot in a socket {SHT45_POST[1]:g} mm deep: printed "
-        f"{g['plane'] + SHT45_POST[1]:.0f} mm long")
-    row("its middle from the axis: x / y", f"{x:.0f} / {y:.0f} mm",
-        f"the base's corner away from the electronics and from the probe; its nearest corner "
-        f"{g['sht45_near'] - g['outer']:.0f} mm outside the cage's wall, where "
-        f"{g['base_half'] * math.sqrt(2) - g['outer']:.0f} mm of base lie beyond the wall")
+    group("The room's air: the SHT45 in its slot, out of the electronics' box")
+    row("the slot, seen from above", f"{SHT45_SLOT[0]:g} x {SHT45_SLOT[1]:g} mm",
+        "the SHT45 upright in it at the perfboard's height, open above and below; on the box's long side, the I2C "
+        "block's, beside the ESC, the shunt and the Mini360, never above them (estimates)")
+    row("its middle", f"{g['sht45_x'] - g['outer']:.0f} mm from the cage's outside",
+        f"{SHT45_ALONG:g} mm along the perfboard from its edge facing the cage")
     route, cut = f["sht45_lead"]
     row("its lead", f"{route:.0f} mm, cut to {cut:.0f}",
-        f"down the post, along the base's edge to its corner on the electronics side, across the bench to where it "
-        f"meets the SEN0253's lead on the perfboard, {SPLIT_IN:.0f} mm in from its edge (an estimate); and "
-        f"{LEAD_SLACK:.0f} mm of slack")
+        f"out of the slot, along the box's side to the I2C block, {I2C_IN:.0f} mm in from the perfboard's edge, and "
+        f"down to the IO board's top, to column 2 (an estimate); and {LEAD_SLACK:.0f} mm of slack")
 
     group("The electronics beside the cage: the tray, the IO board, the perfboard and the display's stand")
     row("the perfboard's underside over the IO board's top", f"{g['rise']:.0f} mm",
@@ -2306,8 +2309,8 @@ def draw_cage(g):
 
 
 def draw_plan(g):
-    """The stand from above: which side the microphones are on, the electronics side, and the wake
-    probe with the way out of its tube and its wires."""
+    """The stand from above: which side the microphones are on, the electronics side, the wake probe
+    with the way out of its tube and its wires, and the SHT45's slot beside the electronics."""
     sheet = Sheet(1000, 560, "The stand from above",
                   "The lid is not drawn. Every cable and the P- tube leave the cage on one side, towards the "
                   "electronics, and the microphones are on that side.")
@@ -2376,11 +2379,6 @@ def draw_plan(g):
               view.box(g["vibration_x"], placed(g["vibration_across"]), "vibration"))
     for x, across in g["vibration_holes"]:
         sheet.add(circle(*view(x, side * across), M2_SCREW[1] / 2 * view.scale, "steel"))
-    # The SHT45's post at its corner, the sensor dark on its top.
-    post_x, post_y = g["sht45"]
-    reach = SHT45_POST[0] / 2
-    sheet.add(view.box((post_x - reach, post_x + reach), (post_y - reach, post_y + reach), "probe"),
-              circle(*view(post_x, post_y), 2.0, "room"))
     # The wires in the base's channel out to the edge, the tie point, the microphone, its leads,
     # the electronics; the P- tube and the probe's lead along their groove.
     sheet.add(view.box((HOLDER[1], half), (-CHANNEL_WIDE[0] / 2, CHANNEL_WIDE[0] / 2), "hidden"))
@@ -2397,11 +2395,12 @@ def draw_plan(g):
     across = side * g["ribbon_across"]
     sheet.add(view.trace([(g["vibration_pads"], across), (g["ribbon_turn"], across), (g["ribbon_turn"], groove),
                           (half, groove), (box_x[0], side * (ELECTRONICS[1] / 2 - 1))], "ribbon"))
-    # The SHT45's lead: from its post to the base's edge, along the bench beside it, and to the perfboard's far end.
-    edge = math.copysign(half + 3, post_y)
-    split_x = g["perfboard_x"][0] + SPLIT_IN
-    sheet.add(view.trace([(post_x, post_y), (post_x, edge), (split_x, edge),
-                          (split_x, math.copysign(ELECTRONICS[1] / 2, post_y))], "lead"))
+    # The SHT45 in its slot, out of the electronics' box on the long side the I2C block is on, the side the P- tube
+    # reaches it from, the sensor dark in the slot.
+    slot_y = side * (ELECTRONICS[1] / 2 + SHT45_SLOT[1] / 2)
+    sheet.add(view.box((g["sht45_x"] - SHT45_SLOT[0] / 2, g["sht45_x"] + SHT45_SLOT[0] / 2),
+                       (slot_y - SHT45_SLOT[1] / 2, slot_y + SHT45_SLOT[1] / 2), "probe"),
+              circle(*view(g["sht45_x"], slot_y), 2.0, "room"))
     tie_x = half - TIE
     sheet.add(view.trace([(tie_x, -CHANNEL_WIDE[0] / 2 - 2), (tie_x, CHANNEL_WIDE[0] / 2 + 2)], "tie"))
     sheet.add(view.box((g["port"], g["inner"]), (-MODULE[1] / 2, MODULE[1] / 2), "microphone"))
@@ -2424,16 +2423,17 @@ def draw_plan(g):
     sheet.label(view(-half, 0)[0] - 10, view(0, -62)[1], [f"cage wall: Ø{CAGE_INNER:.0f} inside,",
                                                           f"Ø{2 * outer:.0f} outside"],
                 [view(155 * math.cos(angle), 155 * math.sin(angle))], "end", "small")
-    sheet.label(view(-half, 0)[0] - 10, view(0, -132)[1], ["the SHT45 on its post,", "outside the cage, its",
-                                                           "lead along the base's", "edge to the electronics"],
-                [view(post_x - reach, post_y + reach)], "end", "small")
     angle = math.radians(FEET_ANGLES[2])
     sheet.label(view(outer + 30, 0)[0] - 14, view(0, -118)[1], ["locker on the base,", "inside the wall"],
                 [view(140 * math.cos(angle), 140 * math.sin(angle))], css="small")
     sheet.label(view(outer + 30, 0)[0], view(0, 215)[1], ["the vibration sensor's ribbon: down the",
                                                           "holder's far face, flat over the probe's",
-                                                          "groove, then in a groove of its own"],
+                                                          "groove, then in a groove of its own, to the",
+                                                          "plug it shares with the SDP810's lead"],
                 [view(125, groove)])
+    slot_right = g["sht45_x"] + SHT45_SLOT[0] / 2
+    sheet.label(view(slot_right, 0)[0] + 14, view(0, slot_y)[1] - 1,
+                ["the SHT45 in its own slot, open above and below"], [view(slot_right, slot_y)], css="small")
     sheet.label(view(43, 0)[0], view(0, -49.5)[1], ["vibration", "sensor on the", "holder's top"],
                 [view(middle(g["vibration_x"]), side * g["vibration_across"][0])], css="small")
     sheet.label(view(outer + 30, 0)[0], view(0, 140)[1], ["the three microphones, one above the other,",

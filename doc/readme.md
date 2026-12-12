@@ -11,7 +11,7 @@ What the stand measures and how well, how propellers compare, sound, strength, s
 | Speed | the ESC's electrical speed over bidirectional DShot, divided by the motor's pole pairs | the x axis, the speed loop, the tones' frequencies |
 | Sound | three I2S MEMS microphones (INMP441 class) on the cage's wall, recorded through each dwell | spectra, one-third-octave bands, the A-weighted level |
 | Wake pressure | an SDP810-500Pa differential pressure sensor in the cage: its P+ barb open in the wake 15 mm from the axis, P- tubed out to still air outside the cage ([stand.md](stand.md#the-holder-the-cell-and-the-support)) | how one ring of the disc is loaded against the average, thrust over the disc's area ([analysis.md](analysis.md#thrust-and-efficiency)) |
-| Vibration | a QMI8658C six-axis sensor on the cell's holder, its accelerometer's three axes read about 1,880 times a second, band about 500 Hz ([pinmap.md](pinmap.md#the-qmi8658c)) | imbalance and the stand's modes, against the base ([analysis.md](analysis.md#vibration)) |
+| Vibration | a QMI8658C six-axis sensor under the motor's seat, its accelerometer's three axes read about 1,880 times a second, band about 500 Hz ([pinmap.md](pinmap.md#the-qmi8658c)) | imbalance and the stand's modes, against the base ([analysis.md](analysis.md#vibration)) |
 | The room's air | the BMP280 of a SEN0253 under the screen, and an SHT45 in a slot of its own beside the electronics ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) | the air's density per dwell, and the wake probe's correction ([analysis.md](analysis.md#thrust-and-efficiency)) |
 
 Everything is static: still air, no forward speed; torque and shaft power are not measured. How
@@ -78,10 +78,10 @@ swap of two measures their difference ([the microphones](bringup.md#the-micropho
 **Wake pressure.** The SDP810's zero repeats to 0.05 Pa and its span to 0.5 % (its datasheet),
 against 4-104 Pa of average loading; its P- tube makes it 1.2-2.7 % low, alike every run (computed).
 
-**Vibration.** The QMI8658C's band, about 500 Hz, holds the shaft's rate, 47-383 Hz, so imbalance,
-and the stand's vertical modes, 95-265 Hz ([stand.md](stand.md#checks)); the holder's sway,
-681-1,186 Hz, and higher blade tones are the microphones'. Its noise, 3.3-4.5 mg RMS per axis,
-0.17-0.24 mg in a 0.9 Hz bin (computed), lets imbalance show from mid-window up (an estimate).
+**Vibration.** Under the motor, the QMI8658C's band, about 500 Hz, holds imbalance at the shaft's
+rate, 47-383 Hz, and the vertical mode, 95-236 Hz, in z ([stand.md](stand.md#checks)); the holder's
+sway, 702-820 Hz, and higher blade tones are the microphones'. Its noise, 3.3-4.5 mg RMS per axis,
+0.17-0.24 mg in a 0.9 Hz bin (computed), shows imbalance from low in each window (an estimate).
 
 **The room's air.** Once the BMP280 is checked at [bring-up](bringup.md#the-rooms-air), the air's
 density holds to about 0.15 % (computed, [the SHT45's place](stand.md#overview) included), and the
@@ -96,8 +96,8 @@ speed that needs more speed for the same thrust is no better ([analysis.md](anal
 against measured RPM, so they compare by eye, and each delta takes the base's value interpolated at
 the point's measured RPM, never extrapolated ([the base](protocol.md#the-base)).
 
-**Across diameters** a bias of the stand stays: the wake presses down on the motor's top and the
-cell's beam with a share of thrust set mostly by the diameter, so it cancels within a diameter only.
+**Across diameters** a bias stays, the stand's largest at 50 mm: the wake's push on the motor's top,
+the seat's floor and the cell's beam, which cancels only between designs that load the disc alike.
 
 **Thrust per watt** (g/W, electrical) rates propeller, motor and ESC together, the motor's phases
 being out of a DC monitor's reach. The ESC's idle draw, up to a third of the lowest readings, is
@@ -172,8 +172,8 @@ layer strength over density, both typed at setup. What fails first:
 
 1. **Cell drift and creep** at small forces: the cell is zeroed before, at the turn and after each
    sweep, and the motor's seat keeps its warmth off the cell.
-2. **The wires across the cell** carry a little force past it: held by the channel's pin, they take
-   the same route every run, and the cell is calibrated with them in place.
+2. **The wires across the cell** carry a little force past it: held by the channel's pin and the
+   ribbon's clip, they take the same route every run, and the cell is calibrated with them in place.
 3. **A stand resonance in a dwell**: the tap test finds the modes, and the setup warns near one.
 4. **The cage's own effect** on thrust and power, measured once; on sound, the same in every run.
 5. **Low Reynolds number**, about 7,000-40,000 over the windows (chord at 0.75 of the radius taken
@@ -195,7 +195,7 @@ layer strength over density, both typed at setup. What fails first:
     the coefficients take each dwell's measured air density, and nothing corrects the motor's
     temperature ([the base](protocol.md#the-base)).
 14. **Aliasing in the vibration sensor**, whose filter is specified only to its band: lines above
-    940 Hz fold into the record, and the analyzer marks them ([analysis.md](analysis.md#vibration)).
+    940 Hz fold in, the motor's too; the analyzer marks them ([analysis.md](analysis.md#vibration)).
 
 ## Open questions
 

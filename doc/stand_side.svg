@@ -53,6 +53,12 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 .arrowhead { fill: #1d8348; }
 .inset { fill: #ffffff; stroke: #1b2631; stroke-width: 1.2; }
 .marker { fill: none; stroke: #1b2631; stroke-width: 1.2; }
+.vibration { fill: #8e44ad; stroke: #4a235a; stroke-width: 0.8; }
+.part { fill: #1b2631; stroke: none; }
+.ribbon { fill: none; stroke: #7f8c8d; stroke-width: 3; stroke-linejoin: round; }
+.ribbonhidden { fill: none; stroke: #7f8c8d; stroke-width: 2; stroke-dasharray: 5 3; }
+.vibrationhidden { fill: none; stroke: #4a235a; stroke-width: 1.2; stroke-dasharray: 4 2.5; }
+.room { fill: #1a5276; stroke: #0b2f4a; stroke-width: 0.8; }
 </style>
 <defs><pattern id="farlattice" patternUnits="userSpaceOnUse" width="11.2" height="11.2" patternTransform="rotate(45)"><rect width="11.2" height="11.2" fill="#ffffff"/><path d="M0,5.6 H11.2 M5.6,0 V11.2" stroke="#d6e6f3" stroke-width="3.2" fill="none"/></pattern></defs>
 <rect x="0" y="0" width="1000" height="630" class="paper"/>
@@ -72,15 +78,16 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <rect x="230" y="563.2" width="12.8" height="4.8" class="band"/>
 <polygon points="231.6,555.2 260.4,555.2 260.4,568 246,568 246,562.4 231.6,562.4" class="fixed"/>
 <line x1="214" y1="328" x2="726" y2="328" class="plane"/>
-<polygon points="454,568 454,416 462,416 462,464 478,464 478,416 528.4,416 528.4,414.4 606,414.4 606,568" class="fixed"/>
+<polygon points="492.4,568 492.4,419.2 528.4,419.2 528.4,414.4 606,414.4 606,568" class="fixed"/>
 <rect x="539.6" y="408" width="4.8" height="6.4" class="fixed"/>
+<polygon points="455.6,390.4 484.4,390.4 484.4,420.8 484.4,420.8 484.4,427.2 450.24,427.2 450.24,420.8 455.6,420.8" class="seat"/>
 <rect x="464.4" y="404.8" width="75.2" height="9.6" class="cell"/>
 <rect x="486" y="408.96" width="32" height="1.28" class="hole"/>
 <circle cx="486" cy="409.6" r="3.65" class="hole"/>
 <circle cx="518" cy="409.6" r="3.65" class="hole"/>
 <rect x="486" y="408.96" width="32" height="1.28" class="hole" style="stroke:none"/>
 <rect x="465.6" y="414.4" width="8.8" height="4.8" class="steel"/>
-<polygon points="455.6,404.8 475.6,404.8 475.6,404 484.4,404 484.4,390.4 455.6,390.4" class="seat"/>
+<rect x="451.84" y="427.2" width="25.6" height="2.56" class="vibration"/>
 <rect x="455.76" y="352" width="28.48" height="38.4" class="motor"/>
 <rect x="463.6" y="336" width="12.8" height="15.2" class="adapter"/>
 <rect x="460.4" y="332.8" width="19.2" height="3.2" class="adapter"/>
@@ -142,12 +149,14 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <line x1="150" y1="568" x2="150" y2="88" class="dimension"/>
 <line x1="447.4" y1="369.05" x2="455.76" y2="371.2" class="leader"/>
 <circle cx="455.76" cy="371.2" r="2" class="dot"/>
-<line x1="447.4" y1="396.25" x2="455.6" y2="397.6" class="leader"/>
+<line x1="447.4" y1="393.05" x2="455.6" y2="397.6" class="leader"/>
 <circle cx="455.6" cy="397.6" r="2" class="dot"/>
-<line x1="447.4" y1="425.05" x2="464.4" y2="406.4" class="leader"/>
+<line x1="447.4" y1="415.45" x2="464.4" y2="406.4" class="leader"/>
 <circle cx="464.4" cy="406.4" r="2" class="dot"/>
-<line x1="447.4" y1="453.85" x2="454" y2="456" class="leader"/>
-<circle cx="454" cy="456" r="2" class="dot"/>
+<line x1="447.4" y1="437.85" x2="451.84" y2="428.48" class="leader"/>
+<circle cx="451.84" cy="428.48" r="2" class="dot"/>
+<line x1="447.4" y1="460.25" x2="492.4" y2="462.4" class="leader"/>
+<circle cx="492.4" cy="462.4" r="2" class="dot"/>
 <line x1="246" y1="505.86" x2="246" y2="556.8" class="leader"/>
 <circle cx="246" cy="556.8" r="2" class="dot"/>
 <line x1="751.8" y1="87.45" x2="674.8" y2="94.4" class="leader"/>
@@ -166,9 +175,10 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <text x="242.8" y="306" class="label halo" text-anchor="start">propeller plane,</text>
 <text x="242.8" y="321.86" class="label halo" text-anchor="start">150 mm</text>
 <text x="444.4" y="373.6" class="label halo" text-anchor="end">motor, 111-135 mm</text>
-<text x="444.4" y="400.8" class="label halo" text-anchor="end">seat, 102-111 mm</text>
-<text x="444.4" y="429.6" class="label halo" text-anchor="end">load cell, 96-102 mm</text>
-<text x="444.4" y="458.4" class="label halo" text-anchor="end">support, top at 95 mm</text>
+<text x="444.4" y="397.6" class="label halo" text-anchor="end">seat, 88-111 mm</text>
+<text x="444.4" y="420" class="label halo" text-anchor="end">load cell, 96-102 mm</text>
+<text x="444.4" y="442.4" class="label halo" text-anchor="end">vibration sensor, 85-88 mm</text>
+<text x="444.4" y="464.8" class="label halo" text-anchor="end">support, top at 93 mm</text>
 <text x="574" y="488" class="label halo" text-anchor="middle">holder</text>
 <text x="204.4" y="580" class="small halo" text-anchor="start">base, 10 mm thick</text>
 <text x="242.8" y="484.8" class="label halo" text-anchor="start">foot and locker:</text>

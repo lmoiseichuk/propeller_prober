@@ -54,16 +54,19 @@ the cables leaving the cage on the side facing the electronics, to the right.
 Every part is drawn roughly as it looks (the IO board with the FireBeetle
 seated on it, the green HX711 module, the round microphone boards, the bar
 load cell, the motor's bell from above, the SDP810 from its side, barbs up as
-it stands in the cage, the purple vibration sensor lying on the holder with
-the axes it prints, the black SEN0253 with its Gravity connector, the SHT45's
-breakout in its slot, the motor's servo connector, each lamp's green LED and
-its resistor beside the part the lamp shows, the display from its back, where
-its header and the parts soldered at it are) with its pads in their physical
-order, and placed where it sits. Three differ from the bench, as the whole
-drawing's subtitle says: the IO board is drawn beside the perfboard, not under
-it as it is built, the SEN0253 by the I2C block, not under the display's
-stand, and the display flat, not on its stand: the drawing shows wires, not
-the stack. Two outlines follow the parts: a circle, the cage, centred on the
+it stands in the cage, the purple vibration sensor from above as it hangs parts
+down under the motor's seat, its back up and its axes as they lie, the black
+SEN0253 with its Gravity connector, the SHT45's breakout in its slot, the
+motor's servo connector, each lamp's green LED and its resistor beside the part
+the lamp shows, the display from its back, where its header and the parts
+soldered at it are) with its pads in their physical order, and placed where it
+sits. Three differ from the bench, as the whole drawing's subtitle says: the IO
+board is drawn beside the perfboard, not under it as it is built, the SEN0253
+by the I2C block, not under the display's stand, and the display flat, not on
+its stand: the drawing shows wires, not the stack. Two in the cage differ too,
+as its notes say: the SDP810, drawn from its side, and the vibration sensor,
+drawn beside the motor whose seat it hangs under, where the motor would hide
+it. Two outlines follow the parts: a circle, the cage, centred on the
 motor's axis, round every part in it, and a rectangle, the perfboard, round
 every part on it, the plugs at its edge facing the cage. A socket is drawn
 with its plug in it, and the motor's plug as its two halves joined, each pin
@@ -1341,12 +1344,17 @@ def build_led(part, frame_at):
 
 
 def build_imu(part, frame_at):
-    """The vibration sensor's module, of the common purple kind, seen from above as it lies on
-    the holder: its pads in one row along a long edge, VCC's square one first, the ribbon's
-    cores soldered into them with no header pins; its two mounting holes at the far corners;
-    its regulator, the chip and the power LED; and the chip's axes as the module prints them,
-    X away from the pads and Y along them towards VCC, so that the drawing shows which way
-    round it lies."""
+    """The vibration sensor's module, of the common purple kind, seen from above as it hangs
+    under the motor's seat, parts down: its back, so its regulator, chip and power LED are out
+    of sight underneath. Its pads in one row along a long edge, VCC's square one first in the
+    part's list, the ribbon's cores soldered into them with no header pins; its two mounting
+    holes at the far corners; and the chip's axes as they lie, X away from the pads, Y along
+    them towards VCC and Z, out of the parts' side, down into the page, so that the drawing
+    shows which way round it hangs.
+
+    Seen from the back, the row of pads runs the other way from the module's printed face:
+    held with its pads at the bottom, that face has VCC at the left end, the back at the
+    right."""
     g = GRID
     names = edge_pads(part, 0)
     frame = Frame(frame_at[0], frame_at[1], 18 * g, 14 * g, frame_at[2])
@@ -1354,22 +1362,25 @@ def build_imu(part, frame_at):
     sketch.box(0.5 * g, 0, 17.5 * g, 13 * g, "#6e2a85", "#3a0f4c", 1.2, 4, body=True)
     for u in (2.2 * g, 15.8 * g):
         sketch.disc(u, 1.8 * g, 0.95 * g, "#ffffff", "#b58cc6", 1.4)
-    # The regulator and its capacitors, the chip, the power LED.
-    sketch.box(1.5 * g, 3.4 * g, 3.7 * g, 5.0 * g, "#1f1f1f", radius=1)
-    for u in (4.5 * g, 5.7 * g):
-        sketch.box(u, 3.3 * g, u + 0.8 * g, 4.9 * g, "#b7a48a", radius=0.8)
-    sketch.box(10.6 * g, 2.9 * g, 12.8 * g, 5.1 * g, "#1b1b1b", "#000000", 0.8, 1)
-    sketch.box(14.5 * g, 3.5 * g, 16.3 * g, 4.3 * g, "#e9eef2", radius=0.8)
-    # The axes, an arrow each: X up, away from the pads; Y to the left, towards VCC.
-    origin = (9.2 * g, 2.6 * g)
-    sketch.line([origin, (9.2 * g, 0.9 * g)], "#ffffff", 1.2)
-    sketch.polygon([(8.85 * g, 1.2 * g), (9.55 * g, 1.2 * g), (9.2 * g, 0.6 * g)], "#ffffff")
-    sketch.line([origin, (7.3 * g, 2.6 * g)], "#ffffff", 1.2)
-    sketch.polygon([(7.6 * g, 2.25 * g), (7.6 * g, 2.95 * g), (7.0 * g, 2.6 * g)], "#ffffff")
-    sketch.write(9.95 * g, 1.1 * g, "X", 7, "#ffffff", "bold", keep_clear=False)
-    sketch.write(7.4 * g, 1.75 * g, "Y", 7, "#ffffff", "bold", keep_clear=False)
-    # The pads: plated holes near the edge, each with its core leaving over the edge.
-    places = spread(len(names), 9 * g, 2 * g)
+    # The axes, an arrow each, X up, away from the pads, and Y to the right, towards VCC; and Z
+    # into the page, a cross in a ring at their origin, as an arrow seen from behind is drawn.
+    origin_u, origin_v, ring = 8.8 * g, 2.6 * g, 0.4 * g
+    sketch.line([(origin_u, origin_v - ring), (origin_u, 0.9 * g)], "#ffffff", 1.2)
+    sketch.polygon([(8.45 * g, 1.2 * g), (9.15 * g, 1.2 * g), (8.8 * g, 0.6 * g)], "#ffffff")
+    sketch.line([(origin_u + ring, origin_v), (10.7 * g, origin_v)], "#ffffff", 1.2)
+    sketch.polygon([(10.4 * g, 2.25 * g), (10.4 * g, 2.95 * g), (11.0 * g, 2.6 * g)], "#ffffff")
+    sketch.disc(origin_u, origin_v, ring, "none", "#ffffff", 1.0)
+    reach = ring * 0.7
+    sketch.line([(origin_u - reach, origin_v - reach), (origin_u + reach, origin_v + reach)],
+                "#ffffff", 1.0)
+    sketch.line([(origin_u - reach, origin_v + reach), (origin_u + reach, origin_v - reach)],
+                "#ffffff", 1.0)
+    sketch.write(8.05 * g, 1.1 * g, "X", 7, "#ffffff", "bold", keep_clear=False)
+    sketch.write(10.6 * g, 1.75 * g, "Y", 7, "#ffffff", "bold", keep_clear=False)
+    sketch.write(7.9 * g, 3.5 * g, "Z", 7, "#ffffff", "bold", keep_clear=False)
+    # The pads: plated holes near the edge, each with its core leaving over the edge, in the
+    # order of the part's list from the right, as the back shows them.
+    places = list(reversed(spread(len(names), 9 * g, 2 * g)))
     upright = frame.side("S") in "NS" and any(text_width(name, 7) > 2 * g - 3 for name in names)
     for index, (name, u) in enumerate(zip(names, places)):
         if index == 0:
@@ -1884,14 +1895,15 @@ BUILDERS = {
 #
 # The bench seen from above, not to scale, the cables leaving the cage on its
 # side facing the electronics, to the right. From left to right: the cage with
-# the motor at its middle, the SDP810 beside it, the cell from the motor
-# towards the electronics, the vibration sensor on the cell's holder and the
-# microphones on the wall on that side, each lamp beside the part it shows;
+# the motor at its middle, the vibration sensor that hangs under its seat drawn
+# beside it, the SDP810 above it, the cell from the motor towards the
+# electronics and the microphones on the wall on that side, each lamp beside
+# the part it shows;
 # the perfboard, with the plugs at its edge facing the cage; the P4, turned so
 # its IO block and ports face the perfboard; and around them the bench's
 # charger, computer and, beside the I2C block, the SHT45 in its slot. The
-# cables leave the cage in this order, from the top: the vibration sensor's
-# ribbon and the SDP810's lead, which meet at the tower's I2C socket, the phase
+# cables leave the cage in this order, from the top: the SDP810's lead and the
+# vibration sensor's ribbon, which meet at the tower's I2C socket, the phase
 # leads (to MOTOR_PLUG and the ESC beside it, which sits with the motor's
 # supply, by the I2C block, the power block and row 52, its DShot pin), the
 # microphones' leads and the cell's (to its socket beside the HX711, by rows 20
@@ -1899,11 +1911,14 @@ BUILDERS = {
 # that order, so no cable crosses another on its way out. The SDP810 stands
 # barbs up on its post beside the motor; it is drawn from its side, above the
 # motor here, its P+ barb, the mouth, level with the motor's axis and its P-
-# barb towards the support's tip, as the plan shows them, and its lamp lies on
+# barb away from the holder, as the plan shows them, and its lamp lies on
 # its lead below it, in the pocket between the two cores the lamp spans. The
-# vibration sensor lies on the holder on the probe's side of the cell, its pads
-# towards the electronics, as it is screwed down, drawn beside the SDP810 so
-# that its ribbon leaves with the SDP810's lead. The three microphones stand
+# vibration sensor hangs under the motor's seat, parts down, its pads towards
+# the electronics; from above the motor would hide it, so it is drawn beside
+# the motor on the side away from the electronics, where it reaches out from
+# under the motor. Its ribbon climbs between it and the motor and runs to the
+# tower's I2C socket between the SDP810's lead and the phase leads, so that it
+# crosses neither on its way out. The three microphones stand
 # one over another on the wall; seen from above they are drawn apart, in the
 # order of their heights: MIC_TOP, MIC_PLANE (the SPI port's bus), MIC_BOTTOM
 # (rows 31 to 33), which also routes with fewer crossings than the order of
@@ -1917,27 +1932,29 @@ CANVAS = (3000, 2260)
 LEGEND = (40, 100, 1180, 310)            # the legend's box; the caption runs along the bottom
 DISPLAY_AT = (1780, 1800, 270)
 LAYOUT = {
-    # the cage: the motor at its middle, the cell from it towards the electronics, the
-    # SDP810 above the motor, its pins down, the vibration sensor on the holder beside it,
-    # its pads towards the electronics, and the microphones on the wall on that side
+    # the cage: the motor at its middle, the vibration sensor that hangs under its seat
+    # beside it, its pads towards the motor and the electronics, the cell from the motor
+    # towards the electronics, the SDP810 above the motor, its pins down, high enough for the
+    # ribbon to pass between its lead and the phase leads, and the microphones on the wall
+    # on that side
     "MOTOR": (640, 1110, 270),
-    "SDP810": (590, 640, 180),
+    "SDP810": (590, 560, 180),
     "LOAD_CELL": (770, 1160, 0),
-    "QMI8658C": (770, 650, 270),
+    "QMI8658C": (460, 1110, 270),
     "MIC_TOP": (1010, 1020, 0),
     "MIC_PLANE": (1010, 1250, 0),
     "MIC_BOTTOM": (1010, 1480, 0),
     # the lamps: each microphone's LED and resistor standing beside its module, level with
     # each other, the LED nearer; the SDP810's lying in its lead below it, the resistor on
-    # the side of the pins
+    # the side of the pins, as close under the pins as its pocket allows
     "MIC_TOP_LAMP": (1140, 1050, 0),
     "MIC_TOP_LAMP_RESISTOR": (1180, 1050, 180),
     "MIC_PLANE_LAMP": (1140, 1280, 0),
     "MIC_PLANE_LAMP_RESISTOR": (1180, 1280, 180),
     "MIC_BOTTOM_LAMP": (1140, 1510, 0),
     "MIC_BOTTOM_LAMP_RESISTOR": (1180, 1510, 180),
-    "SDP810_LAMP_RESISTOR": (700, 850, 270),
-    "SDP810_LAMP": (810, 850, 270),
+    "SDP810_LAMP_RESISTOR": (700, 750, 270),
+    "SDP810_LAMP": (810, 750, 270),
     # the perfboard's top: the trigger under the charger with its voltmeter, the INA226 by
     # the P4's I2C block, the SEN0253 under it, whose wires reach column 1 from under the
     # block, the ESC with its capacitor by the cage, and the Mini360 and its diode by the
@@ -2518,7 +2535,8 @@ def resolve_p4(sketch, wire, pad_name):
 def draw_context(board, cage):
     """The perfboard's rectangle and the cage's circle, drawn faintly under the parts, each
     named. The perfboard's name goes over its far end from the cage, clear of the plugs at its
-    near end; the cage's notes go in its half away from the perfboard, where nothing sits."""
+    near end; the cage's notes go in its half away from the perfboard, beyond the vibration
+    sensor drawn beside the motor, where nothing else sits."""
     elements = []
     letters = []
 
@@ -2541,6 +2559,9 @@ def draw_context(board, cage):
         note(x, cy + 60, "in the order of their heights", 10, MUTED)
         note(x, cy + 78, "the SDP810 stands barbs up on its", 10, MUTED)
         note(x, cy + 92, "post; drawn here from its side", 10, MUTED)
+        note(x, cy + 110, "the vibration sensor hangs under the", 10, MUTED)
+        note(x, cy + 124, "motor's seat, parts down; drawn here", 10, MUTED)
+        note(x, cy + 138, "beside the motor, from above", 10, MUTED)
     return elements, letters
 
 
@@ -3179,7 +3200,8 @@ def ribbon_lead(bench, router, ref, taken):
     clear of its lettering. A core soldered to a pad out of the bundle's order has to cross
     others to reach it, as the cores do on the real module; of every order of the columns,
     the one whose cores cross fewest is kept. The bundle takes the first lanes clear between
-    the module and the socket."""
+    the module and the socket: from the module's top pad down, or, for a module below the
+    socket, from just under the socket's lowest pin down towards the module."""
     g = GRID
     members = []
     for wire in bench.wires:
@@ -3212,7 +3234,19 @@ def ribbon_lead(bench, router, ref, taken):
         return chosen[1]
 
     top_pad = min(pad.y for _, pad, _ in members)
-    for top in range(top_pad, max(pin.y for _, _, pin in members) + g, g):
+    lowest_pin = max(pin.y for _, _, pin in members)
+    if top_pad <= lowest_pin:
+        # The module level with the socket or above it: the first lanes clear from the top pad
+        # down towards the socket's lowest pin.
+        tops = range(top_pad, lowest_pin + g, g)
+    else:
+        # The module below the socket: the first lanes clear from just under the socket's
+        # lowest pin down towards the pads, so that the bundle runs at the socket's level and
+        # whatever leaves the cage between the two, the phase leads, passes under it rather
+        # than across it. The last top tried keeps the bundle's bottom lane, top + (count - 1)
+        # lanes, one lane above the top pad, so that every core climbs from its pad to its lane.
+        tops = range(lowest_pin + g, top_pad - count * g + g, g)
+    for top in tops:
         lanes = [top + k * g for k in range(count)]
         # The module's end: wire k leaves its pad, turns at column first[k], meets lane k.
         first = best(count, lambda order: [

@@ -42,17 +42,18 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | 10 kΩ resistor, and a 1 µF ceramic capacitor | RESET_RESISTOR, RESET_CAPACITOR | 1 each | the display's power-on reset, at its header |
 | Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 45 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SHT45's lead |
 | propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920; or the MECCANIXITY 2 mm × 4.7 mm, a pack of two (Amazon B0D17G2S44); or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
-| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's groove and the two slots for its tie; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's slot, open above and below ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees |
+| printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's clip and groove; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's slot, open above and below ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees; for [calibrating the cell](bringup.md#calibrating-the-load-cell), a rest, a column standing on the base under the seat's floor, clear of the probe, with a boss on its top that enters the floor's opening, and a light pan, a propeller's hub ([stand.md](stand.md#the-propeller-mount)) rising in a cup over the nut, the weight standing on its flat top, which has a hole for the nut driver |
 | M3 brass heat-set inserts and M3 × 10 screws | | 16 each | 2 the seat on the cell's free end, 8 the electronics' tray, 4 the display on its stand, 2 the stand on the perfboard |
-| M2.5 brass heat-set inserts and M2.5 × 14 screws; M2 inserts and M2 × 6 screws | | 2 each | the SDP810 on the wake probe's tray; the vibration sensor on the holder |
+| M2.5 brass heat-set inserts and M2.5 × 14 screws; M2 inserts and M2 × 5 screws | | 2 each | the SDP810 on the wake probe's tray; the vibration sensor under the motor's seat |
 | two-part epoxy, slow-setting | | 1 | the cell's end block into the holder |
 | hook-up wire, double-sided foam tape, small cable ties, heat-shrink tubing, silicone sealant | | | heavy wire for the supply leads, thin for the rest, in [pinmap.md](pinmap.md)'s colours; clear heat-shrink over the SDP810's lamp |
 
 Spares, outside the build: a second board kit and card, a second TAL221 100 g and a 750 g cell, two
 HX711 modules, a second motor, three microphone modules. Not listed: a computer (HOST in
 [pinmap.md](pinmap.md#the-host-usb-and-wi-fi)), a phone, and bench tools, among them a crimping tool
-for the XH contacts and six that bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale, a
-small loudspeaker, a two-channel oscilloscope, a logic analyzer and a current-limited bench supply.
+for the XH contacts and those bring-up needs: an Arduino Nano as AM32's link, a 0.01 g scale, a 50 g
+weight of OIML class M1 or F2 (or a 40-60 g mass weighed on that scale), a small loudspeaker, a
+two-channel oscilloscope, a logic analyzer and a current-limited bench supply.
 
 ### The plugs between the tower and the perfboard
 
@@ -64,7 +65,7 @@ The tower is the cage and the base, with all that stands on them; each name link
 | [MIC_PLANE_SOCKET](pinmap.md#the-microphones) | 5 | the plane microphone's I2S bus and its supply | the same edge | before the cage lifts off |
 | [MIC_BOTTOM_SOCKET](pinmap.md#the-microphones) | 5 | the bottom microphone's I2S bus and its supply | the same edge | before the cage lifts off |
 | [TOWER_I2C_SOCKET](pinmap.md#the-qmi8658c) | 4 | the tower's I2C bus and its supply: the vibration sensor and the SDP810 | the same edge | only to part the base from the electronics |
-| [MOTOR_PLUG](pinmap.md#the-esc-and-the-motor) | 3 | the motor's three phases | the same edge, by the ESC | to part the base from the electronics; at bring-up, to [weigh the motor](bringup.md#calibrating-the-load-cell) and to [test a stop](bringup.md#first-turns-and-stops) |
+| [MOTOR_PLUG](pinmap.md#the-esc-and-the-motor) | 3 | the motor's three phases | the same edge, by the ESC | to part the base from the electronics; at bring-up, to [test a stop](bringup.md#first-turns-and-stops) |
 | [LOAD_CELL_SOCKET](pinmap.md#the-hx711-and-the-load-cell) | 4 | the load cell's excitation and signal | the perfboard's far end, beside the HX711 | only to part the base from the electronics |
 
 The one link that is not a plug is the SDP810's P- tube, its end under its hood.
@@ -78,7 +79,7 @@ The one link that is not a plug is the SDP810's P- tube, its end under its hood.
 5. [The ESC and the motor leads](#5-the-esc-and-the-motor-leads): capacitor, signal and phases.
 6. [The INA226](#6-the-ina226): the shunt, the supply through it; the SDP810, the room's sensors.
 7. [The HX711, the load cell and the vibration sensor](#7-the-hx711-the-load-cell-and-the-vibration-sensor):
-   the cell's plug; the module on the holder and the tower's I2C plug.
+   the cell's plug; the vibration sensor's ribbon from the seat to the tower's I2C plug.
 8. [The microphones' leads](#8-the-microphones-leads): the sockets, the leads and their plugs.
 9. [First power-on](#9-first-power-on): the display, the perfboard, the firmware, the codes.
 
@@ -100,10 +101,8 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    then model each part in CAD from [stand.md](stand.md)'s dimensions and the script's printout.
 2. Print a coupon of the cage's lattice as the wall will be printed, and drop-test it as
    [stand.md](stand.md#the-cage) sets out, a tube guiding the mass onto the bars.
-3. Print in ASA: the base with the holder, the support and the lockers, in one piece; the seat; the
-   channel's pin; the cage wall with its feet, in one piece; the lid; the wake probe, its sleeve if
-   wanted and the P- tube's hood; the SHT45's slot, the electronics' tray and the display's stand.
-   Print the holder, the support, the seat and the wake probe solid.
+3. Print in ASA every printed part of [the list](#parts). Print the holder, the support, the seat
+   and the wake probe solid.
 4. Set every insert of [the parts list](#parts) with the iron's insert tip, square and flush.
 
 - **Check:** nothing went through the coupon; if anything did, the lattice changes before the wall.
@@ -114,7 +113,7 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 
 ![The cell's mount, enlarged](stand_cell.svg)
 
-*The holder and the glued end block, the support, the wire channel and its pin, the seat and motor.*
+*The holder and glued end block, the support and its channel, the seat, motor and vibration sensor.*
 
 1. Clamp the base to the bench, level both ways on a small spirit level, shimmed if needed.
 2. Off the stand, cut the motor's leads to 51, 45 and 39 mm, each bared 6 mm, and solder the phase
@@ -127,21 +126,25 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    shield cut back and insulated here.
 5. Fit dry, nothing glued. Feed the extension down the channel and out at the base's edge until
    the splice lies at the turn ([stand.md](stand.md#the-holder-the-cell-and-the-support)); lay the
-   motor's leads in through the notch in the support's side, flat, a short slack loop left at the
-   motor, and feed them out the same way. Then set the fixed end block in the pocket.
+   motor's leads in through the notch at the support's end, flat, their joints just inside the
+   channel, and feed them out the same way. Then set the fixed end block in the pocket.
 6. Glue the fixed end block with two-part epoxy on its underside and sides only, never on the beam,
    which carries the gauges. Push it home and wipe off what squeezes out. Nothing else loads the
    cell until the epoxy has cured fully, as its label gives.
 7. Press the pin across the channel, over the seven wires; tie the extension down at the tie point.
    Solder MOTOR_PLUG's male pigtail onto the phase wires, cut as stand.md gives, under heat-shrink.
-8. After the cure, holding the seat, tighten its two screws again with a 2.5 mm hex key from the
-   support's slot ([stand.md](stand.md#the-motor-on-the-cell)): prints relax.
+8. After the cure, holding the seat, tighten its two screws again with a 2.5 mm hex key up through
+   its floor ([stand.md](stand.md#the-motor-on-the-cell)): prints relax.
+9. Off the stand, cut the ribbon as stand.md gives and solder it to the vibration sensor's pads from
+   its parts' side, in [pinmap.md](pinmap.md#the-qmi8658c)'s order, trimmed flush behind. Holding
+   the seat, screw the module under it as [stand.md](stand.md#the-holder-the-cell-and-the-support)
+   places it, tie the ribbon there and fix it in its clip on the support, a flat bow between.
 
 - **Check:** in the dry fit and again after gluing, a strip of paper passes all round the beam's
-  narrow middle and between the cell and the support: only the end blocks touch anything.
-- **Check:** a 1 mm drill shank slides between the cell and the support.
-- **Check:** a pull on the wires at the base's edge moves nothing in the loop or at the cell, and
-  the loop touches only the motor and the channel.
+  narrow middle, inside the seat's box and over the support: only the end blocks touch anything.
+- **Check:** a 2.5 mm drill shank slides between the cell and the support.
+- **Check:** a pull on the wires at the base's edge moves nothing in the loops or at the cell; the
+  phase leads' loop touches only the motor and the notch, the ribbon's bow only its tie and clip.
 - **Tip:** a stiff wire pushed through the channel first pulls the leads after it.
 - **Tip:** from here on, hold the motor's bell, never the propeller or the adapter, whenever
   anything on the motor is pushed or turned ([why](stand.md#the-holder-the-cell-and-the-support)).
@@ -252,7 +255,7 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 3. With the cage off, thread a 4-core lead up through the post's top into the tray and solder it
    to the SDP810's pins as [pinmap.md's SDP810 section](pinmap.md#the-sdp810) lists, SDA and SCL on
    cores that do not touch, the barbs covered against flux. Screw the part to the tray, barbs up,
-   the "1" towards the support's tip, the joints in the recess: snug, 0.1 N m as Sensirion asks.
+   the "1" away from the holder, the joints in the recess: snug, 0.1 N m as Sensirion asks.
    Low on the post, above the groove, fit its lamp across VDD and GND, under clear heat-shrink.
 4. Push the tube onto the P- barb, at the "1", to its collar; seal the sleeve, if fitted, onto P+.
    Tie tube and lead to the post, set it in its socket and lay them along the groove and under the
@@ -266,9 +269,8 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 
 - **Check:** with everything unplugged, IN+ to IN- reads as the meter's probes touching each other,
   and so does the trigger's OUT+ to the ESC's LiPo+; LiPo+ to LiPo- still climbs, never a short.
-- **Check:** a strip of paper passes between the probe and the seat, cell, motor and support.
+- **Check:** a strip of paper passes between the probe and the support, the cell and all it carries.
 - **Tip:** the shunt's value goes into config.json in [bringup.md](bringup.md#the-ina226s-shunt).
-- **Tip:** the probe stands where the seat's hex key swings: lift it out before those screws turn.
 
 ## 7. The HX711, the load cell and the vibration sensor
 
@@ -281,9 +283,7 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 2. Fit LOAD_CELL_SOCKET, labelled, beside the HX711 and wire both as
    [pinmap.md](pinmap.md#the-hx711-and-the-load-cell) lists. Run the cell's extension to it and
    crimp on its plug, the shield joined to the E- core before its crimp: grounded at this end only.
-3. Off the stand, solder the ribbon's cores, cut as stand.md gives, to the module's pads from the
-   top, in the order [pinmap.md](pinmap.md#the-qmi8658c) gives, trimmed flush underneath. Screw the
-   module to the holder's top, tie and lay the ribbon
+3. From its clip, lay the vibration sensor's ribbon down the support and in its own groove
    ([stand.md](stand.md#the-holder-the-cell-and-the-support)) to where the SDP810's lead ends.
 4. Fit and wire TOWER_I2C_SOCKET, labelled, with its pull-ups ([pinmap.md](pinmap.md#the-qmi8658c)).
    Behind its plug, splice the ribbon's and the SDP810's cores pin by pin, each under heat-shrink.

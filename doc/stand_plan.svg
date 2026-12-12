@@ -68,6 +68,8 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 .vibration { fill: #8e44ad; stroke: #4a235a; stroke-width: 0.8; }
 .part { fill: #1b2631; stroke: none; }
 .ribbon { fill: none; stroke: #7f8c8d; stroke-width: 3; stroke-linejoin: round; }
+.ribbonhidden { fill: none; stroke: #7f8c8d; stroke-width: 2; stroke-dasharray: 5 3; }
+.vibrationhidden { fill: none; stroke: #4a235a; stroke-width: 1.2; stroke-dasharray: 4 2.5; }
 .room { fill: #1a5276; stroke: #0b2f4a; stroke-width: 0.8; }
 </style>
 <defs></defs>
@@ -87,9 +89,13 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <polygon points="428.18,462.8 432.38,470.07 445.12,462.72 440.92,455.45" class="hidden"/>
 <polyline points="191.64,375.11 190.7,371.43 189.83,367.73 189.05,364 188.35,360.27 187.73,356.52 187.19,352.75 186.74,348.98 186.36,345.19 186.07,341.4 185.87,337.6 185.74,333.8 185.7,330" class="arrow"/>
 <polygon points="185.7,330 182.43,338.04 189.15,337.96" class="arrowhead"/>
-<rect x="349.5" y="323.7" width="57.75" height="12.6" class="fixed"/>
+<rect x="374.7" y="323.7" width="32.55" height="12.6" class="fixed"/>
 <rect x="407.25" y="298.5" width="42" height="63" class="fixed"/>
 <rect x="398.32" y="320.55" width="10.5" height="18.9" class="fixed"/>
+<rect x="347.03" y="321.07" width="22.42" height="24.73" class="seat"/>
+<rect x="350.55" y="321.07" width="18.9" height="1.84" class="seat"/>
+<rect x="350.55" y="337.09" width="18.9" height="1.84" class="seat"/>
+<rect x="348.08" y="322.65" width="16.8" height="22.05" class="vibrationhidden"/>
 <polygon points="356.32,336.3 363.68,336.3 363.68,334.2 398.32,334.2 398.32,336.3 405.68,336.3 405.68,323.7 398.32,323.7 398.32,325.8 363.68,325.8 363.68,323.7 356.32,323.7" class="cell"/>
 <circle cx="360" cy="330" r="9.35" class="motor"/>
 <circle cx="360" cy="330" r="52.5" class="discplan"/>
@@ -99,10 +105,7 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="360" cy="314.25" r="3.15" class="probe"/>
 <circle cx="360" cy="314.25" r="1.31" class="port"/>
 <rect x="343.62" y="286.95" width="6.3" height="30.45" class="tubefill"/>
-<rect x="449.25" y="272.25" width="89.25" height="8.4" class="hidden"/>
-<rect x="429.3" y="302.7" width="16.8" height="22.05" class="vibration"/>
-<circle cx="431.19" cy="322.91" r="1.99" class="steel"/>
-<circle cx="431.19" cy="304.54" r="1.99" class="steel"/>
+<rect x="373.12" y="272.25" width="165.38" height="8.4" class="hidden"/>
 <rect x="449.25" y="324.75" width="89.25" height="10.5" class="hidden"/>
 <polyline points="449.25,331.26 575.25,331.26" class="phase"/>
 <polyline points="449.25,328.74 575.25,328.74" class="cellwire"/>
@@ -111,7 +114,7 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <polyline points="517.5,321.6 575.25,321.6" class="micwire"/>
 <polyline points="517.5,319.5 575.25,319.5" class="micwire"/>
 <polyline points="517.5,317.4 575.25,317.4" class="micwire"/>
-<polyline points="444.74,313.73 453.45,313.73 453.45,276.45 538.5,276.45 575.25,283.8" class="ribbon"/>
+<polyline points="363.52,333.68 367.51,333.68 373.65,323.14 377.32,323.14 377.32,276.45 538.5,276.45 575.25,283.8" class="ribbon"/>
 <rect x="619.35" y="272.25" width="16.8" height="10.5" class="probe"/>
 <circle cx="627.75" cy="277.5" r="2" class="room"/>
 <polyline points="533.25,337.35 533.25,322.65" class="tie"/>
@@ -136,8 +139,8 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="491.25" cy="276.45" r="2" class="dot"/>
 <line x1="647.15" y1="272.48" x2="636.15" y2="277.5" class="leader"/>
 <circle cx="636.15" cy="277.5" r="2" class="dot"/>
-<line x1="437.7" y1="371.05" x2="437.7" y2="324.75" class="leader"/>
-<circle cx="437.7" cy="324.75" r="2" class="dot"/>
+<line x1="402.15" y1="377.95" x2="356.48" y2="344.7" class="leader"/>
+<circle cx="356.48" cy="344.7" r="2" class="dot"/>
 <line x1="556.5" y1="194.31" x2="514.88" y2="322.65" class="leader"/>
 <circle cx="514.88" cy="322.65" r="2" class="dot"/>
 <line x1="556.5" y1="246.81" x2="549" y2="319.5" class="leader"/>
@@ -159,14 +162,14 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <text x="171.5" y="409.13" class="small halo" text-anchor="end">Ø320 outside</text>
 <text x="545.5" y="453.9" class="small halo" text-anchor="start">locker on the base,</text>
 <text x="545.5" y="467.93" class="small halo" text-anchor="start">inside the wall</text>
-<text x="559.5" y="104.25" class="label halo" text-anchor="start">the vibration sensor's ribbon: down the</text>
-<text x="559.5" y="120.11" class="label halo" text-anchor="start">holder's far face, flat over the probe's</text>
-<text x="559.5" y="135.97" class="label halo" text-anchor="start">groove, then in a groove of its own, to the</text>
-<text x="559.5" y="151.83" class="label halo" text-anchor="start">plug it shares with the SDP810's lead</text>
+<text x="559.5" y="104.25" class="label halo" text-anchor="start">the vibration sensor's ribbon: from under</text>
+<text x="559.5" y="120.11" class="label halo" text-anchor="start">the seat down the support's far side, flat</text>
+<text x="559.5" y="135.97" class="label halo" text-anchor="start">over the probe's groove, then in a groove of</text>
+<text x="559.5" y="151.83" class="label halo" text-anchor="start">its own, to the plug it shares with the SDP810</text>
 <text x="650.15" y="276.5" class="small halo" text-anchor="start">the SHT45 in its own slot, open above and below</text>
-<text x="405.15" y="381.98" class="small halo" text-anchor="start">vibration</text>
-<text x="405.15" y="396" class="small halo" text-anchor="start">sensor on the</text>
-<text x="405.15" y="410.04" class="small halo" text-anchor="start">holder's top</text>
+<text x="405.15" y="381.98" class="small halo" text-anchor="start">vibration sensor,</text>
+<text x="405.15" y="396" class="small halo" text-anchor="start">dashed, under the</text>
+<text x="405.15" y="410.04" class="small halo" text-anchor="start">seat's floor</text>
 <text x="559.5" y="183" class="label halo" text-anchor="start">the three microphones, one above the other,</text>
 <text x="559.5" y="198.86" class="label halo" text-anchor="start">on the wall's inside, on the electronics side</text>
 <text x="559.5" y="235.5" class="bold halo" text-anchor="start">the electronics side: every cable</text>

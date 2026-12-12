@@ -18,7 +18,7 @@ index ([download](protocol.md#download)).
 | Voltage, current, power | the INA226, a result every 67.7 ms ([the board's analysis](protocol.md#analysis)) | its registers in telemetry.csv; each window's means, V × I, and V × I less the ESC's idle draw | efficiency, the motor model |
 | The wake's pressure | the SDP810 in the cage, its P+ barb's open end the mouth in the wake, P- tubed out to still air, read at least 50 times a second; the ring of the disc it samples, per diameter, in [stand.md](stand.md#the-holder-the-cell-and-the-support); at 50 mm the bare barb's opening reaches 0.89 R and a sleeve's rim 0.98 R, by the slipstream's edge, where the tip vortices pass | each telemetry line's mean in telemetry.csv; each window's mean and standard deviation in points.csv | the local loading ([below](#thrust-and-efficiency)) |
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
-| Vibration | the vibration sensor on the cell's holder, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
+| Vibration | the vibration sensor under the motor's seat, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
 | The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
 | The silence; the zeros | sound and vibration with the motor still; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/ and vibration/; points.csv | the backgrounds, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
@@ -188,13 +188,13 @@ band, about 500 Hz, holds them: below about 15,000 RPM with two blades, 10,000 w
 (computed). **The Campbell diagram** with [the tap test](bringup.md#the-tap-test)'s modes and their
 damping. **Coherence** with the microphones below the band's edge tells the stand's shaking from the
 air's sound. A, B and the base compare as their sound does. **Cautions** (computed): the chip's
-filter is specified only to its band, so levels near the edge read low, and lines above the Nyquist
-frequency, about 940 Hz, fold back: the holder's sway and three blades' tones to between about
-600 Hz and the Nyquist frequency, above the band; second blade-passing harmonics near 1.5-2.3 kHz
-into it; the gyroscope's drive, 12.5 times the rate, to exactly half the rate, a fixed line, and its
-second harmonic to 0 Hz, which the mean removes; the ESC's PWM, 24 kHz by default, anywhere below
-the Nyquist frequency as the rate varies within its ±5 %, placed by each dwell's measured rate. The
-analyzer marks lines fixed in frequency or off the shaft's orders.
+filter is specified only to its band, so levels near and above the edge, the holder's sway's among
+them, read low, and lines above the Nyquist frequency, about 940 Hz, fold back: three blades' tones
+to about 640-940 Hz, above the band; second blade-passing harmonics near 1.5-2.3 kHz into it; the
+gyroscope's drive, 12.5 times the rate, to exactly half the rate, a fixed line, and its second
+harmonic to 0 Hz, which the mean removes; the ESC's PWM, 24 kHz by default, and the motor's own
+tones, anywhere below the Nyquist frequency as the rate varies within its ±5 %, placed by each
+dwell's measured rate. The analyzer marks lines fixed in frequency or off the shaft's orders.
 
 ### Diagnostics
 

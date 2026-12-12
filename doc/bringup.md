@@ -76,36 +76,36 @@ what to do is still to settle ([open questions](readme.md#open-questions)).
 
 ## Calibrating the load cell
 
-Three numbers come from the motor assembly's weight, with the board on for 15 minutes first so that
-the cell is warm: `counts_per_gram`, `moving_mass_g` and `empty_counts`, the empty cell's reading,
-against which the board weighs the propeller ([protocol.md](protocol.md#using-the-stand)).
+Three numbers come from a known weight and the cell itself, with the board on for 15 minutes first
+so that the cell is warm: `counts_per_gram`, `moving_mass_g` and `empty_counts`, the empty cell's
+reading, against which the board weighs the propeller ([protocol.md](protocol.md#using-the-stand)).
+[The parts](assembly.md#parts) list the weight, a printed pan and a printed rest.
 
 1. The charger out: `get cell_rating_g` answers `cell_rating_g=100`, the TAL221's rating; if not,
    `set cell_rating_g=100` first, since a change clears the calibration.
-2. Lift the motor assembly off the cell's free end: holding the seat, so that the beam takes no push
-   or twist, turn its two screws out with a 2.5 mm hex key from the support's slot, the wake probe
-   lifted out ([stand.md](stand.md#the-motor-on-the-cell)); free its leads from under the channel's
-   pin and part MOTOR_PLUG, so that they slide in the channel. Weigh it on a calibrated 0.01 g scale
-   on the base beside the support, the leads past their slack loop laid on a block as high as the
-   pan, so the scale carries what the cell does: the motor and its loop, its seat, all their screws,
-   the adapter with its washer and nut; no propeller.
-3. Rest it on the base, clear of the cell, and send `zero duration_ms=5000`. Lead its leads back
-   under the pin, join MOTOR_PLUG, screw it back, and send `average duration_ms=10000`.
-4. `set counts_per_gram=<value> moving_mass_g=<grams> empty_counts=<counts>`, then `save`: the
-   counts are the mean of the `average` line that answered `zero`, and the value is the mean of the
-   one that answered `average`, less those counts, divided by the weighed mass, with its sign.
+2. Holding the seat, so the beam takes no push or twist: the vibration sensor off, hanging on its
+   ribbon, and the seat's two screws out ([stand.md](stand.md#the-motor-on-the-cell)); the assembly
+   raised just enough to slide the rest under, short of its floor meeting the cell, and set on it,
+   every plug joined, paper passing all round the end block: `zero duration_ms=5000`, its mean E.
+3. The rest out as it went in; holding the seat, its screws and the sensor's back in, the phase
+   leads' loop and the ribbon's bow on their routes: `average duration_ms=10000`, its mean A.
+4. Holding the bell, the pan in the propeller's place, under the washer and the lock nut: P, the
+   same way; then the weight, m grams, centred on the pan: W.
+5. `set counts_per_gram=<(W − P) ÷ m> moving_mass_g=<(A − E) ÷ counts_per_gram> empty_counts=<E>`,
+   then `save`, and the pan off.
 
 | Check | Expect | If not |
 |---|---|---|
-| `counts_per_gram` | 9,700-16,100, of either sign (computed from the cell's rated output, ±25 %, at the HX711's gain of 128) | far outside: another gain or channel, or a cell lead on the wrong pad |
-| Each `average` line's `deviation` | about 35 counts, the HX711's own noise ([readme.md](readme.md#what-each-sensor-resolves)) | more: a loose lead, or the cell's lead near the phase leads |
-| Lifted off, zeroed and averaged again | within about 0.5 % of the first value | something touches the beam or pulls on it |
+| `counts_per_gram`; `moving_mass_g` | 9,700-16,100, of either sign (computed from the cell's rated output, ±25 %, at the HX711's gain of 128); about 20 g, [stand.md](stand.md#the-motor-on-the-cell)'s estimate | far outside: another gain or channel, or a cell lead on the wrong pad; more than about 3 g off: something touches the free end, or a wire pulls |
+| Each `average` line's `deviation` | about 35 counts, the HX711's own noise ([readme.md](readme.md#what-each-sensor-resolves)) | more: a loose lead, the cell's lead near the phase leads, or the ribbon's traffic, which TOWER_I2C_SOCKET's plug out silences |
+| The pan as the cell weighs it, (P − A) ÷ `counts_per_gram`; the weight off, then on again | within about 0.1 g of its mass on the 0.01 g scale; `counts_per_gram` again within about 0.2 % | far off: a wrong m; a little: the cell still warming, or something touching the free end |
 | The setup page with no propeller on, then with one weighed first on the 0.01 g scale | a propeller of about 0 g, then of the scale's mass, each within the weighing's accuracy ([protocol.md](protocol.md#using-the-stand)) | far off: `empty_counts` not saved, or something touching the free end |
 
-Weighed whole on the pan, the leads would add their own weight, several grams against about 16 g
-([stand.md](stand.md#the-motor-on-the-cell)); on the block, what remains is small and the same in
-every run, so it cancels. Calibrate again after any change to the moving parts or the leads' route.
-**Leaves in config.json:** the three numbers, the date, the weighed mass and the two averages.
+The weight acts where thrust does, with the wires attached, so `counts_per_gram` takes in their
+share of the load as thrust does; calibrated on the bare cell, thrust would read low by that share.
+Its class matters little: the cell's repeatability and creep, about 0.1 % of 50 g, limit the result.
+Calibrate again after any change to the moving parts or the wires' routes. **Leaves in
+config.json:** the three numbers, the date, the weight's mass and the four averages.
 
 ## The INA226's shunt
 
@@ -226,20 +226,20 @@ analyzer and the oscilloscope at TOWER_I2C_SOCKET on the perfboard.
 | Do | Expect | If not |
 |---|---|---|
 | The charger in | the QMI8658C among the screen's boot checks; no `vibration_silent` warning after `boot`; telemetry's `vibration_mg` a number, not `-` | the ribbon, TOWER_I2C_SOCKET's plug or the order of its cores ([pinmap.md](pinmap.md#the-qmi8658c)) |
-| The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6B and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under 65 µs ([protocol.md](protocol.md#analysis)) | no bursts: the ribbon's SDA or SCL; 0x6A instead: the module's ADO is high, which the firmware also accepts; longer gaps: the firmware's I2C driver |
-| The oscilloscope on SDA and SCL, the SDP810 streaming | each rise, from 30 to 70 % of 3.3 V, under fast mode's 300 ns, 70-135 ns expected; the real SCL frequency, noted | slower: the 2.2 kΩ pull-ups at TOWER_I2C_SOCKET ([pinmap.md](pinmap.md#the-qmi8658c)) |
-| A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat on the holder ([stand.md](stand.md#the-holder-the-cell-and-the-support)), or `vibration_axes` in config.json not `-x,-y,z`, as mounted |
+| The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6A or 0x6B, which ADO's level and the chip's version pick (the firmware tries both) and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under 65 µs ([protocol.md](protocol.md#analysis)) | no bursts: the ribbon's SDA or SCL; longer gaps: the firmware's I2C driver |
+| The oscilloscope on SDA and SCL, the SDP810 streaming | each rise, from 30 to 70 % of 3.3 V, under fast mode's 300 ns, near [pinmap.md](pinmap.md#the-qmi8658c)'s estimate; the real SCL frequency, noted | slower: the 2.2 kΩ pull-ups at TOWER_I2C_SOCKET |
+| A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis, more in z, with a peak near the vertical mode, if the bench shakes; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat under the seat ([stand.md](stand.md#the-holder-the-cell-and-the-support)), or `vibration_axes` in config.json not `-x,y,-z`, as mounted |
 
 ## The tap test
 
 The stand's resonances, which no dwell should sit on ([the setup warns](protocol.md#points) near
-one), ring in a microphone. The charger out, a plain lead, the cage home, its lid off: tap with a
+one), ring in the recordings. The charger out, a plain lead, the cage home, its lid off: tap with a
 pencil three or four times, a second apart, while recording; read the spectrum just after each tap.
 
 | Tap | Expect | If not |
 |---|---|---|
-| The motor's top, during `record id=41 duration_ms=5000` | a clear peak near the vertical mode that [stand.md](stand.md#checks) estimates, in the sound and in the vibration file; with `moving_mass_g`, the cell's stiffness, the mass times the square of the mode's angular frequency, and so its [deflection](readme.md#open-questions) | far below it: a loose screw at the free end, a cell softer than estimated, or the glue joint |
-| The motor's side, across the cell and then along it (ids 42 and 43) | the motor rocking on the cell, several hundred hertz, and the holder's sway that [stand.md](stand.md#checks) estimates | many peaks in a band, or the sway far lower: the base is not clamped firmly |
+| The motor's top, during `record id=41 duration_ms=5000` | a clear peak near the vertical mode that [stand.md](stand.md#checks) estimates, strongest in the vibration file's z, then in the sound; with `moving_mass_g` and the part of the cell that moves with it, as stand.md adds it, the cell's stiffness, the mass times the square of the mode's angular frequency, and so its [deflection](readme.md#open-questions); the ring-down in z, its damping | far below it: a loose screw at the free end, a cell softer than estimated, or the glue joint; `vibration_full_scale`: a lighter tap |
+| The motor's side, across the cell and then along it (ids 42 and 43) | the motor rocking on the cell, several hundred hertz, in the vibration file's y, then x; the holder's sway that [stand.md](stand.md#checks) estimates, in the sound | many peaks in a band, or the sway far lower: the base is not clamped firmly |
 
 **Leaves in config.json:** the peaks as the stand's modes; again after a change to the moving parts.
 
@@ -294,7 +294,7 @@ adapter shows a slip; the rules of [readme.md](readme.md#safety) hold throughout
 |---|---|---|
 | The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
 | The same with the cage lifted off and set beside the base, its microphones unplugged (a `microphone_silent` warning each, and no sound watch), the first as its base; nobody near, the operator on the pages out of the rotor plane | the report's thrust and power deltas: the cage's effect, the same in every run of one diameter | — |
-| The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the setup page, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,000 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
+| The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the setup page, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,600 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
 | The first experiment's setup again, three sweeps, no trip; in one dwell, a cup set over P-'s hood for a few seconds, `show telemetry=on` | points.csv's `wake_pa` within about ±0.5 Pa at the zeros, positive and rising with speed at every dwell; in the analyzer, its ratio to the average loading ([analysis.md](analysis.md#thrust-and-efficiency)) the same from sweep to sweep within a few percent; telemetry's `wake_pa` with no step under the cup; no `i2c` warning or `i2c_error` flag | a zero off: a draught at P-'s hood; negative: the tube on the wrong barb; near zero throughout: the probe lifted out, the P- tube kinked or its end sealed, or the mouth out of the wake; a drifting ratio: a leak at the P- barb, or the probe not home in its socket; a step under the cup: the cage's outflow reaches P-, so turn the hood's opening away; an `i2c` warning: the SDP810's lead too near the phase leads, or a poor joint on it |
 
 **Leaves in the device's config.json:** nothing; the experiments and their reports stay on the card.

@@ -139,11 +139,9 @@ I2C block, nearest the board's edge, on the internal bus ([below](#the-sen0253-a
 
 The SDP810-500Pa stands barbs up on [the wake probe](stand.md#the-holder-the-cell-and-the-support)
 in the cage: **P+, opposite the "1"** as blowing into it shows, is the mouth, and P- is tubed out to
-still air. Its 4-core lead, longer than the 20 cm Sensirion advises, joins the vibration sensor's
-ribbon core to core behind TOWER_I2C_SOCKET's plug: the tower's bus, at 400 kHz, where it answers at
-0x25 and the QMI8658C at 0x6B. SDA and SCL lie apart in the lead
-([UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf), 7.5); the bus's load, its pull-ups
-and the order of its reads are [below](#the-qmi8658c).
+still air. Its 4-core lead, longer than the 20 cm Sensirion advises, SDA and SCL apart in it
+([UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf), 7.5), joins the vibration sensor's
+ribbon behind TOWER_I2C_SOCKET's plug, on the tower's bus at 0x25 ([below](#the-qmi8658c)).
 
 | from | to | colour | note |
 |---|---|---|---|
@@ -214,19 +212,21 @@ under 0.004 % to the bridge's 1.09 kΩ, which calibration absorbs, as it takes o
 
 *The QMI8658C, TOWER_I2C_SOCKET with its pull-ups, and the P4 in colour, the rest faded.*
 
-The vibration sensor, a QMI8658C on a module screwed to the holder
-([stand.md](stand.md#the-holder-the-cell-and-the-support)), shares the tower's bus with the SDP810
-at 400 kHz, the chip's fast mode; a breakout bringing out CS would give 7,520 samples/s over SPI.
-XDA and XCL, a magnetometer's bus, ADO, pulled down on the module for address 0x6B, and INT stay
-unwired: the board polls the chip, and each SDP810 read follows a burst at once
-([protocol.md](protocol.md#analysis)). The module's regulator passes 3.2-3.3 V (an estimate) to the
-chip, within its 1.71-3.6 V, and to its 4.7 kΩ pull-ups. The 4-core ribbon keeps UM10204's order
-(SDA, 3V3, GND, SCL) to TOWER_I2C_SOCKET's plug (pins 1 to 4: 3V3, GND, SDA, SCL), behind which it
-meets the SDP810's lead. Both leads, the jumpers and the pins put 55-105 pF on the bus (estimates),
-which the module's 4.7 kΩ alone would raise in 220-420 ns, past fast mode's 300 ns: 2.2 kΩ from SDA
-and from SCL to 3V3 at the socket make 1.5 kΩ, a rise of 70-135 ns and a sink of 1.9 mA at 0.4 V
-(UM10204 allows 3 mA), and hold GPIO22 and GPIO23 high while the tower is unplugged;
-[bring-up](bringup.md#the-vibration-sensor) measures the rise.
+The vibration sensor, a QMI8658C on a module screwed parts down under the motor's seat
+([stand.md](stand.md#the-holder-the-cell-and-the-support)), clear of the motor's metal, which
+follows the windings' switching, shares the tower's bus with the SDP810 at 400 kHz, fast mode; a
+breakout bringing out CS would give 7,520 samples/s over SPI. XDA and XCL, a magnetometer's bus,
+ADO, pulled down on the module, and INT stay unwired: the board polls the chip
+([protocol.md](protocol.md#analysis)). Its regulator gives 3.2-3.3 V (an estimate) to the chip and
+its 4.7 kΩ pull-ups. The 4-core ribbon, in UM10204's order (SDA, 3V3, GND, SCL), meets the SDP810's
+lead behind TOWER_I2C_SOCKET's plug (pins 1 to 4: 3V3, GND, SDA, SCL). Its bow lies across the cell
+from the phase leads' loop, and they part at once: a phase's switching edges put steps on SDA and
+SCL longer than fast mode's 50 ns filter, which the QMI8658C does not specify, nor do its samples
+carry a CRC; so apart, about 0.02 V against a margin of 0.8 V or more, touching over 25 mm at 15 V,
+0.22-0.31 V. Both leads, jumpers and pins put 60-120 pF on the bus (estimates), which the module's
+4.7 kΩ alone would raise in 240-480 ns, past fast mode's 300 ns: 2.2 kΩ from each line to 3V3 make
+1.5 kΩ, a rise of 80-150 ns and a sink of 1.9 mA at 0.4 V (UM10204 allows 3 mA), and hold GPIO22 and
+GPIO23 high with the tower unplugged; [bring-up](bringup.md#the-vibration-sensor) measures the rise.
 
 | from | through | to | colour | note |
 |---|---|---|---|---|

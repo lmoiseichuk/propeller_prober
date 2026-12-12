@@ -56,6 +56,12 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 .perfboard { fill: #d4b483; stroke: #7e5109; stroke-width: 0.8; }
 .display { fill: #c0392b; stroke: #78281f; stroke-width: 0.8; }
 .glass { fill: #1b2631; stroke: none; }
+.vibration { fill: #8e44ad; stroke: #4a235a; stroke-width: 0.8; }
+.part { fill: #1b2631; stroke: none; }
+.ribbon { fill: none; stroke: #7f8c8d; stroke-width: 3; stroke-linejoin: round; }
+.ribbonhidden { fill: none; stroke: #7f8c8d; stroke-width: 2; stroke-dasharray: 5 3; }
+.vibrationhidden { fill: none; stroke: #4a235a; stroke-width: 1.2; stroke-dasharray: 4 2.5; }
+.room { fill: #1a5276; stroke: #0b2f4a; stroke-width: 0.8; }
 </style>
 <defs><pattern id="farlattice" patternUnits="userSpaceOnUse" width="8.05" height="8.05" patternTransform="rotate(45)"><rect width="8.05" height="8.05" fill="#ffffff"/><path d="M0,4.02 H8.05 M4.02,0 V8.05" stroke="#d6e6f3" stroke-width="2.3" fill="none"/></pattern></defs>
 <rect x="0" y="0" width="960" height="530" class="paper"/>
@@ -74,15 +80,16 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <rect x="196" y="432" width="11.5" height="23" class="band"/>
 <rect x="207.5" y="451.55" width="9.2" height="3.45" class="band"/>
 <polygon points="208.65,445.8 229.35,445.8 229.35,455 219,455 219,450.98 208.65,450.98" class="fixed"/>
-<polygon points="368.5,455 368.5,345.75 374.25,345.75 374.25,380.25 385.75,380.25 385.75,345.75 421.98,345.75 421.98,344.6 477.75,344.6 477.75,455" class="fixed"/>
+<polygon points="396.1,455 396.1,348.05 421.98,348.05 421.98,344.6 477.75,344.6 477.75,455" class="fixed"/>
 <rect x="430.02" y="340" width="3.45" height="4.6" class="fixed"/>
+<polygon points="369.65,327.35 390.35,327.35 390.35,349.2 390.35,349.2 390.35,353.8 365.8,353.8 365.8,349.2 369.65,349.2" class="seat"/>
 <rect x="375.98" y="337.7" width="54.05" height="6.9" class="cell"/>
 <rect x="391.5" y="340.69" width="23" height="0.92" class="hole"/>
 <circle cx="391.5" cy="341.15" r="2.62" class="hole"/>
 <circle cx="414.5" cy="341.15" r="2.62" class="hole"/>
 <rect x="391.5" y="340.69" width="23" height="0.92" class="hole" style="stroke:none"/>
 <rect x="376.84" y="344.6" width="6.33" height="3.45" class="steel"/>
-<polygon points="369.65,337.7 384.02,337.7 384.02,337.12 390.35,337.12 390.35,327.35 369.65,327.35" class="seat"/>
+<rect x="366.95" y="353.8" width="18.4" height="1.84" class="vibration"/>
 <rect x="369.76" y="299.75" width="20.47" height="27.6" class="motor"/>
 <rect x="375.4" y="288.25" width="9.2" height="10.93" class="adapter"/>
 <rect x="373.1" y="285.95" width="13.8" height="2.3" class="adapter"/>
@@ -129,8 +136,8 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="369.76" cy="313.55" r="2" class="dot"/>
 <line x1="74.68" y1="341.45" x2="375.98" y2="341.15" class="leader"/>
 <circle cx="375.98" cy="341.15" r="2" class="dot"/>
-<line x1="157.79" y1="395.31" x2="368.5" y2="388.3" class="leader"/>
-<circle cx="368.5" cy="388.3" r="2" class="dot"/>
+<line x1="157.79" y1="395.31" x2="396.1" y2="388.3" class="leader"/>
+<circle cx="396.1" cy="388.3" r="2" class="dot"/>
 <line x1="186.71" y1="501.45" x2="242" y2="460.75" class="leader"/>
 <circle cx="242" cy="460.75" r="2" class="dot"/>
 <line x1="595" y1="227.45" x2="552.5" y2="138.75" class="leader"/>

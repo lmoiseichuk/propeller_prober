@@ -24,42 +24,41 @@ below the ESC, the shunt and the Mini360, never above their warm air (estimates)
 
 ## The holder, the cell and the support
 
-![The holder, the load cell, the support, the motor and the wake probe, enlarged](stand_cell.svg)
+![The holder, the cell, the support, the motor, the vibration sensor and the probe](stand_cell.svg)
 
-*The cell's mount from the side; the circle magnifies the gap under it; right, the wake probe.*
+*The cell's mount from the side, the vibration sensor under the seat; right, the wake probe.*
 
 **The holder** is a post 40 × 60 mm, 96 mm tall. The cell's fixed end, the end its cable leaves
 from, sits on its top in a pocket with 4 mm walls at its near face, glued by the end block only
 ([assembly](assembly.md#2-the-holder-the-cell-and-the-motor)).
 
-**The support** is a fin 12 mm wide under the whole cell, from the holder to 10 mm past the motor's
-axis, its top 1 mm under the cell, with a slot across it under the free end for the seat's screws
-([below](#the-motor-on-the-cell)). It catches the motor if the cell breaks, but it does not save the
-cell from a push. The cell's free end moves only about 0.020-0.050 mm under the full 100 g (an
+**The support** is a fin 12 mm wide under the cell, from the holder to 14 mm from the motor's axis,
+its top 3 mm under the cell. It ends 5 mm short of the seat's box, so that the free end, the seat
+and all under it overhang it in air, the cell by 17.5 mm: nothing that moves may touch it, or it
+would take load from the cell. It carries the wire channel and the ribbon's clip and holds nothing
+up: if the cell broke, the motor assembly would hang on its leads in the closed cage. Nor does it
+save the cell from a push: the free end moves only about 0.020-0.050 mm under the full 100 g (an
 estimate: the datasheet gives no figure), so the cell passes its 150 % safe overload when the free
-end is pushed 0.027-0.067 mm below where it rests, and closing the 1 mm gap would take 20-50 times
-its full scale. Thrust only lifts the bar off the support; the option, not built, is an M3 screw in
-a brass insert beside the slot, set a twentieth of a turn (0.025 mm) under the bar: it would save a
-soft cell from a push, not a stiff one. Without it, the rule that protects the cell is: **hold the
-motor's bell, not the propeller, when a propeller goes on or comes off.**
+end is pushed 0.026-0.065 mm below where it rests. The rule that protects it: **hold the motor's
+bell, not the propeller, when a propeller goes on or comes off.**
 
-**The wire channel.** The motor's three phase leads leave it in a short slack loop, about 25 mm,
-down beside the cell into a notch in the support's side 12 mm from the motor's axis, past the slot:
-the only wire on the moving side, the loop carries the same small share of the load every run while
-its route stays the same, and [calibration](bringup.md#calibrating-the-load-cell) includes it. From
-the notch the channel, 6 mm wide and 8 mm deep, runs along the support's top under the cell, the
-leads flat in it, untwisted, 7 mm clear of the cell. The motor's own leads, 45 mm insulated with
-13 mm bare ends, are lengthened in it, 20-38 mm from the axis, by three staggered joints under
-heat-shrink 3 mm across at most; where two overlap they lie stacked, 3 mm clear. The channel turns
-down through the holder, where the cell's cable joins it without crossing the moving side, and runs
-along the base to its edge, where the wires leave under the cage's wall; from that turn it is 10 ×
-8 mm, for the cell's extension and its splice, which lies at the turn, where the cell's own 110 mm
-leads end. A printed pin, 3 mm across, crosses the channel in the holder over the wires, so that a
-pull on a cable outside stops short of the cell and the motor. A cable tie through the base's tie
-point, 5 mm in from its edge, grips the extension's jacket, so that a pull on it stops before the
-splice. From the motor to the base's edge the phase leads run about 280 mm, the cell's cable 230 mm.
-The phase leads go on to MOTOR_PLUG by the ESC, cut 450 mm from the motor: parted, it lets them
-slide 172 mm back in the channel for the motor's [weighing](bringup.md#calibrating-the-load-cell).
+**The wire channel.** The motor's three phase leads leave it in a 27 mm loop down beside the seat
+into a notch in the support's side at its end, 17 mm from the motor's axis: over a 25.2 mm drop it
+is nearly taut, as long as their joints in the channel allow. With the vibration sensor's ribbon,
+the only wires on the moving side, they carry the same small share of the load every run while their
+routes stay the same, and [calibration](bringup.md#calibrating-the-load-cell) includes it. From the
+notch the channel, 6 mm wide and 8 mm deep, runs along the support's top under the cell, the leads
+flat in it, untwisted, 9 mm clear of the cell. The motor's own leads, 45 mm insulated with 13 mm
+bare ends, are lengthened in it, 23-41 mm from the axis, by three staggered joints under heat-shrink
+3 mm across at most; where two overlap they lie stacked, 5 mm clear. The channel turns down through
+the holder, where the cell's cable joins it without crossing the moving side, and runs along the
+base to its edge, where the wires leave under the cage's wall; from that turn it is 10 × 8 mm, for
+the cell's extension and its splice, which lies at the turn, where the cell's own 110 mm leads end.
+A printed pin, 3 mm across, crosses the channel in the holder over the wires, so that a pull on a
+cable outside stops short of the cell and the motor. A cable tie through the base's tie point, 5 mm
+in from its edge, grips the extension's jacket, so that a pull on it stops before the splice. From
+the motor to the base's edge the phase leads run about 270 mm, the cell's cable 230 mm; to
+MOTOR_PLUG by the ESC, the phase leads are cut 450 mm from the motor.
 
 **The wake probe.** The SDP810-500Pa stands barbs up in the cage on a post, its P+ barb's open end
 the mouth: at the cell's top, 102 mm above the base, 15 mm from the axis across the cell's line, as
@@ -69,34 +68,35 @@ reads to 1 % within about ±20° of its axis, a sleeve coned 30° to a sharp rim
 for the swirl's 10-30°. P-, downstream in the swirl, is tubed with the four wires down the post,
 along a groove and under the wall: 600 mm of tube to its hood at the I2C block, 450 mm of wire to
 TOWER_I2C_SOCKET's plug. The body covers 12-18 % of the slipstream, adding noise and some thrust,
-alike every run; the probe, in the hex key's swing, lifts out before the seat's screws turn, and
-for the quietest runs.
+alike every run; it stays home while the seat's screws turn, and lifts out for the quietest runs.
 
-**The vibration sensor.** The QMI8658C's module ([pinmap.md](pinmap.md#the-qmi8658c)) lies flat on
-the holder's top on the probe's side, 66-82 mm from the axis along the cell and 5-26 mm across, its
-pins 3 mm in from the far face, outside every slipstream, whose edge passes 18-38 mm out there. Two
-M2 × 6 screws hold it through its holes into brass inserts, never foam tape, which would ring inside
-its band; so held, the board rings first near 5 kHz. Its X points away from its pins, Y along them,
-Z up: in the stand's right-handed axes, x along the cell towards the electronics, z up and y towards
-the probe, these lie along -x, -y and z (`vibration_axes`). Its ribbon, tied down 8 mm from the
-pins, runs down the far face, 31 mm from the phase leads inside the holder, flat over the probe's
-groove, then in its own, 42 mm from theirs, under the wall to the plug it shares with the SDP810's
-wires: cut to 400 mm. Its 1.8 g lower the holder's sway by 0.9 % ([below](#checks)).
+**The vibration sensor.** The QMI8658C's module ([pinmap.md](pinmap.md#the-qmi8658c)) lies flat
+under the seat's floor, under the motor, where the motor's vibration starts: its back on the print,
+its parts down, its pins towards the holder, its middle 4.8 mm off the axis, 3.5 mm clear of the
+probe. Two M2 × 5 screws hold it from below in brass inserts, never foam tape, which would ring
+inside its band; so held, it rings first near 5.3 kHz. No metal touches it: the seat's screw heads
+stand 5 mm over its back. Its X points away from its pins, Y along them and Z out of its parts'
+side: in the stand's right-handed axes, x along the cell towards the electronics, z up and y towards
+the probe, these are -x, y and -z (`vibration_axes`). The wake's push on the 250 mm² of the floor
+and the module out of the motor's shadow, crudely 14, 6 and 3 % of the thrust at 50, 75 and 100 mm,
+is read with it, the same in every run of a design. Its ribbon, tied under the floor, leaves in a
+flat 25 mm bow to a clip on the support's side away from the phase leads, then down it and in its
+own groove, 42 mm from theirs, to the plug it shares with the SDP810's wires: cut to 500 mm.
 
 ## The motor on the cell
 
 Drawn in [the cell's picture](#the-holder-the-cell-and-the-support). **The seat is a first idea:**
-its final form is settled with the cell in hand, likely a print round the free end, screwed to it.
-Whatever its form, it bears on the end block only, keeps the motor's warmth off the cell (rated to
-40 °C) and, with the motor and the adapter, stays under 50 g ([the checks](#checks)). The seat, an
-ASA disc Ø18 × 9 mm, sits on the free end, held by two M3 × 10 screws from below through the end
-block's holes into brass inserts in the seat; a 0.5 mm step under it (0.2 mm is the printer's
-finest) clears the beam. A 2.5 mm hex key reaches those screws through the slot across the support,
-10 mm long and 30 mm deep, swinging about 60° either way. The motor stands on the seat, centred over
-the free end, on its four M2 screws from below, their heads sunk in the seat, on a 12.7 mm circle (a
-9 mm square: measured in assembly). As drawn, the motor assembly, with the seat, the screws and the
-adapter, weighs about 16.2 g (an estimate); [bring-up](bringup.md#calibrating-the-load-cell) weighs
-it as `moving_mass_g`, and the checks below use the estimate until then.
+its final form is settled with the cell in hand. Whatever its form, it bears on the end block only,
+keeps the motor's warmth off the cell (rated to 40 °C) and, with all it carries, stays under 50 g
+([the checks](#checks)). As drawn it is one ASA print: a disc Ø18 × 9 mm on the free end, a 0.5 mm
+step under it (0.2 mm is the printer's finest) clearing the beam, over a box round the end block,
+open towards the holder, whose end wall keeps its floor from swaying; the floor is open under the
+screw heads. Two M3 × 10 screws hold it from below through the end block's holes into brass inserts;
+a 2.5 mm hex key reaches them up through the opening, the vibration sensor off, its long arm on the
+phase leads' side. The motor stands on the seat on its four M2 screws, driven through the opening
+first, their heads sunk in the disc, on a 12.7 mm circle (a 9 mm square: measured in assembly). All
+the free end carries weighs about 20.4 g as drawn (an estimate), used below until
+[bring-up](bringup.md#calibrating-the-load-cell) measures it with the cell as `moving_mass_g`.
 
 ## The cage
 
@@ -156,24 +156,24 @@ turning counter-clockwise seen from above; the motor's direction is set to match
 
 ## Checks
 
-**Thrust against the cell's range.** The motor assembly's 16.2 g presses the cell down and thrust
-lifts it. At the top of each window ([readme.md](readme.md#ranges-and-expected-numbers)), with the
-propeller's own weight, the cell's net load is 4.8 g down at 50 mm, 28.2 g up at 75 mm and 63.8 g up
-at 100 mm. A 100 mm design loaded half as much again would reach the range rule, at 106.2 g of
-thrust, at about 13,800 RPM, below its window's top, and stop climbing there
+**Thrust against the cell's range.** All the free end carries, 20.4 g, presses the cell down and
+thrust lifts it. At the top of each window ([readme.md](readme.md#ranges-and-expected-numbers)),
+with the propeller's own weight, the cell's net load is 9.0 g down at 50 mm, 24.0 g up at 75 mm and
+59.6 g up at 100 mm. A 100 mm design loaded half as much again would reach the range rule, at
+110.4 g of thrust, at about 14,000 RPM, below its window's top, and stop climbing there
 ([protocol.md](protocol.md#the-range-rule)). The most the motor can lift at 9 V, about 141 g with a
-100 mm propeller (scaled from the seller's figure; an estimate), would put 121.8 g up on the cell:
+100 mm propeller (scaled from the seller's figure; an estimate), would put 117.6 g up on the cell:
 past the force limit, where the board stops the motor, and under the 150 % safe overload. At the
 50 g budget the range rule moves to 140 g of thrust, above any window's top: 88 g up at most.
 **Ground effect.** The propeller turns 3.0, 2.0 and 1.5 diameters above the base at 50, 75 and
 100 mm: the base adds about 0.17, 0.39 and 0.70 % to the thrust, the same in every run.
 
-**Vibration.** The motor on the cell is a mass on a spring: 168-265 Hz without a propeller and
-155-245 Hz with a 100 mm one (95-150 Hz at the budget), the spread being the cell's unknown
-stiffness, so the shaft's or the blades' frequency crosses it in every window (at the budget, all
-but 50 mm). The holder sways at 794 Hz across the cell and 1,197 Hz along it, 685 and 1,033 Hz at
-the budget, and the vibration sensor's 1.8 g on its top lower them to 787 and 1,186 Hz, 681 and
-1,026 Hz (estimates): all but the 1,186 among the three-blade tones. The tap test measures them
+**Vibration.** The motor on the cell, with the 1.4 g of the cell that moves with it, is a mass on a
+spring: 150-236 Hz without a propeller and 141-222 Hz with a 100 mm one (95-149 Hz at the budget),
+the spread being the cell's unknown stiffness, so the shaft's or the blades' frequency crosses it in
+every window (at the budget, all but 50 mm). The holder, its support short, sways at 803 and 820 Hz
+across and along the cell, 702 and 717 Hz at the budget (estimates): among the three-blade tones, at
+the budget the 50 mm two-blade ones too. The tap test measures them
 ([bringup.md](bringup.md#the-tap-test)); the setup warns of a point near one
 ([protocol.md](protocol.md#points)). **A rubber washer** under the motor keeps the mean thrust and
 changes little: its screws clamp past it, and the cell, read ten times a second, averages these

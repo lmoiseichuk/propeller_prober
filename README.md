@@ -12,7 +12,7 @@ cage, a printed lattice that stands over the motor and the cell like an upside-d
 the microphones. The electronics sit on the bench outside: a perfboard with the PD trigger, the ESC,
 the cell's amplifier, the power monitor and the room's pressure sensor, the screen on a stand over
 it, the board under it and the room's temperature and humidity sensor beside it; the cage holds two
-more parts, the wake's pressure sensor and the vibration sensor on the cell's holder, and
+more parts, the wake's pressure sensor and the vibration sensor under the motor, and
 [plugs](doc/assembly.md#the-plugs-between-the-tower-and-the-perfboard) join it and the base to
 the electronics. Each speed of a sweep is held for a dwell, 10 s by default; the board averages
 thrust, power and speed over every dwell, records the sound and the vibration, measures the sound's
@@ -32,7 +32,7 @@ level, and compares the experiment with a base, any saved experiment
 - **Sound:** three I2S MEMS microphones (INMP441 class) on the cage's wall, one at each height, each
   on its own lead and its own I2S bus.
 - **Wake pressure:** an SDP810-500Pa differential pressure sensor in the wake, its P- in still air.
-- **Vibration:** a QMI8658C six-axis sensor on the cell's holder, its accelerometer read about 1,880
+- **Vibration:** a QMI8658C six-axis sensor under the motor, its accelerometer read about 1,880
   times a second over I2C at 400 kHz, on a bus it shares with the SDP810.
 - **The room's air:** the BMP280 of a DFRobot SEN0253 under the screen, and an SHT45 in a slot of
   its own beside the electronics, for the air's density.
@@ -89,7 +89,7 @@ what is still to measure is in [open questions](doc/readme.md#open-questions).
 | Page | Holds |
 |---|---|
 | [doc/readme.md](doc/readme.md) | the design and the method: what is measured, the numbers to expect, resolution, comparing propellers, sound, printed-propeller strength, safety, risks, open questions |
-| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the vibration sensor on the holder, the motor on the cell, the cage, the microphones' places, the SHT45's slot and the propeller mount, with the stand's dimensions and checks |
+| [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the vibration sensor under the motor, the motor on the cell, the cage, the microphones' places, the SHT45's slot and the propeller mount, with the stand's dimensions and checks |
 | [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the SEN0253 and the SHT45, the HX711, the vibration sensor, the microphones, the display, the host, grounds and levels |
 | [doc/assembly.md](doc/assembly.md) | the parts list, the plugs that join the cage and the base to the electronics, and the build in stages, each with its steps and checks, to the first power-on |
 | [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the screen, the ESC's settings, calibration, the shunt, the wake probe, the room's air, first turns and stops, the pole count, the speed loop, the microphones, the vibration sensor, the tap test, the first baseline, the watch, the cage's effect |

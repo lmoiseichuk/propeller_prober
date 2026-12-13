@@ -35,6 +35,7 @@ white S-). Heavy leads are 0.5 mm² (20 AWG) or thicker.
 | GPIO33 | I2S bus 2, data in (SD) | MIC_BOTTOM_SOCKET.SD |
 | GPIO34 | the ESC's telemetry in: UART1's RX, 115200 baud | ESC.TLM |
 | GPIO36 | the display's chip select (CS), held high through reset by the board's pull-up | DISPLAY.CS |
+| GPIO37 | the display's data in (SDO), read back for its probe; the ROM's boot print goes out here while the display's SDO is open | DISPLAY.SDO |
 | GPIO38 | the display's data or command select (DC); UART0's RX, so the console runs on USB Serial/JTAG only | DISPLAY.DC |
 | GPIO49 | I2S bus 1, bit clock (SCK) | MIC_TOP_SOCKET.SCK |
 | GPIO50 | I2S bus 1, word select (WS) | MIC_TOP_SOCKET.WS |
@@ -51,8 +52,7 @@ tables 3-3 and 3-7), GPIO34 is read only with an eFuse never burnt, so the ESC m
 GPIO36 is read only with BOOT held, and GPIO38 only with GPIO35 and GPIO36 both low, which the
 board's pull-up on GPIO36 (its R3) rules out while nothing pulls GPIO36 low at reset; GPIO35 is
 BOOT, read for its 5 s hold with its own pull-up on, the board's R24 not fitted: never loaded.
-Spare: GPIO37, the UART port's 37/T, where the ROM prints at every boot (never shorted); and GPIO48,
-on the card's IO supply (only a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
+Spare: GPIO48, on the card's IO supply (only a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
 microphone), GPIO6, GPIO14 to GPIO19 and GPIO54 (Wi-Fi), GPIO24 and GPIO25 (USB) and GPIO39 to
 GPIO45 (the card).
 
@@ -106,8 +106,8 @@ GPIO34 hears the ESC's telemetry pad, TLM: a 10-byte packet at 115200 baud, sent
 DShot frame sets its telemetry bit, which the firmware does once a telemetry line
 ([protocol.md](protocol.md#telemetry-and-status-lines)). It holds the ESC's temperature, which
 nothing else on the stand measures, and its voltage, current, consumption and speed, which the
-INA226 and the DShot replies measure finer. Of the spares, GPIO37 would pass the ROM's boot print
-to the pad and GPIO48 is on the card's supply. AM32 drives the line only while it sends and holds
+INA226 and the DShot replies measure finer. GPIO37 would pass the ROM's boot print to the pad, and
+GPIO48 is on the card's supply, so neither takes it. AM32 drives the line only while it sends and holds
 it up with its own pull-up between packets, so GPIO34 takes no pull-up and puts no current into the
 pad of an unpowered ESC. Its return is a wire of its own, as the DShot signal's is.
 
@@ -316,8 +316,14 @@ the perfboard, its jumpers, about 25 cm (an estimate), plugged onto its header. 
 having no regulator. It has the SPI2 host to itself, with DMA, in mode 0 at 10 MHz, the 100 ns write
 cycle of the ILI9341's [datasheet](https://cdn-shop.adafruit.com/datasheets/ILI9341.pdf) (18.3.4).
 At the header, 10 kΩ from VCC and 1 µF to GND hold RESET low for about 7 ms at power-up, to its 50 %
-point, as the ILI9341 asks (12.2), and the firmware's software reset covers a restart; SDO and the
-SD socket stay unwired. The 3.3 V buck, rated 1.5 A, keeps about 670 mA spare with every peak at
+point, as the ILI9341 asks (12.2), and the firmware's software reset covers a restart. SDO goes to
+GPIO37, so that the board reads the panel's power mode back for its probe: a write alone succeeds
+whether a panel is there or not. The ROM prints its boot lines on GPIO37, but the panel's SDO is open
+while CS is high, which the board's pull-up holds through reset, so the two never drive each other.
+The firmware drives CS itself, low around each command, its arguments, a run of pixels or a read,
+since a read needs DC low for its command and high for the answer inside one low period of CS; it
+reads at 1 MHz, as the panel's 150 ns read cycle asks (18.3.4), and GPIO37 takes the P4's pull-up,
+so a missing panel reads 0xFF. The SD socket stays unwired. The 3.3 V buck, rated 1.5 A, keeps about 670 mA spare with every peak at
 once, the display's 60-95 mA included (estimates; [bring-up](bringup.md#the-screen) measures it).
 
 | from | to | colour | note |
@@ -326,6 +332,7 @@ once, the display's 60-95 mA included (estimates; [bring-up](bringup.md#the-scre
 | P4.GND | DISPLAY.GND | black | row 4's GND pin: SCK's return |
 | P4.GPIO5 | DISPLAY.SDI | blue | row 5's IO pin; printed SDI (MOSI) |
 | P4.GPIO36 | DISPLAY.CS | purple | row 36's IO pin |
+| P4.GPIO37 | DISPLAY.SDO | blue | UART port, printed 37/T: the panel's data out |
 | P4.GPIO38 | DISPLAY.DC | purple | UART port, printed 38/R |
 | P4.3V3 | DISPLAY.VCC | red | row 36's 3V3 pin; 3.3 V only |
 | DISPLAY.VCC | DISPLAY.LED | red | at the header: the backlight always on |

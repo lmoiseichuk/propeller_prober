@@ -1,0 +1,8 @@
+# The ESP32-P4's target, riscv32imafc-esp-espidf, is tier 3: rustup ships no std
+# for it, so std is compiled from source (`build-std` in .cargo/config.toml),
+# which needs nightly and the rust-src component.
+[toolchain]
+# Pinned: the nightly of 2026-10-12 crashes compiling esp-idf-svc 0.53, and
+# 2026-10-05 builds it. Move the pin only after a build on a newer one succeeds.
+channel = "nightly-2026-10-05"
+components = ["rust-src"]

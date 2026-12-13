@@ -1,0 +1,349 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! The display: the 2.8-inch ILI9341 over the perfboard, on SPI2 with DMA, in
+//! mode 0 at 10 MHz (doc/pinmap.md, "The display"), drawn by its own thread
+//! from what the main loop last asked it to show.
+//!
+//! **What a screen shows is the `screen` crate's** (crates/screen): it draws
+//! any page band by band, the same on the board and in its desktop preview.
+//! This module only moves bands to the glass:
+//!
+//! - the main loop puts the latest [`Shown`] into [`ASKED`] and goes on; the
+//!   display's thread takes the latest one, so a slow redraw never holds the
+//!   main loop and never falls behind by more than one picture;
+//! - each band is drawn into one buffer, and **sent only when its pixels
+//!   changed** since it was last sent, judged by a hash of them: a voltage's
+//!   digits changing cost their band, not the screen;
+//! - nothing is drawn while [`Shown`] says a recording, a zero or an average
+//!   runs (protocol.md, "The screen": no update inside them), as the SPI's
+//!   currents would reach the microphones and the cell.
+//!
+//! The RESET pin is the header's RC network, so `init` resets by command.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::delay::Ets;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
+use esp_idf_svc::hal::gpio::{AnyOutputPin, InputPin, OutputPin, PinDriver};
+use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig, MODE_0};
+use esp_idf_svc::hal::spi::{Dma, SpiAnyPins, SpiDeviceDriver, SpiDriver};
+use esp_idf_svc::hal::units::Hertz;
+use esp_idf_svc::sys::{self, EspError};
+use mipidsi::models::ILI9341Rgb565;
+use mipidsi::options::{ColorOrder, Orientation, Rotation};
+use mipidsi::{Builder, NoResetPin};
+use screen::{Check, Idle, Page, Rgb565, Screen, BAND_ROWS, HEIGHT, WIDTH};
+
+use crate::drivers::ili9341::{self, PanelLink};
+use crate::lines;
+
+/// The SPI clock: the ILI9341's 100 ns write cycle (its datasheet, 18.3.4).
+const CLOCK_HZ: u32 = 10_000_000;
+
+/// Reads go slower: its serial read cycle is 150 ns at best.
+const READ_CLOCK_HZ: u32 = 1_000_000;
+
+/// The panel's SDO comes in on this pin, pulled up, so that no panel reads 0xFF.
+const DATA_IN_GPIO: i32 = 37;
+
+/// How often the display's thread runs the panel's probe, between pictures.
+const PROBE_EVERY: Duration = Duration::from_secs(1);
+
+/// The panel's orientation: landscape, the module's header at the right seen
+/// from the front (assembly.md, stage 9), which keeps its pins clear of the
+/// stand.
+///
+/// **Mirrored, in mipidsi's terms, because this module scans its columns the
+/// other way from mipidsi's ILI9341 model.** mipidsi's 90 degrees sends MADCTL
+/// MX and MV, its 270 degrees MY and MV; this red module's two landscapes are
+/// MV alone and MX, MY and MV (the values Adafruit's driver uses for it), so
+/// both of mipidsi's came out mirror-written. Its mirror flag toggles MX:
+/// 270 degrees mirrored is MX, MY and MV, upright as the display stands.
+/// The other way up is 90 degrees, mirrored: MV alone.
+const ORIENTATION: Orientation = Orientation { rotation: Rotation::Deg270, mirrored: true };
+
+/// How long the logo stays at every start (protocol.md, "The screen").
+pub const LOGO_SECONDS: u64 = 5;
+
+/// The display thread's stack: the screen crate's text layout runs on it.
+const STACK_BYTES: usize = 12 * 1024;
+
+/// How often the thread looks for a new picture to draw.
+const LOOK: Duration = Duration::from_millis(20);
+
+/// The idle screen's contents, owned, so the main loop can hand them over.
+#[derive(Clone, PartialEq)]
+pub struct IdleShown {
+    pub supply_mv: Option<u32>,
+    pub setting_v: Option<u32>,
+    pub weighed_mass_g: Option<f32>,
+    pub card_free_mb: Option<u32>,
+    pub last_experiment: Option<String>,
+    pub network: Option<String>,
+    pub clients: u32,
+    pub address: Option<String>,
+    /// Each boot check, by the name the screen prints, and whether it passed.
+    pub checks: Vec<(&'static str, bool)>,
+}
+
+/// What the main loop asks the display to show.
+#[derive(Clone, PartialEq)]
+pub enum Shown {
+    Start,
+    Idle(IdleShown),
+    /// Colour bars, for the first power-on: red, green, blue, white, black.
+    Test,
+    /// A recording, a zero or an average runs: nothing is drawn.
+    Quiet,
+}
+
+/// The latest picture asked for; the display's thread takes it.
+static ASKED: Mutex<Option<Shown>> = Mutex::new(None);
+
+/// Set while a recording, a zero or an average runs: the thread looks at it
+/// before every band and stops at once, so at most one band's SPI follows.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// The panel's latest probe, with when it ran (microseconds since boot):
+/// `None` before the first.
+static PROBED: Mutex<Option<(i64, Option<String>)>> = Mutex::new(None);
+
+/// The display's probe for the console's `probe`: the latest check's answer,
+/// or why there is none fresh.
+pub fn probe() -> Option<String> {
+    let probed = match PROBED.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    match probed {
+        Some((at, answer)) if lines::now_us() - at < 3_000_000 => answer,
+        Some((at, _)) => Some(format!("not checked for {} s: the display's thread is stuck", (lines::now_us() - at) / 1_000_000)),
+        // In the first seconds the thread has not checked it yet; later, a
+        // thread that never checked is one whose panel never started.
+        None if lines::now_us() < 3_000_000 => Some("not checked yet: probe again in a second".to_string()),
+        None => Some("not checked: the display did not start".to_string()),
+    }
+}
+
+/// Ask for a picture. Cheap: the main loop calls it on every status period,
+/// and only a picture different from the last is kept for the thread.
+pub fn show(shown: Shown) {
+    QUIET.store(shown == Shown::Quiet, Ordering::Release);
+    let mut asked = match ASKED.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    *asked = Some(shown);
+}
+
+/// The ILI9341, as mipidsi drives it here.
+type Panel = mipidsi::Display<PanelLink, ILI9341Rgb565, NoResetPin>;
+
+/// Start the SPI bus and the panel, then the display's thread.
+pub fn start(
+    spi: impl SpiAnyPins + 'static,
+    clock: impl OutputPin + 'static,
+    data_out: impl OutputPin + 'static,
+    data_in: impl InputPin + 'static,
+    chip_select: impl OutputPin + 'static,
+    data_command: impl OutputPin + 'static,
+) -> Result<(), EspError> {
+    let bus_config = DriverConfig::new().dma(Dma::Auto(4096));
+    let bus = SpiDriver::new(spi, clock, data_out, Some(data_in), &bus_config)?;
+    // SAFETY: a pad register's bit on the pin the SPI driver now owns.
+    unsafe {
+        sys::gpio_pullup_en(DATA_IN_GPIO);
+    }
+    // Two devices share the bus: leaked, so that both can borrow it for the
+    // life of the program.
+    let bus: &'static SpiDriver<'static> = Box::leak(Box::new(bus));
+    // Not polling: a transfer waits on its DMA's end asleep, not spinning.
+    let writes = SpiConfig::new().baudrate(Hertz(CLOCK_HZ)).data_mode(MODE_0).polling(false);
+    let reads = SpiConfig::new().baudrate(Hertz(READ_CLOCK_HZ)).data_mode(MODE_0).polling(false);
+    // No chip select of their own: the link drives it (drivers/ili9341.rs).
+    let writer = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &writes)?;
+    let reader = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &reads)?;
+    let interface = PanelLink::new(writer, reader, PinDriver::output(data_command)?, PinDriver::output(chip_select)?, 4096)?;
+
+    // A low priority on the second core: the main loop's limits on the
+    // first, and the DShot line's thread beside it here, both come first.
+    let configuration = ThreadSpawnConfiguration {
+        name: Some(c"display"),
+        stack_size: STACK_BYTES,
+        priority: 3,
+        pin_to_core: Some(Core::Core1),
+        ..Default::default()
+    };
+    configuration.set()?;
+    // The stack size given to std too: std passes its own (about 3 KB by
+    // default) to pthread, which overrides the configuration's, and a
+    // picture's text needs more.
+    let spawned = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(move || {
+            let mut delay = Ets;
+            let built = Builder::new(ILI9341Rgb565, interface)
+                .display_size(240, 320)
+                .color_order(ColorOrder::Bgr)
+                .orientation(ORIENTATION)
+                .init(&mut delay);
+            match built {
+                Ok(panel) => run(panel),
+                Err(error) => lines::warning("display", &format!("the display did not start: {error:?}")),
+            }
+        });
+    // Back to the defaults for any thread spawned after this one.
+    ThreadSpawnConfiguration::default().set()?;
+    spawned.map_err(|_| EspError::from_infallible::<{ esp_idf_svc::sys::ESP_ERR_NO_MEM }>())?;
+    Ok(())
+}
+
+/// The display's thread: draw what is asked, band by band, sending only the
+/// bands that changed.
+fn run(mut panel: Panel) {
+    let rows = BAND_ROWS as usize;
+    let mut band = vec![Rgb565::new(0, 0, 0); rows * WIDTH as usize];
+    let bands = (HEIGHT / BAND_ROWS) as usize;
+    // The hash of what each band last sent, `None` before it ever has.
+    let mut sent: Vec<Option<u64>> = vec![None; bands];
+    let mut current: Option<Shown> = None;
+    let mut probed_at = std::time::Instant::now() - PROBE_EVERY;
+    loop {
+        std::thread::sleep(LOOK);
+        // While quiet the panel is left alone; its last answer stands, freshly
+        // stamped, so `probe` does not take the thread for stuck.
+        if QUIET.load(Ordering::Acquire) {
+            let mut probed = match PROBED.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if let Some((at, _)) = probed.as_mut() {
+                *at = lines::now_us();
+            }
+        }
+        if probed_at.elapsed() >= PROBE_EVERY && !QUIET.load(Ordering::Acquire) && current.as_ref() != Some(&Shown::Quiet) {
+            probed_at = std::time::Instant::now();
+            // SAFETY: a read of one register changes nothing in the panel's
+            // state that mipidsi keeps (`dcs` is unsafe for writes that would).
+            let answer = ili9341::probe(unsafe { panel.dcs() });
+            // A panel that answers but is not running reset itself (a knocked
+            // VCC lead, a dip): it is set up again and drawn whole.
+            if let Some(mode) = ili9341::power_mode_if_reset(unsafe { panel.dcs() }) {
+                lines::warning("display", &format!("the panel reset itself (power mode 0x{mode:02X}): set up again"));
+                let (link, model, _) = panel.release();
+                match Builder::new(model, link).display_size(240, 320).color_order(ColorOrder::Bgr).orientation(ORIENTATION).init(&mut Ets) {
+                    Ok(again) => panel = again,
+                    Err(error) => {
+                        lines::warning("display", &format!("the panel could not be set up again: {error:?}"));
+                        return;
+                    }
+                }
+                sent.iter_mut().for_each(|band| *band = None);
+                current = None;
+            }
+            let mut probed = match PROBED.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *probed = Some((lines::now_us(), answer));
+        }
+        let asked = {
+            let mut asked = match ASKED.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            asked.take()
+        };
+        // Nothing new asked: retry the last picture if a band of it failed.
+        let asked = match (asked, &current) {
+            (Some(asked), _) => asked,
+            (None, Some(last)) if sent.iter().any(|band| band.is_none()) => last.clone(),
+            (None, _) => continue,
+        };
+        // The same picture again needs nothing, unless a band failed to go.
+        let incomplete = sent.iter().any(|band| band.is_none());
+        if current.as_ref() == Some(&asked) && !incomplete {
+            continue;
+        }
+        if asked == Shown::Quiet {
+            current = Some(asked);
+            continue;
+        }
+        let mut failed = 0;
+        let mut first_error = String::new();
+        let mut abandoned = false;
+        for index in 0..bands {
+            // A recording begins: the rest of this picture waits. The bands
+            // not sent keep the hash of what the glass still shows.
+            if QUIET.load(Ordering::Acquire) {
+                abandoned = true;
+                break;
+            }
+            let first_row = index as u32 * BAND_ROWS;
+            paint(&asked, first_row, &mut band);
+            let mut hasher = DefaultHasher::new();
+            for pixel in &band {
+                pixel.hash(&mut hasher);
+            }
+            let hash = hasher.finish();
+            if sent[index] == Some(hash) {
+                continue;
+            }
+            let last_row = first_row + BAND_ROWS - 1;
+            let pixels = band.iter().copied();
+            match panel.set_pixels(0, first_row as u16, (WIDTH - 1) as u16, last_row as u16, pixels) {
+                Ok(()) => sent[index] = Some(hash),
+                Err(error) => {
+                    if failed == 0 {
+                        first_error = format!("{error:?}");
+                    }
+                    failed += 1;
+                    sent[index] = None;
+                }
+            }
+        }
+        if abandoned {
+            current = Some(Shown::Quiet);
+            continue;
+        }
+        // Said once per picture that failed, not once per band.
+        if failed > 0 {
+            lines::warning("display", &format!("{failed} bands not sent ({first_error}): tried again with the next picture"));
+        }
+        current = Some(asked);
+    }
+}
+
+/// One band of a picture.
+fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
+    match shown {
+        Shown::Start => {
+            let screen = Screen { page: Page::Start, above_9v: false };
+            screen::render_band(&screen, first_row, band);
+        }
+        Shown::Idle(idle) => {
+            let checks: Vec<Check> = idle.checks.iter().map(|&(part, found)| Check { part, found }).collect();
+            let page = Page::Idle(Idle {
+                supply_mv: idle.supply_mv,
+                setting_v: idle.setting_v,
+                weighed_mass_g: idle.weighed_mass_g,
+                card_free_mb: idle.card_free_mb,
+                last_experiment: idle.last_experiment.as_deref(),
+                network: idle.network.as_deref(),
+                clients: idle.clients,
+                address: idle.address.as_deref(),
+                checks: &checks,
+            });
+            let above_9v = idle.setting_v.is_some_and(|volts| volts > 9);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
+        }
+        Shown::Test => screen::render_colour_bars(first_row, band),
+        // Never drawn: the thread skips it before painting.
+        Shown::Quiet => {}
+    }
+}

@@ -1,0 +1,20 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! The parts' drivers: each file speaks to one part and knows nothing of the
+//! stand's rules, which live above them.
+//!
+//! **Every driver has a `probe`**: a self-test that answers
+//! `None` when the part is well and a sentence saying what is wrong when it is
+//! not. The console's `probe` command prints only the sentences, so a stand
+//! whose parts are all well answers with nothing but its `ok`.
+
+pub mod bmp280;
+pub mod bno055;
+pub mod bus;
+pub mod card;
+pub mod dshot;
+pub mod esc_telemetry;
+pub mod ili9341;
+pub mod ina226;
+pub mod microphone;
+pub mod sht45;

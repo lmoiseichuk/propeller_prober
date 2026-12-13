@@ -1,0 +1,47 @@
+# propeller_prober: ESP-IDF v5.5.5 settings for the FireBeetle 2 ESP32-P4 (DFR1237).
+#
+# **Check that a change here took** in the generated sdkconfig,
+# target/riscv32imafc-esp-espidf/release/build/esp-idf-sys/<hash>/out/sdkconfig.
+# esp-idf-sys 0.38 regenerated it on the next build when the FatFs lines were
+# added (2026-12-13); older versions kept the old one until that build folder
+# was removed, so look rather than assume.
+
+# The chip is revision v1.3. From v5.5.3 ESP-IDF targets v3.x by default, so
+# v1.x has to be selected.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+
+# The board's 16 MB, and our own table (partitions.csv).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# The console on the USB Serial/JTAG port, the USB-C the board is flashed through.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Rust's std main runs on the main task, and wants more than the default stack.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+
+# The DShot line: the receive channel is armed from the transmit channel's
+# done interrupt, which needs rmt_receive() in IRAM.
+CONFIG_RMT_RECV_FUNC_IN_IRAM=y
+
+# The tick at 1 kHz, so that a 1 ms sleep is 1 ms and not a 10 ms tick.
+CONFIG_FREERTOS_HZ=1000
+
+# The card (doc/bringup.md, "Before the first run"): long file names, since
+# protocol.md's names are not 8.3, with FatFs's working buffer on the heap.
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255
+# FF_FS_NOFSINFO = 1: the free space from one scan of the FAT per mount, never
+# from the FSInfo sector, which a power cut can leave stale.
+CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT=1
+
+# PSRAM: the FireBeetle 2's 32 MB, for the recordings (protocol.md, "Audio":
+# 13.7 MB for a 30 s dwell). Only heap_caps_malloc(MALLOC_CAP_SPIRAM) takes
+# it: malloc() stays in internal RAM, so no other buffer moves. The P4 below
+# revision 3 runs it at 200 MHz, its default here.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y

@@ -1,0 +1,39 @@
+[package]
+name = "screen"
+version = "0.1.0"
+authors = ["Leonid Moiseichuk"]
+edition = "2021"
+license = "MIT"
+description = "propeller_prober's screen without its hardware: the logo at start, the two codes, idle, run, recording, stopped and BOOT held, and the band above 9 V, drawn band by band the same on the board and in a desktop preview"
+
+# **`std`.** Both users of this crate -- the firmware, which is std on ESP-IDF, and the desktop
+# preview -- are std programs, and a label laid out or cut to fit is a `String`. The pixels never
+# live on the heap: a band draws into a buffer its caller owns (band.rs).
+
+[dependencies]
+# **Pinned with `=`, the versions protocol.md names**, so that every label width the preview
+# reports is a property of these exact fonts: the firmware builds this same crate into its image,
+# and an exact requirement stops its lock file from resolving a different patch release than the
+# one the preview measured. Move them together, deliberately, and run the preview again.
+#
+# The drawing: colours, the draw target a band is, text.
+embedded-graphics = "=0.8.2"
+# The faces: ProFont, monospaced, every glyph one cell (fonts.rs).
+profont = "=0.7.0"
+# The two codes' modules (qr.rs): Nayuki's encoder, MIT, which works in buffers it is lent.
+qrcodegen-no-heap = "=1.8.1"
+
+# **For build.rs alone, which turns the logo's PNG into runs of pixels** (build.rs, raster.rs). A
+# build-dependency is compiled for the computer doing the build and linked into the build script
+# only, never into the firmware's image: the board carries the runs, and no PNG decoder.
+[build-dependencies]
+png = "=0.18.1"
+
+# **For the tests and the preview only, never in the firmware's image.** `[dev-dependencies]` are
+# compiled for `cargo test` and `cargo run --example` and nothing else.
+[dev-dependencies]
+# The preview writes its PNGs with it, and tests/start.rs decodes the logo with it.
+png = "=0.18.1"
+# A QR decoder, so that tests/codes.rs reads the codes back off the drawn screen, as a phone
+# would, rather than trusting that the modules landed where the grid says.
+rqrr = { version = "=0.11.0", default-features = false }

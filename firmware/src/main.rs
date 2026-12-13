@@ -1,0 +1,197 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! The stand's firmware on the FireBeetle 2 ESP32-P4, speaking the console
+//! lines of doc/protocol.md, "Console and scripting".
+//!
+//! What runs, and where:
+//! - **the main loop**, here: the console, the motor's states and limits, the
+//!   lines, about once a millisecond ([`console::Stand::pass`]);
+//! - **the bus's thread** ([`sensors`]): the INA226, the room's air, the
+//!   BNO055's sleep and the probes of them;
+//! - **the ESC telemetry pad's thread** ([`sensors`]);
+//! - **the DShot line's thread** ([`drivers::dshot`]), on the second core,
+//!   paced by its own timer;
+//! - **the display's thread** ([`display`]), drawing what the main loop last
+//!   asked for, band by band;
+//! - **the card's thread** ([`drivers::card`]): the microSD card's mount,
+//!   config.json, `save`, the `card` commands and `record`'s files
+//!   ([`recorder`]), one job at a time;
+//! - **a thread for each microphone's I2S bus** ([`drivers::microphone`]), on
+//!   the second core below the DShot line's.
+//!
+//! The parts' drivers are in [`drivers`], each with its `probe`.
+
+mod config;
+mod console;
+mod display;
+mod drivers;
+mod files;
+mod lines;
+mod motor;
+mod parameters;
+mod readings;
+mod recorder;
+mod sensors;
+mod wav;
+mod weighting;
+
+use std::time::Duration;
+
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::gpio::AnyIOPin;
+use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
+use esp_idf_svc::hal::uart::{config::Config as UartConfig, UartRxDriver};
+use esp_idf_svc::hal::units::Hertz;
+use esp_idf_svc::sys;
+
+use crate::drivers::bus::Bus;
+use crate::drivers::card;
+use crate::drivers::dshot::Line;
+use crate::drivers::esc_telemetry::EscTelemetry;
+use crate::drivers::microphone::{self, Microphone};
+
+/// How long the main loop may go without a pass before the task watchdog
+/// restarts the board: a restart stops the frames, and AM32 stops the motor.
+const WATCHDOG: Duration = Duration::from_secs(3);
+
+/// The main task's FreeRTOS priority: above the threads' default of 5.
+const MAIN_PRIORITY: u32 = 6;
+
+fn main() {
+    // Patches the ESP-IDF runtime that std on ESP-IDF needs; it must run first.
+    sys::link_patches();
+
+    // The main loop carries every limit and the speed loop: it runs above the
+    // sensor threads (priority 5), sleeping a tick each pass so they still run.
+    // SAFETY: a FreeRTOS call on the calling task (a null handle).
+    unsafe {
+        sys::vTaskPrioritySet(core::ptr::null_mut(), MAIN_PRIORITY);
+    }
+
+    let firmware = env!("FIRMWARE_VERSION");
+    let reason = restart::reset_reason_name();
+    terminal::say!("boot protocol={} firmware={firmware} reset_reason={reason}", console::PROTOCOL);
+
+    // NVS holds the Wi-Fi settings once the stand has Wi-Fi; brought up now so
+    // that the partition is formatted from the first boot.
+    if let Err(error) = nvs::ensure_init() {
+        lines::warning("nvs", &error.to_string());
+    }
+
+    let peripherals = match Peripherals::take() {
+        Ok(peripherals) => peripherals,
+        Err(error) => {
+            lines::warning("boot", &format!("peripherals unavailable: {error}"));
+            return;
+        }
+    };
+    let pins = peripherals.pins;
+
+    // The DShot line first, so that GPIO52 is held low from the earliest moment.
+    let line = match Line::start() {
+        Ok(line) => Some(line),
+        Err(error) => {
+            lines::warning("dshot", &format!("the DShot line did not start: {error}"));
+            None
+        }
+    };
+
+    // The card: its own thread powers the slot's IO bank (the P4's LDO
+    // channel 4), mounts the card, then runs the card's jobs one at a time.
+    // The `card` line comes when the mount has ended (console::Stand::pass).
+    let card_jobs = match card::spawn(peripherals.ldo4) {
+        Ok(jobs) => Some(jobs),
+        Err(error) => {
+            lines::warning("card", &format!("the card's thread did not start: {error}"));
+            None
+        }
+    };
+
+    // The microphones' I2S buses (pinmap.md, "The microphones"): each clocks
+    // from now on and never stops, a microphone plugged in or not, as an
+    // INMP441 sends zeros for 85 ms after its clock starts (protocol.md,
+    // "Audio"). An empty socket reads zeros, which `probe` reports. Bus 2,
+    // the bottom's socket on GPIO31-33, first.
+    let mut microphones: [Option<Microphone>; 3] = [None, None, None];
+    let started = [
+        (2, microphone::start(peripherals.i2s2, pins.gpio31, pins.gpio32, pins.gpio33)),
+        (0, microphone::start(peripherals.i2s0, pins.gpio28, pins.gpio29, pins.gpio30)),
+        (1, microphone::start(peripherals.i2s1, pins.gpio49, pins.gpio50, pins.gpio51)),
+    ];
+    for (bus, result) in started {
+        match result {
+            Ok(started) => microphones[bus] = Some(started),
+            Err(error) => lines::warning("microphone", &format!("I2S bus {bus} did not start: {error}")),
+        }
+    }
+
+    // The internal I2C bus, and its owner.
+    let probes = match Bus::new(peripherals.i2c0, pins.gpio7, pins.gpio8) {
+        Ok(bus) => sensors::spawn_bus(bus),
+        Err(error) => {
+            lines::warning("i2c", &format!("the internal bus did not start: {error}"));
+            // A sender nobody listens to: every probe of the bus then says so.
+            std::sync::mpsc::channel().0
+        }
+    };
+
+    // The display: SPI2 on GPIO4 (clock), GPIO5 (data out) and GPIO37 (its
+    // SDO, read for its probe), its chip select on GPIO36 and its data/command
+    // line on GPIO38 (pinmap.md, "The display").
+    display::show(display::Shown::Start);
+    if let Err(error) = display::start(peripherals.spi2, pins.gpio4, pins.gpio5, pins.gpio37, pins.gpio36, pins.gpio38) {
+        lines::warning("display", &format!("SPI2 did not start: {error}"));
+    }
+
+    // The ESC's telemetry pad: UART1's receiver on GPIO34, no pull-up there
+    // (pinmap.md: none into the pad of an unpowered ESC).
+    let uart_config = UartConfig::new().baudrate(Hertz(115_200));
+    match UartRxDriver::new(peripherals.uart1, pins.gpio34, None::<AnyIOPin<'static>>, None::<AnyIOPin<'static>>, &uart_config) {
+        Ok(uart) => {
+            // SAFETY: a pad register's bit on the pin the UART now owns.
+            unsafe {
+                sys::gpio_pullup_dis(34);
+            }
+            sensors::spawn_esc_telemetry(EscTelemetry::new(uart));
+        }
+        Err(error) => lines::warning("esc_telemetry", &format!("UART1 did not start: {error}")),
+    }
+
+    // The DShot line's thread: high priority, on the second core, away from
+    // the console's and the buses' work.
+    if let Some(line) = line {
+        let configuration = ThreadSpawnConfiguration {
+            name: Some(c"dshot"),
+            stack_size: 6 * 1024,
+            priority: 20,
+            pin_to_core: Some(Core::Core1),
+            ..Default::default()
+        };
+        if let Err(error) = configuration.set() {
+            lines::warning("dshot", &format!("thread settings refused: {error}"));
+        }
+        // The size given to std as well: std's own default would override it.
+        let spawned = std::thread::Builder::new().stack_size(6 * 1024).spawn(move || line.run());
+        // Back to the defaults for any thread spawned after this one.
+        if let Err(error) = ThreadSpawnConfiguration::default().set() {
+            lines::warning("dshot", &format!("thread settings not restored: {error}"));
+        }
+        if let Err(error) = spawned {
+            lines::warning("dshot", &format!("the line's thread did not start: {error}"));
+        }
+    }
+
+    let mut console = terminal::Terminal::new();
+    let mut stand = console::Stand::new(probes, card_jobs, microphones);
+    let mut watch = restart::Watch::this_task(peripherals.twdt, WATCHDOG);
+    loop {
+        while let Some(line) = console.poll() {
+            stand.line(&line);
+        }
+        stand.pass();
+        watch.feed();
+        // One FreeRTOS tick: about a millisecond.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

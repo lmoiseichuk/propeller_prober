@@ -1,0 +1,52 @@
+[package]
+name = "firmware"
+version = "0.1.0"
+authors = ["Leonid Moiseichuk"]
+edition = "2021"
+license = "MIT"
+description = "propeller_prober's firmware for the FireBeetle 2 ESP32-P4"
+
+[[bin]]
+name = "propeller_prober"
+path = "src/main.rs"
+# No test harness on the board: libtest needs a host to report to.
+harness = false
+
+[dependencies]
+# One crate for all of ESP-IDF: esp-idf-svc re-exports esp-idf-hal as `hal`
+# and the raw bindings as `sys`, so the three can never disagree. 0.53 brings
+# esp-idf-sys 0.38, the one that builds ESP-IDF v5.5 for the P4.
+esp-idf-svc = "0.53"
+
+# From garden, the crates my projects share (the `garden` submodule):
+# the console's reader and command table, and `say!`;
+terminal = { path = "../garden/terminal" }
+# why the board last restarted, and the task watchdog on the main loop;
+restart = { path = "../garden/restart" }
+# the NVS partition, brought up at boot for the Wi-Fi settings to come;
+nvs = { path = "../garden/nvs" }
+# microseconds since boot, the time every line carries;
+machine = { path = "../garden/machine" }
+# civil dates, for the status line's clock.
+clock = { path = "../garden/clock" }
+
+# The display: what each screen shows is the `screen` crate's, drawn band by
+# band the same here and in its desktop preview; mipidsi drives the ILI9341.
+# Pinned exactly, as protocol.md names them and the preview measured them.
+screen = { path = "../crates/screen" }
+mipidsi = "=0.10.0"
+
+[build-dependencies]
+# Passes the link arguments esp-idf-sys computed on to this binary.
+embuild = "0.33"
+# The firmware version, `<major>.<minor>.<commit>`, as FIRMWARE_VERSION.
+buildstamp = { path = "../garden/buildstamp" }
+
+[profile.release]
+opt-level = "s"
+# Symbols for the panic backtraces; they never reach the flash.
+debug = true
+
+[profile.dev]
+# An unoptimised std build does not fit comfortably.
+opt-level = "z"

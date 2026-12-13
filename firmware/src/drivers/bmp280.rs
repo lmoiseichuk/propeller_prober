@@ -1,0 +1,155 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! The BMP280 of the DFRobot SEN0253, at 0x76: the room's pressure (doc/pinmap.md,
+//! "The SEN0253 and the SHT45"). Its own temperature serves only its
+//! compensation; the room's temperature is the SHT45's.
+
+use std::time::Duration;
+
+use esp_idf_svc::sys::EspError;
+
+use super::bus::Bus;
+
+pub const ADDRESS: u8 = 0x76;
+
+const CALIBRATION: u8 = 0x88;
+const CHIP_ID: u8 = 0xD0;
+const RESET: u8 = 0xE0;
+const CONTROL_MEASUREMENT: u8 = 0xF4;
+const CONFIG: u8 = 0xF5;
+const DATA: u8 = 0xF7;
+
+/// What a BMP280 answers from its chip id register.
+const BMP280_CHIP: u8 = 0x58;
+/// The word that resets it, written to RESET.
+const RESET_WORD: u8 = 0xB6;
+
+/// Normal mode (11), the pressure oversampled 16 times (101) and the
+/// temperature twice (010): the datasheet's "ultra high resolution" setting.
+const MEASUREMENT: u8 = (0b010 << 5) | (0b101 << 2) | 0b11;
+
+/// A measurement every 500 ms (t_sb 100) through its IIR filter at 4 (010);
+/// the board reads it once a second, the latest each time.
+const CONFIGURATION: u8 = (0b100 << 5) | (0b010 << 2);
+
+/// The data registers' content before the first measurement, or for a
+/// measurement it skipped.
+const SKIPPED: i32 = 0x80000;
+
+/// A BMP280 that answered, with its factory calibration.
+pub struct Bmp280 {
+    t1: f64,
+    t2: f64,
+    t3: f64,
+    p: [f64; 9],
+}
+
+/// What starting it found.
+pub enum Start {
+    Running(Bmp280),
+    /// Something answered at 0x76 that is not a BMP280: its chip id.
+    WrongPart(u8),
+}
+
+impl Bmp280 {
+    /// Check, reset and calibrate it, and set it measuring.
+    pub fn start(bus: &mut Bus) -> Result<Start, EspError> {
+        let chip = bus.register8(ADDRESS, CHIP_ID)?;
+        if chip != BMP280_CHIP {
+            return Ok(Start::WrongPart(chip));
+        }
+        bus.set_register8(ADDRESS, RESET, RESET_WORD)?;
+        // Its start-up after a reset is 2 ms.
+        std::thread::sleep(Duration::from_millis(5));
+
+        // The calibration: 24 bytes, little-endian words, T1 and P1 unsigned.
+        let mut bytes = [0u8; 24];
+        bus.write_read(ADDRESS, &[CALIBRATION], &mut bytes)?;
+        let unsigned = |index: usize| u16::from_le_bytes([bytes[index], bytes[index + 1]]) as f64;
+        let signed = |index: usize| i16::from_le_bytes([bytes[index], bytes[index + 1]]) as f64;
+        let device = Bmp280 {
+            t1: unsigned(0),
+            t2: signed(2),
+            t3: signed(4),
+            p: [
+                unsigned(6),
+                signed(8),
+                signed(10),
+                signed(12),
+                signed(14),
+                signed(16),
+                signed(18),
+                signed(20),
+                signed(22),
+            ],
+        };
+
+        // CONFIG first, while it still sleeps after the reset: the datasheet
+        // says a write to it in normal mode may be ignored.
+        bus.set_register8(ADDRESS, CONFIG, CONFIGURATION)?;
+        bus.set_register8(ADDRESS, CONTROL_MEASUREMENT, MEASUREMENT)?;
+        Ok(Start::Running(device))
+    }
+
+    /// The latest measurement: the pressure in Pa, or `None` while it has none
+    /// yet.
+    pub fn read(&self, bus: &mut Bus) -> Result<Option<f32>, EspError> {
+        let mut data = [0u8; 6];
+        bus.write_read(ADDRESS, &[DATA], &mut data)?;
+        // Each value is 20 bits: a most significant byte, a byte, and four
+        // bits at the top of the third.
+        let pressure_raw = ((data[0] as i32) << 12) | ((data[1] as i32) << 4) | ((data[2] as i32) >> 4);
+        let temperature_raw = ((data[3] as i32) << 12) | ((data[4] as i32) << 4) | ((data[5] as i32) >> 4);
+        if pressure_raw == SKIPPED || temperature_raw == SKIPPED {
+            return Ok(None);
+        }
+        Ok(self.compensate(pressure_raw as f64, temperature_raw as f64))
+    }
+
+    /// The self-test: what answers at 0x76 is a BMP280, it still measures as
+    /// set, and its pressure is one a room can have. `None` when all is well.
+    pub fn probe(&self, bus: &mut Bus) -> Option<String> {
+        match bus.register8(ADDRESS, CHIP_ID) {
+            Ok(BMP280_CHIP) => {}
+            Ok(other) => return Some(format!("chip id 0x{other:02X}, not a BMP280's 0x58")),
+            Err(error) => return Some(format!("not answering at 0x76: {error}")),
+        }
+        match bus.register8(ADDRESS, CONTROL_MEASUREMENT) {
+            Ok(MEASUREMENT) => {}
+            Ok(other) => return Some(format!("control 0x{other:02X}, not the board's 0x{MEASUREMENT:02X}: it was reset")),
+            Err(error) => return Some(format!("control unread: {error}")),
+        }
+        match self.read(bus) {
+            Ok(Some(pressure)) if (30_000.0..=110_000.0).contains(&pressure) => None,
+            Ok(Some(pressure)) => Some(format!("pressure {pressure:.0} Pa, outside 30-110 kPa")),
+            Ok(None) => Some("no measurement yet".to_string()),
+            Err(error) => Some(format!("data unread: {error}")),
+        }
+    }
+
+    /// The datasheet's compensation in floating point (its section 8.1), the
+    /// temperature first, as the pressure's needs its `t_fine`.
+    fn compensate(&self, pressure_raw: f64, temperature_raw: f64) -> Option<f32> {
+        let first = (temperature_raw / 16384.0 - self.t1 / 1024.0) * self.t2;
+        let second = (temperature_raw / 131072.0 - self.t1 / 8192.0).powi(2) * self.t3;
+        let t_fine = first + second;
+
+        let p = &self.p;
+        let mut var1 = t_fine / 2.0 - 64000.0;
+        let mut var2 = var1 * var1 * p[5] / 32768.0;
+        var2 += var1 * p[4] * 2.0;
+        var2 = var2 / 4.0 + p[3] * 65536.0;
+        var1 = (p[2] * var1 * var1 / 524288.0 + p[1] * var1) / 524288.0;
+        var1 = (1.0 + var1 / 32768.0) * p[0];
+        // A zero here would divide by zero: the datasheet returns nothing.
+        if var1 == 0.0 {
+            return None;
+        }
+        let mut pressure = 1048576.0 - pressure_raw;
+        pressure = (pressure - var2 / 4096.0) * 6250.0 / var1;
+        var1 = p[8] * pressure * pressure / 2147483648.0;
+        var2 = pressure * p[7] / 32768.0;
+        pressure += (var1 + var2 + p[6]) / 16.0;
+        Some(pressure as f32)
+    }
+}

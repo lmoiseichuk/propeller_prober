@@ -64,8 +64,9 @@ direction ([below](#first-turns-and-stops)), since MOTOR_PLUG fixes the leads' o
 to coast where the firmware offers that, otherwise brake on stop and complementary PWM off; any
 other brake off; sine start-up off, as AM32 reports no speed while it turns the motor that way,
 which the `no_rotation` stop ([protocol.md](protocol.md#limits)) would take for a motor that does
-not turn; the beacon off, to keep the silence recordings silent; a current limit near the charger's
-current at 9 V, if offered. Write them, read them back, then the charger out and the leads back on
+not turn; the beacon off, to keep the silence recordings silent; telemetry on a timer off, where
+offered, as the board asks for each packet ([pinmap.md](pinmap.md#the-esc-and-the-motor)); a
+current limit near the charger's current at 9 V, if offered. Write them, read them back, then the charger out and the leads back on
 their pins. **Leaves in config.json:** the version and these settings, on the device page.
 
 An unarmed AM32 ESC that gets no frame for 2 s restarts and plays its 0.6 s start-up tune at every
@@ -144,7 +145,7 @@ low by `throttle_manual_max`; `set current_max_ma=1000` after each `arm` stops a
 | The charger out, MOTOR_PLUG latched: a bench supply set to 1 V and 1 A across each pair of the ESC's motor pads, a meter's millivolts on the same two pads | the three alike, about 400 mV (an estimate): their mean, in ohms at 1 A, typed on the device page as `resistance_ohm` | one higher: a poor contact in the plug or a joint |
 | Plug the charger in ten times, a few seconds apart | each time the voltmeter at 9 V, the ESC's tones once, no second set within about a second (later repeats, about every 2.6 s, are AM32 without frames: [the ESC's settings](#the-escs-settings)), and `supply_setting_v=9` in the `status` line | a second set within a second, a lower voltage or a restart: the trigger does not reach its setting with the ESC's capacitor on the rail ([the fix](pinmap.md#power)) |
 | `status` | `state=idle`; `supply_mv` at the charger's voltage; `current_ma` about 15-40, the ESC's idle current (an estimate) | no voltage: the INA226's wiring; ten times the current: the module's R100 still on; negative: its IN+ and IN- swapped |
-| `arm` | `ok arm`; after `show telemetry=on status=on`, `good_replies` about 50 in each `telemetry` line, `bad_replies` near 0 | `esc_silent`: the DShot lead, then, if frames leave and no reply decodes, the pull-up of [pinmap.md](pinmap.md#the-esc-and-the-motor); `supply`: no setting matches the voltage |
+| `arm` | `ok arm`; after `show telemetry=on status=on`, `good_replies` about 50 in each `telemetry` line, `bad_replies` near 0; in each line too, `esc_temperature_c` near the room's temperature and `esc_voltage_mv` within a few hundred millivolts of `supply_mv` | `esc_silent`: the DShot lead, then, if frames leave and no reply decodes, the pull-up of [pinmap.md](pinmap.md#the-esc-and-the-motor); `supply`: no setting matches the voltage; the `esc_` values `-` and an `esc_telemetry_silent` warning: the telemetry lead on row 34, or its return |
 | `throttle value=40`, then up by 20 to the lowest throttle that turns the motor steadily | smooth; about 18,000 electrical RPM at 10 % if the motor has 7 pole pairs (an estimate); the current well under the seller's no-load 0.5 A; the cell's reading as with the motor still | stutters or will not start: a phase lead (a `no_rotation` stop if it will not start); near 1 A: something drags; the cell's reading moves: a lead pulls on the cell |
 | The lowest throttle at which the bare motor holds its electrical speed within about 1 % for 10 s | it holds: note that speed for [the pole count](#the-pole-count) | no steady low speed: a poor joint in the phase leads |
 | With the charger out, tape a light thread to the support so that its free end rests on the bell; the cage home, the charger in, the motor at that speed | the thread dragged counter-clockwise seen from above, through the lid, the way a usual propeller turns ([stand.md](stand.md#the-propeller-mount)) | the other way: "Reversed" ticked at [the ESC's settings](#the-escs-settings), then this row again |

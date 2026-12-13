@@ -40,7 +40,7 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | perfboard, about 90 × 150 mm | | 1 | its wires reach the IO board's pins as Dupont jumper wires |
 | 2.8-inch 240 × 320 SPI display, ILI9341, no touch, with an SD socket (LCDwiki's MSP2806 type) | DISPLAY | 1 | 3.3 V only: no regulator fitted, its VCC feeds the panel; the SD socket unused |
 | 10 kΩ resistor, and a 1 µF ceramic capacitor | RESET_RESISTOR, RESET_CAPACITOR | 1 each | the display's power-on reset, at its header |
-| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 45 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SHT45's lead |
+| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 47 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SHT45's lead |
 | propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920; or the MECCANIXITY 2 mm × 4.7 mm, a pack of two (Amazon B0D17G2S44); or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
 | printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's clip and groove; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's slot, open above and below ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees; for [calibrating the cell](bringup.md#calibrating-the-load-cell), a rest, a column standing on the base under the seat's floor, clear of the probe, with a boss on its top that enters the floor's opening, and a light pan, a propeller's hub ([stand.md](stand.md#the-propeller-mount)) rising in a cup over the nut, the weight standing on its flat top, which has a hole for the nut driver |
 | M3 brass heat-set inserts and M3 × 10 screws | | 16 each | 2 the seat on the cell's free end, 8 the electronics' tray, 4 the display on its stand, 2 the stand on the perfboard |
@@ -223,23 +223,24 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 
 ![The ESC wiring](wiring_esc.svg)
 
-*The ESC with its capacitor, the signal line from the board and the phase leads to the motor.*
+*The ESC with its capacitor, the signal lines from the board and the phase leads to the motor.*
 
 1. Solder the capacitor across the ESC's LiPo+ and LiPo- pads on its own short leads, its stripe
    to LiPo-. The ESC's positive supply waits for [stage 6](#6-the-ina226).
-2. Wire the signal wire and its ground return, twisted together, as
-   [pinmap.md's ESC section](pinmap.md#the-esc-and-the-motor) lists.
+2. Wire the two signal wires, DShot to PWM and the telemetry from TLM, each twisted with its own
+   ground return, as [pinmap.md's ESC section](pinmap.md#the-esc-and-the-motor) lists; the LED pad
+   stays empty.
 3. Solder short phase wires to the ESC's motor pads and MOTOR_PLUG's female pigtail onto them, in
    any order, under heat-shrink; tie them at the perfboard's edge and join the plug, latched.
 
 - **Check:** with everything unplugged, the ESC's LiPo+ to LiPo- on the ohms range: a reading that
   climbs as the capacitor charges, never a short.
-- **Check:** the signal wire reads 0 Ω end to end and open to every other pin; its return reads 0 Ω
-  to the board's GND.
+- **Check:** each signal wire reads 0 Ω end to end and open to every other pin, the other signal
+  wire's included; each return reads 0 Ω to the board's GND.
 - **Check:** MOTOR_PLUG latched, the three pairs of phases read alike at the ESC's motor pads.
 - **Tip:** a wrong direction is set right in [the ESC's settings](bringup.md#the-escs-settings).
-- **Tip:** the signal and its return are Dupont jumpers on the board's pins: setting the ESC takes
-  them off there ([bringup.md](bringup.md#the-escs-settings)).
+- **Tip:** the DShot wire and its return are Dupont jumpers on the board's pins: setting the ESC
+  takes them off there, the telemetry's staying on ([bringup.md](bringup.md#the-escs-settings)).
 - **Tip:** outside the channel, keep the phase leads away from the sensors' leads, the SDP810's too.
 
 ## 6. The INA226

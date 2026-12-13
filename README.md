@@ -26,7 +26,8 @@ level, and compares the experiment with a base, any saved experiment
 ## The hardware
 
 - **Drive:** a C10 brushless outrunner, sold as MM1404A, on a Lumenier Razor Pro AM32 ESC, which
-  reports the motor's speed back over bidirectional DShot.
+  reports the motor's speed back over bidirectional DShot, and its own temperature on its telemetry
+  pad.
 - **Thrust:** a TAL221 100 g bar load cell, read by an HX711.
 - **Power:** an INA226 on the ESC's supply: the voltage, and the current of the ESC and the motor.
 - **Sound:** three I2S MEMS microphones (INMP441 class) on the cage's wall, one at each height, each

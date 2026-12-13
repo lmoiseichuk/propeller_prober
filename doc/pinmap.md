@@ -33,6 +33,7 @@ white S-). Heavy leads are 0.5 mm² (20 AWG) or thicker.
 | GPIO31 | I2S bus 2, bit clock (SCK) | MIC_BOTTOM_SOCKET.SCK |
 | GPIO32 | I2S bus 2, word select (WS) | MIC_BOTTOM_SOCKET.WS |
 | GPIO33 | I2S bus 2, data in (SD) | MIC_BOTTOM_SOCKET.SD |
+| GPIO34 | the ESC's telemetry in: UART1's RX, 115200 baud | ESC.TLM |
 | GPIO36 | the display's chip select (CS), held high through reset by the board's pull-up | DISPLAY.CS |
 | GPIO38 | the display's data or command select (DC); UART0's RX, so the console runs on USB Serial/JTAG only | DISPLAY.DC |
 | GPIO49 | I2S bus 1, bit clock (SCK) | MIC_TOP_SOCKET.SCK |
@@ -46,12 +47,12 @@ GPIO7 and GPIO8 are the P4's I2C controller 0, GPIO22 and GPIO23 its controller 
 parts on neither. GPIO4 and GPIO5 are the pad JTAG's MTMS and MTDO, idle with JTAG on USB. Of the
 strapping pins
 ([ESP32-P4 datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-p4_datasheet_en.pdf),
-tables 3-3 and 3-7), GPIO36 is read only with BOOT held, and GPIO38 only with GPIO35 and GPIO36 both
-low, which the board's pull-up on GPIO36 (its R3) rules out while nothing pulls GPIO36 low at reset;
-GPIO35 is BOOT, read for its 5 s hold with its own pull-up on, the board's R24 not fitted: never
-loaded. Spare: GPIO34, a strapping pin read only with an eFuse never burnt; GPIO37, the UART port's
-37/T, where the ROM prints at every boot (never shorted); and GPIO48, on the card's IO supply (only
-a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
+tables 3-3 and 3-7), GPIO34 is read only with an eFuse never burnt, so the ESC may hold it at reset;
+GPIO36 is read only with BOOT held, and GPIO38 only with GPIO35 and GPIO36 both low, which the
+board's pull-up on GPIO36 (its R3) rules out while nothing pulls GPIO36 low at reset; GPIO35 is
+BOOT, read for its 5 s hold with its own pull-up on, the board's R24 not fitted: never loaded.
+Spare: GPIO37, the UART port's 37/T, where the ROM prints at every boot (never shorted); and GPIO48,
+on the card's IO supply (only a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
 microphone), GPIO6, GPIO14 to GPIO19 and GPIO54 (Wi-Fi), GPIO24 and GPIO25 (USB) and GPIO39 to
 GPIO45 (the card).
 
@@ -101,6 +102,15 @@ to the GND pin beside GPIO52 on its row, twisted with the signal as far as the p
 firmware holds the line low while the ESC is unpowered ([protocol.md](protocol.md#states)). If the
 ESC's replies do not decode, add a 1 kΩ pull-up from the signal to 3.3 V on the perfboard.
 
+GPIO34 hears the ESC's telemetry pad, TLM: a 10-byte packet at 115200 baud, sent by AM32 whenever a
+DShot frame sets its telemetry bit, which the firmware does once a telemetry line
+([protocol.md](protocol.md#telemetry-and-status-lines)). It holds the ESC's temperature, which
+nothing else on the stand measures, and its voltage, current, consumption and speed, which the
+INA226 and the DShot replies measure finer. Of the spares, GPIO37 would pass the ROM's boot print
+to the pad and GPIO48 is on the card's supply. AM32 drives the line only while it sends and holds
+it up with its own pull-up between packets, so GPIO34 takes no pull-up and puts no current into the
+pad of an unpowered ESC. Its return is a wire of its own, as the DShot signal's is.
+
 | from | through | to | colour | note |
 |---|---|---|---|---|
 | CAPACITOR.+ | | ESC.LiPo+ | red | the capacitor's own lead, as short as it goes |
@@ -110,6 +120,8 @@ ESC's replies do not decode, add a 1 kΩ pull-up from the signal to 3.3 V on the
 | ESC.C | MOTOR_PLUG.C | MOTOR.C | brown | heavy lead, as A |
 | P4.GPIO52 | | ESC.PWM | orange | row 52's IO pin; under 0.2 m, twisted with the next |
 | P4.GND | | MINI360.OUT- | black | row 52's GND pin: the signal's return |
+| P4.GPIO34 | | ESC.TLM | blue | row 34's IO pin; under 0.2 m, twisted with the next |
+| P4.GND | | MINI360.OUT- | black | row 34's GND pin: the telemetry's return |
 
 ## The INA226
 

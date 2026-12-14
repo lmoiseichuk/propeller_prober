@@ -935,8 +935,8 @@ const NOISE_LARGEST_KB: usize = 102_400;
 
 /// **`GET /noise?kb=<n>`**: n KB (1 MB without `kb`) of one byte repeated, sent from internal
 /// RAM at full speed by the download thread. The radio's sending alone, with no card and no
-/// file system: the test of the memory corruption that sustained Wi-Fi sending brings on
-/// (cache_guard.rs). A download as any other: refused while a recording or an experiment
+/// file system: a board's load test for the memory corruption the first board showed under
+/// Wi-Fi traffic, which was its silicon's (cache_guard.rs, README). A download as any other: refused while a recording or an experiment
 /// holds the card (409) and while another download runs (503), and the server's own task
 /// stays free for the WebSockets meanwhile.
 unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
@@ -2067,9 +2067,8 @@ fn stream(request: *mut sys::httpd_req_t, path: &Path, attachment: bool, piece: 
 }
 
 /// **`/noise`'s bytes**, on the download thread: its head, with the exact
-/// length, then the piece filled with one byte and sent again and again,
-/// with no pause: unlike a file's, there is no card read for the radio to
-/// keep apart from.
+/// length, then the piece filled with one byte and sent again and again:
+/// the radio's sending alone, with no card read between the sends.
 fn stream_noise(request: *mut sys::httpd_req_t, kb: usize, piece: &mut [u8]) -> Streamed {
     let length = kb * 1024;
     let head = format!(

@@ -1,8 +1,9 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **The cache guard**: the C component `components/cache_guard` watches canary lines of the
-//! data cache for dirty data lost without a write-back, the memory corruption the Wi-Fi brings
-//! on, and can make every invalidation of internal RAM and PSRAM write back first. This module
+//! data cache for dirty data lost without a write-back, which the first board's memory
+//! corruption under Wi-Fi traffic was taken for (it was that board's silicon, README), and can
+//! make every invalidation of internal RAM and PSRAM write back first. This module
 //! is its Rust face: start it, switch the guard, read its counters (the `cache` command).
 
 /// The component's counters: `cache_guard_stats_t` in `cache_guard.h`, field for field and in

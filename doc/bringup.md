@@ -257,7 +257,7 @@ page accepts ([protocol.md](protocol.md#points)), 1,500 RPM steps, down leg offs
 | points.csv's `cell_deviation` | near the motor-still value, about 35 counts | rising with speed: the phase leads near the cell's lead |
 | kv, which the baseline sets | within about 10 % of the motor's rating | 12-17 % off: the pole count |
 | The files | a WAV file for every dwell and position, a vibration file for every dwell, and both for the silence; no `card_error` | [the card](#before-the-first-run) |
-| The ZIP from the experiments page, timed, with `average duration_ms=10000` and 10 s recorded meanwhile | about 3 MB/s ([protocol.md](protocol.md#download)); the deviation and the spectra as with the radio idle | under 1 MB/s: a weak signal, or take the card to a reader; more noise: a lower `power_dbm` |
+| The ZIP from the experiments page, timed, with `average duration_ms=10000` and 10 s recorded meanwhile | about 940 KB/s ([protocol.md](protocol.md#download)); the deviation and the spectra as with the radio idle | well under it, about 500 KB/s or less: a weak signal, or take the card to a reader; more noise: a lower `power_dbm` |
 | The analyzer on the ZIP | its check of the board's means passes ([analysis.md](analysis.md#the-analyzer)) | the board's numbers are not trusted until they agree |
 | `clients` | each page's `longest_gap_ms` under 1,000 | longer: a busy channel, or a device's power saving |
 | The motor, the charger out | warm, not hot | over about 50 °C: longer pauses between runs |

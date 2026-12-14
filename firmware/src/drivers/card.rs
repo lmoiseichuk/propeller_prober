@@ -175,14 +175,12 @@ const HOST_FLAG_DDR: u32 = 1 << 4;
 const HOST_FLAG_DEINIT_ARG: u32 = 1 << 5;
 /// **A permanent buffer for every transfer whose buffer is not DMA's**:
 /// ESP-IDF 5.5.5 otherwise allocates a temporary one for each such transfer
-/// and frees it at once, and a transfer ends when the controller says its
-/// data is over, before its DMA engine has made its last writes. With the
-/// card alone the freed block came straight back for the next transfer;
-/// with the C6's traffic between, lwIP and esp_hosted took it for their own
-/// objects, which those late writes then overwrote: a crash within 10-30 s
-/// of a download at full speed. FatFs reads and writes its FAT and folders
-/// through its one-sector window, one such transfer each, thousands in the
-/// boot's free-space scan alone. The buffer lives as long as the card.
+/// and frees it at once. FatFs reads and writes its FAT and folders through
+/// its one-sector window, one such transfer each, thousands in the boot's
+/// free-space scan alone: one buffer for all of them spares a malloc and a
+/// free each. It went in when the first board's crashes under downloads
+/// were blamed on those freed blocks, which turned out to be that board's
+/// silicon (README). The buffer lives as long as the card.
 const HOST_FLAG_ALLOC_ALIGNED_BUF: u32 = 1 << 6;
 /// The P4's own pull-ups on CMD and D0 to D3, beside the board's 51 kΩ ones.
 const SLOT_FLAG_INTERNAL_PULLUP: u32 = 1 << 0;

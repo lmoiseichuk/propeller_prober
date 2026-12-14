@@ -8,7 +8,7 @@
 // would keep the STOP bar from being pressed, so Restart asks inline.
 
 import * as connection from "../connection.js";
-import { shown, numberOf, lineRefusal, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes } from "../lines.js";
+import { parseLine, shown, numberOf, lineRefusal, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes } from "../lines.js";
 
 const element = (id) => document.getElementById(id);
 const parameters = new Map();    // by name, in the board's order: each row's values and elements
@@ -357,8 +357,21 @@ function fillNetworkForm(line) {
   }
 }
 
+/** The settings kept for the next restart as a line of their own (name, channel, power_dbm,
+ *  address), read from a `wifi status` that names them: firmware from 2026-12-14 adds
+ *  kept_name, kept_channel, kept_power_dbm and kept_address while a restart is pending. null
+ *  when the line does not, as older firmware's does not. */
+function keptFromStatus(line) {
+  const channel = shown(line, "kept_channel");
+  if (channel === "-") {
+    return null;
+  }
+  const text = `kept name=${shown(line, "kept_name")} channel=${channel} power_dbm=${shown(line, "kept_power_dbm")} address=${shown(line, "kept_address")}`;
+  return parseLine(text);
+}
+
 /** A restart waits for settings this page did not keep itself (kept before a reload, or by
- *  another client), and `wifi status` names only the settings in use. */
+ *  another client), and `wifi status` did not name them. */
 function keptSettingsUnknown() {
   return shown(networkInUse, "restart_pending") === "yes" && networkKept === null;
 }
@@ -377,10 +390,20 @@ async function loadNetwork() {
   if (!pending) {
     // Nothing waits for a restart: what is kept is what is in use.
     networkKept = null;
+  } else {
+    // The board names what the restart takes: that, rather than what this page last kept,
+    // which another client may have changed since.
+    const kept = keptFromStatus(reply.line);
+    if (kept !== null) {
+      networkKept = kept;
+    }
   }
   let next = "";
   if (pending && networkKept !== null) {
     next = ` Kept for the next restart: ${networkWords(networkKept)}.`;
+    if (shown(reply.line, "passphrase_changes") === "yes") {
+      next += " The passphrase changes too.";
+    }
   } else if (pending) {
     next = " Other settings wait for the next restart, and this firmware does not say which: Keep sends every field below, so that the restart takes what they show; the passphrase stays as kept unless one is typed.";
   }

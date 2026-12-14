@@ -155,8 +155,8 @@ cd tools && python3 -B -m unittest test_analyze             # the analyzer, on f
 The pages are the files under firmware/pages/, compressed into the image when it is built; the
 plain console page at `/console` needs none of them. `tools/pages.py` serves them from disk and
 relays the WebSocket to the stand, so that a page can be changed and reloaded without a flash
-(`tools/pages_selftest.py` checks the proxy); `/assets/tests.html` runs the pages' own checks in a
-browser.
+(`tools/pages_selftest.py` checks the proxy, `tools/check_pages.py` the scripts as far as a
+computer with no browser can); `/assets/tests.html` runs the pages' own checks in a browser.
 
 The port is the board's `/dev/serial/by-id/` path, and only a board named in `devices.list` at
 the repository's root is opened (garden's `devices.list.example` gives the format).

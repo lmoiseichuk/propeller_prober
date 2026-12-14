@@ -147,6 +147,8 @@ tools/console.py <port>                  # the USB console: type commands; Ctrl-
 telnet 192.168.71.1                      # the same console over the stand's Wi-Fi
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
+tools/analyze.py <pack.zip|folder|wav> ... --out analysis   # the host's analysis: report.html, CSV, JSON
+cd tools && python3 -B -m unittest test_analyze             # the analyzer, on fake_experiment.py's runs
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the

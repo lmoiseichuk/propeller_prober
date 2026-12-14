@@ -1,0 +1,1352 @@
+#!/usr/bin/env python3
+
+# propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+
+"""The host analyzer's tests: tools/analyze.py against experiments tools/fake_experiment.py makes.
+
+    python3 -B -m unittest tools/test_analyze.py               # from the repository's root
+    python3 -B -m unittest tools.test_analyze.WindowRules      # one class
+
+Every experiment here is synthetic and its every mean and level known (fake_experiment.py says
+how), so each test can say what the analyzer must find: the experiments in a folder and in a
+pack; the board's check passing on a correct folder and naming the window and the quantity of a
+number changed in points.csv; the A-weighted level of a tone of known amplitude, and of sound
+whose history the board's filter heard and no file holds; protocol.md's window rules at their
+edges, against a fake board one microsecond wrong at each; an experiment a reset cut and a retry
+resumed, in each shape its second boot's clock can take; each file's header and format; the
+verdict, never "trusted" when a number could not be checked; a dry run marked in every output,
+and a name holding `dry_` not taken for one; missing parts giving empty columns and no error; the
+report folder's files, and an output folder that would overwrite an input refused. Each class makes
+its folders in a temporary folder of its own and removes it afterwards.
+"""
+import csv
+import dataclasses
+import io
+import json
+import math
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+import wave
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+
+import numpy
+from scipy import signal
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import analyze  # noqa: E402  (this folder's, loaded after the path is set)
+import fake_experiment  # noqa: E402
+
+#: The window the tests change a number in: sweep 1's up leg, its second point.
+SECOND_POINT = "sweep 1, up leg, point 2 (4000 RPM)"
+
+
+def quiet_setup(**changes):
+    """The fake's default setup with one microphone, which keeps a test's files small, and `changes`."""
+    return dataclasses.replace(fake_experiment.Setup(microphones=("bottom",)), **changes)
+
+
+def rewrite_points(folder, change):
+    """**Change points.csv in place**: `change(row)` edits a row, a dict by the header's names."""
+    path = os.path.join(folder, "points.csv")
+    with open(path, newline="") as file:
+        reader = csv.DictReader(file)
+        header = reader.fieldnames
+        rows = list(reader)
+    for row in rows:
+        change(row)
+    with open(path, "w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=header, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def rewrite_rows(path, change):
+    """**Change a CSV file in place**: `change(rows)` takes its rows, the header first, as lists,
+    and returns the rows to write."""
+    with open(path, newline="") as file:
+        rows = list(csv.reader(file))
+    with open(path, "w", newline="") as file:
+        csv.writer(file, lineterminator="\n").writerows(change(rows))
+
+
+def board_level(before, window):
+    """**The level the board's filter gives a window** after running over `before` first, as it
+    runs from boot: the truth the analyzer, which has only the window, is held to."""
+    sections, gain = analyze.board_a_weighting()
+    filtered = signal.sosfilt(sections, numpy.concatenate([before, window])) * gain
+    return analyze.level_db(float(numpy.mean(filtered[-len(window):] ** 2)))
+
+
+def is_second_point(row):
+    return row["kind"] == "dwell" and row["leg"] == "up" and row["index"] == "2"
+
+
+def tone(frequency_hz, amplitude, seconds=1.0, rate_hz=48_000):
+    """A sine of `amplitude` counts, rounded to whole counts as a file holds it."""
+    times = numpy.arange(int(seconds * rate_hz)) / rate_hz
+    return numpy.round(amplitude * numpy.sin(2.0 * math.pi * frequency_hz * times)).astype(numpy.int64)
+
+
+def run_main(arguments):
+    """analyze.main with its printing caught: (exit status, what it printed). argparse's own exit,
+    a command-line mistake, comes back as its status too."""
+    printed = io.StringIO()
+    with redirect_stdout(printed), redirect_stderr(io.StringIO()):
+        try:
+            status = analyze.main(arguments)
+        except SystemExit as leaving:
+            status = leaving.code
+    return status, printed.getvalue()
+
+
+class Temporary(unittest.TestCase):
+    """A temporary folder for the class's experiments, removed after its last test."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.mkdtemp(prefix="analyzer_test_")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
+    def copy_of(self, made, name):
+        """A copy of an experiment's folder to change, under a parent of its own: the id stays."""
+        parent = os.path.join(self.folder, name)
+        copied = os.path.join(parent, made.id)
+        shutil.copytree(made.folder, copied)
+        return copied
+
+
+class FindingExperiments(Temporary):
+    """**The analyzer finds the experiments in a folder and in a pack**, and loose recordings."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        card = os.path.join(cls.folder, "card")
+        experiments = os.path.join(card, "experiments")
+        os.makedirs(experiments)
+        # The device's config.json at the card's root is not an experiment's.
+        with open(os.path.join(card, "config.json"), "w") as file:
+            json.dump({"parameters": {"pole_pairs": 7}}, file)
+        setup = quiet_setup()
+        cls.base = fake_experiment.make_experiment(experiments, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(experiments, dataclasses.replace(setup, base=cls.base.id))
+        os.makedirs(os.path.join(card, "manual"))
+        fake_experiment.write_audio(os.path.join(card, "manual", "31_bottom.wav"), tone(1000.0, 42_042.6))
+        cls.card = card
+        cls.pack = fake_experiment.write_pack(os.path.join(cls.folder, "pack.zip"), [cls.base.folder, cls.made.folder])
+        cls.board_pack = fake_experiment.write_pack(os.path.join(cls.folder, "board_pack.zip"),
+                                                    [cls.base.folder, cls.made.folder], index_style="board")
+
+    def test_one_experiment_s_folder(self):
+        inputs = analyze.find_inputs([self.made.folder])
+        self.assertEqual([files.leaf for files in inputs.experiments], [self.made.id])
+        self.assertEqual(inputs.recordings, [])
+        inputs.close()
+
+    def test_a_card_s_folder(self):
+        inputs = analyze.find_inputs([self.card])
+        self.assertEqual(sorted(files.leaf for files in inputs.experiments), sorted([self.base.id, self.made.id]))
+        self.assertEqual([recording.name for recording in inputs.recordings], ["31_bottom.wav"])
+        self.assertEqual(inputs.problems, [])
+        inputs.close()
+
+    def test_a_pack(self):
+        inputs = analyze.find_inputs([self.pack])
+        self.assertEqual(sorted(files.leaf for files in inputs.experiments), sorted([self.base.id, self.made.id]))
+        self.assertEqual(inputs.pack_bases, {self.made.id: self.base.id})
+        self.assertEqual(inputs.recordings, [])
+        self.assertEqual(inputs.problems, [])
+        inputs.close()
+
+    def test_a_pack_s_experiments_are_checked_as_a_folder_s(self):
+        analysis = analyze.analyze([self.pack])
+        verdicts = {experiment.id: outcome["verdict"] for experiment, outcome in analysis.experiments}
+        self.assertEqual(verdicts, {self.base.id: "passed", self.made.id: "passed"})
+        experiment = [experiment for experiment, _ in analysis.experiments if experiment.id == self.made.id][0]
+        self.assertEqual((experiment.base, experiment.base_source), (self.base.id, "the pack's index.json"))
+
+    def test_the_board_s_shorter_index_json(self):
+        # firmware/src/pack.rs lists only each id and its config: the base then comes from config.json.
+        analysis = analyze.analyze([self.board_pack])
+        experiment = [experiment for experiment, _ in analysis.experiments if experiment.id == self.made.id][0]
+        self.assertEqual((experiment.base, experiment.base_source), (self.base.id, "config.json"))
+
+    def test_the_same_experiment_twice_is_read_once(self):
+        analysis = analyze.analyze([self.card, self.pack])
+        self.assertEqual(len(analysis.experiments), 2)
+        # A second copy is a note, not a problem: nothing is wrong with either.
+        self.assertEqual(analysis.problems, [])
+        self.assertEqual(len(analysis.notes), 2)
+        self.assertTrue(all("this copy is left out" in note for note in analysis.notes))
+
+    def test_a_path_that_is_none_of_them(self):
+        text = os.path.join(self.folder, "notes.txt")
+        with open(text, "w") as file:
+            file.write("not an experiment\n")
+        inputs = analyze.find_inputs([text, os.path.join(self.folder, "missing")])
+        self.assertEqual(len(inputs.problems), 2)
+        self.assertEqual(inputs.experiments, [])
+
+
+class TheBoardsCheck(Temporary):
+    """**The check of the board's numbers** passes on a correct folder, and names the window and
+    the quantity of any number of points.csv that a file disagrees with."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made = fake_experiment.make_experiment(cls.folder, fake_experiment.Setup(vibration=True))
+
+    def analyze_one(self, folder):
+        analysis = analyze.analyze([folder])
+        self.assertEqual(len(analysis.experiments), 1)
+        return analysis.experiments[0]
+
+    def test_a_correct_folder_passes(self):
+        experiment, outcome = self.analyze_one(self.made.folder)
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(outcome["verdict"], "passed")
+        compared = {entry["quantity"] for entry in outcome["comparisons"] if entry["verdict"] == "agrees"}
+        # Every quantity of points.csv a file gives is compared, with the two flags the lines give.
+        self.assertEqual(compared, set(analyze.QUANTITIES) | {"flags (throttle_limited)", "flags (zero_drift)"})
+
+    def test_the_means_are_the_fake_s_known_numbers(self):
+        experiment, _ = self.analyze_one(self.made.folder)
+        rows = {row.label: row for row in experiment.rows}
+        for window in self.made.windows:
+            row = rows[window.label()]
+            known = self.made.means[window.label()]
+            if window.kind == "dwell":
+                # The speed's pattern is balanced by its weights: the weighted mean is the target.
+                self.assertAlmostEqual(row.recomputed["rpm"], window.target_rpm, delta=1e-6)
+            # Each counted sample's pattern sums to 0 about the window's own values.
+            self.assertEqual(row.recomputed["cell_mean"], window.cell)
+            self.assertAlmostEqual(row.recomputed["supply_v"], window.bus * 0.00125, delta=1e-12)
+            self.assertAlmostEqual(row.recomputed["current_a"], window.shunt * 0.00025, delta=1e-12)
+            for quantity in ("samples", "thrust_g", "power_w", "power_less_idle_w", "esc_temperature_c", "wake_pa"):
+                if known[quantity] is None:
+                    self.assertIsNone(row.recomputed[quantity], f"{window.label()} {quantity}")
+                else:
+                    self.assertAlmostEqual(row.recomputed[quantity], known[quantity], delta=1e-9,
+                                           msg=f"{window.label()} {quantity}")
+
+    def test_one_changed_mean_is_named_by_its_window_and_quantity(self):
+        folder = self.copy_of(self.made, "changed_power")
+
+        def raise_power(row):
+            if is_second_point(row):
+                # 0.1 %: ten times the check's 0.01 %.
+                row["power_w"] = fake_experiment.six_significant_digits(float(row["power_w"]) * 1.001)
+
+        rewrite_points(folder, raise_power)
+        experiment, outcome = self.analyze_one(folder)
+        self.assertEqual(outcome["verdict"], "failed")
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in outcome["disagreements"]],
+                         [(SECOND_POINT, "power_w")])
+        words = analyze.describe(outcome["disagreements"][0])
+        self.assertIn(SECOND_POINT, words)
+        self.assertIn("power_w", words)
+
+    def test_a_change_within_the_tolerance_passes(self):
+        folder = self.copy_of(self.made, "small_change")
+
+        def nudge(row):
+            if is_second_point(row):
+                # 0.005 %: inside 0.01 %, and inside 0.01 dB.
+                row["power_w"] = fake_experiment.six_significant_digits(float(row["power_w"]) * 1.00005)
+                row["sound_top_dba"] = f"{float(row['sound_top_dba']) + 0.004:.3f}"
+
+        rewrite_points(folder, nudge)
+        _, outcome = self.analyze_one(folder)
+        self.assertEqual(outcome["disagreements"], [])
+
+    def test_a_changed_level_count_and_temperature_are_named(self):
+        folder = self.copy_of(self.made, "changed_others")
+
+        def change(row):
+            if is_second_point(row):
+                row["sound_bottom_dba"] = f"{float(row['sound_bottom_dba']) + 0.02:.3f}"
+                row["samples"] = str(int(row["samples"]) + 1)
+                row["esc_temperature_c"] = f"{float(row['esc_temperature_c']) + 0.1:.1f}"
+                row["vibration_lost"] = "0"
+            if row["kind"] == "zero_turn":
+                row["flags"] = "zero_drift"
+
+        rewrite_points(folder, change)
+        _, outcome = self.analyze_one(folder)
+        named = sorted((entry["where"], entry["quantity"]) for entry in outcome["disagreements"])
+        self.assertEqual(named, sorted([(SECOND_POINT, "sound_bottom_dba"), (SECOND_POINT, "samples"),
+                                        (SECOND_POINT, "esc_temperature_c"), (SECOND_POINT, "vibration_lost")]))
+
+    def test_a_flag_the_lines_do_not_bear_out(self):
+        folder = self.copy_of(self.made, "changed_flags")
+
+        def change(row):
+            if is_second_point(row):
+                row["flags"] = "throttle_limited"
+            if row["kind"] == "zero_after":
+                row["flags"] = "zero_drift"
+
+        rewrite_points(folder, change)
+        _, outcome = self.analyze_one(folder)
+        named = sorted((entry["where"], entry["quantity"]) for entry in outcome["disagreements"])
+        self.assertEqual(named, [("sweep 1, the zero after", "flags (zero_drift)"),
+                                 (SECOND_POINT, "flags (throttle_limited)")])
+
+    def test_a_number_points_csv_lacks_is_named(self):
+        folder = self.copy_of(self.made, "emptied")
+
+        def empty(row):
+            if is_second_point(row):
+                row["thrust_g"] = ""
+
+        rewrite_points(folder, empty)
+        _, outcome = self.analyze_one(folder)
+        self.assertEqual([(entry["where"], entry["quantity"], entry["reason"]) for entry in outcome["disagreements"]],
+                         [(SECOND_POINT, "thrust_g", "points.csv is empty where the files give a value")])
+
+    def test_index_csv_against_the_files(self):
+        folder = self.copy_of(self.made, "files")
+        os.remove(os.path.join(folder, "audio", "sweep1_up_02_top.wav"))
+        silence = os.path.join(folder, "audio", "silence_top.wav")
+        shutil.copy(silence, os.path.join(folder, "audio", "extra_top.wav"))
+        shutil.copy(silence, os.path.join(folder, "audio", "sweep1_up_03_top.wav.new"))
+        shutil.copy(os.path.join(folder, "config.json"), os.path.join(folder, "config.json.new"))
+        experiment, outcome = self.analyze_one(folder)
+        problems = "\n".join(experiment.problems)
+        self.assertIn("index.csv names audio/sweep1_up_02_top.wav, which is not in the folder", problems)
+        self.assertIn("audio/extra_top.wav is in the folder and not in index.csv", problems)
+        self.assertIn("audio/sweep1_up_03_top.wav.new: a file a reset cut while it was written", problems)
+        self.assertIn("config.json.new: a file a reset cut while it was written", problems)
+        self.assertIn(f"{SECOND_POINT}: points.csv has the top microphone's level, and no file holds its recording",
+                      problems)
+        # The missing file's level cannot be checked, which is not a disagreement of the numbers.
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertTrue(any("sound_top_dba" in reason for reason in outcome["not_checked"]))
+
+    def test_vibration_numbers_without_their_file(self):
+        folder = self.copy_of(self.made, "no_vibration_file")
+        os.remove(os.path.join(folder, "vibration", "sweep1_up_02.wav"))
+        experiment, outcome = self.analyze_one(folder)
+        self.assertIn(f"{SECOND_POINT}: points.csv has the vibration's numbers, and no file holds its recording",
+                      experiment.problems)
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertTrue(any(reason.startswith("vibration_x_mg: no vibration file") for reason in outcome["not_checked"]))
+
+    def test_a_folder_a_reset_cut(self):
+        # The board stopped writing after sweep 1's third up point: telemetry.csv ends 30 ms after
+        # that window, before any line timed past its end, and points.csv's next row is half written.
+        folder = self.copy_of(self.made, "cut")
+        third = [window for window in self.made.windows if window.label() == "sweep 1, up leg, point 3 (5000 RPM)"][0]
+        with open(os.path.join(folder, "telemetry.csv")) as file:
+            lines = file.read().splitlines(keepends=True)
+        kept = [line for line in lines[1:] if int(line.split(",")[1]) <= third.end_us]
+        with open(os.path.join(folder, "telemetry.csv"), "w") as file:
+            file.write(lines[0] + "".join(kept))
+        with open(os.path.join(folder, "points.csv")) as file:
+            rows = file.read().splitlines(keepends=True)
+        through_third = [row for row in rows if row.split(",")[5:6] and row.split(",")[5].isdigit()
+                         and int(row.split(",")[5]) <= third.start_us]
+        with open(os.path.join(folder, "points.csv"), "w") as file:
+            file.write(rows[0] + "".join(through_third) + rows[len(through_third) + 1][:40])
+        experiment, outcome = self.analyze_one(folder)
+        self.assertIn("points.csv's last line is cut short, without its line end: left out", experiment.problems)
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(experiment.rows[-1].label, third.label())
+        self.assertIsInstance(experiment.rows[-1].recomputed["power_w"], analyze.NotChecked)
+        self.assertIn("telemetry.csv ends before this window does", experiment.rows[-1].recomputed["power_w"].reason)
+
+    def test_the_crate_s_attempt_column(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "attempts"), quiet_setup(attempt_column=True))
+        experiment, outcome = self.analyze_one(made.folder)
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["verdict"], "passed")
+        self.assertIn("attempt", experiment.points_header)
+
+
+class Levels(Temporary):
+    """**The A-weighted level of a tone of known amplitude**, through the board's own filter. The
+    tones last 5 s, the shortest dwell: the filter's history is guessed, and the guess costs a pure
+    1 kHz tone 0.0013 dB over 1 s, 0.0003 dB over 5 s."""
+
+    def test_one_pascal_at_one_kilohertz(self):
+        # The INMP441's nominal sensitivity: a 1 kHz tone of 1 Pa RMS peaks at 420,426 counts, which
+        # is 94 dB SPL less the rounding of -26 dBFS: 20 lg(1 ÷ 20 µPa) = 93.9794 dB.
+        levels = analyze.sound_levels(tone(1000.0, 420_426, seconds=5.0).astype(float))
+        self.assertAlmostEqual(levels["a_weighted_db"], 20.0 * math.log10(1.0 / 20e-6), delta=0.001)
+        self.assertAlmostEqual(levels["unweighted_db"], 93.9794, delta=0.001)
+
+    def test_a_tenth_and_a_hundredth_of_a_pascal(self):
+        for amplitude, expected in ((42_042.6, 73.9794), (4_204.26, 53.9794)):
+            levels = analyze.sound_levels(tone(1000.0, amplitude, seconds=5.0).astype(float))
+            self.assertAlmostEqual(levels["a_weighted_db"], expected, delta=0.002)
+
+    def test_the_weighting_at_100_hz_and_10_khz(self):
+        # The board's design gives -19.148 dB at 100 Hz and -2.507 dB at 10 kHz (weighting.rs);
+        # IEC 61672-1's table, -19.1 and -2.5.
+        for frequency, weighting in ((100.0, -19.148), (10_000.0, -2.507)):
+            levels = analyze.sound_levels(tone(frequency, 420_426, seconds=5.0).astype(float))
+            self.assertAlmostEqual(levels["a_weighted_db"] - levels["unweighted_db"], weighting, delta=0.005)
+
+    def test_a_rumble_heard_before_the_window_at_every_phase(self):
+        # The board's filter runs from boot, so it heard the rumble before the window opened; the
+        # analyzer has only the window. A 30 Hz rumble of 200,000 counts beside a 1 kHz tone of
+        # 2,000, at every phase, against the board's filter run over 2 s first: within the check's
+        # 0.01 dB over a 5 s dwell (0.0057 dB at worst, measured). The rumble's phase matters: at 0
+        # an odd extension continues a sine exactly and hides any error; at 30, 60 and 135 degrees a
+        # 1 s window misses by 0.02 dB.
+        rate = analyze.SAMPLE_RATE_HZ
+        times = numpy.arange(7 * rate) / rate - 2.0
+        for degrees in range(0, 360, 30):
+            whole = numpy.round(2_000 * numpy.sin(2 * math.pi * 1000.0 * times)
+                                + 200_000 * numpy.sin(2 * math.pi * 30.0 * times + math.radians(degrees)))
+            found = analyze.sound_levels(whole[2 * rate:])["a_weighted_db"]
+            self.assertAlmostEqual(found, board_level(whole[:2 * rate], whole[2 * rate:]), delta=0.01,
+                                   msg=f"{degrees} degrees")
+
+    def test_a_large_first_sample(self):
+        # A quiet room's noise, its first sample 4.5 standard deviations out, the board's filter
+        # having heard the room before. Turned about that one sample, the history put a step in
+        # front of the window and read it 0.018 dB high; turned about a fit of the first
+        # millisecond, it holds within 0.001 dB.
+        generator = numpy.random.default_rng(5)
+        rate = analyze.SAMPLE_RATE_HZ
+        before = numpy.round(generator.normal(0, 265, 2 * rate))
+        window = numpy.round(generator.normal(0, 265, 5 * rate))
+        window[0] = 265 * 4.5
+        found = analyze.sound_levels(window)["a_weighted_db"]
+        self.assertAlmostEqual(found, board_level(before, window), delta=0.001)
+
+    def test_heavy_tailed_noise(self):
+        # Noise with heavy tails, as a room's is, in 5 s windows: a history turned about the first
+        # sample put 1 window in 100 outside 0.01 dB; about the fit, every one within 0.002 dB.
+        generator = numpy.random.default_rng(11)
+        rate = analyze.SAMPLE_RATE_HZ
+        for trial in range(20):
+            whole = numpy.round(265 * generator.standard_t(3, 7 * rate))
+            found = analyze.sound_levels(whole[2 * rate:])["a_weighted_db"]
+            self.assertAlmostEqual(found, board_level(whole[:2 * rate], whole[2 * rate:]), delta=0.002,
+                                   msg=f"trial {trial}")
+
+    def test_silence_has_no_level(self):
+        self.assertIsNone(analyze.sound_levels(numpy.zeros(48_000))["a_weighted_db"])
+
+    def test_every_depth_reads_at_the_board_s_scale(self):
+        # A 16-bit file and a 32-bit one of the same tone read at the same level as the board's
+        # 24-bit file: full scale is full scale.
+        samples = tone(1000.0, 420_426, seconds=5.0)
+        for bits in (16, 32):
+            path = os.path.join(self.folder, f"tone_{bits}.wav")
+            with wave.open(path, "wb") as file:
+                file.setnchannels(1)
+                file.setsampwidth(bits // 8)
+                file.setframerate(48_000)
+                scaled = samples >> 8 if bits == 16 else samples << 8
+                file.writeframes(scaled.astype("<i2" if bits == 16 else "<i4").tobytes())
+            with open(path, "rb") as file:
+                wav = analyze.read_wav(file.read())
+            level = analyze.sound_levels(wav.counts(0))["a_weighted_db"]
+            self.assertAlmostEqual(level, 93.9794, delta=0.002, msg=f"{bits} bits")
+
+    def test_the_fake_s_levels_are_found(self):
+        # Each recording's level is known from the filter's gains alone; the analyzer filters the
+        # file, its history unknown, and lands within 0.002 dB of it.
+        made = fake_experiment.make_experiment(self.folder, fake_experiment.Setup())
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        found = 0
+        for record in outcome["recordings"]:
+            known = made.levels[(record["window"], record["position"])]
+            self.assertAlmostEqual(record["a_weighted_db"], known, delta=0.002, msg=record["file"])
+            found += 1
+        self.assertEqual(found, len(made.levels))
+
+
+class WindowRules(Temporary):
+    """**protocol.md's window rules at their edges**: each predicate on either side of its edge,
+    and a fake board that counts one microsecond wrong caught at the windows set on that edge."""
+
+    def test_the_rules_at_their_edges(self):
+        start, end = 10_000_000, 15_000_000
+        cases = (
+            (analyze.cell_counts(start, end, start + 99_999), False),
+            (analyze.cell_counts(start, end, start + 100_000), True),
+            (analyze.cell_counts(start, end, end), True),
+            (analyze.cell_counts(start, end, end + 1), False),
+            (analyze.ina226_counts(start, end, start + 67_999), False),
+            (analyze.ina226_counts(start, end, start + 68_000), True),
+            (analyze.ina226_counts(start, end, end), True),
+            (analyze.ina226_counts(start, end, end + 1), False),
+            (analyze.line_counts(start, end, start + 49_999, 50_000), False),
+            (analyze.line_counts(start, end, start + 50_000, 50_000), True),
+            (analyze.line_counts(start, end, end, 50_000), True),
+            (analyze.line_counts(start, end, end + 1, 50_000), False),
+            (analyze.inside(start, end, start - 1), False),
+            (analyze.inside(start, end, start), True),
+            (analyze.inside(start, end, end - 1), True),
+            (analyze.inside(start, end, end), False),
+        )
+        for number, (answer, expected) in enumerate(cases):
+            self.assertEqual(bool(answer), expected, f"case {number}")
+
+    def test_a_retried_sweep_s_names(self):
+        # The crate's files.rs, decision D3: attempt k + 1 is retry k, after the sweep.
+        header = ["sweep", "attempt", "leg", "index", "kind", "target_rpm", "start_us", "end_us"]
+        row = analyze.PointsRow(1, {"sweep": "2", "attempt": "2", "leg": "down", "index": "7", "kind": "dwell",
+                                    "target_rpm": "13500", "start_us": "1", "end_us": "2"}, header)
+        self.assertEqual(analyze.expected_audio_name(row, "plane"), "audio/sweep2_retry1_down_07_plane.wav")
+        self.assertEqual(analyze.expected_audio_name(row, None), "vibration/sweep2_retry1_down_07.wav")
+        self.assertEqual(row.label, "sweep 2, attempt 2, down leg, point 7 (13500 RPM)")
+
+    def test_the_clock_going_back_splits_the_lines(self):
+        # Every time is µs since boot: a reset in mid-experiment starts them again.
+        header, rows = analyze.read_csv(b"sequence,time_us\n1,100\n2,200\n1,50\n2,150\n")
+        self.assertEqual(analyze.Telemetry(header, rows).segments, [(0, 2), (2, 4)])
+
+    def test_the_fake_sets_its_windows_on_the_edges(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "edges"), quiet_setup())
+        cases = {window.alignment for window in made.windows}
+        self.assertEqual(cases, set(fake_experiment.EDGES))
+
+    def caught(self, rules):
+        """The windows and quantities a fake board with `rules` is caught at."""
+        # A folder of its own for each: the fake's id is the same every time.
+        parent = tempfile.mkdtemp(prefix="rules_", dir=self.folder)
+        made = fake_experiment.make_experiment(parent, quiet_setup(rules=rules))
+        _, outcome = analyze.analyze([made.folder]).experiments[0]
+        return {(entry["where"], entry["quantity"]) for entry in outcome["disagreements"]}
+
+    def test_a_board_counting_one_microsecond_early_or_late_is_caught(self):
+        silence, zero_after = "the silence", "sweep 1, the zero after"
+        first, second, third, fifth = (f"sweep 1, up leg, point {index} ({speed} RPM)"
+                                       for index, speed in ((1, 3000), (2, 4000), (3, 5000), (5, 7000)))
+        down_third = "sweep 1, down leg, point 3 (4500 RPM)"
+        expectations = (
+            # An HX711 sample 99,999 µs after the start: the third point's start was set on one.
+            (fake_experiment.BoardRules(cell_covers_us=99_999), {third}, {(third, "samples"), (third, "cell_mean")}),
+            # "By the end" taken as before it: the windows with a sample exactly at the end.
+            (fake_experiment.BoardRules(end_inclusive=False), {silence, first, fifth, zero_after},
+             {(silence, "samples"), (first, "rpm"), (fifth, "power_w"), (zero_after, "samples")}),
+            # An INA226 result 67,999 µs after the start.
+            (fake_experiment.BoardRules(ina226_covers_us=67_999), {down_third},
+             {(down_third, "power_w"), (down_third, "supply_v")}),
+            # An ESC packet exactly at the end counted.
+            (fake_experiment.BoardRules(esc_end_inclusive=True), {second}, {(second, "esc_temperature_c")}),
+        )
+        for rules, windows, must in expectations:
+            found = self.caught(rules)
+            self.assertTrue(must <= found, f"{rules}: {sorted(found)}")
+            self.assertEqual({where for where, _ in found}, windows, f"{rules}")
+
+    def test_a_board_counting_lines_from_the_start_is_caught_everywhere(self):
+        found = self.caught(fake_experiment.BoardRules(line_covers_period=False))
+        speeds = range(3000, 7001, 1000)
+        dwells = {f"sweep 1, up leg, point {index} ({speed} RPM)" for index, speed in enumerate(speeds, start=1)}
+        self.assertTrue({(where, "rpm") for where in dwells} <= found)
+
+
+class ZeroRules(Temporary):
+    """**Which zero points.csv is reckoned from**: the last zero, as the engine design's decision D2
+    writes it, or protocol.md's zero line between the zeros either side. Each board passes under its
+    own rule and is caught under the other."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # The zeros 40 and 90 counts after the first, 0.10 and 0.22 g: far enough apart for the two
+        # rules to part by more than the check's 0.01 %, and past 0.1 g for zero_drift.
+        drift = (40, 90)
+        cls.last = fake_experiment.make_experiment(os.path.join(cls.folder, "last"), quiet_setup(zero_drift_counts=drift))
+        cls.line = fake_experiment.make_experiment(os.path.join(cls.folder, "line"),
+                                                   quiet_setup(zero_drift_counts=drift, zero_rule="line"))
+
+    def test_each_board_passes_under_its_own_rule(self):
+        for made, rule in ((self.last, "last"), (self.line, "line")):
+            _, outcome = analyze.analyze([made.folder], zero_rule=rule).experiments[0]
+            self.assertEqual(outcome["disagreements"], [], rule)
+
+    def test_each_board_is_caught_under_the_other_rule(self):
+        for made, rule in ((self.last, "line"), (self.line, "last")):
+            _, outcome = analyze.analyze([made.folder], zero_rule=rule).experiments[0]
+            self.assertIn("thrust_g", {entry["quantity"] for entry in outcome["disagreements"]}, rule)
+
+    def test_the_zero_drift_flag(self):
+        experiment, outcome = analyze.analyze([self.last.folder]).experiments[0]
+        zero_after = [row for row in experiment.rows if row.kind == "zero_after"][0]
+        self.assertIn("zero_drift", zero_after.flags)
+        self.assertEqual(outcome["verdict"], "passed")
+
+    def test_the_command_line_option(self):
+        status, _ = run_main([self.line.folder, "--zero-rule", "line", "--out", os.path.join(self.folder, "out"), "--quiet"])
+        self.assertEqual(status, 0)
+        with self.assertRaises(ValueError):
+            analyze.analyze([self.line.folder], zero_rule="first")
+
+    def test_a_board_writing_each_leg_s_closing_zero_first(self):
+        # A board holding each leg's rows until the zero that closes it may write that zero's row
+        # first. The zero line takes its zeros by their windows' times, not by the file's order:
+        # by the file's, the up leg's dwells were reckoned from the zero at the turn alone.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "zero_first"),
+                                               quiet_setup(zero_drift_counts=(40, 90), zero_rule="line", zero_first=True))
+        experiment, outcome = analyze.analyze([made.folder], zero_rule="line").experiments[0]
+        kinds = [row.kind for row in experiment.rows]
+        self.assertLess(kinds.index("zero_turn"), kinds.index("dwell"))
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(outcome["verdict"], "passed")
+
+
+class DryRun(Temporary):
+    """**A dry run is marked as one** wherever the analyzer writes, its speeds called simulated."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made = fake_experiment.make_experiment(cls.folder, quiet_setup(dry_run=True, cell=False, wake=False))
+
+    def test_marked_in_the_analysis(self):
+        experiment, outcome = analyze.analyze([self.made.folder]).experiments[0]
+        self.assertTrue(experiment.dry_run)
+        self.assertEqual(len(experiment.dry_run_marks), 4)
+        self.assertEqual(outcome["verdict"], "passed")
+        self.assertTrue(any(reason.startswith("rpm: a dry run's speeds are simulated") for reason in outcome["not_checked"]))
+
+    def test_marked_in_every_output(self):
+        out = os.path.join(self.folder, "report")
+        status, printed = run_main([self.made.folder, "--out", out])
+        self.assertEqual(status, 0)
+        self.assertIn("DRY RUN", printed)
+        with open(os.path.join(out, "report.html")) as file:
+            page = file.read()
+        self.assertIn("Dry run:</strong> the motor was never driven; speeds are simulated", page)
+        self.assertIn("Speed, simulated (RPM)", page)
+        self.assertIn("Dry run: speeds simulated", page)
+        with open(os.path.join(out, "points.csv"), newline="") as file:
+            rows = list(csv.DictReader(file))
+        self.assertTrue(rows and all(row["dry_run"] == "yes" and row["speeds"] == "simulated" for row in rows))
+        with open(os.path.join(out, "experiments.csv"), newline="") as file:
+            summary = list(csv.DictReader(file))[0]
+        self.assertEqual((summary["dry_run"], summary["speeds"]), ("yes", "simulated"))
+        with open(os.path.join(out, "analysis.json")) as file:
+            document = json.load(file)
+        self.assertTrue(document["experiments"][0]["dry_run"])
+        self.assertEqual(document["experiments"][0]["speeds"], "simulated")
+
+    def unmark(self, name, config_dry_run):
+        """A copy of the dry run with README.txt's first line and the rows' flags taken away, and
+        config.json's `dry_run` set (None: the key removed): only its id still looks like one."""
+        folder = self.copy_of(self.made, name)
+        with open(os.path.join(folder, "config.json")) as file:
+            config = json.load(file)
+        if config_dry_run is None:
+            del config["dry_run"]
+        else:
+            config["dry_run"] = config_dry_run
+        with open(os.path.join(folder, "config.json"), "w") as file:
+            json.dump(config, file)
+        with open(os.path.join(folder, "README.txt")) as file:
+            lines = file.read().splitlines()
+        with open(os.path.join(folder, "README.txt"), "w") as file:
+            file.write("\n".join(lines[1:]) + "\n")
+
+        def unflag(row):
+            row["flags"] = ";".join(word for word in row["flags"].split(";") if word and word != "dry_run")
+
+        rewrite_points(folder, unflag)
+        return folder
+
+    def test_config_json_decides(self):
+        # config.json says "no": a real run, whatever its id looks like, which is a note only, as a
+        # name may begin with dry_.
+        experiment, _ = analyze.analyze([self.unmark("said_no", "no")]).experiments[0]
+        self.assertFalse(experiment.dry_run)
+        self.assertEqual(experiment.problems, [])
+        self.assertTrue(any("_dry_ after its date and time" in note for note in experiment.notes))
+
+    def test_the_id_alone_never_decides(self):
+        # Without the key, README.txt and the flags decide; an id shaped like a dry run's alone
+        # is a name beginning with dry_.
+        experiment, _ = analyze.analyze([self.unmark("no_key", None)]).experiments[0]
+        self.assertFalse(experiment.dry_run)
+
+    def test_without_the_key_the_readme_and_flags_decide(self):
+        folder = self.copy_of(self.made, "key_removed")
+        with open(os.path.join(folder, "config.json")) as file:
+            config = json.load(file)
+        del config["dry_run"]
+        with open(os.path.join(folder, "config.json"), "w") as file:
+            json.dump(config, file)
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        self.assertTrue(experiment.dry_run)
+        self.assertEqual(experiment.problems, [])
+
+    def test_marks_that_disagree_are_a_problem(self):
+        # config.json says yes, README.txt's first line does not.
+        folder = self.copy_of(self.made, "readme_disagrees")
+        with open(os.path.join(folder, "README.txt")) as file:
+            lines = file.read().splitlines()
+        with open(os.path.join(folder, "README.txt"), "w") as file:
+            file.write("\n".join(lines[1:]) + "\n")
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        self.assertTrue(experiment.dry_run)
+        self.assertTrue(any(problem.startswith("README.txt's first line does not say DRY RUN")
+                            for problem in experiment.problems), experiment.problems)
+
+    def test_a_name_holding_dry_is_a_real_run(self):
+        # `p08_dry_lid` and `dry_air` are legal names (protocol.md, `experiment set`); `dry_air`
+        # gives an id shaped exactly like a dry run's. Each is a real run, its speeds measured and
+        # checked: a speed 50 % high is caught.
+        for name in ("p08_dry_lid", "dry_air"):
+            made = fake_experiment.make_experiment(os.path.join(self.folder, name), quiet_setup(name=name))
+            rewrite_points(made.folder, lambda row: row.update(rpm="9999") if is_second_point(row) else None)
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertFalse(experiment.dry_run, name)
+            self.assertIn((SECOND_POINT, "rpm"), [(entry["where"], entry["quantity"])
+                                                  for entry in outcome["disagreements"]], name)
+
+    def test_marked_in_check_csv_and_recordings_csv(self):
+        out = os.path.join(self.folder, "tables")
+        run_main([self.made.folder, "--out", out])
+        for name in ("check.csv", "recordings.csv"):
+            with open(os.path.join(out, name), newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertTrue(rows and all(row["dry_run"] == "yes" for row in rows), name)
+        with open(os.path.join(out, "check.csv"), newline="") as file:
+            self.assertTrue(all(row["speeds"] == "simulated" for row in csv.DictReader(file)))
+
+    def test_a_dry_run_base_is_marked_on_the_charts(self):
+        # A real run drawn beside a dry-run base: the base's speeds are named simulated.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "beside_a_dry_base"),
+                                               quiet_setup(base=self.made.id))
+        analysis = analyze.analyze([made.folder, self.made.folder])
+        experiment = [experiment for experiment, _ in analysis.experiments if experiment.id == made.id][0]
+        self.assertIs(experiment.base_experiment.dry_run, True)
+        legends = {group["legend"] for group in analyze.chart_groups(experiment, "power_w", experiment.base_experiment)}
+        self.assertIn(f"base {self.made.id}, a dry run: speeds simulated", legends)
+        captions = [caption for _, caption, _ in analyze.experiment_charts(experiment, experiment.base_experiment, [0])]
+        self.assertTrue(captions and all("a dry run, its speeds simulated" in caption for caption in captions))
+
+
+class MissingParts(Temporary):
+    """**Missing parts give empty columns and no charts for them, never errors.**"""
+
+    def analyze_and_write(self, made, name):
+        analysis = analyze.analyze([made.folder])
+        experiment, outcome = analysis.experiments[0]
+        written = analyze.write_outputs(analysis, os.path.join(self.folder, name))
+        self.assertEqual(len(written), 6)
+        return experiment, outcome
+
+    def test_no_cell_wake_vibration_or_esc_telemetry(self):
+        made = fake_experiment.make_experiment(self.folder, quiet_setup(cell=False, wake=False, esc_telemetry=False))
+        experiment, outcome = self.analyze_and_write(made, "bare")
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["verdict"], "passed")
+        for row in experiment.rows:
+            self.assertEqual(row.recomputed["samples"], 0)
+            for quantity in ("thrust_g", "cell_mean", "wake_pa", "esc_temperature_c", "vibration_x_mg"):
+                self.assertIsNone(row.recomputed[quantity], f"{row.label} {quantity}")
+                self.assertIsNone(row.board[quantity], f"{row.label} {quantity}")
+            self.assertIsNone(row.derived.get("thrust_zero_line_g"))
+        titles = [title for title, _, _ in analyze.experiment_charts(experiment, None, [0])]
+        self.assertEqual(titles, ["Electrical power against speed",
+                                  "The bottom microphone's A-weighted level against speed"])
+
+    def test_a_cell_never_calibrated(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "uncalibrated"), quiet_setup(calibrated=False))
+        experiment, outcome = self.analyze_and_write(made, "uncalibrated_report")
+        self.assertEqual(outcome["verdict"], "passed")
+        dwells = [row for row in experiment.rows if row.kind == "dwell"]
+        for row in dwells:
+            self.assertIsNotNone(row.recomputed["cell_mean"], row.label)
+            self.assertIsNone(row.recomputed["thrust_g"], row.label)
+
+    def test_microphones_left_out(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "top_only"), quiet_setup(microphones=("top",)))
+        experiment, outcome = self.analyze_and_write(made, "top_only_report")
+        self.assertEqual(outcome["verdict"], "passed")
+        titles = [title for title, _, _ in analyze.experiment_charts(experiment, None, [0])]
+        self.assertIn("The top microphone's A-weighted level against speed", titles)
+        self.assertFalse(any("plane" in title or "bottom" in title for title in titles))
+
+
+class ReportFolder(Temporary):
+    """**The report folder holds its HTML, CSV and JSON**, and the exit status says how it went."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = quiet_setup()
+        cls.base = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, cls.printed = run_main([cls.made.folder, cls.base.folder, "--out", cls.out])
+
+    def test_the_folder_s_files(self):
+        self.assertEqual(self.status, 0)
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.html", "points.csv", "experiments.csv", "check.csv",
+                                                              "recordings.csv", "analysis.json"]))
+        with open(os.path.join(self.out, "analysis.json")) as file:
+            document = json.load(file)
+        self.assertEqual(document["analyzer"]["version"], analyze.VERSION)
+        self.assertEqual(document["analyzer"]["settings"]["relative_tolerance"], 1e-4)
+        self.assertEqual(len(document["experiments"]), 2)
+        with open(os.path.join(self.out, "points.csv"), newline="") as file:
+            rows = list(csv.DictReader(file))
+        self.assertEqual(len(rows), 2 * len(self.made.windows))
+        with open(os.path.join(self.out, "experiments.csv"), newline="") as file:
+            self.assertEqual(len(list(csv.DictReader(file))), 2)
+        with open(os.path.join(self.out, "check.csv"), newline="") as file:
+            verdicts = {row["verdict"] for row in csv.DictReader(file)}
+        # Both empty: a part the fake leaves out, the vibration sensor, consistent and counted apart.
+        self.assertEqual(verdicts, {"agrees", "both empty"})
+
+    def test_the_page_is_self_contained(self):
+        with open(os.path.join(self.out, "report.html")) as file:
+            page = file.read()
+        self.assertTrue(page.startswith("<!doctype html>"))
+        self.assertGreaterEqual(page.count("<svg"), 4)
+        self.assertNotIn("<script", page)
+        self.assertNotIn("<link", page)
+        self.assertNotIn('src="http', page)
+        # The operator's text is text: the description's quotes escaped, not markup.
+        self.assertIn("&quot;fake&quot;", page)
+
+    def test_the_base_is_drawn_beside(self):
+        with open(os.path.join(self.out, "report.html")) as file:
+            page = file.read()
+        self.assertIn(f"base {self.base.id}", page)
+        self.assertIn("drawn in grey", page)
+
+    def test_a_base_not_among_the_inputs_is_named(self):
+        analysis = analyze.analyze([self.made.folder])
+        experiment, _ = analysis.experiments[0]
+        self.assertEqual(experiment.base, self.base.id)
+        summary = analyze.experiment_summary(experiment, analysis.experiments[0][1], {experiment.id})
+        page = analyze.report_html(analysis, [summary])
+        self.assertIn("not among the inputs: not drawn", page)
+
+    def test_the_base_option(self):
+        analysis = analyze.analyze([self.made.folder, self.base.folder], base=self.base.id)
+        sources = {experiment.id: (experiment.base, experiment.base_source) for experiment, _ in analysis.experiments}
+        self.assertEqual(sources[self.made.id], (self.base.id, "--base"))
+        self.assertEqual(sources[self.base.id], (None, None))
+
+    def test_a_failed_check_exits_one(self):
+        folder = self.copy_of(self.made, "failed")
+        rewrite_points(folder, lambda row: row.update(rpm="1") if is_second_point(row) else None)
+        status, printed = run_main([folder, "--out", os.path.join(self.folder, "failed_report")])
+        self.assertEqual(status, 1)
+        self.assertIn(f"{SECOND_POINT}: rpm", printed)
+
+    def test_nothing_to_analyze_exits_four(self):
+        # Not 2, which argparse gives a command-line mistake.
+        empty = os.path.join(self.folder, "empty")
+        os.makedirs(empty)
+        status, _ = run_main([empty, "--out", os.path.join(self.folder, "none")])
+        self.assertEqual(status, analyze.EXIT_NOTHING)
+        self.assertEqual(status, 4)
+
+    def test_a_command_line_mistake_exits_two(self):
+        status, _ = run_main([self.made.folder, "--thrust", "20"])
+        self.assertEqual(status, analyze.EXIT_USAGE)
+
+    def test_an_output_folder_that_would_overwrite_an_input_is_refused(self):
+        # The experiment's own folder (its points.csv would be the analyzer's), one inside it, and
+        # one holding it are each a command-line mistake, and nothing is written.
+        holding = os.path.dirname(self.made.folder)
+        for out in (self.made.folder, os.path.join(self.made.folder, "analysis"), holding):
+            before = sorted(os.listdir(self.made.folder))
+            status, _ = run_main([self.made.folder, "--out", out])
+            self.assertEqual(status, analyze.EXIT_USAGE, out)
+            self.assertEqual(sorted(os.listdir(self.made.folder)), before, out)
+        self.assertIsNone(analyze.output_refusal(self.out, [self.made.folder]))
+
+    def test_an_earlier_output_is_not_an_experiment(self):
+        # The report folder holds a points.csv of its own: walking a folder that holds it, the
+        # analyzer leaves it out, and still finds the experiments beside it.
+        parent = os.path.join(self.folder, "walked")
+        shutil.copytree(self.out, os.path.join(parent, "report"))
+        shutil.copytree(self.made.folder, os.path.join(parent, self.made.id))
+        inputs = analyze.find_inputs([parent])
+        self.assertEqual([files.leaf for files in inputs.experiments], [self.made.id])
+        self.assertTrue(any("the analyzer's own output" in note for note in inputs.notes))
+        inputs.close()
+
+
+class LooseRecordings(Temporary):
+    """**Loose WAV files give their levels and spectra only.**"""
+
+    def test_a_microphone_s_file(self):
+        path = os.path.join(self.folder, "31_bottom.wav")
+        fake_experiment.write_audio(path, tone(1000.0, 42_042.6, seconds=2.0))
+        analysis = analyze.analyze([path])
+        self.assertEqual(analysis.experiments, [])
+        record = analysis.recordings[0]
+        self.assertAlmostEqual(record["a_weighted_db"], 73.9794, delta=0.002)
+        frequencies = record["spectrum"]["frequencies_hz"]
+        peak = frequencies[int(numpy.argmax(record["spectrum"]["levels_db"]))]
+        self.assertLess(abs(peak - 1000.0), 12.0)
+        out = os.path.join(self.folder, "loose_report")
+        analyze.write_outputs(analysis, out)
+        with open(os.path.join(out, "report.html")) as file:
+            self.assertIn("Loose recordings", file.read())
+
+    def test_a_vibration_file(self):
+        frames = 1880
+        swing = 100 * numpy.sin(numpy.arange(frames) / 5.0)
+        axes = [numpy.round(swing + offset).astype(numpy.int64) for offset in (0, 0, 2048)]
+        counter = numpy.arange(frames) + 65_000
+        counter[1000:] += 3  # three samples lost, and the counter wraps past 65,535
+        path = os.path.join(self.folder, "32_vibration.wav")
+        fake_experiment.write_vibration(path, axes, counter, 1880.0)
+        record = analyze.analyze([path]).recordings[0]
+        self.assertEqual(record["kind"], "vibration")
+        self.assertEqual(record["vibration_lost"], 3)
+        self.assertAlmostEqual(record["vibration_z_mg"], float(numpy.std(axes[2])) / 2048 * 1000, delta=1e-9)
+
+    def test_a_file_whose_header_gives_no_rate(self):
+        # The review found one such loose file stopping the whole run, no report written.
+        broken = os.path.join(self.folder, "rate0.wav")
+        fake_experiment.write_audio(broken, [0, 100, -100, 50] * 1000)
+        with open(broken, "r+b") as file:
+            file.seek(24)
+            file.write(struct.pack("<I", 0))
+        good = os.path.join(self.folder, "good.wav")
+        fake_experiment.write_audio(good, tone(1000.0, 42_042.6, seconds=2.0))
+        out = os.path.join(self.folder, "rate0_report")
+        status, _ = run_main([broken, good, "--out", out])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        self.assertTrue(os.path.exists(os.path.join(out, "report.html")))
+        analysis = analyze.analyze([broken, good])
+        self.assertTrue(any("its header gives 0 frames a second" in problem for problem in analysis.problems))
+        levels = {record["name"]: record.get("a_weighted_db") for record in analysis.recordings}
+        self.assertAlmostEqual(levels["good.wav"], 73.9794, delta=0.002)
+
+    def test_the_header_s_rules(self):
+        path = os.path.join(self.folder, "header.wav")
+        fake_experiment.write_audio(path, tone(1000.0, 1000.0, seconds=0.1))
+        with open(path, "rb") as file:
+            data = file.read()
+        wav = analyze.read_wav(data)
+        self.assertEqual((wav.data_offset, wav.channels, wav.bits, wav.rate_hz, wav.frames), (512, 1, 24, 48_000, 4_800))
+        # A file cut short: its data chunk says more than it holds, and is read as far as it goes.
+        cut = analyze.read_wav(data[:512 + 3 * 100 + 2])
+        self.assertEqual(cut.frames, 100)
+        self.assertTrue(cut.notes)
+        with self.assertRaises(ValueError):
+            analyze.read_wav(b"RIFX" + data[4:])
+        self.assertEqual(struct.unpack_from("<I", data, 508)[0], 3 * 4_800)
+
+
+def without_boot_rows(rows):
+    """events.csv without the recovery's `boot` rows and the retries: what a file says when it
+    cannot say where a boot began."""
+    return [row for row in rows if row[2] != "boot" and "kind=retry" not in row[3]]
+
+
+class Boots(Temporary):
+    """**A reset in mid-experiment, then Retry by id** (fake_experiment.make_reset_experiment):
+    boot 2's times are its own uptime, and neither telemetry.csv nor points.csv names a boot. Each
+    window must be worked out from its own boot's lines or not at all, and a boot's first zero
+    from none, as the board begins each boot without one. Boot 1 here runs the silence, the zero
+    before and two up points, its last line a second after the second point's end."""
+
+    def reset(self, name, completed, retry_s, lose_closing_lines=False):
+        return fake_experiment.make_reset_experiment(os.path.join(self.folder, name), quiet_setup(), completed,
+                                                     round(retry_s * 1e6), lose_closing_lines)
+
+    def assert_placed_in_their_boots(self, experiment, made):
+        """Each window placed in its own boot's run of lines, or in none."""
+        rows = {row.label: row for row in experiment.rows}
+        runs = len(experiment.telemetry.segments)
+        for window, boot in zip(made.windows, made.boots):
+            row = rows[window.label()]
+            if row.segment is not None:
+                self.assertEqual(row.segment, boot if runs > 1 else 0, window.label())
+
+    def test_the_clock_going_back_in_both_files(self):
+        # Retry 30 s into boot 2: its lines and its first window come before boot 1's last ones.
+        # Boot 2's first zero is reckoned from none, which the retry says, and, without it, the
+        # clock going back between boot 1's last zero and it.
+        made = self.reset("both_go_back", 4, 30)
+        self.assertLess(made.windows[4].start_us, made.windows[3].start_us)
+        for events in ("as written", "without its boot and retry rows"):
+            if events != "as written":
+                rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertEqual(len(experiment.telemetry.segments), 2, events)
+            self.assert_placed_in_their_boots(experiment, made)
+            self.assertEqual(outcome["verdict"], "passed", events)
+            self.assertEqual(outcome["windows_worked_out"], len(made.windows), events)
+
+    def test_the_clock_going_back_in_telemetry_alone(self):
+        # Retry 44 s into boot 2: its lines start before boot 1's last line, but its first window
+        # opens after boot 1's last one did, so points.csv's times never go back -- the review's
+        # case, where boot 2's windows were worked out from boot 1's lines. The two windows
+        # overlap, which no boot's do: they are two boots', even with no retry in events.csv to
+        # say where boot 2 begins.
+        made = self.reset("telemetry_alone", 4, 44)
+        last_of_boot_1, first_of_boot_2 = made.windows[3], made.windows[4]
+        self.assertGreater(first_of_boot_2.start_us, last_of_boot_1.start_us)
+        self.assertLess(first_of_boot_2.start_us, last_of_boot_1.end_us)
+        for events in ("as written", "without its boot and retry rows"):
+            if events != "as written":
+                rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertEqual(len(experiment.telemetry.segments), 2, events)
+            self.assert_placed_in_their_boots(experiment, made)
+            self.assertEqual(outcome["disagreements"], [], events)
+            self.assertEqual(outcome["verdict"], "passed", events)
+
+    def test_the_retry_names_the_boot_s_first_window(self):
+        # Retry 47.5 s into boot 2: its first window opens after boot 1's last one ended, and
+        # both boots' lines could hold it. events.csv's retry names the sweep and attempt it ran,
+        # which places it. Without the boot and retry rows it is not checked, nor what is
+        # reckoned from it, and nothing disagrees.
+        made = self.reset("retry_names", 4, 47.5)
+        self.assertGreater(made.windows[4].start_us, made.windows[3].end_us)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assert_placed_in_their_boots(experiment, made)
+        self.assertEqual(outcome["verdict"], "passed")
+        rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assert_placed_in_their_boots(experiment, made)
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(outcome["verdict"], "partly checked")
+        first = [row for row in experiment.rows if row.label == "sweep 1, attempt 2, the zero before"][0]
+        self.assertIsNone(first.segment)
+        self.assertIn("the boots cannot be told apart", first.placement)
+
+    def test_clocks_that_run_on(self):
+        # Retry 80 s into boot 2, later than boot 1 ran: telemetry.csv's clock never goes back, and
+        # the lines are one run. Boot 2's first zero is reckoned from none, which its retry says;
+        # without the retry, the gap in the lines before it says a boot may lie there: unknown.
+        made = self.reset("run_on", 4, 80)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(len(experiment.telemetry.segments), 1)
+        self.assertEqual(outcome["verdict"], "passed")
+        rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(outcome["verdict"], "partly checked")
+        self.assertTrue(any("lines are missing between it and the last zero" in reason
+                            for reason in outcome["not_checked"]))
+
+    def test_a_zero_whose_closing_lines_were_lost(self):
+        # The reset fell between the zero before's points.csv row and its lines, which the board
+        # appends apart: that zero is not checked, nor are the numbers reckoned from it; the rest
+        # is. The review found the whole check failing on this.
+        for name, retry_s in (("lost_and_back", 15), ("lost_and_run_on", 40)):
+            made = self.reset(name, 2, retry_s, lose_closing_lines=True)
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertFalse(any("the analyzer failed" in problem for problem in experiment.problems), name)
+            self.assertEqual(outcome["disagreements"], [], name)
+            self.assertEqual(outcome["verdict"], "partly checked", name)
+            zero = [row for row in experiment.rows if row.label == "sweep 1, the zero before"][0]
+            self.assertFalse(zero.worked_out, name)
+            self.assertEqual(outcome["windows_worked_out"], len(made.windows) - 1, name)
+
+    def test_the_review_s_splice(self):
+        # The review's evidence: one boot's files cut as up point 3 began, the rest moved 6 s
+        # earlier as a second boot, so the clock goes back in telemetry.csv and not in points.csv,
+        # with no boot or retry row in events.csv. It found 11 disagreements on correct numbers.
+        # Boot 2 here begins with a dwell, which the crate never writes: its windows are placed
+        # in their boot and worked out from its lines, and what they would reckon from a zero of
+        # the boot before is not checked, as the board begins each boot without one.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "splice"), quiet_setup())
+        third = made.windows[4]
+        shift_us, lines_from_us = 6_000_000, third.start_us - 1_000_000
+
+        def splice_lines(rows):
+            time = rows[0].index("time_us")
+            timed = [rows[0].index(name) for name in ("time_us", "cell_time_us", "ina226_time_us", "esc_time_us")]
+            boot_2 = []
+            for row in rows[1:]:
+                if int(row[time]) >= lines_from_us:
+                    row = list(row)
+                    for column in timed:
+                        row[column] = str(int(row[column]) - shift_us) if row[column] else ""
+                    boot_2.append(row)
+            return [rows[0]] + [row for row in rows[1:] if int(row[time]) <= third.start_us] + boot_2
+
+        def splice_windows(rows):
+            start, end = rows[0].index("start_us"), rows[0].index("end_us")
+            for row in rows[1:]:
+                if int(row[start]) >= third.start_us:
+                    row[start], row[end] = str(int(row[start]) - shift_us), str(int(row[end]) - shift_us)
+            return rows
+
+        rewrite_rows(os.path.join(made.folder, "telemetry.csv"), splice_lines)
+        rewrite_rows(os.path.join(made.folder, "points.csv"), splice_windows)
+        rewrite_rows(os.path.join(made.folder, "index.csv"), splice_windows)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(len(experiment.telemetry.segments), 2)
+        self.assertEqual(outcome["disagreements"], [])
+        rows = {row.label: row for row in experiment.rows}
+        self.assertEqual(rows["sweep 1, up leg, point 2 (4000 RPM)"].segment, 0)
+        moved = rows[third.label()]
+        self.assertEqual(moved.segment, 1)
+        self.assertIsInstance(moved.recomputed["power_w"], float)
+        self.assertIsInstance(moved.recomputed["thrust_g"], analyze.NotChecked)
+        self.assertIn("no zero of its own boot", moved.recomputed["thrust_g"].reason)
+
+    def test_lines_dropped_are_counted_within_each_boot(self):
+        # The sequence starts again at a boot, which drops no line.
+        made = self.reset("dropped", 4, 30)
+        experiment, _ = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(experiment.telemetry.dropped_lines(), 0)
+
+    def test_a_retry_s_words(self):
+        self.assertEqual(analyze.retry_beginning("event time_us=5 kind=retry text=sweep 2 of 3, attempt 2, after a "
+                                                 "reset"), ("sweep", 2, 2))
+        self.assertEqual(analyze.retry_beginning("event time_us=5 kind=retry text=the silence first, as none was "
+                                                 "kept"), ("silence",))
+        self.assertIsNone(analyze.retry_beginning("event time_us=5 kind=retry text=again"))
+
+
+class FileChecks(Temporary):
+    """**Each file's header and format, and what the folder holds**: a column missing or renamed, a
+    config.json still `.new`, an empty file, a row without its window, a vibration or audio file
+    in another format. Each is a file problem that names it, never a crash, and what it holds back
+    is not checked, never passed."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made = fake_experiment.make_experiment(cls.folder, quiet_setup(vibration=True))
+
+    def test_a_column_missing_from_points_csv(self):
+        # The review's case: points.csv without power_w passed as trusted, exit status 0.
+        folder = self.copy_of(self.made, "no_power")
+        rewrite_rows(os.path.join(folder, "points.csv"),
+                     lambda rows: [[cell for name, cell in zip(rows[0], row) if name != "power_w"] for row in rows])
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertIn("points.csv lacks the column(s) protocol.md gives it: power_w", experiment.problems)
+        self.assertEqual(outcome["verdict"], "partly checked")
+        self.assertIn("power_w: points.csv has no power_w column", outcome["not_checked"])
+        status, _ = run_main([folder, "--out", os.path.join(self.folder, "no_power_report")])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+
+    def test_a_renamed_column(self):
+        folder = self.copy_of(self.made, "renamed")
+        rewrite_rows(os.path.join(folder, "telemetry.csv"),
+                     lambda rows: [["cell_counts" if name == "cell_raw" else name for name in rows[0]]] + rows[1:])
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertIn("telemetry.csv lacks the column(s) protocol.md gives it: cell_raw", experiment.problems)
+        self.assertIn("telemetry.csv has column(s) protocol.md does not give it: cell_counts", experiment.problems)
+        # The cell's numbers cannot be worked out without their column: not checked.
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertIn("cell_mean: telemetry.csv has no cell_raw column", outcome["not_checked"])
+
+    def test_config_json_still_new(self):
+        # A power cut between config.json.new's write and its rename, the folder copied before the
+        # boot that finishes it: still an experiment, read from config.json.new and named once,
+        # its recordings never taken for loose ones.
+        folder = self.copy_of(self.made, "still_new")
+        os.rename(os.path.join(folder, "config.json"), os.path.join(folder, "config.json.new"))
+        analysis = analyze.analyze([os.path.dirname(folder)])
+        self.assertEqual(len(analysis.experiments), 1)
+        self.assertEqual(analysis.recordings, [])
+        experiment, outcome = analysis.experiments[0]
+        self.assertEqual(experiment.config_source, "config.json.new")
+        self.assertEqual([problem for problem in experiment.problems if "config.json" in problem],
+                         ["config.json is missing: config.json.new read in its place, as a power cut came between its "
+                          "write and its rename"])
+        self.assertEqual(outcome["verdict"], "passed")
+
+    def test_config_json_still_new_in_a_pack(self):
+        folder = self.copy_of(self.made, "still_new_packed")
+        os.rename(os.path.join(folder, "config.json"), os.path.join(folder, "config.json.new"))
+        pack = os.path.join(self.folder, "still_new.zip")
+        with zipfile.ZipFile(pack, "w") as archive:
+            for walked, _, names in os.walk(folder):
+                for name in names:
+                    full = os.path.join(walked, name)
+                    archive.write(full, self.made.id + "/" + os.path.relpath(full, folder).replace(os.sep, "/"))
+        analysis = analyze.analyze([pack])
+        self.assertEqual([experiment.config_source for experiment, _ in analysis.experiments], ["config.json.new"])
+        self.assertEqual(analysis.recordings, [])
+
+    def test_no_config_json_at_all(self):
+        # Without it no calibration, pole pair or microphone offset is known: those numbers are
+        # not checked, never compared with guesses.
+        folder = self.copy_of(self.made, "no_config")
+        os.remove(os.path.join(folder, "config.json"))
+        analysis = analyze.analyze([os.path.dirname(folder)])
+        self.assertEqual(analysis.recordings, [])
+        experiment, outcome = analysis.experiments[0]
+        self.assertIn("config.json is missing", experiment.problems)
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(outcome["verdict"], "partly checked")
+
+    def test_an_empty_file(self):
+        folder = self.copy_of(self.made, "empty_events")
+        open(os.path.join(folder, "events.csv"), "w").close()
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        self.assertIn("events.csv is empty: not even its header", experiment.problems)
+
+    def test_a_row_without_its_window(self):
+        # The review found the whole check failing on one row whose end_us was empty.
+        folder = self.copy_of(self.made, "no_window")
+        rewrite_points(folder, lambda row: row.update(end_us="") if is_second_point(row) else None)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertFalse(any("the analyzer failed" in problem for problem in experiment.problems))
+        row = [row for row in experiment.rows if row.label == SECOND_POINT][0]
+        self.assertIn(f"points.csv row {row.number}: no window (start_us and end_us)", experiment.problems)
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertIn("power_w: points.csv gives no window", outcome["not_checked"])
+
+    def test_a_vibration_file_in_another_format(self):
+        # A mono 24-bit file where the vibration's should be: a file problem naming the format,
+        # and its numbers not checked for that reason, not for a missing file.
+        folder = self.copy_of(self.made, "mono_vibration")
+        shutil.copy(os.path.join(folder, "audio", "sweep1_up_02_bottom.wav"),
+                    os.path.join(folder, "vibration", "sweep1_up_02.wav"))
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertIn("vibration/sweep1_up_02.wav: 1 channel(s) of 24 bits, format 1, where protocol.md's vibration "
+                      "file is 4 channels of 16-bit PCM", experiment.problems)
+        reasons = [entry["reason"] for entry in outcome["comparisons"]
+                   if entry["where"] == SECOND_POINT and entry["quantity"] == "vibration_x_mg"]
+        self.assertEqual(reasons, ["its file is not 4 channels of 16 bits"])
+
+    def test_an_audio_file_at_another_rate(self):
+        # The board's filter is for 48,000 a second: a file at another rate cannot check a level.
+        folder = self.copy_of(self.made, "audio_rate")
+        with open(os.path.join(folder, "audio", "sweep1_up_02_bottom.wav"), "r+b") as file:
+            file.seek(24)
+            file.write(struct.pack("<I", 44_100))
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertTrue(any(problem.startswith("audio/sweep1_up_02_bottom.wav: 1 channel(s) of 24 bits at 44100")
+                            for problem in experiment.problems), experiment.problems)
+        verdicts = [entry["verdict"] for entry in outcome["comparisons"]
+                    if entry["where"] == SECOND_POINT and entry["quantity"] == "sound_bottom_dba"]
+        self.assertEqual(verdicts, ["not checked"])
+
+
+class Verdicts(Temporary):
+    """**"Trusted" only when every number the files should give was compared and agrees**: a check
+    that worked a window out from nothing is partly checked, exits 3, and the report says so."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made = fake_experiment.make_experiment(cls.folder, quiet_setup())
+
+    def test_telemetry_cut_to_its_first_lines(self):
+        # The review's case: telemetry.csv cut to its first 20 lines read "trusted", exit 0, with
+        # 94 of its 105 "numbers compared" cells empty in both files.
+        folder = self.copy_of(self.made, "cut")
+        rewrite_rows(os.path.join(folder, "telemetry.csv"), lambda rows: rows[:21])
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertEqual(outcome["verdict"], "partly checked")
+        self.assertEqual(outcome["windows_worked_out"], 0)
+        self.assertGreater(outcome["both_empty"], 0)
+        compared = [entry for entry in outcome["comparisons"] if entry["verdict"] in ("agrees", "disagrees")]
+        self.assertEqual(outcome["compared"], len(compared))
+        self.assertTrue(all(entry["points_csv"] is not None or entry["recomputed"] is not None for entry in compared))
+        out = os.path.join(self.folder, "cut_report")
+        status, printed = run_main([folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PARTLY_CHECKED)
+        self.assertNotIn("the board's numbers trusted", printed)
+        with open(os.path.join(out, "report.html")) as file:
+            page = file.read()
+        self.assertNotIn("Trusted.", page)
+        self.assertIn("Partly checked, not trusted.", page)
+
+    def test_a_line_dropped_inside_a_window(self):
+        # A line missing in a window, a gap in sequence: the board's means hold it and the file
+        # does not, so that window is not checked, never disagreeing; later dwells are.
+        folder = self.copy_of(self.made, "dropped")
+        third = [window for window in self.made.windows if window.label() == "sweep 1, up leg, point 3 (5000 RPM)"][0]
+        middle = (third.start_us + third.end_us) // 2
+
+        def drop(rows):
+            time = rows[0].index("time_us")
+            dropped = [number for number, row in enumerate(rows[1:], start=1) if int(row[time]) >= middle][0]
+            return rows[:dropped] + rows[dropped + 1:]
+
+        rewrite_rows(os.path.join(folder, "telemetry.csv"), drop)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(experiment.telemetry.dropped_lines(), 1)
+        rows = {row.label: row for row in experiment.rows}
+        self.assertIsInstance(rows[third.label()].recomputed["power_w"], analyze.NotChecked)
+        self.assertIn("lacks 1 line(s) about this window", rows[third.label()].recomputed["power_w"].reason)
+        self.assertIsInstance(rows["sweep 1, up leg, point 4 (6000 RPM)"].recomputed["thrust_g"], float)
+        self.assertEqual(outcome["verdict"], "partly checked")
+
+    def test_rows_reckoned_from_a_zero_that_cannot_be_worked_out(self):
+        # A line dropped inside the zero before: that zero is not worked out, so neither are the
+        # thrust, idle draw and wake of the dwells reckoned from it -- not checked, where the
+        # review found the whole check failing on arithmetic with an unknown zero -- while their
+        # other numbers are, and the zero at the turn starts the leg after afresh.
+        folder = self.copy_of(self.made, "zero_dropped")
+        zero = [window for window in self.made.windows if window.kind == "zero_before"][0]
+        middle = (zero.start_us + zero.end_us) // 2
+
+        def drop(rows):
+            time = rows[0].index("time_us")
+            dropped = [number for number, row in enumerate(rows[1:], start=1) if int(row[time]) >= middle][0]
+            return rows[:dropped] + rows[dropped + 1:]
+
+        rewrite_rows(os.path.join(folder, "telemetry.csv"), drop)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertFalse(any("the analyzer failed" in problem for problem in experiment.problems))
+        self.assertEqual(outcome["disagreements"], [])
+        rows = {row.label: row for row in experiment.rows}
+        first = rows["sweep 1, up leg, point 1 (3000 RPM)"]
+        for quantity in ("thrust_g", "power_less_idle_w", "wake_pa"):
+            self.assertIsInstance(first.recomputed[quantity], analyze.NotChecked, quantity)
+            self.assertIn("the zero", first.recomputed[quantity].reason)
+        self.assertIsInstance(first.recomputed["power_w"], float)
+        self.assertIsInstance(rows["sweep 1, down leg, point 1 (6500 RPM)"].recomputed["thrust_g"], float)
+
+    def test_an_offset_config_json_does_not_give(self):
+        # points.csv took 0.4 dB off the top microphone's levels, and config.json holds the offsets
+        # under a member the analyzer does not look for: every top level disagrees by 0.4 dB, and a
+        # note names the offset that would explain it.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "offsets"), quiet_setup(microphones=("top",)))
+        with open(os.path.join(made.folder, "config.json")) as file:
+            config = json.load(file)
+        config["calibration"]["swap_test"] = config["calibration"].pop("microphone_offsets_db")
+        with open(os.path.join(made.folder, "config.json"), "w") as file:
+            json.dump(config, file)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual({entry["quantity"] for entry in outcome["disagreements"]}, {"sound_top_dba"})
+        self.assertTrue(any("consistent with an offset of +0.400 dB for the top microphone" in note
+                            for note in experiment.notes), experiment.notes)
+
+
+class Charts(Temporary):
+    """**The base apart from the sweeps**: protocol.md's ninth and tenth sweeps fold into "later
+    sweeps" in the muted ink, never a generated colour; the base, in grey as well, has marks of
+    its own."""
+
+    def test_the_base_is_drawn_apart_from_the_later_sweeps(self):
+        base = analyze.group_style({"leg": "up", "colour": analyze.MUTED_INK, "base": True})
+        later = analyze.group_style({"leg": "up", "colour": analyze.sweep_colour(9), "base": False})
+        self.assertEqual(analyze.sweep_colour(9), analyze.MUTED_INK)
+        self.assertEqual(analyze.sweep_colour(10), analyze.MUTED_INK)
+        self.assertEqual(base["marker"], "none")
+        self.assertEqual(later["marker"], "o")
+        self.assertLess(base["linewidth"], later["linewidth"])
+
+    def test_a_chart_with_a_base_draws(self):
+        group = {"points": [(3000.0, 1.0, 1, False), (4000.0, 2.0, 2, False)], "leg": "up",
+                 "colour": analyze.MUTED_INK, "legend": "base x", "base": True}
+        later = dict(group, legend="later sweeps", base=False)
+        svg = analyze.chart_against_speed([group, later], "Thrust (g)", False, 1)
+        self.assertIn("base x", svg)
+        self.assertIn("later sweeps", svg)
+
+
+if __name__ == "__main__":
+    unittest.main()

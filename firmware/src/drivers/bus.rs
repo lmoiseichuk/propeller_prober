@@ -1,105 +1,266 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! The internal I2C bus: the P4's controller 0 on GPIO7 (SDA) and GPIO8 (SCL)
-//! at 100 kHz, with the INA226, the SEN0253 (its BMP280 and BNO055) and the
-//! SHT45 (doc/pinmap.md, "The SEN0253 and the SHT45"). The board's own 2.2 kΩ
-//! pull the lines up.
+//! **The board's I2C buses**, on ESP-IDF's I2C master driver. One [`Bus`]
+//! type serves both, each with its own [`Wiring`]:
+//!
+//! - **the internal bus** ([`INTERNAL`]): the P4's controller 0 on GPIO7
+//!   (SDA) and GPIO8 (SCL) at 100 kHz, with the INA226, the SEN0253 (its
+//!   BMP280 and BNO055) and the SHT45 (doc/pinmap.md, "The SEN0253 and the
+//!   SHT45"); the board's own 2.2 kΩ pull the lines up;
+//! - **the tower's bus**, whose wiring is in tower_bus.rs.
+//!
+//! ## The master driver, not the legacy one
+//!
+//! ESP-IDF has two I2C drivers and lets a firmware link only one of them:
+//! the legacy driver (driver/i2c.h) checks at start-up that the master
+//! driver (driver/i2c_master.h) is not linked as well, and stops the board
+//! if it is ("CONFLICT! driver_ng is not allowed to be used with this old
+//! driver"). Only an option that ESP-IDF calls unsupported skips that check.
+//! The tower's bus needs the master driver (tower_bus.rs says why), so both
+//! buses are on it, and the legacy driver is not linked at all: Cargo.toml
+//! compiles esp-idf-hal so that its unused i2c module, the legacy driver's
+//! wrapper, stays out of the link too.
+//!
+//! esp-idf-hal 0.47's `I2cDriver` wraps only the legacy driver, so this file
+//! calls the master driver through esp-idf-sys's raw bindings, the
+//! `sys::i2c_*` functions. Each call is `unsafe`, because Rust cannot check
+//! what a C function does with the pointers it is given, and each carries a
+//! SAFETY note saying why it is sound. The driver hands out a handle for the
+//! bus and one for each part's address; [`Bus`] keeps them.
+//!
+//! ## Made on its owner's thread, pinned to one core
+//!
+//! The driver's interrupt is allocated on the core that makes the bus, and
+//! its handler announces the end of a read *before* it copies the bytes from
+//! the controller into the reader's buffer. A thread on the same core cannot
+//! run until the handler has returned, so it always finds its bytes in
+//! place; a thread on the other core could look too early, at a buffer the
+//! bytes have not reached yet. So each bus is made on the thread that uses
+//! it, pinned to one core ([`spawn_owner`]). Rust then keeps it
+//! there: its handles are raw pointers, which may not cross threads, so a
+//! `Bus` is not `Send` and the compiler refuses to move it to another thread.
+//!
+//! ## What a failure answers
+//!
+//! Every transfer answers an [`EspError`] when it fails, on both buses. The
+//! master driver gives `ESP_ERR_INVALID_STATE` for every failed transfer,
+//! whatever its cause: no acknowledge from the part (to its address or to a
+//! byte), a clock held low past the stretch limit, a line held low (a lost
+//! arbitration), or no end within the transfer's time. After a failure it
+//! resets the controller's state machine itself, and before the next
+//! transfer it also clocks the bus free when the last one timed out or the
+//! bus is still busy. It prints its own line on the console when the
+//! controller reports a timeout (`E (...) i2c.master: I2C transaction
+//! timeout detected`), never for a missing acknowledge, so a part that is
+//! not wired yet stays quiet.
 
+use core::ffi::CStr;
+use core::ptr;
+use std::sync::mpsc;
 use std::time::Duration;
 
+use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
-use esp_idf_svc::hal::i2c::{I2c, I2cConfig, I2cDriver};
-use esp_idf_svc::hal::units::Hertz;
-use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::hal::i2c::I2c;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
+use esp_idf_svc::sys::{self, esp, EspError};
 
-/// The bus's two pins, by number, for the clearing below.
-const SDA_GPIO: i32 = 7;
-const SCL_GPIO: i32 = 8;
+/// **Where a bus is wired, and how fast and how patiently it runs**:
+/// everything that differs between the board's two buses.
+pub struct Wiring {
+    /// The P4's I2C controller, 0 or 1.
+    pub port: sys::i2c_port_num_t,
+    /// The data line's pin, by number.
+    pub sda_gpio: i32,
+    /// The clock line's pin, by number.
+    pub scl_gpio: i32,
+    /// The clock's frequency.
+    pub frequency_hz: u32,
+    /// How long a part may hold SCL low, stretching the clock, before the
+    /// controller calls the transfer failed, in µs. The controller counts
+    /// in powers of two of its 40 MHz clock and rounds this up to the next.
+    pub stretch_limit_us: u32,
+    /// How long one transfer may take before the driver gives up on it, in
+    /// ms. **Never 1**: at the 1 kHz tick a wait of one tick can end at once.
+    pub transfer_ms: i32,
+}
 
-/// The controller's number: I2C0.
-const PORT: sys::i2c_port_t = 0;
+/// **The internal bus**: controller 0, SDA on GPIO7, SCL on GPIO8
+/// (pinmap.md, "The P4's pins"). A `static`, which lives for the whole
+/// program, so that a reference to it is a `&'static Wiring`, as [`Bus`]
+/// keeps one.
+pub static INTERNAL: Wiring = Wiring {
+    port: 0,
+    sda_gpio: 7,
+    scl_gpio: 8,
+    // This bus stays at 100 kHz, for its capacitance (pinmap.md, "The
+    // SEN0253 and the SHT45").
+    frequency_hz: 100_000,
+    // Past the BNO055's 20 ms of clock stretching (protocol.md, "Analysis",
+    // the room's air row): 2^20 cycles, 26.2 ms, as under the legacy driver.
+    stretch_limit_us: 25_000,
+    // Longer than the stretch limit, so that a part holding the clock fails
+    // as a held clock, not as a transfer cut short.
+    transfer_ms: 30,
+};
 
-/// 100 kHz: this bus stays there (pinmap.md), for its capacitance.
-const BAUDRATE_HZ: u32 = 100_000;
+/// How long a probe of one address may take, in ms: an acknowledge, or its
+/// absence, takes about 0.1 ms; only a bus held low takes it all.
+const PROBE_MS: i32 = 10;
 
-/// How long one transaction may take, in FreeRTOS ticks (1 ms each at the
-/// 1 kHz tick in sdkconfig.defaults).
-const TRANSACTION_TICKS: u32 = 30;
+/// The controller's glitch filter, in cycles of its 40 MHz clock: pulses
+/// shorter than 175 ns on SDA or SCL are ignored. ESP-IDF's usual value, the
+/// legacy driver's too; on the tower's bus it ignores the shortest of the
+/// steps the phase leads' switching puts on the lines (pinmap.md, "The
+/// QMI8658C").
+const GLITCH_FILTER_CYCLES: u8 = 7;
 
-/// How long the controller lets a part hold SCL low: past the BNO055's 20 ms of
-/// clock stretching (protocol.md, "Analysis", the room's air row).
-const STRETCH_LIMIT: Duration = Duration::from_millis(25);
+impl Wiring {
+    /// **Take esp-idf-hal's controller and pins for this bus.** Owning them
+    /// is the proof that nothing else in the firmware drives them, since
+    /// `Peripherals::take` hands each out once; the master driver then takes
+    /// the pins by number, so the objects are let go of here, and no one can
+    /// take them again. An error when they are not the ones this wiring
+    /// names: the numbers here and the pins main.rs names must agree.
+    pub fn claim<Controller: I2c>(
+        &self,
+        controller: Controller,
+        sda: impl InputPin + OutputPin,
+        scl: impl InputPin + OutputPin,
+    ) -> Result<(), EspError> {
+        // esp-idf-hal names the controller in the legacy driver's type, an
+        // unsigned number; the master driver's is signed (-1 there means
+        // "any"). Both are 0 or 1 here, so `as` converts it unchanged.
+        let port = Controller::port() as sys::i2c_port_num_t;
+        // `i32::from` widens the pin's u8 without any loss.
+        let sda_gpio = i32::from(sda.pin());
+        let scl_gpio = i32::from(scl.pin());
+        // `drop` consumes the three: owning them was the point, not using them.
+        drop((controller, sda, scl));
+        let matching = port == self.port && sda_gpio == self.sda_gpio && scl_gpio == self.scl_gpio;
+        match matching {
+            true => Ok(()),
+            false => Err(EspError::from_infallible::<{ sys::ESP_ERR_INVALID_ARG }>()),
+        }
+    }
+}
 
-/// The internal bus, with its driver.
+/// **A bus**, with the master driver's handles: the bus's own, and one for
+/// each address it has spoken to.
 pub struct Bus {
-    driver: I2cDriver<'static>,
+    /// Its pins, speed and limits. `&'static`: a reference to a `static`,
+    /// which lives as long as the program, so the bus may keep it.
+    wiring: &'static Wiring,
+    /// The driver's handle on the bus: a pointer to the driver's own record
+    /// of it, which the driver allocated and frees when the bus is deleted.
+    handle: sys::i2c_master_bus_handle_t,
+    /// Each address with its device handle, added at its first transfer:
+    /// four at most on the internal bus, three on the tower's, so a search
+    /// is a few comparisons.
+    devices: Vec<(u8, sys::i2c_master_dev_handle_t)>,
 }
 
 impl Bus {
-    /// Clock the bus free, then start the controller on it.
+    /// **Clock the bus free, then start the controller on it.**
     ///
-    /// The pins arrive as esp-idf-hal's types, which the driver takes over;
-    /// `impl InputPin + OutputPin` accepts whichever pin type is passed, so
-    /// this function needs no generic name for each.
-    pub fn new<Controller: I2c + 'static>(
-        controller: Controller,
-        sda: impl InputPin + OutputPin + 'static,
-        scl: impl InputPin + OutputPin + 'static,
-    ) -> Result<Bus, EspError> {
-        clear();
-        let config = I2cConfig::new()
-            .baudrate(Hertz(BAUDRATE_HZ))
-            .timeout(STRETCH_LIMIT.into());
-        let driver = I2cDriver::new(controller, sda, scl, &config)?;
-        Ok(Bus { driver })
+    /// The driver's interrupt goes to the calling thread's core, so this is
+    /// called on the bus's own pinned thread ([`spawn_owner`]).
+    pub fn new(wiring: &'static Wiring) -> Result<Bus, EspError> {
+        clear(wiring);
+        // ESP-IDF's C structure, every field named, as drivers/dshot.rs
+        // writes the RMT's.
+        let mut configuration = sys::i2c_master_bus_config_t {
+            i2c_port: wiring.port,
+            sda_io_num: wiring.sda_gpio,
+            scl_io_num: wiring.scl_gpio,
+            // A C union, which bindgen names `__bindgen_anon_1`: making one
+            // with a single field is safe in Rust, only reading one is not.
+            // The default source is the 40 MHz crystal, as under the legacy
+            // driver.
+            __bindgen_anon_1: sys::i2c_master_bus_config_t__bindgen_ty_1 {
+                clk_source: sys::soc_periph_i2c_clk_src_t_I2C_CLK_SRC_DEFAULT,
+            },
+            glitch_ignore_cnt: GLITCH_FILTER_CYCLES,
+            // 0: the driver picks the interrupt's priority.
+            intr_priority: 0,
+            // 0: synchronous transfers, each call returning when its own has
+            // ended.
+            trans_queue_depth: 0,
+            // C bit fields, which bindgen packs into one value with a setter
+            // for each: all off here, then the one wanted set below.
+            flags: Default::default(),
+        };
+        // The P4's own pull-ups, about 45 kΩ, beside the 2.2 kΩ on each bus:
+        // on, as the legacy driver had them, and sparing a warning in the log.
+        configuration.flags.set_enable_internal_pullup(1);
+        // A null pointer for the driver to replace with the bus's handle.
+        let mut handle: sys::i2c_master_bus_handle_t = ptr::null_mut();
+        // `esp!` turns ESP-IDF's numeric answer into a `Result`, and `?`
+        // returns its error from this function.
+        // SAFETY: the configuration lives through the call, and the driver
+        // writes the bus's handle into our variable.
+        esp!(unsafe { sys::i2c_new_master_bus(&configuration, &mut handle) })?;
+        Ok(Bus { wiring, handle, devices: Vec::new() })
     }
 
-    /// Clock the bus free while the controller holds it: the pins back to
-    /// plain GPIO for the nine clocks and the STOP, then given back to the
-    /// controller, its queues emptied. After an `i2c` warning (protocol.md):
-    /// a part holding SDA low would otherwise silence the whole bus.
-    pub fn recover(&mut self) {
-        clear();
-        // SAFETY: the legacy driver's own calls on the port it installed.
-        unsafe {
-            sys::i2c_set_pin(PORT, SDA_GPIO, SCL_GPIO, true, true, sys::i2c_mode_t_I2C_MODE_MASTER);
-            sys::i2c_reset_tx_fifo(PORT);
-            sys::i2c_reset_rx_fifo(PORT);
-        }
+    /// **Clock the bus free while the controller holds it**: the
+    /// controller's state machine reset, then nine clocks on SCL, which the
+    /// P4's controller sends itself. Called after a failed transfer
+    /// (protocol.md, the `i2c` warning): a part holding SDA low would
+    /// otherwise silence the whole bus. The nine clocks let such a part finish its
+    /// byte; the next transfer's START then ends whatever it was doing, so
+    /// no STOP is needed here. At boot it is [`clear`] that frees the bus,
+    /// before the controller takes the pins.
+    pub fn recover(&mut self) -> Result<(), EspError> {
+        // SAFETY: our bus's handle, valid for as long as `self` lives.
+        esp!(unsafe { sys::i2c_master_bus_reset(self.handle) })
     }
 
     /// Whether anything acknowledges an address: a START, the address with
     /// the write bit, and a STOP, which every part here acknowledges (the
     /// SHT45 refuses a read with nothing measured, so a read would miss it).
+    /// The driver sends it at 100 kHz whatever the bus's speed, and answers
+    /// `ESP_ERR_NOT_FOUND` for no acknowledge.
     pub fn answers(&mut self, address: u8) -> bool {
-        // SAFETY: the legacy driver's command list, built, run and freed here.
-        unsafe {
-            let commands = sys::i2c_cmd_link_create();
-            if commands.is_null() {
-                return false;
-            }
-            sys::i2c_master_start(commands);
-            sys::i2c_master_write_byte(commands, address << 1, true);
-            sys::i2c_master_stop(commands);
-            let status = sys::i2c_master_cmd_begin(PORT, commands, 10);
-            sys::i2c_cmd_link_delete(commands);
-            status == sys::ESP_OK
-        }
+        // SAFETY: our bus's handle; a probe needs no device handle.
+        let status = unsafe { sys::i2c_master_probe(self.handle, u16::from(address), PROBE_MS) };
+        status == sys::ESP_OK
     }
 
-    /// Write bytes to a part.
+    /// Write bytes to a part: START, its address with the write bit, the
+    /// bytes, STOP.
     pub fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), EspError> {
-        self.driver.write(address, bytes, TRANSACTION_TICKS)
+        let device = self.device(address)?;
+        // SAFETY: a device on our bus, and bytes that live through the call,
+        // which returns when the transfer has ended.
+        esp!(unsafe { sys::i2c_master_transmit(device, bytes.as_ptr(), bytes.len(), self.wiring.transfer_ms) })
     }
 
-    /// Read bytes from a part.
+    /// Read bytes from a part: START, its address with the read bit, the
+    /// bytes, each acknowledged but the last, STOP.
     pub fn read(&mut self, address: u8, buffer: &mut [u8]) -> Result<(), EspError> {
-        self.driver.read(address, buffer, TRANSACTION_TICKS)
+        let device = self.device(address)?;
+        // SAFETY: as in `write`; the driver fills exactly `buffer.len()`
+        // bytes, from the interrupt on this thread's core, before the call
+        // returns.
+        esp!(unsafe { sys::i2c_master_receive(device, buffer.as_mut_ptr(), buffer.len(), self.wiring.transfer_ms) })
     }
 
-    /// Write a register's address, then read from it, with a repeated start.
+    /// Write a register's address, then read from it after a repeated
+    /// START: one transfer, one interrupt.
     pub fn write_read(&mut self, address: u8, bytes: &[u8], buffer: &mut [u8]) -> Result<(), EspError> {
-        self.driver.write_read(address, bytes, buffer, TRANSACTION_TICKS)
+        let device = self.device(address)?;
+        // SAFETY: as in `write` and `read`.
+        esp!(unsafe {
+            sys::i2c_master_transmit_receive(
+                device,
+                bytes.as_ptr(),
+                bytes.len(),
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                self.wiring.transfer_ms,
+            )
+        })
     }
 
     /// A 16-bit register, most significant byte first.
@@ -126,37 +287,155 @@ impl Bus {
     pub fn set_register8(&mut self, address: u8, register: u8, value: u8) -> Result<(), EspError> {
         self.write(address, &[register, value])
     }
+
+    /// The device handle for an address, added to the bus at its first
+    /// transfer, with the bus's speed and stretch limit.
+    fn device(&mut self, address: u8) -> Result<sys::i2c_master_dev_handle_t, EspError> {
+        for (known, handle) in &self.devices {
+            if *known == address {
+                return Ok(*handle);
+            }
+        }
+        let configuration = sys::i2c_device_config_t {
+            dev_addr_length: sys::i2c_addr_bit_len_t_I2C_ADDR_BIT_LEN_7,
+            device_address: u16::from(address),
+            scl_speed_hz: self.wiring.frequency_hz,
+            scl_wait_us: self.wiring.stretch_limit_us,
+            // No flags: the acknowledge checked, so that a part that does
+            // not answer fails its transfer.
+            flags: Default::default(),
+        };
+        let mut handle: sys::i2c_master_dev_handle_t = ptr::null_mut();
+        // SAFETY: our bus's handle and a configuration that lives through the
+        // call; the driver writes the device's handle into our variable.
+        esp!(unsafe { sys::i2c_master_bus_add_device(self.handle, &configuration, &mut handle) })?;
+        self.devices.push((address, handle));
+        Ok(handle)
+    }
 }
 
-/// Clock the bus free: nine clocks on SCL, then a STOP.
+impl Drop for Bus {
+    /// **Give the controller and its pins back** when a bus goes: each
+    /// device's handle removed, then the bus deleted, in the order the
+    /// driver requires. `Drop` is Rust's destructor, run when the value goes
+    /// out of scope; an owner's loop never ends, so in practice it runs only
+    /// for a bus whose thread has stopped. A failure here has no one left to
+    /// tell, so the answers are not looked at.
+    fn drop(&mut self) {
+        // `drain(..)` empties the list, handing over each entry as it goes.
+        for (_, device) in self.devices.drain(..) {
+            // SAFETY: a handle the driver gave us, removed once.
+            unsafe { sys::i2c_master_bus_rm_device(device) };
+        }
+        // SAFETY: our bus's handle, with no device left on it, deleted once.
+        unsafe { sys::i2c_del_master_bus(self.handle) };
+    }
+}
+
+/// **How a bus's owner thread runs**: its name, its core, its priority and
+/// its stack.
+pub struct Owner {
+    /// The thread's name, as FreeRTOS shows it, and std in a panic's message.
+    pub name: &'static CStr,
+    /// The core it is pinned to, and with it the bus's interrupt.
+    pub core: Core,
+    /// Its FreeRTOS priority.
+    pub priority: u8,
+    /// Its stack, in bytes.
+    pub stack_bytes: usize,
+}
+
+/// How long the starting thread waits for the owner's word on its bus:
+/// clearing the bus and starting the controller take well under a
+/// millisecond.
+const START_WAIT: Duration = Duration::from_secs(1);
+
+/// **Start a bus's owner thread**: pinned to its core, it makes the bus
+/// there (see "Made on its owner's thread, pinned to one core" above), says
+/// whether that worked, then hands the bus to `run`, which keeps it for
+/// good. Answers once the thread has said: the bus's error when it did not
+/// start.
+///
+/// `run` is a closure, a function together with the values it captured.
+/// The bounds say what it must be: `FnOnce(Bus)`, called once, with the bus;
+/// `Send`, so that what it captured may move to the new thread; `'static`,
+/// borrowing nothing that could end before the thread does.
+pub fn spawn_owner<Run>(wiring: &'static Wiring, owner: &Owner, run: Run) -> Result<(), EspError>
+where
+    Run: FnOnce(Bus) + Send + 'static,
+{
+    // The thread's word on its bus: a channel with room for that one
+    // message, so that the thread never waits to send it.
+    let (started, answer) = mpsc::sync_channel::<Result<(), EspError>>(1);
+    let configuration = ThreadSpawnConfiguration {
+        name: Some(owner.name),
+        stack_size: owner.stack_bytes,
+        priority: owner.priority,
+        pin_to_core: Some(owner.core),
+        ..Default::default()
+    };
+    configuration.set()?;
+    // The stack size given to std as well: std passes its own to pthread,
+    // which would override the configuration's.
+    let spawned = std::thread::Builder::new()
+        .name(owner.name.to_string_lossy().into_owned())
+        .stack_size(owner.stack_bytes)
+        .spawn(move || {
+            let bus = match Bus::new(wiring) {
+                Ok(bus) => bus,
+                Err(error) => {
+                    // Nobody but the starting thread listens, and it may
+                    // have given up waiting, so a failed send is ignored.
+                    let _ = started.send(Err(error));
+                    return;
+                }
+            };
+            let _ = started.send(Ok(()));
+            run(bus);
+        });
+    // Back to the defaults for any thread spawned after this one.
+    let restored = ThreadSpawnConfiguration::default().set();
+    if spawned.is_err() {
+        return Err(EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM }>());
+    }
+    restored?;
+    match answer.recv_timeout(START_WAIT) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(EspError::from_infallible::<{ sys::ESP_ERR_TIMEOUT }>()),
+    }
+}
+
+/// **Clock the bus free: nine clocks on SCL, then a STOP.**
 ///
 /// A part caught mid-byte by a reset of the board holds SDA low, waiting for
 /// clocks that will not come, and then nothing on the bus answers; nine clocks
 /// finish any byte it was sending, and the STOP ends its transaction
 /// (protocol.md, the `i2c` warning). Done with the pins as plain open-drain
 /// GPIO, before the controller takes them.
-fn clear() {
+fn clear(wiring: &Wiring) {
+    let (sda, scl) = (wiring.sda_gpio, wiring.scl_gpio);
     // SAFETY: plain GPIO register calls on two pins nothing else uses yet.
     unsafe {
-        for pin in [SDA_GPIO, SCL_GPIO] {
+        for pin in [sda, scl] {
             sys::gpio_reset_pin(pin);
             sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_INPUT_OUTPUT_OD);
             sys::gpio_set_level(pin, 1);
         }
         for _ in 0..9 {
-            sys::gpio_set_level(SCL_GPIO, 0);
+            sys::gpio_set_level(scl, 0);
             sys::esp_rom_delay_us(5);
-            sys::gpio_set_level(SCL_GPIO, 1);
+            sys::gpio_set_level(scl, 1);
             sys::esp_rom_delay_us(5);
         }
         // A STOP: SDA rises while SCL is high.
-        sys::gpio_set_level(SCL_GPIO, 0);
+        sys::gpio_set_level(scl, 0);
         sys::esp_rom_delay_us(5);
-        sys::gpio_set_level(SDA_GPIO, 0);
+        sys::gpio_set_level(sda, 0);
         sys::esp_rom_delay_us(5);
-        sys::gpio_set_level(SCL_GPIO, 1);
+        sys::gpio_set_level(scl, 1);
         sys::esp_rom_delay_us(5);
-        sys::gpio_set_level(SDA_GPIO, 1);
+        sys::gpio_set_level(sda, 1);
         sys::esp_rom_delay_us(5);
     }
 }

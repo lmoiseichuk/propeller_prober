@@ -6,8 +6,9 @@
 //! What runs, and where:
 //! - **the main loop**, here: the console, the motor's states and limits, the
 //!   lines, about once a millisecond ([`console::Stand::pass`]);
-//! - **the bus's thread** ([`sensors`]): the INA226, the room's air, the
-//!   BNO055's sleep and the probes of them;
+//! - **the bus's thread** ([`sensors`]), on the first core, where it makes
+//!   the internal I2C bus: the INA226, the room's air, the BNO055's sleep
+//!   and the probes of them;
 //! - **the ESC telemetry pad's thread** ([`sensors`]);
 //! - **the DShot line's thread** ([`drivers::dshot`]), on the second core,
 //!   paced by its own timer;
@@ -23,10 +24,15 @@
 //!   stopped and started again by `wifi off` and `wifi on`;
 //! - **the web server's task, and its `ws_out` and `download` threads**
 //!   ([`web`]): browsers' lines queued for the main loop, which runs them
-//!   here, as the USB console's; the lines back out; files from the card.
+//!   here, as the USB console's; the lines back out; files from the card;
+//! - **the tower's bus's thread** ([`tower`]): the SDP810 and the QMI8658C
+//!   on I2C1, on the second core between the DShot line's and the
+//!   microphones', where it makes that bus;
+//! - **the load cell's thread** ([`cell`]): the HX711, on the first core.
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
+mod cell;
 mod config;
 mod console;
 mod display;
@@ -41,6 +47,7 @@ mod readings;
 mod recorder;
 mod sensors;
 mod telnet;
+mod tower;
 mod wav;
 mod web;
 mod weighting;
@@ -57,7 +64,6 @@ use esp_idf_svc::hal::uart::{config::Config as UartConfig, UartRxDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::sys;
 
-use crate::drivers::bus::Bus;
 use crate::drivers::card;
 use crate::drivers::dshot::Line;
 use crate::drivers::esc_telemetry::EscTelemetry;
@@ -138,9 +144,30 @@ fn main() {
         }
     }
 
-    // The internal I2C bus, and its owner.
-    let probes = match Bus::new(peripherals.i2c0, pins.gpio7, pins.gpio8) {
-        Ok(bus) => sensors::spawn_bus(bus),
+    // The tower's I2C bus (pinmap.md, "The QMI8658C"): I2C1 on GPIO22 (SDA)
+    // and GPIO23 (SCL) at 384 kHz (drivers/tower_bus.rs says why not 400),
+    // the SDP810 and the QMI8658C, owned by its thread on the second core.
+    // Started whether they are plugged in or not: a missing part is said
+    // once (`wake_silent`, `vibration_silent`) and looked for every second.
+    let vibration = match tower::spawn(peripherals.i2c1, pins.gpio22, pins.gpio23) {
+        Ok(vibration) => Some(vibration),
+        Err(error) => {
+            lines::warning("i2c", &format!("the tower's bus did not start: {error}"));
+            None
+        }
+    };
+
+    // The load cell's HX711 (pinmap.md, "The HX711 and the load cell"): SCK
+    // on GPIO21, DT on GPIO20, read by its thread on the first core. Started
+    // whether it is wired or not: a missing one is said once (`hx711_late`).
+    if let Err(error) = cell::spawn(pins.gpio21, pins.gpio20) {
+        lines::warning("hx711_late", &format!("the load cell's thread did not start: {error}"));
+    }
+
+    // The internal I2C bus's owner, which makes the bus on its own thread
+    // (drivers/bus.rs, "Made on its owner's thread, pinned to one core").
+    let probes = match sensors::spawn_bus(peripherals.i2c0, pins.gpio7, pins.gpio8) {
+        Ok(requests) => requests,
         Err(error) => {
             lines::warning("i2c", &format!("the internal bus did not start: {error}"));
             // A sender nobody listens to: every probe of the bus then says so.
@@ -198,7 +225,7 @@ fn main() {
     // A copy of the card thread's way in for the Wi-Fi: `Jobs` is a channel's
     // sender, and a clone is a second sender to the same thread.
     let wifi_card_jobs = card_jobs.clone();
-    let mut stand = console::Stand::new(probes, card_jobs, microphones);
+    let mut stand = console::Stand::new(probes, card_jobs, microphones, vibration);
 
     // The Wi-Fi (wifi.rs), after Stand::new: the card's boot job is then
     // first on the card's thread, and the C6's start, which is that thread's

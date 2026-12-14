@@ -221,7 +221,7 @@ config.json:** the offsets, and `microphone_buses` if changed.
 ## The vibration sensor
 
 That the vibration sensor answers, reads every sample once and lies as mounted, and that the
-SDP810's reads fit between its own on the tower's bus at 400 kHz; the motor still, the logic
+SDP810's reads fit between its own on the tower's bus at 384 kHz; the motor still, the logic
 analyzer and the oscilloscope at TOWER_I2C_SOCKET on the perfboard.
 
 | Do | Expect | If not |

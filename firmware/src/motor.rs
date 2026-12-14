@@ -7,6 +7,7 @@
 
 use core::sync::atomic::Ordering;
 
+use crate::cell;
 use crate::drivers::dshot::LINE;
 use crate::lines;
 use crate::parameters::Parameters;
@@ -102,6 +103,9 @@ pub struct Inputs {
     pub supply_mv: Option<f32>,
     /// When the USB console last sent a line.
     pub console_line_us: i64,
+    /// The newest cell result's count and its thrust in g, for the force
+    /// stop; `None` before a zero and a calibration, or without a cell.
+    pub thrust: Option<(u32, f32)>,
 }
 
 /// The motor's state and the timers its rules keep.
@@ -144,6 +148,10 @@ pub struct Motor {
     last_ina226_count: u32,
     last_ina226_us: i64,
     last_pass_us: i64,
+    /// The cell result last judged by the force stop, and how many in a row
+    /// were over its load.
+    last_cell_count: u32,
+    force_over: u32,
 }
 
 impl Motor {
@@ -174,6 +182,8 @@ impl Motor {
             last_ina226_count: 0,
             last_ina226_us: 0,
             last_pass_us: 0,
+            last_cell_count: 0,
+            force_over: 0,
         }
     }
 
@@ -200,6 +210,7 @@ impl Motor {
         self.current_high_since_us = None;
         self.power_high_since_us = None;
         self.overspeed_since_us = None;
+        self.force_over = 0;
     }
 
     /// `arm`: refused, or started; its answer comes when arming ends.
@@ -558,6 +569,28 @@ impl Motor {
                     return;
                 }
                 false => {}
+            }
+        }
+        // The cell's net load above `force_limit_percent` of `cell_rating_g`
+        // in two results running (protocol.md, "Limits"), judged once a
+        // result: |thrust − moving_mass_g|, the propeller's weight left out.
+        // Without a zero and a calibration there is no thrust, and the rule
+        // cannot act; `arm` does not wait for them yet, so that the bench
+        // runs without a cell.
+        if let Some((count, thrust)) = inputs.thrust {
+            if count != self.last_cell_count {
+                self.last_cell_count = count;
+                // No moving mass measured yet: none taken off.
+                let moving_mass_g = parameters.moving_mass_g.unwrap_or(0.0);
+                let load = cell::net_load_g(thrust, moving_mass_g);
+                self.force_over = match load > cell::force_limit_g(parameters) {
+                    true => self.force_over + 1,
+                    false => 0,
+                };
+                if self.force_over >= 2 {
+                    self.stop("force_limit", &format!("{load:.1}"), now);
+                    return;
+                }
             }
         }
         if running {

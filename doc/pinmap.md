@@ -25,8 +25,8 @@ white S-). Heavy leads are 0.5 mm² (20 AWG) or thicker.
 | GPIO8 | the internal bus's I2C clock (SCL), 100 kHz | INA226.SCL, SEN0253.SCL, SHT45.SCL |
 | GPIO20 | the HX711's data out (DT) | HX711.DT |
 | GPIO21 | the HX711's clock (SCK) | HX711.SCK |
-| GPIO22 | the tower's I2C data (SDA), 400 kHz | TOWER_I2C_SOCKET.SDA |
-| GPIO23 | the tower's I2C clock (SCL), 400 kHz | TOWER_I2C_SOCKET.SCL |
+| GPIO22 | the tower's I2C data (SDA), 384 kHz | TOWER_I2C_SOCKET.SDA |
+| GPIO23 | the tower's I2C clock (SCL), 384 kHz | TOWER_I2C_SOCKET.SCL |
 | GPIO28 | I2S bus 0, bit clock (SCK) | MIC_PLANE_SOCKET.SCK |
 | GPIO29 | I2S bus 0, word select (WS) | MIC_PLANE_SOCKET.WS |
 | GPIO30 | I2S bus 0, data in (SD) | MIC_PLANE_SOCKET.SD |
@@ -226,7 +226,7 @@ under 0.004 % to the bridge's 1.09 kΩ, which calibration absorbs, as it takes o
 
 The vibration sensor, a QMI8658C on a module screwed parts down under the motor's seat
 ([stand.md](stand.md#the-holder-the-cell-and-the-support)), clear of the motor's metal, which
-follows the windings' switching, shares the tower's bus with the SDP810 at 400 kHz, fast mode; a
+follows the windings' switching, shares the tower's bus with the SDP810 at 384 kHz, fast mode; a
 breakout bringing out CS would give 7,520 samples/s over SPI. XDA and XCL, a magnetometer's bus,
 ADO, pulled down on the module, and INT stay unwired: the board polls the chip
 ([protocol.md](protocol.md#analysis)). Its regulator gives 3.2-3.3 V (an estimate) to the chip and

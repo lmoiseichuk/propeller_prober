@@ -58,6 +58,22 @@ debug = true
 # An unoptimised std build does not fit comfortably.
 opt-level = "z"
 
+# **esp-idf-hal compiled one module to an object file**, so that the linker
+# takes only the modules the firmware uses. Both I2C buses run on ESP-IDF's
+# master driver (src/drivers/bus.rs), and esp-idf-hal's own i2c module, which
+# wraps the legacy driver, is never called; but in a shared object file its
+# references would still pull ESP-IDF's legacy driver into the link, and that
+# driver's start-up check stops the board when the master driver is linked
+# too ("CONFLICT! driver_ng is not allowed to be used with this old driver").
+# With an explicit count rustc keeps every module in an object of its own,
+# merging none; Rust builds its own compiler_builtins this way, for the same
+# reason. tools/flash.sh refuses an image with the legacy driver in it.
+[profile.release.package.esp-idf-hal]
+codegen-units = 10000
+
+[profile.dev.package.esp-idf-hal]
+codegen-units = 10000
+
 # Wi-Fi rides the board's ESP32-C6 over SDIO (doc/pinmap.md, "The host: USB
 # and Wi-Fi"): esp_hosted on the P4 talks to the C6, and esp_wifi_remote puts
 # ESP-IDF's esp_wifi API on top of it, so esp-idf-svc's EspWifi works as on a

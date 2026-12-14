@@ -19,6 +19,13 @@
 //!
 //! `record` answers `busy` until then.
 //!
+//! **The vibration sensor records beside them** ([`crate::tower`]), over the
+//! same window, into `manual/<id>_vibration.wav`, when it streams: its
+//! handle lends its buffer as a microphone's does, and its file is written
+//! in the same save, `saved files=4`. When it does not stream, the
+//! microphones record alone, `saved files=3`, with no word more: the tower's
+//! thread has said its `vibration_silent` once already.
+//!
 //! **Assumed from config.json**, which `crate::config` does not offer yet:
 //! [`bus_of`] answers protocol.md's default `microphone_buses` and
 //! [`offset_db`] 0 for every position, each marked `ASSUMPTION` below.
@@ -30,6 +37,7 @@ use crate::display::{self, Shown};
 use crate::drivers::card::{self, Card};
 use crate::drivers::microphone::{self, Microphone, Recorded, Refusal, Verdict};
 use crate::lines::{self, Maybe};
+use crate::tower::{self, Vibration};
 use crate::wav;
 
 /// The positions, in the status line's order.
@@ -91,6 +99,16 @@ fn file_name(id: u32, position: &str) -> String {
     format!("manual/{id}_{position}.wav")
 }
 
+/// The vibration sensor's file, beside the microphones'.
+fn vibration_file_name(id: u32) -> String {
+    file_name(id, "vibration")
+}
+
+/// A recording's buffers, handed to the card's thread and back: each
+/// microphone's with its position, and the vibration sensor's, if it
+/// recorded. A `type` gives the pair a name, nothing more.
+type Recordings = (Vec<(&'static str, Recorded)>, Option<tower::Recorded>);
+
 /// An error's code and words, as `record` answers them.
 type Refused = (&'static str, String);
 
@@ -102,6 +120,8 @@ enum Stage {
         id: u32,
         frames: u32,
         ready: Vec<(&'static str, usize)>,
+        /// Whether the vibration sensor records too.
+        vibration: bool,
         answer: Receiver<Result<(), Refused>>,
         asked_us: i64,
     },
@@ -119,6 +139,9 @@ struct Job {
     asked: Vec<(&'static str, usize)>,
     /// Each one back, with its position.
     back: Vec<(&'static str, Recorded)>,
+    /// Whether the vibration sensor was asked, and its recording once back.
+    vibration_asked: bool,
+    vibration_back: Option<tower::Recorded>,
     /// No longer waited for after this, in µs since boot.
     give_up_us: i64,
 }
@@ -130,20 +153,23 @@ struct Saved {
     bytes: u64,
     failure: Option<String>,
     recordings: Vec<(&'static str, Recorded)>,
+    vibration: Option<tower::Recorded>,
 }
 
 /// **The microphones and their recordings**, kept by the console.
 pub struct Recorder {
     /// Each bus's handle, by bus number; `None` for a bus that did not start.
     microphones: [Option<Microphone>; 3],
+    /// The vibration sensor's handle; `None` when the tower's bus did not start.
+    vibration: Option<Vibration>,
     stage: Stage,
     /// Each bus's lost frames at the last look, for `audio_overrun`.
     lost_seen: [u32; 3],
 }
 
 impl Recorder {
-    pub fn new(microphones: [Option<Microphone>; 3]) -> Recorder {
-        Recorder { microphones, stage: Stage::Idle, lost_seen: [0; 3] }
+    pub fn new(microphones: [Option<Microphone>; 3], vibration: Option<Vibration>) -> Recorder {
+        Recorder { microphones, vibration, stage: Stage::Idle, lost_seen: [0; 3] }
     }
 
     /// **A recording runs**: the screen must not change (protocol.md,
@@ -170,6 +196,12 @@ impl Recorder {
             while let Some(recorded) = microphone.take_recorded() {
                 lines::warning("microphone", "a recording given up on came back late: its buffer is free again");
                 microphone.give_back(recorded);
+            }
+        }
+        if let Some(vibration) = self.vibration.as_mut() {
+            while let Some(recorded) = vibration.take_recorded() {
+                lines::warning("vibration_silent", "a vibration recording given up on came back late: its buffer is free again");
+                vibration.give_back(recorded);
             }
         }
     }
@@ -224,7 +256,26 @@ impl Recorder {
         if ready.is_empty() {
             return Err(("bad_argument", "no microphone kept: set microphones".to_string()));
         }
-        let needed = ready.len() as u64 * wav::file_bytes(frames) as u64;
+        // The vibration sensor beside them when it streams, refused `busy`
+        // as a microphone is while its last recording is not back. Not
+        // streaming, or with the tower's bus not started, the microphones
+        // record alone, and nothing more is said: the tower's thread, or
+        // main's `i2c` warning, said so once.
+        let streaming = tower::running().1;
+        let vibration = match self.vibration.as_ref() {
+            Some(handle) if streaming && !handle.idle() => {
+                return Err(("busy", "the vibration sensor's last recording is not back".to_string()));
+            }
+            Some(_) => streaming,
+            None => false,
+        };
+        // Its file at most 2,100 frames a second: the fastest rate the
+        // sensor's revisions allow, with a margin.
+        let vibration_bytes = match vibration {
+            true => tower::file_bytes(duration_ms * 21 / 10) as u64,
+            false => 0,
+        };
+        let needed = ready.len() as u64 * wav::file_bytes(frames) as u64 + vibration_bytes;
         if let Some(space) = card.space {
             if space.free_bytes < needed {
                 return Err(("card_full", format!("{needed} bytes needed, {} free", space.free_bytes)));
@@ -233,7 +284,10 @@ impl Recorder {
         // The card's thread looks for the files; the main loop never waits
         // on the card. The names go with the job: a `move` closure owns what
         // it uses, so it can run on another thread later.
-        let names: Vec<String> = ready.iter().map(|(position, _)| file_name(id, position)).collect();
+        let mut names: Vec<String> = ready.iter().map(|(position, _)| file_name(id, position)).collect();
+        if vibration {
+            names.push(vibration_file_name(id));
+        }
         let (reply, answer) = mpsc::channel();
         let sent = jobs.send(move |card: &mut Card| {
             let _ = reply.send(look_for(card, &names));
@@ -241,7 +295,7 @@ impl Recorder {
         if !sent {
             return Err(("no_card", "the card's thread is not running".to_string()));
         }
-        self.stage = Stage::Checking { id, frames, ready, answer, asked_us: now_us };
+        self.stage = Stage::Checking { id, frames, ready, vibration, answer, asked_us: now_us };
         Ok(())
     }
 
@@ -255,14 +309,14 @@ impl Recorder {
                 self.reclaim();
                 Stage::Idle
             }
-            Stage::Checking { id, frames, ready, answer, asked_us } => match answer.try_recv() {
-                Ok(Ok(())) => self.begin(id, frames, ready, now_us),
+            Stage::Checking { id, frames, ready, vibration, answer, asked_us } => match answer.try_recv() {
+                Ok(Ok(())) => self.begin(id, frames, ready, vibration, now_us),
                 Ok(Err((code, text))) => {
                     lines::error("record", code, &text);
                     Stage::Idle
                 }
                 Err(TryRecvError::Empty) if now_us - asked_us < CHECK_PATIENCE_US => {
-                    Stage::Checking { id, frames, ready, answer, asked_us }
+                    Stage::Checking { id, frames, ready, vibration, answer, asked_us }
                 }
                 Err(_) => {
                     lines::error("record", "busy", "the card's thread did not answer in 2 s: a card test running?");
@@ -276,7 +330,7 @@ impl Recorder {
                     if let Some(failure) = &saved.failure {
                         lines::warning("card", &format!("recording {id}: {failure}"));
                     }
-                    self.give_back(saved.recordings);
+                    self.give_back((saved.recordings, saved.vibration));
                     Stage::Idle
                 }
                 Err(TryRecvError::Empty) => Stage::Saving { id, answer },
@@ -291,7 +345,7 @@ impl Recorder {
 
     /// The files are free to write: `ok record`, the display held still, and
     /// each microphone's recording asked for.
-    fn begin(&mut self, id: u32, frames: u32, ready: Vec<(&'static str, usize)>, now_us: i64) -> Stage {
+    fn begin(&mut self, id: u32, frames: u32, ready: Vec<(&'static str, usize)>, vibration: bool, now_us: i64) -> Stage {
         let start_us = now_us + LEAD_US;
         display::show(Shown::Quiet);
         let mut asked = Vec::new();
@@ -312,7 +366,29 @@ impl Recorder {
         }
         lines::ok("record", &format!("id={id}"));
         let window_us = frames as i64 * 1_000_000 / microphone::RATE_HZ as i64;
-        Stage::Recording(Job { id, start_us, frames, asked, back: Vec::new(), give_up_us: start_us + window_us + RECORDING_PATIENCE_US })
+        // The vibration sensor over the same window, when it was streaming
+        // as `record` was asked. A refusal now is news, the sensor having
+        // stopped since: said, and the microphones record on alone.
+        let vibration_asked = match (vibration, self.vibration.as_mut()) {
+            (true, Some(handle)) => match handle.record(start_us, start_us + window_us) {
+                Ok(()) => true,
+                Err(refusal) => {
+                    lines::warning("vibration_silent", &format!("recording {id} without vibration: {}", vibration_refusal_words(refusal)));
+                    false
+                }
+            },
+            _ => false,
+        };
+        Stage::Recording(Job {
+            id,
+            start_us,
+            frames,
+            asked,
+            back: Vec::new(),
+            vibration_asked,
+            vibration_back: None,
+            give_up_us: start_us + window_us + RECORDING_PATIENCE_US,
+        })
     }
 
     /// Take back what the buses finished; once all are back, or the wait is
@@ -337,7 +413,20 @@ impl Recorder {
                 }
             }
         }
-        if job.back.len() < job.asked.len() && now_us < job.give_up_us {
+        // The vibration sensor's, once back; an older one, given up on in an
+        // earlier job, goes home.
+        if job.vibration_asked && job.vibration_back.is_none() {
+            if let Some(handle) = self.vibration.as_mut() {
+                while let Some(recorded) = handle.take_recorded() {
+                    match recorded.requested_us == job.start_us {
+                        true => job.vibration_back = Some(recorded),
+                        false => handle.give_back(recorded),
+                    }
+                }
+            }
+        }
+        let vibration_done = !job.vibration_asked || job.vibration_back.is_some();
+        if (job.back.len() < job.asked.len() || !vibration_done) && now_us < job.give_up_us {
             return Stage::Recording(job);
         }
         report(&job);
@@ -348,8 +437,9 @@ impl Recorder {
     /// through a channel only once the job is queued: were the card's thread
     /// gone, they would stay here and their buffers go home, never be lost.
     fn save(&mut self, job: Job, jobs: Option<&card::Jobs>) -> Stage {
-        let Job { id, back, .. } = job;
-        let (hand_over, handed) = mpsc::channel::<Vec<(&'static str, Recorded)>>();
+        let Job { id, back, vibration_back, .. } = job;
+        let back: Recordings = (back, vibration_back);
+        let (hand_over, handed) = mpsc::channel::<Recordings>();
         let (reply, answer) = mpsc::channel::<Saved>();
         let sent = match jobs {
             Some(jobs) => jobs.send(move |card: &mut Card| save_files(card, id, handed, reply)),
@@ -373,12 +463,17 @@ impl Recorder {
         }
     }
 
-    /// Each recording's buffer back to its own bus.
-    fn give_back(&mut self, recordings: Vec<(&'static str, Recorded)>) {
-        for (_, recorded) in recordings {
+    /// Each recording's buffer back to its own bus, and the vibration
+    /// sensor's to its handle.
+    fn give_back(&mut self, recordings: Recordings) {
+        let (microphones, vibration) = recordings;
+        for (_, recorded) in microphones {
             if let Some(Some(microphone)) = self.microphones.get_mut(recorded.bus as usize) {
                 microphone.give_back(recorded);
             }
+        }
+        if let (Some(recorded), Some(handle)) = (vibration, self.vibration.as_mut()) {
+            handle.give_back(recorded);
         }
     }
 
@@ -485,6 +580,16 @@ fn report(job: &Job) {
     }
 }
 
+/// The vibration sensor's refusal in words, for a warning.
+fn vibration_refusal_words(refusal: tower::Refusal) -> &'static str {
+    match refusal {
+        tower::Refusal::Busy => "its last recording is not back",
+        tower::Refusal::NoMemory => "no PSRAM",
+        tower::Refusal::NotRunning => "the sensor stopped streaming",
+        tower::Refusal::BadLength => "a window it cannot hold",
+    }
+}
+
 /// A refusal in words, for a warning.
 fn refusal_words(refusal: Refusal) -> &'static str {
     match refusal {
@@ -510,12 +615,12 @@ fn look_for(card: &mut Card, names: &[String]) -> Result<(), Refused> {
 
 /// **On the card's thread: a recording's files written**, each in one write
 /// from its buffer, header and samples, then handed back with the count.
-fn save_files(card: &mut Card, id: u32, handed: Receiver<Vec<(&'static str, Recorded)>>, reply: mpsc::Sender<Saved>) {
+fn save_files(card: &mut Card, id: u32, handed: Receiver<Recordings>, reply: mpsc::Sender<Saved>) {
     // Sent right after the job was queued: here at once, or never.
-    let Ok(recordings) = handed.recv() else {
+    let Ok((recordings, vibration)) = handed.recv() else {
         return;
     };
-    let mut saved = Saved { files: 0, bytes: 0, failure: None, recordings: Vec::new() };
+    let mut saved = Saved { files: 0, bytes: 0, failure: None, recordings: Vec::new(), vibration: None };
     let folder = match card.mounted() {
         true => std::fs::create_dir_all(card::path("manual")).map_err(|error| format!("manual/ not made: {error}")),
         false => Err("no card mounted".to_string()),
@@ -536,6 +641,21 @@ fn save_files(card: &mut Card, id: u32, handed: Receiver<Vec<(&'static str, Reco
         }
         saved.recordings.push((position, recorded));
     }
+    // The vibration sensor's file, when it recorded any sample.
+    if let Some(recorded) = &vibration {
+        if saved.failure.is_none() && recorded.frames > 0 {
+            let name = vibration_file_name(id);
+            match write_file(&card::path(&name), recorded.wav()) {
+                Ok(()) => {
+                    saved.files += 1;
+                    saved.bytes += recorded.wav().len() as u64;
+                }
+                Err(error) => saved.failure = Some(format!("{name} not written: {error}")),
+            }
+        }
+    }
+    // Back with the others, written or not, for its buffer to go home.
+    saved.vibration = vibration;
     // The main loop may have stopped listening: nothing to do then.
     let _ = reply.send(saved);
 }

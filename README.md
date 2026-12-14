@@ -34,7 +34,7 @@ level, and compares the experiment with a base, any saved experiment
   on its own lead and its own I2S bus.
 - **Wake pressure:** an SDP810-500Pa differential pressure sensor in the wake, its P- in still air.
 - **Vibration:** a QMI8658C six-axis sensor under the motor, its accelerometer read about 1,880
-  times a second over I2C at 400 kHz, on a bus it shares with the SDP810.
+  times a second over I2C at 384 kHz, on a bus it shares with the SDP810.
 - **The room's air:** the BMP280 of a DFRobot SEN0253 under the screen, and an SHT45 in a slot of
   its own beside the electronics, for the air's density.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot

@@ -52,6 +52,15 @@ for f in "$OUT/build/bootloader.bin" "$OUT/build/partition-table.bin" "$OUT/prop
     [[ -f "$f" ]] || { echo "missing $f -- did the build finish?" >&2; exit 1; }
 done
 
+# No image that links ESP-IDF's legacy I2C driver: both buses run on its
+# master driver (firmware/src/drivers/bus.rs), and the legacy one, linked
+# beside it, stops the board at every start with this message. Its text is in
+# the image whenever the legacy driver is; firmware/Cargo.toml keeps it out.
+if grep -q -a 'driver_ng is not allowed' "$OUT/propeller_prober"; then
+    echo "the image links ESP-IDF's legacy I2C driver, which would stop the board at start-up -- refusing to flash (see firmware/Cargo.toml)." >&2
+    exit 1
+fi
+
 # Checked again now that the build is done: a port can belong to another
 # board after a replug, and the lock is the board's that is there now.
 CHECK="$(python3 -B "$HERE/portlock.py" "$PORT")" || exit 1

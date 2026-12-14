@@ -5,9 +5,10 @@
 //! `terminal`, and the `telemetry` and `status` lines.
 //!
 //! **One reply per command**: `ok <command> ...` or `error <command> code=...
-//! text=...`, after any `item` lines. `arm` and `probe` answer a little later,
-//! from [`Stand::pass`]: arming takes `arm_ms`, and a probe of the bus's parts
-//! runs on the bus's own thread.
+//! text=...`, after any `item` lines. `arm`, `probe`, `zero` and `average`
+//! answer a little later, from [`Stand::pass`]: arming takes `arm_ms`, a
+//! probe of the bus's parts runs on the bus's own thread, and a zero or an
+//! average answers when its window ends.
 //!
 //! **The clients** (protocol.md, "Transport"): the USB console, and up to 4
 //! browsers on the WebSocket (web.rs). Every command runs here, on the main
@@ -25,6 +26,7 @@ use std::time::Instant;
 
 use terminal::Command;
 
+use crate::cell::{self, Cell};
 use crate::config::{self, Config};
 use crate::display::{self, CodesShown, IdleShown, Shown};
 use crate::files;
@@ -35,16 +37,18 @@ use crate::drivers::microphone::Microphone;
 use crate::lines::{self, Fixed, Maybe};
 use crate::motor::{Control, Inputs, Motor, State};
 use crate::parameters::{self, Parameters};
-use crate::readings::{self, EscPacket, Ina226Result};
+use crate::readings::{self, CellSample, EscPacket, Ina226Result};
 use crate::recorder::{self, Recorder};
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
+use crate::tower::{self, LineSums};
 use crate::web::{self, ClientId, Recipients};
 use crate::wifi::{self, Wifi};
 
 /// The console's protocol version, in `boot` and `hello`.
 pub const PROTOCOL: u32 = 1;
 
-/// Every part `probe` knows besides the bus's: the ESC's two and the display.
+/// Every part `probe` knows besides the bus's, the card, the microphones, the
+/// tower's two and the cell: the ESC's two and the display.
 const ESC_PARTS: [&str; 3] = ["esc", "esc_telemetry", "display"];
 
 /// A `restart` is waiting for the card's work to end: a running card test
@@ -55,10 +59,10 @@ static RESTART_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 const CARD_PART: &str = "card";
 
 /// The commands only the USB console may give (protocol.md, "Commands", the
-/// ones marked USB): manual motor control and `record`. A browser's is
-/// answered `usb_only`. `wifi defaults`, `on` and `off` are checked by the
-/// `wifi` command itself.
-const USB_ONLY: [&str; 5] = ["arm", "disarm", "speed", "throttle", "record"];
+/// ones marked USB): manual motor control, `record`, and the cell's `zero`
+/// and `average`. A browser's is answered `usb_only`. `wifi defaults`, `on`
+/// and `off` are checked by the `wifi` command itself.
+const USB_ONLY: [&str; 7] = ["arm", "disarm", "speed", "throttle", "record", "zero", "average"];
 
 /// How often the browsers' sessions are looked at: their `client` events,
 /// the liveness rule and `link_full`.
@@ -111,6 +115,12 @@ struct Flags {
     above_9v: bool,
     near_speed_cap: bool,
     heartbeat_late: bool,
+    /// No cell sample for 300 ms, from a cell seen since boot.
+    hx711_late: bool,
+    /// A cell sample replaced before it was read.
+    lost_sample: bool,
+    /// Vibration samples missed.
+    vibration_lost: bool,
     i2c_error: bool,
     /// Frames lost on a microphone's bus (protocol.md, the flags row).
     audio_overrun: bool,
@@ -122,6 +132,9 @@ impl Flags {
         self.above_9v |= other.above_9v;
         self.near_speed_cap |= other.near_speed_cap;
         self.heartbeat_late |= other.heartbeat_late;
+        self.hx711_late |= other.hx711_late;
+        self.lost_sample |= other.lost_sample;
+        self.vibration_lost |= other.vibration_lost;
         self.i2c_error |= other.i2c_error;
         self.audio_overrun |= other.audio_overrun;
     }
@@ -133,6 +146,9 @@ impl Flags {
             (self.above_9v, "above_9v"),
             (self.near_speed_cap, "near_speed_cap"),
             (self.heartbeat_late, "heartbeat_late"),
+            (self.hx711_late, "hx711_late"),
+            (self.lost_sample, "lost_sample"),
+            (self.vibration_lost, "vibration_lost"),
             (self.i2c_error, "i2c_error"),
             (self.audio_overrun, "audio_overrun"),
         ];
@@ -150,6 +166,8 @@ struct StatusValues {
     current_ma: Option<i64>,
     power_mw: Option<i64>,
     rpm: Option<i64>,
+    /// The mean thrust of the interval's cell samples, in g.
+    thrust_g: Option<f32>,
     flags: Flags,
 }
 
@@ -190,6 +208,15 @@ pub struct Stand {
     /// Whether a recording holds the card against downloads (web.rs, "the
     /// card"): one hold per recording, given back once the recorder is idle.
     recording_holds_card: bool,
+    /// The load cell: its zero, `zero` and `average`, thrust ([`cell`]).
+    cell: Cell,
+    /// Whether a zero's or an average's window holds the card against
+    /// downloads, as a recording does: given back when the window ends.
+    window_holds_card: bool,
+    /// The wake's and the vibration's sums at the last telemetry line.
+    tower_line: LineSums,
+    /// The vibration samples lost, as the last pass saw them.
+    vibration_lost_seen: u64,
     /// Who sent the line being run; the USB console between lines.
     asker: Asker,
     /// The USB console's `show`, and each browser's, with the browsers on
@@ -272,7 +299,15 @@ pub struct Stand {
 }
 
 impl Stand {
-    pub fn new(probes: Sender<Request>, card_jobs: Option<card::Jobs>, microphones: [Option<Microphone>; 3]) -> Stand {
+    /// The Stand, with the internal bus's owner, the card's thread, the
+    /// microphones and the vibration sensor's handle, each as main started
+    /// it: `None` for one that did not start.
+    pub fn new(
+        probes: Sender<Request>,
+        card_jobs: Option<card::Jobs>,
+        microphones: [Option<Microphone>; 3],
+        vibration: Option<tower::Vibration>,
+    ) -> Stand {
         // The boot job: the card's thread runs it as soon as its mount has
         // ended, and the answer is taken in a pass (Stand::take_config).
         let config_waiting = match card_jobs.as_ref() {
@@ -291,8 +326,12 @@ impl Stand {
         };
         Stand {
             parameters: Parameters::new(),
-            recorder: Recorder::new(microphones),
+            recorder: Recorder::new(microphones, vibration),
             recording_holds_card: false,
+            cell: Cell::new(),
+            window_holds_card: false,
+            tower_line: LineSums::new(),
+            vibration_lost_seen: 0,
             motor: Motor::new(),
             probes,
             probe_waiting: None,
@@ -436,6 +475,11 @@ impl Stand {
     /// and the answers that were waiting.
     pub fn pass(&mut self) {
         let now = lines::now_us();
+        // The load cell's newest result and the vibration's lost samples.
+        let (cell_sample, cell_count, vibration_lost) = {
+            let shared = readings::lock();
+            (shared.cell, shared.cell_count, shared.vibration.lost)
+        };
         let (inputs, room_i2c_error, esc, esc_count, esc_bad) = {
             let mut shared = readings::lock();
             let inputs = Inputs {
@@ -444,6 +488,7 @@ impl Stand {
                 ina226_count: shared.ina226_count,
                 supply_mv: shared.supply_mv(now),
                 console_line_us: self.console_line_us,
+                thrust: cell_thrust(&self.cell, cell_sample, cell_count, &self.parameters),
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
             (inputs, i2c_error, shared.esc, shared.esc_count, shared.esc_bad)
@@ -478,6 +523,9 @@ impl Stand {
             near_speed_cap: self.parameters.speed_cap_rpm > 0
                 && rpm.is_some_and(|rpm| rpm > 0.95 * self.parameters.speed_cap_rpm as f32),
             heartbeat_late: false,
+            hx711_late: false,
+            lost_sample: false,
+            vibration_lost: false,
             i2c_error: room_i2c_error,
             audio_overrun: false,
         };
@@ -485,6 +533,34 @@ impl Stand {
             let silent_ms = (now - self.console_line_us) / 1000;
             flags.heartbeat_late = silent_ms > self.parameters.heartbeat_usb_ms as i64 / 2;
         }
+        // The boot's zero is for a stand left at rest since boot: the motor
+        // armed first, it is given up, as a disarmed propeller may still be
+        // coasting when its window would open (Cell::skip_boot_zero).
+        if self.motor.armed() {
+            self.cell.skip_boot_zero();
+        }
+        // The load cell: a new result into a zero's or an average's window,
+        // a window that has ended with its line and reply, `hx711_late`, and
+        // whether the boot's zero is due.
+        let cell_flags = self.cell.pass(now, cell_sample, cell_count, &self.parameters);
+        flags.hx711_late = cell_flags.late;
+        flags.lost_sample = cell_flags.lost;
+        // The card back to downloads once the window has ended, as a
+        // recording gives it back below.
+        if self.window_holds_card && !self.cell.averaging() {
+            web::release_card();
+            self.window_holds_card = false;
+        }
+        // The boot's zero, as soon as nothing would disturb it: the card's
+        // boot job done, no recording, no download, the ESC disarmed. A
+        // refusal needs no answer, as nobody asked: the next pass asks
+        // again, so `let _` lets the `Result` go.
+        if cell_flags.boot_zero_due {
+            let _ = begin_window(self, cell::Kind::BootZero, cell::BOOT_ZERO_MS, now);
+        }
+        // Vibration samples lost since the last pass.
+        flags.vibration_lost = vibration_lost != self.vibration_lost_seen;
+        self.vibration_lost_seen = vibration_lost;
         self.telemetry_flags.merge(flags);
         self.status_flags.merge(flags);
 
@@ -503,9 +579,17 @@ impl Stand {
             self.rpm_passes += 1;
         }
 
-        // Once a telemetry period: ask the ESC for a packet, and the line.
+        // Once a telemetry period, on a fixed grid: ask the ESC for a packet,
+        // and the line. The tower's thread lays the wake's reads on the same
+        // grid, a whole number to a line (tower.rs, "The wake probe"); a pass
+        // a whole period late starts the grid again from now.
         if now >= self.next_telemetry_us {
-            self.next_telemetry_us = now + self.parameters.telemetry_period_ms as i64 * 1000;
+            let period = self.parameters.telemetry_period_ms as i64 * 1000;
+            self.next_telemetry_us = match now - self.next_telemetry_us >= period {
+                true => now + period,
+                false => self.next_telemetry_us + period,
+            };
+            tower::telemetry_grid(self.next_telemetry_us, period);
             LINE.telemetry_request.store(true, Ordering::Release);
             self.telemetry_line(now, &inputs, esc, esc_count);
         }
@@ -535,6 +619,8 @@ impl Stand {
         self.answer_probe(now);
         self.answer_scan(now);
         self.watch_browsers(now);
+        // What the tower's thread had to say, which it never prints itself.
+        tower::take_warnings();
         self.screen(now, &inputs);
 
         // A restart waiting: once the recorder is idle, sent as the card's
@@ -581,8 +667,9 @@ impl Stand {
         }
         let period = self.parameters.status_period_ms.max(100) as i64 * 1000;
         self.next_screen_us = now + period;
-        // Nothing drawn while a recording runs (protocol.md, "The screen").
-        if self.recorder.recording() {
+        // Nothing drawn while a recording, a zero or an average runs
+        // (protocol.md, "The screen").
+        if self.recorder.recording() || self.cell.averaging() {
             display::show(Shown::Quiet);
             return;
         }
@@ -603,18 +690,21 @@ impl Stand {
             Some(status) => status.state == wifi::State::Running,
             None => false,
         };
+        // The tower's two and the cell from what their threads have seen,
+        // each taking its own lock, before the readings' is taken.
+        let (sdp810_running, qmi8658c_running) = tower::running();
+        let hx711_running = cell::running(now);
         let shared = readings::lock();
-        // The boot checks, in protocol.md's order; a part this firmware does
-        // not run yet is not found.
+        // The boot checks, in protocol.md's order.
         let checks = vec![
             ("card", self.card.state == card::State::Mounted),
             ("config.json", self.config_read),
-            ("HX711", false),
+            ("HX711", hx711_running),
             ("INA226", shared.ina226_answering),
-            ("SDP810", false),
+            ("SDP810", sdp810_running),
             ("BMP280", shared.room.pressure_pa.is_some()),
             ("SHT45", shared.room.temperature_c.is_some()),
-            ("QMI8658C", false),
+            ("QMI8658C", qmi8658c_running),
             ("Wi-Fi", wifi_running),
         ];
         drop(shared);
@@ -637,7 +727,7 @@ impl Stand {
         display::show(Shown::Idle(IdleShown {
             supply_mv: inputs.supply_mv.map(|millivolts| millivolts.round() as u32),
             setting_v: self.motor.supply_setting_v,
-            weighed_mass_g: None,
+            weighed_mass_g: self.cell.weighed_mass_g(&self.parameters),
             card_free_mb,
             last_experiment: None,
             network,
@@ -807,6 +897,15 @@ impl Stand {
             false => None,
         };
         self.esc_printed = esc_count;
+        // The cell's newest result, once; the wake's and the vibration's
+        // values over this line's period. Taken whether the line is shown or
+        // not, so that a shown line covers its own period only.
+        let (cell_sample, cell_count, wake, vibration) = {
+            let shared = readings::lock();
+            (shared.cell, shared.cell_count, shared.wake, shared.vibration)
+        };
+        let printed_cell: Option<CellSample> = self.cell.telemetry(cell_sample, cell_count);
+        let tower_values = self.tower_line.take(wake, vibration);
         // To each client whose `show` asked for it; nobody's, no line.
         let showing = self.showing(|show| show.telemetry);
         if showing.nobody() {
@@ -820,15 +919,17 @@ impl Stand {
         self.telemetry_sequence = self.telemetry_sequence.wrapping_add(1);
         lines::to(showing, || lines::say!(
             "telemetry sequence={} time_us={now} state={} target_rpm={} set_point_rpm={} throttle={} \
-             good_replies={good_replies} bad_replies={bad_replies} electrical_rpm={} cell_time_us=- cell_raw=- \
+             good_replies={good_replies} bad_replies={bad_replies} electrical_rpm={} cell_time_us={} cell_raw={} \
              ina226_time_us={} ina226_bus_raw={} ina226_shunt_raw={} esc_time_us={} esc_temperature_c={} \
-             esc_voltage_mv={} esc_current_ma={} wake_pa=- vibration_mg=- recording=- flags={}",
+             esc_voltage_mv={} esc_current_ma={} wake_pa={} vibration_mg={} recording=- flags={}",
             self.telemetry_sequence,
             self.motor.state.name(),
             Maybe(speed.then_some(self.motor.target_rpm.round() as i64)),
             Maybe(speed.then_some(self.motor.set_point_rpm.round() as i64)),
             self.motor.throttle,
             Maybe(electrical_rpm),
+            Maybe(printed_cell.map(|sample| sample.time_us)),
+            Maybe(printed_cell.map(|sample| sample.raw)),
             Maybe(ina226.map(|result| result.time_us)),
             Maybe(ina226.map(|result| result.bus_raw)),
             Maybe(ina226.map(|result| result.shunt_raw)),
@@ -836,6 +937,8 @@ impl Stand {
             Maybe(packet.map(|packet| packet.temperature_c)),
             Maybe(packet.map(|packet| packet.voltage_mv)),
             Maybe(packet.map(|packet| packet.current_ma)),
+            Fixed(tower_values.wake_pa, 3),
+            Fixed(tower_values.vibration_mg, 1),
             flags.words(),
         ));
     }
@@ -855,17 +958,18 @@ impl Stand {
             0 => None,
             passes => Some((self.electrical_sum / passes as f32).round() as i64),
         };
+        let thrust_g = self.cell.close_status_interval();
         self.current_sum_ma = 0.0;
         self.power_sum_mw = 0.0;
         self.electrical_sum = 0.0;
         self.samples = 0;
         self.rpm_passes = 0;
-        StatusValues { current_ma, power_mw, rpm, flags }
+        StatusValues { current_ma, power_mw, rpm, thrust_g, flags }
     }
 
     /// The `status` line, for a closed interval's values.
     fn status_line(&mut self, now: i64, inputs: &Inputs, esc: Option<EscPacket>, values: StatusValues) {
-        let StatusValues { current_ma, power_mw, rpm, flags } = values;
+        let StatusValues { current_ma, power_mw, rpm, thrust_g, flags } = values;
         // The ESC's temperature from a packet of the last second only.
         let esc = esc.filter(|packet| now - packet.time_us <= 1_000_000);
         let supply_top_rpm = inputs
@@ -877,7 +981,7 @@ impl Stand {
         lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
              state={} experiment=- experiment_state=idle phase=- sweep=- sweeps=- leg=- point=- points=- \
-             remaining_s=- target_rpm={} rpm={} throttle={} thrust_g=- current_ma={} power_mw={} \
+             remaining_s=- target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
              esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule=- \
              watch_percent=- clients={} flags={}",
             self.status_sequence,
@@ -889,6 +993,7 @@ impl Stand {
             Maybe(speed.then_some(self.motor.target_rpm.round() as i64)),
             Maybe(rpm),
             self.motor.throttle,
+            Fixed(thrust_g, 2),
             Maybe(current_ma),
             Maybe(power_mw),
             Maybe(esc.map(|packet| packet.temperature_c)),
@@ -1077,12 +1182,19 @@ impl Stand {
 // --- the commands -------------------------------------------------------------
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it.
-static COMMANDS: [Command<Stand>; 23] = [
+static COMMANDS: [Command<Stand>; 25] = [
     command("arm", "", "zero throttle for arm_ms, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
     command("throttle", "value=<n>", "open-loop throttle, 0 to throttle_manual_max (USB)", throttle),
-    command("record", "id=<n> duration_ms=<ms>", "the kept microphones for 100-30000 ms into manual/<id>_<position>.wav (USB)", record),
+    command(
+        "record",
+        "id=<n> duration_ms=<ms>",
+        "the kept microphones and the vibration sensor for 100-30000 ms into manual/<id>_<position>.wav and manual/<id>_vibration.wav (USB)",
+        record,
+    ),
+    command("zero", "duration_ms=<ms>", "the cell's mean over 100-60000 ms, the motor still, kept as its zero (USB)", zero),
+    command("average", "duration_ms=<ms>", "the cell's mean over 100-60000 ms, the motor still (USB)", average),
     command("stop", "", "stop the motor: zero throttle, it coasts", stop),
     command("probe", "[part]", "each part's self-test: only the problems are listed", probe),
     command("scan", "", "every address on the internal I2C bus that answers", scan),
@@ -1132,6 +1244,10 @@ fn field<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
 fn arm(stand: &mut Stand, _rest: &str) {
     if stand.restart_pending {
         lines::error("arm", "busy", "a restart is waiting");
+        return;
+    }
+    if stand.cell.averaging() {
+        lines::error("arm", "busy", "a zero or an average runs: the motor stays still until it ends");
         return;
     }
     // The charger's current at the setting matched at rest, from config.json's
@@ -1199,6 +1315,10 @@ fn record(stand: &mut Stand, rest: &str) {
         lines::error("record", "busy", "a restart is waiting");
         return;
     }
+    if stand.cell.averaging() {
+        lines::error("record", "busy", "a zero or an average runs");
+        return;
+    }
     // The card held against downloads until the recorder is idle again
     // (Stand::pass lets it go): no card traffic inside a recording.
     if !web::hold_card() {
@@ -1256,6 +1376,89 @@ fn yes_no(value: bool) -> &'static str {
     }
 }
 
+fn zero(stand: &mut Stand, rest: &str) {
+    cell_window(stand, rest, cell::Kind::Zero, "zero");
+}
+
+fn average(stand: &mut Stand, rest: &str) {
+    cell_window(stand, rest, cell::Kind::Average, "average");
+}
+
+/// **`zero` and `average duration_ms=<ms>`**: the cell over a window, the
+/// motor still and the ESC disarmed, the display still and the card idle;
+/// the `average` line and the reply come when it ends ([`Cell::pass`]).
+fn cell_window(stand: &mut Stand, rest: &str, kind: cell::Kind, word: &str) {
+    let duration_ms = match field(rest, "duration_ms") {
+        Some(text) => text.parse::<u32>().ok(),
+        None => None,
+    };
+    let Some(duration_ms) = duration_ms else {
+        lines::error(word, "syntax", &format!("{word} duration_ms=<ms>"));
+        return;
+    };
+    match begin_window(stand, kind, duration_ms, lines::now_us()) {
+        // The answer comes when the window ends.
+        Ok(()) => {}
+        Err((code, text)) => lines::error(word, code, &text),
+    }
+}
+
+/// **Why a zero's or an average's window may not start now**, if it may
+/// not: protocol.md wants the motor still and the ESC disarmed, and no card
+/// write and no screen update inside the window ("Audio"), whose current
+/// pulses would disturb the cell. A restart waits, a recording runs or
+/// writes its files, the card still mounts or its config.json is being read:
+/// all of them `busy`. (A window already open is the cell's own refusal,
+/// [`Cell::refusal`].)
+fn window_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
+    if stand.motor.armed() {
+        return Some(("armed", "the motor must be still and the ESC disarmed: disarm first"));
+    }
+    if stand.restart_pending {
+        return Some(("busy", "a restart is waiting"));
+    }
+    if !stand.recorder.idle() {
+        return Some(("busy", "a recording runs, or its files are being written"));
+    }
+    // The boot's mount reads the card for seconds (its free space), when
+    // there is a card's thread to mount it at all.
+    if stand.card_jobs.is_some() && stand.card.attempts == 0 {
+        return Some(("busy", "the card is still mounting"));
+    }
+    if stand.config_waiting.is_some() {
+        return Some(("busy", "config.json is being read from the card"));
+    }
+    None
+}
+
+/// **Open a window on the cell**, for `zero`, `average` or the boot's own
+/// zero: the card held against downloads, as for a recording (web.rs, "the
+/// card"), and the display stilled at once; the window itself opens 50 ms
+/// later ([`Cell::start`]). The hold is given back in [`Stand::pass`] once
+/// the window has ended. An `Err` is the refusal, with nothing held.
+fn begin_window(stand: &mut Stand, kind: cell::Kind, duration_ms: u32, now: i64) -> Result<(), (&'static str, String)> {
+    if let Some(refused) = stand.cell.refusal(duration_ms) {
+        return Err(refused);
+    }
+    if let Some((code, why)) = window_refused(stand) {
+        return Err((code, why.to_string()));
+    }
+    if !web::hold_card() {
+        return Err(("busy", "a download from the card runs".to_string()));
+    }
+    match stand.cell.start(kind, duration_ms, now) {
+        Ok(()) => {
+            stand.window_holds_card = true;
+            display::show(Shown::Quiet);
+            Ok(())
+        }
+        Err(refused) => {
+            web::release_card();
+            Err(refused)
+        }
+    }
+}
+
 fn stop(stand: &mut Stand, _rest: &str) {
     // The value names the client: `usb`, `browser3`.
     let client = stand.asker.name();
@@ -1266,8 +1469,19 @@ fn stop(stand: &mut Stand, _rest: &str) {
 fn probe(stand: &mut Stand, rest: &str) {
     let only = rest.split_whitespace().next().filter(|word| *word != "all").map(str::to_string);
     if let Some(name) = only.as_deref() {
-        if !BUS_PARTS.contains(&name) && !ESC_PARTS.contains(&name) && name != CARD_PART && !recorder::PARTS.contains(&name) {
-            let known = [BUS_PARTS.as_slice(), ESC_PARTS.as_slice(), &[CARD_PART], recorder::PARTS.as_slice()].concat().join(", ");
+        // The parts answered here, from what their threads have seen.
+        let known_here = name == CARD_PART || name == cell::PART || tower::PARTS.contains(&name);
+        if !BUS_PARTS.contains(&name) && !ESC_PARTS.contains(&name) && !known_here && !recorder::PARTS.contains(&name) {
+            let known = [
+                BUS_PARTS.as_slice(),
+                ESC_PARTS.as_slice(),
+                &[CARD_PART],
+                recorder::PARTS.as_slice(),
+                tower::PARTS.as_slice(),
+                &[cell::PART],
+            ]
+            .concat()
+            .join(", ");
             lines::error("probe", "bad_argument", &format!("no part {name}: {known}"));
             return;
         }
@@ -1303,6 +1517,18 @@ fn probe(stand: &mut Stand, rest: &str) {
             esc_answers.push((part, recorder::probe(part)));
         }
     }
+    // The tower's two and the cell, from what their threads have seen: the
+    // tower's bus is never touched for a probe, as a register read there
+    // would cost the vibration's stream its margin, and the SDP810 answers
+    // nothing but reads while it streams.
+    for part in tower::PARTS {
+        if only.as_deref().is_none_or(|name| name == part) {
+            esc_answers.push((part, tower::probe(part)));
+        }
+    }
+    if only.as_deref().is_none_or(|name| name == cell::PART) {
+        esc_answers.push((cell::PART, cell::probe()));
+    }
     // The bus's, on its own thread.
     let (reply, answers) = mpsc::channel();
     let bus_wanted = only.as_deref().is_none_or(|name| BUS_PARTS.contains(&name));
@@ -1322,13 +1548,15 @@ fn probe(stand: &mut Stand, rest: &str) {
     // The card's, on its own thread: mounted, answering, and a 512-byte file
     // written and read back (drivers::card::Card::probe).
     let mut card_answers = None;
-    // While a recording holds the card, or its boot's mount (with its long
-    // free-space scan) is not over, the card's thread is not asked.
-    let card_held = stand.recorder.holds_card() || stand.card.attempts == 0;
+    // While a recording, a zero or an average holds the card, or its boot's
+    // mount (with its long free-space scan) is not over, the card's thread is
+    // not asked: its probe writes a file.
+    let card_held = stand.recorder.holds_card() || stand.cell.averaging() || stand.card.attempts == 0;
     if card_held && only.as_deref().is_none_or(|name| name == CARD_PART) {
-        let why = match stand.card.attempts {
-            0 => "not checked yet: the card is still mounting",
-            _ => "not checked while a recording runs",
+        let why = match (stand.card.attempts, stand.cell.averaging()) {
+            (0, _) => "not checked yet: the card is still mounting",
+            (_, true) => "not checked while a zero or an average runs",
+            (_, false) => "not checked while a recording runs",
         };
         esc_answers.push((CARD_PART, Some(why.to_string())));
     }
@@ -1485,7 +1713,7 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
             Maybe(supply_mv.map(|millivolts| (stand.parameters.kv * millivolts / 1000.0).round() as i64)).to_string()
         }
         "kv_source" => stand.config.kv_source(),
-        "weighed_mass_g" => "-".to_string(),
+        "weighed_mass_g" => Fixed(stand.cell.weighed_mass_g(&stand.parameters), 2).to_string(),
         "room_pressure_pa" => Fixed(room.pressure_pa, 0).to_string(),
         "room_temperature_c" => Fixed(room.temperature_c, 2).to_string(),
         "room_humidity_percent" => Fixed(room.humidity_percent, 1).to_string(),
@@ -1773,14 +2001,17 @@ fn file_command(stand: &mut Stand, rest: &str) {
     });
 }
 
-/// Why the card must not take new work now, if it must not: a recording
-/// holds it, or a restart waits.
+/// Why the card must not take new work now, if it must not: a recording, a
+/// zero or an average holds it, or a restart waits.
 fn card_busy(stand: &Stand) -> Option<&'static str> {
     if stand.restart_pending {
         return Some("a restart is waiting for the card's work to end");
     }
     if stand.recorder.holds_card() {
         return Some("not while a recording runs");
+    }
+    if stand.cell.averaging() {
+        return Some("not while a zero or an average runs");
     }
     if stand.card.attempts == 0 {
         return Some("the card is still mounting");
@@ -2005,13 +2236,17 @@ fn wifi_set(stand: &mut Stand, arguments: &str) {
 
 /// **Why a setting may not be written to NVS now**, if it may not: a flash
 /// write stalls both cores' caches for milliseconds, which the DShot line
-/// must never see, and a recording's microphones should not.
+/// must never see, and a recording's microphones and a zero's or an
+/// average's cell should not.
 fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     if stand.motor.armed() {
         return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls both cores"));
     }
     if !stand.recorder.idle() {
         return Some(("busy", "not while a recording runs or its files are written: a flash write stalls both cores"));
+    }
+    if stand.cell.averaging() {
+        return Some(("busy", "not while a zero or an average runs: a flash write stalls both cores"));
     }
     None
 }
@@ -2075,5 +2310,15 @@ fn current_inputs(stand: &Stand) -> Inputs {
         ina226_count: shared.ina226_count,
         supply_mv: shared.supply_mv(now),
         console_line_us: stand.console_line_us,
+        thrust: cell_thrust(&stand.cell, shared.cell, shared.cell_count, &stand.parameters),
     }
+}
+
+/// **The newest cell result's thrust**, with its count, for the motor's
+/// force stop: `None` without a result, a zero or a calibration. `?` on an
+/// `Option` returns `None` from the function at the first one missing.
+fn cell_thrust(cell: &Cell, sample: Option<CellSample>, count: u32, parameters: &Parameters) -> Option<(u32, f32)> {
+    let sample = sample?;
+    let thrust = cell.thrust_of(sample.raw, parameters)?;
+    Some((count, thrust))
 }

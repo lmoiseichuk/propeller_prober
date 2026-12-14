@@ -63,6 +63,79 @@ pub struct EscPacket {
     pub current_ma: u32,
 }
 
+/// **One HX711 result**: its 24-bit count, and when it was ready
+/// ([`crate::cell`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellSample {
+    /// Microseconds since boot when DT fell: the end of its conversion.
+    pub time_us: i64,
+    /// The count, two's complement, 24 bits.
+    pub raw: i32,
+    /// Whether `time_us` is when it became ready. A result found ready
+    /// without its edge has an unknown moment: it counts for the limits and
+    /// is not printed as a timed sample, as an unstamped INA226 result.
+    pub stamped: bool,
+}
+
+/// **The wake probe's good reads since boot, summed** ([`crate::tower`]): a
+/// telemetry line's `wake_pa` is the mean of the reads its period added.
+/// Sums since boot rather than a list: the main loop takes the difference
+/// between two looks, so the tower's thread never waits for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WakeSums {
+    pub reads: u32,
+    pub raw_sum: i64,
+    /// Reads beyond the SDP810's ±500 Pa.
+    pub full_scale_reads: u32,
+}
+
+impl WakeSums {
+    /// Nothing read. A `const fn`, as [`Readings::new`] is built at compile
+    /// time.
+    pub const fn new() -> WakeSums {
+        WakeSums { reads: 0, raw_sum: 0, full_scale_reads: 0 }
+    }
+
+    /// One good read, raw. `wrapping_add`: the sums wrap instead of
+    /// panicking after weeks, and the difference of two looks stays right
+    /// across the wrap.
+    pub fn add(&mut self, raw: i16) {
+        self.reads = self.reads.wrapping_add(1);
+        self.raw_sum = self.raw_sum.wrapping_add(raw as i64);
+    }
+}
+
+/// **The vibration samples kept since boot, summed per axis**, in the
+/// sensor's own axes ([`crate::tower`]): a line's `vibration_mg` comes from
+/// the growth of the sums and of the squares' sums.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VibrationSums {
+    pub samples: u64,
+    pub sum: [i64; 3],
+    pub square_sum: [i64; 3],
+    /// Samples lost since boot: missed between polls, or dropped.
+    pub lost: u64,
+    /// Samples at ±16 g since boot.
+    pub full_scale: u32,
+}
+
+impl VibrationSums {
+    /// Nothing kept, as [`WakeSums::new`].
+    pub const fn new() -> VibrationSums {
+        VibrationSums { samples: 0, sum: [0; 3], square_sum: [0; 3], lost: 0, full_scale: 0 }
+    }
+
+    /// One sample kept: its three axes.
+    pub fn add(&mut self, axes: [i16; 3]) {
+        self.samples = self.samples.wrapping_add(1);
+        for (axis, value) in axes.iter().enumerate() {
+            let value = *value as i64;
+            self.sum[axis] = self.sum[axis].wrapping_add(value);
+            self.square_sum[axis] = self.square_sum[axis].wrapping_add(value * value);
+        }
+    }
+}
+
 /// Everything the sensor threads publish.
 pub struct Readings {
     /// The latest INA226 result.
@@ -83,7 +156,15 @@ pub struct Readings {
     pub esc_count: u32,
     /// Packets dropped for their checksum since boot.
     pub esc_bad: u32,
-    /// An I2C transfer failed since the main loop last looked: the `i2c_error` flag.
+    /// The latest HX711 result, and how many there have been since boot:
+    /// the main loop tells a new one by the count changing, as the INA226's.
+    pub cell: Option<CellSample>,
+    pub cell_count: u32,
+    /// The wake probe's reads and the vibration sensor's samples, summed.
+    pub wake: WakeSums,
+    pub vibration: VibrationSums,
+    /// An I2C transfer failed since the main loop last looked, on either
+    /// bus: the `i2c_error` flag.
     pub i2c_error: bool,
 }
 
@@ -100,6 +181,10 @@ impl Readings {
             esc: None,
             esc_count: 0,
             esc_bad: 0,
+            cell: None,
+            cell_count: 0,
+            wake: WakeSums::new(),
+            vibration: VibrationSums::new(),
             i2c_error: false,
         }
     }

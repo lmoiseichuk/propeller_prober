@@ -6,13 +6,21 @@
 //!
 //! **One thread owns the bus**, so no two transfers ever overlap and no lock
 //! is held across one; a probe asked from the console comes to it as a
-//! message and its answer goes back the same way.
+//! message and its answer goes back the same way. The thread makes the bus
+//! itself, pinned to the first core, as the master driver needs
+//! ([`crate::drivers::bus`], "Made on its owner's thread, pinned to one
+//! core").
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
+use esp_idf_svc::hal::i2c::I2c;
+use esp_idf_svc::sys::EspError;
+
 use crate::drivers::bmp280::{self, Bmp280};
-use crate::drivers::bus::Bus;
+use crate::drivers::bus::{self, Bus, Owner};
 use crate::drivers::esc_telemetry::{EscTelemetry, Received};
 use crate::drivers::{bno055, ina226, sht45};
 use crate::lines;
@@ -64,15 +72,31 @@ const INA226_TOO_SOON_US: i64 = 50_000;
 /// The room's air is read once a second (protocol.md, "Analysis").
 const ROOM_PERIOD_US: i64 = 1_000_000;
 
-/// Start the bus's owner; the sender takes probe requests to it.
-pub fn spawn_bus(bus: Bus) -> Sender<Request> {
+/// The bus's owner thread: on the first core, with the main loop, which
+/// outranks it, away from the second core's DShot line and microphones; at
+/// the threads' default priority, 5, under the main loop's 6, and with the
+/// 10 KB of stack it always had. Its transfers wait on the bus asleep, so it
+/// takes little of the core.
+const OWNER: Owner = Owner { name: c"sensors", core: Core::Core0, priority: 5, stack_bytes: 10 * 1024 };
+
+/// **Start the bus's owner** on I2C0 and its two pins; the sender takes probe
+/// requests to it.
+///
+/// The controller and the pins are taken as the proof that nothing else owns
+/// them ([`bus::Wiring::claim`]); the owner's thread then makes the internal
+/// bus itself ([`bus::spawn_owner`]), and this waits for it to say whether
+/// the bus started.
+pub fn spawn_bus<Controller: I2c>(
+    controller: Controller,
+    sda: impl InputPin + OutputPin,
+    scl: impl InputPin + OutputPin,
+) -> Result<Sender<Request>, EspError> {
+    bus::INTERNAL.claim(controller, sda, scl)?;
     let (requests, incoming) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("sensors".into())
-        .stack_size(10 * 1024)
-        .spawn(move || run_bus(bus, incoming))
-        .expect("the sensors thread");
-    requests
+    // `move` hands `incoming` to the closure, which the thread calls with
+    // the bus once it has made it.
+    bus::spawn_owner(&bus::INTERNAL, &OWNER, move |bus| run_bus(bus, incoming))?;
+    Ok(requests)
 }
 
 /// Start the ESC telemetry pad's reader.
@@ -149,7 +173,11 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                 Err(problem) => {
                     ina226_failures += 1;
                     readings::lock().i2c_error = true;
-                    bus.recover();
+                    // Clocked free after every failure. A clearing that
+                    // fails is left to show in the next transfer, which then
+                    // fails too, and the driver prints its own line about it,
+                    // so its answer is not kept here.
+                    let _ = bus.recover();
                     if ina226_failures >= INA226_FAILURES {
                         ina226_health = Health { answering: false, retry_at_us: now + INA226_RETRY_US };
                         {

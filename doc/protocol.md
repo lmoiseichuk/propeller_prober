@@ -357,11 +357,10 @@ as on the card, with a README.txt and `index.json` listing each one's id, kind, 
 base and firmware; ticking an experiment ticks its base too, for the analyzer. Every file is stored,
 its CRC-32 after its bytes, and the reply gives the pack's exact length first; a pack past 4 GiB or
 65,535 files is refused. The radio carries about 1 MB/s at 20 dBm a room away (measured: 4.6 MB in
-4.6 s), but a download reads the card only between its 64 KB chunks, once what it sent has left the
-C6, so it streams at about 500 KB/s: about 4 minutes for the example's 107 MB. **Sustained Wi-Fi
-sending can still bring the board down**, about once every 40-150 MB on the bench (2026-12-14), so
-a large pack is safer taken from the card itself: a card reader, after `card eject`, is fastest,
-and `file get` over the USB console, about 70-90 KB/s, uses neither the radio nor the C6.
+4.6 s), and a download comes close: about 940 KB/s, its card reads and the C6's transfers taking
+turns on the P4's one SDMMC host, about 2 minutes for the example's 107 MB. A card reader, after
+`card eject`, is faster still for a large pack, and `file get` over the USB console, about 70-90
+KB/s, uses neither the radio nor the C6.
 `GET /pack?folder=<path>` packs one folder of the card the same way, `manual` for `record`'s
 files.
 

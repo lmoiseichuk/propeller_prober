@@ -11,8 +11,8 @@
 import * as connection from "../connection.js";
 import { parseLine, shown, numberOf, sizeFromBytes, sizeFromMegabytes, durationFromSeconds, refusalText, REHEARSAL } from "../lines.js";
 
-/** The stand's download rate today, about 500 KB/s (protocol.md, "Download"): the estimate's. */
-export const DOWNLOAD_BYTES_PER_S = 500000;
+/** The stand's download rate, about 900 KB/s (940 measured; protocol.md, "Download"): the estimate's. */
+export const DOWNLOAD_BYTES_PER_S = 900000;
 /** The most experiments the board puts in one pack. */
 export const MOST_IN_A_PACK = 20;
 const MOST_FOLDERS = 10;  // listed in one experiment's at most: it has two, audio/ and vibration/
@@ -207,7 +207,7 @@ export function enter() {
   visible = true;
   if (!wired) {
     element("experiments-refresh").addEventListener("click", refresh);
-    element("experiments-pack-hint").textContent = `The size and the time are estimates from the files' sizes, at about ${DOWNLOAD_BYTES_PER_S / 1000} KB/s, the stand's rate today, one download at a time: one that fails at once may have met another. For a large pack a card reader is faster, after Eject on Settings, and spares the board: sustained sending over Wi-Fi can still bring it down, about once every 40 to 150 MB.`;
+    element("experiments-pack-hint").textContent = `The size and the time are estimates from the files' sizes, at about ${DOWNLOAD_BYTES_PER_S / 1000} KB/s, the stand's rate today, one download at a time: one that fails at once may have met another. For a large pack a card reader is faster still, after Eject on Settings.`;
     wired = true;
   }
   wanted = idAsked(location.pathname, location.search);

@@ -158,24 +158,15 @@ const SERVER_STACK_BYTES: usize = 10 * 1024;
 const SENDER_STACK_BYTES: usize = 6 * 1024;
 const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 
-/// **A download's chunk**, in internal RAM on a cache line: read whole from the card while the
-/// radio is quiet, then sent with no card access ([`quiet_radio`]). A chunk of 1 MB in PSRAM,
-/// read by the card's DMA in one transfer, brought the board down by its watchdog twice in a
-/// minute: internal RAM, then.
+/// **A download's chunk**, in internal RAM on a cache line: read whole from the card, then sent.
+/// The card and the C6 share the P4's one SDMMC host, and its driver lets one transfer onto it at
+/// a time (`sdmmc_host_do_transaction` holds one lock for both slots), so a card read waits for
+/// the C6's transfer in flight and the other way round, with no pause of this firmware's between
+/// them. A pause of 60 ms before each card read, from when the first board's crashes were blamed
+/// on the shared host, cost half the rate: 470 KB/s against 940 without (its silicon was the
+/// cause, README). A chunk of 1 MB in PSRAM, read by the card's DMA in one transfer, brought that
+/// board down by its watchdog twice in a minute: internal RAM, then.
 const CHUNK_BYTES: usize = 64 * 1024;
-
-/// **How long the radio is left to go quiet before the card is read**: lwIP's send buffer and
-/// esp_hosted's queue hold about 36 KB, gone in about 36 ms at 1 MB/s.
-const QUIET_BEFORE_CARD: Duration = Duration::from_millis(60);
-
-/// **Leave the radio quiet before the card is read.** The card and the C6 share the P4's one
-/// SDMMC host, and with both busy at a high rate the board's memory was written where it should
-/// not be: a crash within 10-30 s of full-speed downloads, a different one each time, and
-/// neither alone did it (the cause is not found). A download therefore reads the card only
-/// between chunks it sends, once what it sent last has left the C6.
-pub(crate) fn quiet_radio() {
-    std::thread::sleep(QUIET_BEFORE_CARD);
-}
 
 /// Fill `bytes` from a file, as far as it goes: a short read is not its end.
 pub(crate) fn read_full(file: &mut File, bytes: &mut [u8]) -> std::io::Result<usize> {
@@ -2058,17 +2049,11 @@ fn stream(request: *mut sys::httpd_req_t, path: &Path, attachment: bool, piece: 
         return Streamed::Broken;
     }
     let mut left = length;
-    let mut first = true;
     while left > 0 {
         let wanted = match usize::try_from(left) {
             Ok(left) if left < piece.len() => left,
             _ => piece.len(),
         };
-        // The card read only while the radio is quiet (quiet_radio).
-        if !first {
-            quiet_radio();
-        }
-        first = false;
         let read = match read_full(&mut file, &mut piece[..wanted]) {
             Ok(0) | Err(_) => return Streamed::Broken,
             Ok(read) => read,

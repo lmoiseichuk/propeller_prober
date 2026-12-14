@@ -48,6 +48,19 @@ pub struct Room {
     pub temperature_c: Option<f32>,
     /// The SHT45's relative humidity, in %.
     pub humidity_percent: Option<f32>,
+    /// **The once-a-second reads so far, and when the last ended**: an
+    /// experiment's window takes the reads inside it (protocol.md,
+    /// "Analysis", the room's air), each told from the last by the count.
+    pub reads: u32,
+    pub read_us: Option<i64>,
+}
+
+impl Room {
+    /// **One read of the room's air ended**, whatever each part answered.
+    pub fn read_ended(&mut self, time_us: i64) {
+        self.reads = self.reads.wrapping_add(1);
+        self.read_us = Some(time_us);
+    }
 }
 
 /// One packet from the ESC's telemetry pad (the KISS format: 10 bytes).
@@ -177,7 +190,7 @@ impl Readings {
             ina226_count: 0,
             ina226_second: VecDeque::new(),
             ina226_answering: false,
-            room: Room { pressure_pa: None, temperature_c: None, humidity_percent: None },
+            room: Room { pressure_pa: None, temperature_c: None, humidity_percent: None, reads: 0, read_us: None },
             esc: None,
             esc_count: 0,
             esc_bad: 0,

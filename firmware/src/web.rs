@@ -233,24 +233,28 @@ impl ClientId {
 const ANY_SESSION: u32 = u32::MAX;
 
 /// **Who a line goes to**: the USB console or not, and for each browser slot
-/// the session that gets it, 0 for none. `Copy`, so lines.rs can keep it in
-/// a thread's `Cell` and carry it into a card job.
+/// the session that gets it, 0 for none, with whether that session is a
+/// telnet console's. `Copy`, so lines.rs can keep it in a thread's `Cell` and
+/// carry it into a card job.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Recipients {
     pub usb: bool,
     pub browsers: [u32; MAX_CLIENTS],
+    /// For each slot, whether its session is a telnet console's: only for a
+    /// reply's name in an experiment's events.csv ([`Recipients::single_name`]).
+    telnet: [bool; MAX_CLIENTS],
 }
 
 impl Recipients {
     /// Nobody.
-    pub const NOBODY: Recipients = Recipients { usb: false, browsers: [0; MAX_CLIENTS] };
+    pub const NOBODY: Recipients = Recipients { usb: false, browsers: [0; MAX_CLIENTS], telnet: [false; MAX_CLIENTS] };
 
     /// The USB console alone: every line that is no one's reply.
-    pub const USB: Recipients = Recipients { usb: true, browsers: [0; MAX_CLIENTS] };
+    pub const USB: Recipients = Recipients { usb: true, browsers: [0; MAX_CLIENTS], telnet: [false; MAX_CLIENTS] };
 
     /// The USB console and every browser: `stop`, `warning`, `event` and
     /// `dwell` lines (protocol.md, the Lines row).
-    pub const EVERYONE: Recipients = Recipients { usb: true, browsers: [ANY_SESSION; MAX_CLIENTS] };
+    pub const EVERYONE: Recipients = Recipients { usb: true, browsers: [ANY_SESSION; MAX_CLIENTS], telnet: [false; MAX_CLIENTS] };
 
     /// One browser alone.
     pub fn browser(client: ClientId) -> Recipients {
@@ -261,8 +265,36 @@ impl Recipients {
     pub fn and_browser(mut self, client: ClientId) -> Recipients {
         if client.slot < MAX_CLIENTS {
             self.browsers[client.slot] = client.number;
+            self.telnet[client.slot] = client.kind == Kind::Telnet;
         }
         self
+    }
+
+    /// **The one client these are, by its name in the lines**: `usb`,
+    /// `browser3`, `telnet4`; `None` for nobody, for several, and for every
+    /// browser. An experiment's events.csv names the client a reply went to
+    /// with it (crate::lines).
+    pub fn single_name(&self) -> Option<String> {
+        let mut name = match self.usb {
+            true => Some("usb".to_string()),
+            false => None,
+        };
+        for slot in 0..MAX_CLIENTS {
+            let number = self.browsers[slot];
+            if number == 0 {
+                continue;
+            }
+            // A second client, or every session of a slot: no one name.
+            if name.is_some() || number == ANY_SESSION {
+                return None;
+            }
+            let kind = match self.telnet[slot] {
+                true => Kind::Telnet,
+                false => Kind::Browser,
+            };
+            name = Some(ClientId { slot, number, kind }.name());
+        }
+        name
     }
 
     /// Whether the line goes to nobody at all.

@@ -19,17 +19,30 @@
 //! later, from a pass or a card job, carries its asker with it. Each client
 //! has its own `show`; manual motor control and `record` are the USB
 //! console's alone (`usb_only`).
+//!
+//! **The telemetry record, every period**: built whether a client shows the
+//! line or not, its `sequence` counted every time (the experiment crate's
+//! `Telemetry`), then printed to the clients that asked, and handed to the
+//! sequencer, whose experiment writes every one into telemetry.csv.
+//!
+//! **In an experiment** (sequencer.rs) the run owns the card, the flash, the
+//! internal bus and the screen: every command that would touch them answers
+//! `experiment_running` ([`refused_in_an_experiment`]), and every command a
+//! client sends, with every line the board sends, goes into the experiment's
+//! events.csv too (lines.rs, the tap).
 
 use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
+use experiment::{Clock, Flag, MotorState, Telemetry};
 use terminal::Command;
 
 use crate::cell::{self, Cell};
 use crate::config::{self, Config};
 use crate::display::{self, CodesShown, IdleShown, Shown};
 use crate::files;
+use crate::journal;
 use crate::drivers::card::{self, Card};
 use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
@@ -125,6 +138,9 @@ struct Flags {
     i2c_error: bool,
     /// Frames lost on a microphone's bus (protocol.md, the flags row).
     audio_overrun: bool,
+    /// The running experiment is a dry run: the status line's alone, as
+    /// telemetry stays wholly real (the experiment crate's `dry_run`).
+    dry_run: bool,
 }
 
 impl Flags {
@@ -138,27 +154,49 @@ impl Flags {
         self.vibration_lost |= other.vibration_lost;
         self.i2c_error |= other.i2c_error;
         self.audio_overrun |= other.audio_overrun;
+        self.dry_run |= other.dry_run;
+    }
+
+    /// Each flag with the experiment crate's word for it, in its order.
+    fn named(&self) -> [(bool, Flag); 10] {
+        [
+            (self.throttle_limited, Flag::ThrottleLimited),
+            (self.above_9v, Flag::Above9v),
+            (self.near_speed_cap, Flag::NearSpeedCap),
+            (self.heartbeat_late, Flag::HeartbeatLate),
+            (self.hx711_late, Flag::Hx711Late),
+            (self.lost_sample, Flag::LostSample),
+            (self.vibration_lost, Flag::VibrationLost),
+            (self.i2c_error, Flag::I2cError),
+            (self.audio_overrun, Flag::AudioOverrun),
+            (self.dry_run, Flag::DryRun),
+        ]
+    }
+
+    /// **The flags as the experiment crate keeps them**, for the telemetry
+    /// record, which prints them in the same words and order.
+    fn crate_flags(&self) -> experiment::Flags {
+        let mut flags = experiment::Flags::none();
+        for (set, flag) in self.named() {
+            if set {
+                flags.insert(flag);
+            }
+        }
+        flags
     }
 
     /// The words, separated by commas, or `-` for none.
     fn words(&self) -> String {
-        let named = [
-            (self.throttle_limited, "throttle_limited"),
-            (self.above_9v, "above_9v"),
-            (self.near_speed_cap, "near_speed_cap"),
-            (self.heartbeat_late, "heartbeat_late"),
-            (self.hx711_late, "hx711_late"),
-            (self.lost_sample, "lost_sample"),
-            (self.vibration_lost, "vibration_lost"),
-            (self.i2c_error, "i2c_error"),
-            (self.audio_overrun, "audio_overrun"),
-        ];
-        let words: Vec<&str> = named.iter().filter(|(set, _)| *set).map(|(_, word)| *word).collect();
-        match words.is_empty() {
-            true => "-".to_string(),
-            false => words.join(","),
-        }
+        self.crate_flags().line_words()
     }
+}
+
+/// **What the card's boot job found**: the device's config.json, `None`
+/// without a card, and the experiment a reset interrupted, if one was
+/// (journal.rs, `recover`). A later `card mount` reads config.json alone.
+struct BootRead {
+    loaded: Option<config::Loaded>,
+    recovered: Option<journal::Recovered>,
 }
 
 /// One status interval's means and flags, as its line prints them.
@@ -236,6 +274,9 @@ pub struct Stand {
     console_since_us: Option<i64>,
     /// The wall clock: Unix milliseconds at boot, and the minutes east of UTC.
     wall: Option<(i64, i32)>,
+    /// **The `time` line in force**, as an experiment's config.json dates it:
+    /// when it arrived, its wall time and offset, and who sent it.
+    clock: Option<Clock>,
     telemetry_sequence: u32,
     status_sequence: u32,
     next_telemetry_us: i64,
@@ -287,7 +328,7 @@ pub struct Stand {
     config_read: bool,
     /// The boot job's reading of config.json, until it comes; `None` in it
     /// means no card.
-    config_waiting: Option<Receiver<Option<config::Loaded>>>,
+    config_waiting: Option<Receiver<BootRead>>,
     /// Whether the mounted card's config.json has been read since its mount,
     /// whatever it held: `save` waits for it, so it can never write the
     /// built-in defaults over a file it has not read.
@@ -298,27 +339,40 @@ pub struct Stand {
     /// `restart` answered, waiting for the recorder and the card's jobs.
     restart_pending: bool,
     /// The experiment: its draft and the `experiment` commands (sequencer.rs).
-    sequencer: Sequencer,
+    /// The experiment's setup and run, on the heap: about 7.4 KB, which built on the main
+    /// task's stack with the rest of the Stand overflowed its 16 KB at boot. `Box` puts the value
+    /// on the heap; calls reach it through the box as they would the value itself.
+    sequencer: Box<Sequencer>,
 }
 
 impl Stand {
     /// The Stand, with the internal bus's owner, the card's thread, the
     /// microphones and the vibration sensor's handle, each as main started
-    /// it: `None` for one that did not start.
+    /// it: `None` for one that did not start; and the boot line, with the
+    /// moment it was printed, for an interrupted experiment's events.csv.
     pub fn new(
         probes: Sender<Request>,
         card_jobs: Option<card::Jobs>,
         microphones: [Option<Microphone>; 3],
         vibration: Option<tower::Vibration>,
+        boot_line: (i64, String),
     ) -> Stand {
         // The boot job: the card's thread runs it as soon as its mount has
-        // ended, and the answer is taken in a pass (Stand::take_config).
+        // ended, and the answer is taken in a pass (Stand::take_config). It
+        // reads config.json, then recovers the one experiment a reset
+        // interrupted, if any (journal.rs): before the Wi-Fi's start, which
+        // is that thread's next job, and in one folder alone.
         let config_waiting = match card_jobs.as_ref() {
             Some(jobs) => {
                 let (reply, waiting) = mpsc::channel();
                 let sent = jobs.send(move |card| {
+                    let loaded = read_config(card);
+                    let recovered = match loaded.is_some() {
+                        true => journal::recover(card, &boot_line),
+                        false => None,
+                    };
                     // The main loop may have stopped listening: nothing to do then.
-                    let _ = reply.send(read_config(card));
+                    let _ = reply.send(BootRead { loaded, recovered });
                 });
                 match sent {
                     true => Some(waiting),
@@ -349,6 +403,7 @@ impl Stand {
             console_longest_gap_ms: 0,
             console_since_us: None,
             wall: None,
+            clock: None,
             telemetry_sequence: 0,
             status_sequence: 0,
             next_telemetry_us: 0,
@@ -389,7 +444,7 @@ impl Stand {
             config_settled: false,
             set_since_boot: Vec::new(),
             restart_pending: false,
-            sequencer: Sequencer::new(),
+            sequencer: Box::new(Sequencer::new()),
         }
     }
 
@@ -443,6 +498,11 @@ impl Stand {
             Asker::Browser(_) if word == "hello" => self.contacted = true,
             Asker::Browser(_) => {}
         }
+        // In an experiment, the command is a row of its events.csv, before
+        // any line it answers with (lines.rs, the tap).
+        if lines::tapping() {
+            lines::tap_command(&asker.name(), line);
+        }
         self.asker = asker;
         lines::to(asker.recipients(), || self.run_line(word, line));
         self.asker = Asker::Usb;
@@ -466,6 +526,10 @@ impl Stand {
         // (protocol.md, "Clients").
         if matches!(self.asker, Asker::Browser(_)) && USB_ONLY.contains(&word) {
             lines::error(word, "usb_only", "the USB console's alone");
+            return;
+        }
+        if self.sequencer.running() && refused_in_an_experiment(word, line) {
+            lines::error(word, "experiment_running", "an experiment runs, and owns the card, the flash and the screen until its end");
             return;
         }
         // garden's dispatch would take `?` for its own help; protocol.md has
@@ -532,6 +596,7 @@ impl Stand {
             vibration_lost: false,
             i2c_error: room_i2c_error,
             audio_overrun: false,
+            dry_run: false,
         };
         if self.motor.armed() {
             let silent_ms = (now - self.console_line_us) / 1000;
@@ -567,6 +632,8 @@ impl Stand {
         self.vibration_lost_seen = vibration_lost;
         self.telemetry_flags.merge(flags);
         self.status_flags.merge(flags);
+        // The status line's alone: telemetry stays wholly real in a dry run.
+        self.status_flags.dry_run |= self.sequencer.dry_run();
 
         // The status interval's sums.
         if inputs.ina226_count != self.status_ina226_seen {
@@ -595,7 +662,7 @@ impl Stand {
             };
             tower::telemetry_grid(self.next_telemetry_us, period);
             LINE.telemetry_request.store(true, Ordering::Release);
-            self.telemetry_line(now, &inputs, esc, esc_count);
+            self.telemetry_record(now, &inputs, esc, esc_count);
         }
         // The status interval closes every period, shown or not, so that
         // `status` reports a whole period, never everything since boot.
@@ -612,8 +679,20 @@ impl Stand {
 
         self.watch_card();
         self.take_config();
-        // A `set ... copy_points=yes` answered once the card's thread has read its base.
-        self.sequencer.pass(now);
+        // The experiment (sequencer.rs): a `set ... copy_points=yes` or a
+        // Start answered once the card's thread has done its part, the run's
+        // step, its rows to the card. It is lent what it drives and reads,
+        // each a field of its own, so that the borrows do not overlap.
+        let room = readings::lock().room;
+        let mut live = sequencer::Live {
+            recorder: &mut self.recorder,
+            card_jobs: self.card_jobs.as_ref(),
+            motor_state: motor_state(&self.motor.state),
+            supply_mv: inputs.supply_mv,
+            room,
+            setting_v: self.motor.supply_setting_v,
+        };
+        self.sequencer.pass(now, &mut live);
         self.recorder.pass(now, self.card_jobs.as_ref());
         // The card back to downloads once the recorder has done with it
         // (`record` holds it: web.rs, "the card"). Given back once: each hold
@@ -679,6 +758,12 @@ impl Stand {
             display::show(Shown::Quiet);
             return;
         }
+        // The experiment's own page while it has one: the recording page,
+        // drawn before its window (sequencer.rs).
+        if let Some(shown) = self.sequencer.shown() {
+            display::show(shown);
+            return;
+        }
         if now < display::LOGO_SECONDS as i64 * 1_000_000 {
             display::show(Shown::Start);
             return;
@@ -730,12 +815,17 @@ impl Stand {
         };
         let clients = self.live_clients(now);
         let card_free_mb = card_free_mb(&self.card);
+        // The running or last experiment, by its id.
+        let last_experiment = match self.sequencer.experiment() {
+            Some(id) => Some(id.to_string()),
+            None => None,
+        };
         display::show(Shown::Idle(IdleShown {
             supply_mv: inputs.supply_mv.map(|millivolts| millivolts.round() as u32),
             setting_v: self.motor.supply_setting_v,
             weighed_mass_g: self.cell.weighed_mass_g(&self.parameters),
             card_free_mb,
-            last_experiment: None,
+            last_experiment,
             network,
             clients,
             address,
@@ -881,8 +971,14 @@ impl Stand {
         }
     }
 
-    /// The `telemetry` line, if shown; the counts move on either way.
-    fn telemetry_line(&mut self, now: i64, inputs: &Inputs, esc: Option<EscPacket>, esc_count: u32) {
+    /// **The telemetry record, every period, shown or not** (protocol.md,
+    /// "Telemetry and status lines"): the experiment crate's `Telemetry`, its
+    /// `sequence` counted every time, so that a gap in it is a dropped line
+    /// wherever the line went. Printed with the crate's `line` to the clients
+    /// whose `show` asks for it; handed to the sequencer, whose experiment
+    /// writes it into telemetry.csv with the crate's `csv_row`: one record,
+    /// two prints, which cannot disagree.
+    fn telemetry_record(&mut self, now: i64, inputs: &Inputs, esc: Option<EscPacket>, esc_count: u32) {
         let good = LINE.good_replies.load(Ordering::Relaxed);
         let bad = LINE.bad_replies.load(Ordering::Relaxed);
         let good_replies = good.wrapping_sub(self.good_at_line);
@@ -904,49 +1000,67 @@ impl Stand {
         };
         self.esc_printed = esc_count;
         // The cell's newest result, once; the wake's and the vibration's
-        // values over this line's period. Taken whether the line is shown or
-        // not, so that a shown line covers its own period only.
+        // values over this line's period.
         let (cell_sample, cell_count, wake, vibration) = {
             let shared = readings::lock();
             (shared.cell, shared.cell_count, shared.wake, shared.vibration)
         };
         let printed_cell: Option<CellSample> = self.cell.telemetry(cell_sample, cell_count);
         let tower_values = self.tower_line.take(wake, vibration);
-        // To each client whose `show` asked for it; nobody's, no line.
-        let showing = self.showing(|show| show.telemetry);
-        if showing.nobody() {
-            return;
-        }
         let speed = self.motor.control == Control::Speed && self.motor.state == State::Run;
         let electrical_rpm = match count {
             0 => None,
             count => Some(sum / count),
         };
+        let (target_rpm, set_point_rpm) = match speed {
+            true => (Some(self.motor.target_rpm), Some(self.motor.set_point_rpm)),
+            false => (None, None),
+        };
+        // Each sample's fields together, or none of them.
+        let (cell_time_us, cell_raw) = match printed_cell {
+            Some(sample) => (Some(sample.time_us), Some(sample.raw)),
+            None => (None, None),
+        };
+        let (ina226_time_us, ina226_bus_raw, ina226_shunt_raw) = match ina226 {
+            Some(result) => (Some(result.time_us), Some(result.bus_raw), Some(result.shunt_raw)),
+            None => (None, None, None),
+        };
+        let (esc_time_us, esc_temperature_c, esc_voltage_mv, esc_current_ma) = match packet {
+            Some(packet) => (Some(packet.time_us), Some(packet.temperature_c), Some(packet.voltage_mv), Some(packet.current_ma)),
+            None => (None, None, None, None),
+        };
         self.telemetry_sequence = self.telemetry_sequence.wrapping_add(1);
-        lines::to(showing, || lines::say!(
-            "telemetry sequence={} time_us={now} state={} target_rpm={} set_point_rpm={} throttle={} \
-             good_replies={good_replies} bad_replies={bad_replies} electrical_rpm={} cell_time_us={} cell_raw={} \
-             ina226_time_us={} ina226_bus_raw={} ina226_shunt_raw={} esc_time_us={} esc_temperature_c={} \
-             esc_voltage_mv={} esc_current_ma={} wake_pa={} vibration_mg={} recording=- flags={}",
-            self.telemetry_sequence,
-            self.motor.state.name(),
-            Maybe(speed.then_some(self.motor.target_rpm.round() as i64)),
-            Maybe(speed.then_some(self.motor.set_point_rpm.round() as i64)),
-            self.motor.throttle,
-            Maybe(electrical_rpm),
-            Maybe(printed_cell.map(|sample| sample.time_us)),
-            Maybe(printed_cell.map(|sample| sample.raw)),
-            Maybe(ina226.map(|result| result.time_us)),
-            Maybe(ina226.map(|result| result.bus_raw)),
-            Maybe(ina226.map(|result| result.shunt_raw)),
-            Maybe(packet.map(|packet| packet.time_us)),
-            Maybe(packet.map(|packet| packet.temperature_c)),
-            Maybe(packet.map(|packet| packet.voltage_mv)),
-            Maybe(packet.map(|packet| packet.current_ma)),
-            Fixed(tower_values.wake_pa, 3),
-            Fixed(tower_values.vibration_mg, 1),
-            flags.words(),
-        ));
+        let record = Telemetry {
+            sequence: self.telemetry_sequence,
+            time_us: now,
+            state: motor_state(&self.motor.state),
+            target_rpm,
+            set_point_rpm,
+            throttle: self.motor.throttle,
+            good_replies,
+            bad_replies,
+            electrical_rpm,
+            cell_time_us,
+            cell_raw,
+            ina226_time_us,
+            ina226_bus_raw,
+            ina226_shunt_raw,
+            esc_time_us,
+            esc_temperature_c,
+            esc_voltage_mv,
+            esc_current_ma,
+            wake_pa: tower_values.wake_pa,
+            vibration_mg: tower_values.vibration_mg,
+            // The experiment's recording in progress, the silence the first.
+            recording: self.sequencer.recording(),
+            flags: flags.crate_flags(),
+        };
+        // To each client whose `show` asked for it.
+        let showing = self.showing(|show| show.telemetry);
+        if !showing.nobody() {
+            lines::to(showing, || lines::say!("{}", record.line()));
+        }
+        self.sequencer.telemetry(record);
     }
 
     /// Close the running status interval: its means and flags, the sums
@@ -986,7 +1100,7 @@ impl Stand {
         self.status_sequence = self.status_sequence.wrapping_add(1);
         lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
-             state={} experiment={} experiment_state={} phase=- sweep=- sweeps=- leg=- point=- points=- \
+             state={} experiment={} experiment_state={} phase={} sweep=- sweeps=- leg=- point=- points=- \
              remaining_s=- target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
              esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule=- \
              watch_percent=- clients={} flags={}",
@@ -996,9 +1110,11 @@ impl Stand {
             Maybe(self.motor.supply_setting_v),
             Maybe(supply_top_rpm),
             self.motor.state.name(),
-            // The experiment and its state, as `experiment state` gives them (sequencer.rs).
+            // The experiment, its state and its phase, as `experiment state`
+            // gives them (sequencer.rs); the sweep's fields come with the sweeps.
             Maybe(self.sequencer.experiment()),
-            self.sequencer.state().word(),
+            self.sequencer.state_word(),
+            Maybe(self.sequencer.phase()),
             Maybe(speed.then_some(self.motor.target_rpm.round() as i64)),
             Maybe(rpm),
             self.motor.throttle,
@@ -1094,18 +1210,23 @@ impl Stand {
     }
 
     /// The boot job's reading of config.json, once it has come: the kept
-    /// parameters set from it, and a `config` warning for what was not taken.
+    /// parameters set from it, and a `config` warning for what was not taken;
+    /// and the experiment its recovery found interrupted, to the sequencer.
     fn take_config(&mut self) {
         let Some(waiting) = self.config_waiting.as_ref() else {
             return;
         };
-        let loaded = match waiting.try_recv() {
-            Ok(loaded) => loaded,
+        let read = match waiting.try_recv() {
+            Ok(read) => read,
             Err(TryRecvError::Empty) => return,
             // The card's thread went without answering: as without a card.
-            Err(TryRecvError::Disconnected) => None,
+            Err(TryRecvError::Disconnected) => BootRead { loaded: None, recovered: None },
         };
         self.config_waiting = None;
+        if let Some(recovered) = read.recovered {
+            self.sequencer.recovered(recovered);
+        }
+        let loaded = read.loaded;
         // A card answered, whatever its file held: `save` may now write.
         self.config_settled = loaded.is_some();
         match loaded {
@@ -1233,7 +1354,7 @@ static COMMANDS: [Command<Stand>; 26] = [
     command(
         "experiment",
         sequencer::USAGE,
-        "the experiment's setup: a new draft; its fields, all or none; the draft; its findings and plan; the experiments on the card; the run's state",
+        "the experiment: a new draft; its fields, all or none; the draft; its findings and plan; the experiments on the card; start it; its state",
         experiment,
     ),
     command("clients", "", "the live clients", clients),
@@ -1429,6 +1550,11 @@ fn cell_window(stand: &mut Stand, rest: &str, kind: cell::Kind, word: &str) {
 fn window_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     if stand.motor.armed() {
         return Some(("armed", "the motor must be still and the ESC disarmed: disarm first"));
+    }
+    // The boot's own zero waits for an experiment's end, which owns the card
+    // and the screen until then.
+    if stand.sequencer.running() {
+        return Some(("busy", "an experiment runs"));
     }
     if stand.restart_pending {
         return Some(("busy", "a restart is waiting"));
@@ -1646,7 +1772,15 @@ fn time(stand: &mut Stand, rest: &str) {
         return;
     };
     let now = lines::now_us();
+    // The first after boot sets the clock; later ones move it only between
+    // experiments (protocol.md, `time`): an experiment's files are dated by
+    // the clock in force at its Start, which its config.json keeps.
+    if stand.sequencer.running() && stand.wall.is_some() {
+        lines::ok("time", &format!("time_us={now}"));
+        return;
+    }
     stand.wall = Some((unix_ms - now / 1000, offset_min));
+    stand.clock = Some(Clock { set_time_us: now, unix_ms, utc_offset_min: offset_min, by: stand.asker.name() });
     machine::set_system_time((unix_ms / 1000) as u32);
     lines::ok("time", &format!("time_us={now}"));
 }
@@ -1740,7 +1874,7 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "card_free_mb" => Maybe(stand.card.free_mb()).to_string(),
         // As `experiment state` and the status line give them (sequencer.rs).
         "experiment" => Maybe(stand.sequencer.experiment()).to_string(),
-        "experiment_state" => stand.sequencer.state().word().to_string(),
+        "experiment_state" => stand.sequencer.state_word().to_string(),
         _ => return None,
     };
     Some(text)
@@ -1965,7 +2099,7 @@ fn card_mount(stand: &mut Stand) {
     if let Some(jobs) = stand.card_jobs.as_ref() {
         let (reply, waiting) = mpsc::channel();
         let sent = jobs.send(move |card| {
-            let _ = reply.send(read_config(card));
+            let _ = reply.send(BootRead { loaded: read_config(card), recovered: None });
         });
         if sent {
             stand.config_waiting = Some(waiting);
@@ -2042,22 +2176,65 @@ fn file_command(stand: &mut Stand, rest: &str) {
     });
 }
 
-/// **`experiment new|set|draft|check|list|state`** (protocol.md, "Commands"):
-/// the sequencer's (sequencer.rs). The Stand's fields are this module's, so
-/// this lends it the few it reads, for this one command; each is a separate
-/// field, so the borrows of them and of `stand.sequencer` do not overlap.
+/// **`experiment new|set|draft|check|list|start|state`** (protocol.md,
+/// "Commands"): the sequencer's (sequencer.rs). The Stand's fields are this
+/// module's, so this lends it the few it reads, for this one command; each is
+/// a separate field, so the borrows of them and of `stand.sequencer` do not
+/// overlap.
 fn experiment(stand: &mut Stand, rest: &str) {
+    // The line as the client sent it, for events.csv's first row at Start.
+    let line = format!("experiment {}", rest.trim());
     let context = sequencer::Context {
         parameters: &stand.parameters,
         config: &stand.config,
         card: stand.card,
         card_jobs: stand.card_jobs.as_ref(),
         card_busy: card_busy(stand),
+        config_settled: stand.config_settled && stand.config_waiting.is_none(),
         wall: stand.wall,
+        clock: stand.clock.clone(),
         supply_setting_v: stand.motor.supply_setting_v,
         weighed_mass_g: stand.cell.weighed_mass_g(&stand.parameters),
+        armed: stand.motor.armed(),
+        recorder_idle: stand.recorder.idle() && stand.recorder.buffers_home(),
+        asker: stand.asker.name(),
+        line: &line,
     };
     stand.sequencer.command(rest, &context);
+}
+
+/// **Whether a command waits for the experiment's end** (protocol.md,
+/// "Commands"): the USB console's manual control and recordings, all but
+/// `trip`; and every command that would write the card or the flash, read the
+/// card, talk on the internal bus, change the screen or pause the stand's
+/// network, which the run owns -- `set` too, as an experiment runs with the
+/// values it started with. `card status` and `wifi status` only read what is
+/// published, and answer. The experiment's own sub-commands are the
+/// sequencer's to refuse.
+fn refused_in_an_experiment(word: &str, line: &str) -> bool {
+    // The word after the command's: `card status`, `wifi status`.
+    let second = match line.split_whitespace().nth(1) {
+        Some(second) => second,
+        None => "",
+    };
+    match word {
+        "arm" | "disarm" | "speed" | "throttle" | "record" | "zero" | "average" => true,
+        "set" | "save" | "restart" | "probe" | "scan" | "screen" | "file" => true,
+        "card" | "wifi" => second != "status",
+        _ => false,
+    }
+}
+
+/// **The motor's state in the experiment crate's words**, for the telemetry
+/// record and the step machine: the same five.
+fn motor_state(state: &State) -> MotorState {
+    match state {
+        State::Idle => MotorState::Idle,
+        State::Arming { .. } => MotorState::Arming,
+        State::Armed => MotorState::Armed,
+        State::Run => MotorState::Run,
+        State::Stopped { .. } => MotorState::Stopped,
+    }
 }
 
 /// Why the card must not take new work now, if it must not: a recording, a

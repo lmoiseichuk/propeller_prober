@@ -5,8 +5,8 @@
 //!
 //! What runs, and where:
 //! - **the main loop**, here: the console, the motor's states and limits, the
-//!   experiment's setup ([`sequencer`]), the lines, about once a millisecond
-//!   ([`console::Stand::pass`]);
+//!   experiment ([`sequencer`]) and its journal's decisions ([`journal`]),
+//!   the lines, about once a millisecond ([`console::Stand::pass`]);
 //! - **the bus's thread** ([`sensors`]), on the first core, where it makes
 //!   the internal I2C bus: the INA226, the room's air, the BNO055's sleep
 //!   and the probes of them;
@@ -16,8 +16,9 @@
 //! - **the display's thread** ([`display`]), drawing what the main loop last
 //!   asked for, band by band;
 //! - **the card's thread** ([`drivers::card`]): the microSD card's mount,
-//!   config.json, `save`, the `card` commands and `record`'s files
-//!   ([`recorder`]), one job at a time;
+//!   config.json, `save`, the `card` commands, `record`'s files
+//!   ([`recorder`]) and an experiment's folder ([`journal`]), one job at a
+//!   time;
 //! - **a thread for each microphone's I2S bus** ([`drivers::microphone`]), on
 //!   the second core below the DShot line's;
 //! - **the Wi-Fi's thread** ([`wifi`]): the access point on the board's
@@ -39,11 +40,13 @@ mod console;
 mod display;
 mod drivers;
 mod files;
+mod journal;
 mod lines;
 mod motor;
 mod pack;
 mod pages;
 mod parameters;
+mod psram;
 mod readings;
 mod recorder;
 mod sensors;
@@ -91,7 +94,11 @@ fn main() {
 
     let firmware = env!("FIRMWARE_VERSION");
     let reason = restart::reset_reason_name();
-    lines::say!("boot protocol={} firmware={firmware} reset_reason={reason}", console::PROTOCOL);
+    // Kept with its moment: an experiment a reset interrupted gets it in its
+    // events.csv when the card's boot job recovers it (journal.rs).
+    let boot_line = format!("boot protocol={} firmware={firmware} reset_reason={reason}", console::PROTOCOL);
+    let boot_us = lines::now_us();
+    lines::say!("{boot_line}");
 
     // NVS holds the Wi-Fi settings (wifi.rs); brought up now so that the
     // partition is formatted from the first boot.
@@ -227,7 +234,7 @@ fn main() {
     // A copy of the card thread's way in for the Wi-Fi: `Jobs` is a channel's
     // sender, and a clone is a second sender to the same thread.
     let wifi_card_jobs = card_jobs.clone();
-    let mut stand = console::Stand::new(probes, card_jobs, microphones, vibration);
+    let mut stand = console::Stand::new(probes, card_jobs, microphones, vibration, (boot_us, boot_line));
 
     // The Wi-Fi (wifi.rs), after Stand::new: the card's boot job is then
     // first on the card's thread, and the C6's start, which is that thread's

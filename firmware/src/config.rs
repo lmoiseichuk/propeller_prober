@@ -334,6 +334,20 @@ impl Config {
         fill_defaults(&mut self.top);
     }
 
+    /// **The device's keys as an experiment's config.json begins with them**
+    /// (protocol.md, "config.json": "the same keys in the same format, with
+    /// the values the experiment ran with"): this file as read at boot, the
+    /// parameters in use put into `parameters` and the defaults added where it
+    /// lacks them, as a `save` would write it, but as text, never on the
+    /// device's file. Run on the card's thread, by the experiment's
+    /// config.json job (crate::journal), which adds the experiment's own
+    /// members to it.
+    pub fn experiment_base(&self, parameters: &Parameters, kv_source: &str) -> String {
+        let mut copy = self.clone();
+        copy.merge(parameters, kv_source);
+        copy.render()
+    }
+
     /// The file's text: two spaces an indent, LF line ends, plain ASCII, a
     /// newline at the end.
     fn render(&self) -> String {

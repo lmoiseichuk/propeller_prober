@@ -1,16 +1,17 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The experiment's setup on the board** (doc/protocol.md, "Commands", the `experiment` rows,
-//! and "Points"): `experiment new`, `set`, `draft`, `check`, `list` and `state`, on the rules of
-//! the experiment crate (crates/experiment). The crate holds every rule -- the fields and their
+//! **The experiment on the board** (doc/protocol.md, "An experiment", "Commands", the
+//! `experiment` rows, and "Points"): its setup -- `experiment new`, `set`, `draft`, `check`,
+//! `list` -- and its run -- `experiment start` and `experiment state` -- on the rules of the
+//! experiment crate (crates/experiment). The crate holds every rule -- the fields and their
 //! ranges (its `draft`), the findings, the plan and the setup page's limits (its `check`), the
-//! JSON reader (its `json`), the folders' names (its `files`) -- and this module writes none of
-//! them again: it keeps the draft, hands the crate the board's facts, prints what the crate
-//! answers, and reads from an experiment's config.json only the members it lists.
+//! run's step machine (its `sequence`), the rows, the names and the files (its `record`, `files`
+//! and `json`) -- and this module writes none of them again: it keeps the draft and the run,
+//! hands the crate the board's facts, and carries out what the crate orders with calls the
+//! firmware has. The experiment's folder is the journal's (crate::journal).
 //!
 //! **Why "sequencer"**: a crate and a module of one name hide each other from the crate's root,
-//! so with the crate called `experiment`, this module may not be `experiment.rs`. It will run the
-//! experiment's steps too, once Start exists.
+//! so with the crate called `experiment`, this module may not be `experiment.rs`.
 //!
 //! **One draft, the board's**: `experiment new` makes it, `experiment set` changes it, all or
 //! none, and every client sees the same one, so that a page reloaded mid-setup, or a second
@@ -18,46 +19,81 @@
 //!
 //! **The card is its own thread's** (drivers/card.rs), and the main loop never waits on it:
 //! `experiment list` is a card job that prints its own lines there, to the client that asked, as
-//! `file list` does; and `set ... copy_points=yes` asks the card's thread for the base's numbers,
-//! which come back on a channel that a later pass reads ([`Sequencer::pass`]), and only then is
-//! the set answered.
+//! `file list` does; `set ... copy_points=yes` asks the card's thread for the base's numbers, and
+//! `experiment start` for the experiment's folder, each answered on a channel that a later pass
+//! reads ([`Sequencer::pass`]), and only then is the command answered.
 //!
 //! **An error names its sub-command** (the pages' contract), as the `ok` line does: `error
 //! experiment check code=no_draft text=...`. Replies carry no request's id, so the word after
 //! `experiment` tells a page which of its requests failed.
 //!
-//! **No run exists yet**: nothing here arms the ESC, turns the motor or records, and a browser
-//! may send every one of these commands. The experiment's state is `idle`, with no experiment,
-//! and `experiment state`, the readings and the status line all take it from here, so that the
-//! run, when it comes, changes one place. `file delete` asks [`Sequencer::delete_refused`] the
-//! same way: it refuses nothing until a run can hold a folder.
+//! ## Start, and the run as far as this firmware takes it: the silence
+//!
+//! **`experiment start`** checks the draft again, as `experiment check` does, and prints the same
+//! `check` lines; refused, it answers the first refusal (`no_clock`, `no_card`, `card_full`, else
+//! `refused`); a refusal of the board's own -- the ESC armed, a recording or a download holding
+//! the card -- comes first. Then the card is held against downloads (web.rs), the folder's rows
+//! are taken from that moment (the journal: the command itself is events.csv's first row), and a
+//! card job writes the running marker, then the folder, README.txt, config.json and the CSV files'
+//! headers; once it answers, `ok experiment start id=<id>`, or the job's error.
+//!
+//! **The run is the crate's step machine** ([`Sequence`]), passed once a main-loop pass with what
+//! the board saw ([`Observed`]): the telemetry record that closed, the window's recordings when
+//! they come back, whether the card is idle and the recording page on the glass. Its orders are
+//! carried out one by one: a page on the screen, a window opened on the recorder, a points.csv
+//! row, a save, config.json, an event, a warning.
+//!
+//! **This firmware runs an experiment's silence only, then ends it**, a dry run or not: the
+//! silence is recorded, its files and its row written, and where the step machine then orders the
+//! first sweep's arming, the experiment ends instead -- `event kind=ended`, config.json `ended`,
+//! the marker removed last, the card given back. **Nothing here arms the ESC or commands the
+//! motor**: there is no call into motor.rs in this module at all, and every order to the motor
+//! (`Arm`, `Speed`, `Stop`, `Disarm`) is left undone, the first three ending the run. A client's
+//! `stop` stops the motor as ever, which the silence never armed, and the silence runs on to its
+//! end: the waiting after a stop comes with the sweeps.
+//!
+//! **The experiment's state** -- `idle`, `running`, `ended`, `interrupted` after a boot that
+//! recovered it, and the crate's `done` and `waiting`, which this firmware never reaches -- is
+//! read by `experiment state`, the `experiment` and `experiment_state` readings and the status
+//! line, all from here. `file delete` asks [`Sequencer::delete_refused`] whether a path is the
+//! running experiment's.
 
 use std::fs;
 use std::io;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 use experiment::check::{self, Board, Conditions};
-use experiment::json::{self, Json};
-use experiment::{draft, files, ConfigState, ExperimentState, Kind, Microphone, PointNumbers, Position, RunParameters, Setup};
+use experiment::json::{self, ExperimentMembers, Json, Sensors, Supply};
+use experiment::sequence::{self, Begin, Sequence};
+use experiment::{
+    draft, files, Clock, ConfigState, EventKind, ExperimentState, Kind, Microphone, MotorSeen, MotorState, Observed, Order, Page,
+    PointNumbers, Position, Progress, RecordingsBack, RoomRead, RunParameters, Save, Setup, Telemetry, Window,
+};
 
 use crate::config::{self, Config};
+use crate::display::{self, RecordingShown, Shown};
 use crate::drivers::card::{self, Card};
+use crate::drivers::microphone;
+use crate::drivers::{qmi8658, sdp810};
+use crate::journal::{self, Device, Folder, Journal, Saved};
 use crate::lines::{self, Maybe};
 use crate::parameters::Parameters;
-use crate::readings;
-use crate::recorder;
+use crate::readings::{self, Room};
+use crate::recorder::{self, Recorder, Recordings};
 use crate::tower;
-use crate::web::Recipients;
+use crate::web::{self, Recipients};
 
 /// **The sub-commands and their arguments**, for `help` and a `syntax` error.
-pub const USAGE: &str = "new kind=propeller|baseline | set <field>=<value> ... | draft | check | list | state";
+pub const USAGE: &str = "new kind=propeller|baseline | set <field>=<value> ... | draft | check | list | start | state";
 
 /// What the error says when there is no draft yet.
 const NO_DRAFT: &str = "no draft: experiment new kind=propeller|baseline makes one";
 
-/// **The sub-commands protocol.md has that come with the run**: answered `unknown_command`, as a
-/// command this firmware does not have is.
-const LATER: [&str; 5] = ["start", "points", "retry", "end", "note"];
+/// **The sub-commands protocol.md has that come with the sweeps**: answered `unknown_command`, as
+/// a command this firmware does not have is.
+const LATER: [&str; 4] = ["points", "retry", "end", "note"];
 
 /// **How long a `set ... copy_points=yes` waits for the card's thread** to read the base: past
 /// this, something long runs there (a `card test`, a large `file delete`), and the set is
@@ -68,13 +104,35 @@ const BASE_PATIENCE_US: i64 = 10_000_000;
 /// five numbers and `points_from`, the base they came from. The `set`'s reply names them.
 const COPIED: [&str; 6] = ["start_rpm", "top_rpm", "step_up_rpm", "step_down_rpm", "down_offset_rpm", "points_from"];
 
+/// **How long `experiment start` waits for the card's thread to take its folder's job**: past
+/// this, something long runs there, and Start is refused `busy` -- but only while the job has not
+/// begun, which a gate between the two threads settles (crate::journal, `GATE_WAITING`): a job
+/// already making the folder is waited for, so that a folder never stands on the card for a Start
+/// that was refused.
+const START_PATIENCE_US: i64 = 10_000_000;
+
+/// **The end's words**: `event kind=ended`'s text and `experiment state`'s, a dry run or not.
+const SILENCE_ONLY: &str = "ended after its silence: this firmware runs an experiment's silence only, the ESC never armed; \
+                            the sweeps come with a later firmware";
+
+/// **What `event kind=start` adds** to the crate's words, which name the sweeps the setup plans.
+const START_NOTE: &str = "; this firmware runs its silence only, then ends it";
+
+/// **README.txt's paragraph on this firmware's reach**, after its title, each line within its
+/// 100 columns.
+const README_SILENCE_ONLY: &str = "This firmware runs an experiment's silence only, then ends it: config.json's state is ended,\n\
+the ESC was never armed and the motor never driven, a dry run or not. points.csv holds the\n\
+silence's row alone and audio/ its recordings; the sweeps, their rows and their files come with a\n\
+later firmware.\n\n";
+
 /// An error's code and its words, as `error experiment <sub> code= text=` prints them.
 type Refused = (&'static str, String);
 
 /// **What the `experiment` commands read of the Stand**, lent by console.rs for one command. The
-/// Stand's fields are console.rs's own; this names the few the setup needs. What else the check
-/// needs -- the supply, the room's air, the microphones, the tower's sensors -- their threads
-/// publish for any reader (readings.rs, recorder.rs, tower.rs), and [`board`] reads it there.
+/// Stand's fields are console.rs's own; this names the few the experiment needs. What else the
+/// check needs -- the supply, the room's air, the microphones, the tower's sensors -- their
+/// threads publish for any reader (readings.rs, recorder.rs, tower.rs), and [`board`] reads it
+/// there.
 ///
 /// `<'a>` is a *lifetime*: the references inside live as long as the borrow of the Stand they
 /// were taken from, and the compiler holds every use of a `Context` to that.
@@ -82,7 +140,7 @@ pub struct Context<'a> {
     /// The parameters in use: a new draft's dwell, and the check's.
     pub parameters: &'a Parameters,
     /// The device's config.json as read at boot: the motor's lowest steady speed, the stand's
-    /// modes.
+    /// modes; and the device's keys an experiment's config.json begins with.
     pub config: &'a Config,
     /// The card as its thread last published it, and the way to that thread.
     pub card: card::Status,
@@ -90,22 +148,58 @@ pub struct Context<'a> {
     /// Why the card may take no new work now, if it may not: a recording, a zero or an average
     /// holds it, the boot's mount has not ended, or a restart waits (console.rs, `card_busy`).
     pub card_busy: Option<&'static str>,
+    /// Whether the mounted card's config.json has been read since its mount: Start copies it.
+    pub config_settled: bool,
     /// The wall clock, once a `time` line has set it: Unix milliseconds at boot, and the minutes
-    /// east of UTC.
+    /// east of UTC; and the same `time` line as config.json's `clock` dates it.
     pub wall: Option<(i64, i32)>,
+    pub clock: Option<Clock>,
     /// The supply's setting, matched at rest.
     pub supply_setting_v: Option<u32>,
     /// The propeller as the cell weighs it.
     pub weighed_mass_g: Option<f32>,
+    /// Whether the ESC is armed: the silence needs it unarmed.
+    pub armed: bool,
+    /// Whether the recorder is idle: no `record` under way, none of its files being written,
+    /// and every recording buffer home, which the silence's window waits for.
+    pub recorder_idle: bool,
+    /// Who sent the command, `usb` or `browser3`, and its line as it came: events.csv's first row.
+    pub asker: String,
+    pub line: &'a str,
 }
 
-/// **The experiment as the board holds it**: the draft, and a `set` waiting for its base's
-/// numbers from the card.
+/// **What a pass of the run reads and drives**, lent by console.rs for one pass: the recorder,
+/// which opens and collects the run's windows; the card's thread; and what the board sees now.
+pub struct Live<'a> {
+    pub recorder: &'a mut Recorder,
+    pub card_jobs: Option<&'a card::Jobs>,
+    /// The motor's state, for the step machine; this module never changes it.
+    pub motor_state: MotorState,
+    /// The supply over the last second, in mV: config.json's at the end.
+    pub supply_mv: Option<f32>,
+    /// The room's air as last read, with its count of reads.
+    pub room: Room,
+    /// The supply's setting, for the recording page's band above 9 V.
+    pub setting_v: Option<u32>,
+}
+
+/// **The experiment as the board holds it**: the draft, a `set` waiting for its base's numbers,
+/// a Start waiting for its folder, the run, and the last experiment once it is over.
 pub struct Sequencer {
     /// The setup being drafted, the board's one copy; `None` before `experiment new`.
     draft: Option<Setup>,
     /// A `set ... copy_points=yes` waiting for the card's thread to read the base.
     base_read: Option<BaseRead>,
+    /// `experiment start`, waiting for its folder.
+    starting: Option<Starting>,
+    /// The experiment running, from its `ok` to its files closed.
+    run: Option<Run>,
+    /// The last experiment, once over: ended, or interrupted as the boot found it.
+    last: Option<Last>,
+    /// The experiment's folder on the card.
+    journal: Journal,
+    /// The telemetry record that closed in this pass, for the run's next pass.
+    record: Option<Telemetry>,
 }
 
 /// **A `set` with `copy_points=yes`, waiting for the base's numbers.** All or none: the draft the
@@ -125,10 +219,80 @@ struct BaseRead {
     asked_us: i64,
 }
 
+/// **What an experiment's config.json says that the step machine does not hold**, fixed at Start:
+/// the clock that dates it, its start, the room's temperature and the supply then, the
+/// propeller's strength limit, the speed cap, the sensors found.
+#[derive(Clone)]
+struct Facts {
+    clock: Clock,
+    started_us: i64,
+    room_temperature_c: Option<f32>,
+    supply_setting_v: Option<u32>,
+    start_mv: Option<u32>,
+    strength_limit_rpm: Option<f32>,
+    speed_cap_rpm: f32,
+    sensors: Sensors,
+}
+
+/// **`experiment start`, waiting for its folder**: the run it will be, and who asked.
+struct Starting {
+    sequence: Sequence,
+    facts: Facts,
+    reply_to: Recipients,
+    answer: Receiver<Result<(), journal::Refused>>,
+    /// The folder job's gate (crate::journal, `GATE_WAITING`).
+    gate: Arc<AtomicU8>,
+    asked_us: i64,
+}
+
+/// **An experiment running**, from its `ok` to its files closed.
+struct Run {
+    sequence: Sequence,
+    facts: Facts,
+    /// The open window's number, for its `recorded` and `saved` lines.
+    recording: Option<u32>,
+    /// The window's recordings, collected from the recorder and held until their save.
+    collected: Option<Recordings>,
+    /// A window the recorder could not open, and its end: its recordings come back empty then,
+    /// so that the step machine closes it.
+    refused_until_us: Option<i64>,
+    /// A save on the card: its recording's number, and the channel its recordings come home on.
+    saving: Option<(u32, Receiver<Saved>)>,
+    /// The recording page on the screen: the number display.rs gave it, and the page.
+    page: Option<(u32, RecordingShown)>,
+    /// The room's reads seen, to tell a new one.
+    room_reads: u32,
+    /// The words of `event kind=ended` when the step machine ended the run itself.
+    end_words: Option<String>,
+    /// Whether the step machine ordered the marker removed already.
+    marker_removed: bool,
+    /// Once the run has ended: its files are being closed.
+    ended: Option<Ended>,
+}
+
+/// **A run that has ended**, its last files being written: its state in config.json, its words,
+/// when it ended and the supply then, and whether the marker is removed.
+struct Ended {
+    state: ConfigState,
+    text: String,
+    at_us: i64,
+    end_mv: Option<u32>,
+    marker_removed: bool,
+}
+
+/// **The last experiment, once over**: what `experiment state` and the readings say of it.
+struct Last {
+    id: String,
+    kind: Option<Kind>,
+    name: Option<String>,
+    state: ConfigState,
+    text: String,
+}
+
 impl Sequencer {
-    /// No draft, nothing waiting: the board after a start.
+    /// No draft, nothing running: the board after a start. The journal's PSRAM is taken now.
     pub fn new() -> Sequencer {
-        Sequencer { draft: None, base_read: None }
+        Sequencer { draft: None, base_read: None, starting: None, run: None, last: None, journal: Journal::new(), record: None }
     }
 
     /// **`experiment <sub> [arguments]`**: each sub-command to its handler.
@@ -138,24 +302,173 @@ impl Sequencer {
             Some((sub, arguments)) => (sub, arguments.trim()),
             None => (rest.trim(), ""),
         };
+        // A `match` arm with a guard: taken only when the `if` after the pattern holds. An
+        // experiment that runs owns the draft and the card: these wait for its end.
         match sub {
+            "new" | "set" | "list" | "start" if self.running() => {
+                refuse(sub, "experiment_running", "an experiment runs: this waits for its end");
+            }
             "new" => self.new_draft(arguments, context),
             "set" => self.set(arguments, context),
             "draft" => self.show_draft(),
             "check" => self.check(context),
             "list" => list(context),
+            "start" => self.start(context),
             "state" => self.show_state(),
-            // A `match` arm with a guard: taken only when the `if` after the pattern holds.
-            _ if LATER.contains(&sub) => refuse(sub, "unknown_command", "not in this firmware yet: it comes with the experiment's run"),
+            _ if LATER.contains(&sub) => refuse(sub, "unknown_command", "not in this firmware yet: it comes with the experiment's sweeps"),
             // No sub-command this firmware or protocol.md knows: the word is not repeated, as it
             // may be anything, a `key=value` included.
             _ => lines::error("experiment", "syntax", &format!("experiment {USAGE}")),
         }
     }
 
-    /// **Once a pass**: a waiting `set` answered once the card's thread has read its base's
-    /// numbers, or once it has waited too long; the answer goes to the client that sent it.
-    pub fn pass(&mut self, now_us: i64) {
+    /// **Once a pass**: a waiting `set` answered once the card's thread has read its base; Start
+    /// answered once its folder is made; the run moved on one step; the journal's rows written
+    /// when they may be.
+    pub fn pass(&mut self, now_us: i64, live: &mut Live) {
+        self.answer_base_read(now_us);
+        self.answer_start(now_us, live);
+        let record = self.record.take();
+        // `as_mut` lends the run inside the `Option` mutably; the journal is another field, which
+        // Rust lets be lent beside it.
+        let closed = match self.run.as_mut() {
+            Some(run) => run.pass(now_us, record, live, &mut self.journal),
+            None => None,
+        };
+        if let Some(last) = closed {
+            self.run = None;
+            self.last = Some(last);
+        }
+        // Quiet while a window is open or about to open, and while an ended run writes its last
+        // rows itself: the journal's own timer writes nothing then.
+        let quiet = match &self.run {
+            Some(run) => run.ended.is_some() || run.sequence.quiet(),
+            None => true,
+        };
+        self.journal.pass(now_us, quiet, live.card_jobs);
+    }
+
+    /// **A telemetry record, every period**, shown or not: telemetry.csv's row while a folder is
+    /// open, and the run's next pass's.
+    pub fn telemetry(&mut self, record: Telemetry) {
+        self.journal.telemetry(&record);
+        self.record = Some(record);
+    }
+
+    /// **An experiment the boot's recovery found interrupted**: the last experiment from now on.
+    pub fn recovered(&mut self, recovered: journal::Recovered) {
+        self.last = Some(Last {
+            id: recovered.id,
+            kind: recovered.kind,
+            name: recovered.name,
+            state: ConfigState::Interrupted,
+            text: recovered.text,
+        });
+    }
+
+    /// **Whether an experiment runs**: Start waiting for its folder, the run, or its last files
+    /// being written. It owns the card, the draft and the screen meanwhile.
+    pub fn running(&self) -> bool {
+        self.starting.is_some() || self.run.is_some()
+    }
+
+    /// **The experiment's state**, for `experiment state`, the `experiment_state` reading and the
+    /// status line: `running`, `ended` as soon as the end is decided, `interrupted` for one the
+    /// boot recovered, `idle` before any. Words of the crate's `ExperimentState`, and of
+    /// `ConfigState` for the one it lacks, `interrupted`, which is the same word.
+    pub fn state_word(&self) -> &'static str {
+        if let Some(run) = &self.run {
+            return match &run.ended {
+                Some(ended) => ended.state.word(),
+                None => run.sequence.state().word(),
+            };
+        }
+        match &self.last {
+            Some(last) => last.state.word(),
+            None => ExperimentState::Idle.word(),
+        }
+    }
+
+    /// **The running or last experiment's id**, the `experiment` reading.
+    pub fn experiment(&self) -> Option<&str> {
+        if let Some(run) = &self.run {
+            return Some(run.sequence.id());
+        }
+        match &self.last {
+            Some(last) => Some(last.id.as_str()),
+            None => None,
+        }
+    }
+
+    /// **The status line's `phase`** while running: `silence` in this firmware.
+    pub fn phase(&self) -> Option<&'static str> {
+        let Some(run) = self.run.as_ref() else {
+            return None;
+        };
+        if run.ended.is_some() {
+            return None;
+        }
+        match run.sequence.phase() {
+            Some(phase) => Some(phase.word()),
+            None => None,
+        }
+    }
+
+    /// **Whether the running experiment is a dry run**: the status line's `dry_run` flag.
+    pub fn dry_run(&self) -> bool {
+        match &self.run {
+            Some(run) => run.ended.is_none() && run.sequence.setup().dry_run,
+            None => false,
+        }
+    }
+
+    /// **The telemetry line's `recording`**: the recording in progress, the silence the first.
+    pub fn recording(&self) -> Option<u32> {
+        match &self.run {
+            Some(run) => run.sequence.recording(),
+            None => None,
+        }
+    }
+
+    /// **The experiment's page on the screen**, while it has one: the recording page, drawn
+    /// before its window and left up through it. `None` leaves the screen to the console.
+    pub fn shown(&self) -> Option<Shown> {
+        let Some(run) = self.run.as_ref() else {
+            return None;
+        };
+        if run.ended.is_some() {
+            return None;
+        }
+        match &run.page {
+            Some((_, shown)) => Some(Shown::Recording(shown.clone())),
+            None => None,
+        }
+    }
+
+    /// **Why `file delete path=<path>` may not run**, if it may not: the path is the folder of
+    /// the experiment that runs, a file inside it, or a folder that holds it (protocol.md, `file
+    /// delete`: "never the running experiment").
+    pub fn delete_refused(&self, path: &str) -> Option<String> {
+        let id = match (&self.starting, &self.run) {
+            (Some(starting), _) => starting.sequence.id(),
+            (None, Some(run)) => run.sequence.id(),
+            (None, None) => return None,
+        };
+        // The card's FAT tells no upper case from lower, so neither does the comparison; a slash
+        // at either end is no part of a name.
+        let folder = files::folder(id).to_ascii_lowercase();
+        let named = path.trim().trim_matches('/').to_ascii_lowercase();
+        let in_it = named == folder || named.starts_with(&format!("{folder}/"));
+        let holds_it = folder.starts_with(&format!("{named}/"));
+        match in_it || holds_it {
+            true => Some(format!("{path}: {} is the experiment that runs", files::folder(id))),
+            false => None,
+        }
+    }
+
+    /// **A waiting `set` answered** once the card's thread has read its base's numbers, or once it
+    /// has waited too long; the answer goes to the client that sent it.
+    fn answer_base_read(&mut self, now_us: i64) {
         let Some(waiting) = self.base_read.as_ref() else {
             return;
         };
@@ -188,35 +501,66 @@ impl Sequencer {
         }
     }
 
-    /// **The experiment's state**, for `experiment state`, the `experiment_state` reading and the
-    /// status line: `idle` until Start exists, which nothing in this firmware does yet.
-    pub fn state(&self) -> ExperimentState {
-        ExperimentState::Idle
-    }
-
-    /// **The running or last experiment's id**, the `experiment` reading: none until Start exists.
-    pub fn experiment(&self) -> Option<&str> {
-        None
-    }
-
-    /// **Why `file delete path=<path>` may not run**, if it may not: the path is the folder of
-    /// the experiment that runs or waits after a stop, a file inside it, or a folder that holds
-    /// it (protocol.md, `file delete`: "never the running experiment"). No run exists before
-    /// Start, so this refuses nothing yet: it is the hook the run fills through its state.
-    pub fn delete_refused(&self, path: &str) -> Option<String> {
-        let id = match (self.state(), self.experiment()) {
-            (ExperimentState::Running | ExperimentState::Waiting, Some(id)) => id,
-            _ => return None,
+    /// **Start answered** once its folder is made: `ok experiment start id=<id>` and the run
+    /// begins; or its error, the card given back and the rows taken since dropped. A job that has
+    /// not begun in [`START_PATIENCE_US`] is given up, through the gate.
+    fn answer_start(&mut self, now_us: i64, live: &Live) {
+        let Some(starting) = self.starting.as_ref() else {
+            return;
         };
-        // The card's FAT tells no upper case from lower, so neither does the comparison; a slash
-        // at either end is no part of a name.
-        let folder = files::folder(id).to_ascii_lowercase();
-        let named = path.trim().trim_matches('/').to_ascii_lowercase();
-        let in_it = named == folder || named.starts_with(&format!("{folder}/"));
-        let holds_it = folder.starts_with(&format!("{named}/"));
-        match in_it || holds_it {
-            true => Some(format!("{path}: {} is the experiment that runs or waits", files::folder(id))),
-            false => None,
+        let outcome = match starting.answer.try_recv() {
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Empty) => {
+                if now_us - starting.asked_us < START_PATIENCE_US {
+                    return;
+                }
+                // Given up only while the job has not begun; one making the folder is waited for.
+                // `compare_exchange` changes the gate only from WAITING, and says whether it did.
+                match starting.gate.compare_exchange(journal::GATE_WAITING, journal::GATE_GIVEN_UP, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => Err((
+                        "busy",
+                        format!(
+                            "the card's thread did not take the folder's job in {} s: something long runs there; nothing was made",
+                            START_PATIENCE_US / 1_000_000
+                        ),
+                    )),
+                    Err(_) => return,
+                }
+            }
+            Err(TryRecvError::Disconnected) => Err(("no_card", "the card's thread went without making the folder".to_string())),
+        };
+        let Some(starting) = self.starting.take() else {
+            return;
+        };
+        match outcome {
+            Ok(()) => {
+                self.journal.made();
+                let id = starting.sequence.id().to_string();
+                lines::to(starting.reply_to, || answer("start", &format!("id={id}")));
+                // Start's rows -- the command, its check lines, this reply -- to the card now,
+                // before the silence keeps the card quiet for its whole window: a reset in it then
+                // loses no line of how the experiment began. The silence's page waits for this
+                // write, as it waits for an idle card.
+                self.journal.write_rows(now_us, live.card_jobs);
+                self.run = Some(Run {
+                    sequence: starting.sequence,
+                    facts: starting.facts,
+                    recording: None,
+                    collected: None,
+                    refused_until_us: None,
+                    saving: None,
+                    page: None,
+                    room_reads: live.room.reads,
+                    end_words: None,
+                    marker_removed: false,
+                    ended: None,
+                });
+            }
+            Err((code, text)) => {
+                lines::to(starting.reply_to, || refuse("start", code, &text));
+                self.journal.close();
+                web::release_card();
+            }
         }
     }
 
@@ -254,8 +598,8 @@ impl Sequencer {
             return;
         };
         // protocol.md takes a new draft from the last setup too, the newest experiment's
-        // config.json; the board writes none until Start exists, so there is no last setup to
-        // read (`None`), and every field starts at its default.
+        // config.json; reading it back is the base's milestone's, so every field starts at its
+        // default here (`None`).
         self.draft = Some(draft::new(kind, context.parameters.dwell_s, None));
         answer("new", "");
     }
@@ -361,16 +705,567 @@ impl Sequencer {
         answer("check", &format!("{} {}", checked.reply_fields(), limits.reply_fields()));
     }
 
+    /// **`experiment start`**: the board's own refusals first, then the check's, its `check`
+    /// lines printed as `experiment check` prints them; then the card held, the folder's rows
+    /// taken from now, and the folder's job sent. Answered from a pass, once the folder is made
+    /// ([`Sequencer::pass`]).
+    fn start(&mut self, context: &Context) {
+        if self.base_read.is_some() {
+            refuse("start", "busy", "a set waits for its base's numbers from the card");
+            return;
+        }
+        let Some(setup) = self.draft.as_ref() else {
+            refuse("start", "no_draft", NO_DRAFT);
+            return;
+        };
+        // The silence is recorded "the motor still and the ESC unarmed" (protocol.md, "Steps").
+        if context.armed {
+            refuse("start", "armed", "the silence needs the ESC unarmed: disarm first");
+            return;
+        }
+        if let Some(why) = context.card_busy {
+            refuse("start", "busy", why);
+            return;
+        }
+        if !context.recorder_idle {
+            refuse("start", "busy", "a recording runs, its files are being written, or a microphone's last recording is not back");
+            return;
+        }
+        // Its config.json copies the device's: not before the card's own has been read.
+        if context.card.mounted && !context.config_settled {
+            refuse("start", "busy", "the card's config.json is still being read");
+            return;
+        }
+        let parameters = run_parameters(context.parameters);
+        let board = board(context);
+        let checked = check::check(setup, &parameters, &board);
+        let limits = check::limits(setup, &parameters, &board);
+        let check_lines = checked.lines();
+        for line in &check_lines {
+            lines::say!("{line}");
+        }
+        if let Some(refusal) = checked.start_refusal() {
+            refuse("start", refusal.code, &refusal.text);
+            return;
+        }
+        // The check refuses without a clock already; the clock dates the id, so it is taken here.
+        let Some(clock) = context.clock.clone() else {
+            refuse("start", "no_clock", "no time line has set the clock: the experiment's id and files are dated by it");
+            return;
+        };
+        let Some(jobs) = card_ready(context, "start") else {
+            return;
+        };
+        // Held from now until the run's last file is closed: no download reads the card while it
+        // records and writes (web.rs, "the card").
+        if !web::hold_card() {
+            refuse("start", "busy", "a download from the card runs: start once it has ended");
+            return;
+        }
+        let now = lines::now_us();
+        let id = files::experiment_id(&files::local_time(&clock, now), &setup.name, setup.dry_run);
+        let (supply_mv, room) = {
+            let shared = readings::lock();
+            (shared.supply_mv(now), shared.room)
+        };
+        let facts = Facts {
+            clock,
+            started_us: now,
+            room_temperature_c: room.temperature_c,
+            supply_setting_v: context.supply_setting_v,
+            start_mv: millivolts(supply_mv),
+            strength_limit_rpm: limits.strength_limit_rpm,
+            speed_cap_rpm: setup.points.top_rpm * sequence::SPEED_CAP_SHARE,
+            sensors: sensors_at_start(&room),
+        };
+        let weighed_mass_g = match context.weighed_mass_g {
+            Some(mass_g) => Some(mass_g as f64),
+            None => None,
+        };
+        let begin = Begin {
+            id: id.clone(),
+            setup: setup.clone(),
+            parameters,
+            vibration: tower::running().1,
+            now_us: now,
+            resume: None,
+            stops: Vec::new(),
+            weighed_mass_g,
+        };
+        let sequence = Sequence::new(begin);
+        let device = Device {
+            config: context.config.clone(),
+            parameters: context.parameters.clone(),
+            kv_source: context.config.kv_source(),
+        };
+        // The folder's rows from now on: this command first, then the check's lines, which the
+        // operator accepted, then every line until its end.
+        self.journal.open(&id, device.clone(), now);
+        self.journal.command(now, &context.asker, context.line);
+        for line in &check_lines {
+            self.journal.kept_reply(now, &context.asker, line);
+        }
+        let members = members_of(&sequence, &facts, ConfigState::Running, None);
+        let folder = Folder { id, readme: readme(sequence.id(), setup.dry_run), device, members };
+        let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
+        match self.journal.make_folder(folder, gate.clone(), Some(jobs)) {
+            Some(answer) => {
+                self.starting = Some(Starting { sequence, facts, reply_to: lines::reply_to(), answer, gate, asked_us: now });
+            }
+            None => {
+                self.journal.close();
+                web::release_card();
+                refuse("start", "no_card", "the card's thread is not running");
+            }
+        }
+    }
+
     /// **`experiment state`**: the running or last experiment, for a page that joins late -- its
-    /// id, its state, its kind and name, the last stop's reason and value, and the stop's banner,
-    /// `-` for each it does not have. Before Start exists there is none: `id=- state=idle`.
+    /// id, its state, its phase while it runs, its kind and name, the last stop's reason and
+    /// value, and `text`: the stop's banner while it waits, or, once it is over, the words that
+    /// ended it; `-` for each it does not have.
     fn show_state(&self) {
+        let (kind, name, text) = match (&self.run, &self.last) {
+            (Some(run), _) => {
+                let setup = run.sequence.setup();
+                let text = match &run.ended {
+                    Some(ended) => Some(ended.text.clone()),
+                    None => run.sequence.banner(),
+                };
+                (Some(setup.kind), Some(setup.name.clone()), text)
+            }
+            (None, Some(last)) => (last.kind, last.name.clone(), Some(last.text.clone())),
+            (None, None) => (None, None, None),
+        };
+        let kind_word = match kind {
+            Some(kind) => Some(kind.word()),
+            None => None,
+        };
         let fields = format!(
-            "id={} state={} kind=- name=- stop_reason=- stop_value=- text=-",
+            "id={} state={} phase={} kind={} name={} stop_reason=- stop_value=- text={}",
             Maybe(self.experiment()),
-            self.state().word()
+            self.state_word(),
+            Maybe(self.phase()),
+            Maybe(kind_word),
+            Maybe(name),
+            Maybe(text)
         );
         answer("state", &fields);
+    }
+}
+
+impl Run {
+    /// **One pass of the run**: a save's buffers home; then, running, what the board saw to the
+    /// step machine and its orders carried out; ended, its last files closed. `Some` with the
+    /// last experiment once every file is closed and the card given back.
+    fn pass(&mut self, now_us: i64, record: Option<Telemetry>, live: &mut Live, journal: &mut Journal) -> Option<Last> {
+        self.take_saved(live.recorder);
+        if self.ended.is_some() {
+            return self.close(now_us, live, journal);
+        }
+        let observed = self.observe(now_us, record, live, journal);
+        let orders = self.sequence.pass(&observed);
+        self.carry_out(orders, now_us, live, journal);
+        None
+    }
+
+    /// **What the board saw in this pass**, for the step machine (the crate's `Observed`).
+    fn observe(&mut self, now_us: i64, record: Option<Telemetry>, live: &mut Live, journal: &Journal) -> Observed {
+        let mut recordings = None;
+        if let Some(collected) = live.recorder.collect_window(now_us) {
+            recordings = Some(recorder::recordings_back(&collected));
+            self.collected = Some(collected);
+        }
+        // A window the recorder could not open: no recording, given back as such once its end has
+        // passed, so that its row is still written, without levels.
+        if let Some(until_us) = self.refused_until_us {
+            if now_us >= until_us {
+                recordings = Some(RecordingsBack::default());
+                self.refused_until_us = None;
+            }
+        }
+        // A new read of the room's air, by its count.
+        let room = match live.room.reads != self.room_reads {
+            true => {
+                self.room_reads = live.room.reads;
+                match live.room.read_us {
+                    Some(time_us) => Some(RoomRead {
+                        time_us,
+                        pressure_pa: live.room.pressure_pa,
+                        temperature_c: live.room.temperature_c,
+                        humidity_percent: live.room.humidity_percent,
+                    }),
+                    None => None,
+                }
+            }
+            false => None,
+        };
+        let screen_drawn = match &self.page {
+            Some((number, _)) => display::drawn(*number),
+            None => true,
+        };
+        Observed {
+            now_us,
+            record,
+            // No frames go to the ESC in this firmware's experiments, so no reply carries a
+            // speed: the sweeps bring the record's, and a dry run's simulated one.
+            speed: None,
+            // The motor as it is; its stops are the sweeps' to act on.
+            motor: MotorSeen { state: live.motor_state, ..MotorSeen::default() },
+            recordings,
+            buffers_home: self.collected.is_none() && self.saving.is_none() && live.recorder.buffers_home(),
+            card_idle: journal.card_idle(),
+            card_failed: journal.card_failed(),
+            screen_drawn,
+            // The watch's samples: the dwells'.
+            sound_blocks: Vec::new(),
+            room,
+        }
+    }
+
+    /// **The step machine's orders, carried out in order.** This firmware's reach is the
+    /// silence: the first sweep's arming, or any order to the motor, which can only follow it,
+    /// ends the experiment instead, and the first sweep's event goes with it.
+    fn carry_out(&mut self, orders: Vec<Order>, now_us: i64, live: &mut Live, journal: &mut Journal) {
+        let mut ends = false;
+        for order in &orders {
+            match order {
+                Order::Arm { .. } | Order::Speed(_) | Order::Stop { .. } => ends = true,
+                _ => {}
+            }
+        }
+        for order in orders {
+            match order {
+                // Never carried out: no call into motor.rs here. Disarming a motor this firmware
+                // never armed needs nothing.
+                Order::Arm { .. } | Order::Speed(_) | Order::Stop { .. } | Order::Disarm => {}
+                // The card is held from Start to the run's last file, by this module.
+                Order::HoldCard | Order::ReleaseCard => {}
+                Order::Event { kind: EventKind::Sweep, .. } if ends => {}
+                Order::Event { kind, text } => self.event(kind, text, now_us),
+                Order::Warning { code, text } => lines::warning(code, &text),
+                Order::Show(page) => self.show(page, live),
+                Order::OpenWindow { window, microphones, vibration } => self.open_window(window, &microphones, vibration, live),
+                Order::PointsRow(row) => journal.points(&row),
+                Order::DwellLine(line) => lines::say!("{}", line.line()),
+                Order::Save(save) => self.save(save, now_us, live, journal),
+                Order::WriteConfig => {
+                    let members = self.members(now_us, live.supply_mv);
+                    journal.write_config(members, live.card_jobs);
+                }
+                Order::Flush => {
+                    journal.write_rows(now_us, live.card_jobs);
+                }
+                Order::RemoveMarker => {
+                    journal.remove_marker(live.card_jobs);
+                    self.marker_removed = true;
+                }
+            }
+        }
+        if ends {
+            self.end_after_the_silence(now_us, live, journal);
+            return;
+        }
+        // The step machine ended the run itself: a card that failed (protocol.md, `warning
+        // card`); its last writes were among the orders.
+        if self.sequence.state() != ExperimentState::Running {
+            let text = match self.end_words.take() {
+                Some(words) => words,
+                None => "ended".to_string(),
+            };
+            self.ended = Some(Ended {
+                state: self.sequence.config_state(),
+                text,
+                at_us: now_us,
+                end_mv: millivolts(live.supply_mv),
+                marker_removed: self.marker_removed,
+            });
+            self.page = None;
+            journal.stop_telemetry();
+        }
+    }
+
+    /// **An `event` line**, to every client: `event time_us=<n> kind=<kind> text=<words>`.
+    fn event(&mut self, kind: EventKind, text: String, now_us: i64) {
+        let text = match kind {
+            EventKind::Start => format!("{text}{START_NOTE}"),
+            _ => text,
+        };
+        if kind == EventKind::Ended {
+            self.end_words = Some(text.clone());
+        }
+        lines::say!("event time_us={now_us} kind={} text={text}", kind.word());
+    }
+
+    /// **A page of the run's**: the recording page, before a window and through it; the run page
+    /// and the stopped page are the sweeps', and the console's screen stands in for them.
+    fn show(&mut self, page: Page, live: &Live) {
+        match page {
+            Page::Recording { window, points, last: _ } => {
+                let (point, target_rpm) = match window.kind.point() {
+                    Some(point) => (point.index, point.target_rpm),
+                    // The silence: no point, the motor still.
+                    None => (0, 0.0),
+                };
+                let shown = RecordingShown {
+                    point,
+                    points,
+                    target_rpm,
+                    window_ends: time_of_day(&self.facts.clock, window.end_us),
+                    // The last point's result comes with the dwells.
+                    last_result: None,
+                    setting_v: live.setting_v,
+                };
+                let number = display::show(Shown::Recording(shown.clone()));
+                self.page = Some((number, shown));
+            }
+            Page::Run | Page::Stopped { .. } => self.page = None,
+        }
+    }
+
+    /// **A window opens** on the recorder: a recording of the positions asked, and of the
+    /// vibration sensor, over the window. A window the recorder cannot open runs without
+    /// recordings: its row is still written, its levels empty.
+    fn open_window(&mut self, window: Window, microphones: &[Position], vibration: bool, live: &mut Live) {
+        // A zero records nothing (the sweeps'): nothing to ask of the recorder.
+        if !window.kind.records() {
+            return;
+        }
+        let recording = match window.recording {
+            Some(recording) => recording,
+            None => 0,
+        };
+        self.recording = Some(recording);
+        let frames = ((window.end_us - window.start_us) * microphone::RATE_HZ as i64 / 1_000_000) as u32;
+        match live.recorder.open_window(microphones, vibration, window.start_us, frames, recording) {
+            Ok(()) => {}
+            Err(why) => {
+                lines::warning("microphone", &format!("recording {recording} not made: {why}; its row is kept without levels"));
+                // Still no screen update inside the window.
+                display::show(Shown::Quiet);
+                self.refused_until_us = Some(window.end_us);
+            }
+        }
+    }
+
+    /// **A window's save**: its recordings to the journal's save job with the files the step
+    /// machine names, then the rows waiting after them.
+    fn save(&mut self, save: Save, now_us: i64, live: &mut Live, journal: &mut Journal) {
+        let recording = match save.window.recording {
+            Some(recording) => recording,
+            None => 0,
+        };
+        let collected = match self.collected.take() {
+            Some(collected) => collected,
+            None => Recordings { microphones: Vec::new(), vibration: None },
+        };
+        match journal.save(save, collected, live.card_jobs) {
+            Ok(answer) => self.saving = Some((recording, answer)),
+            // Not queued, the journal said why: the buffers home at once.
+            Err(recordings) => {
+                lines::say!("saved id={recording} files=0 bytes=0");
+                live.recorder.give_back(recordings);
+            }
+        }
+        journal.write_rows(now_us, live.card_jobs);
+    }
+
+    /// **A save that has ended**: its `saved` line, and its recordings' buffers home.
+    fn take_saved(&mut self, recorder: &mut Recorder) {
+        // The answer is looked at first, and the borrow of `self.saving` ends with the `match`:
+        // only then is `self.saving` changed.
+        let looked = match &self.saving {
+            Some((recording, answer)) => match answer.try_recv() {
+                Ok(saved) => Some((*recording, Some(saved))),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some((*recording, None)),
+            },
+            None => None,
+        };
+        let Some((recording, saved)) = looked else {
+            return;
+        };
+        self.saving = None;
+        match saved {
+            Some(saved) => {
+                lines::say!("saved id={recording} files={} bytes={}", saved.files, saved.bytes);
+                recorder.give_back(saved.recordings);
+            }
+            // The card's thread went with the recordings: nothing comes home.
+            None => {
+                lines::warning("card", &format!("recording {recording}: the card's thread stopped while writing it"));
+                lines::say!("saved id={recording} files=0 bytes=0");
+            }
+        }
+    }
+
+    /// **The end, after the silence**: `event kind=ended`, config.json `ended`, the rows written;
+    /// then the run closes its files ([`Run::close`]), the marker last.
+    fn end_after_the_silence(&mut self, now_us: i64, live: &Live, journal: &mut Journal) {
+        self.ended = Some(Ended {
+            state: ConfigState::Ended,
+            text: SILENCE_ONLY.to_string(),
+            at_us: now_us,
+            end_mv: millivolts(live.supply_mv),
+            marker_removed: false,
+        });
+        self.page = None;
+        lines::say!("event time_us={now_us} kind={} text={SILENCE_ONLY}", EventKind::Ended.word());
+        let members = self.members(now_us, live.supply_mv);
+        journal.write_config(members, live.card_jobs);
+        journal.write_rows(now_us, live.card_jobs);
+        journal.stop_telemetry();
+    }
+
+    /// **An ended run's last files**, a step a pass once the card is idle and the run's own
+    /// recordings are home: the rows still waiting written, then the marker removed, last; then
+    /// the folder closed, the card given back, and the last experiment answered. A card that
+    /// failed is asked for no more rows, so that its warnings, rows themselves, cannot keep it
+    /// writing.
+    ///
+    /// **Only the run's own recordings are waited for**, those of its save and any collected and
+    /// never saved, which go home here: a microphone whose bus stopped keeps the buffer of a
+    /// recording given up on until it comes back late, if ever, and must not hold the card.
+    fn close(&mut self, now_us: i64, live: &mut Live, journal: &mut Journal) -> Option<Last> {
+        if let Some(collected) = self.collected.take() {
+            live.recorder.give_back(collected);
+        }
+        if !journal.card_idle() || self.saving.is_some() {
+            return None;
+        }
+        if journal.rows_wait() && !journal.card_failed() && journal.write_rows(now_us, live.card_jobs) {
+            return None;
+        }
+        let Some(ended) = self.ended.as_mut() else {
+            return None;
+        };
+        if !ended.marker_removed {
+            ended.marker_removed = true;
+            journal.remove_marker(live.card_jobs);
+            return None;
+        }
+        journal.close();
+        web::release_card();
+        let setup = self.sequence.setup();
+        Some(Last {
+            id: self.sequence.id().to_string(),
+            kind: Some(setup.kind),
+            name: Some(setup.name.clone()),
+            state: ended.state,
+            text: ended.text.clone(),
+        })
+    }
+
+    /// The state config.json says: the end's once decided, else the step machine's.
+    fn config_state(&self) -> ConfigState {
+        match &self.ended {
+            Some(ended) => ended.state,
+            None => self.sequence.config_state(),
+        }
+    }
+
+    /// **config.json's experiment members now**, from the step machine and the facts of Start.
+    fn members(&self, now_us: i64, supply_mv: Option<f32>) -> ExperimentMembers {
+        let state = self.config_state();
+        match (&self.ended, state) {
+            (Some(ended), _) => members_of(&self.sequence, &self.facts, state, Some((ended.at_us, ended.end_mv))),
+            (None, ConfigState::Running) => members_of(&self.sequence, &self.facts, state, None),
+            // Over in this very pass, before its `Ended` is kept: dated now.
+            (None, _) => members_of(&self.sequence, &self.facts, state, Some((now_us, millivolts(supply_mv)))),
+        }
+    }
+}
+
+/// **An experiment's own config.json members** (the crate's `ExperimentMembers`): the step
+/// machine's readers -- its setup, stops, weighed mass and microphones -- with the facts of Start,
+/// and, once over, when it ended and the supply then. **No sweep is ever begun** in this firmware,
+/// so `progress` names none, whatever the step machine had planned when the run ended.
+fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Option<(i64, Option<u32>)>) -> ExperimentMembers {
+    let (finished, end_mv) = match ended {
+        Some((at_us, end_mv)) => (Some(files::iso_8601(&facts.clock, at_us)), end_mv),
+        None => (None, None),
+    };
+    let progress = Progress { sweep: 0, attempt: 0, ..sequence.progress() };
+    ExperimentMembers {
+        id: sequence.id().to_string(),
+        setup: sequence.setup().clone(),
+        state,
+        firmware: env!("FIRMWARE_VERSION").to_string(),
+        room_temperature_c: facts.room_temperature_c,
+        started: files::iso_8601(&facts.clock, facts.started_us),
+        finished,
+        clock: Some(facts.clock.clone()),
+        resumptions: Vec::new(),
+        supply: Supply { setting_v: facts.supply_setting_v, start_mv: facts.start_mv, end_mv },
+        weighed_mass_g: sequence.weighed_mass_g(),
+        strength_limit_rpm: facts.strength_limit_rpm,
+        speed_cap_rpm: facts.speed_cap_rpm,
+        stops: sequence.stops().to_vec(),
+        progress,
+        sensors: facts.sensors.clone(),
+        microphones: sequence.microphones().to_vec(),
+    }
+}
+
+/// **The sensors found at Start**, as config.json keeps them (protocol.md, "config.json"): the
+/// SDP810 by its product's name and the counts per pascal it streams; the vibration sensor by its
+/// WHO_AM_I and REVISION_ID, raw, and its counts per g; the room's that answer. Each empty without
+/// its sensor streaming.
+fn sensors_at_start(room: &Room) -> Sensors {
+    let status = tower::status();
+    let wake_sensor = match (status.sdp.streaming, status.sdp.product) {
+        (true, Some(product)) => match sdp810::product_name(product) {
+            Some(name) => Some(name.to_string()),
+            None => Some(format!("0x{product:08X}")),
+        },
+        (true, None) => Some("SDP810".to_string()),
+        (false, _) => None,
+    };
+    let wake_scale = match (status.sdp.streaming, status.sdp.scale) {
+        (true, Some(scale)) if scale > 0 => Some(scale as u32),
+        _ => None,
+    };
+    let vibration_sensor = match (status.qmi.streaming, status.qmi.revision) {
+        (true, Some(revision)) => Some(format!("WHO_AM_I 0x{:02X}, REVISION_ID 0x{revision:02X}", qmi8658::WHO_AM_I_VALUE)),
+        (true, None) => Some(format!("WHO_AM_I 0x{:02X}", qmi8658::WHO_AM_I_VALUE)),
+        (false, _) => None,
+    };
+    let vibration_scale = match status.qmi.streaming {
+        true => Some(qmi8658::COUNTS_PER_G as u32),
+        false => None,
+    };
+    let mut room_sensors = Vec::new();
+    if room.pressure_pa.is_some() {
+        room_sensors.push("BMP280".to_string());
+    }
+    if room.temperature_c.is_some() {
+        room_sensors.push("SHT45".to_string());
+    }
+    Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors }
+}
+
+/// **README.txt**: the crate's, with this firmware's paragraph after its title, which says that
+/// the experiment ends after its silence.
+fn readme(id: &str, dry_run: bool) -> String {
+    let text = files::readme(id, dry_run);
+    // The title is the first paragraph: this one goes right after its empty line.
+    match text.find("\n\n") {
+        Some(at) => format!("{}{README_SILENCE_ONLY}{}", &text[..at + 2], &text[at + 2..]),
+        None => format!("{text}\n{README_SILENCE_ONLY}"),
+    }
+}
+
+/// **A moment's local time of day**, `15:12:41`, for the recording page's "ends".
+fn time_of_day(clock: &Clock, time_us: i64) -> String {
+    let local = files::local_time(clock, time_us);
+    format!("{:02}:{:02}:{:02}", local.hour, local.minute, local.second)
+}
+
+/// A supply's voltage, rounded to whole millivolts; `None` stays `None`.
+fn millivolts(supply_mv: Option<f32>) -> Option<u32> {
+    match supply_mv {
+        Some(millivolts) if millivolts >= 0.0 => Some(millivolts.round() as u32),
+        _ => None,
     }
 }
 

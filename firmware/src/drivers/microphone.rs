@@ -84,7 +84,7 @@
 //! touch it: Rust's ownership is the lock.
 
 use core::ffi::c_void;
-use core::ptr::{self, NonNull};
+use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard};
@@ -95,6 +95,7 @@ use esp_idf_svc::hal::i2s::I2s;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
+use crate::psram::Block;
 use crate::wav;
 use crate::weighting::AWeighting;
 
@@ -593,73 +594,23 @@ fn error_name(code: i32) -> String {
 
 // --- the recording's memory ---------------------------------------------------------------
 
-/// **One block of PSRAM**, allocated once at boot and freed only if the
-/// value is dropped.
-///
-/// A raw pointer and a length, because the memory comes from ESP-IDF's
-/// `heap_caps_aligned_calloc` (std's allocator cannot ask for PSRAM). The
-/// methods hand out ordinary slices over it, so the rest of the code never
-/// sees the pointer.
-pub struct AudioBuffer {
-    start: NonNull<u8>,
-    length: usize,
-}
-
-// SAFETY: the buffer is plain bytes that only its owner can reach (the
-// methods take `&self` or `&mut self`); moving the value to another thread
-// moves that ownership with it, which is what `Send` promises.
-unsafe impl Send for AudioBuffer {}
-
-impl AudioBuffer {
-    /// **`length` bytes of PSRAM, zeroed**, aligned to the 64-byte cache
-    /// line (the card's DMA likes whole lines); `None` without PSRAM
-    /// (`CONFIG_SPIRAM` off) or without that much free.
-    pub fn allocate(length: usize) -> Option<AudioBuffer> {
-        // SAFETY: a plain allocation; its result is checked below. Zeroed,
-        // because a slice over memory never written is not allowed in Rust.
-        let pointer = unsafe { sys::heap_caps_aligned_calloc(64, 1, length, sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT) };
-        // `NonNull::new` is `None` for a null pointer: the allocation failed.
-        let start = NonNull::new(pointer as *mut u8)?;
-        Some(AudioBuffer { start, length })
-    }
-
-    /// The bytes, to read.
-    pub fn bytes(&self) -> &[u8] {
-        // SAFETY: `start` points at `length` zeroed-then-written bytes this
-        // value owns; the slice borrows `self`, so it cannot outlive them.
-        unsafe { core::slice::from_raw_parts(self.start.as_ptr(), self.length) }
-    }
-
-    /// The bytes, to write.
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        // SAFETY: as in `bytes`, and `&mut self` makes this the only borrow.
-        unsafe { core::slice::from_raw_parts_mut(self.start.as_ptr(), self.length) }
-    }
-
-    /// The most frames of a microphone file it can hold, header and all.
-    fn capacity_frames(&self) -> u32 {
-        let frames = (self.length.saturating_sub(wav::HEADER_BYTES) / wav::AUDIO_SAMPLE_BYTES).min(u32::MAX as usize) as u32;
-        // An odd count needs a pad byte after its samples: one frame fewer
-        // when that byte would not fit.
-        match wav::file_bytes(frames) > self.length {
-            true => frames - 1,
-            false => frames,
-        }
-    }
-}
-
-impl Drop for AudioBuffer {
-    fn drop(&mut self) {
-        // SAFETY: the pointer came from heap_caps_aligned_calloc, and this is
-        // its only owner; `heap_caps_free` frees aligned blocks too.
-        unsafe { sys::heap_caps_free(self.start.as_ptr() as *mut c_void) }
+/// **The most frames of a microphone file a buffer can hold**, header and
+/// all: the file is the 512-byte header, then three bytes a frame.
+fn capacity_frames(buffer: &Block) -> u32 {
+    let length = buffer.bytes().len();
+    let frames = (length.saturating_sub(wav::HEADER_BYTES) / wav::AUDIO_SAMPLE_BYTES).min(u32::MAX as usize) as u32;
+    // An odd count needs a pad byte after its samples: one frame fewer
+    // when that byte would not fit.
+    match wav::file_bytes(frames) > length {
+        true => frames - 1,
+        false => frames,
     }
 }
 
 /// **A recording asked of a bus's thread**: the buffer to fill, from the
 /// first frame at or after `start_us`, `frames` long.
 pub struct Request {
-    buffer: AudioBuffer,
+    buffer: Block,
     start_us: i64,
     frames: u32,
 }
@@ -681,15 +632,14 @@ pub struct Recorded {
     /// leaves a 10 ms gap the file does not show.
     pub dropped_frames: u32,
     /// Its A-weighted level, dB SPL at the nominal sensitivity, `None` for
-    /// zeros: protocol.md's Sound row, before the swap test's offset. For a
-    /// dwell's analysis and points.csv, once experiments run; `record` does
-    /// not print it.
-    #[allow(dead_code)]
+    /// zeros: protocol.md's Sound row, before the swap test's offset. An
+    /// experiment's window takes it into points.csv (recorder.rs); `record`
+    /// does not print it.
     pub level_db: Option<f32>,
     /// What its samples say about the microphone: `Zeros` is protocol.md's
     /// `microphone_silent`.
     pub verdict: Verdict,
-    buffer: AudioBuffer,
+    buffer: Block,
 }
 
 impl Recorded {
@@ -709,7 +659,7 @@ impl Recorded {
 
 /// A recording under way, in its bus's thread.
 struct Recording {
-    buffer: AudioBuffer,
+    buffer: Block,
     start_us: i64,
     frames: u32,
     /// Frames written so far.
@@ -808,7 +758,7 @@ impl Stream {
         let Request { buffer, start_us, frames } = request;
         // The handle checked the length; this keeps the copy below inside
         // the buffer whatever it was sent.
-        let frames = frames.min(buffer.capacity_frames());
+        let frames = frames.min(capacity_frames(&buffer));
         self.recording = Some(Recording {
             buffer,
             start_us,
@@ -1172,9 +1122,9 @@ pub fn start<I2S: I2s>(
         Err(_) => (0, 0),
     };
 
-    let buffer = AudioBuffer::allocate(wav::file_bytes(LONGEST_RECORDING_FRAMES));
+    let buffer = Block::allocate(wav::file_bytes(LONGEST_RECORDING_FRAMES));
     let capacity_frames = match &buffer {
-        Some(buffer) => buffer.capacity_frames(),
+        Some(buffer) => capacity_frames(buffer),
         None => 0,
     };
 
@@ -1300,7 +1250,7 @@ pub struct Microphone {
     requests: SyncSender<Request>,
     recorded: Receiver<Recorded>,
     /// The PSRAM buffer, while no recording has it.
-    buffer: Option<AudioBuffer>,
+    buffer: Option<Block>,
     capacity_frames: u32,
 }
 
@@ -1367,10 +1317,10 @@ impl Microphone {
 /// request was waiting. Only in test builds.
 #[cfg(test)]
 pub fn pretend(bus: u8, frames: u32) -> (Microphone, impl FnMut() -> bool) {
-    let buffer = AudioBuffer::allocate(wav::file_bytes(frames)).expect("memory for a test");
+    let buffer = Block::allocate(wav::file_bytes(frames)).expect("memory for a test");
     let (requests, requested) = mpsc::sync_channel::<Request>(1);
     let (finished, recorded) = mpsc::sync_channel::<Recorded>(1);
-    let microphone = Microphone { bus, requests, recorded, capacity_frames: buffer.capacity_frames(), buffer: Some(buffer) };
+    let microphone = Microphone { bus, requests, recorded, capacity_frames: capacity_frames(&buffer), buffer: Some(buffer) };
     let play = move || {
         let Ok(request) = requested.try_recv() else {
             return false;
@@ -1626,7 +1576,7 @@ mod tests {
         let mut stream = started_stream();
         let sound = tone(1000.0, 420_426.0);
         let mut number = feed(&mut stream, 0, 100, None, &sound);
-        let buffer = AudioBuffer::allocate(wav::file_bytes(96_000)).expect("memory");
+        let buffer = Block::allocate(wav::file_bytes(96_000)).expect("memory");
         // The clock's origin: buffer 0, read 20 µs after its last frame
         // ended, puts frame 0 at 1,000,020 µs, the least latency fed. Frame k
         // then begins at 1,000,020 + k × 20.8333 µs, and the first at or after
@@ -1665,7 +1615,7 @@ mod tests {
         let mut stream = started_stream();
         let sound = tone(440.0, 50_000.0);
         let mut number = feed(&mut stream, 0, 100, None, &sound);
-        let buffer = AudioBuffer::allocate(wav::file_bytes(48_000)).expect("memory");
+        let buffer = Block::allocate(wav::file_bytes(48_000)).expect("memory");
         stream.begin_recording(Request { buffer, start_us: 2_015_000, frames: 48_000 });
         number = feed(&mut stream, number, 50, None, &sound);
         // The next buffer is lost.
@@ -1694,11 +1644,11 @@ mod tests {
         assert_eq!(without.record(0, 100), Err(Refusal::NoMemory));
 
         // With a buffer for 0.1 s: lengths, then one recording out at a time.
-        let buffer = AudioBuffer::allocate(wav::file_bytes(4_800)).expect("memory");
-        assert_eq!(buffer.capacity_frames(), 4_800);
+        let buffer = Block::allocate(wav::file_bytes(4_800)).expect("memory");
+        assert_eq!(capacity_frames(&buffer), 4_800);
         let (requests, requested) = mpsc::sync_channel(1);
         let (finished, recorded) = mpsc::sync_channel(1);
-        let mut microphone = Microphone { bus: 2, requests, recorded, capacity_frames: buffer.capacity_frames(), buffer: Some(buffer) };
+        let mut microphone = Microphone { bus: 2, requests, recorded, capacity_frames: capacity_frames(&buffer), buffer: Some(buffer) };
         assert_eq!(microphone.record(0, 4_801), Err(Refusal::BadLength));
         assert_eq!(microphone.record(0, 0), Err(Refusal::BadLength));
         assert_eq!(microphone.record(5, 4_800), Ok(()));

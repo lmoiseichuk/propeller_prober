@@ -238,7 +238,11 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                 // Counted from the command, not from the top of this pass: the
                 // BMP280's read above took time of its own.
                 Ok(()) => sht45_fetch_at_us = Some(lines::now_us() + sht45::MEASURE_TIME.as_micros() as i64),
-                Err(error) => sht45_failed(&mut sht45_health, &mut sht45_warned, &format!("SHT45 at 0x44 not answering: {error}")),
+                Err(error) => {
+                    sht45_failed(&mut sht45_health, &mut sht45_warned, &format!("SHT45 at 0x44 not answering: {error}"));
+                    // The read ends here, with the BMP280's pressure alone.
+                    readings::lock().room.read_ended(lines::now_us());
+                }
             }
         }
         if let Some(at) = sht45_fetch_at_us {
@@ -257,6 +261,9 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                     }
                     Err(error) => sht45_failed(&mut sht45_health, &mut sht45_warned, &format!("SHT45 at 0x44: {error}")),
                 }
+                // The read of the room's air has ended, the SHT45's fetch
+                // last: counted, and timed, for an experiment's windows.
+                readings::lock().room.read_ended(lines::now_us());
             }
         }
 

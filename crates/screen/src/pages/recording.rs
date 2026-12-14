@@ -8,7 +8,7 @@
 //!   (o) RECORDING                   a red dot: quiet, it is listening
 //!   target 13,000 RPM
 //!   ends 15:12:41
-//!   point 6 of 12
+//!   point 6 of 12                   "window the silence" for the silence, which has no point
 //!   last point
 //!   7,998 RPM  23.9 g  3.02 W       the firmware's words, wrapped onto two lines at most
 //! ```
@@ -93,10 +93,14 @@ pub fn scene<'a>(recording: &Recording<'a>, area: Rectangle) -> Scene<'a> {
             palette::TEXT,
         );
     }
-    let point = format!("{} of {}", recording.point, recording.points);
+    // The silence has no point: a leg of no points says so, rather than "0 of 0".
+    let (caption, point) = match recording.points {
+        0 => ("window", "the silence".to_string()),
+        points => ("point", format!("{} of {}", recording.point, points)),
+    };
     caption_and_value(
         &mut scene,
-        "point",
+        caption,
         &point,
         &[Face::Value, Face::Caption],
         MARGIN,
@@ -162,6 +166,32 @@ fn title(scene: &mut Scene, top: i32) {
 mod tests {
     use super::*;
     use crate::layout::content;
+
+    /// **The silence's page**: no point, so its row names the silence, inside
+    /// its room under the band too.
+    #[test]
+    fn the_silence_has_no_point() {
+        let recording = Recording {
+            point: 0,
+            points: 0,
+            target_rpm: 0.0,
+            window_ends: "15:12:41",
+            last_result: None,
+        };
+        for above_9v in [false, true] {
+            let laid = scene(&recording, content(above_9v));
+            let mut texts = Vec::new();
+            for label in laid.labels() {
+                assert!(label.fits(), "{:?} in {:?}", label.text(), label.room());
+                texts.push(label.text().to_string());
+            }
+            assert!(texts.iter().any(|text| text == "the silence"), "{texts:?}");
+            assert!(
+                !texts.iter().any(|text| text.contains("0 of 0")),
+                "{texts:?}"
+            );
+        }
+    }
 
     /// **Every label inside its room**, with a long result and under the band.
     #[test]

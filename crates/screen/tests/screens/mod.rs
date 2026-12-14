@@ -367,7 +367,8 @@ pub fn pictures(fixtures: &Fixtures) -> Vec<Picture<'_>> {
         &[],
     );
 
-    // Recording: an ordinary one; the first, with no result yet; the widest.
+    // Recording: an ordinary one; the first, with no result yet; the silence, which has no
+    // point; the widest.
     push(
         &mut list,
         texts,
@@ -390,6 +391,19 @@ pub fn pictures(fixtures: &Fixtures) -> Vec<Picture<'_>> {
             points: 12,
             target_rpm: 3000.0,
             window_ends: "15:10:58",
+            last_result: None,
+        }),
+        &[],
+    );
+    push(
+        &mut list,
+        texts,
+        "recording_silence",
+        Page::Recording(Recording {
+            point: 0,
+            points: 0,
+            target_rpm: 0.0,
+            window_ends: "15:10:41",
             last_result: None,
         }),
         &[],

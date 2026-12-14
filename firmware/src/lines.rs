@@ -13,9 +13,20 @@
 //! and a card job carries its command's into the card's thread. A line
 //! printed with nobody's asking goes to the USB console alone. The browsers'
 //! copies go to [`crate::web`], which queues them and never waits.
+//!
+//! **The tap** ([`open_tap`]): while an experiment's folder is open, every
+//! line sent here and every command a client sends also becomes a row of the
+//! experiment's events.csv (protocol.md, "The CSV files"; crate::journal),
+//! made by the experiment crate's `EventsRow`, which keeps the rule of which
+//! lines are left out and hides any passphrase.
 
 use std::cell::Cell;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Mutex, MutexGuard};
+
+use experiment::EventsRow;
 
 use crate::web::{self, Recipients};
 
@@ -66,9 +77,11 @@ pub fn reply_to() -> Recipients {
 }
 
 /// **Every line goes out here**, from any thread: to the USB console when it
-/// is among the line's clients, and to [`crate::web`] for the browsers.
+/// is among the line's clients, to [`crate::web`] for the browsers, and,
+/// while an experiment's folder is open, to its events.csv ([`open_tap`]).
 pub fn emit(line: &str) {
-    let recipients = match is_broadcast(line) {
+    let broadcast = is_broadcast(line);
+    let recipients = match broadcast {
         true => Recipients::EVERYONE,
         false => reply_to(),
     };
@@ -76,6 +89,18 @@ pub fn emit(line: &str) {
         println!("{line}");
     }
     web::post(recipients, line, MAY_WAIT.with(|cell| cell.get()));
+    if TAP_OPEN.load(Ordering::Acquire) {
+        // A reply names the one client it went to; a line to every client
+        // names none, as it is the board's.
+        let client = match broadcast {
+            true => None,
+            false => recipients.single_name(),
+        };
+        // `None` for a line events.csv leaves out: the crate's rule.
+        if let Some(row) = EventsRow::from_board_line(now_us(), client.as_deref(), line) {
+            tap(row);
+        }
+    }
 }
 
 /// `stop`, `warning`, `event` and `dwell` lines go to every client, whoever
@@ -104,6 +129,87 @@ macro_rules! say {
 // A macro is visible only below its definition, in this file; `pub(crate)
 // use` makes it a path, `lines::say!`, for the rest of the crate.
 pub(crate) use say;
+
+// --- the experiment's events.csv ----------------------------------------------
+
+/// **Rows a channel holds before the main loop takes them**: it takes them
+/// every pass, about every millisecond, and a line that events.csv keeps is
+/// rare -- a reply, a warning, an event -- so a full channel means something
+/// printed a burst of them; each row past it is counted lost.
+pub const TAP_ROWS: usize = 64;
+
+/// **The way to the open experiment's events.csv**, while one is open:
+/// `None` otherwise. A `Mutex` around the sender, as every thread's lines
+/// come here; it is held only for a `try_send`, which never waits.
+static TAP: Mutex<Option<SyncSender<EventsRow>>> = Mutex::new(None);
+
+/// Whether the tap is open: looked at by every line before the lock, so that
+/// a line sent while no experiment runs costs one load.
+static TAP_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Rows lost to a full channel since the tap opened.
+static TAP_LOST: AtomicU32 = AtomicU32::new(0);
+
+/// The tap's sender, locked; a poisoned lock is taken anyway, as readings.rs
+/// says why: plain data a panic cannot leave half-built.
+fn lock_tap() -> MutexGuard<'static, Option<SyncSender<EventsRow>>> {
+    match TAP.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// **Open the tap**: from now on every line and every command becomes a row,
+/// on the channel answered here, which the journal drains each pass.
+/// `sync_channel` makes a channel of a fixed size, whose `try_send` answers
+/// at once whether there was room: [`emit`] never waits on it.
+pub fn open_tap() -> Receiver<EventsRow> {
+    let (sender, receiver) = mpsc::sync_channel(TAP_ROWS);
+    *lock_tap() = Some(sender);
+    TAP_LOST.store(0, Ordering::Relaxed);
+    TAP_OPEN.store(true, Ordering::Release);
+    receiver
+}
+
+/// **Close the tap**: the experiment's folder is closed.
+pub fn close_tap() {
+    TAP_OPEN.store(false, Ordering::Release);
+    *lock_tap() = None;
+}
+
+/// **Whether the tap is open**: an experiment's folder takes every line.
+pub fn tapping() -> bool {
+    TAP_OPEN.load(Ordering::Acquire)
+}
+
+/// **A command a client sent**, as a row: `client` its name, `usb` or
+/// `browser3`. The crate leaves `heartbeat` out, and hides a passphrase.
+pub fn tap_command(client: &str, line: &str) {
+    if !tapping() {
+        return;
+    }
+    if let Some(row) = EventsRow::from_command(now_us(), client, line) {
+        tap(row);
+    }
+}
+
+/// One row into the channel, or counted lost when it is full.
+fn tap(row: EventsRow) {
+    let tap = lock_tap();
+    let sent = match tap.as_ref() {
+        Some(sender) => sender.try_send(row).is_ok(),
+        // Closed since the look at TAP_OPEN: nothing to journal it in.
+        None => true,
+    };
+    if !sent {
+        TAP_LOST.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// **The rows lost since the last look**, counted afresh from 0.
+pub fn take_tap_lost() -> u32 {
+    TAP_LOST.swap(0, Ordering::Relaxed)
+}
 
 // --- the lines every command uses ---------------------------------------------
 

@@ -69,19 +69,17 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use core::ffi::c_void;
-use core::ptr::NonNull;
-
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
-use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::sys::EspError;
 
 use crate::drivers::bus::{self, Owner};
 use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
 use crate::drivers::tower_bus::{self, TowerBus};
 use crate::lines;
+use crate::psram::Block;
 use crate::readings::{self, VibrationSums, WakeSums};
 use crate::wav;
 
@@ -713,46 +711,7 @@ pub fn probe(part: &str) -> Option<String> {
     }
 }
 
-// --- the recording's memory ------------------------------------------------------------
-
-/// **One block of PSRAM**, allocated once at boot: a raw pointer and a length,
-/// as ESP-IDF's `heap_caps_aligned_calloc` gives it, handed out as slices.
-/// (The microphones' `AudioBuffer` is the same, with its writing private.)
-struct SampleBuffer {
-    start: NonNull<u8>,
-    length: usize,
-}
-
-// SAFETY: plain bytes only their owner reaches; moving the value moves that
-// ownership to the other thread.
-unsafe impl Send for SampleBuffer {}
-
-impl SampleBuffer {
-    /// `length` bytes of PSRAM, zeroed, on a 64-byte line; `None` without it.
-    fn allocate(length: usize) -> Option<SampleBuffer> {
-        // SAFETY: a plain allocation, checked below.
-        let pointer = unsafe { sys::heap_caps_aligned_calloc(64, 1, length, sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT) };
-        let start = NonNull::new(pointer as *mut u8)?;
-        Some(SampleBuffer { start, length })
-    }
-
-    fn bytes(&self) -> &[u8] {
-        // SAFETY: `length` zeroed-then-written bytes owned by `self`.
-        unsafe { core::slice::from_raw_parts(self.start.as_ptr(), self.length) }
-    }
-
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        // SAFETY: as above, and `&mut self` makes this the only borrow.
-        unsafe { core::slice::from_raw_parts_mut(self.start.as_ptr(), self.length) }
-    }
-}
-
-impl Drop for SampleBuffer {
-    fn drop(&mut self) {
-        // SAFETY: from heap_caps_aligned_calloc, and this is its only owner.
-        unsafe { sys::heap_caps_free(self.start.as_ptr() as *mut c_void) }
-    }
-}
+// --- the recording ------------------------------------------------------------------
 
 /// **The vibration file's length** for `frames` frames: the header, then 8
 /// bytes a frame (an even count: no pad byte).
@@ -762,16 +721,16 @@ pub fn file_bytes(frames: u32) -> usize {
 
 /// A recording asked of the thread.
 struct Request {
-    buffer: SampleBuffer,
+    buffer: Block,
     start_us: i64,
     end_us: i64,
 }
 
 /// **A finished recording**, its WAV file complete in its buffer.
 ///
-/// Its moments, losses and rate are for a dwell's analysis and points.csv,
-/// once experiments run (protocol.md, "The CSV files"): `record` writes only
-/// the file.
+/// Its losses, its rate and each axis's sums are for an experiment's window,
+/// which puts them into points.csv (recorder.rs; protocol.md, "The CSV
+/// files"): `record` writes only the file.
 pub struct Recorded {
     /// The window's start it was asked for, to match it with its request.
     pub requested_us: i64,
@@ -783,14 +742,17 @@ pub struct Recorded {
     /// Frames in the file.
     pub frames: u32,
     /// Samples lost inside it, 0 expected: points.csv's `vibration_lost`.
-    #[allow(dead_code)]
     pub lost: u64,
     /// Its measured rate, the counter's steps over the board's time between
     /// its first and last samples: points.csv's `vibration_rate_hz`; the
     /// header has it rounded to 1 Hz.
-    #[allow(dead_code)]
     pub rate_hz: Option<f64>,
-    buffer: SampleBuffer,
+    /// **Each axis's samples summed, and their squares**, in the stand's axes,
+    /// as they were appended: a window's RMS less its mean comes from these
+    /// at once ([`rms_less_mean`]), with no second pass over the file.
+    pub sums: [i64; 3],
+    pub square_sums: [i64; 3],
+    buffer: Block,
 }
 
 impl Recorded {
@@ -819,7 +781,7 @@ pub struct Vibration {
     requests: SyncSender<Request>,
     recorded: Receiver<Recorded>,
     /// The PSRAM buffer, while no recording has it.
-    buffer: Option<SampleBuffer>,
+    buffer: Option<Block>,
     /// Whether the buffer was allocated at all: without PSRAM there is none.
     memory: bool,
 }
@@ -828,6 +790,12 @@ impl Vibration {
     /// Whether the buffer is here: no recording out.
     pub fn idle(&self) -> bool {
         self.buffer.is_some()
+    }
+
+    /// **Whether no buffer is out**: it is here, or there never was one, as
+    /// without PSRAM. An experiment's window waits for every buffer home.
+    pub fn home(&self) -> bool {
+        self.buffer.is_some() || !self.memory
     }
 
     /// **Record the samples whose moment is in `[start_us, end_us)`.** The
@@ -879,6 +847,9 @@ struct Recording {
     last: Option<(u64, i64)>,
     /// The stream's lost count when the window opened.
     lost_at_start: Option<u64>,
+    /// Each axis's samples and squares summed so far ([`Recorded::sums`]).
+    sums: [i64; 3],
+    square_sums: [i64; 3],
 }
 
 impl Recording {
@@ -892,7 +863,7 @@ impl Recording {
             return false;
         }
         let at = file_bytes(self.frames);
-        if at + FRAME_BYTES > self.request.buffer.length {
+        if at + FRAME_BYTES > self.request.buffer.bytes().len() {
             // Full: past 30 s at 2,100 Hz, which no window asks for.
             return true;
         }
@@ -905,6 +876,13 @@ impl Recording {
         bytes[at + 4..at + 6].copy_from_slice(&stand[2].to_le_bytes());
         // The counter's low 16 bits: each file shows its own gaps.
         bytes[at + 6..at + 8].copy_from_slice(&(count as u16).to_le_bytes());
+        // The sums of the window's samples, as written: an i16 squared is at
+        // most 2^30, so an i64 holds hours of them.
+        for (axis, value) in stand.iter().enumerate() {
+            let value = *value as i64;
+            self.sums[axis] += value;
+            self.square_sums[axis] += value * value;
+        }
         self.frames += 1;
         if self.first.is_none() {
             self.first = Some((count, sample_us));
@@ -940,6 +918,8 @@ impl Recording {
             frames: self.frames,
             lost,
             rate_hz,
+            sums: self.sums,
+            square_sums: self.square_sums,
             buffer: self.request.buffer,
         }
     }
@@ -976,7 +956,7 @@ pub fn spawn<Controller: I2c>(
     drop(locked(&WARNINGS));
     drop(locked(&GRID));
 
-    let buffer = SampleBuffer::allocate(file_bytes(CAPACITY_FRAMES));
+    let buffer = Block::allocate(file_bytes(CAPACITY_FRAMES));
     // Channels of one: one recording at a time goes out, and one comes back.
     let (requests, requested) = mpsc::sync_channel(1);
     let (finished, recorded) = mpsc::sync_channel(1);
@@ -1223,7 +1203,8 @@ impl Tower {
             return;
         };
         let streaming = matches!(&self.qmi, Qmi::Streaming(stream) if stream.phase == Phase::Keeping);
-        let recording = Recording { request, frames: 0, first: None, last: None, lost_at_start: None };
+        let recording =
+            Recording { request, frames: 0, first: None, last: None, lost_at_start: None, sums: [0; 3], square_sums: [0; 3] };
         match streaming {
             true => self.recording = Some(recording),
             // Not streaming: handed back at once, empty.

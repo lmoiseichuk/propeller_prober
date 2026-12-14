@@ -16,13 +16,17 @@
 //!   digits changing cost their band, not the screen;
 //! - nothing is drawn while [`Shown`] says a recording, a zero or an average
 //!   runs (protocol.md, "The screen": no update inside them), as the SPI's
-//!   currents would reach the microphones and the cell.
+//!   currents would reach the microphones and the cell;
+//! - **each picture asked has a number** ([`show`] answers it), and the
+//!   thread publishes the number of the last one it put whole on the glass
+//!   ([`drawn`]): an experiment opens a recording's window once its recording
+//!   page is there (crate::sequencer).
 //!
 //! The RESET pin is the header's RC network, so `init` resets by command.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,7 +41,7 @@ use esp_idf_svc::sys::{self, EspError};
 use mipidsi::models::ILI9341Rgb565;
 use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
-use screen::{Check, Codes, Idle, Page, Rgb565, Screen, BAND_ROWS, HEIGHT, WIDTH};
+use screen::{Check, Codes, Idle, Page, Recording, Rgb565, Screen, BAND_ROWS, HEIGHT, WIDTH};
 
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
@@ -103,6 +107,22 @@ pub struct CodesShown {
     pub checks: Vec<(&'static str, bool)>,
 }
 
+/// **The recording page's contents** (crates/screen, `Recording`), drawn once
+/// before an experiment's window and left up through it: the point, its
+/// target, when the window ends, the last point's result; for the silence,
+/// no point (0 of 0), which the page shows as the silence.
+#[derive(Clone, PartialEq)]
+pub struct RecordingShown {
+    pub point: u32,
+    pub points: u32,
+    pub target_rpm: f32,
+    /// When the window ends, local time: "15:12:41".
+    pub window_ends: String,
+    pub last_result: Option<String>,
+    /// The supply's setting, for the band above 9 V.
+    pub setting_v: Option<u32>,
+}
+
 /// What the main loop asks the display to show.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
@@ -110,14 +130,25 @@ pub enum Shown {
     /// The join code and the page's code, until a client makes contact.
     Codes(CodesShown),
     Idle(IdleShown),
+    /// Before an experiment's window, and through it.
+    Recording(RecordingShown),
     /// Colour bars, for the first power-on: red, green, blue, white, black.
     Test,
     /// A recording, a zero or an average runs: nothing is drawn.
     Quiet,
 }
 
-/// The latest picture asked for; the display's thread takes it.
-static ASKED: Mutex<Option<Shown>> = Mutex::new(None);
+/// The latest picture asked for, with its number; the display's thread takes
+/// it.
+static ASKED: Mutex<Option<(u32, Shown)>> = Mutex::new(None);
+
+/// **The number of the last picture asked for**: counted by [`show`], from 1.
+static ASKS: AtomicU32 = AtomicU32::new(0);
+
+/// **The number of the last picture on the glass whole**: set by the
+/// display's thread when it has sent every band of it, or found it already
+/// there; a picture abandoned for a recording never sets it.
+static DRAWN: AtomicU32 = AtomicU32::new(0);
 
 /// Set while a recording, a zero or an average runs: the thread looks at it
 /// before every band and stops at once, so at most one band's SPI follows.
@@ -144,15 +175,29 @@ pub fn probe() -> Option<String> {
     }
 }
 
-/// Ask for a picture. Cheap: the main loop calls it on every status period,
-/// and only a picture different from the last is kept for the thread.
-pub fn show(shown: Shown) {
+/// **Ask for a picture**, and answer its number, which [`drawn`] reaches once
+/// it is on the glass. Cheap: the main loop calls it on every status period,
+/// and the thread sends only the bands that changed.
+pub fn show(shown: Shown) -> u32 {
     QUIET.store(shown == Shown::Quiet, Ordering::Release);
+    // `fetch_add` answers the count before it added one: this picture's
+    // number is that plus one. Wrapping, as the counts are compared only for
+    // being at or past one another, within days.
+    let number = ASKS.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     let mut asked = match ASKED.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
-    *asked = Some(shown);
+    *asked = Some((number, shown));
+    number
+}
+
+/// **Whether the picture numbered `number` is on the glass**, or a later one
+/// is: [`show`]'s answer, compared with what the thread last drew whole.
+pub fn drawn(number: u32) -> bool {
+    // A difference that wrapped round would be huge: within half the range,
+    // the drawn number is at or past the one asked.
+    DRAWN.load(Ordering::Acquire).wrapping_sub(number) < u32::MAX / 2
 }
 
 /// The ILI9341, as mipidsi drives it here.
@@ -226,6 +271,8 @@ fn run(mut panel: Panel) {
     // The hash of what each band last sent, `None` before it ever has.
     let mut sent: Vec<Option<u64>> = vec![None; bands];
     let mut current: Option<Shown> = None;
+    // The number of the picture `current` is.
+    let mut current_number: u32 = 0;
     let mut probed_at = std::time::Instant::now() - PROBE_EVERY;
     loop {
         std::thread::sleep(LOOK);
@@ -274,18 +321,22 @@ fn run(mut panel: Panel) {
             asked.take()
         };
         // Nothing new asked: retry the last picture if a band of it failed.
-        let asked = match (asked, &current) {
+        let (number, asked) = match (asked, &current) {
             (Some(asked), _) => asked,
-            (None, Some(last)) if sent.iter().any(|band| band.is_none()) => last.clone(),
+            (None, Some(last)) if sent.iter().any(|band| band.is_none()) => (current_number, last.clone()),
             (None, _) => continue,
         };
-        // The same picture again needs nothing, unless a band failed to go.
+        // The same picture again needs nothing, unless a band failed to go:
+        // it is on the glass, under its new number too.
         let incomplete = sent.iter().any(|band| band.is_none());
         if current.as_ref() == Some(&asked) && !incomplete {
+            current_number = number;
+            DRAWN.store(number, Ordering::Release);
             continue;
         }
         if asked == Shown::Quiet {
             current = Some(asked);
+            current_number = number;
             continue;
         }
         let mut failed = 0;
@@ -323,13 +374,18 @@ fn run(mut panel: Panel) {
         }
         if abandoned {
             current = Some(Shown::Quiet);
+            current_number = number;
             continue;
         }
         // Said once per picture that failed, not once per band.
         if failed > 0 {
             lines::warning("display", &format!("{failed} bands not sent ({first_error}): tried again with the next picture"));
         }
+        if failed == 0 {
+            DRAWN.store(number, Ordering::Release);
+        }
         current = Some(asked);
+        current_number = number;
     }
 }
 
@@ -366,6 +422,17 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 checks: &checks,
             });
             let above_9v = idle.setting_v.is_some_and(|volts| volts > 9);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
+        }
+        Shown::Recording(recording) => {
+            let page = Page::Recording(Recording {
+                point: recording.point,
+                points: recording.points,
+                target_rpm: recording.target_rpm,
+                window_ends: &recording.window_ends,
+                last_result: recording.last_result.as_deref(),
+            });
+            let above_9v = recording.setting_v.is_some_and(|volts| volts > 9);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Test => screen::render_colour_bars(first_row, band),

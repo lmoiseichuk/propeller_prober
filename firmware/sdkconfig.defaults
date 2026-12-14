@@ -20,8 +20,11 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # The console on the USB Serial/JTAG port, the USB-C the board is flashed through.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
-# Rust's std main runs on the main task, and wants more than the default stack.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# Rust's std main runs on the main task, and wants more than the default stack:
+# 32 KB, as 16 KB overflowed at boot once the experiment's run joined the main
+# loop's state (2026-12-14); that state's largest part is now on the heap, and
+# this leaves room for the run to grow.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
 CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 
 # The DShot line: the receive channel is armed from the transmit channel's

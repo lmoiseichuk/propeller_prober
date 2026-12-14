@@ -73,6 +73,8 @@ use esp_idf_svc::sys::{self, esp};
 
 use crate::files;
 use crate::lines;
+use crate::pack;
+use crate::pages;
 
 // --- sizes and limits --------------------------------------------------------------
 
@@ -144,7 +146,7 @@ const DELIVERY_PATIENCE: Duration = Duration::from_secs(5);
 /// (CONFIG_LWIP_MAX_SOCKETS, sdkconfig.defaults).
 const SESSIONS: u16 = 12;
 
-/// The routes: three now, room for the pages, `/assets/*` and `/pack`.
+/// The routes: six, and room for two more.
 const ROUTES: u16 = 8;
 
 /// The server task's stack: the handlers format text and hold a client's
@@ -698,8 +700,15 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
     }
     SERVER.store(handle as usize, Ordering::Release);
     // The routes, in the order they are matched: the first that fits wins.
-    let routes: [(&'static CStr, Handler, bool); 3] =
-        [(c"/", serve_home, false), (c"/ws", serve_frame, true), (c"/files/*", serve_file, false)];
+    // The views' catch-all last: every other route is tried before it.
+    let routes: [(&'static CStr, Handler, bool); 6] = [
+        (c"/ws", serve_frame, true),
+        (c"/files/*", serve_file, false),
+        (c"/pack", serve_pack, false),
+        (c"/assets/*", serve_asset, false),
+        (c"/console", serve_console, false),
+        (c"/*", serve_view, false),
+    ];
     for (uri, handler, websocket) in routes {
         if let Err(error) = register(handle, uri, handler, websocket) {
             SERVER.store(0, Ordering::Release);
@@ -726,6 +735,18 @@ fn start_threads() -> Result<(), String> {
         return Err(format!("the download thread did not start: {error}"));
     }
     *lock_downloads() = Some(downloads);
+    let (page_replies, incoming_pages) = mpsc::sync_channel::<PageReply>(PAGES_WAITING);
+    let spawned = std::thread::Builder::new()
+        .name("pages".into())
+        .stack_size(PAGES_STACK_BYTES)
+        .spawn(move || serve_pages(incoming_pages));
+    if let Err(error) = spawned {
+        return Err(format!("the pages thread did not start: {error}"));
+    }
+    match PAGE_REPLIES.lock() {
+        Ok(mut guard) => *guard = Some(page_replies),
+        Err(poisoned) => *poisoned.into_inner() = Some(page_replies),
+    }
     let spawned = std::thread::Builder::new()
         .name("ws_out".into())
         .stack_size(SENDER_STACK_BYTES)
@@ -766,12 +787,14 @@ fn register(handle: sys::httpd_handle_t, uri: &'static CStr, handler: Handler, w
     esp!(unsafe { sys::httpd_register_uri_handler(handle, &descriptor) })
 }
 
-// --- GET / -----------------------------------------------------------------------------------
+// --- GET /console: the plain console --------------------------------------------------------
 
-/// **The home page, for now**: a console on the WebSocket, with the STOP
-/// button and the Escape key that every page has (protocol.md, "The
-/// pages"). It speaks first, with `hello`, and keeps the last 400 lines.
-const HOME_PAGE: &str = r#"<!doctype html>
+/// **The plain console**: lines typed and lines read on the WebSocket, with
+/// the STOP button and the Escape key, in one small page with no other file.
+/// The stand's pages are at `/`; this one stays for when they fail, and is
+/// `/` itself in a firmware built without them. It speaks first, with
+/// `hello`, and keeps the last 400 lines.
+const CONSOLE_PAGE: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>propeller_prober</title>
 <style>
@@ -781,9 +804,9 @@ body{font:14px monospace;margin:8px;background:#fff;color:#000}
 #line{width:75%}
 </style></head><body>
 <button id="stop">STOP</button>
-<p>propeller_prober's console: the stand's pages are not written yet. Lines as protocol.md's
-"Console and scripting"; a file from the card is GET /files/&lt;path&gt;. Unplugging the
-charger is the stop that works when the software does not.</p>
+<p>propeller_prober's plain console, for when the pages at <a href="/">/</a> fail. Lines as
+protocol.md's "Console and scripting"; a file from the card is GET /files/&lt;path&gt;.
+Unplugging the charger is the stop that works when the software does not.</p>
 <div id="log"></div>
 <form id="form"><input id="line" maxlength="200" autocomplete="off" autocapitalize="off"> <button>send</button></form>
 <script>
@@ -829,14 +852,122 @@ document.getElementById("form").onsubmit = (submitted) => {
 </script></body></html>
 "#;
 
-/// `GET /`.
-unsafe extern "C" fn serve_home(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+/// `GET /console`, and `GET /` without pages.
+unsafe extern "C" fn serve_console(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
     sys::httpd_resp_set_type(request, c"text/html; charset=utf-8".as_ptr());
     sys::httpd_resp_set_hdr(request, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
     sys::httpd_resp_set_hdr(request, c"Connection".as_ptr(), c"close".as_ptr());
     // `c_char` is `u8` on this target and `i8` on others: the cast keeps the
     // code the same for both.
-    sys::httpd_resp_send(request, HOME_PAGE.as_ptr() as *const c_char, HOME_PAGE.len() as isize)
+    sys::httpd_resp_send(request, CONSOLE_PAGE.as_ptr() as *const c_char, CONSOLE_PAGE.len() as isize)
+}
+
+// --- the pages, from the board's flash -----------------------------------------------------
+
+/// A page handed from the server's task to the pages thread.
+struct PageReply {
+    /// ESP-IDF's copy of the request, for the pages thread until completed.
+    request: *mut sys::httpd_req_t,
+    page: &'static pages::Page,
+}
+
+// SAFETY: the copy httpd_req_async_handler_begin makes is meant for another
+// thread, and only the pages thread uses it, until it completes it.
+unsafe impl Send for PageReply {}
+
+/// The way to the pages thread, once the server runs.
+static PAGE_REPLIES: Mutex<Option<SyncSender<PageReply>>> = Mutex::new(None);
+
+/// Pages waiting for the pages thread: a browser asks for a few files at once.
+const PAGES_WAITING: usize = 8;
+
+/// The pages thread's stack: it formats a head and sends.
+const PAGES_STACK_BYTES: usize = 6 * 1024;
+
+/// **`GET /<view>`**: each view's address answers the one document
+/// (pages.rs); `/` answers the plain console in a firmware built without
+/// pages; any other address is not found.
+unsafe extern "C" fn serve_view(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    // The request's URI, a fixed C array that ESP-IDF ends with a zero.
+    let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
+    match pages::view(&uri) {
+        Some(page) => hand_page(request, page),
+        None if uri == "/" || uri.starts_with("/?") => serve_console(request),
+        None => reply(request, c"404 Not Found", "no such page: the stand's are /, /setup, /run, /experiments and /device"),
+    }
+}
+
+/// **`GET /assets/<path>`**: one file of the pages.
+unsafe extern "C" fn serve_asset(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
+    let path = match uri.split_once('?') {
+        Some((path, _)) => path,
+        None => uri.as_str(),
+    };
+    let found = match path.strip_prefix("/assets/") {
+        Some(relative) => pages::find(relative),
+        None => None,
+    };
+    match found {
+        Some(page) => hand_page(request, page),
+        None => reply(request, c"404 Not Found", "no such file among the pages"),
+    }
+}
+
+/// Copy a request for the pages thread and hand it over; a plain 503 when
+/// the thread's queue is full or the thread is not running.
+unsafe fn hand_page(request: *mut sys::httpd_req_t, page: &'static pages::Page) -> sys::esp_err_t {
+    let sender = match PAGE_REPLIES.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    let Some(sender) = sender else {
+        return reply(request, c"503 Service Unavailable", "the pages thread is not running");
+    };
+    let mut copy: *mut sys::httpd_req_t = core::ptr::null_mut();
+    if sys::httpd_req_async_handler_begin(request, &mut copy) != sys::ESP_OK {
+        return reply(request, c"503 Service Unavailable", "no memory for a page now");
+    }
+    match sender.try_send(PageReply { request: copy, page }) {
+        Ok(()) => sys::ESP_OK,
+        Err(refused) => {
+            // The page comes back inside the error, whichever it is.
+            let waiting = match refused {
+                TrySendError::Full(waiting) => waiting,
+                TrySendError::Disconnected(waiting) => waiting,
+            };
+            reply(waiting.request, c"503 Service Unavailable", "too many pages at once: try again");
+            sys::httpd_req_async_handler_complete(waiting.request);
+            sys::ESP_OK
+        }
+    }
+}
+
+/// **The pages thread**: each page's head and its gzip bytes, then the
+/// request completed. A slow phone holds this thread, never the server's.
+fn serve_pages(incoming: Receiver<PageReply>) {
+    for waiting in incoming {
+        let page = waiting.page;
+        // `no-cache`: a browser asks again each time, so a new firmware's
+        // pages are never mixed with an old one's.
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\
+             Cache-Control: no-cache\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+            page.content_type,
+            page.gzip.len()
+        );
+        let sent = send_request_bytes(waiting.request, head.as_bytes()) && send_request_bytes(waiting.request, page.gzip);
+        if !sent {
+            // SAFETY: the copy, not yet completed: its socket is still this
+            // request's. Shut down, the server deletes the session itself.
+            unsafe {
+                let fd = sys::httpd_req_to_sockfd(waiting.request);
+                sys::lwip_shutdown(fd, sys::SHUT_RDWR as i32);
+            }
+        }
+        // SAFETY: the copy httpd_req_async_handler_begin made, completed once.
+        unsafe { sys::httpd_req_async_handler_complete(waiting.request) };
+    }
 }
 
 /// A short text reply with its status, as `400 Bad Request`.
@@ -1429,9 +1560,16 @@ struct Download {
     /// ESP-IDF's copy of the request, for use on another thread until it is
     /// completed.
     request: *mut sys::httpd_req_t,
-    path: PathBuf,
-    /// `?download=1`: the browser saves the file rather than show it.
-    attachment: bool,
+    job: Job,
+}
+
+/// What a download sends.
+enum Job {
+    /// One file of the card; with `attachment`, `?download=1`, the browser
+    /// saves it rather than show it.
+    File { path: PathBuf, attachment: bool },
+    /// A ZIP of experiments or of a folder (pack.rs).
+    Pack(pack::Query),
 }
 
 // SAFETY: the copy httpd_req_async_handler_begin makes is meant for another
@@ -1467,6 +1605,29 @@ unsafe extern "C" fn serve_file(request: *mut sys::httpd_req_t) -> sys::esp_err_
         Err(why) => return reply(request, c"400 Bad Request", &why),
     };
     let attachment = query.split('&').any(|pair| pair == "download=1");
+    hand_to_download_thread(request, Job::File { path, attachment })
+}
+
+/// **`GET /pack?id=<id>&id=<id>...` or `GET /pack?folder=<path>`**: a ZIP of
+/// experiments or of a folder (pack.rs), checked here and streamed by the
+/// download thread, under the same rules as a file.
+unsafe extern "C" fn serve_pack(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    // The request's URI, a fixed C array that ESP-IDF ends with a zero.
+    let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
+    let query = match uri.split_once('?') {
+        Some((_, query)) => query,
+        None => "",
+    };
+    match pack::parse(query) {
+        Ok(parsed) => hand_to_download_thread(request, Job::Pack(parsed)),
+        Err(why) => reply(request, c"400 Bad Request", &why),
+    }
+}
+
+/// **The card claimed, the request copied for another thread, and both
+/// handed to the download thread**; or a plain refusal: 409 while a
+/// recording or an experiment holds the card, 503 while another download runs.
+unsafe fn hand_to_download_thread(request: *mut sys::httpd_req_t, job: Job) -> sys::esp_err_t {
     match begin_download() {
         Ok(()) => {}
         Err(Refused::Held) => {
@@ -1486,7 +1647,7 @@ unsafe extern "C" fn serve_file(request: *mut sys::httpd_req_t) -> sys::esp_err_
         end_download();
         return reply(request, c"503 Service Unavailable", "no memory for a download now");
     }
-    match sender.try_send(Download { request: copy, path, attachment }) {
+    match sender.try_send(Download { request: copy, job }) {
         Ok(()) => sys::ESP_OK,
         // The thread holds one already, which the card's claim makes
         // impossible, or it has gone: answered on the copy, which is then
@@ -1528,7 +1689,7 @@ fn card_path(relative: &str) -> Result<PathBuf, String> {
 
 /// %-escapes decoded: `%20` is a space. `None` for a broken escape or text
 /// that is not UTF-8 once decoded.
-fn percent_decode(text: &str) -> Option<String> {
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -1581,7 +1742,11 @@ enum Streamed {
 fn serve_downloads(incoming: Receiver<Download>) {
     let mut piece = vec![0u8; PIECE_BYTES];
     for download in incoming {
-        match stream(&download, &mut piece) {
+        let streamed = match &download.job {
+            Job::File { path, attachment } => stream(download.request, path, *attachment, &mut piece),
+            Job::Pack(query) => stream_pack(download.request, query, &mut piece),
+        };
+        match streamed {
             Streamed::Whole | Streamed::Answered => {}
             // SAFETY: the copy is not completed yet, so its session is still
             // this request's and the socket cannot be another one's. Shut
@@ -1603,9 +1768,8 @@ fn serve_downloads(incoming: Receiver<Download>) {
 /// Send the file: its head, with its exact length, then its bytes. A file
 /// that grows meanwhile is sent as long as it was; one that shrinks is cut
 /// short, the session closed.
-fn stream(download: &Download, piece: &mut [u8]) -> Streamed {
-    let request = download.request;
-    let metadata = match fs::metadata(&download.path) {
+fn stream(request: *mut sys::httpd_req_t, path: &Path, attachment: bool, piece: &mut [u8]) -> Streamed {
+    let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => {
             let text = format!("no such file on the card ({error}); is it mounted? `card status` says");
@@ -1619,7 +1783,7 @@ fn stream(download: &Download, piece: &mut [u8]) -> Streamed {
         unsafe { reply(request, c"404 Not Found", "a folder: `file list folder=<path>` lists it") };
         return Streamed::Answered;
     }
-    let mut file = match File::open(&download.path) {
+    let mut file = match File::open(path) {
         Ok(file) => file,
         Err(error) => {
             // SAFETY: the copy, not yet completed.
@@ -1628,11 +1792,11 @@ fn stream(download: &Download, piece: &mut [u8]) -> Streamed {
         }
     };
     let length = metadata.len();
-    let name = match download.path.file_name() {
+    let name = match path.file_name() {
         Some(name) => name.to_string_lossy().into_owned(),
         None => "file".to_string(),
     };
-    let disposition = match download.attachment {
+    let disposition = match attachment {
         true => format!("Content-Disposition: attachment; filename=\"{name}\"\r\n"),
         false => String::new(),
     };
@@ -1646,7 +1810,7 @@ fn stream(download: &Download, piece: &mut [u8]) -> Streamed {
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\n\
          Connection: close\r\nContent-Security-Policy: sandbox allow-scripts\r\nX-Content-Type-Options: nosniff\r\n{disposition}\r\n",
-        content_type(&download.path)
+        content_type(path)
     );
     if !send_request_bytes(request, head.as_bytes()) {
         return Streamed::Broken;
@@ -1667,6 +1831,24 @@ fn stream(download: &Download, piece: &mut [u8]) -> Streamed {
         left -= read as u64;
     }
     Streamed::Whole
+}
+
+/// **A pack** (pack.rs), on the download thread: refused with a plain reply
+/// before its first byte, or streamed through the session.
+fn stream_pack(request: *mut sys::httpd_req_t, query: &pack::Query, piece: &mut [u8]) -> Streamed {
+    // A closure that sends through this request: pack.rs knows nothing of
+    // ESP-IDF, only how to hand over bytes. `&mut dyn FnMut` lets it call a
+    // closure that is a different type each time it is written.
+    let mut send = |bytes: &[u8]| send_request_bytes(request, bytes);
+    match pack::stream(query, piece, &mut send) {
+        pack::Outcome::Whole => Streamed::Whole,
+        pack::Outcome::Refused(status, why) => {
+            // SAFETY: the copy, not yet completed, and nothing sent on it.
+            unsafe { reply(request, status, &why) };
+            Streamed::Answered
+        }
+        pack::Outcome::Broken => Streamed::Broken,
+    }
 }
 
 /// Send raw bytes on a download's session, from the download thread: a

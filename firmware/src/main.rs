@@ -34,6 +34,8 @@ mod drivers;
 mod files;
 mod lines;
 mod motor;
+mod pack;
+mod pages;
 mod parameters;
 mod readings;
 mod recorder;

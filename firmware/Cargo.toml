@@ -36,9 +36,16 @@ clock = { path = "../garden/clock" }
 screen = { path = "../crates/screen" }
 mipidsi = "=0.10.0"
 
+# The experiments' ZIP packs (protocol.md, "Download"): the format, tested on
+# the desktop with Python's zipfile; pack.rs streams the card's files through it.
+pack = { path = "../crates/pack" }
+
 [build-dependencies]
 # Passes the link arguments esp-idf-sys computed on to this binary.
 embuild = "0.33"
+# The pages, gzip-compressed into the image when it is built (build.rs):
+# flate2 on its default backend, miniz_oxide, pure Rust.
+flate2 = "1"
 # The firmware version, `<major>.<minor>.<commit>`, as FIRMWARE_VERSION.
 buildstamp = { path = "../garden/buildstamp" }
 

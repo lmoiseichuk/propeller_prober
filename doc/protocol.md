@@ -305,10 +305,12 @@ samples/s, 15,040 bytes/s, 150,912 bytes for 10 s and 451,712 for 30 s.
 
 The experiments page downloads any set of experiments as one ZIP, while none runs: each one's folder
 as on the card, with a README.txt and `index.json` listing each one's id, kind, name, propeller,
-base and firmware; ticking an experiment ticks its base too, for the analyzer. WAV files are stored,
-the rest deflated, a CRC-32 each, ZIP64 past 4 GB; it streams at about 3 MB/s (an estimate, which
-[bring-up](bringup.md#the-first-baseline) measures): 36 s for the example's 107 MB, 2.4 minutes for
-A, B and C of that size with their base, 429 MB. A card reader, after `card eject`, is faster.
+base and firmware; ticking an experiment ticks its base too, for the analyzer. Every file is stored,
+its CRC-32 after its bytes, and the reply gives the pack's exact length first; a pack past 4 GiB or
+65,535 files is refused. It streams at about 1 MB/s at 20 dBm a room away (measured: 4.6 MB in
+4.6 s), so about 2 minutes for the example's 107 MB and 7 for A, B and C of that size with their
+base, 429 MB. `GET /pack?folder=<path>` packs one folder of the card the same way, `manual` for
+`record`'s files. A card reader, after `card eject`, is faster.
 
 ## Analysis
 

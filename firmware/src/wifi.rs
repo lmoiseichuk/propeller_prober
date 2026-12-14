@@ -596,7 +596,35 @@ fn publish(change: impl FnOnce(&mut Status)) {
 enum Request {
     On,
     Off,
+    Scan(ScanRequest),
 }
+
+/// **`wifi scan`'s request**: the channels to listen on, how long in all,
+/// and who asked, whose lines the answer goes to.
+pub struct ScanRequest {
+    pub from: u8,
+    pub to: u8,
+    pub duration_ms: u32,
+    pub recipients: web::Recipients,
+}
+
+/// Set while a scan runs: the stand's network pauses while the radio
+/// listens on other channels, and the browsers' pong rule waits
+/// (console.rs).
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a scan runs now.
+pub fn scanning() -> bool {
+    SCANNING.load(Ordering::Acquire)
+}
+
+/// The longest a scan listens on one channel: ESP-IDF says longer may lose
+/// a station's link, and the stand's own network waits meanwhile.
+const LONGEST_LISTEN_MS: u32 = 1500;
+
+/// How long the radio goes back to the stand's own channel between two
+/// channels listened to, in ms: its browsers' frames get through.
+const HOME_CHANNEL_MS: u8 = 100;
 
 /// **The main loop's way to the Wi-Fi's thread.** Each request is queued and
 /// answered there, in order; what came of it shows in [`status`] and in the
@@ -615,6 +643,12 @@ impl Wifi {
     /// `wifi off`: close every browser and stop the access point now.
     pub fn turn_off(&self) -> bool {
         self.requests.send(Request::Off).is_ok()
+    }
+
+    /// `wifi scan`: listen on the channels and say which is quietest. The
+    /// answer comes from the Wi-Fi's thread once the scan is done.
+    pub fn scan(&self, request: ScanRequest) -> bool {
+        self.requests.send(Request::Scan(request)).is_ok()
     }
 }
 
@@ -714,6 +748,7 @@ fn run(mut radio: Radio, incoming: Receiver<Request>) {
         match request {
             Request::On => radio.start(),
             Request::Off => radio.stop(),
+            Request::Scan(request) => radio.scan(request),
         }
     }
     // Not reached; but should it be, the Wi-Fi is forgotten, not dropped,
@@ -741,6 +776,28 @@ impl Radio {
             Err(error) => lines::warning("wifi", &format!("GPIO54 not taken ({error}): the C6 may run on")),
         }
         event("the Wi-Fi is off: the stand is on USB alone until wifi on");
+    }
+
+    /// **`wifi scan`**, answered to whoever asked.
+    fn scan(&mut self, request: ScanRequest) {
+        // `lines::to` sends this thread's lines to the asker while it runs.
+        lines::to(request.recipients, || {
+            if !self.on {
+                lines::error("wifi", "refused", "the access point does not run: there is no radio to listen with");
+                return;
+            }
+            SCANNING.store(true, Ordering::Release);
+            let started = Instant::now();
+            let heard = listen(request.from, request.to, request.duration_ms);
+            // Silence during the scan was the scan's: every browser counts as
+            // heard now, and the pong rule resumes from here.
+            web::forgive_silence();
+            SCANNING.store(false, Ordering::Release);
+            match heard {
+                Ok(heard) => report(&heard, request.from, request.to, self.settings.channel, started.elapsed()),
+                Err(why) => lines::error("wifi", "refused", &format!("the scan failed: {why}")),
+            }
+        });
     }
 
     /// Start the access point: brought up the first time this boot, started
@@ -1092,6 +1149,134 @@ fn set_power(power_dbm: u8) -> Option<i8> {
             None
         }
     }
+}
+
+/// A network a scan heard: its primary channel, its second channel's side
+/// when it is 40 MHz wide, and its strongest signal.
+struct Heard {
+    bssid: [u8; 6],
+    primary: u8,
+    /// +4 or -4 channels for a 40 MHz network, 0 for 20 MHz.
+    second_offset: i8,
+    rssi_dbm: i8,
+}
+
+/// **Listen on each channel in turn**, passively, the station side switched
+/// on for the scan alone and the access point's mode put back after, whatever
+/// happened: the stand never joins a network (protocol.md, "Transport").
+/// Each network once, by its BSSID, at its strongest.
+fn listen(from: u8, to: u8, duration_ms: u32) -> Result<Vec<Heard>, String> {
+    let channels = (to - from + 1) as u32;
+    let per_channel_ms = (duration_ms / channels).clamp(100, LONGEST_LISTEN_MS);
+    // SAFETY: plain driver calls, each a request to the C6.
+    if let Err(error) = unsafe { esp!(sys::esp_wifi_set_mode(sys::wifi_mode_t_WIFI_MODE_APSTA)) } {
+        return Err(format!("the radio did not take the scan's mode: {error}"));
+    }
+    let mut heard: Vec<Heard> = Vec::new();
+    let mut failure = None;
+    for channel in from..=to {
+        // The config is plain data; bindgen's `Default` gives every field
+        // its "none" before the ones that matter are written.
+        let mut config = sys::wifi_scan_config_t::default();
+        config.channel = channel;
+        config.show_hidden = true;
+        config.scan_type = sys::wifi_scan_type_t_WIFI_SCAN_TYPE_PASSIVE;
+        config.scan_time.passive = per_channel_ms;
+        config.home_chan_dwell_time = HOME_CHANNEL_MS;
+        // SAFETY: the configuration lives on this stack across the call,
+        // which blocks until the channel has been listened to.
+        if let Err(error) = unsafe { esp!(sys::esp_wifi_scan_start(&config, true)) } {
+            failure = Some(format!("channel {channel}: {error}"));
+            break;
+        }
+        let mut count: u16 = 0;
+        // SAFETY: an out-parameter on this stack.
+        unsafe { sys::esp_wifi_scan_get_ap_num(&mut count) };
+        let mut records = vec![sys::wifi_ap_record_t::default(); count as usize];
+        // SAFETY: room for `count` records, and `count` says how many were
+        // written back.
+        unsafe { sys::esp_wifi_scan_get_ap_records(&mut count, records.as_mut_ptr()) };
+        for record in records.iter().take(count as usize) {
+            let second_offset = match record.second {
+                sys::wifi_second_chan_t_WIFI_SECOND_CHAN_ABOVE => 4,
+                sys::wifi_second_chan_t_WIFI_SECOND_CHAN_BELOW => -4,
+                _ => 0,
+            };
+            // The same network heard from a neighbouring channel too: kept
+            // once, at its strongest.
+            match heard.iter_mut().find(|known| known.bssid == record.bssid) {
+                Some(known) => known.rssi_dbm = known.rssi_dbm.max(record.rssi),
+                None => heard.push(Heard { bssid: record.bssid, primary: record.primary, second_offset, rssi_dbm: record.rssi }),
+            }
+        }
+    }
+    // SAFETY: as above; the access point alone again.
+    let restored = unsafe { esp!(sys::esp_wifi_set_mode(sys::wifi_mode_t_WIFI_MODE_AP)) };
+    if let Err(error) = restored {
+        lines::warning("wifi", &format!("the radio did not go back to the access point's mode alone ({error})"));
+    }
+    match failure {
+        Some(why) => Err(why),
+        None => Ok(heard),
+    }
+}
+
+/// **How much of a network's power falls in a channel**, as a factor: 20
+/// MHz channels are 5 MHz apart, and a network's signal falls off away from
+/// its centre as the OFDM spectral mask allows, about 2, 6, 20 and 28 dB at
+/// 1 to 4 channels; nothing counts beyond. A 40 MHz network covers its
+/// second channel as well.
+fn overlap(channel: u8, network: &Heard) -> f32 {
+    const FALL_DB: [f32; 5] = [0.0, 2.0, 6.0, 20.0, 28.0];
+    let mut centres = vec![network.primary as i32];
+    if network.second_offset != 0 {
+        centres.push(network.primary as i32 + network.second_offset as i32);
+    }
+    let mut most: f32 = 0.0;
+    for centre in centres {
+        let apart = (channel as i32 - centre).unsigned_abs() as usize;
+        // `get` answers `None` past the table's end: nothing counts there.
+        if let Some(fall) = FALL_DB.get(apart) {
+            most = most.max(10f32.powf(-fall / 10.0));
+        }
+    }
+    most
+}
+
+/// The scan's answer: an `item channel` line for each channel listened to,
+/// then `ok wifi scan` with the quietest, the load being every network's
+/// power, in mW, weighed by how much of the channel it takes, said in dBm.
+fn report(heard: &[Heard], from: u8, to: u8, current: u8, took: Duration) {
+    let mut quietest: Option<(u8, f32)> = None;
+    for channel in from..=to {
+        let on_it: Vec<&Heard> = heard.iter().filter(|network| network.primary == channel).collect();
+        let strongest = on_it.iter().map(|network| network.rssi_dbm).max();
+        let mut load_mw: f32 = 0.0;
+        for network in heard {
+            load_mw += overlap(channel, network) * 10f32.powf(network.rssi_dbm as f32 / 10.0);
+        }
+        let load_text = match load_mw > 0.0 {
+            true => format!("{:.1}", 10.0 * load_mw.log10()),
+            false => "-".to_string(),
+        };
+        let strongest_text = match strongest {
+            Some(rssi) => rssi.to_string(),
+            None => "-".to_string(),
+        };
+        lines::say!("item channel channel={channel} networks={} strongest_dbm={strongest_text} load_dbm={load_text}", on_it.len());
+        quietest = match quietest {
+            Some((_, best)) if best <= load_mw => quietest,
+            _ => Some((channel, load_mw)),
+        };
+    }
+    let quietest_text = match quietest {
+        Some((channel, _)) => channel.to_string(),
+        None => "-".to_string(),
+    };
+    lines::ok(
+        "wifi",
+        &format!("scan quietest={quietest_text} current={current} networks={} duration_ms={}", heard.len(), took.as_millis()),
+    );
 }
 
 /// **Lower esp_hosted's tasks** below the DShot line's thread; answers how

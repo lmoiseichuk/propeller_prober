@@ -1139,6 +1139,17 @@ unsafe fn client_of(request: *mut sys::httpd_req_t) -> Option<ClientId> {
     }
 }
 
+/// **Every browser counts as heard now**: a `wifi scan` paused the stand's
+/// network, and the silence was the scan's, not the browsers'. Their longest
+/// gaps are left as they were.
+pub fn forgive_silence() {
+    let now = lines::now_us();
+    let mut shared = lock();
+    for client in shared.clients.iter_mut().flatten() {
+        client.last_heard_us = now;
+    }
+}
+
 /// Something was heard from a browser, now: its silence ends.
 fn heard(client: ClientId) {
     let now = lines::now_us();

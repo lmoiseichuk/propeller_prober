@@ -734,8 +734,10 @@ impl Stand {
         let limit_ms = self.parameters.heartbeat_wifi_ms as i64;
         for session in &sessions {
             // A telnet console has no pongs: it is lost when its connection
-            // closes, and TCP's keepalive finds one that vanished.
-            if session.closing || session.client.kind == web::Kind::Telnet {
+            // closes, and TCP's keepalive finds one that vanished. And no
+            // browser is lost for the silence of a scan, which pauses the
+            // network (`wifi scan`).
+            if session.closing || session.client.kind == web::Kind::Telnet || wifi::scanning() {
                 continue;
             }
             let silent_ms = (now - session.last_heard_us) / 1000;
@@ -1869,6 +1871,56 @@ fn client_event(text: &str) {
     lines::say!("event time_us={} kind=client text={text}", lines::now_us());
 }
 
+/// **`wifi scan [from=<n>] [to=<n>] [duration_s=<n>]`**: listen on channels
+/// `from` to `to` (1 to 11) for `duration_s` in all (2 to 60, 11 by
+/// default), then an `item channel` line each and the quietest. The stand's
+/// network pauses meanwhile, so never while the ESC is armed; the browsers'
+/// pong rule waits for it. Answered from the Wi-Fi's thread.
+fn wifi_scan(stand: &mut Stand, arguments: &str) {
+    if stand.motor.armed() {
+        lines::error("wifi", "armed", "a scan pauses the stand's network: disarm first");
+        return;
+    }
+    let Some(fields) = lines::fields(arguments) else {
+        lines::error("wifi", "syntax", "wifi scan [from=<n>] [to=<n>] [duration_s=<n>]");
+        return;
+    };
+    let (mut from, mut to, mut duration_s) = (1u8, 11u8, 11u32);
+    for (key, value) in fields {
+        let parsed = match (key, value.parse::<u32>()) {
+            ("from", Ok(channel)) if channel <= 255 => {
+                from = channel as u8;
+                true
+            }
+            ("to", Ok(channel)) if channel <= 255 => {
+                to = channel as u8;
+                true
+            }
+            ("duration_s", Ok(seconds)) => {
+                duration_s = seconds;
+                true
+            }
+            _ => false,
+        };
+        if !parsed {
+            lines::error("wifi", "bad_argument", &format!("{key}={value}: from and to are channels 1 to 11, duration_s 2 to 60"));
+            return;
+        }
+    }
+    if !(1..=11).contains(&from) || !(from..=11).contains(&to) || !(2..=60).contains(&duration_s) {
+        lines::error("wifi", "bad_argument", "from and to are channels 1 to 11, from first; duration_s 2 to 60");
+        return;
+    }
+    let request = wifi::ScanRequest { from, to, duration_ms: duration_s * 1000, recipients: lines::reply_to() };
+    let asked = match stand.wifi.as_ref() {
+        Some(wifi) => wifi.scan(request),
+        None => false,
+    };
+    if !asked {
+        lines::error("wifi", "refused", "the Wi-Fi's thread is not running");
+    }
+}
+
 /// `wifi set ...`, `wifi status`, `wifi defaults`, `wifi on`, `wifi off`
 /// (protocol.md, "Commands"; wifi.rs).
 fn wifi_command(stand: &mut Stand, rest: &str) {
@@ -1880,11 +1932,12 @@ fn wifi_command(stand: &mut Stand, rest: &str) {
         "status" => wifi_status(),
         "set" => wifi_set(stand, arguments),
         "defaults" | "on" | "off" => wifi_switch(stand, action),
+        "scan" => wifi_scan(stand, arguments),
         _ => lines::error(
             "wifi",
             "syntax",
             "wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address> | wifi status | \
-             wifi defaults | wifi on | wifi off",
+             wifi scan [from=<n>] [to=<n>] [duration_s=<n>] | wifi defaults | wifi on | wifi off",
         ),
     }
 }

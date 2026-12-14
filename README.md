@@ -93,10 +93,12 @@ The experiments: their setup (`experiment new`, `set`, `draft`, `check`, `list`)
 which today makes the experiment's folder and journal, records and saves its silence, and ends
 (the sweeps come next); the pages' Set up, Run and Experiments views; and the host's analyzer.
 
-**Sustained Wi-Fi sending can still bring the board down**, about once every 40-150 MB on the
-bench, whatever the card does (the cause is not found), so downloads run at about 500 KB/s and a
-large pack is safer taken from the card in a reader, or file by file over the USB console. The
-other two microphones and the motor's first runs follow. The figures come from datasheets,
+**The P4 runs on one core.** On two, sustained Wi-Fi sending brought the board down within
+minutes, the CPU reading wrong bytes for memory that was right; on one, 21 minutes of the heaviest
+load ran clean: 78 card downloads at 546 KB/s beside a WebSocket client, then 750 MB from RAM at
+1.2 MB/s (firmware/components/cache_guard says how it was found). Downloads from the card keep
+their pacing of about 500 KB/s for now. The microphones' buses run only while an experiment, a
+`record` or a probe needs them. The other two microphones and the motor's first runs follow. The figures come from datasheets,
 sellers' listings, a few measurements and computation; what is still to measure is in
 [open questions](doc/readme.md#open-questions).
 

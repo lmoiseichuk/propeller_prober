@@ -219,11 +219,15 @@ pub struct Recorder {
     stage: Stage,
     /// Each bus's lost frames at the last look, for `audio_overrun`.
     lost_seen: [u32; 3],
+    /// Each bus's run at the last look, by the time it started; `None` for a
+    /// stopped bus. A bus restarted between two looks counts its lost frames
+    /// from 0 again, so its count is compared with 0, not the old run's.
+    run_seen: [Option<i64>; 3],
 }
 
 impl Recorder {
     pub fn new(microphones: [Option<Microphone>; 3], vibration: Option<Vibration>) -> Recorder {
-        Recorder { microphones, vibration, stage: Stage::Idle, lost_seen: [0; 3] }
+        Recorder { microphones, vibration, stage: Stage::Idle, lost_seen: [0; 3], run_seen: [None; 3] }
     }
 
     /// **A recording runs**, `record`'s or an experiment's: the screen must
@@ -689,6 +693,11 @@ impl Recorder {
                 continue;
             }
             let status = microphone::status(bus as u8);
+            // A new run, or a stop: its lost frames count from 0 again.
+            if status.started_us != self.run_seen[bus] {
+                self.run_seen[bus] = status.started_us;
+                self.lost_seen[bus] = 0;
+            }
             if status.lost_frames > self.lost_seen[bus] {
                 any = true;
                 lines::warning(

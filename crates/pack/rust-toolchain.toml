@@ -1,0 +1,5 @@
+# The pack builds and tests on the desktop with the stable toolchain. The firmware's own pin, a
+# nightly in firmware/rust-toolchain.toml, applies to builds started in firmware/ -- where this
+# crate is compiled as a dependency of the board's image -- and never to `cargo test` here.
+[toolchain]
+channel = "stable"

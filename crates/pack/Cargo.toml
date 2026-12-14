@@ -1,0 +1,11 @@
+[package]
+name = "pack"
+version = "0.1.0"
+authors = ["Leonid Moiseichuk"]
+edition = "2021"
+license = "MIT"
+description = "propeller_prober's ZIP packs without the card or the network: every file stored, its CRC-32 counted as it streams, the exact length known before the first byte, tested on the desktop"
+
+# **No dependencies.** A stored ZIP is headers, a CRC-32 and the files' own bytes: the format fits
+# in this one file, and the firmware builds the same code it was tested with here.
+[dependencies]

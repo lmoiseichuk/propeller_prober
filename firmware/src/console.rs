@@ -773,7 +773,16 @@ impl Stand {
         self.recorder.pass(now, self.card_jobs.as_ref());
         // The microphones' buses run while an experiment runs, `record` or a
         // recording buffer needs them, or a probe listens (microphone.rs).
-        let microphones_needed = self.sequencer.running() || self.recorder.needs_microphones() || now < self.probe_listen_until_us;
+        // A probe still waiting for its microphones keeps them running past
+        // its listen, until answer_probe below has read them: stopped first,
+        // they would answer "not running". `is_some_and` asks a question of
+        // the value inside an Option, false when there is none.
+        let probe_waiting_for_microphones =
+            self.probe_waiting.as_ref().is_some_and(|waiting| !waiting.microphones.is_empty());
+        let microphones_needed = self.sequencer.running()
+            || self.recorder.needs_microphones()
+            || now < self.probe_listen_until_us
+            || probe_waiting_for_microphones;
         microphone::want(microphones_needed);
         // The card back to downloads once the recorder has done with it
         // (`record` holds it: web.rs, "the card"). Given back once: each hold
@@ -1566,8 +1575,12 @@ impl Stand {
 // --- the commands -------------------------------------------------------------
 
 /// **How long a probe runs the microphones' buses** before it judges them:
-/// the start-up's 100 ms, a whole second of samples, and a margin.
-const PROBE_LISTEN_US: i64 = 1_300_000;
+/// long enough for the rate, which needs 2 s from the bus's first buffer
+/// (microphone.rs, `measure_rate`), and so for the verdict too (the start-up's
+/// 100 ms and a second of samples), with the bus's start (its 10 ms look and
+/// its first 10 ms buffer) and a margin. Shorter, a clock running fast would
+/// pass: early buffers are never counted as lost.
+const PROBE_LISTEN_US: i64 = 2_300_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.

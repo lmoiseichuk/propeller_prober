@@ -34,7 +34,7 @@ use crate::drivers::esc_telemetry;
 use crate::drivers::microphone::Microphone;
 use crate::lines::{self, Fixed, Maybe};
 use crate::motor::{Control, Inputs, Motor, State};
-use crate::parameters::Parameters;
+use crate::parameters::{self, Parameters};
 use crate::readings::{self, EscPacket, Ina226Result};
 use crate::recorder::{self, Recorder};
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
@@ -1073,7 +1073,7 @@ impl Stand {
 // --- the commands -------------------------------------------------------------
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it.
-static COMMANDS: [Command<Stand>; 22] = [
+static COMMANDS: [Command<Stand>; 23] = [
     command("arm", "", "zero throttle for arm_ms, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -1091,6 +1091,7 @@ static COMMANDS: [Command<Stand>; 22] = [
     command("get", "<name>", "a parameter or a reading", get),
     command("set", "<name>=<value> ...", "set parameters", set),
     command("save", "", "keep the parameters in config.json", save),
+    command("parameters", "", "every parameter: its value, default, range, kept and disarmed-only", parameters_command),
     command(
         "card",
         "status | test size_mb=<n> | eject | mount",
@@ -1209,6 +1210,45 @@ fn record(stand: &mut Stand, rest: &str) {
         web::release_card();
         stand.recording_holds_card = false;
         lines::error("record", code, &text);
+    }
+}
+
+/// `parameters`: an `item parameter` line for each, its value now, its
+/// default, whether config.json keeps it, whether it waits for the ESC to be
+/// disarmed, whether `set` takes it, and the range `set` takes, all from
+/// parameters.rs's RULES (protocol.md, "Parameters"). For the settings page.
+fn parameters_command(stand: &mut Stand, _rest: &str) {
+    let defaults = parameters::Parameters::new();
+    let mut count = 0;
+    for rule in parameters::RULES {
+        let value = match stand.parameters.get(rule.name) {
+            Some(value) => value,
+            None => "-".to_string(),
+        };
+        let default = match defaults.get(rule.name) {
+            Some(value) => value,
+            None => "-".to_string(),
+        };
+        let kept = config::KEPT.contains(&rule.name);
+        let settable = !matches!(rule.takes, parameters::Takes::Board);
+        lines::say!(
+            "item parameter name={} value={value} default={default} kept={} disarmed={} settable={} range={}",
+            rule.name,
+            yes_no(kept),
+            yes_no(rule.disarmed),
+            yes_no(settable),
+            rule.takes.text()
+        );
+        count += 1;
+    }
+    lines::ok("parameters", &format!("count={count}"));
+}
+
+/// `yes` or `no`, as the lines say a boolean.
+fn yes_no(value: bool) -> &'static str {
+    match value {
+        true => "yes",
+        false => "no",
     }
 }
 

@@ -8,6 +8,94 @@
 /// Why a `set` was refused: the error's code and its words.
 pub type Refusal = (&'static str, String);
 
+/// **What `set` takes for a parameter**: the one place its range is written, read by `set`
+/// itself and shown by `parameters` (protocol.md, "Parameters").
+#[derive(Clone, Copy)]
+pub enum Takes {
+    /// A whole number from the first to the second.
+    Whole(u32, u32),
+    /// A number from the first to the second.
+    Real(f32, f32),
+    /// One of a few words or numbers, as the text says them: `300|600`.
+    Choice(&'static str),
+    /// The microphones' positions, separated by commas.
+    Positions,
+    /// Set by the board, never by `set`.
+    Board,
+}
+
+/// One parameter's rule.
+pub struct Rule {
+    pub name: &'static str,
+    pub takes: Takes,
+    /// It changes only while the ESC is disarmed (protocol.md marks it "disarmed").
+    pub disarmed: bool,
+}
+
+/// **Every parameter, in protocol.md's order**: what `set` takes and whether it waits for the
+/// ESC to be disarmed.
+pub const RULES: &[Rule] = &[
+    Rule { name: "pole_pairs", takes: Takes::Whole(1, 50), disarmed: true },
+    Rule { name: "shunt_milliohm", takes: Takes::Real(0.1, 1000.0), disarmed: true },
+    Rule { name: "speed_cap_rpm", takes: Takes::Whole(0, 100_000), disarmed: true },
+    Rule { name: "throttle_max", takes: Takes::Board, disarmed: false },
+    Rule { name: "throttle_margin", takes: Takes::Real(0.5, 2.0), disarmed: true },
+    Rule { name: "throttle_manual_max", takes: Takes::Whole(0, 1999), disarmed: false },
+    Rule { name: "feed_forward", takes: Takes::Board, disarmed: false },
+    Rule { name: "kp", takes: Takes::Real(0.0, 10.0), disarmed: false },
+    Rule { name: "ki", takes: Takes::Real(0.0, 100.0), disarmed: false },
+    Rule { name: "ramp_up_rpm_per_s", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
+    Rule { name: "ramp_down_rpm_per_s", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
+    Rule { name: "arm_ms", takes: Takes::Whole(100, 10_000), disarmed: true },
+    Rule { name: "dshot_rate", takes: Takes::Choice("300|600"), disarmed: true },
+    Rule { name: "dshot_frames_per_s", takes: Takes::Whole(500, 4000), disarmed: true },
+    Rule { name: "cell_rating_g", takes: Takes::Real(1.0, 100_000.0), disarmed: true },
+    Rule { name: "counts_per_gram", takes: Takes::Real(-1.0e7, 1.0e7), disarmed: true },
+    Rule { name: "empty_counts", takes: Takes::Real(-1.0e8, 1.0e8), disarmed: true },
+    Rule { name: "moving_mass_g", takes: Takes::Real(0.0, 10_000.0), disarmed: true },
+    Rule { name: "range_percent", takes: Takes::Real(1.0, 100.0), disarmed: false },
+    Rule { name: "force_limit_percent", takes: Takes::Real(1.0, 200.0), disarmed: false },
+    Rule { name: "power_soft_percent", takes: Takes::Real(1.0, 100.0), disarmed: false },
+    Rule { name: "power_hard_limit_w", takes: Takes::Real(1.0, 200.0), disarmed: false },
+    Rule { name: "supply_max_mv", takes: Takes::Whole(1000, 25_000), disarmed: false },
+    Rule { name: "supply_min_mv", takes: Takes::Whole(0, 25_000), disarmed: false },
+    Rule { name: "current_max_ma", takes: Takes::Whole(100, 10_000), disarmed: false },
+    Rule { name: "charger_current_ma", takes: Takes::Whole(500, 10_000), disarmed: false },
+    Rule { name: "heartbeat_usb_ms", takes: Takes::Whole(100, 10_000), disarmed: false },
+    Rule { name: "heartbeat_wifi_ms", takes: Takes::Whole(1000, 3000), disarmed: false },
+    Rule { name: "telemetry_period_ms", takes: Takes::Whole(10, 50), disarmed: false },
+    // 0 (a status line only when asked), or 100 to 10,000.
+    Rule { name: "status_period_ms", takes: Takes::Choice("0|100-10000"), disarmed: false },
+    Rule { name: "kv", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
+    Rule { name: "dwell_s", takes: Takes::Whole(1, 600), disarmed: false },
+    Rule { name: "microphones", takes: Takes::Positions, disarmed: false },
+    Rule { name: "watch_thrust_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
+    Rule { name: "watch_power_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
+    Rule { name: "watch_sound_db", takes: Takes::Real(0.0, 60.0), disarmed: false },
+    Rule { name: "watch_sound_ms", takes: Takes::Whole(0, 10_000), disarmed: false },
+    Rule { name: "watch_speed_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
+    Rule { name: "watch_speed_ms", takes: Takes::Whole(0, 10_000), disarmed: false },
+];
+
+/// A parameter's rule, by its name.
+pub fn rule(name: &str) -> Option<&'static Rule> {
+    RULES.iter().find(|rule| rule.name == name)
+}
+
+impl Takes {
+    /// The range as `parameters` shows it, one word: `1-50`, `300|600`, `top,plane,bottom`, or
+    /// `-` for one the board sets.
+    pub fn text(&self) -> String {
+        match self {
+            Takes::Whole(lowest, highest) => format!("{lowest}-{highest}"),
+            Takes::Real(lowest, highest) => format!("{}-{}", number(*lowest, 3), number(*highest, 3)),
+            Takes::Choice(words) => words.to_string(),
+            Takes::Positions => "top,plane,bottom".to_string(),
+            Takes::Board => "-".to_string(),
+        }
+    }
+}
+
 /// Every parameter, as its name says it.
 #[derive(Clone)]
 pub struct Parameters {
@@ -152,71 +240,75 @@ impl Parameters {
     /// Set one parameter from its text. `armed` refuses the ones that change
     /// only while the ESC is disarmed. Nothing changes on a refusal.
     pub fn set(&mut self, name: &str, text: &str, armed: bool) -> Result<(), Refusal> {
-        // The disarmed-only ones (protocol.md marks them "disarmed").
-        let disarmed_only = matches!(
-            name,
-            "pole_pairs"
-                | "shunt_milliohm"
-                | "speed_cap_rpm"
-                | "throttle_margin"
-                | "arm_ms"
-                | "dshot_rate"
-                | "dshot_frames_per_s"
-                | "cell_rating_g"
-                | "counts_per_gram"
-                | "empty_counts"
-                | "moving_mass_g"
-        );
-        if disarmed_only && armed {
+        let Some(rule) = rule(name) else {
+            return Err(("bad_argument", format!("no parameter {name}")));
+        };
+        if rule.disarmed && armed {
             return Err(("armed", format!("{name} changes only while the ESC is disarmed")));
         }
+        // The plain ranges, as RULES gives them: these two closures read this
+        // parameter's bounds from its rule and hand them to `whole` and
+        // `real`. A closure captures `rule` and `name` from here, so each
+        // arm below names only its text.
+        let take_whole = |text: &str| -> Result<u32, Refusal> {
+            match rule.takes {
+                Takes::Whole(lowest, highest) => whole(text, lowest, highest),
+                _ => Err(bad(name, &rule.takes.text())),
+            }
+        };
+        let take_real = |text: &str| -> Result<f32, Refusal> {
+            match rule.takes {
+                Takes::Real(lowest, highest) => real(text, lowest, highest),
+                _ => Err(bad(name, &rule.takes.text())),
+            }
+        };
         match name {
-            "pole_pairs" => self.pole_pairs = Some(whole(text, 1, 50)?),
-            "shunt_milliohm" => self.shunt_milliohm = real(text, 0.1, 1000.0)?,
-            "speed_cap_rpm" => self.speed_cap_rpm = whole(text, 0, 100_000)?,
-            "throttle_margin" => self.throttle_margin = real(text, 0.5, 2.0)?,
-            "throttle_manual_max" => self.throttle_manual_max = whole(text, 0, 1999)?,
-            "kp" => self.kp = real(text, 0.0, 10.0)?,
-            "ki" => self.ki = real(text, 0.0, 100.0)?,
-            "ramp_up_rpm_per_s" => self.ramp_up_rpm_per_s = real(text, 10.0, 100_000.0)?,
-            "ramp_down_rpm_per_s" => self.ramp_down_rpm_per_s = real(text, 10.0, 100_000.0)?,
-            "arm_ms" => self.arm_ms = whole(text, 100, 10_000)?,
+            "pole_pairs" => self.pole_pairs = Some(take_whole(text)?),
+            "shunt_milliohm" => self.shunt_milliohm = take_real(text)?,
+            "speed_cap_rpm" => self.speed_cap_rpm = take_whole(text)?,
+            "throttle_margin" => self.throttle_margin = take_real(text)?,
+            "throttle_manual_max" => self.throttle_manual_max = take_whole(text)?,
+            "kp" => self.kp = take_real(text)?,
+            "ki" => self.ki = take_real(text)?,
+            "ramp_up_rpm_per_s" => self.ramp_up_rpm_per_s = take_real(text)?,
+            "ramp_down_rpm_per_s" => self.ramp_down_rpm_per_s = take_real(text)?,
+            "arm_ms" => self.arm_ms = take_whole(text)?,
             "dshot_rate" => {
-                self.dshot_rate = match whole(text, 300, 600)? {
-                    rate @ (300 | 600) => rate,
+                self.dshot_rate = match text.parse::<u32>() {
+                    Ok(rate @ (300 | 600)) => rate,
                     _ => return Err(bad(name, "300 or 600")),
                 }
             }
-            "dshot_frames_per_s" => self.dshot_frames_per_s = whole(text, 500, 4000)?,
+            "dshot_frames_per_s" => self.dshot_frames_per_s = take_whole(text)?,
             "cell_rating_g" => {
-                self.cell_rating_g = real(text, 1.0, 100_000.0)?;
+                self.cell_rating_g = take_real(text)?;
                 // A new cell needs a new calibration (protocol.md).
                 self.counts_per_gram = None;
                 self.empty_counts = None;
                 self.moving_mass_g = None;
             }
-            "counts_per_gram" => self.counts_per_gram = Some(real(text, -1.0e7, 1.0e7)?),
-            "empty_counts" => self.empty_counts = Some(real(text, -1.0e8, 1.0e8)?),
-            "moving_mass_g" => self.moving_mass_g = Some(real(text, 0.0, 10_000.0)?),
-            "range_percent" => self.range_percent = real(text, 1.0, 100.0)?,
-            "force_limit_percent" => self.force_limit_percent = real(text, 1.0, 200.0)?,
-            "power_soft_percent" => self.power_soft_percent = real(text, 1.0, 100.0)?,
-            "power_hard_limit_w" => self.power_hard_limit_w = real(text, 1.0, 200.0)?,
-            "supply_max_mv" => self.supply_max_mv = whole(text, 1000, 25_000)?,
-            "supply_min_mv" => self.supply_min_mv = whole(text, 0, 25_000)?,
-            "current_max_ma" => self.current_max_ma = whole(text, 100, 10_000)?,
-            "charger_current_ma" => self.charger_current_ma = whole(text, 500, 10_000)?,
-            "heartbeat_usb_ms" => self.heartbeat_usb_ms = whole(text, 100, 10_000)?,
-            "heartbeat_wifi_ms" => self.heartbeat_wifi_ms = whole(text, 1000, 3000)?,
-            "telemetry_period_ms" => self.telemetry_period_ms = whole(text, 10, 50)?,
+            "counts_per_gram" => self.counts_per_gram = Some(take_real(text)?),
+            "empty_counts" => self.empty_counts = Some(take_real(text)?),
+            "moving_mass_g" => self.moving_mass_g = Some(take_real(text)?),
+            "range_percent" => self.range_percent = take_real(text)?,
+            "force_limit_percent" => self.force_limit_percent = take_real(text)?,
+            "power_soft_percent" => self.power_soft_percent = take_real(text)?,
+            "power_hard_limit_w" => self.power_hard_limit_w = take_real(text)?,
+            "supply_max_mv" => self.supply_max_mv = take_whole(text)?,
+            "supply_min_mv" => self.supply_min_mv = take_whole(text)?,
+            "current_max_ma" => self.current_max_ma = take_whole(text)?,
+            "charger_current_ma" => self.charger_current_ma = take_whole(text)?,
+            "heartbeat_usb_ms" => self.heartbeat_usb_ms = take_whole(text)?,
+            "heartbeat_wifi_ms" => self.heartbeat_wifi_ms = take_whole(text)?,
+            "telemetry_period_ms" => self.telemetry_period_ms = take_whole(text)?,
             "status_period_ms" => {
-                self.status_period_ms = match whole(text, 0, 10_000)? {
-                    period @ (0 | 100..=10_000) => period,
+                self.status_period_ms = match text.parse::<u32>() {
+                    Ok(period @ (0 | 100..=10_000)) => period,
                     _ => return Err(bad(name, "0, or 100 to 10000")),
                 }
             }
-            "kv" => self.kv = real(text, 10.0, 100_000.0)?,
-            "dwell_s" => self.dwell_s = whole(text, 1, 600)?,
+            "kv" => self.kv = take_real(text)?,
+            "dwell_s" => self.dwell_s = take_whole(text)?,
             "microphones" => {
                 let known = text.split(',').all(|position| matches!(position, "top" | "plane" | "bottom"));
                 match known && !text.is_empty() {
@@ -224,12 +316,12 @@ impl Parameters {
                     false => return Err(bad(name, "top, plane or bottom, separated by commas")),
                 }
             }
-            "watch_thrust_percent" => self.watch_thrust_percent = real(text, 0.0, 100.0)?,
-            "watch_power_percent" => self.watch_power_percent = real(text, 0.0, 100.0)?,
-            "watch_sound_db" => self.watch_sound_db = real(text, 0.0, 60.0)?,
-            "watch_sound_ms" => self.watch_sound_ms = whole(text, 0, 10_000)?,
-            "watch_speed_percent" => self.watch_speed_percent = real(text, 0.0, 100.0)?,
-            "watch_speed_ms" => self.watch_speed_ms = whole(text, 0, 10_000)?,
+            "watch_thrust_percent" => self.watch_thrust_percent = take_real(text)?,
+            "watch_power_percent" => self.watch_power_percent = take_real(text)?,
+            "watch_sound_db" => self.watch_sound_db = take_real(text)?,
+            "watch_sound_ms" => self.watch_sound_ms = take_whole(text)?,
+            "watch_speed_percent" => self.watch_speed_percent = take_real(text)?,
+            "watch_speed_ms" => self.watch_speed_ms = take_whole(text)?,
             "throttle_max" | "feed_forward" => {
                 return Err(("bad_argument", format!("{name} is set by the board, at arm")));
             }

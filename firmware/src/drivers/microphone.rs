@@ -1,10 +1,10 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **One INMP441 microphone on one I2S bus** (doc/pinmap.md, "The
-//! microphones"; doc/protocol.md, "Audio"): the bus clocked from boot and
-//! never stopped, its samples read by a thread of its own, their A-weighted
-//! level kept, the microphone judged there or not, and a recording made into
-//! PSRAM when one is asked for.
+//! microphones"; doc/protocol.md, "Audio"): the bus clocked while it is
+//! wanted, its samples read by a thread of its own, their A-weighted level
+//! kept, the microphone judged there or not, and a recording made into PSRAM
+//! when one is asked for.
 //!
 //! ## The bus
 //!
@@ -27,9 +27,14 @@
 //!   SD; the P4's own pull-down holds the line low then, as the datasheet asks
 //!   (a resistor, 100 kΩ is enough), and an empty socket reads 0.
 //!
-//! **The bus runs from boot and never stops** (protocol.md): an INMP441 sends
-//! zeros for 2¹⁸ SCK cycles, 85 ms, after its clock starts, and a bus that
-//! stopped would cost that again. So all three run whether a microphone is
+//! **The bus runs while it is wanted** (protocol.md): while an experiment
+//! runs, a `record` or a probe needs it, as the main loop says each pass
+//! ([`want`]). Stopped, its controller keeps its settings and its thread
+//! sleeps, looking every 10 ms; started, it begins a fresh stream: the
+//! filter, the levels and the verdict from nothing. An INMP441 sends zeros
+//! for 2¹⁸ SCK cycles, 85 ms, after its clock starts: the first 100 ms of
+//! every start are its start-up ([`START_UP_US`]), never judged nor recorded
+//! (a recording asked inside them begins after them). All three run whether a microphone is
 //! plugged in or not; an empty socket reads zeros and [`probe`] says so.
 //!
 //! ## One sample
@@ -58,7 +63,9 @@
 //!
 //! and publishes a [`Status`] that the main loop reads. Nothing in that loop
 //! allocates memory: the buffers, the recording's PSRAM and the thread's
-//! state are all made once, in [`start`].
+//! state are all made once, in [`start`]. A bus stops only with no recording
+//! of its own under way: one asked for has its buffer lent, which keeps the
+//! bus wanted until the buffer is back.
 //!
 //! ## Lost buffers
 //!
@@ -85,7 +92,8 @@
 
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard};
 
@@ -117,7 +125,7 @@ const WORD_BYTES: usize = 4;
 const BUFFER_BYTES: usize = BUFFER_FRAMES * WORD_BYTES;
 
 /// A buffer's time, in µs.
-const BUFFER_US: i64 = 10_000;
+pub const BUFFER_US: i64 = 10_000;
 
 /// **DMA buffers in the ring: 8, 80 ms.** The driver queues one fewer, so
 /// the thread may fall 70 ms behind before a buffer is lost. In internal RAM,
@@ -151,6 +159,13 @@ pub const LONGEST_RECORDING_FRAMES: u32 = 1_440_000;
 /// **How long one read waits for a buffer: 100 ms**, ten buffers' time. A
 /// read that comes back empty means the bus has stopped.
 const READ_TIMEOUT_MS: u32 = 100;
+
+/// How often a stopped bus's thread looks whether it is wanted again.
+const IDLE_LOOK_MS: u64 = 10;
+
+/// **Whether the buses should run**: the main loop's answer, given each pass
+/// ([`want`]), read by every bus's thread.
+static WANTED: AtomicBool = AtomicBool::new(false);
 
 /// No buffer for this long and [`probe`] says the bus has stopped.
 const STALLED_US: i64 = 200_000;
@@ -520,7 +535,7 @@ pub fn probe_text(status: &Status, now_us: i64) -> Option<String> {
         return Some(format!("did not start: {}", error_name(code)));
     }
     let Some(started_us) = status.started_us else {
-        return Some("not started: the firmware does not run this bus".to_string());
+        return Some("not running: the buses run while an experiment, a record or a probe needs them".to_string());
     };
     match status.last_buffer_us {
         None if now_us - started_us > STALLED_US => {
@@ -756,6 +771,12 @@ impl Stream {
     /// **Begin a recording**, from the first frame at or after its start.
     pub fn begin_recording(&mut self, request: Request) {
         let Request { buffer, start_us, frames } = request;
+        // Never inside the microphone's start-up: its zeros are no sound. A
+        // window asked of a bus that has only just started begins after it.
+        let start_us = match self.status.started_us {
+            Some(started_us) => start_us.max(started_us + START_UP_US + BUFFER_US),
+            None => start_us,
+        };
         // The handle checked the length; this keeps the copy below inside
         // the buffer whatever it was sent.
         let frames = frames.min(capacity_frames(&buffer));
@@ -1046,8 +1067,15 @@ fn failed(bus: usize, error: EspError) -> EspError {
     error
 }
 
-/// **Start one bus**: its controller set up and its thread reading it, the
-/// clock running from the thread's first moment and never stopped.
+/// **The buses wanted, or not**: the main loop's word each pass. A stopped
+/// bus starts within [`IDLE_LOOK_MS`]; a running one stops once its own
+/// recording, if one runs, is handed back.
+pub fn want(wanted: bool) {
+    WANTED.store(wanted, Ordering::Relaxed);
+}
+
+/// **Start one bus**: its controller set up and its thread waiting to be
+/// wanted ([`want`]), the clock off until then.
 ///
 /// The controller and the pins are the HAL's values for them, taken by value
 /// as proof that nothing else owns them; ESP-IDF's I2S driver is called
@@ -1176,22 +1204,41 @@ struct Reader {
 unsafe impl Send for Reader {}
 
 impl Reader {
-    /// **The bus's thread**: enable the clock, then read buffer after buffer
-    /// for good. Returns only if the clock will not start.
+    /// **The bus's thread**: asleep while the bus is not wanted; wanted, the
+    /// clock enabled and buffer after buffer read, until it is not wanted and
+    /// no recording of its own is under way. Returns only if the clock will
+    /// not start.
     fn run(self) {
+        let mut bytes = [0u8; BUFFER_BYTES];
+        loop {
+            while !WANTED.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(IDLE_LOOK_MS));
+            }
+            if let Err(error) = self.listen(&mut bytes) {
+                failed(self.bus, error);
+                return;
+            }
+        }
+    }
+
+    /// **One run of the bus**, from its clock's start to its stop: a fresh
+    /// stream, so that the filter, the levels and the verdict begin again.
+    fn listen(&self, bytes: &mut [u8; BUFFER_BYTES]) -> Result<(), EspError> {
         let mut stream = Stream::new(self.bus as u8);
         stream.set_clocks(self.mclk_hz, self.bclk_hz);
-        // SAFETY: the channel is set up and not yet enabled; only this
-        // thread uses it from now on.
-        if let Err(error) = unsafe { esp!(sys::i2s_channel_enable(self.channel)) } {
-            failed(self.bus, error);
-            return;
+        if let Some(count) = QUEUE_OVERFLOWS.get(self.bus) {
+            count.store(0, Ordering::Relaxed);
         }
+        // SAFETY: the channel is set up and not enabled; only this thread
+        // uses it. Enabling it empties the driver's queue of what an earlier
+        // run left.
+        unsafe { esp!(sys::i2s_channel_enable(self.channel)) }?;
         stream.started(now_us());
         publish(self.bus, stream.status());
 
-        let mut bytes = [0u8; BUFFER_BYTES];
-        loop {
+        // A recording under way, or finished and not yet handed back, keeps
+        // the bus going: `ready_to_record` is false then.
+        while WANTED.load(Ordering::Relaxed) || !stream.ready_to_record() {
             let mut got: usize = 0;
             // SAFETY: `bytes` is ours and BUFFER_BYTES long, the channel
             // enabled; the driver copies one whole buffer, or nothing.
@@ -1217,7 +1264,7 @@ impl Reader {
                 Some(count) => count.load(Ordering::Relaxed),
                 None => 0,
             };
-            stream.on_buffer(&bytes, read_us, overflows);
+            stream.on_buffer(bytes, read_us, overflows);
             publish(self.bus, stream.status());
             if let Some(done) = stream.take_finished() {
                 // Never full: one recording at a time, in a channel of one.
@@ -1225,6 +1272,17 @@ impl Reader {
                 let _ = self.finished.try_send(done);
             }
         }
+
+        // SAFETY: our channel, enabled above; disabling it stops its clock
+        // and its DMA, and keeps its settings for the next start.
+        unsafe { esp!(sys::i2s_channel_disable(self.channel)) }?;
+        // A stopped bus: no start, no levels, no verdict; the clocks kept for
+        // the probe.
+        let mut stopped = Status::new();
+        stopped.mclk_hz = self.mclk_hz;
+        stopped.bclk_hz = self.bclk_hz;
+        publish(self.bus, &stopped);
+        Ok(())
     }
 }
 
@@ -1683,7 +1741,7 @@ mod tests {
     #[test]
     fn probe_sentences() {
         let never = Status::new();
-        assert_eq!(probe_text(&never, 0).as_deref(), Some("not started: the firmware does not run this bus"));
+        assert_eq!(probe_text(&never, 0).as_deref(), Some("not running: the buses run while an experiment, a record or a probe needs them"));
         let mut status = Status::new();
         status.started_us = Some(1_000_000);
         status.mclk_hz = EXPECTED_MCLK_HZ;

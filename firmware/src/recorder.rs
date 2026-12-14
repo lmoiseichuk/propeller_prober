@@ -86,6 +86,27 @@ const CHECK_PATIENCE_US: i64 = 2_000_000;
 /// it is given up for.
 const RECORDING_PATIENCE_US: i64 = 2_000_000;
 
+/// The time a stopped bus's thread may take to see it is wanted, and to
+/// start: its look every 10 ms (microphone.rs) and a margin.
+const BUS_START_US: i64 = 30_000;
+
+/// **A window's start, past every asked bus's start-up**: `wanted_us` when
+/// each bus is past it by then; else the moment the last one is, from its
+/// start, or from now for one not started yet. The buses
+/// run only while something needs them, and a microphone's first 85 ms are
+/// zeros.
+fn warm_start(ready: &[(&'static str, usize)], wanted_us: i64, now_us: i64) -> i64 {
+    let mut start_us = wanted_us;
+    for (_, bus) in ready {
+        let started_us = match microphone::status(*bus as u8).started_us {
+            Some(started_us) => started_us,
+            None => now_us + BUS_START_US,
+        };
+        start_us = start_us.max(started_us + microphone::START_UP_US + microphone::BUFFER_US);
+    }
+    start_us
+}
+
 /// **The I2S bus of each position**: config.json's `microphone_buses`,
 /// `{"top": 1, "plane": 0, "bottom": 2}` by default (protocol.md).
 // ASSUMPTION: from config.json once crate::config reads `microphone_buses`.
@@ -220,6 +241,21 @@ impl Recorder {
     /// recording runs (its own save, after, is a card job of its own).
     pub fn holds_card(&self) -> bool {
         matches!(self.stage, Stage::Checking { .. } | Stage::Recording { .. } | Stage::Experiment { .. })
+    }
+
+    /// **Whether the microphones' buses must run for the recorder**: `record`
+    /// under way, from its files' check to its save, or a buffer out with a
+    /// bus, whose recording it is filling (microphone.rs, [`microphone::want`]).
+    pub fn needs_microphones(&self) -> bool {
+        if !self.idle() {
+            return true;
+        }
+        for microphone in self.microphones.iter().flatten() {
+            if microphone.capacity_frames() > 0 && !microphone.idle() {
+                return true;
+            }
+        }
+        false
     }
 
     /// **Every recording buffer is home** with its bus, and the vibration
@@ -403,7 +439,7 @@ impl Recorder {
     /// **`record`'s files are free to write**: its window asked, then `ok
     /// record`.
     fn begin(&mut self, id: u32, frames: u32, ready: Vec<(&'static str, usize)>, vibration: bool, now_us: i64) -> Stage {
-        let start_us = now_us + LEAD_US;
+        let start_us = warm_start(&ready, now_us + LEAD_US, now_us);
         match self.ask(&ready, vibration, start_us, frames, &format!("recording {id}")) {
             Some(window) => {
                 lines::ok("record", &format!("id={id}"));
@@ -735,6 +771,20 @@ pub fn silent(position: &str) -> bool {
     match microphone::status(bus as u8).verdict {
         Some(Verdict::Zeros { .. }) | Some(Verdict::Stuck(_)) => true,
         Some(Verdict::Live) | Some(Verdict::OneSigned) | None => false,
+    }
+}
+
+/// **Whether one of [`PARTS`] can be probed now**: its bus has run a whole
+/// second past its start-up, which gives it a verdict. A stopped bus has
+/// none ([`microphone::want`]).
+pub fn judged(part: &str) -> bool {
+    let position = match part.strip_prefix("microphone_") {
+        Some(position) => position,
+        None => part,
+    };
+    match bus_of(position) {
+        Some(bus) => microphone::status(bus as u8).verdict.is_some(),
+        None => true,
     }
 }
 

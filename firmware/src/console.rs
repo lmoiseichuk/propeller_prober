@@ -47,7 +47,7 @@ use crate::journal;
 use crate::drivers::card::{self, Card};
 use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
-use crate::drivers::microphone::Microphone;
+use crate::drivers::microphone::{self, Microphone};
 use crate::lines::{self, Fixed, Maybe};
 use crate::motor::{Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
@@ -262,6 +262,10 @@ struct ProbeWaiting {
     /// the answer once it is in.
     card: Option<Receiver<Option<String>>>,
     card_answer: Option<Option<String>>,
+    /// The microphones' parts asked while their buses were not judged: they
+    /// are answered once the buses have run long enough, at this moment.
+    microphones: Vec<&'static str>,
+    microphones_due_us: i64,
     asked_us: i64,
 }
 
@@ -279,6 +283,9 @@ pub struct Stand {
     pub motor: Motor,
     probes: Sender<Request>,
     probe_waiting: Option<ProbeWaiting>,
+    /// Until when a probe keeps the microphones' buses running, µs since
+    /// boot: they run only while something needs them (microphone.rs).
+    probe_listen_until_us: i64,
     scan_waiting: Option<ScanWaiting>,
     /// The microphones' handles, `record`'s recordings and their files.
     recorder: Recorder,
@@ -432,6 +439,7 @@ impl Stand {
             motor: Motor::new(),
             probes,
             probe_waiting: None,
+            probe_listen_until_us: 0,
             scan_waiting: None,
             asker: Asker::Usb,
             usb_show: Show::default(),
@@ -763,6 +771,10 @@ impl Stand {
             self.next_screen_us = now;
         }
         self.recorder.pass(now, self.card_jobs.as_ref());
+        // The microphones' buses run while an experiment runs, `record` or a
+        // recording buffer needs them, or a probe listens (microphone.rs).
+        let microphones_needed = self.sequencer.running() || self.recorder.needs_microphones() || now < self.probe_listen_until_us;
+        microphone::want(microphones_needed);
         // The card back to downloads once the recorder has done with it
         // (`record` holds it: web.rs, "the card"). Given back once: each hold
         // is one count in web.rs's claim.
@@ -1522,7 +1534,8 @@ impl Stand {
             }
         }
         let card_done = waiting.card.is_none() || waiting.card_answer.is_some();
-        if waiting.bus_answers.is_none() || !card_done {
+        let microphones_done = waiting.microphones.is_empty() || now >= waiting.microphones_due_us;
+        if waiting.bus_answers.is_none() || !card_done || !microphones_done {
             return;
         }
         let Some(waiting) = self.probe_waiting.take() else {
@@ -1532,6 +1545,9 @@ impl Stand {
         answers.extend(waiting.esc_answers);
         if let Some(answer) = waiting.card_answer {
             answers.push((CARD_PART, answer));
+        }
+        for part in waiting.microphones {
+            answers.push((part, recorder::probe(part)));
         }
         // To the client that asked.
         lines::to(waiting.asker.recipients(), || {
@@ -1548,6 +1564,10 @@ impl Stand {
 }
 
 // --- the commands -------------------------------------------------------------
+
+/// **How long a probe runs the microphones' buses** before it judges them:
+/// the start-up's 100 ms, a whole second of samples, and a margin.
+const PROBE_LISTEN_US: i64 = 1_300_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
@@ -1898,10 +1918,20 @@ fn probe(stand: &mut Stand, rest: &str) {
     if only.as_deref().is_none_or(|name| name == "display") {
         esc_answers.push(("display", display::probe()));
     }
+    // The microphones' three: at once when their buses are running and
+    // judged; else the buses run first, for a judged second of samples.
+    let now = lines::now_us();
+    let mut microphones = Vec::new();
     for part in recorder::PARTS {
         if only.as_deref().is_none_or(|name| name == part) {
-            esc_answers.push((part, recorder::probe(part)));
+            match recorder::judged(part) {
+                true => esc_answers.push((part, recorder::probe(part))),
+                false => microphones.push(part),
+            }
         }
+    }
+    if !microphones.is_empty() {
+        stand.probe_listen_until_us = now + PROBE_LISTEN_US;
     }
     // The tower's two and the cell, from what their threads have seen: the
     // tower's bus is never touched for a probe, as a register read there
@@ -1966,7 +1996,9 @@ fn probe(stand: &mut Stand, rest: &str) {
         esc_answers,
         card: card_answers,
         card_answer: None,
-        asked_us: lines::now_us(),
+        microphones,
+        microphones_due_us: now + PROBE_LISTEN_US,
+        asked_us: now,
     });
 }
 

@@ -777,10 +777,11 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
     SERVER.store(handle as usize, Ordering::Release);
     // The routes, in the order they are matched: the first that fits wins.
     // The views' catch-all last: every other route is tried before it.
-    let routes: [(&'static CStr, Handler, bool); 6] = [
+    let routes: [(&'static CStr, Handler, bool); 7] = [
         (c"/ws", serve_frame, true),
         (c"/files/*", serve_file, false),
         (c"/pack", serve_pack, false),
+        (c"/noise", serve_noise, false),
         (c"/assets/*", serve_asset, false),
         (c"/console", serve_console, false),
         (c"/*", serve_view, false),
@@ -936,6 +937,49 @@ unsafe extern "C" fn serve_console(request: *mut sys::httpd_req_t) -> sys::esp_e
     // `c_char` is `u8` on this target and `i8` on others: the cast keeps the
     // code the same for both.
     sys::httpd_resp_send(request, CONSOLE_PAGE.as_ptr() as *const c_char, CONSOLE_PAGE.len() as isize)
+}
+
+/// The largest `/noise` download, in KB: 100 MB.
+const NOISE_LARGEST_KB: usize = 102_400;
+
+/// **`GET /noise?kb=<n>`**: n KB (1 MB without `kb`) of one byte repeated, sent from internal
+/// RAM in 4 KB pieces by the server's own task. The radio's sending alone, with no card and no
+/// file system: the test of the memory corruption that sustained Wi-Fi sending brings on
+/// (cache_guard.rs). The server answers nothing else while it runs.
+unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
+    let query = match uri.split_once('?') {
+        Some((_, query)) => query,
+        None => "",
+    };
+    let mut kb = 1024;
+    for pair in query.split('&') {
+        if let Some(value) = pair.strip_prefix("kb=") {
+            match value.parse::<usize>() {
+                Ok(parsed) if (1..=NOISE_LARGEST_KB).contains(&parsed) => kb = parsed,
+                _ => return reply(request, c"400 Bad Request", "kb=<1 to 102400>"),
+            }
+        }
+    }
+    // A heap piece: internal RAM, as malloc never hands out PSRAM in this firmware.
+    let piece = vec![0x5au8; 4096];
+    sys::httpd_resp_set_type(request, c"application/octet-stream".as_ptr());
+    sys::httpd_resp_set_hdr(request, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
+    for _ in 0..kb / 4 {
+        let sent = sys::httpd_resp_send_chunk(request, piece.as_ptr() as *const c_char, piece.len() as isize);
+        if sent != sys::ESP_OK {
+            return sent;
+        }
+    }
+    let rest = kb % 4 * 1024;
+    if rest > 0 {
+        let sent = sys::httpd_resp_send_chunk(request, piece.as_ptr() as *const c_char, rest as isize);
+        if sent != sys::ESP_OK {
+            return sent;
+        }
+    }
+    // The empty piece ends the chunked answer.
+    sys::httpd_resp_send_chunk(request, core::ptr::null(), 0)
 }
 
 // --- the pages, from the board's flash -----------------------------------------------------

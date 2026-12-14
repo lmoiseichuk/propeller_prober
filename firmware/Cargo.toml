@@ -95,3 +95,8 @@ remote_component = { name = "espressif/esp_wifi_remote", version = "0.15.2" }
 
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/esp_hosted", version = "2.7.0" }
+
+# The cache guard (src/cache_guard.rs): canaries for dirty cache lines lost, and invalidations
+# that write back first.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/cache_guard"]

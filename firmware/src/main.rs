@@ -34,6 +34,7 @@
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
+mod cache_guard;
 mod cell;
 mod config;
 mod console;
@@ -81,9 +82,25 @@ const WATCHDOG: Duration = Duration::from_secs(3);
 /// The main task's FreeRTOS priority: above the threads' default of 5.
 const MAIN_PRIORITY: u32 = 6;
 
+/// Whether invalidations of internal RAM and PSRAM write back first from boot on: the cache
+/// guard's workaround for the corruption under Wi-Fi traffic (cache_guard.rs). `cache guard
+/// on|off` changes it until the next restart.
+const CACHE_GUARD_AT_BOOT: bool = false;
+
+/// Whether the other core is stalled through every cache invalidation and write-back of internal
+/// RAM and PSRAM from boot on (cache_guard.rs). `cache exclusive on|off` changes it until the
+/// next restart.
+const CACHE_EXCLUSIVE_AT_BOOT: bool = true;
+
 fn main() {
     // Patches the ESP-IDF runtime that std on ESP-IDF needs; it must run first.
     sys::link_patches();
+
+    // The cache guard's canaries from the earliest moment (cache_guard.rs): the memory
+    // corruption under Wi-Fi traffic is a dirty cache line lost, and they show when.
+    if let Err(error) = cache_guard::start(CACHE_GUARD_AT_BOOT, CACHE_EXCLUSIVE_AT_BOOT) {
+        lines::warning("cache", &format!("the cache guard did not start: {error}"));
+    }
 
     // The main loop carries every limit and the speed loop: it runs above the
     // sensor threads (priority 5), sleeping a tick each pass so they still run.

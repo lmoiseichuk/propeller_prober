@@ -56,7 +56,9 @@
 #define SWEEP_TICKS 2
 #define PSRAM_REARM_SWEEPS 50
 #define WATCH_STACK 4096
-#define WATCH_PRIORITY (configMAX_PRIORITIES - 2)
+/* Under the DShot line's thread (20) and the tower's (19), level with esp_hosted's and lwIP's
+ * (18): on one core the sweep, every 2 ms with interrupts off, never delays a frame. */
+#define WATCH_PRIORITY 18
 
 /* What memory holds under an armed line, and what the line's dirty copy in the cache holds. */
 #define MEMORY_PATTERN(line) (0xA11CE000u | (uint32_t)(line))

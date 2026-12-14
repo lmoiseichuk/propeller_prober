@@ -2809,10 +2809,10 @@ fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
         return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls the core"));
     }
     if !stand.recorder.idle() {
-        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls both cores"));
+        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls the core"));
     }
     if stand.cell.averaging() {
-        return Some(("busy", "not while a zero or an average runs: a flash write stalls both cores"));
+        return Some(("busy", "not while a zero or an average runs: a flash write stalls the core"));
     }
     None
 }

@@ -1,0 +1,14 @@
+[package]
+name = "experiment"
+version = "0.1.0"
+authors = ["Leonid Moiseichuk"]
+edition = "2021"
+license = "MIT"
+description = "propeller_prober's experiment without its hardware: the points, the plan, the setup and its check, the settle, the rules that turn a leg, the watch, the window means, the run's step machine, a simulated motor, and the files' formats, the same on the board and on the desktop"
+
+# **`std`, and nothing else.** The firmware, std on ESP-IDF, builds this crate into its image as a
+# path dependency, as it does crates/screen; `cargo test` here runs every rule on the desktop,
+# a whole experiment included, against the simulated motor (plant.rs). No dependency at all:
+# the JSON reader and writer are the crate's own (json.rs), as config.rs's were, and the
+# simulated motor's noise comes from a generator of its own.
+[dependencies]

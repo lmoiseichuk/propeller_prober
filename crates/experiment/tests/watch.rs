@@ -1,0 +1,710 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **The watch** (protocol.md, "The watch"): the median and the
+//! median absolute deviation; the running median the dwell's samples move; no band narrower than
+//! six robust standard deviations; a 48 % thrust drop over two samples fires with its signed
+//! excursion and one sample does not; sound 10 dB up for 200 ms at two of three microphones fires,
+//! at one of three does not, at the only one kept does; speed 5 % and at least 150 RPM off its set
+//! point for 50 ms, and at an unsettled point off the settle's median instead; the seed from the
+//! settle's last 2 s; thrust off in a baseline and a threshold of 0 off; each rule's largest
+//! excursion as a share of its band, and the nearest rule.
+//!
+//! **Every test settles for 5 s, from 10 s to 15 s, and dwells from 15 s**: the seed is then the
+//! samples timed after 13 s, the settle's last 2 s.
+
+mod fixtures;
+
+use experiment::watch::{self, Watch};
+use experiment::{
+    Fired, Kind, Microphone, Position, RunParameters, SoundBlock, SpeedSample, WatchRule,
+};
+
+/// When the settle begins, and when the dwell does.
+const SETTLE_US: i64 = 10_000_000;
+const DWELL_US: i64 = 15_000_000;
+
+/// The HX711's period: 10 samples a second.
+const CELL_PERIOD_US: i64 = 100_000;
+
+/// The INA226's: a result every 67.7 ms, about 68.
+const INA226_PERIOD_US: i64 = 68_000;
+
+/// The telemetry line's, 50 ms by default, and a sound block's.
+const LINE_PERIOD_US: i64 = 50_000;
+
+/// **A share to the precision it is kept in**, `f32`.
+fn about(actual: Option<f32>, expected: f32) -> bool {
+    match actual {
+        Some(actual) => (actual - expected).abs() <= 1e-5 * expected.abs().max(1.0),
+        None => false,
+    }
+}
+
+/// **A watch settling**, from [`SETTLE_US`], with the fixtures' parameters or others.
+fn settling(parameters: &RunParameters, kind: Kind) -> Watch {
+    let mut watch = Watch::new(parameters, kind);
+    watch.settling(SETTLE_US);
+    watch
+}
+
+/// **Thrust every 100 ms** from `first_us` to `last_us`, each `thrust_g`: nothing fires.
+fn thrust_steady(watch: &mut Watch, first_us: i64, last_us: i64, thrust_g: f64) {
+    let mut time_us = first_us;
+    while time_us <= last_us {
+        assert_eq!(watch.thrust(time_us, thrust_g), None, "thrust at {time_us}");
+        time_us += CELL_PERIOD_US;
+    }
+}
+
+/// **Power every 68 ms**, each `power_w`: nothing fires.
+fn power_steady(watch: &mut Watch, first_us: i64, last_us: i64, power_w: f64) {
+    let mut time_us = first_us;
+    while time_us <= last_us {
+        assert_eq!(watch.power(time_us, power_w), None, "power at {time_us}");
+        time_us += INA226_PERIOD_US;
+    }
+}
+
+/// A microphone's 50 ms block ending at `time_us`.
+fn block(position: Position, time_us: i64, level_db: f32) -> SoundBlock {
+    SoundBlock {
+        position,
+        time_us,
+        level_db,
+    }
+}
+
+/// **A block every 50 ms from each microphone**, each at its level: nothing fires.
+fn sound_steady(watch: &mut Watch, levels: &[(Position, f32)], first_us: i64, last_us: i64) {
+    let mut time_us = first_us;
+    while time_us <= last_us {
+        for &(position, level_db) in levels {
+            let answer = watch.sound(&block(position, time_us, level_db));
+            assert_eq!(answer, None, "{position:?} at {time_us}");
+        }
+        time_us += LINE_PERIOD_US;
+    }
+}
+
+/// A speed sample behind 50 good replies.
+fn speed_at(time_us: i64, rpm: f32) -> SpeedSample {
+    SpeedSample {
+        time_us,
+        rpm,
+        weight: 50,
+    }
+}
+
+/// **A speed sample every `period_us`**, each `rpm`: nothing fires.
+fn speed_steady(watch: &mut Watch, first_us: i64, last_us: i64, period_us: i64, rpm: f32) {
+    let mut time_us = first_us;
+    while time_us <= last_us {
+        assert_eq!(watch.speed(&speed_at(time_us, rpm)), None, "at {time_us}");
+        time_us += period_us;
+    }
+}
+
+/// The protocol's numbers are the module's.
+#[test]
+fn the_numbers_are_protocol_md_s() {
+    assert_eq!(watch::SEED_US, 2_000_000);
+    assert_eq!(watch::ROBUST_FACTOR, 1.4826);
+    assert_eq!(watch::BAND_DEVIATIONS, 6.0);
+    assert_eq!(watch::SPEED_FLOOR_RPM, 150.0);
+    assert_eq!(watch::THRUST_SAMPLES, 2);
+    assert_eq!(watch::POWER_RESULTS, 2);
+    assert_eq!(watch::SOUND_MICROPHONES, 2);
+    assert_eq!(watch::SOUND_BLOCK_US, 50_000);
+}
+
+/// **The median and the median absolute deviation**: the middle value, or the mean of the middle
+/// two; the median of the distances from it. One wild value moves neither, which is why the
+/// watch reads them: 1, 1, 2, 2, 4, 6, 9 has a median of 2 and distances 1, 1, 0, 0, 2, 4, 7,
+/// whose median is 1.
+#[test]
+fn the_median_and_the_median_absolute_deviation() {
+    assert_eq!(watch::median(&[]), None);
+    assert_eq!(watch::median(&[3.0]), Some(3.0));
+    assert_eq!(watch::median(&[5.0, 1.0, 3.0]), Some(3.0));
+    assert_eq!(watch::median(&[4.0, 1.0, 3.0, 2.0]), Some(2.5));
+    assert_eq!(watch::median(&[50.0, 50.0, 50.0, 50.0, 0.0]), Some(50.0));
+    assert_eq!(watch::median_absolute_deviation(&[]), None);
+    assert_eq!(
+        watch::median_absolute_deviation(&[1.0, 1.0, 2.0, 2.0, 4.0, 6.0, 9.0]),
+        Some(1.0)
+    );
+    assert_eq!(
+        watch::median_absolute_deviation(&[7.0, 7.0, 7.0]),
+        Some(0.0)
+    );
+    assert_eq!(
+        watch::median_absolute_deviation(&[50.0, 50.0, 50.0, 50.0, 0.0]),
+        Some(0.0)
+    );
+}
+
+/// **A 48 % thrust drop over two samples fires**, with its signed excursion: 50 g through the
+/// settle, then 26 g twice. The first is not enough; the second fires 200 ms after the last
+/// sample inside the band, the seed's last, and the stop line's value is `-48.0`. **A rule fires
+/// once**: the watch is then no longer armed, and the coast that follows fires nothing.
+#[test]
+fn a_48_percent_thrust_drop_over_two_samples_fires() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    assert!(watch.armed());
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 26.0), None);
+    let fired = watch.thrust(DWELL_US + 200_000, 26.0);
+    assert_eq!(
+        fired,
+        Some(Fired {
+            rule: WatchRule::Thrust,
+            excursion: -48.0,
+            over_us: 200_000,
+            time_us: DWELL_US + 200_000,
+        })
+    );
+    // `if let` takes the value out of the `Some` that the assertion above has just checked.
+    if let Some(fired) = fired {
+        assert_eq!(watch::stop_value(&fired), "-48.0");
+    }
+    assert!(!watch.armed());
+    assert_eq!(watch.thrust(DWELL_US + 300_000, 0.0), None);
+    assert_eq!(watch.thrust(DWELL_US + 400_000, 0.0), None);
+    // The excursions stay as they were when it fired: 24 g below a 7.5 g band, −3.2 of it.
+    assert!(about(watch.disarm().thrust, -3.2));
+}
+
+/// **One sample out of the band does not fire**: 26 g, then 50 g again, then 26 g. The point's
+/// largest excursion is kept all the same, for points.csv.
+#[test]
+fn one_thrust_sample_out_of_the_band_does_not_fire() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 26.0), None);
+    assert_eq!(watch.thrust(DWELL_US + 200_000, 50.0), None);
+    assert_eq!(watch.thrust(DWELL_US + 300_000, 26.0), None);
+    assert!(watch.armed());
+    assert!(about(watch.excursions().thrust, -3.2));
+}
+
+/// **No band is narrower than six robust standard deviations**: a settle scattered between 9 and
+/// 11 g has a median of 10 g and a median absolute deviation of 1 g. ±15 % would be 1.5 g; six
+/// robust deviations, 6 × 1.4826 × 1 = 8.8956 g, are the band. 12 g, 20 % over, is well inside
+/// it, at 2 ÷ 8.8956 of it; 0 g twice, 10 g and more below the median, fires, at −100 %.
+#[test]
+fn no_band_is_narrower_than_six_robust_deviations() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    let mut time_us = SETTLE_US + CELL_PERIOD_US;
+    let mut high = false;
+    while time_us <= DWELL_US {
+        let thrust_g = match high {
+            true => 11.0,
+            false => 9.0,
+        };
+        assert_eq!(watch.thrust(time_us, thrust_g), None);
+        high = !high;
+        time_us += CELL_PERIOD_US;
+    }
+    watch.arm(DWELL_US, 5_000.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 12.0), None);
+    let band_g = 6.0 * 1.4826 * 1.0;
+    assert!(about(watch.excursions().thrust, (2.0 / band_g) as f32));
+    assert_eq!(watch.thrust(DWELL_US + 200_000, 0.0), None);
+    let fired = watch
+        .thrust(DWELL_US + 300_000, 0.0)
+        .expect("past the band twice");
+    assert_eq!(fired.rule, WatchRule::Thrust);
+    assert_eq!(fired.excursion, -100.0);
+}
+
+/// **The median runs with the dwell**: seeded at 50 g, a dwell that sits at 56 g, 12 % up and
+/// inside the band, outnumbers the seed after 21 samples, and the median is then 56 g. 62 g is
+/// 24 % over the seed's median but 10.7 % over the running one: it fires nothing.
+#[test]
+fn the_running_median_follows_the_dwell() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    thrust_steady(&mut watch, DWELL_US + 100_000, DWELL_US + 2_100_000, 56.0);
+    assert_eq!(watch.thrust(DWELL_US + 2_200_000, 62.0), None);
+    assert_eq!(watch.thrust(DWELL_US + 2_300_000, 62.0), None);
+    assert!(watch.armed());
+}
+
+/// **The seed is the settle's last 2 s**: 3 s at 100 g, then 2 s at 50 g. Only the 50 g seed the
+/// median, so 50 g in the dwell is exactly on it. Over the whole settle, 30 samples of 100 g to
+/// 20 of 50, the median would be 100 g and 50 g a 50 % drop, which would fire. A sample from
+/// before the settle began is not part of it.
+#[test]
+fn the_seed_is_the_settle_s_last_2_s() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    assert_eq!(watch.thrust(SETTLE_US - 100_000, 0.0), None);
+    thrust_steady(
+        &mut watch,
+        SETTLE_US + CELL_PERIOD_US,
+        SETTLE_US + 3_000_000,
+        100.0,
+    );
+    thrust_steady(&mut watch, SETTLE_US + 3_100_000, DWELL_US, 50.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 50.0), None);
+    assert_eq!(watch.thrust(DWELL_US + 200_000, 50.0), None);
+    assert!(watch.armed());
+    assert_eq!(watch.excursions().thrust, Some(0.0));
+}
+
+/// **A new settle forgets the last point**: the seed of the point before does not reach into the
+/// next one's medians.
+#[test]
+fn a_new_settle_forgets_the_last_point() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    thrust_steady(&mut watch, DWELL_US + 100_000, DWELL_US + 10_000_000, 50.0);
+    watch.disarm();
+    // The next point lifts 80 g: compared with the last point's 50 g it would be 60 % up.
+    let next_settle_us = DWELL_US + 11_000_000;
+    let next_dwell_us = next_settle_us + 5_000_000;
+    watch.settling(next_settle_us);
+    thrust_steady(
+        &mut watch,
+        next_settle_us + CELL_PERIOD_US,
+        next_dwell_us,
+        80.0,
+    );
+    watch.arm(next_dwell_us, 14_000.0, true);
+    assert_eq!(watch.thrust(next_dwell_us + 100_000, 80.0), None);
+    assert_eq!(watch.thrust(next_dwell_us + 200_000, 80.0), None);
+    assert_eq!(watch.excursions().thrust, Some(0.0));
+}
+
+/// **Power: ±12 % for two results**: 10 W through the settle, then 8.5 W, 15 % down, twice.
+#[test]
+fn power_twelve_percent_off_for_two_results_fires() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 10.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    // 11.2 W is 12 % up, on the edge: inside.
+    assert_eq!(watch.power(DWELL_US + 68_000, 11.2), None);
+    assert_eq!(watch.power(DWELL_US + 136_000, 8.5), None);
+    let fired = watch
+        .power(DWELL_US + 204_000, 8.5)
+        .expect("two results past 12 %");
+    assert_eq!(fired.rule, WatchRule::Power);
+    assert!(
+        (fired.excursion - -15.0).abs() < 1e-4,
+        "{}",
+        fired.excursion
+    );
+    assert_eq!(fired.over_us, 136_000);
+}
+
+/// **Sound 10 dB up for 200 ms at two of three microphones fires.** The top and the plane both
+/// rise 11 dB over their medians, the bottom stays. At the top's fourth block its run has lasted
+/// 200 ms but the plane's only 150; the plane's fourth fires, `+11.0` dB.
+#[test]
+fn sound_at_two_of_three_microphones_fires() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    let quiet = [
+        (Position::Top, 60.0),
+        (Position::Plane, 62.0),
+        (Position::Bottom, 58.0),
+    ];
+    sound_steady(&mut watch, &quiet, SETTLE_US + LINE_PERIOD_US, DWELL_US);
+    watch.arm(DWELL_US, 13_000.0, true);
+    for count in 1..=3 {
+        let time_us = DWELL_US + count * LINE_PERIOD_US;
+        assert_eq!(watch.sound(&block(Position::Top, time_us, 71.0)), None);
+        assert_eq!(watch.sound(&block(Position::Plane, time_us, 73.0)), None);
+        assert_eq!(watch.sound(&block(Position::Bottom, time_us, 58.0)), None);
+    }
+    let time_us = DWELL_US + 200_000;
+    assert_eq!(watch.sound(&block(Position::Top, time_us, 71.0)), None);
+    let fired = watch.sound(&block(Position::Plane, time_us, 73.0));
+    assert_eq!(
+        fired,
+        Some(Fired {
+            rule: WatchRule::Sound,
+            excursion: 11.0,
+            over_us: 200_000,
+            time_us,
+        })
+    );
+    if let Some(fired) = fired {
+        assert_eq!(watch::stop_value(&fired), "+11.0");
+    }
+}
+
+/// **At one of three it does not**: the top alone 11 dB up for half a second. And a rise of
+/// exactly 10 dB at all three is on the band's edge, inside it.
+#[test]
+fn sound_at_one_of_three_microphones_does_not_fire() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    let quiet = [
+        (Position::Top, 60.0),
+        (Position::Plane, 62.0),
+        (Position::Bottom, 58.0),
+    ];
+    sound_steady(&mut watch, &quiet, SETTLE_US + LINE_PERIOD_US, DWELL_US);
+    watch.arm(DWELL_US, 13_000.0, true);
+    let rattle = [
+        (Position::Top, 71.0),
+        (Position::Plane, 62.0),
+        (Position::Bottom, 58.0),
+    ];
+    sound_steady(
+        &mut watch,
+        &rattle,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 500_000,
+    );
+    let edge = [
+        (Position::Top, 70.0),
+        (Position::Plane, 72.0),
+        (Position::Bottom, 68.0),
+    ];
+    sound_steady(&mut watch, &edge, DWELL_US + 550_000, DWELL_US + 1_000_000);
+    assert!(watch.armed());
+    // The highest of the microphones: the top's 11 dB over a 10 dB band.
+    assert!(about(watch.excursions().sound, 1.1));
+}
+
+/// **Two microphones at once, not one after the other**: the top rattles for 200 ms and its
+/// blocks then stop coming, as from a bus whose thread has died; the plane rises later for as
+/// long. The top's last block is more than one block old by then, so it no longer counts, and
+/// the plane alone is one of three.
+#[test]
+fn a_microphone_whose_blocks_stopped_no_longer_counts() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    let quiet = [
+        (Position::Top, 60.0),
+        (Position::Plane, 62.0),
+        (Position::Bottom, 58.0),
+    ];
+    sound_steady(&mut watch, &quiet, SETTLE_US + LINE_PERIOD_US, DWELL_US);
+    watch.arm(DWELL_US, 13_000.0, true);
+    let top_rattles = [
+        (Position::Top, 71.0),
+        (Position::Plane, 62.0),
+        (Position::Bottom, 58.0),
+    ];
+    sound_steady(
+        &mut watch,
+        &top_rattles,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 200_000,
+    );
+    let plane_rattles = [(Position::Plane, 73.0), (Position::Bottom, 58.0)];
+    sound_steady(
+        &mut watch,
+        &plane_rattles,
+        DWELL_US + 250_000,
+        DWELL_US + 600_000,
+    );
+    assert!(watch.armed());
+}
+
+/// **At the only microphone kept it does**: the plane and the bottom silent through the silence
+/// are left out, and the top alone, 11 dB up for 200 ms, fires. Their blocks are not
+/// watched at all.
+#[test]
+fn sound_at_the_only_microphone_kept_fires() {
+    let mut watch = Watch::new(&fixtures::calibrated(), Kind::Propeller);
+    watch.leave_out(Position::Plane);
+    watch.leave_out(Position::Bottom);
+    watch.settling(SETTLE_US);
+    let quiet = [
+        (Position::Top, 60.0),
+        (Position::Plane, 0.0),
+        (Position::Bottom, 0.0),
+    ];
+    sound_steady(&mut watch, &quiet, SETTLE_US + LINE_PERIOD_US, DWELL_US);
+    watch.arm(DWELL_US, 13_000.0, true);
+    let rattle = [
+        (Position::Top, 71.0),
+        (Position::Plane, 90.0),
+        (Position::Bottom, 90.0),
+    ];
+    sound_steady(
+        &mut watch,
+        &rattle,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 150_000,
+    );
+    let fired = watch
+        .sound(&block(Position::Top, DWELL_US + 200_000, 71.0))
+        .expect("the only one kept held 200 ms");
+    assert_eq!(fired.rule, WatchRule::Sound);
+    assert_eq!(fired.excursion, 11.0);
+}
+
+/// **A run recording one microphone** watches it alone, as the bench's single bottom microphone:
+/// the parameters' `microphones` name it, and it is the only one kept.
+#[test]
+fn a_run_with_one_microphone_watches_it_alone() {
+    let parameters = RunParameters {
+        microphones: vec![Microphone {
+            position: Position::Bottom,
+            offset_db: 0.0,
+        }],
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Propeller);
+    sound_steady(
+        &mut watch,
+        &[(Position::Bottom, 55.0)],
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+    );
+    watch.arm(DWELL_US, 13_000.0, true);
+    sound_steady(
+        &mut watch,
+        &[(Position::Bottom, 66.0)],
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 150_000,
+    );
+    let fired = watch.sound(&block(Position::Bottom, DWELL_US + 200_000, 66.0));
+    assert!(fired.is_some());
+}
+
+/// **Speed: ±5 % of the set point for 50 ms**: at 10,000 RPM the band is 500 RPM, wider than the
+/// 150 RPM floor. 10,500 is on its edge, inside; 10,600 is 6 % over, and one line, which covers
+/// the 50 ms before it at the default period, fires.
+#[test]
+fn speed_five_percent_off_its_set_point_for_50_ms_fires() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    speed_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        LINE_PERIOD_US,
+        10_000.0,
+    );
+    watch.arm(DWELL_US, 10_000.0, true);
+    assert_eq!(watch.speed(&speed_at(DWELL_US + 50_000, 10_500.0)), None);
+    let fired = watch.speed(&speed_at(DWELL_US + 100_000, 10_600.0));
+    assert_eq!(
+        fired,
+        Some(Fired {
+            rule: WatchRule::Speed,
+            excursion: 6.0,
+            over_us: 50_000,
+            time_us: DWELL_US + 100_000,
+        })
+    );
+}
+
+/// **At least 150 RPM**: at 2,000 RPM, 5 % is only 100 RPM, so the band is 150. 2,140, 7 % over,
+/// is inside; 1,849, 151 RPM under, fires.
+#[test]
+fn speed_s_band_is_at_least_150_rpm() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    speed_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        LINE_PERIOD_US,
+        2000.0,
+    );
+    watch.arm(DWELL_US, 2000.0, true);
+    assert_eq!(watch.speed(&speed_at(DWELL_US + 50_000, 2140.0)), None);
+    assert_eq!(watch.speed(&speed_at(DWELL_US + 100_000, 2150.0)), None);
+    let fired = watch
+        .speed(&speed_at(DWELL_US + 150_000, 1849.0))
+        .expect("151 RPM under");
+    assert!(
+        (fired.excursion - -7.55).abs() < 1e-4,
+        "{}",
+        fired.excursion
+    );
+}
+
+/// **"For 50 ms" is time, not lines**: at a 25 ms telemetry period one line out of the band
+/// covers only 25 ms, and the second fires.
+#[test]
+fn speed_must_hold_50_ms_at_a_shorter_period() {
+    let parameters = RunParameters {
+        telemetry_period_ms: 25,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Propeller);
+    speed_steady(&mut watch, SETTLE_US + 25_000, DWELL_US, 25_000, 10_000.0);
+    watch.arm(DWELL_US, 10_000.0, true);
+    assert_eq!(watch.speed(&speed_at(DWELL_US + 25_000, 11_000.0)), None);
+    let fired = watch
+        .speed(&speed_at(DWELL_US + 50_000, 11_000.0))
+        .expect("50 ms out of the band");
+    assert_eq!(fired.excursion, 10.0);
+    assert_eq!(fired.over_us, 50_000);
+}
+
+/// **At an unsettled point the speed is compared with the settle's median**: the throttle
+/// ceiling holds 9,000 RPM, 10 % short of a 10,000 RPM set point. Taken as unsettled, the dwell
+/// watches 9,000 and a little about it; taken as settled, the same speed stops the run.
+#[test]
+fn an_unsettled_point_compares_speed_with_the_settle_s_median() {
+    let mut unsettled = settling(&fixtures::calibrated(), Kind::Propeller);
+    speed_steady(
+        &mut unsettled,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        LINE_PERIOD_US,
+        9000.0,
+    );
+    unsettled.arm(DWELL_US, 10_000.0, false);
+    speed_steady(
+        &mut unsettled,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 1_000_000,
+        LINE_PERIOD_US,
+        9000.0,
+    );
+    assert_eq!(
+        unsettled.speed(&speed_at(DWELL_US + 1_050_000, 9200.0)),
+        None
+    );
+    assert!(unsettled.armed());
+
+    let mut settled = settling(&fixtures::calibrated(), Kind::Propeller);
+    speed_steady(
+        &mut settled,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        LINE_PERIOD_US,
+        9000.0,
+    );
+    settled.arm(DWELL_US, 10_000.0, true);
+    let fired = settled
+        .speed(&speed_at(DWELL_US + LINE_PERIOD_US, 9000.0))
+        .expect("10 % short of the set point");
+    assert_eq!(fired.excursion, -10.0);
+}
+
+/// **Thrust is off in a baseline**, where nothing lifts, and **a threshold of 0 turns a rule
+/// off**: neither fires, and neither has an excursion for points.csv.
+#[test]
+fn thrust_off_in_a_baseline_and_a_zero_threshold_off() {
+    let mut baseline = settling(&fixtures::calibrated(), Kind::Baseline);
+    thrust_steady(&mut baseline, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    baseline.arm(DWELL_US, 13_000.0, true);
+    thrust_steady(&mut baseline, DWELL_US + 100_000, DWELL_US + 500_000, 0.0);
+    assert!(baseline.armed());
+    assert_eq!(baseline.excursions().thrust, None);
+
+    let parameters = RunParameters {
+        watch_power_percent: 0.0,
+        ..fixtures::calibrated()
+    };
+    let mut no_power = settling(&parameters, Kind::Propeller);
+    power_steady(&mut no_power, SETTLE_US + INA226_PERIOD_US, DWELL_US, 10.0);
+    no_power.arm(DWELL_US, 13_000.0, true);
+    power_steady(&mut no_power, DWELL_US + 68_000, DWELL_US + 680_000, 1.0);
+    assert!(no_power.armed());
+    assert_eq!(no_power.excursions().power, None);
+}
+
+/// **Each rule's excursion as a share of its band, and the nearest rule**: thrust 53.75 g over a
+/// 50 g median is 3.75 g of a 7.5 g band, +0.5; power 9.16 W under a 10 W median is 0.84 W of a
+/// 1.2 W band, −0.7, so power is the nearest, at −70 %. The largest excursion is kept by size and
+/// sign; the nearest is the latest samples'. Disarmed, there is no nearest rule.
+#[test]
+fn the_excursion_as_a_share_of_the_band_and_the_nearest_rule() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    assert_eq!(watch.nearest(), None);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 10.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    assert_eq!(watch.nearest(), None);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 53.75), None);
+    let nearest = watch.nearest().expect("armed, with a thrust share");
+    assert_eq!(nearest.rule, WatchRule::Thrust);
+    assert!(about(Some(nearest.percent), 50.0));
+    assert_eq!(watch.power(DWELL_US + 68_000, 9.16), None);
+    let excursions = watch.excursions();
+    assert!(about(excursions.thrust, 0.5));
+    assert!(about(excursions.power, -0.7));
+    assert_eq!(excursions.sound, None);
+    assert_eq!(excursions.speed, None);
+    let nearest = watch.nearest().expect("armed");
+    assert_eq!(nearest.rule, WatchRule::Power);
+    assert!(about(Some(nearest.percent), -70.0));
+    // Power back on its median: thrust, still at +0.5, is the nearest now, while the power's
+    // largest excursion stays −0.7.
+    assert_eq!(watch.power(DWELL_US + 136_000, 10.0), None);
+    assert_eq!(watch.nearest().expect("armed").rule, WatchRule::Thrust);
+    let at_the_end = watch.disarm();
+    assert!(about(at_the_end.power, -0.7));
+    assert!(about(at_the_end.thrust, 0.5));
+    assert!(!watch.armed());
+    assert_eq!(watch.nearest(), None);
+}
+
+/// **Disarmed, nothing is judged**: after the dwell, samples change no excursion and fire
+/// nothing, until the next settle and arm.
+#[test]
+fn disarmed_nothing_is_judged() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    watch.arm(DWELL_US, 13_000.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 50.0), None);
+    watch.disarm();
+    assert_eq!(watch.thrust(DWELL_US + 200_000, 0.0), None);
+    assert_eq!(watch.thrust(DWELL_US + 300_000, 0.0), None);
+    assert_eq!(watch.excursions().thrust, Some(0.0));
+    // Nor before the first settle.
+    let mut fresh = Watch::new(&fixtures::calibrated(), Kind::Propeller);
+    assert_eq!(fresh.thrust(100_000, 0.0), None);
+    assert!(!fresh.armed());
+    assert_eq!(fresh.excursions().thrust, None);
+}
+
+/// **The stop line's value**: the excursion to a tenth, its sign always written.
+#[test]
+fn the_stop_line_s_value() {
+    let fired = |rule, excursion| Fired {
+        rule,
+        excursion,
+        over_us: 300_000,
+        time_us: 1,
+    };
+    assert_eq!(watch::stop_value(&fired(WatchRule::Thrust, -48.0)), "-48.0");
+    assert_eq!(watch::stop_value(&fired(WatchRule::Sound, 10.44)), "+10.4");
+    assert_eq!(watch::stop_value(&fired(WatchRule::Speed, 6.0)), "+6.0");
+    assert_eq!(watch::stop_value(&fired(WatchRule::Power, -15.04)), "-15.0");
+}
+
+/// **watch.rs's interface, held still** (tests/types.rs says how): the four rules.
+#[test]
+fn watch_keeps_its_signatures() {
+    use experiment::watch::{self, Nearest, Watch};
+    use experiment::{
+        Excursions, Fired, Kind, Position, RunParameters, SoundBlock, SpeedSample, WatchRule,
+    };
+    let _: i64 = watch::SEED_US;
+    let _: [f64; 2] = [watch::ROBUST_FACTOR, watch::BAND_DEVIATIONS];
+    let _: f32 = watch::SPEED_FLOOR_RPM;
+    let _: [u32; 2] = [watch::THRUST_SAMPLES, watch::POWER_RESULTS];
+    let _: usize = watch::SOUND_MICROPHONES;
+    let _: i64 = watch::SOUND_BLOCK_US;
+    let _: fn(&RunParameters, Kind) -> Watch = Watch::new;
+    let _: fn(&mut Watch, Position) = Watch::leave_out;
+    let _: fn(&mut Watch, i64) = Watch::settling;
+    let _: fn(&mut Watch, i64, f32, bool) = Watch::arm;
+    let _: fn(&mut Watch) -> Excursions = Watch::disarm;
+    let _: fn(&Watch) -> bool = Watch::armed;
+    let _: fn(&mut Watch, i64, f64) -> Option<Fired> = Watch::thrust;
+    let _: fn(&mut Watch, i64, f64) -> Option<Fired> = Watch::power;
+    let _: fn(&mut Watch, &SoundBlock) -> Option<Fired> = Watch::sound;
+    let _: fn(&mut Watch, &SpeedSample) -> Option<Fired> = Watch::speed;
+    let _: fn(&Watch) -> Excursions = Watch::excursions;
+    let _: fn(&Watch) -> Option<Nearest> = Watch::nearest;
+    let _: fn(&Fired) -> String = watch::stop_value;
+    let _: fn(&[f64]) -> Option<f64> = watch::median;
+    let _: fn(&[f64]) -> Option<f64> = watch::median_absolute_deviation;
+    let _ = Nearest {
+        rule: WatchRule::Power,
+        percent: 18f32,
+    };
+}

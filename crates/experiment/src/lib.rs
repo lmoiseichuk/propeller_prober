@@ -1,0 +1,86 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **propeller_prober's experiment without its hardware**: every rule of an experiment that needs
+//! no board -- the points, the plan's size and duration, the setup's fields and the check's
+//! findings, the settle test, the three rules that turn an up leg, the watch, the window means and
+//! the zero line, the run's step machine, and the files' formats -- built the same into the
+//! firmware and on the desktop, where `cargo test` runs a whole experiment against a simulated
+//! motor. doc/protocol.md specifies all of it; each module names the section it implements.
+//!
+//! ## How the board uses it
+//!
+//! The firmware's sequencer.rs holds a [`sequence::Sequence`] and calls
+//! [`Sequence::pass`](sequence::Sequence::pass) once a pass of its main loop: what the board saw
+//! goes in as an [`Observed`], what it must do comes out as [`Order`]s, each one a call the
+//! firmware already has (`Order::Speed` is `Motor::speed`, the same as the command). The
+//! machine never touches a peripheral, a file or a clock of its own, so the tests drive it with
+//! a simulated motor ([`plant`]) and a pretend card, and check every step.
+//!
+//! ## The modules
+//!
+//! | Module | What it holds | protocol.md |
+//! |---|---|---|
+//! | [`types`] | the types every module shares: legs, phases, stop reasons, the telemetry record, the setup, points and windows, the rows, the step machine's [`Observed`] and [`Order`] | throughout |
+//! | [`points`] | the five numbers made into a sweep's two legs, and a down leg from a top turned early | Points |
+//! | [`plan`] | an experiment's size on the card, its duration, and the time left | Points; Audio; Vibration |
+//! | [`strength`] | the speed limit of a printed propeller | readme.md, Printed-propeller strength |
+//! | [`draft`] | the setup's fields, each checked, set all or none, shown back | Commands, `experiment new`, `set`; The base |
+//! | [`check`] | the findings: refusals, warnings and notes, from the draft and the board | Points, the findings table |
+//! | [`settle`] | the settle test: the 0.5 s mean within ±0.5 % for 2 s, or 15 s | Steps |
+//! | [`turning`] | the range rule, the power rule's soft limit, two unsettled points | The range rule; The supply |
+//! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
+//! | [`window`] | the window rules, the means, the zero line, `zero_drift` | Analysis; Steps |
+//! | [`sequence`] | the run's step machine: observations in, orders out | An experiment; Steps; A stop; After a stop or a reset |
+//! | [`plant`] | a simulated motor, for the tests and the dry run | (the dry run, proposed beside it) |
+//! | [`record`] | the telemetry line and its CSV row, the points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment fields | Telemetry and status lines; The CSV files; Other lines |
+//! | [`files`] | folder and file names, README.txt, CSV quoting, the passphrase's redaction, cutting a file back to its last line | Data files; Audio; Vibration |
+//! | [`json`] | the JSON reader and writer, and an experiment's own config.json members | config.json |
+//! | [`banner`] | the stopped page's sentence | A stop |
+//!
+//! ## Conventions
+//!
+//! Times are microseconds since the board's boot, `i64`, named `<what>_us` as protocol.md's
+//! fields are (`time_us`, `start_us`); a window is `[start_us, end_us)`. Speeds and targets are
+//! RPM in `f32`, and so are the parameters, which the firmware keeps as `f32`; a mean worked from
+//! raw counts is `f64`, so that an integer sum stays exact. A value the board does not have is
+//! `None`, printed `-` in a line and an empty cell in a CSV file, never a zero. API.md, beside
+//! this crate, lists every public item and who writes it.
+
+// **An `Option`'s two outcomes are spelled out in a `match` here**, `Some` and `None` each with its
+// own arm, rather than folded into `unwrap_or`, `map` or `?`, and so are a `Result`'s when it is
+// turned into an `Option`, rather than folded into `ok()`; a `match` that answers `true` or
+// `false` names both, rather than hiding one in `matches!`; and a search is a `for` loop that
+// returns what it finds, rather than `iter().find()`. Explicit over terse, so the code reads
+// plainly to someone learning the language. Clippy suggests the folds; these lints are allowed
+// for the whole crate so that it does not.
+#![allow(
+    clippy::manual_unwrap_or,
+    clippy::manual_unwrap_or_default,
+    clippy::manual_map,
+    clippy::manual_ok_err,
+    clippy::question_mark,
+    clippy::match_like_matches_macro,
+    clippy::manual_find
+)]
+
+pub mod banner;
+pub mod check;
+pub mod draft;
+pub mod files;
+pub mod json;
+pub mod plan;
+pub mod plant;
+pub mod points;
+pub mod record;
+pub mod sequence;
+pub mod settle;
+pub mod strength;
+pub mod turning;
+pub mod types;
+pub mod watch;
+pub mod window;
+
+// `pub use types::*` puts every shared type at the crate's root as well: `experiment::Telemetry`
+// is `experiment::types::Telemetry`, the same type under a shorter path, not a copy. The `*` is a
+// glob: everything public in `types`.
+pub use types::*;

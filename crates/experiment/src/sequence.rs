@@ -1,0 +1,2586 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **The run's step machine** (protocol.md, "An experiment", "Steps", "The range rule", "A stop",
+//! "After a stop or a reset"). The firmware's sequencer.rs calls [`Sequence::pass`] once a pass
+//! of its main loop with what the board saw, [`Observed`], and carries out the [`Order`]s it
+//! answers; the commands that act on a run -- `experiment retry`, `experiment end`, `trip` -- are
+//! methods of their own. The machine never waits and never touches a peripheral, so the tests
+//! drive it through a whole experiment against the simulated motor ([`plant`](crate::plant)).
+//!
+//! **The steps**, while running; the second column is the status line's `phase`:
+//!
+//! | Step | Phase | Leaves when | To |
+//! |---|---|---|---|
+//! | Silence | `silence` | the window has ended and every recording is back | Arming; the silence's files and row to the card meanwhile |
+//! | Arming | `arm` | the motor answers armed (`speed_cap_rpm` = top × 1.03 first) | Still; or waiting when arming fails, no inspection asked, as nothing turned |
+//! | Still | `zero` | 3 s with the speed at 0 | Zero, once the card is idle |
+//! | Zero (before, turn, after) | `zero` | its 5 s window has ended | the up leg's first Ramp; the down leg's; the next sweep's; or done after the last |
+//! | Ramp | `ramp` | the set point has reached the target | Settle; or Coast when the range rule turns the up leg |
+//! | Settle | `settle`, `save` | settled, the last dwell's files written, the card idle, the recording page drawn | Dwell; at 15 s the target sent again, the point `unsettled`, then Dwell |
+//! | Dwell | `dwell` | the window has ended and every recording is back | the next Ramp; or Coast at the leg's end or when a rule turns it; a stop when the watch fires |
+//! | Coast | `turn` | the speed has read 0 for 3 s | Zero (turn after the up leg, after after the down leg), once the card is idle |
+//!
+//! **Any step: a stop** -- the last live client lost, a limit, a client's `stop`, a rule of the
+//! watch, `trip` -- and the run waits; the recording in progress runs to its end and is saved,
+//! its point flagged `aborted`; the card is released, so that the stopped recording can be
+//! downloaded and heard before Retry or End. **Retry** arms, zeros and runs the stopped sweep
+//! again from its first point as its next attempt, whose files are named for it so that none of
+//! the stopped attempt's is written over; **End** ends it, from waiting or, after a client's
+//! stop, while running. A sweep turned early keeps its planned top for the next sweep; a turned
+//! leg still coasts and zeros, as the zero line needs its zero. Where protocol.md is silent --
+//! an arming or a speed that motor.rs refuses inside a run, End while running, the `save` phase
+//! -- each rule here is a proposal, named where it is made.
+//!
+//! **Invariants the tests hold at every step**: no window opens unless the card is idle; no card
+//! order is given while a window is open; no dwell begins before the last save is home; a slow
+//! card stretches a settle (`phase=save`), never a window; config.json is written before every
+//! recording's files, so that it is never behind the card.
+//!
+//! ## How a window opens
+//!
+//! A window is the silence, a zero or a dwell. **A recording** -- the silence or a dwell -- is
+//! planned once the last recording's buffers are home and the card is idle: its page is asked for
+//! (`Order::Show(Page::Recording)`), with the window it will open, `[start_us, end_us)`, starting
+//! [`SCREEN_WAIT_US`] + [`PASS_SLACK_US`] + [`WINDOW_DELAY_US`] after the ask, so that the screen
+//! shows exactly the window that opens. From that pass on the machine is
+//! [`quiet`](Sequence::quiet): the journal sends no flush and the display draws nothing but that
+//! page. The window is ordered (`Order::OpenWindow`) once the page is drawn, or at the first pass
+//! [`SCREEN_WAIT_US`] after the ask if it never is -- a display that has failed holds every
+//! recording back half a second, no more -- and only while the card is still idle and the
+//! buffers home: the order always comes at least [`WINDOW_DELAY_US`] before the start, as
+//! `record`'s does. **A zero** records nothing and keeps the last picture: it goes quiet at once,
+//! and is ordered, starting [`WINDOW_DELAY_US`] later, in a later pass that sees the card idle.
+//! Going quiet one pass before the order means no card job can slip in between the card seen
+//! idle and the window.
+//!
+//! A window is over once its end has passed; its analysis waits for its recordings and for the
+//! telemetry record that closes its sums. Then its points.csv row, and for a recording its
+//! `dwell` line and its save, the files written while the next point ramps and settles.
+//!
+//! ## A stop, and the card
+//!
+//! The motor counts every stop ([`MotorSeen::stops`](crate::MotorSeen)); a count that moves is a
+//! stop, the sequence's own (a rule of the watch, `trip`, a client's stop before `end`) or the
+//! motor's (a limit, the heartbeat, a client's `stop`). At a stop the run waits: the window in
+//! progress runs to its end and is kept, flagged `aborted` (one whose end had already passed is
+//! whole, and kept unflagged); `event kind=stopped` carries the banner, the stopped page's
+//! sentence made once in banner.rs; once the recording has ended the stopped page is shown,
+//! config.json written and the journal flushed; once the card is idle again it is released.
+//!
+//! **The card is held** while the run goes: Start held it before making the folder, as Retry by
+//! id does before rewriting config.json, and Retry and End hold it again ([`Order::HoldCard`])
+//! before they write. It is released once the run waits, is done or ended, after its last card
+//! job has finished: web.rs counts its holders, so a hold and a release always pair.
+//!
+//! **The motor is disarmed only once it is still.** A run that ends with the motor turning -- End
+//! while running, a card that fails -- gives zero throttle, lets the motor coast to 0 with its
+//! frames still going, and disarms after, so that the ESC has had its zero throttle before the
+//! line goes quiet.
+//!
+//! **The firmware calls [`Sequence::pass`] for as long as it keeps the sequence**, waiting and
+//! finished too: the last files are written, the motor disarmed and the card released in those
+//! passes.
+
+use crate::banner::{self, BannerFacts};
+use crate::files;
+use crate::plan::{self, Plan};
+use crate::points::{self, Legs};
+use crate::settle::{SettleTest, SettleVerdict};
+use crate::turning::{TurnReason, Turning};
+use crate::types::{
+    ConfigState, DwellLine, EventKind, Excursions, ExperimentState, Fired, Flag, Flags, IndexRow,
+    Leg, Means, MotorState, Observed, Order, Page, Phase, Point, PointsRow, Position, Progress,
+    RecordingsBack, Refusal, RunParameters, RunStatus, Save, SavedFile, Setup, Source, Stop,
+    StopReason, StopRecord, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
+};
+use crate::watch::{self, Watch};
+use crate::window::{self, WindowSums};
+
+/// The motor still before a zero.
+pub const STILL_US: i64 = 3_000_000;
+
+/// A zero's average.
+pub const ZERO_US: i64 = 5_000_000;
+
+/// After a coast reads 0, before its zero.
+pub const AFTER_COAST_US: i64 = 3_000_000;
+
+/// A window starts this long after it is asked for, as `record` does.
+pub const WINDOW_DELAY_US: i64 = 50_000;
+
+/// The longest a window waits for the recording page to be drawn.
+pub const SCREEN_WAIT_US: i64 = 500_000;
+
+/// **How late a pass may come and still order a window on time.** A recording is planned to start
+/// this much later than the page's wait and the recorder's delay need: the main loop's passes come
+/// about a millisecond apart and never exactly on the wait's end, so without it the first pass
+/// after a page that is never drawn would always find the start too close, plan the window again
+/// and ask for the page again, for ever. A pass later still plans the window again.
+pub const PASS_SLACK_US: i64 = 20_000;
+
+/// `speed_cap_rpm` is the top times this (protocol.md, "Steps", step 1).
+pub const SPEED_CAP_SHARE: f32 = 1.03;
+
+/// **A ramp has ended** when the motor's set point is this close to the target: motor.rs clamps
+/// it to the target exactly, and half an RPM allows for a value carried through a float.
+const REACHED_RPM: f32 = 0.5;
+
+/// One second, in µs.
+const SECOND_US: i64 = 1_000_000;
+
+/// **What Start hands the machine**: the experiment's id, its setup, the parameters copied for the
+/// run, whether the vibration sensor answered at Start, the moment, and -- for `experiment retry
+/// id=<id>` after a reset -- how far the interrupted experiment had gone: it then starts at
+/// Arming, the interrupted sweep from its start as its next attempt, without a second silence;
+/// or, when no silence was kept before the reset, with the silence, as protocol.md's step 0
+/// comes "once, first".
+///
+/// **What config.json holds already comes in too**, so that the machine's readers --
+/// [`Sequence::stops`], [`Sequence::weighed_mass_g`] -- answer for the whole experiment and a
+/// config.json written from them loses nothing. For Retry by id the firmware reads them back with
+/// [`json::read_experiment`](crate::json::read_experiment), and gives `parameters.microphones`
+/// only the positions config.json's `microphones` lists, those still recorded, so that a
+/// microphone left out at the silence for reading only zeros stays out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Begin {
+    pub id: String,
+    pub setup: Setup,
+    pub parameters: RunParameters,
+    pub vibration: bool,
+    pub now_us: i64,
+    pub resume: Option<Progress>,
+    /// **config.json's `stops` so far**: none at Start; for Retry by id, those read back. The
+    /// firmware begins Retry by id only once `inspected=yes` was given while
+    /// [`inspection_needed`] holds for them ("even after a restart": protocol.md, "After a stop
+    /// or a reset"), and the machine's first pass then confirms each inspection.
+    pub stops: Vec<StopRecord>,
+    /// **The propeller's weighed mass so far**: at Start the board's weighing at setup, which the
+    /// silence weighs again; for Retry by id, the one read back, as no silence is run again.
+    pub weighed_mass_g: Option<f64>,
+}
+
+/// **Whether Retry must first hear `inspected=yes`**: a stop among `stops` that needs an
+/// inspection whose confirmation is not yet recorded (protocol.md, "After a stop or a reset": after
+/// any stop but a client's own or a lost link's, even after a restart). The machine asks it of its
+/// own stops at [`Sequence::retry`]; the firmware asks it of the stops config.json holds before
+/// `experiment retry id=<id>`, and answers `inspection_needed` while it holds without
+/// `inspected=yes`.
+pub fn inspection_needed(stops: &[StopRecord]) -> bool {
+    for record in stops {
+        if record.why.needs_inspection() && record.inspected_us.is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+// --- a window, from its planning to its analysis ------------------------------------------------
+
+/// **Which zero** a zero step takes: before the up leg, at the turn, or after the down leg, which
+/// also starts the next sweep (protocol.md, "Steps", step 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zero {
+    Before,
+    Turn,
+    After,
+}
+
+/// **Where a window is.**
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowStage {
+    /// Planned, not yet ordered: since `asked_us`, a recording's page asked for, or a zero quiet.
+    Opening { asked_us: i64 },
+    /// Ordered: the recording runs, or the zero averages; `started` once its start has passed.
+    Open { started: bool },
+    /// Its end has passed: its recordings and the record that closes its sums are awaited.
+    Over,
+}
+
+/// **What a window did in one pass**, for the step that holds it to act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowNews {
+    Nothing,
+    /// Ordered in this pass.
+    Opened,
+    /// Its start passed in this pass.
+    Started,
+    /// Its end passed in this pass.
+    Ended,
+    /// Its analysis can be made: over, its recordings back, its sums complete.
+    Complete,
+}
+
+/// **A window, from its planning to its analysis**: the window, what it records, where it is, its
+/// sums from the moment it is ordered, its recordings once back, and what its points.csv row will
+/// carry besides its means.
+#[derive(Debug)]
+struct WindowRun {
+    window: Window,
+    /// The positions recorded and whether the vibration sensor records; none for a zero.
+    microphones: Vec<Position>,
+    vibration: bool,
+    /// The points in its leg, for the recording page: 0 for the silence.
+    page_points: u32,
+    stage: WindowStage,
+    sums: Option<WindowSums>,
+    recordings: Option<RecordingsBack>,
+    /// Flags its row carries besides the window's own: `unsettled`, `in_range`, `aborted`.
+    flags: Flags,
+    /// The watch's excursions over a dwell, taken when the watch is disarmed; none otherwise.
+    excursions: Excursions,
+}
+
+impl WindowRun {
+    /// **A zero's window, quiet from `now_us`**: its times are set when it is ordered.
+    fn zero(kind: WindowKind, now_us: i64) -> WindowRun {
+        let start_us = now_us + WINDOW_DELAY_US;
+        WindowRun {
+            window: Window {
+                kind,
+                start_us,
+                end_us: start_us + ZERO_US,
+                recording: None,
+            },
+            microphones: Vec::new(),
+            vibration: false,
+            page_points: 0,
+            stage: WindowStage::Opening { asked_us: now_us },
+            sums: None,
+            recordings: None,
+            flags: Flags::none(),
+            excursions: Excursions::default(),
+        }
+    }
+
+    /// Whether it records: the silence or a dwell.
+    fn records(&self) -> bool {
+        self.window.kind.records()
+    }
+
+    /// **Whether its recordings are awaited**: a recording that asked for any.
+    fn expects_recordings(&self) -> bool {
+        self.records() && (!self.microphones.is_empty() || self.vibration)
+    }
+
+    /// Whether `Order::OpenWindow` has been given.
+    fn ordered(&self) -> bool {
+        match self.stage {
+            WindowStage::Opening { .. } => false,
+            WindowStage::Open { .. } | WindowStage::Over => true,
+        }
+    }
+
+    /// **Whether the card and the screen must be left alone**: from the plan to the end.
+    fn quiet(&self) -> bool {
+        match self.stage {
+            WindowStage::Opening { .. } | WindowStage::Open { .. } => true,
+            WindowStage::Over => false,
+        }
+    }
+
+    /// The telemetry line's `recording` while it records.
+    fn recording_now(&self) -> Option<u32> {
+        match self.stage {
+            WindowStage::Open { started: true } => self.window.recording,
+            WindowStage::Opening { .. } | WindowStage::Open { started: false } => None,
+            WindowStage::Over => None,
+        }
+    }
+
+    /// **This pass's samples into its sums**, once it is ordered: each counts or not by
+    /// window.rs's rules, which read each sample's own time.
+    fn feed(&mut self, observed: &Observed) {
+        let records = self.window.kind.records();
+        // `match &mut self.sums` lends the sums mutably to the arm: `Some(sums)` binds a
+        // `&mut WindowSums`, so they are fed where they live. Only the `sums` field is lent,
+        // which leaves `self.recordings` free to be set below.
+        let sums = match &mut self.sums {
+            Some(sums) => sums,
+            None => return,
+        };
+        // `if let` runs its block only when the pattern matches: here, when the pass brought a
+        // record. It is a `match` with one arm that does something and another that does
+        // nothing, written shorter.
+        if let Some(record) = &observed.record {
+            sums.add_record(record);
+        }
+        if let Some(sample) = &observed.speed {
+            sums.add_speed(sample);
+        }
+        if let Some(read) = &observed.room {
+            sums.add_room(read);
+        }
+        // The recordings come back once, in the pass the last of them does.
+        match (&observed.recordings, &self.recordings) {
+            (Some(back), None) if records => {
+                sums.add_recordings(back);
+                self.recordings = Some(back.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+// --- the steps ----------------------------------------------------------------------------------
+
+/// **The step the run is at**, one variant per row of the steps' table, each carrying what that
+/// step needs; then `Waiting`, `Done` and `Ended`, once it no longer runs.
+///
+/// An `enum` is as large as its largest variant, here a window with its sums, and Clippy suggests
+/// boxing it. A sequence holds one step, so a box would save nothing: the lint is allowed here.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug)]
+enum Step {
+    /// 0. The silence: its window, once planned.
+    Silence { run: Option<WindowRun> },
+    /// 1. Arming: `ordered` once `Order::Arm` has been given.
+    Arming { ordered: bool },
+    /// 2. The motor still before the zero before, since `since_us`.
+    Still { since_us: i64 },
+    /// 2, 4, 5. A zero's window.
+    Zero { which: Zero, run: WindowRun },
+    /// 3. A point's ramp.
+    Ramp { point: Point },
+    /// 3. A point's settle, its verdict once given, then its window's opening.
+    Settle {
+        point: Point,
+        test: SettleTest,
+        verdict: SettleVerdict,
+        opening: Option<WindowRun>,
+    },
+    /// 3. A point's dwell: its window, ordered.
+    Dwell { point: Point, run: WindowRun },
+    /// 4. The coast to the zero that follows: its 3 s at 0 counted from `still_since_us`.
+    ///
+    /// [`Sequence::still_since`] moves the count's start on; `None` until the coast's first
+    /// pass, which starts it.
+    Coast {
+        then: Zero,
+        still_since_us: Option<i64>,
+    },
+    /// After a stop: the banner; whether the stopped page is shown; whether config.json and the
+    /// flush have been ordered.
+    Waiting {
+        banner: String,
+        shown: bool,
+        written: bool,
+    },
+    /// The last sweep's zero after taken: config.json, the flush and the marker ordered at once.
+    Done,
+    /// **After `experiment end` or a card failure**: `written` once config.json, the flush and the
+    /// marker are ordered; `coasting` while a motor given zero throttle as the run ended coasts to
+    /// a stop, its disarming waiting for 3 s at 0 counted from the moment held, as a turn's are.
+    Ended {
+        written: bool,
+        coasting: Option<i64>,
+    },
+}
+
+impl Step {
+    /// **The step's window, taken out of it**: the silence's, a zero's, a dwell's, or a settle's
+    /// being opened. `self` is taken by value, so the step is used up and its window moves out.
+    fn into_window(self) -> Option<WindowRun> {
+        match self {
+            Step::Silence { run } => run,
+            Step::Zero { run, .. } | Step::Dwell { run, .. } => Some(run),
+            Step::Settle { opening, .. } => opening,
+            Step::Arming { .. }
+            | Step::Still { .. }
+            | Step::Ramp { .. }
+            | Step::Coast { .. }
+            | Step::Waiting { .. }
+            | Step::Done
+            | Step::Ended { .. } => None,
+        }
+    }
+}
+
+// --- the sequence -------------------------------------------------------------------------------
+
+/// **An experiment, running or waiting.** The fields are this module's own: the step, as an `enum`
+/// with one variant per row of the steps' table, each carrying what that step needs, stepped with
+/// a `match` and `std::mem::replace`, as recorder.rs steps its stages; and what the run keeps
+/// from step to step.
+#[derive(Debug)]
+pub struct Sequence {
+    begin: Begin,
+    step: Step,
+    /// The plan, for `remaining_s`; `None` if the setup's points were refused.
+    plan: Option<Plan>,
+    /// A sweep's legs as planned.
+    legs: Legs,
+    /// The leg under way and its targets.
+    leg: Option<Leg>,
+    targets: Vec<f32>,
+    /// The down leg's targets, made when the up leg ends: from the planned top, or from the last
+    /// point dwelled when a rule turned the leg.
+    down_targets: Vec<f32>,
+    /// The point under way, from its ramp to its dwell's end.
+    point: Option<Point>,
+    /// The last point dwelled in the up leg: the sweep's top when a rule turns the leg.
+    last_up_dwelled: Option<f32>,
+    /// The rule that turned this sweep's up leg, for the status line's flags.
+    turned: Option<TurnReason>,
+    /// The range rule turned the leg outside a dwell: the first zero after the turn carries
+    /// `in_range` on its row.
+    range_outside_dwell: bool,
+    /// Whether the silence's row and files were kept: until then, Retry and Retry by id record the
+    /// silence first.
+    silence_kept: bool,
+    /// The sweep under way and its attempt, from 1; 0 before the first.
+    sweep: u32,
+    attempt: u32,
+    sweeps_done: u32,
+    /// Recordings ordered so far, the silence the first.
+    recordings: u32,
+    /// This attempt's dwells done and planned, for `remaining_s`.
+    sweep_dwells: u32,
+    sweep_planned: u32,
+    /// Dwells done since the last arming, and when its first point began: the mean time a point
+    /// takes, for `remaining_s`, which a wait after a stop must not lengthen.
+    points_done: u32,
+    first_point_us: Option<i64>,
+    turning: Turning,
+    watch: Watch,
+    /// The positions still recorded: one that read only zeros through the silence is left out.
+    microphones: Vec<Position>,
+    /// The positions whose dwell recording read only zeros, warned of once, in
+    /// [`Position::ALL`]'s order.
+    silent_warned: [bool; 3],
+    /// The last zero, which every later window is reckoned from as its row is written.
+    last_zero: Option<ZeroReading>,
+    /// This attempt's zeros' mean counts, for `zero_drift`.
+    zero_means: Vec<f64>,
+    weighed_mass_g: Option<f64>,
+    stops: Vec<StopRecord>,
+    /// The motor's count of stops as last seen; `None` before the first pass.
+    motor_stops_seen: Option<u32>,
+    /// A stop the sequence ordered, until the motor's count shows it.
+    own_stop: Option<(StopReason, String)>,
+    /// **The window a stop left open**: it runs to its end and is kept, flagged `aborted`.
+    closing: Option<WindowRun>,
+    /// Whether the card is held against downloads.
+    card_held: bool,
+    /// A card write failed or the card filled: the run ends after the window in progress.
+    card_failed: bool,
+    /// Whether the first pass has been made.
+    started: bool,
+    /// The last dwell's line, for the recording page.
+    last_dwell: Option<DwellLine>,
+    /// The live speed and thrust, for the status line.
+    rpm: Option<f32>,
+    thrust_g: Option<f64>,
+}
+
+impl Sequence {
+    /// **The experiment begins**: its folder is made, so the silence first (or Arming, resumed).
+    pub fn new(mut begin: Begin) -> Sequence {
+        // `std::mem::take` moves the list out of `begin` and leaves an empty one in its place: the
+        // run keeps the one copy, which it adds its own stops to. `mut begin` lets the function
+        // change the value it was handed, which it owns.
+        let stops = std::mem::take(&mut begin.stops);
+        // Start refuses a leg of over 60 points; should one get here all the same, the run has
+        // no points rather than a panic.
+        let legs = match points::legs(&begin.setup.points) {
+            Ok(legs) => legs,
+            Err(_) => Legs {
+                up: Vec::new(),
+                down: Vec::new(),
+            },
+        };
+        // Start refused the plan's error already; should one get here, the status line has no
+        // time left to show.
+        let plan = match plan::plan(&begin.setup, &begin.parameters, begin.vibration) {
+            Ok(plan) => Some(plan),
+            Err(_) => None,
+        };
+        let turning = Turning::new(&begin.parameters);
+        let watch = Watch::new(&begin.parameters, begin.setup.kind);
+        let microphones = begin.parameters.positions();
+        let sweep_planned = (legs.up.len() + legs.down.len()) as u32;
+        // Retry by id: the interrupted sweep from its start as its next attempt, without a second
+        // silence; one whose silence was kept but whose first sweep had not begun starts that
+        // sweep; one whose silence was never kept -- the reset came before its files were
+        // queued -- records the silence first, as Start does.
+        let progress = match begin.resume {
+            Some(progress) => progress,
+            None => Progress::default(),
+        };
+        let (step, sweep, attempt) = match (begin.resume, progress.silence_kept, progress.sweep) {
+            (None, _, _) | (Some(_), false, _) => (Step::Silence { run: None }, 0, 0),
+            (Some(_), true, 0) => (Step::Arming { ordered: false }, 1, 1),
+            (Some(_), true, sweep) => {
+                (Step::Arming { ordered: false }, sweep, progress.attempt + 1)
+            }
+        };
+        let weighed_mass_g = begin.weighed_mass_g;
+        Sequence {
+            begin,
+            step,
+            plan,
+            legs,
+            leg: None,
+            targets: Vec::new(),
+            down_targets: Vec::new(),
+            point: None,
+            last_up_dwelled: None,
+            turned: None,
+            range_outside_dwell: false,
+            silence_kept: progress.silence_kept,
+            sweep,
+            attempt,
+            sweeps_done: progress.sweeps_done,
+            recordings: progress.recordings,
+            sweep_dwells: 0,
+            sweep_planned,
+            points_done: 0,
+            first_point_us: None,
+            turning,
+            watch,
+            microphones,
+            silent_warned: [false; 3],
+            last_zero: None,
+            zero_means: Vec::new(),
+            weighed_mass_g,
+            stops,
+            motor_stops_seen: None,
+            own_stop: None,
+            closing: None,
+            card_held: true,
+            card_failed: false,
+            started: false,
+            last_dwell: None,
+            rpm: None,
+            thrust_g: None,
+        }
+    }
+
+    /// **One step forward**: what the board saw in this pass in, what it must do out -- several
+    /// orders at once when a step needs them, as a dwell's end does (the row, the `dwell` line,
+    /// the save, the next ramp).
+    pub fn pass(&mut self, observed: &Observed) -> Vec<Order> {
+        let mut orders = Vec::new();
+        if !self.started {
+            self.first_pass(observed, &mut orders);
+        }
+        self.read_live(observed);
+        self.motor_stops(observed, &mut orders);
+        self.speed_refused(observed, &mut orders);
+        if observed.card_failed {
+            self.card_failed = true;
+        }
+        // A card that failed ends the run now, unless a window is under way: that one runs to
+        // its end first, and the run ends when it is analysed.
+        if self.card_failed && self.running() && !self.window_ordered() {
+            let coast_from_us = match self.motor_may_turn() {
+                true => Some(observed.now_us),
+                false => None,
+            };
+            self.step = self.end_for_the_card(coast_from_us, &mut orders);
+        }
+        self.close_window(observed, &mut orders);
+        // The step is moved out of `self` (see `take_step`): each arm then owns the step's values
+        // and gives back the step it ends in, as recorder.rs steps its stages.
+        self.step = match self.take_step() {
+            Step::Silence { run } => self.silence(run, observed, &mut orders),
+            Step::Arming { ordered } => self.arming(ordered, observed, &mut orders),
+            Step::Still { since_us } => self.still(since_us, observed),
+            Step::Zero { which, run } => self.zero(which, run, observed, &mut orders),
+            Step::Ramp { point } => self.ramp(point, observed, &mut orders),
+            Step::Settle {
+                point,
+                test,
+                verdict,
+                opening,
+            } => self.settle(point, test, verdict, opening, observed, &mut orders),
+            Step::Dwell { point, run } => self.dwell(point, run, observed, &mut orders),
+            Step::Coast {
+                then,
+                still_since_us,
+            } => self.coast(then, still_since_us, observed),
+            Step::Waiting {
+                banner,
+                shown,
+                written,
+            } => self.waiting(banner, shown, written, &mut orders),
+            Step::Done => Step::Done,
+            Step::Ended { written, coasting } => {
+                self.ended(written, coasting, observed, &mut orders)
+            }
+        };
+        self.release_card(observed, &mut orders);
+        orders
+    }
+
+    /// **`experiment retry [inspected=yes]`** while waiting: `inspection_needed` after a stop
+    /// that needs it and no `inspected`; `busy` while the stopped point's recording is still
+    /// being saved. Not waiting, it is refused with protocol.md's words for a command that cannot
+    /// act now -- `experiment_running` while the run goes, `refused` once it is over -- which its
+    /// row for `experiment retry`, naming only `inspection_needed`, does not list: proposed there.
+    pub fn retry(&mut self, inspected: bool, now_us: i64) -> Result<Vec<Order>, Refusal> {
+        let written = match &self.step {
+            Step::Waiting { written, .. } => *written,
+            Step::Done | Step::Ended { .. } => {
+                return Err(Refusal {
+                    code: "refused",
+                    text: "the experiment is over: retry acts on one waiting after a stop"
+                        .to_string(),
+                })
+            }
+            _ => {
+                return Err(Refusal {
+                    code: "experiment_running",
+                    text: "the experiment is running: retry acts on one waiting after a stop"
+                        .to_string(),
+                })
+            }
+        };
+        // The stopped point's recording is kept: it runs to its end and is written first.
+        if self.closing.is_some() || !written {
+            return Err(Refusal {
+                code: "busy",
+                text: "the stopped point's recording is still being saved".to_string(),
+            });
+        }
+        if inspection_needed(&self.stops) && !inspected {
+            return Err(Refusal {
+                code: "inspection_needed",
+                text: "unplug the charger, inspect the propeller, then retry with inspected=yes"
+                    .to_string(),
+            });
+        }
+        let mut orders = Vec::new();
+        self.confirm_inspections(now_us, &mut orders);
+        self.next_attempt();
+        self.own_stop = None;
+        orders.push(Order::Event {
+            kind: EventKind::Retry,
+            text: self.retry_words(),
+        });
+        if !self.card_held {
+            orders.push(Order::HoldCard);
+            self.card_held = true;
+        }
+        write_config(&mut orders);
+        orders.push(Order::Show(Page::Run));
+        // Without a silence kept, the silence comes first, the ESC still unarmed as it must be.
+        self.step = match self.silence_kept {
+            true => self.arm(&mut orders),
+            false => Step::Silence { run: None },
+        };
+        Ok(orders)
+    }
+
+    /// **`experiment end`**: while running, a stop for `client` first -- End while running is
+    /// proposed beside protocol.md, which names End after a stop only; then ended, config.json
+    /// `ended`, the marker removed, `event kind=ended`; disarmed at once, or, when the motor may be
+    /// turning, once it has coasted to 0. The card, free while the run waited, is held again
+    /// before the last writes.
+    pub fn end(&mut self, client: &str, now_us: i64) -> Vec<Order> {
+        let mut orders = Vec::new();
+        let coast_first = self.motor_may_turn();
+        match &self.step {
+            Step::Done | Step::Ended { .. } => return orders,
+            Step::Waiting { .. } => {}
+            _ => {
+                // Running: the client's stop first, as the STOP button's.
+                let value = client.to_string();
+                orders.push(Order::Stop {
+                    reason: StopReason::Client,
+                    value: value.clone(),
+                });
+                self.own_stop = Some((StopReason::Client, value.clone()));
+                let record = self.stop_record(WaitReason::Stopped(Stop {
+                    time_us: now_us,
+                    reason: StopReason::Client,
+                    value,
+                }));
+                self.stops.push(record);
+                let old = self.take_step();
+                self.keep_window(old.into_window());
+            }
+        }
+        // Released while the run waited, so that a download could run: config.json, the
+        // journal's rows and the marker must not be written under one.
+        if !self.card_held {
+            orders.push(Order::HoldCard);
+            self.card_held = true;
+        }
+        // The client's stop gave the zero throttle; a turning motor coasts before its disarming.
+        let coast_from_us = match coast_first {
+            true => Some(now_us),
+            false => None,
+        };
+        self.step = self.end_now(format!("ended by {client}"), coast_from_us, &mut orders);
+        orders
+    }
+
+    /// **`trip rule=<rule>`**, in a dwell: the rule fires with every consequence, the stop
+    /// `trip` with the rule as its value; `not_armed` outside a dwell.
+    pub fn trip(&mut self, rule: WatchRule, now_us: i64) -> Result<Vec<Order>, Refusal> {
+        let in_dwell = match &self.step {
+            Step::Dwell { run, .. } => run.stage == WindowStage::Open { started: true },
+            _ => false,
+        };
+        if !in_dwell || !self.watch.armed() {
+            return Err(Refusal {
+                code: "not_armed",
+                text: "trip acts in a dwell, while the watch is armed".to_string(),
+            });
+        }
+        let mut orders = Vec::new();
+        let value = rule.word().to_string();
+        orders.push(Order::Stop {
+            reason: StopReason::Trip,
+            value: value.clone(),
+        });
+        self.own_stop = Some((StopReason::Trip, value.clone()));
+        let stop = Stop {
+            time_us: now_us,
+            reason: StopReason::Trip,
+            value,
+        };
+        let old = self.take_step();
+        self.step = self.wait(
+            WaitReason::Stopped(stop),
+            None,
+            old.into_window(),
+            &mut orders,
+        );
+        Ok(orders)
+    }
+
+    /// The `experiment_state` reading.
+    pub fn state(&self) -> ExperimentState {
+        match self.step {
+            Step::Waiting { .. } => ExperimentState::Waiting,
+            Step::Done => ExperimentState::Done,
+            Step::Ended { .. } => ExperimentState::Ended,
+            _ => ExperimentState::Running,
+        }
+    }
+
+    /// config.json's `state`.
+    pub fn config_state(&self) -> ConfigState {
+        match self.state() {
+            ExperimentState::Done => ConfigState::Done,
+            ExperimentState::Ended => ConfigState::Ended,
+            // Waiting after a stop is still a running experiment on the card.
+            ExperimentState::Running | ExperimentState::Waiting | ExperimentState::Idle => {
+                ConfigState::Running
+            }
+        }
+    }
+
+    /// The status line's `phase`; `None` while not running.
+    pub fn phase(&self) -> Option<Phase> {
+        match &self.step {
+            Step::Silence { .. } => Some(Phase::Silence),
+            Step::Arming { .. } => Some(Phase::Arm),
+            Step::Still { .. } | Step::Zero { .. } => Some(Phase::Zero),
+            Step::Ramp { .. } => Some(Phase::Ramp),
+            // Settled, its window not yet planned: waiting for the last dwell's files.
+            Step::Settle {
+                verdict, opening, ..
+            } => match (verdict, opening) {
+                (SettleVerdict::Waiting, _) => Some(Phase::Settle),
+                (_, None) => Some(Phase::Save),
+                (_, Some(_)) => Some(Phase::Settle),
+            },
+            Step::Dwell { .. } => Some(Phase::Dwell),
+            Step::Coast { .. } => Some(Phase::Turn),
+            Step::Waiting { .. } | Step::Done | Step::Ended { .. } => None,
+        }
+    }
+
+    /// **The status line's experiment fields** at `now_us`.
+    pub fn status(&self, now_us: i64) -> RunStatus {
+        let mut flags = Flags::none();
+        if self.begin.setup.dry_run {
+            flags.insert(Flag::DryRun);
+        }
+        if self.watch.armed() {
+            flags.insert(Flag::WatchArmed);
+        }
+        match self.turned {
+            Some(TurnReason::Range) => flags.insert(Flag::InRange),
+            Some(TurnReason::Power) => flags.insert(Flag::NearPower),
+            Some(TurnReason::Unsettled) | None => {}
+        }
+        let (watch_rule, watch_percent) = match self.watch.nearest() {
+            Some(nearest) => (Some(nearest.rule), Some(nearest.percent)),
+            None => (None, None),
+        };
+        // Where the run is, or where it stopped; the target only while one is being driven.
+        let (point, target_rpm) = match (self.point, self.running()) {
+            (Some(point), true) => (Some(point.index), Some(point.target_rpm)),
+            (Some(point), false) => (Some(point.index), None),
+            (None, _) => (None, None),
+        };
+        let points = match self.leg {
+            Some(_) => Some(self.targets.len() as u32),
+            None => None,
+        };
+        let sweep = match self.sweep {
+            0 => None,
+            sweep => Some(sweep),
+        };
+        RunStatus {
+            experiment: Some(self.begin.id.clone()),
+            experiment_state: self.state(),
+            phase: self.phase(),
+            sweep,
+            sweeps: Some(self.begin.setup.sweeps),
+            leg: self.leg,
+            point,
+            points,
+            remaining_s: self.remaining_s(now_us),
+            target_rpm,
+            rpm: self.rpm,
+            thrust_g: self.thrust_g,
+            watch_rule,
+            watch_percent,
+            flags,
+        }
+    }
+
+    /// The telemetry line's `recording`: the recording in progress.
+    pub fn recording(&self) -> Option<u32> {
+        // The window a stop left open records to its end.
+        if let Some(run) = &self.closing {
+            return run.recording_now();
+        }
+        match &self.step {
+            Step::Silence { run: Some(run) } | Step::Dwell { run, .. } => run.recording_now(),
+            _ => None,
+        }
+    }
+
+    /// **Whether the card and the screen must be left alone**: a window is open or about to open.
+    /// The journal sends no flush and display.rs draws nothing while it holds -- nothing but the
+    /// recording page the machine asked for before the window, which is why the firmware must ask
+    /// this after [`Sequence::pass`] and before it sends a flush.
+    pub fn quiet(&self) -> bool {
+        // While a stop's window runs to its end, the step has no window of its own.
+        if let Some(run) = &self.closing {
+            return run.quiet();
+        }
+        match &self.step {
+            Step::Silence { run: Some(run) } | Step::Zero { run, .. } | Step::Dwell { run, .. } => {
+                run.quiet()
+            }
+            Step::Settle {
+                opening: Some(run), ..
+            } => run.quiet(),
+            _ => false,
+        }
+    }
+
+    /// **How far the experiment has gone**: config.json's `progress`. Asked before the first pass
+    /// of Retry by id, it says where the resumed run begins -- the attempt it runs, or sweep 0 for
+    /// the silence -- for config.json's `resumptions`
+    /// ([`json::Resumption`](crate::json::Resumption)).
+    pub fn progress(&self) -> Progress {
+        Progress {
+            silence_kept: self.silence_kept,
+            sweeps_done: self.sweeps_done,
+            sweep: self.sweep,
+            attempt: self.attempt,
+            recordings: self.recordings,
+        }
+    }
+
+    /// Every stop of the experiment, those it was begun with first: config.json's `stops`.
+    pub fn stops(&self) -> &[StopRecord] {
+        &self.stops
+    }
+
+    /// **The positions still recorded**, config.json's `microphones`: the parameters' own, less
+    /// any microphone that read only zeros through the silence, which is not recorded for the rest
+    /// of the run: no files of zeros, its columns empty.
+    pub fn microphones(&self) -> &[Position] {
+        &self.microphones
+    }
+
+    /// The stopped page's sentence while waiting; `None` otherwise.
+    pub fn banner(&self) -> Option<String> {
+        match &self.step {
+            Step::Waiting { banner, .. } => Some(banner.clone()),
+            _ => None,
+        }
+    }
+
+    /// **The propeller's weighed mass**, config.json's `weighed_mass_g`: as the cell weighed it
+    /// through the silence, else as Start or Retry by id brought it ([`Begin::weighed_mass_g`]);
+    /// `None` without the calibration.
+    pub fn weighed_mass_g(&self) -> Option<f64> {
+        self.weighed_mass_g
+    }
+
+    /// The setup it runs.
+    pub fn setup(&self) -> &Setup {
+        &self.begin.setup
+    }
+
+    /// Its id.
+    pub fn id(&self) -> &str {
+        &self.begin.id
+    }
+
+    // --- each pass ------------------------------------------------------------------------------
+
+    /// **The first pass**: the motor's count of stops taken as it stands, so only later stops
+    /// count; `event kind=start`, or for Retry by id the page, the inspections it was begun with
+    /// confirmed (`event kind=inspected`), `event kind=retry` and config.json.
+    fn first_pass(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
+        self.started = true;
+        self.motor_stops_seen = Some(observed.motor.stops);
+        match self.begin.resume {
+            None => orders.push(Order::Event {
+                kind: EventKind::Start,
+                text: self.start_words(),
+            }),
+            Some(_) => {
+                orders.push(Order::Show(Page::Run));
+                // The firmware began Retry by id with `inspected=yes` wherever an inspection was
+                // asked for: confirmed at the retry's moment.
+                self.confirm_inspections(self.begin.now_us, orders);
+                orders.push(Order::Event {
+                    kind: EventKind::Retry,
+                    text: format!("{}, after a reset", self.retry_words()),
+                });
+                write_config(orders);
+                // Interrupted after its last sweep's zero after: nothing is left to run.
+                if self.sweeps_done >= self.begin.setup.sweeps {
+                    self.step = self.done(orders);
+                }
+            }
+        }
+    }
+
+    /// **The live speed and thrust**, for the status line.
+    fn read_live(&mut self, observed: &Observed) {
+        if let Some(sample) = &observed.speed {
+            self.rpm = Some(sample.rpm);
+        }
+        if let Some((_, thrust_g)) = self.thrust_sample(observed) {
+            self.thrust_g = Some(thrust_g);
+        }
+    }
+
+    /// **A stop the motor counted**: the sequence's own, ordered in an earlier pass, or one of the
+    /// motor's -- a limit, the heartbeat, a client's `stop` -- which makes the run wait.
+    fn motor_stops(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
+        let count = observed.motor.stops;
+        let seen = match self.motor_stops_seen {
+            Some(seen) => seen,
+            None => {
+                self.motor_stops_seen = Some(count);
+                return;
+            }
+        };
+        self.motor_stops_seen = Some(count);
+        // The same count, or one that went back as after motor.rs started again: no new stop.
+        if count <= seen {
+            return;
+        }
+        let stop = match &observed.motor.last_stop {
+            Some(stop) => stop.clone(),
+            None => return,
+        };
+        let own = match &self.own_stop {
+            Some((reason, value)) => *reason == stop.reason && *value == stop.value,
+            None => false,
+        };
+        if own {
+            self.own_stop = None;
+            return;
+        }
+        match &self.step {
+            // Over: nothing more to tell.
+            Step::Done | Step::Ended { .. } => {}
+            // Already waiting: kept for config.json and for the inspection it may ask.
+            Step::Waiting { .. } => {
+                let record = self.stop_record(WaitReason::Stopped(stop));
+                self.stops.push(record);
+            }
+            _ => {
+                let old = self.take_step();
+                self.step = self.wait(WaitReason::Stopped(stop), None, old.into_window(), orders);
+            }
+        }
+    }
+
+    /// **A speed motor.rs refused** (proposed beside protocol.md, which does not cover it):
+    /// motor.rs keeps the target it had, so the run cannot follow its steps, and a ramp would wait
+    /// for a set point that never comes, the motor turning at the last point unwatched. The
+    /// frames are stopped -- `disarm` is the one order motor.rs never refuses, and a zero could
+    /// be refused as the speed was, as `speed` checks `pole_pairs` and the cap before it looks at
+    /// the target; without frames, AM32's signal-loss failsafe stops a turning motor, as after
+    /// `esc_runaway` (protocol.md, "A stop") -- and the run waits, no inspection asked: nothing
+    /// failed on the stand. A run that has ended already only has its disarming brought forward.
+    fn speed_refused(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
+        let refusal = match &observed.motor.speed_failed {
+            Some(refusal) => refusal,
+            None => return,
+        };
+        match &self.step {
+            // Waiting or done: no speed was ordered, nothing to act on.
+            Step::Waiting { .. } | Step::Done => {}
+            Step::Ended { written, coasting } => {
+                if coasting.is_some() {
+                    orders.push(Order::Disarm);
+                    self.step = Step::Ended {
+                        written: *written,
+                        coasting: None,
+                    };
+                }
+            }
+            _ => {
+                orders.push(Order::Disarm);
+                let why = WaitReason::SpeedRefused {
+                    time_us: observed.now_us,
+                    code: refusal.code.to_string(),
+                };
+                let old = self.take_step();
+                self.step = self.wait(why, None, old.into_window(), orders);
+            }
+        }
+    }
+
+    /// **The window a stop left open**: fed until it is over and its recordings are back, then
+    /// kept -- its row flagged `aborted`, its files saved.
+    fn close_window(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
+        // `Option::take` moves the window out and leaves `None`: the window is owned here, and
+        // put back if it is not yet complete.
+        let mut run = match self.closing.take() {
+            Some(run) => run,
+            None => return,
+        };
+        match self.advance_window(&mut run, observed, orders) {
+            WindowNews::Complete => self.keep_files(run, orders),
+            WindowNews::Nothing | WindowNews::Opened | WindowNews::Started | WindowNews::Ended => {
+                self.closing = Some(run)
+            }
+        }
+    }
+
+    /// **The card released**, once the run waits or has finished, its last card jobs given in an
+    /// earlier pass and done: the card's idleness this pass cannot yet count this pass's jobs.
+    fn release_card(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
+        if !self.card_held || self.closing.is_some() {
+            return;
+        }
+        let finished = match &self.step {
+            Step::Waiting { written, .. } => *written,
+            Step::Done => true,
+            Step::Ended { written, .. } => *written,
+            _ => false,
+        };
+        if !finished || !observed.card_idle {
+            return;
+        }
+        for order in orders.iter() {
+            if is_card_order(order) {
+                return;
+            }
+        }
+        orders.push(Order::ReleaseCard);
+        self.card_held = false;
+    }
+
+    // --- the steps ------------------------------------------------------------------------------
+
+    /// **0. The silence**: its page asked once the card is idle, its window ordered once drawn;
+    /// then the propeller weighed, a microphone that read only zeros left out, the row, config.json
+    /// and the files, and the first sweep armed.
+    fn silence(
+        &mut self,
+        run: Option<WindowRun>,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let mut run = match run {
+            Some(run) => run,
+            None => {
+                let run = self.ask_page(WindowKind::Silence, 0, observed, orders);
+                return Step::Silence { run };
+            }
+        };
+        match self.advance_window(&mut run, observed, orders) {
+            WindowNews::Opened => {
+                orders.push(Order::Event {
+                    kind: EventKind::Silence,
+                    text: format!("the silence, {} s", self.begin.setup.dwell_s),
+                });
+                Step::Silence { run: Some(run) }
+            }
+            WindowNews::Ended => {
+                orders.push(Order::Show(Page::Run));
+                Step::Silence { run: Some(run) }
+            }
+            WindowNews::Complete => {
+                // The first sweep's first attempt begins here, and the config.json written ahead
+                // of the silence's files says so: a reset in the sweep then resumes it as attempt
+                // 2, whose files no name of attempt 1's can be.
+                self.sweep = 1;
+                self.attempt = 1;
+                self.keep_files(run, orders);
+                if self.card_failed {
+                    return self.end_for_the_card(None, orders);
+                }
+                orders.push(Order::Event {
+                    kind: EventKind::Sweep,
+                    text: self.sweep_words(),
+                });
+                self.arm(orders)
+            }
+            WindowNews::Nothing | WindowNews::Started => Step::Silence { run: Some(run) },
+        }
+    }
+
+    /// **1. Arming**: the order given, then armed, or failed. An arming that fails inside a run
+    /// is not covered by protocol.md; proposed: the run waits, no inspection asked, as nothing
+    /// turned.
+    fn arming(&mut self, ordered: bool, observed: &Observed, orders: &mut Vec<Order>) -> Step {
+        if !ordered {
+            return self.arm(orders);
+        }
+        if let Some(refusal) = &observed.motor.arm_failed {
+            let why = WaitReason::NotArmed {
+                time_us: observed.now_us,
+                code: refusal.code.to_string(),
+            };
+            return self.wait(why, None, None, orders);
+        }
+        match observed.motor.state {
+            MotorState::Armed => Step::Still {
+                since_us: observed.now_us,
+            },
+            MotorState::Idle | MotorState::Arming | MotorState::Run | MotorState::Stopped => {
+                Step::Arming { ordered: true }
+            }
+        }
+    }
+
+    /// **2. Still**: 3 s with the speed at 0, counted again from any speed read above it; then
+    /// the zero before.
+    fn still(&mut self, since_us: i64, observed: &Observed) -> Step {
+        let now_us = observed.now_us;
+        let mut since_us = since_us;
+        match &observed.speed {
+            Some(sample) if sample.rpm > 0.0 => since_us = now_us,
+            _ => {}
+        }
+        match now_us - since_us >= STILL_US {
+            true => self.zero_step(Zero::Before, now_us),
+            false => Step::Still { since_us },
+        }
+    }
+
+    /// **A zero's window**: ordered once the card is idle; its row, the new zero, and what
+    /// follows it.
+    fn zero(
+        &mut self,
+        which: Zero,
+        mut run: WindowRun,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        match self.advance_window(&mut run, observed, orders) {
+            WindowNews::Ended => {
+                // The run page, frozen through the zero, is drawn again.
+                orders.push(Order::Show(Page::Run));
+                Step::Zero { which, run }
+            }
+            WindowNews::Complete => self.zero_done(which, run, orders),
+            WindowNews::Nothing | WindowNews::Opened | WindowNews::Started => {
+                Step::Zero { which, run }
+            }
+        }
+    }
+
+    /// **3. Ramp**: until the set point reaches the target; the range rule turns the up leg on
+    /// the way, the ramp stopped.
+    fn ramp(&mut self, point: Point, observed: &Observed, orders: &mut Vec<Order>) -> Step {
+        // The time a point takes is counted from the first point's ramp, for `remaining_s`.
+        if self.first_point_us.is_none() {
+            self.first_point_us = Some(observed.now_us);
+        }
+        if point.leg == Leg::Up && self.range_rule(observed) {
+            self.range_outside_dwell = true;
+            return self.end_up_leg(&[TurnReason::Range], orders);
+        }
+        let motor = &observed.motor;
+        let reached = (motor.target_rpm - point.target_rpm).abs() <= REACHED_RPM
+            && (motor.set_point_rpm - point.target_rpm).abs() <= REACHED_RPM;
+        match reached {
+            true => {
+                // The settle begins: its samples seed the watch.
+                self.watch.settling(observed.now_us);
+                Step::Settle {
+                    point,
+                    test: SettleTest::new(point.target_rpm, observed.now_us),
+                    verdict: SettleVerdict::Waiting,
+                    opening: None,
+                }
+            }
+            false => Step::Ramp { point },
+        }
+    }
+
+    /// **3. Settle**: the test fed until its verdict -- settled, or unsettled at 15 s, when the
+    /// target is sent again -- then the dwell's window planned once the last save is home and the
+    /// card idle (`phase=save` meanwhile), and ordered once its page is drawn.
+    fn settle(
+        &mut self,
+        point: Point,
+        mut test: SettleTest,
+        verdict: SettleVerdict,
+        opening: Option<WindowRun>,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let now_us = observed.now_us;
+        if let Some(sample) = &observed.speed {
+            test.add(sample);
+        }
+        // The settle's samples seed the watch, whatever their times: none can fire before it is
+        // armed.
+        let _seeding = self.watch_samples(observed, i64::MIN, i64::MAX);
+        if point.leg == Leg::Up && self.range_rule(observed) {
+            // The recording page was asked for: back to the run page.
+            if opening.is_some() {
+                orders.push(Order::Show(Page::Run));
+            }
+            self.range_outside_dwell = true;
+            return self.end_up_leg(&[TurnReason::Range], orders);
+        }
+        // The verdict, once given, holds.
+        let mut verdict = verdict;
+        if verdict == SettleVerdict::Waiting {
+            verdict = test.verdict(now_us);
+            if verdict == SettleVerdict::Unsettled {
+                orders.push(Order::Speed(point.target_rpm));
+            }
+        }
+        if verdict == SettleVerdict::Waiting {
+            return Step::Settle {
+                point,
+                test,
+                verdict,
+                opening,
+            };
+        }
+        match opening {
+            None => {
+                let points = self.targets.len() as u32;
+                let opening = self.ask_page(WindowKind::Dwell(point), points, observed, orders);
+                Step::Settle {
+                    point,
+                    test,
+                    verdict,
+                    opening,
+                }
+            }
+            Some(mut run) => match self.advance_window(&mut run, observed, orders) {
+                WindowNews::Opened => {
+                    if verdict == SettleVerdict::Unsettled {
+                        run.flags.insert(Flag::Unsettled);
+                    }
+                    Step::Dwell { point, run }
+                }
+                WindowNews::Nothing
+                | WindowNews::Started
+                | WindowNews::Ended
+                | WindowNews::Complete => Step::Settle {
+                    point,
+                    test,
+                    verdict,
+                    opening: Some(run),
+                },
+            },
+        }
+    }
+
+    /// **3. Dwell**: the watch armed from the window's start to its end; the range rule marks
+    /// the point and turns the leg after it; the watch's firing is a stop. Once analysed: the
+    /// row, the `dwell` line, the save, and the next point or the turn.
+    ///
+    /// **Each sample reaches the watch by its own time** (protocol.md, "The watch": "in a dwell
+    /// only"), not by the pass that brings it: a cell sample is ready tens of milliseconds before
+    /// the record that carries it, so one pass can hold samples from both sides of an edge.
+    /// Before the window's start a sample still seeds the medians; inside `[start_us, end_us)` it
+    /// is judged, the watch armed at the start in the pass that reaches it, between the two; after
+    /// the end it is no part of the dwell, and cannot stop it or flag its row `aborted`.
+    fn dwell(
+        &mut self,
+        point: Point,
+        mut run: WindowRun,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let start_us = run.window.start_us;
+        let end_us = run.window.end_us;
+        if run.stage == (WindowStage::Open { started: false }) {
+            let _seeding = self.watch_samples(observed, i64::MIN, start_us);
+            if observed.now_us >= start_us {
+                let settled = !run.flags.contains(Flag::Unsettled);
+                self.watch.arm(start_us, point.target_rpm, settled);
+            }
+        }
+        // Armed from the pass that reaches the start to the pass that reaches the end, which
+        // disarms it below once this pass's samples inside the window are judged.
+        if self.watch.armed() {
+            // A rule that fires is a stop: the sequence's own, the dwell kept to its end.
+            if let Some(fired) = self.watch_samples(observed, start_us, end_us) {
+                let reason = StopReason::Watch(fired.rule);
+                let value = watch::stop_value(&fired);
+                orders.push(Order::Stop {
+                    reason,
+                    value: value.clone(),
+                });
+                self.own_stop = Some((reason, value.clone()));
+                let stop = Stop {
+                    time_us: observed.now_us,
+                    reason,
+                    value,
+                };
+                return self.wait(WaitReason::Stopped(stop), Some(fired), Some(run), orders);
+            }
+        }
+        // The range rule in a dwell: the dwell finishes, then the leg turns.
+        if point.leg == Leg::Up && self.range_rule(observed) {
+            run.flags.insert(Flag::InRange);
+        }
+        match self.advance_window(&mut run, observed, orders) {
+            WindowNews::Ended => {
+                run.excursions = self.watch.disarm();
+                orders.push(Order::Show(Page::Run));
+                Step::Dwell { point, run }
+            }
+            WindowNews::Complete => self.dwell_done(point, run, observed.now_us, orders),
+            // The watch was armed above, in the pass that reached the start.
+            WindowNews::Nothing | WindowNews::Opened | WindowNews::Started => {
+                Step::Dwell { point, run }
+            }
+        }
+    }
+
+    /// **4. Coast**: zero throttle given; once the speed has read 0 for 3 s, the zero.
+    fn coast(&mut self, then: Zero, still_since_us: Option<i64>, observed: &Observed) -> Step {
+        let counted_from_us = match still_since_us {
+            Some(since_us) => since_us,
+            None => observed.now_us,
+        };
+        let still_since_us = self.still_since(counted_from_us, observed);
+        match observed.now_us - still_since_us >= AFTER_COAST_US {
+            true => self.zero_step(then, observed.now_us),
+            false => Step::Coast {
+                then,
+                still_since_us: Some(still_since_us),
+            },
+        }
+    }
+
+    /// **Where a coast's 3 s at 0 count from**, moved on by this pass's speed: from the coast's
+    /// start, then from the record after each speed read above 0 -- the one that brings the first
+    /// read of 0, protocol.md's "once the speed reads 0, 3 s more" ("Steps", step 4).
+    ///
+    /// **A pass without a speed counts as still**, as [`Sequence::still`]'s 3 s do. The speed
+    /// comes with the ESC's replies, and at zero throttle no limit stops a motor whose ESC has
+    /// fallen silent (`esc_silent` and `no_rotation` need a throttle above zero): counted only
+    /// from a read of 0, such a coast would hold the run in `phase=turn` for ever. A motor whose
+    /// replies stop while it still turns has been coasting for 3 s since its last read -- a coast
+    /// halves the speed in 0.3 s (protocol.md, "A stop") -- before it is taken as still.
+    fn still_since(&self, still_since_us: i64, observed: &Observed) -> i64 {
+        match &observed.speed {
+            Some(sample) if sample.rpm > 0.0 => {
+                sample.time_us + self.begin.parameters.telemetry_period_us()
+            }
+            _ => still_since_us,
+        }
+    }
+
+    /// **Waiting**: the stopped page once the recording has ended, config.json and the flush once
+    /// it is kept.
+    fn waiting(
+        &mut self,
+        banner: String,
+        shown: bool,
+        written: bool,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let mut shown = shown;
+        let mut written = written;
+        let recording_over = match &self.closing {
+            Some(run) => !run.quiet(),
+            None => true,
+        };
+        if recording_over && !shown {
+            orders.push(Order::Show(Page::Stopped {
+                banner: banner.clone(),
+            }));
+            shown = true;
+        }
+        if self.closing.is_none() && !written {
+            write_config(orders);
+            orders.push(Order::Flush);
+            written = true;
+        }
+        Step::Waiting {
+            banner,
+            shown,
+            written,
+        }
+    }
+
+    /// **Ended**: the last writes, once the window a stop left open is kept; the disarming, once a
+    /// motor that was turning has read 0 for 3 s, as a turn's coast counts them.
+    fn ended(
+        &mut self,
+        written: bool,
+        coasting: Option<i64>,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let coasting = match coasting {
+            Some(still_since_us) => {
+                let still_since_us = self.still_since(still_since_us, observed);
+                match observed.now_us - still_since_us >= AFTER_COAST_US {
+                    true => {
+                        orders.push(Order::Disarm);
+                        None
+                    }
+                    false => Some(still_since_us),
+                }
+            }
+            None => None,
+        };
+        let mut written = written;
+        if !written && self.closing.is_none() {
+            finishing_writes(orders);
+            written = true;
+        }
+        Step::Ended { written, coasting }
+    }
+
+    // --- the transitions ------------------------------------------------------------------------
+
+    /// **The step moved out of the sequence**, so that a function can own it and hand back the
+    /// step that follows. `std::mem::replace` moves the value out of `self.step` and leaves
+    /// another in its place, as a field cannot be left empty: a finished step, which orders
+    /// nothing, and which every caller replaces.
+    fn take_step(&mut self) -> Step {
+        std::mem::replace(
+            &mut self.step,
+            Step::Ended {
+                written: true,
+                coasting: None,
+            },
+        )
+    }
+
+    /// **The attempt a Retry runs**: the stopped sweep's next, or the first sweep's first after a
+    /// silence kept but stopped before the sweep began. Without a silence kept the silence comes
+    /// first and the first sweep is begun after it, as at Start.
+    fn next_attempt(&mut self) {
+        match (self.silence_kept, self.sweep) {
+            (false, _) => {}
+            (true, 0) => {
+                self.sweep = 1;
+                self.attempt = 1;
+            }
+            (true, _) => self.attempt += 1,
+        }
+    }
+
+    /// **The motor asked to arm** for an attempt: the speed cap the top × 1.03, zero throttle
+    /// only in a dry run, where the motor never turns. The attempt's counts start again, and so
+    /// does the mean time a point takes.
+    fn arm(&mut self, orders: &mut Vec<Order>) -> Step {
+        self.leg = None;
+        self.point = None;
+        self.turned = None;
+        self.range_outside_dwell = false;
+        self.zero_means.clear();
+        self.sweep_dwells = 0;
+        self.sweep_planned = (self.legs.up.len() + self.legs.down.len()) as u32;
+        // The time a point takes is measured afresh: a wait after a stop is no point's time.
+        self.points_done = 0;
+        self.first_point_us = None;
+        orders.push(Order::Arm {
+            speed_cap_rpm: self.begin.setup.points.top_rpm * SPEED_CAP_SHARE,
+            zero_only: self.begin.setup.dry_run,
+        });
+        Step::Arming { ordered: true }
+    }
+
+    /// **A zero's step**, quiet from `now_us`.
+    fn zero_step(&self, which: Zero, now_us: i64) -> Step {
+        let kind = match which {
+            Zero::Before => WindowKind::ZeroBefore {
+                sweep: self.sweep,
+                attempt: self.attempt,
+            },
+            Zero::Turn => WindowKind::ZeroTurn {
+                sweep: self.sweep,
+                attempt: self.attempt,
+            },
+            Zero::After => WindowKind::ZeroAfter {
+                sweep: self.sweep,
+                attempt: self.attempt,
+            },
+        };
+        Step::Zero {
+            which,
+            run: WindowRun::zero(kind, now_us),
+        }
+    }
+
+    /// **A zero analysed**: its row, `zero_drift` judged at the zero after, the new zero line;
+    /// then the up leg, the down leg, the next sweep or done.
+    fn zero_done(&mut self, which: Zero, run: WindowRun, orders: &mut Vec<Order>) -> Step {
+        let means = self.means_of(&run);
+        let mut flags = Flags::none();
+        if let Some(mean) = means.cell_mean {
+            self.zero_means.push(mean);
+        }
+        // The sweep's zeros more than 0.1 g apart flag the zero after (protocol.md, step 5).
+        let drifted = match (which, self.begin.parameters.counts_per_gram) {
+            (Zero::After, Some(counts_per_gram)) => {
+                window::zero_drift(&self.zero_means, counts_per_gram)
+            }
+            _ => false,
+        };
+        if drifted {
+            flags.insert(Flag::ZeroDrift);
+        }
+        // A leg the range rule turned outside a dwell has no row of that point: the first zero
+        // after the turn says so -- the zero at the turn, or the zero after when the leg turned
+        // before its first dwell and has no down leg -- and only that one.
+        if self.range_outside_dwell && which != Zero::Before {
+            flags.insert(Flag::InRange);
+            self.range_outside_dwell = false;
+        }
+        orders.push(Order::PointsRow(self.row(&run, means, flags)));
+        if drifted {
+            orders.push(Order::Event {
+                kind: EventKind::ZeroDrift,
+                text: format!(
+                    "{}: the zeros are more than 0.1 g apart",
+                    self.sweep_words()
+                ),
+            });
+        }
+        self.last_zero = Some(ZeroReading::from_means(&means));
+        // At a zero the motor is still.
+        if self.card_failed {
+            return self.end_for_the_card(None, orders);
+        }
+        match which {
+            Zero::Before => self.start_up_leg(orders),
+            Zero::Turn => self.start_down_leg(orders),
+            Zero::After => self.sweep_done(means.cell_mean, orders),
+        }
+    }
+
+    /// **A sweep's zero after taken**: done after the last sweep; else this zero starts the next
+    /// sweep (protocol.md, step 5), whose up leg climbs to the planned top again.
+    fn sweep_done(&mut self, zero_cell_mean: Option<f64>, orders: &mut Vec<Order>) -> Step {
+        self.sweeps_done += 1;
+        if self.sweep >= self.begin.setup.sweeps {
+            return self.done(orders);
+        }
+        self.sweep += 1;
+        self.attempt = 1;
+        self.sweep_dwells = 0;
+        self.sweep_planned = (self.legs.up.len() + self.legs.down.len()) as u32;
+        self.zero_means.clear();
+        if let Some(mean) = zero_cell_mean {
+            self.zero_means.push(mean);
+        }
+        // The new sweep and its attempt on the card before any of its files.
+        write_config(orders);
+        orders.push(Order::Event {
+            kind: EventKind::Sweep,
+            text: self.sweep_words(),
+        });
+        self.start_up_leg(orders)
+    }
+
+    /// **The up leg begins**: its targets, the turning rules counted afresh, its first ramp.
+    fn start_up_leg(&mut self, orders: &mut Vec<Order>) -> Step {
+        self.leg = Some(Leg::Up);
+        self.targets = self.legs.up.clone();
+        self.turning.new_leg();
+        self.last_up_dwelled = None;
+        self.turned = None;
+        self.range_outside_dwell = false;
+        // `first().copied()` would be shorter; the match says what each case does.
+        match self.targets.first() {
+            Some(&target_rpm) => self.ramp_to(
+                Point {
+                    sweep: self.sweep,
+                    attempt: self.attempt,
+                    leg: Leg::Up,
+                    index: 1,
+                    target_rpm,
+                },
+                orders,
+            ),
+            None => self.end_up_leg(&[], orders),
+        }
+    }
+
+    /// **The down leg begins**, from the top the up leg ended at.
+    fn start_down_leg(&mut self, orders: &mut Vec<Order>) -> Step {
+        self.leg = Some(Leg::Down);
+        self.targets = self.down_targets.clone();
+        match self.targets.first() {
+            Some(&target_rpm) => self.ramp_to(
+                Point {
+                    sweep: self.sweep,
+                    attempt: self.attempt,
+                    leg: Leg::Down,
+                    index: 1,
+                    target_rpm,
+                },
+                orders,
+            ),
+            None => self.begin_coast(Zero::After, orders),
+        }
+    }
+
+    /// **A point's ramp begins**: the target to the motor, `event kind=point`.
+    fn ramp_to(&mut self, point: Point, orders: &mut Vec<Order>) -> Step {
+        self.point = Some(point);
+        orders.push(Order::Speed(point.target_rpm));
+        orders.push(Order::Event {
+            kind: EventKind::Point,
+            text: self.point_words(&point),
+        });
+        Step::Ramp { point }
+    }
+
+    /// **After a dwell**: the next point of the leg, or its end.
+    fn next_point(&mut self, done: Point, orders: &mut Vec<Order>) -> Step {
+        // A point's index counts from 1, so the next point's target is at `done.index` from 0.
+        match self.targets.get(done.index as usize) {
+            // *Struct update syntax*: `..done` copies the fields not named -- the sweep, the
+            // attempt, the leg -- from the point just done.
+            Some(&target_rpm) => self.ramp_to(
+                Point {
+                    index: done.index + 1,
+                    target_rpm,
+                    ..done
+                },
+                orders,
+            ),
+            None => match done.leg {
+                Leg::Up => self.end_up_leg(&[], orders),
+                Leg::Down => self.begin_coast(Zero::After, orders),
+            },
+        }
+    }
+
+    /// **The up leg ends**, at its last point or turned by the rules in `reasons`: each rule's
+    /// event, the down leg made from the top -- the planned one, or the last point dwelled when a
+    /// rule turned it (protocol.md, "The range rule") -- then the coast and its zero, a turned leg
+    /// too: protocol.md's turn is "speed 0, the motor coasts ... then a zero", and the zero line
+    /// needs that zero. A down leg with no point goes straight to the zero after.
+    fn end_up_leg(&mut self, reasons: &[TurnReason], orders: &mut Vec<Order>) -> Step {
+        let at_rpm = match self.point {
+            Some(point) => point.target_rpm,
+            None => 0.0,
+        };
+        // `for &reason in reasons` takes each reason out of the slice by copy: the `&` in the
+        // pattern matches the reference the loop hands over.
+        for &reason in reasons {
+            // Two unsettled points have no event of their own in protocol.md.
+            if let Some(kind) = reason.event_kind() {
+                orders.push(Order::Event {
+                    kind,
+                    text: format!(
+                        "{}: {} at {:.0} RPM: the up leg turns",
+                        self.sweep_words(),
+                        rule_words(reason),
+                        at_rpm
+                    ),
+                });
+            }
+        }
+        if let Some(&reason) = reasons.first() {
+            self.turned = Some(reason);
+        }
+        self.down_targets = match (reasons.is_empty(), self.last_up_dwelled) {
+            (true, _) => self.legs.down.clone(),
+            (false, Some(top_rpm)) => match points::down_leg(&self.begin.setup.points, top_rpm) {
+                Ok(targets) => targets,
+                Err(_) => Vec::new(),
+            },
+            (false, None) => Vec::new(),
+        };
+        self.sweep_planned = self.sweep_dwells + self.down_targets.len() as u32;
+        let top_words = match self.last_up_dwelled {
+            Some(top_rpm) => format!("the up leg ends at {top_rpm:.0} RPM"),
+            None => "the up leg ends before its first dwell".to_string(),
+        };
+        orders.push(Order::Event {
+            kind: EventKind::Turn,
+            text: format!("{}: {}", self.sweep_words(), top_words),
+        });
+        let then = match self.down_targets.is_empty() {
+            true => Zero::After,
+            false => Zero::Turn,
+        };
+        self.begin_coast(then, orders)
+    }
+
+    /// **The coast begins**: zero throttle, the motor coasting, still armed.
+    fn begin_coast(&mut self, then: Zero, orders: &mut Vec<Order>) -> Step {
+        self.point = None;
+        orders.push(Order::Speed(0.0));
+        Step::Coast {
+            then,
+            still_since_us: None,
+        }
+    }
+
+    /// **A dwell analysed**: the power rule and the two-unsettled rule judged on its means (up leg
+    /// only), its row, its `dwell` line, its save; then the turn, the next point, or the end
+    /// after a card failure, the motor coasting from `now_us` before its disarming.
+    fn dwell_done(
+        &mut self,
+        point: Point,
+        run: WindowRun,
+        now_us: i64,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let means = self.means_of(&run);
+        let unsettled = run.flags.contains(Flag::Unsettled);
+        let mut flags = Flags::none();
+        let mut reasons = Vec::new();
+        if run.flags.contains(Flag::InRange) {
+            reasons.push(TurnReason::Range);
+        }
+        if point.leg == Leg::Up {
+            if let Some(reason) = self.turning.dwell_done(&means, unsettled) {
+                flags.insert(reason.flag());
+                reasons.push(reason);
+            }
+        }
+        let row = self.row(&run, means, flags);
+        self.dwell_row(row, orders);
+        self.warn_of_silent_microphones(&run, orders);
+        self.save(&run, means.rpm, orders);
+        self.points_done += 1;
+        self.sweep_dwells += 1;
+        if point.leg == Leg::Up {
+            self.last_up_dwelled = Some(point.target_rpm);
+        }
+        if self.card_failed {
+            return self.end_for_the_card(Some(now_us), orders);
+        }
+        match reasons.is_empty() {
+            true => self.next_point(point, orders),
+            false => self.end_up_leg(&reasons, orders),
+        }
+    }
+
+    /// **Done**: disarmed, `event kind=done`, config.json, the flush and the marker removed; the
+    /// card released once they are written.
+    fn done(&mut self, orders: &mut Vec<Order>) -> Step {
+        self.point = None;
+        orders.push(Order::Disarm);
+        orders.push(Order::Event {
+            kind: EventKind::Done,
+            text: format!("done: {}", plural(self.sweeps_done, "sweep")),
+        });
+        finishing_writes(orders);
+        Step::Done
+    }
+
+    /// **Ended**, by a client or by the card: `event kind=ended`; config.json, the flush and the
+    /// marker once no window is left open; disarmed at once, or -- when zero throttle was just
+    /// given to a motor that may be turning, `coast_from_us` its moment -- once the motor has
+    /// read 0 for 3 s ([`Sequence::ended`]). Disarming in the pass that gives the zero could stop
+    /// the frames before one carried it, and the ESC would then hold its last throttle until its
+    /// signal-loss failsafe acts.
+    fn end_now(
+        &mut self,
+        words: String,
+        coast_from_us: Option<i64>,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let _excursions = self.watch.disarm();
+        if coast_from_us.is_none() {
+            orders.push(Order::Disarm);
+        }
+        orders.push(Order::Event {
+            kind: EventKind::Ended,
+            text: words,
+        });
+        let written = self.closing.is_none();
+        if written {
+            finishing_writes(orders);
+        }
+        Step::Ended {
+            written,
+            coasting: coast_from_us,
+        }
+    }
+
+    /// **The run ended by a card that failed** (protocol.md, `warning card`: "the experiment ends
+    /// after the dwell"): speed 0 when the motor may be turning, `coast_from_us` the moment, then
+    /// the coast and the disarming, as [`Sequence::end_now`] says.
+    fn end_for_the_card(&mut self, coast_from_us: Option<i64>, orders: &mut Vec<Order>) -> Step {
+        if coast_from_us.is_some() {
+            orders.push(Order::Speed(0.0));
+        }
+        self.end_now("the card failed".to_string(), coast_from_us, orders)
+    }
+
+    /// **The run waits**, after a stop or an order motor.rs refused: the stop recorded where the
+    /// run was, the window in progress kept to its end, `event kind=stopped` with the banner,
+    /// the stopped page's sentence made once in banner.rs; the stopped page and the files at once
+    /// when no window is open.
+    fn wait(
+        &mut self,
+        why: WaitReason,
+        fired: Option<Fired>,
+        window: Option<WindowRun>,
+        orders: &mut Vec<Order>,
+    ) -> Step {
+        let record = self.stop_record(why.clone());
+        self.stops.push(record);
+        self.keep_window(window);
+        let (target_rpm, point) = match self.point {
+            Some(point) => (Some(point.target_rpm), Some(point.index)),
+            None => (None, None),
+        };
+        let facts = BannerFacts {
+            why,
+            fired,
+            target_rpm,
+            sweep: self.sweep_if_begun(),
+            leg: self.leg,
+            point,
+        };
+        let banner = banner::banner(&facts);
+        orders.push(Order::Event {
+            kind: EventKind::Stopped,
+            text: banner.clone(),
+        });
+        self.waiting(banner, false, false, orders)
+    }
+
+    /// **The window in progress at a stop**: one still open runs to its end and is kept, flagged
+    /// `aborted` -- a dwell with the watch's excursions so far, none before its start, as the
+    /// watch only seeded until then; one already over, its recording whole, is kept as it is; one
+    /// not yet ordered is dropped. The watch stops either way.
+    fn keep_window(&mut self, window: Option<WindowRun>) {
+        let mut run = match window {
+            Some(run) => run,
+            None => {
+                let _excursions = self.watch.disarm();
+                return;
+            }
+        };
+        // `disarm` answers the excursions whatever the watch's stage, a rule that has just fired
+        // included, when `armed` already answers false.
+        match (run.stage, run.window.kind) {
+            (WindowStage::Opening { .. }, _) => {
+                let _excursions = self.watch.disarm();
+                return;
+            }
+            (WindowStage::Open { .. }, WindowKind::Dwell(_)) => {
+                run.excursions = self.watch.disarm();
+                run.flags.insert(Flag::Aborted);
+            }
+            (WindowStage::Open { .. }, _) => {
+                let _excursions = self.watch.disarm();
+                run.flags.insert(Flag::Aborted);
+            }
+            (WindowStage::Over, _) => {
+                let _excursions = self.watch.disarm();
+            }
+        }
+        self.closing = Some(run);
+    }
+
+    /// **A window's files kept** without a step to follow: the silence's (weighed, a silent
+    /// microphone left out), a dwell's row, line and files, a zero's row. Used for the silence and
+    /// for every window a stop left open. Once the silence is kept, no Retry and no Retry by id
+    /// records it again, so that its files are never written twice.
+    fn keep_files(&mut self, run: WindowRun, orders: &mut Vec<Order>) {
+        let means = self.means_of(&run);
+        match run.window.kind {
+            WindowKind::Silence => {
+                // The propeller weighed: the still cell's load less the moving mass, in place of
+                // the weighing at setup. Without the calibration there is nothing to weigh with,
+                // and the mass Start brought stays.
+                if let Some(mean) = means.cell_mean {
+                    if let Some(mass_g) = window::weighed_mass_g(mean, &self.begin.parameters) {
+                        self.weighed_mass_g = Some(mass_g);
+                    }
+                }
+                // A microphone that read only zeros through the silence is not recorded for the
+                // rest of the run: unplugged, or its lead broken (protocol.md, `warning
+                // microphone_silent`). The positions are gathered first, as `leave_out` changes
+                // `self` while `run` is still lent to the loop.
+                let mut silent = Vec::new();
+                if let Some(back) = &run.recordings {
+                    for level in &back.sound {
+                        if level.level_db.is_none() {
+                            silent.push(level.position);
+                        }
+                    }
+                }
+                for position in silent {
+                    self.leave_out(position, orders);
+                }
+                self.silence_kept = true;
+                orders.push(Order::PointsRow(self.row(&run, means, Flags::none())));
+                self.save(&run, means.rpm, orders);
+            }
+            WindowKind::Dwell(_) => {
+                let row = self.row(&run, means, Flags::none());
+                self.dwell_row(row, orders);
+                self.warn_of_silent_microphones(&run, orders);
+                self.save(&run, means.rpm, orders);
+            }
+            WindowKind::ZeroBefore { .. }
+            | WindowKind::ZeroTurn { .. }
+            | WindowKind::ZeroAfter { .. } => {
+                orders.push(Order::PointsRow(self.row(&run, means, Flags::none())));
+            }
+        }
+    }
+
+    /// **A dwell's row and its `dwell` line**, the line kept for the next recording page.
+    fn dwell_row(&mut self, row: PointsRow, orders: &mut Vec<Order>) {
+        orders.push(Order::PointsRow(row));
+        if let Some(line) = DwellLine::from_row(&row) {
+            orders.push(Order::DwellLine(line));
+            self.last_dwell = Some(line);
+        }
+    }
+
+    /// **A silent microphone left out** for the rest of the run: not asked for again, out of the
+    /// watch, and `warning microphone_silent` (protocol.md, "Other lines").
+    fn leave_out(&mut self, position: Position, orders: &mut Vec<Order>) {
+        let mut kept = Vec::new();
+        let mut was_kept = false;
+        for &recorded in &self.microphones {
+            match recorded == position {
+                true => was_kept = true,
+                false => kept.push(recorded),
+            }
+        }
+        if !was_kept {
+            return;
+        }
+        self.microphones = kept;
+        self.watch.leave_out(position);
+        orders.push(Order::Warning {
+            code: "microphone_silent",
+            text: format!(
+                "the {} microphone read only zeros through the silence: the run goes on without it",
+                position.word()
+            ),
+        });
+    }
+
+    /// **A dwell's microphone that read only zeros**, `warning microphone_silent` once a run for
+    /// each position. protocol.md defines the warning for the silence, where such a microphone is
+    /// left out; one that falls silent later -- a plug pulled, a lead broken, a loose contact that
+    /// may come back -- stays recorded, its file of zeros kept as the evidence (protocol.md, "Data
+    /// files": one WAV file per dwell and microphone) and its level empty in points.csv, which
+    /// keeps its zeros out of the analysis.
+    fn warn_of_silent_microphones(&mut self, run: &WindowRun, orders: &mut Vec<Order>) {
+        let back = match &run.recordings {
+            Some(back) => back,
+            None => return,
+        };
+        let where_words = match run.window.kind {
+            WindowKind::Dwell(point) => format!(
+                "sweep {}, {} leg, point {}",
+                point.sweep,
+                point.leg.word(),
+                point.index
+            ),
+            WindowKind::Silence
+            | WindowKind::ZeroBefore { .. }
+            | WindowKind::ZeroTurn { .. }
+            | WindowKind::ZeroAfter { .. } => return,
+        };
+        for level in &back.sound {
+            let index = level.position.index();
+            if level.level_db.is_some() || self.silent_warned[index] {
+                continue;
+            }
+            self.silent_warned[index] = true;
+            orders.push(Order::Warning {
+                code: "microphone_silent",
+                text: format!(
+                    "the {} microphone read only zeros through {where_words}: its file is kept, \
+                     check its plug and lead",
+                    level.position.word()
+                ),
+            });
+        }
+    }
+
+    /// **A recording's files to the card, config.json first.** Written before the files are
+    /// queued, config.json is never behind the card: after a reset it names every attempt and
+    /// recording whose files may be there, and Retry by id runs the next attempt, whose files
+    /// carry names of their own, and numbers its recordings past them. A reset between the two
+    /// jobs loses that one recording, protocol.md's "only an unwritten recording is lost".
+    fn save(&self, run: &WindowRun, rpm: Option<f64>, orders: &mut Vec<Order>) {
+        write_config(orders);
+        orders.push(Order::Save(self.save_of(run, rpm)));
+    }
+
+    // --- windows --------------------------------------------------------------------------------
+
+    /// **A recording's window planned and its page asked for**, once the last recording's buffers
+    /// are home and the card is idle; `None` until then.
+    fn ask_page(
+        &mut self,
+        kind: WindowKind,
+        points: u32,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> Option<WindowRun> {
+        if !observed.buffers_home || !observed.card_idle {
+            return None;
+        }
+        let window = self.planned_recording(kind, observed.now_us);
+        orders.push(Order::Show(Page::Recording {
+            window,
+            points,
+            last: self.last_dwell,
+        }));
+        Some(WindowRun {
+            window,
+            microphones: self.microphones.clone(),
+            vibration: self.begin.vibration,
+            page_points: points,
+            stage: WindowStage::Opening {
+                asked_us: observed.now_us,
+            },
+            sums: None,
+            recordings: None,
+            flags: Flags::none(),
+            excursions: Excursions::default(),
+        })
+    }
+
+    /// **A recording's window as its page shows it**: starting after the longest wait for the
+    /// page, a pass's slack and the recorder's delay, a dwell long, the next recording's number.
+    fn planned_recording(&self, kind: WindowKind, now_us: i64) -> Window {
+        let start_us = now_us + SCREEN_WAIT_US + PASS_SLACK_US + WINDOW_DELAY_US;
+        Window {
+            kind,
+            start_us,
+            end_us: start_us + self.begin.setup.dwell_s as i64 * SECOND_US,
+            recording: Some(self.recordings + 1),
+        }
+    }
+
+    /// **A window moved on by one pass**: ordered once it may open, fed while it is open, and
+    /// reported over, then complete. At most one step of the window per pass.
+    fn advance_window(
+        &mut self,
+        run: &mut WindowRun,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> WindowNews {
+        let now_us = observed.now_us;
+        match run.stage {
+            WindowStage::Opening { asked_us } => self.open_window(run, asked_us, observed, orders),
+            WindowStage::Open { started } => {
+                run.feed(observed);
+                match (
+                    started,
+                    now_us >= run.window.start_us,
+                    now_us >= run.window.end_us,
+                ) {
+                    (false, true, _) => {
+                        run.stage = WindowStage::Open { started: true };
+                        WindowNews::Started
+                    }
+                    (true, _, true) => {
+                        run.stage = WindowStage::Over;
+                        WindowNews::Ended
+                    }
+                    _ => WindowNews::Nothing,
+                }
+            }
+            WindowStage::Over => {
+                run.feed(observed);
+                let back = !run.expects_recordings() || run.recordings.is_some();
+                let complete = match &run.sums {
+                    Some(sums) => sums.complete(),
+                    None => true,
+                };
+                match back && complete {
+                    true => WindowNews::Complete,
+                    false => WindowNews::Nothing,
+                }
+            }
+        }
+    }
+
+    /// **A window ordered**, if it may open: a recording's page drawn or the wait for it over, the
+    /// card idle, a recording's buffers home. A recording whose planned start has come too close
+    /// -- the card or the buffers held it past its slack -- is planned again and its page asked
+    /// again, so the screen never shows another window; a zero's starts [`WINDOW_DELAY_US`] after
+    /// its order.
+    fn open_window(
+        &mut self,
+        run: &mut WindowRun,
+        asked_us: i64,
+        observed: &Observed,
+        orders: &mut Vec<Order>,
+    ) -> WindowNews {
+        let now_us = observed.now_us;
+        let records = run.records();
+        if records && !observed.screen_drawn && now_us < asked_us + SCREEN_WAIT_US {
+            return WindowNews::Nothing;
+        }
+        if !observed.card_idle || (records && !observed.buffers_home) {
+            return WindowNews::Nothing;
+        }
+        match records {
+            true => {
+                if now_us + WINDOW_DELAY_US > run.window.start_us {
+                    run.window = self.planned_recording(run.window.kind, now_us);
+                    run.stage = WindowStage::Opening { asked_us: now_us };
+                    orders.push(Order::Show(Page::Recording {
+                        window: run.window,
+                        points: run.page_points,
+                        last: self.last_dwell,
+                    }));
+                    return WindowNews::Nothing;
+                }
+                self.recordings += 1;
+            }
+            false => {
+                let duration_us = run.window.duration_us();
+                run.window.start_us = now_us + WINDOW_DELAY_US;
+                run.window.end_us = run.window.start_us + duration_us;
+            }
+        }
+        run.sums = Some(WindowSums::new(run.window, &self.begin.parameters));
+        run.stage = WindowStage::Open { started: false };
+        orders.push(Order::OpenWindow {
+            window: run.window,
+            microphones: run.microphones.clone(),
+            vibration: run.vibration,
+        });
+        WindowNews::Opened
+    }
+
+    /// **A window's means**, reckoned against the last zero as the row is written; the straight
+    /// line from zero to zero is the analyzer's.
+    fn means_of(&self, run: &WindowRun) -> Means {
+        // `as_ref` turns a `&Option<ZeroReading>` into an `Option<&ZeroReading>`: the zero is
+        // lent to the sums, not copied or moved.
+        match &run.sums {
+            Some(sums) => sums.means(self.last_zero.as_ref()),
+            None => Means::default(),
+        }
+    }
+
+    /// **A window's points.csv row**: its means, the flags gathered -- the window's, its sums',
+    /// those given -- `dry_run` in a dry run and `card_error` after a card failure.
+    fn row(&self, run: &WindowRun, means: Means, flags: Flags) -> PointsRow {
+        let mut flags = flags;
+        flags.merge(run.flags);
+        if let Some(sums) = &run.sums {
+            flags.merge(sums.flags());
+        }
+        if self.begin.setup.dry_run {
+            flags.insert(Flag::DryRun);
+        }
+        if self.card_failed {
+            flags.insert(Flag::CardError);
+        }
+        PointsRow {
+            window: run.window,
+            flags,
+            means,
+            watch: run.excursions,
+        }
+    }
+
+    /// **A recording's save**: each microphone's file and the vibration sensor's, with their
+    /// index.csv rows. The silence's recording of zeros is not kept, its microphone being left out
+    /// for the run; a dwell's is, as the evidence of a microphone that fell silent. The save is
+    /// ordered whatever it holds, as it gives every buffer back.
+    fn save_of(&self, run: &WindowRun, rpm: Option<f64>) -> Save {
+        let mut files = Vec::new();
+        let back = match &run.recordings {
+            Some(back) => back,
+            // Nothing came back: nothing to write, the buffers given back all the same.
+            None => {
+                return Save {
+                    window: run.window,
+                    files,
+                }
+            }
+        };
+        for level in &back.sound {
+            if level.level_db.is_none() && run.window.kind == WindowKind::Silence {
+                continue;
+            }
+            if let Some(file) = files::audio_path(&run.window.kind, level.position) {
+                let source = Source::Microphone(level.position);
+                files.push(saved_file(source, file, run.window, rpm));
+            }
+        }
+        if back.vibration.is_some() {
+            if let Some(file) = files::vibration_path(&run.window.kind) {
+                files.push(saved_file(Source::Vibration, file, run.window, rpm));
+            }
+        }
+        Save {
+            window: run.window,
+            files,
+        }
+    }
+
+    // --- samples --------------------------------------------------------------------------------
+
+    /// **The record's cell sample as thrust**, in g from the last zero, with the time it was
+    /// ready; `None` without a new sample, a zero or the calibration.
+    fn thrust_sample(&self, observed: &Observed) -> Option<(i64, f64)> {
+        let record = match &observed.record {
+            Some(record) => record,
+            None => return None,
+        };
+        let (time_us, raw) = match (record.cell_time_us, record.cell_raw) {
+            (Some(time_us), Some(raw)) => (time_us, raw),
+            _ => return None,
+        };
+        let zero_mean = match &self.last_zero {
+            Some(zero) => match zero.cell_mean {
+                Some(mean) => mean,
+                None => return None,
+            },
+            None => return None,
+        };
+        let counts_per_gram = match self.begin.parameters.counts_per_gram {
+            Some(counts_per_gram) => counts_per_gram,
+            None => return None,
+        };
+        Some((
+            time_us,
+            window::thrust_g(zero_mean, raw as f64, counts_per_gram),
+        ))
+    }
+
+    /// **The record's INA226 result as power**, V × I in W, with the time it was ready.
+    fn power_sample(&self, observed: &Observed) -> Option<(i64, f64)> {
+        let record = match &observed.record {
+            Some(record) => record,
+            None => return None,
+        };
+        match (
+            record.ina226_time_us,
+            record.ina226_bus_raw,
+            record.ina226_shunt_raw,
+        ) {
+            (Some(time_us), Some(bus_raw), Some(shunt_raw)) => {
+                let volts = window::volts(bus_raw);
+                let amperes = window::amperes(shunt_raw, self.begin.parameters.shunt_milliohm);
+                Some((time_us, volts * amperes))
+            }
+            _ => None,
+        }
+    }
+
+    /// **This pass's samples timed in `[from_us, until_us)` to the watch** -- thrust, power, each
+    /// microphone's blocks, the speed, each by its own time: when its cell sample or its INA226
+    /// result was ready, when its block ended, its record's -- seeding through a settle, watched
+    /// through a dwell: the first rule that fires.
+    fn watch_samples(&mut self, observed: &Observed, from_us: i64, until_us: i64) -> Option<Fired> {
+        // `contains` on a range `from..until` is `from <= time && time < until`.
+        let span = from_us..until_us;
+        let mut fired = None;
+        if let Some((time_us, thrust_g)) = self.thrust_sample(observed) {
+            if span.contains(&time_us) {
+                fired = first_fired(fired, self.watch.thrust(time_us, thrust_g));
+            }
+        }
+        if let Some((time_us, power_w)) = self.power_sample(observed) {
+            if span.contains(&time_us) {
+                fired = first_fired(fired, self.watch.power(time_us, power_w));
+            }
+        }
+        for block in &observed.sound_blocks {
+            if span.contains(&block.time_us) {
+                fired = first_fired(fired, self.watch.sound(block));
+            }
+        }
+        if let Some(sample) = &observed.speed {
+            if span.contains(&sample.time_us) {
+                fired = first_fired(fired, self.watch.speed(sample));
+            }
+        }
+        fired
+    }
+
+    /// **The range rule**, on the up leg: whether this pass's thrust sample turned it.
+    fn range_rule(&mut self, observed: &Observed) -> bool {
+        match self.thrust_sample(observed) {
+            Some((_, thrust_g)) => match self.turning.thrust(thrust_g) {
+                Some(TurnReason::Range) => true,
+                Some(TurnReason::Power) | Some(TurnReason::Unsettled) | None => false,
+            },
+            None => false,
+        }
+    }
+
+    // --- what the run reads back ----------------------------------------------------------------
+
+    /// Whether the run goes on: not waiting, done or ended.
+    fn running(&self) -> bool {
+        self.state() == ExperimentState::Running
+    }
+
+    /// Whether the step's window has been ordered: it runs to its end before a card failure ends
+    /// the run.
+    fn window_ordered(&self) -> bool {
+        match &self.step {
+            Step::Silence { run: Some(run) } | Step::Zero { run, .. } | Step::Dwell { run, .. } => {
+                run.ordered()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the motor may be turning: from a point's ramp to the coast's end.
+    fn motor_may_turn(&self) -> bool {
+        match &self.step {
+            Step::Ramp { .. } | Step::Settle { .. } | Step::Dwell { .. } | Step::Coast { .. } => {
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// **Each inspection asked for confirmed at `now_us`**, and `event kind=inspected` when there
+    /// was one: Retry heard `inspected=yes`, or the firmware asked for it before Retry by id.
+    fn confirm_inspections(&mut self, now_us: i64, orders: &mut Vec<Order>) {
+        if !inspection_needed(&self.stops) {
+            return;
+        }
+        // `&mut self.stops` lends each record mutably in turn, so it is changed in place.
+        for record in &mut self.stops {
+            if record.why.needs_inspection() && record.inspected_us.is_none() {
+                record.inspected_us = Some(now_us);
+            }
+        }
+        orders.push(Order::Event {
+            kind: EventKind::Inspected,
+            text: "the propeller was inspected".to_string(),
+        });
+    }
+
+    /// **A stop as config.json keeps it**, where the run was.
+    fn stop_record(&self, why: WaitReason) -> StopRecord {
+        let (attempt, point) = match (self.sweep, self.point) {
+            (0, _) => (None, None),
+            (_, Some(point)) => (Some(self.attempt), Some(point.index)),
+            (_, None) => (Some(self.attempt), None),
+        };
+        StopRecord {
+            why,
+            sweep: self.sweep_if_begun(),
+            attempt,
+            leg: self.leg,
+            point,
+            inspected_us: None,
+        }
+    }
+
+    /// The sweep under way; `None` before the first.
+    fn sweep_if_begun(&self) -> Option<u32> {
+        match self.sweep {
+            0 => None,
+            sweep => Some(sweep),
+        }
+    }
+
+    /// **The status line's `remaining_s`** while running: the points to come at the mean time a
+    /// point has taken, from plan.rs.
+    fn remaining_s(&self, now_us: i64) -> Option<u32> {
+        if !self.running() {
+            return None;
+        }
+        let plan = match &self.plan {
+            Some(plan) => plan,
+            None => return None,
+        };
+        let elapsed_us = match self.first_point_us {
+            Some(first_us) => now_us - first_us,
+            None => 0,
+        };
+        Some(plan::remaining_s(
+            plan,
+            self.points_to_come(),
+            self.points_done,
+            elapsed_us,
+        ))
+    }
+
+    /// **The dwells still to come**: this attempt's not yet done, and every later sweep's.
+    fn points_to_come(&self) -> u32 {
+        let per_sweep = (self.legs.up.len() + self.legs.down.len()) as u32;
+        let sweeps = self.begin.setup.sweeps;
+        match self.sweep {
+            0 => sweeps * per_sweep,
+            sweep => {
+                // `saturating_sub` stops at 0 instead of wrapping round below it.
+                let this_sweep = self.sweep_planned.saturating_sub(self.sweep_dwells);
+                this_sweep + sweeps.saturating_sub(sweep) * per_sweep
+            }
+        }
+    }
+
+    // --- words for the event lines --------------------------------------------------------------
+
+    /// `event kind=start`'s words: what runs.
+    fn start_words(&self) -> String {
+        let setup = &self.begin.setup;
+        let mut words = format!(
+            "{} {}: {} of {} up and {} down, dwell {} s",
+            setup.kind.word(),
+            setup.name,
+            plural(setup.sweeps, "sweep"),
+            plural(self.legs.up.len() as u32, "point"),
+            self.legs.down.len(),
+            setup.dwell_s
+        );
+        if setup.dry_run {
+            words.push_str(", a dry run: the motor is never driven");
+        }
+        words
+    }
+
+    /// **What a Retry runs**, for its event: the sweep and its attempt, or the silence first when
+    /// none was kept.
+    fn retry_words(&self) -> String {
+        match self.silence_kept {
+            true => self.sweep_words(),
+            false => "the silence first, as none was kept".to_string(),
+        }
+    }
+
+    /// "sweep 2 of 3", with the attempt from the second: "sweep 2 of 3, attempt 2".
+    fn sweep_words(&self) -> String {
+        match self.attempt > 1 {
+            true => format!(
+                "sweep {} of {}, attempt {}",
+                self.sweep, self.begin.setup.sweeps, self.attempt
+            ),
+            false => format!("sweep {} of {}", self.sweep, self.begin.setup.sweeps),
+        }
+    }
+
+    /// "sweep 1 of 1, up leg, point 6 of 12: 8000 RPM".
+    fn point_words(&self, point: &Point) -> String {
+        format!(
+            "{}, {} leg, point {} of {}: {:.0} RPM",
+            self.sweep_words(),
+            point.leg.word(),
+            point.index,
+            self.targets.len(),
+            point.target_rpm
+        )
+    }
+}
+
+// --- helpers ------------------------------------------------------------------------------------
+
+/// **Whether an order is a card job**: a window's files, config.json, the journal's flush, the
+/// marker's removal. None is given while a window is open.
+fn is_card_order(order: &Order) -> bool {
+    match order {
+        Order::Save(_) | Order::WriteConfig | Order::Flush | Order::RemoveMarker => true,
+        Order::Arm { .. }
+        | Order::Speed(_)
+        | Order::Disarm
+        | Order::Stop { .. }
+        | Order::Show(_)
+        | Order::OpenWindow { .. }
+        | Order::PointsRow(_)
+        | Order::DwellLine(_)
+        | Order::Event { .. }
+        | Order::Warning { .. }
+        | Order::HoldCard
+        | Order::ReleaseCard => false,
+    }
+}
+
+/// **config.json written again, once a pass**: the firmware writes the sequence's state as it
+/// stands once the pass's orders are carried out, so a second order in the same pass would only
+/// write the same file again. The first stays where it was given, before any save that needs it.
+fn write_config(orders: &mut Vec<Order>) {
+    for order in orders.iter() {
+        if *order == Order::WriteConfig {
+            return;
+        }
+    }
+    orders.push(Order::WriteConfig);
+}
+
+/// **The last writes of a run**: config.json in its final state, the journal's rows, then the
+/// running marker removed, last, so that a reset before it leaves the experiment found by the
+/// boot, which looks for that one file rather than read every folder's config.json.
+fn finishing_writes(orders: &mut Vec<Order>) {
+    write_config(orders);
+    orders.push(Order::Flush);
+    orders.push(Order::RemoveMarker);
+}
+
+/// **One file of a save**, with its index.csv row: written at the row's `file`.
+fn saved_file(source: Source, file: String, window: Window, rpm: Option<f64>) -> SavedFile {
+    SavedFile {
+        source,
+        row: IndexRow {
+            file,
+            source,
+            window,
+            rpm,
+        },
+    }
+}
+
+/// The first rule that fired in a pass: kept once there is one.
+fn first_fired(kept: Option<Fired>, new: Option<Fired>) -> Option<Fired> {
+    match kept {
+        Some(fired) => Some(fired),
+        None => new,
+    }
+}
+
+/// "1 sweep", "2 sweeps".
+fn plural(count: u32, word: &str) -> String {
+    match count {
+        1 => format!("1 {word}"),
+        count => format!("{count} {word}s"),
+    }
+}
+
+/// What a rule that turned the up leg reached, for its event.
+fn rule_words(reason: TurnReason) -> &'static str {
+    match reason {
+        TurnReason::Range => "the cell's range reached",
+        TurnReason::Power => "the soft power limit reached",
+        TurnReason::Unsettled => "two points in a row unsettled",
+    }
+}

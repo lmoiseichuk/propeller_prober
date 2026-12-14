@@ -1,0 +1,863 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **`experiment check`: every finding on a draft**, each rated a refusal, a warning or a note
+//! (protocol.md, "Points", the findings table; "Commands"). A refusal disables Start; `experiment
+//! start` checks again and answers `refused` while one stands.
+//!
+//! **Refused:** a top above the propeller's strength limit; in a baseline, a top above 23,000
+//! RPM, the highest a planned propeller uses, or above 90 % of `supply_top_rpm`; no clock; no
+//! card; less free space than the experiment plus 64 MB; `pole_pairs` or the calibration not set;
+//! over 60 points in a leg; a field out of range.
+//!
+//! **Warned:** a top above `supply_top_rpm`; a start below 1.2 times the motor's lowest steady
+//! speed; a point whose rotation frequency, or one of its first three blade-passing harmonics, is
+//! within 5 % of a mode of the stand; a base whose conditions differ -- the date by over 30 days,
+//! the room temperature by over 5 °C when both were measured or typed, the supply setting, the
+//! firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a microphone reading only
+//! zeros; the SDP810, the vibration sensor or a room sensor not answering; a weighed mass under
+//! −0.5 g or over 20 g, over 0.5 g in a baseline or under 0.3 g with a propeller.
+//!
+//! **A dry run** -- a rehearsal in which the motor never turns, proposed beside protocol.md --
+//! **waives two refusals, each then a note**: the calibration and `pole_pairs`, which bring-up
+//! has not set before the cell and the motor are in. Every other refusal stands.
+//!
+//! **Where protocol.md's table is silent, the check says so in its own words**, each a proposal:
+//! a propeller without a diameter has no strength limit, and is refused (`no_diameter`); a start
+//! above the top is refused (`start_above_top`), each in its range, the two together not; a supply
+//! the INA226 does not read is warned (`no_supply`), as the top cannot then be compared with it;
+//! and two notes: a down leg with no point (`no_down_points`), and a material named but its
+//! numbers not both typed, whose limit is then PLA's (`material_as_pla`).
+//!
+//! **Each field's range is draft.rs's**: the check shows every field as `item draft` would and
+//! hands it back to `draft::set` on a copy, so that a draft read back from a config.json is held
+//! to exactly the ranges a typed one is, written once.
+//!
+//! The texts are plain ASCII, as every line is: "C" for °C, "g/cm3" for g/cm³.
+
+use std::fmt::Display;
+
+use crate::draft;
+use crate::plan::{self, Plan};
+use crate::points::{self, Legs};
+use crate::strength;
+use crate::types::{Kind, Position, Refusal, RunParameters, Setup};
+
+/// The highest top a baseline may climb to: the highest a planned propeller uses.
+pub const BASELINE_TOP_RPM: f32 = 23_000.0;
+
+/// A baseline's top is refused above this share of `supply_top_rpm`.
+pub const BASELINE_SUPPLY_SHARE: f32 = 0.9;
+
+/// The start is warned below this many times the motor's lowest steady speed.
+pub const START_OVER_LOWEST_STEADY: f32 = 1.2;
+
+/// A point's frequencies within this share of a mode of the stand are warned.
+pub const MODE_NEARNESS: f32 = 0.05;
+
+/// The blade-passing harmonics compared with the modes: the first three.
+pub const BLADE_HARMONICS: u32 = 3;
+
+/// A base older than this, in days, is warned.
+pub const BASE_DAYS: i64 = 30;
+
+/// A base whose room was warmer or cooler than today's by more than this, in °C, is warned.
+pub const BASE_ROOM_C: f32 = 5.0;
+
+/// The weighed mass's warnings, in g: under the first or over the second in any experiment, over
+/// the third in a baseline, under the fourth with a propeller.
+pub const MASS_LOWEST_G: f32 = -0.5;
+pub const MASS_HIGHEST_G: f32 = 20.0;
+pub const BASELINE_MASS_HIGHEST_G: f32 = 0.5;
+pub const PROPELLER_MASS_LOWEST_G: f32 = 0.3;
+
+/// Milliseconds in a day, for the base's age.
+const MILLISECONDS_PER_DAY: i64 = 86_400_000;
+
+/// Seconds in a minute: a speed in RPM over this is turns a second, in Hz.
+const SECONDS_PER_MINUTE: f32 = 60.0;
+
+/// **A finding's rating**: the `check` line's `level`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Refusal,
+    Warning,
+    Note,
+}
+
+impl Level {
+    /// `refusal`, `warning` or `note`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Refusal => "refusal",
+            Level::Warning => "warning",
+            Level::Note => "note",
+        }
+    }
+}
+
+/// **One finding**: `check level=<level> code=<code> text=<words>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    pub level: Level,
+    /// One word, for the page to tell findings apart: `strength`, `no_clock`, `card_full` ...
+    pub code: &'static str,
+    pub text: String,
+}
+
+impl Finding {
+    /// The `check` line, without its end of line.
+    pub fn line(&self) -> String {
+        format!(
+            "check level={} code={} text={}",
+            self.level.word(),
+            self.code,
+            self.text
+        )
+    }
+}
+
+/// **The conditions an experiment ran in**, today's and the base's, compared field by field: the
+/// date as the wall clock's milliseconds, the room's temperature, the supply's setting, the
+/// firmware, `pole_pairs`, kv, the ESC's settings and its RPM range, as config.json words them.
+/// `None` where it was not known; an unknown value is never a difference.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Conditions {
+    pub date_unix_ms: Option<i64>,
+    pub room_temperature_c: Option<f32>,
+    pub supply_setting_v: Option<u32>,
+    pub firmware: Option<String>,
+    pub pole_pairs: Option<u32>,
+    pub kv: Option<f32>,
+    pub esc_settings: Option<String>,
+    pub esc_rpm_range: Option<String>,
+}
+
+/// **What the check needs from the board**, gathered by sequencer.rs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Board {
+    /// A `time` line has set the clock.
+    pub clock_set: bool,
+    /// The card's free space; `None` without a card.
+    pub card_free_bytes: Option<u64>,
+    /// kv × the supply's voltage: the unloaded top speed; `None` while the INA226 reads nothing.
+    pub supply_top_rpm: Option<f32>,
+    /// config.json's `motor.lowest_steady_rpm`.
+    pub lowest_steady_rpm: Option<f32>,
+    /// config.json's `stand.modes_hz`.
+    pub modes_hz: Vec<f32>,
+    /// The propeller as the cell weighs it.
+    pub weighed_mass_g: Option<f32>,
+    /// Microphones in use that read only zeros.
+    pub silent_microphones: Vec<Position>,
+    /// The SDP810 answers.
+    pub wake_sensor: bool,
+    /// The vibration sensor answers.
+    pub vibration_sensor: bool,
+    /// The room's sensors not answering: `BMP280`, `SHT45`.
+    pub room_sensors_missing: Vec<String>,
+    /// Today's conditions; the room's temperature measured, else the draft's typed one is used.
+    pub today: Conditions,
+    /// The base's, from its config.json; `None` without a base.
+    pub base: Option<Conditions>,
+}
+
+/// **The check's answer**: every finding, the plan when the points make one, and the weighed mass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checked {
+    pub findings: Vec<Finding>,
+    pub plan: Option<Plan>,
+    pub weighed_mass_g: Option<f32>,
+}
+
+impl Checked {
+    /// The findings rated a refusal.
+    pub fn refusals(&self) -> usize {
+        self.count(Level::Refusal)
+    }
+
+    /// The findings rated a warning.
+    pub fn warnings(&self) -> usize {
+        self.count(Level::Warning)
+    }
+
+    /// **The `check` lines**, one a finding, refusals first.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        // Refusals, then warnings, then notes, each kept in the order the check found them.
+        for level in [Level::Refusal, Level::Warning, Level::Note] {
+            for finding in &self.findings {
+                if finding.level == level {
+                    lines.push(finding.line());
+                }
+            }
+        }
+        lines
+    }
+
+    /// **The reply's fields** after `ok experiment check`: `refusals=<n> warnings=<n>
+    /// up_points=<n> down_points=<n> minutes=<n> card_mb=<n> weighed_mass_g=<x>`, `-` for a value
+    /// not known.
+    ///
+    /// `<n>` is a whole number, as protocol.md writes it, and `<x>` a decimal: the minutes and
+    /// the megabytes are rounded to the nearest whole, the weighed mass is given to 0.01 g.
+    pub fn reply_fields(&self) -> String {
+        let (up_points, down_points, minutes, card_mb) = match &self.plan {
+            Some(plan) => (
+                plan.up_points.to_string(),
+                plan.down_points.to_string(),
+                whole(plan.minutes()),
+                whole(plan.megabytes()),
+            ),
+            None => (
+                "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
+            ),
+        };
+        let weighed_mass_g = match self.weighed_mass_g {
+            Some(mass) => format!("{mass:.2}"),
+            None => "-".to_string(),
+        };
+        format!(
+            "refusals={} warnings={} up_points={up_points} down_points={down_points} \
+             minutes={minutes} card_mb={card_mb} weighed_mass_g={weighed_mass_g}",
+            self.refusals(),
+            self.warnings()
+        )
+    }
+
+    /// **Why `experiment start` is refused**, if it is: `no_clock`, `no_card`, `card_full`, or
+    /// `refused` for any other refusal; `None` when Start may go.
+    ///
+    /// The three named ones come first, in that order, as each says what to do; the `check` lines
+    /// sent before the error list every refusal.
+    pub fn start_refusal(&self) -> Option<Refusal> {
+        for code in ["no_clock", "no_card", "card_full"] {
+            for finding in &self.findings {
+                if finding.level == Level::Refusal && finding.code == code {
+                    return Some(Refusal {
+                        code,
+                        text: finding.text.clone(),
+                    });
+                }
+            }
+        }
+        let refusals = self.refusals();
+        for finding in &self.findings {
+            if finding.level == Level::Refusal {
+                let text = match refusals {
+                    1 => finding.text.clone(),
+                    _ => format!("{refusals} refusals, the first: {}", finding.text),
+                };
+                return Some(Refusal {
+                    code: "refused",
+                    text,
+                });
+            }
+        }
+        None
+    }
+
+    /// The findings at `level`.
+    fn count(&self, level: Level) -> usize {
+        let mut count = 0;
+        for finding in &self.findings {
+            if finding.level == level {
+                count += 1;
+            }
+        }
+        count
+    }
+}
+
+/// **Check `setup`** with the parameters in use and the board as it is.
+pub fn check(setup: &Setup, parameters: &RunParameters, board: &Board) -> Checked {
+    let mut findings = Vec::new();
+
+    // Refusals first, close to the table's order; then the warnings, in theirs; the notes as they
+    // fall. Each function adds its findings to the list it is lent (`&mut Vec<Finding>`).
+    strength_findings(setup, &mut findings);
+    baseline_findings(setup, board, &mut findings);
+
+    // **The plan**: its size for the card's refusal, its points and minutes for the reply. It
+    // counts its files from the parameters' microphones, those that read only zeros included --
+    // the larger figure -- and the vibration sensor's when it answers. A leg of over 60 points
+    // makes no plan, and is refused.
+    let plan = match plan::plan(setup, parameters, board.vibration_sensor) {
+        Ok(plan) => Some(plan),
+        Err(too_many) => {
+            findings.push(refusal(
+                "too_many_points",
+                format!(
+                    "the {} leg would have over {} points: at least {}",
+                    too_many.leg.word(),
+                    points::MOST_POINTS_IN_A_LEG,
+                    too_many.at_least
+                ),
+            ));
+            None
+        }
+    };
+
+    board_findings(board, &plan, &mut findings);
+    parameter_findings(setup, parameters, &mut findings);
+    field_findings(setup, &mut findings);
+    supply_findings(setup, board, &mut findings);
+    steady_findings(setup, board, &mut findings);
+    // The legs, for the modes and the down leg's note. `if let Ok(legs) = ...` runs its block
+    // only when the legs were made; when they were not, the plan's refusal above says why.
+    if let Ok(legs) = points::legs(&setup.points) {
+        mode_findings(setup, &legs, &board.modes_hz, &mut findings);
+        down_leg_findings(setup, &legs, &mut findings);
+    }
+    base_findings(setup, board, &mut findings);
+    sensor_findings(board, &mut findings);
+    mass_findings(setup.kind, board.weighed_mass_g, &mut findings);
+    material_findings(setup, &mut findings);
+
+    Checked {
+        findings,
+        plan,
+        weighed_mass_g: board.weighed_mass_g,
+    }
+}
+
+/// **A propeller's strength limit** (readme.md, "Printed-propeller strength"): a top above it is
+/// refused, and so is a propeller whose diameter is not known, as its limit cannot be worked out.
+fn strength_findings(setup: &Setup, findings: &mut Vec<Finding>) {
+    if setup.kind != Kind::Propeller {
+        return;
+    }
+    let diameter_mm = match setup.propeller.diameter_mm {
+        Some(diameter_mm) => diameter_mm,
+        None => {
+            findings.push(refusal(
+                "no_diameter",
+                "the propeller's diameter is not set, so its strength limit is not known"
+                    .to_string(),
+            ));
+            return;
+        }
+    };
+    let material = draft::material(&setup.propeller);
+    let limit_rpm = strength::speed_limit_rpm(diameter_mm, material);
+    let top_rpm = setup.points.top_rpm;
+    if top_rpm > limit_rpm {
+        findings.push(refusal(
+            "strength",
+            format!(
+                "the top, {} RPM, is above the strength limit of a {} mm propeller, {} RPM \
+                 ({} MPa across its layers, {} g/cm3)",
+                whole(top_rpm),
+                short(diameter_mm),
+                // Shown rounded down, the side of the limit the top must stay on.
+                limit_rpm.floor(),
+                short(material.layer_strength_mpa),
+                short(material.density_g_cm3)
+            ),
+        ));
+    }
+}
+
+/// **A baseline's two tops**: no higher than 23,000 RPM, the highest a planned propeller uses,
+/// nor than 90 % of `supply_top_rpm`.
+fn baseline_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
+    if setup.kind != Kind::Baseline {
+        return;
+    }
+    let top_rpm = setup.points.top_rpm;
+    if top_rpm > BASELINE_TOP_RPM {
+        findings.push(refusal(
+            "baseline_top",
+            format!(
+                "a baseline's top, {} RPM, is above {} RPM, the highest a planned propeller uses",
+                whole(top_rpm),
+                whole(BASELINE_TOP_RPM)
+            ),
+        ));
+    }
+    if let Some(supply_top_rpm) = board.supply_top_rpm {
+        let highest_rpm = BASELINE_SUPPLY_SHARE * supply_top_rpm;
+        if top_rpm > highest_rpm {
+            findings.push(refusal(
+                "baseline_supply",
+                format!(
+                    "a baseline's top, {} RPM, is above {} % of supply_top_rpm, {} RPM",
+                    whole(top_rpm),
+                    whole(BASELINE_SUPPLY_SHARE * 100.0),
+                    whole(highest_rpm)
+                ),
+            ));
+        }
+    }
+}
+
+/// **The clock and the card**: Start needs a clock to date the folder, a card, and room for the
+/// experiment and 64 MB more.
+fn board_findings(board: &Board, plan: &Option<Plan>, findings: &mut Vec<Finding>) {
+    if !board.clock_set {
+        findings.push(refusal(
+            "no_clock",
+            "the clock is not set: a page or the Python tool sends the time when it connects"
+                .to_string(),
+        ));
+    }
+    let free_bytes = match board.card_free_bytes {
+        Some(free_bytes) => free_bytes,
+        None => {
+            findings.push(refusal("no_card", "no card is mounted".to_string()));
+            return;
+        }
+    };
+    // Without a plan -- a leg of over 60 points, refused already -- the size is not known.
+    if let Some(plan) = plan {
+        let needed_bytes = plan.needed_bytes();
+        if free_bytes < needed_bytes {
+            // The free space rounded down and the need rounded up, so that the words never show
+            // the two equal when the card is short by less than a megabyte. `div_ceil` divides
+            // rounding up, where `/` on integers rounds down.
+            let free_megabytes = free_bytes / plan::BYTES_PER_MEGABYTE;
+            let needed_megabytes = needed_bytes.div_ceil(plan::BYTES_PER_MEGABYTE);
+            findings.push(refusal(
+                "card_full",
+                format!(
+                    "the card has {free_megabytes} MB free, and the experiment needs \
+                     {needed_megabytes} MB: its {} MB and {} MB more",
+                    whole(plan.megabytes()),
+                    plan::MARGIN_BYTES / plan::BYTES_PER_MEGABYTE
+                ),
+            ));
+        }
+    }
+}
+
+/// **`pole_pairs` and the calibration**: refused unset, as the speed and the thrust rest on them;
+/// in a dry run each is a note instead, the speed being simulated and the cell not read for it.
+fn parameter_findings(setup: &Setup, parameters: &RunParameters, findings: &mut Vec<Finding>) {
+    let level = match setup.dry_run {
+        true => Level::Note,
+        false => Level::Refusal,
+    };
+    let waived = match setup.dry_run {
+        true => ": waived in a dry run, whose speed is simulated",
+        false => "",
+    };
+    if parameters.pole_pairs.is_none() {
+        findings.push(Finding {
+            level,
+            code: "no_pole_pairs",
+            text: format!("pole_pairs is not set{waived}"),
+        });
+    }
+    if !parameters.calibrated() {
+        findings.push(Finding {
+            level,
+            code: "not_calibrated",
+            text: format!("the cell is not calibrated{waived}"),
+        });
+    }
+}
+
+/// **A field out of range**: every field shown as `item draft` shows it and handed back to
+/// `draft::set` on a copy, so that draft.rs's ranges are the only ones; and a start above the top.
+fn field_findings(setup: &Setup, findings: &mut Vec<Finding>) {
+    for field in draft::SETTABLE {
+        // An action, not a field.
+        if field == "copy_points" {
+            continue;
+        }
+        let shown = match draft::value(setup, field) {
+            Some(shown) => shown,
+            None => continue,
+        };
+        let mut copy = setup.clone();
+        // `shown.as_str()` lends the `String` as the `&str` the pair holds.
+        if let Err(refused) = draft::set(&mut copy, &[(field, shown.as_str())]) {
+            findings.push(refusal("out_of_range", refused.text));
+        }
+    }
+    let numbers = &setup.points;
+    if numbers.start_rpm > numbers.top_rpm {
+        findings.push(refusal(
+            "start_above_top",
+            format!(
+                "the start, {} RPM, is above the top, {} RPM",
+                whole(numbers.start_rpm),
+                whole(numbers.top_rpm)
+            ),
+        ));
+    }
+}
+
+/// **The top and the supply**: a propeller's top above `supply_top_rpm`, the unloaded top speed,
+/// is warned (a baseline's is refused already, above 90 % of it); a supply not read is warned, as
+/// the top cannot then be compared with it.
+fn supply_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
+    let top_rpm = setup.points.top_rpm;
+    match board.supply_top_rpm {
+        Some(supply_top_rpm) => {
+            if setup.kind == Kind::Propeller && top_rpm > supply_top_rpm {
+                findings.push(warning(
+                    "above_supply",
+                    format!(
+                        "the top, {} RPM, is above supply_top_rpm, {} RPM, the unloaded top speed",
+                        whole(top_rpm),
+                        whole(supply_top_rpm)
+                    ),
+                ));
+            }
+        }
+        None => findings.push(warning(
+            "no_supply",
+            "the INA226 reads no supply, so the top is not compared with supply_top_rpm"
+                .to_string(),
+        )),
+    }
+}
+
+/// **The start and the motor's lowest steady speed**: a start below 1.2 times it is warned.
+fn steady_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
+    let lowest_steady_rpm = match board.lowest_steady_rpm {
+        Some(lowest_steady_rpm) => lowest_steady_rpm,
+        // Not measured yet at bring-up: nothing to compare with.
+        None => return,
+    };
+    let lowest_start_rpm = START_OVER_LOWEST_STEADY * lowest_steady_rpm;
+    let start_rpm = setup.points.start_rpm;
+    if start_rpm < lowest_start_rpm {
+        findings.push(warning(
+            "below_steady",
+            format!(
+                "the start, {} RPM, is below {} times the motor's lowest steady speed, {} RPM",
+                whole(start_rpm),
+                short(START_OVER_LOWEST_STEADY),
+                whole(lowest_start_rpm)
+            ),
+        ));
+    }
+}
+
+/// **A point near a mode of the stand**: its rotation frequency, or one of its first three
+/// blade-passing harmonics, within 5 % of a mode. One warning a point, each target once, up leg
+/// first; a baseline, or a propeller whose blades are not known, compares the rotation alone.
+fn mode_findings(setup: &Setup, legs: &Legs, modes_hz: &[f32], findings: &mut Vec<Finding>) {
+    if modes_hz.is_empty() {
+        return;
+    }
+    let blades = match setup.kind {
+        Kind::Propeller => setup.propeller.blades,
+        Kind::Baseline => None,
+    };
+    let mut seen: Vec<f32> = Vec::new();
+    // `chain` joins two iterators end to end: every up target, then every down target.
+    for &target_rpm in legs.up.iter().chain(legs.down.iter()) {
+        // offset 0 measures the top twice: one warning for it.
+        if seen.contains(&target_rpm) {
+            continue;
+        }
+        seen.push(target_rpm);
+        if let Some(text) = near_a_mode(target_rpm, blades, modes_hz) {
+            findings.push(warning("near_mode", text));
+        }
+    }
+}
+
+/// The first of a point's frequencies within 5 % of a mode, in words; `None` when none is.
+fn near_a_mode(target_rpm: f32, blades: Option<u32>, modes_hz: &[f32]) -> Option<String> {
+    let rotation_hz = target_rpm / SECONDS_PER_MINUTE;
+    let mut frequencies = vec![("the rotation frequency".to_string(), rotation_hz)];
+    if let Some(blades) = blades {
+        let blade_passing_hz = blades as f32 * rotation_hz;
+        for harmonic in 1..=BLADE_HARMONICS {
+            let name = match harmonic {
+                1 => "the blade-passing frequency".to_string(),
+                2 => "the blade-passing frequency's 2nd harmonic".to_string(),
+                3 => "the blade-passing frequency's 3rd harmonic".to_string(),
+                _ => format!("the blade-passing frequency's {harmonic}th harmonic"),
+            };
+            frequencies.push((name, harmonic as f32 * blade_passing_hz));
+        }
+    }
+    // `in frequencies`, not `in &frequencies`: the loop takes the list over, each pair by value.
+    for (name, frequency_hz) in frequencies {
+        for &mode_hz in modes_hz {
+            if (frequency_hz - mode_hz).abs() <= MODE_NEARNESS * mode_hz {
+                return Some(format!(
+                    "{} RPM: {name}, {frequency_hz:.1} Hz, is within {} % of the stand's mode \
+                     at {mode_hz:.1} Hz",
+                    whole(target_rpm),
+                    whole(MODE_NEARNESS * 100.0)
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// **A down leg with no point**: the top less the down offset below the start, as a start equal
+/// to the top makes with the offset left to the step. A note: the sweep then turns and ends.
+fn down_leg_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
+    if !legs.down.is_empty() {
+        return;
+    }
+    let numbers = &setup.points;
+    let first_rpm = numbers.top_rpm - points::down_offset_rpm(numbers);
+    findings.push(note(
+        "no_down_points",
+        format!(
+            "the down leg has no point: the top less the down offset, {} RPM, is below the \
+             start, {} RPM",
+            whole(first_rpm),
+            whole(numbers.start_rpm)
+        ),
+    ));
+}
+
+/// **A base whose conditions differ from today's**: each condition a warning of its own, so that
+/// the page marks it; compared only where both are known.
+fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
+    // The draft names a base and the board has read its conditions: both, or nothing to compare.
+    let base = match (&setup.base, &board.base) {
+        (Some(_), Some(base)) => base,
+        _ => return,
+    };
+    let today = &board.today;
+
+    if let (Some(today_ms), Some(base_ms)) = (today.date_unix_ms, base.date_unix_ms) {
+        // `abs_diff` gives the distance between the two as a `u64`, which cannot overflow as a
+        // subtraction of two far-apart `i64`s could: a damaged config.json must not stop the board.
+        let apart_milliseconds = today_ms.abs_diff(base_ms);
+        let over_milliseconds = (BASE_DAYS * MILLISECONDS_PER_DAY) as u64;
+        if apart_milliseconds > over_milliseconds {
+            findings.push(warning(
+                "base_date",
+                format!(
+                    "the base is {} days from today, over {BASE_DAYS}",
+                    apart_milliseconds / MILLISECONDS_PER_DAY as u64
+                ),
+            ));
+        }
+    }
+
+    // Today's room: the SHT45's, else the draft's typed temperature, used only without it.
+    let today_room_c = match today.room_temperature_c {
+        Some(measured) => Some(measured),
+        None => setup.room_temperature_c,
+    };
+    if let (Some(today_c), Some(base_c)) = (today_room_c, base.room_temperature_c) {
+        if (today_c - base_c).abs() > BASE_ROOM_C {
+            findings.push(warning(
+                "base_room",
+                format!(
+                    "the room is {} C today and was {} C at the base, over {} C apart",
+                    short(today_c),
+                    short(base_c),
+                    short(BASE_ROOM_C)
+                ),
+            ));
+        }
+    }
+
+    differs(
+        "base_supply",
+        "the supply's setting, in V,",
+        &today.supply_setting_v,
+        &base.supply_setting_v,
+        findings,
+    );
+    differs(
+        "base_firmware",
+        "the firmware",
+        &today.firmware,
+        &base.firmware,
+        findings,
+    );
+    differs(
+        "base_pole_pairs",
+        "pole_pairs",
+        &today.pole_pairs,
+        &base.pole_pairs,
+        findings,
+    );
+    differs("base_kv", "kv", &today.kv, &base.kv, findings);
+    differs(
+        "base_esc_settings",
+        "the ESC's settings",
+        &today.esc_settings,
+        &base.esc_settings,
+        findings,
+    );
+    differs(
+        "base_esc_rpm_range",
+        "the ESC's RPM range",
+        &today.esc_rpm_range,
+        &base.esc_rpm_range,
+        findings,
+    );
+}
+
+/// **A condition that differs from the base's**, warned when both are known.
+///
+/// `<T: PartialEq + Display>` makes this one function serve every condition's type -- a `u32`, an
+/// `f32`, a `String` -- as long as two values of it can be compared (`PartialEq`) and printed
+/// (`Display`). The compiler writes a copy for each type it is called with.
+fn differs<T: PartialEq + Display>(
+    code: &'static str,
+    what: &str,
+    today: &Option<T>,
+    base: &Option<T>,
+    findings: &mut Vec<Finding>,
+) {
+    if let (Some(today), Some(base)) = (today, base) {
+        if today != base {
+            findings.push(warning(
+                code,
+                format!("{what} differs from the base's: {today} today, {base} then"),
+            ));
+        }
+    }
+}
+
+/// **The sensors**: a microphone reading only zeros, the SDP810, the vibration sensor, a room
+/// sensor not answering -- the experiment then runs without them. The codes are the `warning`
+/// lines' own (protocol.md, "Other lines").
+fn sensor_findings(board: &Board, findings: &mut Vec<Finding>) {
+    for position in &board.silent_microphones {
+        findings.push(warning(
+            "microphone_silent",
+            format!(
+                "the {} microphone reads only zeros, as an unplugged one does: the experiment \
+                 goes on without it",
+                position.word()
+            ),
+        ));
+    }
+    if !board.wake_sensor {
+        findings.push(warning(
+            "wake_silent",
+            "the SDP810 does not answer: the experiment runs without the wake's pressure"
+                .to_string(),
+        ));
+    }
+    if !board.vibration_sensor {
+        findings.push(warning(
+            "vibration_silent",
+            "the vibration sensor does not answer: the experiment runs without vibration"
+                .to_string(),
+        ));
+    }
+    for sensor in &board.room_sensors_missing {
+        findings.push(warning(
+            "room_silent",
+            format!("the {sensor} does not answer: the experiment runs without it"),
+        ));
+    }
+}
+
+/// **The weighed mass**: under −0.5 g or over 20 g in any experiment -- a foreign object, a lead
+/// caught, a stale calibration -- over 0.5 g in a baseline, under 0.3 g with a propeller. One
+/// warning at most, the first that holds.
+fn mass_findings(kind: Kind, weighed_mass_g: Option<f32>, findings: &mut Vec<Finding>) {
+    let mass_g = match weighed_mass_g {
+        Some(mass_g) => mass_g,
+        // No cell, or not weighed yet.
+        None => return,
+    };
+    // A `match` on the kind whose arms are guarded by the mass: the first arm whose pattern and
+    // `if` both hold is taken, so the order below is the order the rules are tried in.
+    let text = match kind {
+        _ if mass_g < MASS_LOWEST_G => format!(
+            "the weighed mass, {mass_g:.2} g, is under {} g: a lead caught, or a stale calibration",
+            short(MASS_LOWEST_G)
+        ),
+        _ if mass_g > MASS_HIGHEST_G => format!(
+            "the weighed mass, {mass_g:.2} g, is over {} g: a foreign object, a lead caught, or \
+             a stale calibration",
+            short(MASS_HIGHEST_G)
+        ),
+        Kind::Baseline if mass_g > BASELINE_MASS_HIGHEST_G => format!(
+            "the weighed mass, {mass_g:.2} g, is over {} g in a baseline: something is on the motor",
+            short(BASELINE_MASS_HIGHEST_G)
+        ),
+        Kind::Propeller if mass_g < PROPELLER_MASS_LOWEST_G => format!(
+            "the weighed mass, {mass_g:.2} g, is under {} g with a propeller: is it mounted?",
+            short(PROPELLER_MASS_LOWEST_G)
+        ),
+        _ => return,
+    };
+    findings.push(warning("weighed_mass", text));
+}
+
+/// **A material named but its numbers not both typed**: the strength limit is then PLA's
+/// (protocol.md, "The pages": "PLA unless another's layer strength and density are typed"). A
+/// note, so that a PETG or ASA print is not taken for one with its own limit.
+fn material_findings(setup: &Setup, findings: &mut Vec<Finding>) {
+    if setup.kind != Kind::Propeller {
+        return;
+    }
+    let propeller = &setup.propeller;
+    let both_typed = propeller.layer_strength_mpa.is_some() && propeller.density_g_cm3.is_some();
+    let one_typed = propeller.layer_strength_mpa.is_some() || propeller.density_g_cm3.is_some();
+    let named_other =
+        !propeller.material.is_empty() && !propeller.material.eq_ignore_ascii_case("PLA");
+    if both_typed {
+        return;
+    }
+    if one_typed {
+        findings.push(note(
+            "material_as_pla",
+            "only one of layer_strength_mpa and density_g_cm3 is typed: the strength limit is PLA's"
+                .to_string(),
+        ));
+    } else if named_other {
+        findings.push(note(
+            "material_as_pla",
+            format!(
+                "{}: its layer strength and density are not typed, so the strength limit is PLA's",
+                propeller.material
+            ),
+        ));
+    }
+}
+
+/// A refusal finding.
+fn refusal(code: &'static str, text: String) -> Finding {
+    Finding {
+        level: Level::Refusal,
+        code,
+        text,
+    }
+}
+
+/// A warning finding.
+fn warning(code: &'static str, text: String) -> Finding {
+    Finding {
+        level: Level::Warning,
+        code,
+        text,
+    }
+}
+
+/// A note finding.
+fn note(code: &'static str, text: String) -> Finding {
+    Finding {
+        level: Level::Note,
+        code,
+        text,
+    }
+}
+
+/// An RPM, a count or a figure as a whole number, rounded to the nearest: `14000`.
+fn whole(value: f32) -> String {
+    format!("{}", value.round() as i64)
+}
+
+/// A number with no more decimals than it needs, up to two: `1.24`, `15`, `5.5`.
+fn short(value: f32) -> String {
+    let text = format!("{value:.2}");
+    match text.contains('.') {
+        true => text.trim_end_matches('0').trim_end_matches('.').to_string(),
+        false => text,
+    }
+}

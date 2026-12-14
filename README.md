@@ -84,13 +84,20 @@ following a run. Read [the rules](doc/readme.md#safety) before the first run.
 Being built, as of 2026-12-14. The electronics' own parts are wired and run on the firmware: the
 supply and the INA226, the room's air (the SEN0253's BMP280, its BNO055 asleep, and the SHT45), the
 ESC (bidirectional DShot and its telemetry pad), the display, the card with its files and
-recordings, and the bottom microphone. The Wi-Fi runs: the access point, the pages' server, the
-WebSocket console, the telnet console, downloads and ZIP packs, and a scan for a quieter channel.
-Full-speed downloads from the card can still bring the board down (the card and the Wi-Fi's
-co-processor share one SDMMC host), so downloads read the card only between chunks, at about
-500 KB/s, until the cause is found. The other two microphones, the tower's parts and the load
-cell follow, each as it is installed, and the experiments with their pages. The figures come from
-datasheets, sellers' listings, a few measurements and computation; what is still to measure is in
+recordings, and the bottom microphone. The tower's parts (the SDP810, the QMI8658C) and the load
+cell's HX711 are in the firmware, each warning once until it is wired. The Wi-Fi runs: the access
+point, the pages' server, the WebSocket console, the telnet console, downloads and ZIP packs, and
+a scan for a quieter channel.
+
+The experiments: their setup (`experiment new`, `set`, `draft`, `check`, `list`) and their start,
+which today makes the experiment's folder and journal, records and saves its silence, and ends
+(the sweeps come next); the pages' Set up, Run and Experiments views; and the host's analyzer.
+
+**Sustained Wi-Fi sending can still bring the board down**, about once every 40-150 MB on the
+bench, whatever the card does (the cause is not found), so downloads run at about 500 KB/s and a
+large pack is safer taken from the card in a reader, or file by file over the USB console. The
+other two microphones and the motor's first runs follow. The figures come from datasheets,
+sellers' listings, a few measurements and computation; what is still to measure is in
 [open questions](doc/readme.md#open-questions).
 
 ## The documents

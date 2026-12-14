@@ -79,7 +79,10 @@ pub fn get(path: &str) -> Result<(u64, u32), Refusal> {
         Ok(file) => file,
         Err(error) => return Err(("not_found", format!("{path}: {error}"))),
     };
-    let mut piece = vec![0u8; PIECE];
+    // Starting on a cache line, so that the card's DMA reads straight into
+    // it (drivers/card.rs, DmaPiece).
+    let mut storage = crate::drivers::card::DmaPiece::new(PIECE);
+    let piece = storage.bytes();
     let mut crc = Crc32::new();
     let mut total: u64 = 0;
     let mut index = 0u32;

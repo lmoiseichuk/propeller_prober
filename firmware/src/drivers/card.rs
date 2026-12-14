@@ -173,6 +173,17 @@ const HOST_FLAG_8BIT: u32 = 1 << 2;
 const HOST_FLAG_DDR: u32 = 1 << 4;
 /// The host's `deinit_p` takes the slot: only this slot is shut down.
 const HOST_FLAG_DEINIT_ARG: u32 = 1 << 5;
+/// **A permanent buffer for every transfer whose buffer is not DMA's**:
+/// ESP-IDF 5.5.5 otherwise allocates a temporary one for each such transfer
+/// and frees it at once, and a transfer ends when the controller says its
+/// data is over, before its DMA engine has made its last writes. With the
+/// card alone the freed block came straight back for the next transfer;
+/// with the C6's traffic between, lwIP and esp_hosted took it for their own
+/// objects, which those late writes then overwrote: a crash within 10-30 s
+/// of a download at full speed. FatFs reads and writes its FAT and folders
+/// through its one-sector window, one such transfer each, thousands in the
+/// boot's free-space scan alone. The buffer lives as long as the card.
+const HOST_FLAG_ALLOC_ALIGNED_BUF: u32 = 1 << 6;
 /// The P4's own pull-ups on CMD and D0 to D3, beside the board's 51 kΩ ones.
 const SLOT_FLAG_INTERNAL_PULLUP: u32 = 1 << 0;
 
@@ -199,6 +210,37 @@ const PIECE_BYTES: usize = 32 * 1024;
 /// goes to the card by DMA as it is; any other is copied through a buffer of
 /// the driver's first.
 const CACHE_LINE_BYTES: usize = 64;
+
+/// **A piece of memory whose bytes start on a cache line**, for bulk reads
+/// and writes of the card: its DMA then takes the piece as it is, at full
+/// speed and with no buffer of ESP-IDF's between (HOST_FLAG_ALLOC_ALIGNED_BUF
+/// is the slow way round, a sector at a time). Kept for as long as the reads
+/// and writes go on, so that the DMA's last writes always land in it.
+pub struct DmaPiece {
+    storage: Vec<u8>,
+    start: usize,
+    length: usize,
+}
+
+impl DmaPiece {
+    /// `length` bytes, in a heap block a cache line longer: the piece starts
+    /// at the first cache-line boundary in it. `align_offset` says how far
+    /// that is; it may answer usize::MAX ("cannot tell"), which here only
+    /// costs speed, so the piece then starts at 0.
+    pub fn new(length: usize) -> DmaPiece {
+        let storage = vec![0u8; length + CACHE_LINE_BYTES];
+        let start = match storage.as_ptr().align_offset(CACHE_LINE_BYTES) {
+            offset if offset < CACHE_LINE_BYTES => offset,
+            _ => 0,
+        };
+        DmaPiece { storage, start, length }
+    }
+
+    /// The piece's bytes.
+    pub fn bytes(&mut self) -> &mut [u8] {
+        &mut self.storage[self.start..self.start + self.length]
+    }
+}
 
 /// The largest test: under FAT32's 4 GB for one file.
 pub const LARGEST_TEST_MB: u32 = 4_000;
@@ -496,17 +538,8 @@ impl Card {
         // A test cut short by a reset may have left its file.
         let _ = fs::remove_file(&test_path);
 
-        // The piece's buffer: on the heap, 32 KB plus a cache line of slack,
-        // and the piece starts at the first cache-line boundary in it, so the
-        // card's DMA takes it as it is. `align_offset` is how far that
-        // boundary is; it may answer usize::MAX ("cannot tell"), which here
-        // only costs speed, so the piece then starts at 0.
-        let mut storage = vec![0u8; PIECE_BYTES + CACHE_LINE_BYTES];
-        let start = match storage.as_ptr().align_offset(CACHE_LINE_BYTES) {
-            offset if offset < CACHE_LINE_BYTES => offset,
-            _ => 0,
-        };
-        let piece = &mut storage[start..start + PIECE_BYTES];
+        let mut storage = DmaPiece::new(PIECE_BYTES);
+        let piece = storage.bytes();
 
         let outcome = match write_pieces(&test_path, piece, pieces, stop_when) {
             Ok(writing) => match read_pieces(&test_path, piece, pieces, stop_when) {
@@ -586,7 +619,7 @@ pub fn path(relative: &str) -> String {
 /// a later ESP-IDF adds stops the build here instead of arriving as a zero.
 fn host() -> sys::sdmmc_host_t {
     sys::sdmmc_host_t {
-        flags: HOST_FLAG_8BIT | HOST_FLAG_4BIT | HOST_FLAG_1BIT | HOST_FLAG_DDR | HOST_FLAG_DEINIT_ARG,
+        flags: HOST_FLAG_8BIT | HOST_FLAG_4BIT | HOST_FLAG_1BIT | HOST_FLAG_DDR | HOST_FLAG_DEINIT_ARG | HOST_FLAG_ALLOC_ALIGNED_BUF,
         slot: SLOT,
         max_freq_khz: FREQUENCY_KHZ,
         io_voltage: 3.3,

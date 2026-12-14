@@ -158,8 +158,37 @@ const SERVER_STACK_BYTES: usize = 10 * 1024;
 const SENDER_STACK_BYTES: usize = 6 * 1024;
 const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 
-/// A download's piece, on the heap: 270 of them for a 4.3 MB recording.
-const PIECE_BYTES: usize = 16 * 1024;
+/// **A download's chunk**, in internal RAM on a cache line: read whole from the card while the
+/// radio is quiet, then sent with no card access ([`quiet_radio`]). A chunk of 1 MB in PSRAM,
+/// read by the card's DMA in one transfer, brought the board down by its watchdog twice in a
+/// minute: internal RAM, then.
+const CHUNK_BYTES: usize = 64 * 1024;
+
+/// **How long the radio is left to go quiet before the card is read**: lwIP's send buffer and
+/// esp_hosted's queue hold about 36 KB, gone in about 36 ms at 1 MB/s.
+const QUIET_BEFORE_CARD: Duration = Duration::from_millis(60);
+
+/// **Leave the radio quiet before the card is read.** The card and the C6 share the P4's one
+/// SDMMC host, and with both busy at a high rate the board's memory was written where it should
+/// not be: a crash within 10-30 s of full-speed downloads, a different one each time, and
+/// neither alone did it (the cause is not found). A download therefore reads the card only
+/// between chunks it sends, once what it sent last has left the C6.
+pub(crate) fn quiet_radio() {
+    std::thread::sleep(QUIET_BEFORE_CARD);
+}
+
+/// Fill `bytes` from a file, as far as it goes: a short read is not its end.
+pub(crate) fn read_full(file: &mut File, bytes: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < bytes.len() {
+        match file.read(&mut bytes[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
 
 /// WebSocket opcodes (RFC 6455, 5.2), each in a frame's first byte with the
 /// FIN bit, 0x80: a frame here is always whole.
@@ -1887,11 +1916,14 @@ enum Streamed {
 /// [`PIECE_BYTES`] pieces, the request then completed and the card given
 /// back.
 fn serve_downloads(incoming: Receiver<Download>) {
-    let mut piece = vec![0u8; PIECE_BYTES];
+    // Kept for the thread's life and on a cache line, so that the card's
+    // DMA reads straight into it (drivers/card.rs, DmaPiece).
+    let mut storage = crate::drivers::card::DmaPiece::new(CHUNK_BYTES);
     for download in incoming {
+        let piece = storage.bytes();
         let streamed = match &download.job {
-            Job::File { path, attachment } => stream(download.request, path, *attachment, &mut piece),
-            Job::Pack(query) => stream_pack(download.request, query, &mut piece),
+            Job::File { path, attachment } => stream(download.request, path, *attachment, piece),
+            Job::Pack(query) => stream_pack(download.request, query, piece),
         };
         match streamed {
             Streamed::Whole | Streamed::Answered => {}
@@ -1963,12 +1995,18 @@ fn stream(request: *mut sys::httpd_req_t, path: &Path, attachment: bool, piece: 
         return Streamed::Broken;
     }
     let mut left = length;
+    let mut first = true;
     while left > 0 {
         let wanted = match usize::try_from(left) {
             Ok(left) if left < piece.len() => left,
             _ => piece.len(),
         };
-        let read = match file.read(&mut piece[..wanted]) {
+        // The card read only while the radio is quiet (quiet_radio).
+        if !first {
+            quiet_radio();
+        }
+        first = false;
+        let read = match read_full(&mut file, &mut piece[..wanted]) {
             Ok(0) | Err(_) => return Streamed::Broken,
             Ok(read) => read,
         };

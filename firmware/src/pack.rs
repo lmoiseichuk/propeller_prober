@@ -16,7 +16,6 @@
 
 use std::ffi::CStr;
 use std::fs::{self, File};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -178,7 +177,10 @@ fn send_file(path: &Path, size: u64, writer: &mut Writer, piece: &mut [u8], send
             Ok(left) if left < piece.len() => left,
             _ => piece.len(),
         };
-        let read = match file.read(&mut piece[..wanted]) {
+        // The card read only while the radio is quiet: what was sent before
+        // has left the C6 (web.rs, quiet_radio).
+        crate::web::quiet_radio();
+        let read = match crate::web::read_full(&mut file, &mut piece[..wanted]) {
             Ok(0) | Err(_) => return false,
             Ok(read) => read,
         };

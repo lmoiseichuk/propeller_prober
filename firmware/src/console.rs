@@ -35,7 +35,7 @@ use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
-use experiment::{Clock, Flag, MotorState, Telemetry};
+use experiment::{Clock, Flag, StopReason, Telemetry};
 use terminal::Command;
 
 use crate::cell::{self, Cell};
@@ -48,7 +48,7 @@ use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
 use crate::drivers::microphone::Microphone;
 use crate::lines::{self, Fixed, Maybe};
-use crate::motor::{Control, Inputs, Motor, State};
+use crate::motor::{Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
 use crate::readings::{self, CellSample, EscPacket, Ina226Result};
 use crate::recorder::{self, Recorder};
@@ -81,6 +81,12 @@ const USB_ONLY: [&str; 7] = ["arm", "disarm", "speed", "throttle", "record", "ze
 /// How often the browsers' sessions are looked at: their `client` events,
 /// the liveness rule and `link_full`.
 const BROWSERS_EVERY_US: i64 = 100_000;
+
+/// **How often an experiment's clients are judged for its heartbeat**
+/// (protocol.md, "Limits": the last live client lost): every 20 ms, a small
+/// share of the shortest liveness timeout, `heartbeat_usb_ms`' 100 ms, and
+/// "at once" for a connection that closes.
+const CLIENTS_EVERY_US: i64 = 20_000;
 
 /// **Who sent the line being run**: the USB console, or a browser on the
 /// WebSocket, by its session (web.rs).
@@ -122,9 +128,34 @@ struct Browser {
     show: Show,
 }
 
+/// **A client an experiment's heartbeat counts** (protocol.md, the Liveness
+/// row): the USB console, or a network client's session, a browser's or a
+/// telnet console's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Client {
+    Usb,
+    Session(ClientId),
+}
+
+/// **An experiment's clients as last judged**, for its heartbeat: whether a
+/// judgement has begun for the run that goes now, the clients live then, when
+/// the next is due, and whether every live one is past half its timeout.
+struct Clients {
+    judging: bool,
+    live: Vec<Client>,
+    next_us: i64,
+    late: bool,
+}
+
 /// The flags a line gathers over its interval (protocol.md, the flags row).
 #[derive(Default, Clone, Copy)]
 struct Flags {
+    /// The running experiment's up leg turned by the range rule, or by the
+    /// power rule; its watch armed, in a dwell (the experiment crate's
+    /// `RunStatus` flags, sequencer.rs).
+    in_range: bool,
+    near_power: bool,
+    watch_armed: bool,
     throttle_limited: bool,
     above_9v: bool,
     near_speed_cap: bool,
@@ -145,6 +176,9 @@ struct Flags {
 
 impl Flags {
     fn merge(&mut self, other: Flags) {
+        self.in_range |= other.in_range;
+        self.near_power |= other.near_power;
+        self.watch_armed |= other.watch_armed;
         self.throttle_limited |= other.throttle_limited;
         self.above_9v |= other.above_9v;
         self.near_speed_cap |= other.near_speed_cap;
@@ -158,8 +192,11 @@ impl Flags {
     }
 
     /// Each flag with the experiment crate's word for it, in its order.
-    fn named(&self) -> [(bool, Flag); 10] {
+    fn named(&self) -> [(bool, Flag); 13] {
         [
+            (self.in_range, Flag::InRange),
+            (self.near_power, Flag::NearPower),
+            (self.watch_armed, Flag::WatchArmed),
             (self.throttle_limited, Flag::ThrottleLimited),
             (self.above_9v, Flag::Above9v),
             (self.near_speed_cap, Flag::NearSpeedCap),
@@ -268,6 +305,8 @@ pub struct Stand {
     contacted: bool,
     /// The Wi-Fi's thread (wifi.rs), once main has started it.
     wifi: Option<Wifi>,
+    /// An experiment's clients, judged for its heartbeat ([`Stand::heartbeat`]).
+    clients: Clients,
     /// When the console last sent a line; its longest silence; when it first spoke.
     console_line_us: i64,
     console_longest_gap_ms: i64,
@@ -399,6 +438,7 @@ impl Stand {
             next_browsers_us: 0,
             contacted: false,
             wifi: None,
+            clients: Clients { judging: false, live: Vec::new(), next_us: 0, late: false },
             console_line_us: 0,
             console_longest_gap_ms: 0,
             console_since_us: None,
@@ -543,6 +583,9 @@ impl Stand {
     /// and the answers that were waiting.
     pub fn pass(&mut self) {
         let now = lines::now_us();
+        // Whose silence stops the motor: the USB console's under manual
+        // control, the last live client's in an experiment.
+        let heartbeat = self.heartbeat(now);
         // The load cell's newest result and the vibration's lost samples.
         let (cell_sample, cell_count, vibration_lost) = {
             let shared = readings::lock();
@@ -555,7 +598,7 @@ impl Stand {
                 ina226: shared.ina226,
                 ina226_count: shared.ina226_count,
                 supply_mv: shared.supply_mv(now),
-                console_line_us: self.console_line_us,
+                heartbeat,
                 thrust: cell_thrust(&self.cell, cell_sample, cell_count, &self.parameters),
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
@@ -586,6 +629,9 @@ impl Stand {
         // The flags of this pass, into both lines' intervals.
         let rpm = Motor::rpm(&self.parameters);
         let mut flags = Flags {
+            in_range: false,
+            near_power: false,
+            watch_armed: false,
             throttle_limited: self.motor.throttle_limited,
             above_9v: self.motor.supply_setting_v.is_some_and(|volts| volts > 9),
             near_speed_cap: self.parameters.speed_cap_rpm > 0
@@ -598,9 +644,16 @@ impl Stand {
             audio_overrun: false,
             dry_run: false,
         };
-        if self.motor.armed() {
-            let silent_ms = (now - self.console_line_us) / 1000;
-            flags.heartbeat_late = silent_ms > self.parameters.heartbeat_usb_ms as i64 / 2;
+        // Past half the liveness timeout (protocol.md, the flags row): the
+        // USB console's while it controls an armed motor; in an experiment,
+        // every live client's, as judged for its heartbeat.
+        match heartbeat {
+            Heartbeat::Console { last_line_us } if self.motor.armed() => {
+                let silent_ms = (now - last_line_us) / 1000;
+                flags.heartbeat_late = silent_ms > self.parameters.heartbeat_usb_ms as i64 / 2;
+            }
+            Heartbeat::Console { .. } => {}
+            Heartbeat::Experiment { .. } => flags.heartbeat_late = self.clients.late,
         }
         // The boot's zero is for a stand left at rest since boot: the motor
         // armed first, it is given up, as a disarmed propeller may still be
@@ -630,10 +683,16 @@ impl Stand {
         // Vibration samples lost since the last pass.
         flags.vibration_lost = vibration_lost != self.vibration_lost_seen;
         self.vibration_lost_seen = vibration_lost;
+        // The run's own flags: the leg turned by the range or the power rule,
+        // the watch armed (sequencer.rs).
+        let run_flags = self.sequencer.flags();
+        flags.in_range = run_flags.contains(Flag::InRange);
+        flags.near_power = run_flags.contains(Flag::NearPower);
+        flags.watch_armed = run_flags.contains(Flag::WatchArmed);
         self.telemetry_flags.merge(flags);
         self.status_flags.merge(flags);
         // The status line's alone: telemetry stays wholly real in a dry run.
-        self.status_flags.dry_run |= self.sequencer.dry_run();
+        self.status_flags.dry_run |= run_flags.contains(Flag::DryRun);
 
         // The status interval's sums.
         if inputs.ina226_count != self.status_ina226_seen {
@@ -684,15 +743,24 @@ impl Stand {
         // step, its rows to the card. It is lent what it drives and reads,
         // each a field of its own, so that the borrows do not overlap.
         let room = readings::lock().room;
+        let setting_v = self.motor.supply_setting_v;
         let mut live = sequencer::Live {
             recorder: &mut self.recorder,
             card_jobs: self.card_jobs.as_ref(),
-            motor_state: motor_state(&self.motor.state),
+            // The motor, through the one handle an experiment is lent: the
+            // sequencer never holds the Motor itself (motor.rs, "Who may turn
+            // the motor").
+            motor: RunControl::new(&mut self.motor, &mut self.parameters, &inputs),
+            config: &self.config,
             supply_mv: inputs.supply_mv,
             room,
-            setting_v: self.motor.supply_setting_v,
+            setting_v,
         };
         self.sequencer.pass(now, &mut live);
+        // A page of the run's changed: drawn at once, not at the next period.
+        if self.sequencer.take_redraw() {
+            self.next_screen_us = now;
+        }
         self.recorder.pass(now, self.card_jobs.as_ref());
         // The card back to downloads once the recorder has done with it
         // (`record` holds it: web.rs, "the card"). Given back once: each hold
@@ -758,9 +826,31 @@ impl Stand {
             display::show(Shown::Quiet);
             return;
         }
-        // The experiment's own page while it has one: the recording page,
-        // drawn before its window (sequencer.rs).
-        if let Some(shown) = self.sequencer.shown() {
+        // The experiment's own page while it has one (sequencer.rs): quiet
+        // through a zero, the recording page before a window, the run page,
+        // the stopped page. The run page's measured part is this interval's.
+        if let Some(mut shown) = self.sequencer.shown(now) {
+            if let Shown::Run(run) = &mut shown {
+                let values = self.last_status.unwrap_or_default();
+                run.power_w = match values.power_mw {
+                    Some(milliwatts) => Some(milliwatts as f32 / 1000.0),
+                    None => None,
+                };
+                run.current_ma = match values.current_ma {
+                    Some(milliamperes) => Some(milliamperes as f32),
+                    None => None,
+                };
+                // The ESC's temperature from a packet of the last second only.
+                let esc = readings::lock().esc;
+                run.esc_temperature_c = match esc {
+                    Some(packet) if now - packet.time_us <= 1_000_000 => Some(packet.temperature_c as f32),
+                    _ => None,
+                };
+                run.setting_v = self.motor.supply_setting_v;
+            }
+            if let Shown::Stopped(stopped) = &mut shown {
+                stopped.setting_v = self.motor.supply_setting_v;
+            }
             display::show(shown);
             return;
         }
@@ -842,6 +932,118 @@ impl Stand {
         usb_live as u32 + self.browsers.len() as u32
     }
 
+    /// **Whose silence stops the motor now** (protocol.md, "Limits", the
+    /// `heartbeat` row): under manual control the USB console's, armed, after
+    /// `heartbeat_usb_ms` without a line; in an experiment the last live
+    /// client's, judged here every [`CLIENTS_EVERY_US`] while its run goes on
+    /// -- not while it waits after a stop, nor once it is over, when nothing
+    /// turns that a stop could stop.
+    ///
+    /// **A client is live** while it shows a sign of life within its
+    /// liveness timeout (the Liveness row): the USB console a line within
+    /// `heartbeat_usb_ms`; a browser anything heard, a pong above all, within
+    /// `heartbeat_wifi_ms`; a telnet console, never pinged, until its
+    /// connection closes. **The last live one lost is a stop**, once, in the
+    /// judgement that finds none live after one that found some, or in the
+    /// first of a run that finds none at all; its value is the ms since that
+    /// client's last sign of life, 0 when its connection closed.
+    fn heartbeat(&mut self, now: i64) -> Heartbeat {
+        if !self.sequencer.running() {
+            self.clients.judging = false;
+            self.clients.late = false;
+            return Heartbeat::Console { last_line_us: self.console_line_us };
+        }
+        if !self.sequencer.heartbeat_judged() {
+            self.clients.judging = false;
+            self.clients.late = false;
+            return Heartbeat::Experiment { lost: None };
+        }
+        if self.clients.judging && now < self.clients.next_us {
+            return Heartbeat::Experiment { lost: None };
+        }
+        self.clients.next_us = now + CLIENTS_EVERY_US;
+        let sessions = web::sessions();
+        let usb_limit_ms = self.parameters.heartbeat_usb_ms as i64;
+        let wifi_limit_ms = self.parameters.heartbeat_wifi_ms as i64;
+        let mut live = Vec::new();
+        let mut late = true;
+        // The USB console, once it has spoken since boot.
+        if self.console_since_us.is_some() {
+            let silent_ms = (now - self.console_line_us) / 1000;
+            if silent_ms <= usb_limit_ms {
+                live.push(Client::Usb);
+                late &= silent_ms > usb_limit_ms / 2;
+            }
+        }
+        for session in &sessions {
+            if session.closing {
+                continue;
+            }
+            let silent_ms = (now - session.last_heard_us) / 1000;
+            // A telnet console is never pinged, and no browser is lost for a
+            // scan's pause (watch_browsers says why).
+            let telnet = session.client.kind == web::Kind::Telnet;
+            if telnet || wifi::scanning() || silent_ms <= wifi_limit_ms {
+                live.push(Client::Session(session.client));
+                late &= !telnet && silent_ms > wifi_limit_ms / 2;
+            }
+        }
+        self.clients.late = !live.is_empty() && late;
+        let was_judging = self.clients.judging;
+        self.clients.judging = true;
+        // The stop's value: the ms since the last sign of life of whoever was
+        // live before -- or, at a run's first judgement, of every client there
+        // is -- the most recent of them; 0 for a connection that closed.
+        let lost = match (live.is_empty(), was_judging, self.clients.live.is_empty()) {
+            (false, _, _) => None,
+            (true, false, _) => Some(self.silence_of_all(now, &sessions)),
+            (true, true, false) => Some(self.silence_of(now, &self.clients.live, &sessions)),
+            // None live at the last judgement either: lost then already.
+            (true, true, true) => None,
+        };
+        self.clients.live = live;
+        Heartbeat::Experiment { lost }
+    }
+
+    /// **The most recent sign of life among `clients`**, in ms ago: the USB
+    /// console's last line, a session's last pong or line, 0 for a session
+    /// whose connection has closed.
+    fn silence_of(&self, now: i64, clients: &[Client], sessions: &[web::Session]) -> i64 {
+        let mut most_recent: Option<i64> = None;
+        for client in clients {
+            let silent_ms = match client {
+                Client::Usb => (now - self.console_line_us) / 1000,
+                Client::Session(id) => match sessions.iter().find(|session| session.client == *id) {
+                    Some(session) if !session.closing => (now - session.last_heard_us) / 1000,
+                    // Closed, or closing: the connection is gone.
+                    _ => 0,
+                },
+            };
+            most_recent = match most_recent {
+                Some(kept) if kept <= silent_ms => Some(kept),
+                _ => Some(silent_ms),
+            };
+        }
+        match most_recent {
+            Some(silent_ms) => silent_ms.max(0),
+            None => 0,
+        }
+    }
+
+    /// **The most recent sign of life of every client there is**, for a run
+    /// whose first judgement finds none live: the USB console's, if it ever
+    /// spoke, and each session's.
+    fn silence_of_all(&self, now: i64, sessions: &[web::Session]) -> i64 {
+        let mut clients = Vec::new();
+        if self.console_since_us.is_some() {
+            clients.push(Client::Usb);
+        }
+        for session in sessions {
+            clients.push(Client::Session(session.client));
+        }
+        self.silence_of(now, &clients, sessions)
+    }
+
     /// The clients whose `show` asks for a periodic line: `wants` picks
     /// which, as `|show| show.telemetry`.
     fn showing(&self, wants: fn(&Show) -> bool) -> Recipients {
@@ -914,9 +1116,9 @@ impl Stand {
         }
         // Lost (protocol.md, the Liveness row): nothing heard, not even a
         // pong, for heartbeat_wifi_ms. The session is closed, and its `left`
-        // event follows when it has gone.
-        // TODO: in an experiment, the last live client lost stops the motor
-        // (`stop reason=heartbeat`), once this firmware runs experiments.
+        // event follows when it has gone. In an experiment the last live
+        // client lost is a stop besides, judged by its own clock
+        // (Stand::heartbeat).
         let limit_ms = self.parameters.heartbeat_wifi_ms as i64;
         for session in &sessions {
             // A telnet console has no pongs: it is lost when its connection
@@ -1033,10 +1235,10 @@ impl Stand {
         let record = Telemetry {
             sequence: self.telemetry_sequence,
             time_us: now,
-            state: motor_state(&self.motor.state),
+            state: self.motor.state.experiment_state(),
             target_rpm,
             set_point_rpm,
-            throttle: self.motor.throttle,
+            throttle: self.motor.throttle(),
             good_replies,
             bad_replies,
             electrical_rpm,
@@ -1098,26 +1300,59 @@ impl Stand {
         let speed = self.motor.control == Control::Speed && self.motor.state == State::Run;
         let clients = self.live_clients(now);
         self.status_sequence = self.status_sequence.wrapping_add(1);
+        // **The experiment's fields** (protocol.md, "Telemetry and status
+        // lines"): while a run goes, the experiment crate's own status, so
+        // that the line, the run page and the step machine agree -- the
+        // point's target, the speed the rules read (a dry run's simulated
+        // motor's), thrust from the run's zero line, the watch's nearest rule;
+        // otherwise the running or last experiment and its state, and the
+        // motor's own target and speed.
+        let (experiment_fields, target_rpm, rpm, thrust_g, watch_rule, watch_percent) = match self.sequencer.run_status(now) {
+            Some(run) => {
+                let watch_rule = match run.watch_rule {
+                    Some(rule) => Some(rule.word()),
+                    None => None,
+                };
+                let thrust_g = match run.thrust_g {
+                    Some(thrust_g) => Some(thrust_g as f32),
+                    None => None,
+                };
+                (
+                    run.experiment_fields(),
+                    whole(run.target_rpm),
+                    whole(run.rpm),
+                    thrust_g,
+                    watch_rule,
+                    whole(run.watch_percent),
+                )
+            }
+            None => (
+                format!(
+                    "experiment={} experiment_state={} phase=- sweep=- sweeps=- leg=- point=- points=- remaining_s=-",
+                    Maybe(self.sequencer.experiment()),
+                    self.sequencer.state_word()
+                ),
+                speed.then_some(self.motor.target_rpm.round() as i64),
+                rpm,
+                thrust_g,
+                None,
+                None,
+            ),
+        };
         lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
-             state={} experiment={} experiment_state={} phase={} sweep=- sweeps=- leg=- point=- points=- \
-             remaining_s=- target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
-             esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule=- \
-             watch_percent=- clients={} flags={}",
+             state={} {experiment_fields} target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
+             esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule={} \
+             watch_percent={} clients={} flags={}",
             self.status_sequence,
             self.clock_text(now),
             Maybe(inputs.supply_mv.map(|millivolts| millivolts.round() as i64)),
             Maybe(self.motor.supply_setting_v),
             Maybe(supply_top_rpm),
             self.motor.state.name(),
-            // The experiment, its state and its phase, as `experiment state`
-            // gives them (sequencer.rs); the sweep's fields come with the sweeps.
-            Maybe(self.sequencer.experiment()),
-            self.sequencer.state_word(),
-            Maybe(self.sequencer.phase()),
-            Maybe(speed.then_some(self.motor.target_rpm.round() as i64)),
+            Maybe(target_rpm),
             Maybe(rpm),
-            self.motor.throttle,
+            self.motor.throttle(),
             Fixed(thrust_g, 2),
             Maybe(current_ma),
             Maybe(power_mw),
@@ -1125,6 +1360,8 @@ impl Stand {
             Fixed(self.recorder.level_db("top", &self.parameters.microphones), 1),
             Fixed(self.recorder.level_db("plane", &self.parameters.microphones), 1),
             Fixed(self.recorder.level_db("bottom", &self.parameters.microphones), 1),
+            Maybe(watch_rule),
+            Maybe(watch_percent),
             clients,
             flags.words(),
         );
@@ -1604,7 +1841,7 @@ fn begin_window(stand: &mut Stand, kind: cell::Kind, duration_ms: u32, now: i64)
 fn stop(stand: &mut Stand, _rest: &str) {
     // The value names the client: `usb`, `browser3`.
     let client = stand.asker.name();
-    stand.motor.stop("client", &client, lines::now_us());
+    stand.motor.stop(StopReason::Client, &client, lines::now_us());
     lines::ok("stop", "");
 }
 
@@ -2196,6 +2433,7 @@ fn experiment(stand: &mut Stand, rest: &str) {
         supply_setting_v: stand.motor.supply_setting_v,
         weighed_mass_g: stand.cell.weighed_mass_g(&stand.parameters),
         armed: stand.motor.armed(),
+        motor_inspection_needed: stand.motor.inspection_needed(),
         recorder_idle: stand.recorder.idle() && stand.recorder.buffers_home(),
         asker: stand.asker.name(),
         line: &line,
@@ -2222,18 +2460,6 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         "set" | "save" | "restart" | "probe" | "scan" | "screen" | "file" => true,
         "card" | "wifi" => second != "status",
         _ => false,
-    }
-}
-
-/// **The motor's state in the experiment crate's words**, for the telemetry
-/// record and the step machine: the same five.
-fn motor_state(state: &State) -> MotorState {
-    match state {
-        State::Idle => MotorState::Idle,
-        State::Arming { .. } => MotorState::Arming,
-        State::Armed => MotorState::Armed,
-        State::Run => MotorState::Run,
-        State::Stopped { .. } => MotorState::Stopped,
     }
 }
 
@@ -2290,6 +2516,14 @@ fn read_config(card: &mut Card) -> Option<config::Loaded> {
         Err(problem) => lines::warning("config", &problem),
     }
     Some(config::load())
+}
+
+/// A number rounded to a whole, for a line; `None` stays `None`.
+fn whole(value: Option<f32>) -> Option<i64> {
+    match value {
+        Some(value) if value.is_finite() => Some(value.round() as i64),
+        _ => None,
+    }
 }
 
 /// The `card` line (protocol.md, "Other lines").
@@ -2559,12 +2793,14 @@ fn restart(stand: &mut Stand, _rest: &str) {
 fn current_inputs(stand: &Stand) -> Inputs {
     let shared = readings::lock();
     let now = lines::now_us();
+    // A command's arming reads no heartbeat; the pass's rules take theirs
+    // from Stand::heartbeat.
     Inputs {
         now_us: now,
         ina226: shared.ina226,
         ina226_count: shared.ina226_count,
         supply_mv: shared.supply_mv(now),
-        console_line_us: stand.console_line_us,
+        heartbeat: Heartbeat::Console { last_line_us: stand.console_line_us },
         thrust: cell_thrust(&stand.cell, shared.cell, shared.cell_count, &stand.parameters),
     }
 }

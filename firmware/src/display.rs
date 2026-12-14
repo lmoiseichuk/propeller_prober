@@ -41,7 +41,7 @@ use esp_idf_svc::sys::{self, EspError};
 use mipidsi::models::ILI9341Rgb565;
 use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
-use screen::{Check, Codes, Idle, Page, Recording, Rgb565, Screen, BAND_ROWS, HEIGHT, WIDTH};
+use screen::{Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen, BAND_ROWS, HEIGHT, WIDTH};
 
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
@@ -123,6 +123,42 @@ pub struct RecordingShown {
     pub setting_v: Option<u32>,
 }
 
+/// **The run page's contents** (crates/screen, `Run`), an experiment under
+/// way outside its windows, redrawn every status period: the point and the
+/// phase, the speed with its target, thrust, power, current, the ESC's
+/// temperature, the time left, the watch's nearest rule and the progress. The
+/// experiment's part comes from the sequencer, the measured part from the
+/// status line's interval (console.rs).
+#[derive(Clone, PartialEq)]
+pub struct RunShown {
+    pub point: u32,
+    pub points: u32,
+    /// The phase as the status line words it, "dry " before it in a dry run.
+    pub phase: String,
+    pub rpm: Option<f32>,
+    pub target_rpm: Option<f32>,
+    pub thrust_g: Option<f32>,
+    pub power_w: Option<f32>,
+    pub current_ma: Option<f32>,
+    pub esc_temperature_c: Option<f32>,
+    pub remaining_s: Option<u32>,
+    pub watch_rule: Option<String>,
+    pub watch_percent: Option<f32>,
+    /// The experiment's progress, 0 to 1.
+    pub progress: f32,
+    /// The supply's setting, for the band above 9 V.
+    pub setting_v: Option<u32>,
+}
+
+/// **The stopped page's contents**: the run page's red banner, word for word
+/// (protocol.md, "The screen"), the same sentence `event kind=stopped` carries.
+#[derive(Clone, PartialEq)]
+pub struct StoppedShown {
+    pub banner: String,
+    /// The supply's setting, for the band above 9 V.
+    pub setting_v: Option<u32>,
+}
+
 /// What the main loop asks the display to show.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
@@ -132,6 +168,10 @@ pub enum Shown {
     Idle(IdleShown),
     /// Before an experiment's window, and through it.
     Recording(RecordingShown),
+    /// An experiment under way, outside its windows.
+    Run(RunShown),
+    /// After a stop in an experiment, until Retry or End.
+    Stopped(StoppedShown),
     /// Colour bars, for the first power-on: red, green, blue, white, black.
     Test,
     /// A recording, a zero or an average runs: nothing is drawn.
@@ -433,6 +473,30 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 last_result: recording.last_result.as_deref(),
             });
             let above_9v = recording.setting_v.is_some_and(|volts| volts > 9);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
+        }
+        Shown::Run(run) => {
+            let page = Page::Run(Run {
+                point: run.point,
+                points: run.points,
+                phase: &run.phase,
+                rpm: run.rpm,
+                target_rpm: run.target_rpm,
+                thrust_g: run.thrust_g,
+                power_w: run.power_w,
+                current_ma: run.current_ma,
+                esc_temperature_c: run.esc_temperature_c,
+                remaining_s: run.remaining_s,
+                watch_rule: run.watch_rule.as_deref(),
+                watch_percent: run.watch_percent,
+                progress: run.progress,
+            });
+            let above_9v = run.setting_v.is_some_and(|volts| volts > 9);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
+        }
+        Shown::Stopped(stopped) => {
+            let page = Page::Stopped { banner: &stopped.banner };
+            let above_9v = stopped.setting_v.is_some_and(|volts| volts > 9);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Test => screen::render_colour_bars(first_row, band),

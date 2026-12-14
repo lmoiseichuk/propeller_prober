@@ -1,0 +1,845 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **A dry run as the firmware wires it** (protocol.md, "The dry run"; firmware/src/sequencer.rs
+//! and motor.rs): the step machine driven as the board's sequencer drives it, so that the whole
+//! run -- the silence, the arming, the zeros, the ramps, settles and dwells, the turn, the end --
+//! and its stops, Retry and End are proven on the desktop before the bench.
+//!
+//! **The bench is the firmware's run in miniature.** The ESC is kept as motor.rs keeps it for a
+//! dry run: armed at zero throttle only, its throttle 0 at every pass, a stop counted in any state
+//! (an idle one too: the heartbeat in the silence), the mark gone only at its disarming. Every
+//! speed the step machine orders goes to the simulated motor (`Plant`), never to the ESC; the
+//! speed the rules read is the plant's at each telemetry record's moment, while frames go to the
+//! ESC; telemetry stays real -- the ESC's own zero speed and its idle draw. The orders of Retry and
+//! End are carried out at the next pass, as sequencer.rs defers them to where the motor is lent;
+//! the card stays held from Start to the end, the step machine's release while it waits not
+//! taken; a card writing at 6 MB/s, a display drawing a page in 40 ms, a recorder handing a
+//! window's recordings back 30 ms after its end.
+//!
+//! **It prints the run's lines** as the firmware prints them -- `event`, `stop`, `dwell`, `saved`,
+//! `warning`, and every 5 s the status line's run of experiment fields -- which `cargo test --test
+//! dry_run -- --nocapture` shows.
+
+// **The crate's own style, as src/lib.rs explains it**, allowed again here: a test file is a crate
+// of its own.
+#![allow(
+    clippy::manual_map,
+    clippy::manual_unwrap_or,
+    clippy::manual_unwrap_or_default,
+    clippy::match_like_matches_macro,
+    clippy::question_mark
+)]
+
+mod fixtures;
+
+use experiment::plan;
+use experiment::plant::Plant;
+use experiment::sequence::{Begin, Sequence};
+use experiment::{
+    ExperimentState, Flag, MotorSeen, MotorState, Observed, Order, Phase, Position, RecordingsBack,
+    Refusal, RunParameters, RunStatus, Save, Setup, SoundLevel, SpeedSample, Stop, StopReason,
+    Telemetry, WaitReason, Window, WindowKind,
+};
+
+/// One second, in µs.
+const SECOND_US: i64 = 1_000_000;
+
+/// **One pass of the bench's main loop**: about a millisecond on the board, 2 ms here, a whole
+/// number of passes to each telemetry period.
+const PASS_US: i64 = 2_000;
+
+/// The telemetry line's period, protocol.md's default 50 ms.
+const TELEMETRY_PERIOD_US: i64 = 50_000;
+
+/// The INA226's results, one every 67.7 ms.
+const INA226_PERIOD_US: i64 = 67_700;
+
+/// The supply at 9 V: the INA226's bus register at 1.25 mV a step.
+const BUS_RAW_AT_9_V: u16 = 7200;
+
+/// **The armed ESC's idle draw**: 133 shunt steps of 2.5 µV over 10 mΩ, 33 mA, 0.3 W at 9 V; the
+/// board's own branch draws nothing through the shunt.
+const IDLE_SHUNT_RAW: i16 = 133;
+
+/// How long the display takes to draw a page.
+const DRAW_US: i64 = 40_000;
+
+/// How long after a window's end its recordings come back.
+const RECORDINGS_BACK_US: i64 = 30_000;
+
+/// How long after its save the buffers are home again.
+const BUFFERS_BACK_US: i64 = 60_000;
+
+/// The card's other jobs: config.json, a flush of the rows, the marker's removal.
+const CONFIG_JOB_US: i64 = 20_000;
+const FLUSH_JOB_US: i64 = 30_000;
+const MARKER_JOB_US: i64 = 5_000;
+
+/// A card writing 6 MB/s, inside protocol.md's measured 2-6 MB/s.
+const CARD_BYTES_PER_SECOND: i64 = 6_000_000;
+
+/// A status line printed this often: the board's are every 0.5 s, too many to read here.
+const STATUS_EVERY_US: i64 = 5 * SECOND_US;
+
+/// The id, as Start makes it for a dry run: `<date>_<HHMM>_dry_<name>`.
+const ID: &str = "2026-12-14_1510_dry_p08a";
+
+/// **The ESC as motor.rs holds it for a dry run**: its state, the dry run's mark, the throttle,
+/// the arming's end, and every stop counted with the latest.
+struct Esc {
+    state: MotorState,
+    zero_only: bool,
+    throttle: u16,
+    arming_until_us: Option<i64>,
+    stops: u32,
+    last_stop: Option<Stop>,
+}
+
+impl Esc {
+    /// Idle, no frames.
+    fn new() -> Esc {
+        Esc {
+            state: MotorState::Idle,
+            zero_only: false,
+            throttle: 0,
+            arming_until_us: None,
+            stops: 0,
+            last_stop: None,
+        }
+    }
+
+    /// **`RunControl::arm_zero_only`**: arming, at zero throttle only until a disarming; refused
+    /// while armed, as `arm` is.
+    fn arm_zero_only(&mut self, now_us: i64, arm_ms: u32) -> Result<(), Refusal> {
+        match self.state {
+            MotorState::Arming | MotorState::Armed | MotorState::Run => {
+                return Err(Refusal {
+                    code: "armed",
+                    text: "already armed".to_string(),
+                })
+            }
+            MotorState::Idle | MotorState::Stopped => {}
+        }
+        self.zero_only = true;
+        self.throttle = 0;
+        self.state = MotorState::Arming;
+        self.arming_until_us = Some(now_us + arm_ms as i64 * 1000);
+        Ok(())
+    }
+
+    /// **`Motor::stop`**: zero throttle; stopped unless idle; counted in any state; its line.
+    fn stop(&mut self, reason: StopReason, value: &str, now_us: i64) -> String {
+        self.throttle = 0;
+        match self.state {
+            MotorState::Idle | MotorState::Stopped => {}
+            MotorState::Arming | MotorState::Armed | MotorState::Run => {
+                self.state = MotorState::Stopped;
+                self.arming_until_us = None;
+            }
+        }
+        self.stops += 1;
+        self.last_stop = Some(Stop {
+            time_us: now_us,
+            reason,
+            value: value.to_string(),
+        });
+        format!(
+            "stop time_us={now_us} reason={} value={value}",
+            reason.word()
+        )
+    }
+
+    /// **`Motor::disarm`**: no more frames, and the dry run's mark gone.
+    fn disarm(&mut self) {
+        self.throttle = 0;
+        self.state = MotorState::Idle;
+        self.arming_until_us = None;
+        self.zero_only = false;
+    }
+
+    /// Arming ends after `arm_ms`, armed: the ESC answers steadily.
+    fn pass(&mut self, now_us: i64) {
+        match self.arming_until_us {
+            Some(until_us) if now_us >= until_us => {
+                self.arming_until_us = None;
+                self.state = MotorState::Armed;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether frames go to the ESC: from its arming to its disarming.
+    fn frames(&self) -> bool {
+        match self.state {
+            MotorState::Idle => false,
+            MotorState::Arming | MotorState::Armed | MotorState::Run | MotorState::Stopped => true,
+        }
+    }
+}
+
+/// **The pretend board**, holding the run as sequencer.rs's `Run` does.
+struct Board {
+    now_us: i64,
+    sequence: Sequence,
+    parameters: RunParameters,
+    plant: Plant,
+    esc: Esc,
+    /// Retry's and End's orders, carried out at the next pass.
+    deferred: Vec<Order>,
+    /// The ESC's stops as the run last saw them, and an arming refused, for the next pass.
+    stops_seen: u32,
+    arm_failed: Option<Refusal>,
+    /// The card busy until, the buffers out until, the window's recordings, the page drawn at.
+    card_busy_until_us: i64,
+    buffers_back_us: Option<i64>,
+    recording: Option<(Window, Vec<Position>)>,
+    drawn_at_us: i64,
+    /// The `saved` lines, each printed when its save has ended.
+    saves_ending: Vec<(i64, String)>,
+    telemetry_sequence: u32,
+    next_status_us: i64,
+    /// What happened: every line printed, every order, and the arming's zero-only asks.
+    lines: Vec<String>,
+    orders: Vec<Order>,
+    zero_only_asked: Vec<bool>,
+    /// Whether to print the lines as they come.
+    loud: bool,
+}
+
+impl Board {
+    /// **A dry run of `setup` begun**, its folder made: the board at 0, the ESC idle.
+    fn new(setup: Setup, loud: bool) -> Board {
+        let parameters = RunParameters::default();
+        let sequence = Sequence::new(Begin {
+            id: ID.to_string(),
+            setup,
+            parameters: parameters.clone(),
+            vibration: false,
+            now_us: 0,
+            resume: None,
+            stops: Vec::new(),
+            weighed_mass_g: None,
+        });
+        Board {
+            now_us: 0,
+            sequence,
+            plant: Plant::new(&parameters, 1, 0),
+            parameters,
+            esc: Esc::new(),
+            deferred: Vec::new(),
+            stops_seen: 0,
+            arm_failed: None,
+            card_busy_until_us: 0,
+            buffers_back_us: None,
+            recording: None,
+            drawn_at_us: 0,
+            saves_ending: Vec::new(),
+            telemetry_sequence: 0,
+            next_status_us: 0,
+            lines: Vec::new(),
+            orders: Vec::new(),
+            zero_only_asked: Vec::new(),
+            loud,
+        }
+    }
+
+    /// A line, kept and, loud, printed.
+    fn say(&mut self, line: String) {
+        if self.loud {
+            println!("{line}");
+        }
+        self.lines.push(line);
+    }
+
+    /// **Passes until `done` answers true**, for at most `limit_us`: whether it did.
+    fn run_until(&mut self, limit_us: i64, done: fn(&Board) -> bool) -> bool {
+        let until_us = self.now_us + limit_us;
+        while self.now_us < until_us {
+            self.pass();
+            if done(self) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// **Passes until the run is over and the ESC disarmed**, then a second more.
+    fn run_to_the_end(&mut self) {
+        let over = self.run_until(30 * 60 * SECOND_US, |board| {
+            let finished = match board.sequence.state() {
+                ExperimentState::Done | ExperimentState::Ended => true,
+                _ => false,
+            };
+            finished && board.esc.state == MotorState::Idle
+        });
+        assert!(over, "not over: {:?}", self.sequence.status(self.now_us));
+        for _ in 0..(SECOND_US / PASS_US) {
+            self.pass();
+        }
+    }
+
+    /// **One pass**, in sequencer.rs's order: a command's orders first, then what the board saw to
+    /// the step machine and its orders carried out.
+    fn pass(&mut self) {
+        self.now_us += PASS_US;
+        self.esc.pass(self.now_us);
+        let deferred = std::mem::take(&mut self.deferred);
+        self.carry_out(deferred);
+        let observed = self.observe();
+        let orders = self.sequence.pass(&observed);
+        self.carry_out(orders);
+        // **The dry run's guarantee, at every pass**: the ESC is never armed but at zero
+        // throttle only, and its throttle is 0.
+        assert_eq!(self.esc.throttle, 0, "a throttle at {}", self.now_us);
+        if self.esc.frames() {
+            assert!(
+                self.esc.zero_only,
+                "armed other than zero-only at {}",
+                self.now_us
+            );
+        }
+        // The saves that ended, and the status line's fields every few seconds.
+        let mut ended = Vec::new();
+        self.saves_ending.retain(|(at_us, line)| {
+            let due = *at_us <= self.now_us;
+            if due {
+                ended.push(line.clone());
+            }
+            !due
+        });
+        for line in ended {
+            self.say(line);
+        }
+        if self.now_us >= self.next_status_us && self.sequence.state() != ExperimentState::Done {
+            self.next_status_us = self.now_us + STATUS_EVERY_US;
+            let line = self.status_line();
+            self.say(line);
+        }
+    }
+
+    /// **What the board saw in this pass**, as sequencer.rs's `observe` gathers it.
+    fn observe(&mut self) -> Observed {
+        let now_us = self.now_us;
+        let record = match now_us % TELEMETRY_PERIOD_US {
+            0 => Some(self.record()),
+            _ => None,
+        };
+        // Every stop the ESC counted: the simulated motor coasts, as the real one would.
+        if self.esc.stops != self.stops_seen {
+            self.stops_seen = self.esc.stops;
+            self.plant.stop();
+        }
+        // The plant's speed at the record's moment, while frames go to the ESC.
+        let sample = self.plant.advance(now_us);
+        let speed = match (&record, self.esc.frames()) {
+            (Some(record), true) => Some(SpeedSample {
+                time_us: record.time_us,
+                rpm: sample.rpm,
+                weight: sample.weight,
+            }),
+            _ => None,
+        };
+        let recordings = self.recordings_back();
+        let buffers_home = match self.buffers_back_us {
+            Some(back_us) => now_us >= back_us,
+            None => self.recording.is_none(),
+        };
+        Observed {
+            now_us,
+            record,
+            speed,
+            motor: MotorSeen {
+                state: self.esc.state,
+                target_rpm: self.plant.target_rpm(),
+                set_point_rpm: self.plant.set_point_rpm(),
+                throttle_limited: false,
+                stops: self.esc.stops,
+                last_stop: self.esc.last_stop.clone(),
+                arm_failed: self.arm_failed.take(),
+                speed_failed: None,
+            },
+            recordings,
+            buffers_home,
+            card_idle: now_us >= self.card_busy_until_us,
+            card_failed: false,
+            screen_drawn: now_us >= self.drawn_at_us,
+            sound_blocks: Vec::new(),
+            room: None,
+        }
+    }
+
+    /// **The telemetry record closing now**, wholly real: the ESC's own zero speed while frames go,
+    /// its idle draw at every INA226 result, no cell.
+    fn record(&mut self) -> Telemetry {
+        let now_us = self.now_us;
+        self.telemetry_sequence += 1;
+        let frames = self.esc.frames();
+        let ina226_ready_us = now_us / INA226_PERIOD_US * INA226_PERIOD_US;
+        let fresh = ina226_ready_us > now_us - TELEMETRY_PERIOD_US;
+        let shunt_raw = match frames {
+            true => IDLE_SHUNT_RAW,
+            false => 0,
+        };
+        Telemetry {
+            sequence: self.telemetry_sequence,
+            time_us: now_us,
+            state: self.esc.state,
+            target_rpm: None,
+            set_point_rpm: None,
+            throttle: self.esc.throttle,
+            good_replies: match frames {
+                true => 50,
+                false => 0,
+            },
+            bad_replies: 0,
+            electrical_rpm: match frames {
+                true => Some(0),
+                false => None,
+            },
+            cell_time_us: None,
+            cell_raw: None,
+            ina226_time_us: match fresh {
+                true => Some(ina226_ready_us),
+                false => None,
+            },
+            ina226_bus_raw: match fresh {
+                true => Some(BUS_RAW_AT_9_V),
+                false => None,
+            },
+            ina226_shunt_raw: match fresh {
+                true => Some(shunt_raw),
+                false => None,
+            },
+            esc_time_us: None,
+            esc_temperature_c: None,
+            esc_voltage_mv: None,
+            esc_current_ma: None,
+            wake_pa: None,
+            vibration_mg: None,
+            recording: self.sequence.recording(),
+            flags: experiment::Flags::none(),
+        }
+    }
+
+    /// The window's recordings, 30 ms after its end: each microphone at 60 dB.
+    fn recordings_back(&mut self) -> Option<RecordingsBack> {
+        let back_us = match &self.recording {
+            Some((window, _)) => window.end_us + RECORDINGS_BACK_US,
+            None => return None,
+        };
+        if self.now_us < back_us {
+            return None;
+        }
+        let (_, microphones) = match self.recording.take() {
+            Some(recording) => recording,
+            None => return None,
+        };
+        let mut sound = Vec::new();
+        for position in microphones {
+            sound.push(SoundLevel {
+                position,
+                level_db: Some(60.0),
+                dropped_frames: 0,
+            });
+        }
+        Some(RecordingsBack {
+            sound,
+            vibration: None,
+        })
+    }
+
+    /// **The orders, carried out as sequencer.rs's `carry_out` does in a dry run.**
+    fn carry_out(&mut self, orders: Vec<Order>) {
+        let now_us = self.now_us;
+        for order in orders {
+            self.orders.push(order.clone());
+            match order {
+                Order::Arm { zero_only, .. } => {
+                    self.zero_only_asked.push(zero_only);
+                    if let Err(refusal) = self.esc.arm_zero_only(now_us, self.parameters.arm_ms) {
+                        self.arm_failed = Some(refusal);
+                    }
+                }
+                // A dry run's speeds go to the simulated motor, never to the ESC.
+                Order::Speed(target_rpm) => self.plant.speed(target_rpm),
+                Order::Disarm => {
+                    self.esc.disarm();
+                    self.plant.stop();
+                }
+                Order::Stop { reason, value } => {
+                    let line = self.esc.stop(reason, &value, now_us);
+                    self.say(line);
+                    self.plant.stop();
+                }
+                // Held from Start to the end: the release while waiting is not taken.
+                Order::HoldCard | Order::ReleaseCard => {}
+                Order::Event { kind, text } => {
+                    self.say(format!(
+                        "event time_us={now_us} kind={} text={text}",
+                        kind.word()
+                    ));
+                }
+                Order::Warning { code, text } => {
+                    self.say(format!("warning time_us={now_us} code={code} text={text}"));
+                }
+                Order::Show(_) => self.drawn_at_us = now_us + DRAW_US,
+                Order::OpenWindow {
+                    window,
+                    microphones,
+                    ..
+                } => {
+                    if window.kind.records() {
+                        self.recording = Some((window, microphones));
+                        self.buffers_back_us = None;
+                    }
+                }
+                Order::PointsRow(_) => {}
+                Order::DwellLine(line) => self.say(line.line()),
+                Order::Save(save) => self.save(&save),
+                // `let _`: the job's end is not needed here.
+                Order::WriteConfig => {
+                    let _ = self.card_job(CONFIG_JOB_US);
+                }
+                Order::Flush => {
+                    let _ = self.card_job(FLUSH_JOB_US);
+                }
+                Order::RemoveMarker => {
+                    let _ = self.card_job(MARKER_JOB_US);
+                }
+            }
+        }
+    }
+
+    /// **A save on the card**: its files at the card's speed, its `saved` line at its end, the
+    /// buffers home after.
+    fn save(&mut self, save: &Save) {
+        let mut bytes = 0;
+        for file in &save.files {
+            bytes += plan::WAV_HEADER_BYTES as i64
+                + plan::AUDIO_BYTES_PER_SECOND as i64 * file.row.window.duration_us() / SECOND_US;
+        }
+        let finish_us = self.card_job(bytes * SECOND_US / CARD_BYTES_PER_SECOND);
+        self.buffers_back_us = Some(finish_us + BUFFERS_BACK_US);
+        let recording = match save.window.recording {
+            Some(recording) => recording,
+            None => 0,
+        };
+        let line = format!(
+            "saved id={recording} files={} bytes={bytes}",
+            save.files.len()
+        );
+        self.saves_ending.push((finish_us, line));
+    }
+
+    /// A card job queued after the last: when it ends.
+    fn card_job(&mut self, duration_us: i64) -> i64 {
+        let start_us = self.card_busy_until_us.max(self.now_us);
+        self.card_busy_until_us = start_us + duration_us;
+        self.card_busy_until_us
+    }
+
+    /// **The status line's run of experiment fields**, then the speed's and the flags, as the
+    /// firmware's status line prints them from the step machine's status.
+    fn status_line(&self) -> String {
+        let status: RunStatus = self.sequence.status(self.now_us);
+        let target = match status.target_rpm {
+            Some(rpm) => format!("{rpm:.0}"),
+            None => "-".to_string(),
+        };
+        let rpm = match status.rpm {
+            Some(rpm) => format!("{rpm:.0}"),
+            None => "-".to_string(),
+        };
+        format!(
+            "status time_us={} state={} {} target_rpm={target} rpm={rpm} throttle={} flags={}",
+            self.now_us,
+            self.esc.state.word(),
+            status.experiment_fields(),
+            self.esc.throttle,
+            status.flags.line_words()
+        )
+    }
+
+    /// **`experiment retry [inspected=yes]`**, its orders deferred to the next pass.
+    fn retry(&mut self, inspected: bool) -> Result<(), Refusal> {
+        let orders = self.sequence.retry(inspected, self.now_us)?;
+        self.deferred = orders;
+        Ok(())
+    }
+
+    /// **Retry once the stopped window is kept**: asked again each pass while it answers `busy`,
+    /// which it does, changing nothing, while the stopped recording runs to its end and is saved;
+    /// at most 20 s.
+    fn retry_when_kept(&mut self, inspected: bool) -> Result<(), Refusal> {
+        let until_us = self.now_us + 20 * SECOND_US;
+        loop {
+            match self.retry(inspected) {
+                Err(refusal) if refusal.code == "busy" && self.now_us < until_us => self.pass(),
+                answer => return answer,
+            }
+        }
+    }
+
+    /// **`experiment end`**, its orders deferred to the next pass.
+    fn end(&mut self, client: &str) {
+        self.deferred = self.sequence.end(client, self.now_us);
+    }
+
+    /// Every dwell line printed.
+    fn dwell_lines(&self) -> Vec<&String> {
+        let mut found = Vec::new();
+        for line in &self.lines {
+            if line.starts_with("dwell ") {
+                found.push(line);
+            }
+        }
+        found
+    }
+
+    /// Whether an order `wanted` picks was given.
+    fn ordered(&self, wanted: fn(&Order) -> bool) -> usize {
+        let mut count = 0;
+        for order in &self.orders {
+            if wanted(order) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// The window under way, its kind as the status line's phase tells it.
+    fn phase(&self) -> Option<Phase> {
+        self.sequence.phase()
+    }
+}
+
+/// **The setup the bench runs**: protocol.md's example cut short, 3,000 to 5,000 RPM in steps of
+/// 1,000 with the down offset 500 -- three points up, two down -- the shortest dwell, 5 s, as a
+/// dry run.
+fn short_dry_run() -> Setup {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.points.top_rpm = 5000.0;
+    setup.dwell_s = 5;
+    setup.dry_run = true;
+    setup
+}
+
+/// Whether an order is `Disarm`.
+fn is_disarm(order: &Order) -> bool {
+    match order {
+        Order::Disarm => true,
+        _ => false,
+    }
+}
+
+/// Whether an order is the marker's removal.
+fn is_marker_removal(order: &Order) -> bool {
+    match order {
+        Order::RemoveMarker => true,
+        _ => false,
+    }
+}
+
+/// Whether an order is a speed above zero.
+fn is_speed_above_zero(order: &Order) -> bool {
+    match order {
+        Order::Speed(target_rpm) => *target_rpm > 0.0,
+        _ => false,
+    }
+}
+
+// --- the tests -------------------------------------------------------------------------------
+
+/// **A whole dry run, Start to its end, as the board prints it**: the silence, the arming at zero
+/// throttle only, the zero before, three dwells up, the turn, two dwells down, the zero after,
+/// done and disarmed. Every speed went to the simulated motor, the ESC's throttle stayed 0, every
+/// dwell line and the status line say `dry_run`, and the dwells' speeds are the plant's, within
+/// ±0.5 % of their targets, while telemetry kept the ESC's own zero.
+#[test]
+fn a_whole_dry_run_prints_its_lines() {
+    let mut board = Board::new(short_dry_run(), true);
+    board.run_to_the_end();
+
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    assert_eq!(board.esc.state, MotorState::Idle);
+    assert!(!board.zero_only_asked.is_empty());
+    for zero_only in &board.zero_only_asked {
+        assert!(*zero_only, "an arming asked without zero_only");
+    }
+    assert_eq!(board.ordered(is_disarm), 1);
+    assert_eq!(board.ordered(is_marker_removal), 1);
+    // The speeds were ordered, and went to the plant: the ESC's throttle stayed 0 at every pass.
+    assert!(board.ordered(is_speed_above_zero) >= 5);
+
+    let dwells = board.dwell_lines();
+    assert_eq!(dwells.len(), 5);
+    let targets = ["3000", "4000", "5000", "4500", "3500"];
+    for (line, target) in dwells.iter().zip(targets) {
+        assert!(line.contains("dry_run"), "{line}");
+        // The plant's speed, whole: within ±0.5 % of the target.
+        let rpm: f64 = match line.split(' ').find(|word| word.starts_with("rpm=")) {
+            Some(word) => word["rpm=".len()..].parse().expect("a number"),
+            None => panic!("no rpm in {line}"),
+        };
+        let target: f64 = target.parse().expect("a number");
+        assert!((rpm - target).abs() <= target * 0.005, "{line}");
+        // No cell, so no thrust; the ESC's real idle draw, 33 mA at 9 V.
+        assert!(line.contains("thrust_g=-"), "{line}");
+        assert!(line.contains("power_w=0.29925"), "{line}");
+    }
+    let mut kinds = Vec::new();
+    for line in &board.lines {
+        if let Some(rest) = line.strip_prefix("event ") {
+            if let Some(kind) = rest.split(' ').find(|word| word.starts_with("kind=")) {
+                kinds.push(kind["kind=".len()..].to_string());
+            }
+        }
+    }
+    let expected = [
+        "start", "silence", "sweep", "point", "point", "point", "turn", "point", "point", "done",
+    ];
+    assert_eq!(kinds, expected);
+    for line in &board.lines {
+        if line.starts_with("status ") {
+            assert!(line.contains("dry_run"), "{line}");
+            assert!(line.contains("throttle=0"), "{line}");
+        }
+    }
+}
+
+/// **The heartbeat in the silence**: the last live client lost while the ESC is still idle is a
+/// stop all the same, counted by motor.rs; the run waits, the silence runs to its end and is
+/// kept, no inspection is asked, and Retry, carried out a pass later, arms at zero throttle only
+/// and runs to the end.
+#[test]
+fn the_heartbeat_in_the_silence_waits_and_retry_runs_on() {
+    let mut board = Board::new(short_dry_run(), false);
+    let in_silence = board.run_until(30 * SECOND_US, |board| {
+        board.phase() == Some(Phase::Silence) && board.sequence.recording() == Some(1)
+    });
+    assert!(in_silence);
+    assert_eq!(board.esc.state, MotorState::Idle);
+    let now_us = board.now_us;
+    let line = board.esc.stop(StopReason::Heartbeat, "0", now_us);
+    assert!(line.contains("reason=heartbeat value=0"));
+    board.pass();
+    assert_eq!(board.sequence.state(), ExperimentState::Waiting);
+    let banner = match board.sequence.banner() {
+        Some(banner) => banner,
+        None => panic!("no banner"),
+    };
+    assert_eq!(banner, "Stopped: the last client's connection closed.");
+    // Retry refused while the silence still records, then taken without an inspection.
+    match board.retry(false) {
+        Err(refusal) => assert_eq!(refusal.code, "busy"),
+        Ok(()) => panic!("retried while the stopped silence records"),
+    }
+    if let Err(refusal) = board.retry_when_kept(false) {
+        panic!("{refusal:?}");
+    }
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    for zero_only in &board.zero_only_asked {
+        assert!(*zero_only);
+    }
+    // The silence kept once, aborted, and never recorded again.
+    let mut silences = 0;
+    for order in &board.orders {
+        if let Order::PointsRow(row) = order {
+            if row.window.kind == WindowKind::Silence {
+                silences += 1;
+                assert!(row.flags.contains(Flag::Aborted));
+            }
+        }
+    }
+    assert_eq!(silences, 1);
+    assert_eq!(board.dwell_lines().len(), 5);
+}
+
+/// **A client's stop in a dwell, Retry, then End while running**: the stop at once, the dwell
+/// kept and flagged `aborted`, no inspection asked; Retry runs the sweep again as its attempt 2;
+/// End while it runs stops for the client first, ends, and disarms once the simulated motor has
+/// coasted to 0.
+#[test]
+fn a_client_stop_then_retry_then_end_while_running() {
+    let mut board = Board::new(short_dry_run(), false);
+    let in_dwell = board.run_until(5 * 60 * SECOND_US, |board| {
+        let status = board.sequence.status(board.now_us);
+        board.phase() == Some(Phase::Dwell) && status.point == Some(2)
+    });
+    assert!(in_dwell);
+    let now_us = board.now_us;
+    let line = board.esc.stop(StopReason::Client, "browser1", now_us);
+    board.say(line);
+    board.pass();
+    assert_eq!(board.sequence.state(), ExperimentState::Waiting);
+    assert_eq!(board.esc.state, MotorState::Stopped);
+    let stops = board.sequence.stops();
+    assert!(!stops[0].why.needs_inspection());
+    if let Err(refusal) = board.retry_when_kept(false) {
+        panic!("{refusal:?}");
+    }
+    // Into the second attempt's first dwell, then End.
+    let again = board.run_until(5 * 60 * SECOND_US, |board| {
+        board.phase() == Some(Phase::Dwell)
+            && board.sequence.progress().attempt == 2
+            && board.sequence.status(board.now_us).point == Some(1)
+    });
+    assert!(again);
+    board.end("browser1");
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Ended);
+    assert_eq!(board.esc.state, MotorState::Idle);
+    assert_eq!(board.ordered(is_disarm), 1);
+    // Two stops, both the client's, and the aborted dwells kept.
+    let stops = board.sequence.stops();
+    assert_eq!(stops.len(), 2);
+    for record in stops {
+        match &record.why {
+            WaitReason::Stopped(stop) => assert_eq!(stop.reason, StopReason::Client),
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut aborted = 0;
+    for line in board.dwell_lines() {
+        if line.contains("aborted") {
+            aborted += 1;
+        }
+    }
+    assert_eq!(aborted, 2);
+}
+
+/// **A limit's stop asks for the inspection**: `ina226_silent` in a settle; Retry without
+/// `inspected=yes` is refused `inspection_needed`; with it, the inspection is said and the run
+/// goes on at zero throttle only.
+#[test]
+fn a_limit_stop_asks_for_the_inspection() {
+    let mut board = Board::new(short_dry_run(), false);
+    let settling = board.run_until(5 * 60 * SECOND_US, |board| {
+        board.phase() == Some(Phase::Settle)
+    });
+    assert!(settling);
+    let now_us = board.now_us;
+    let line = board.esc.stop(StopReason::Ina226Silent, "301", now_us);
+    board.say(line);
+    board.pass();
+    assert_eq!(board.sequence.state(), ExperimentState::Waiting);
+    match board.retry_when_kept(false) {
+        Err(refusal) => assert_eq!(refusal.code, "inspection_needed"),
+        Ok(()) => panic!("retried without the inspection"),
+    }
+    if let Err(refusal) = board.retry(true) {
+        panic!("{refusal:?}");
+    }
+    board.pass();
+    let inspected = board
+        .lines
+        .iter()
+        .any(|line| line.contains("kind=inspected"));
+    assert!(inspected);
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    for zero_only in &board.zero_only_asked {
+        assert!(*zero_only);
+    }
+}

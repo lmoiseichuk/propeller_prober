@@ -17,7 +17,7 @@ and `cargo fmt --check` pass with the stable toolchain.
 |---|---|---|
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
 | B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs |
-| C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs |
+| C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
 | D, the files | src/record.rs, src/files.rs, src/json.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/banner.rs |
 | shared | Cargo.toml, rust-toolchain.toml, src/lib.rs, src/types.rs, API.md | tests/types.rs, tests/fixtures/mod.rs |
 
@@ -70,7 +70,10 @@ The firmware's sequencer.rs holds a `Sequence` and calls `Sequence::pass` once a
 with an `Observed`, carrying out each `Order` with a call it already has. In a dry run it routes
 `Order::Speed` to a `Plant` instead of the ESC (armed at zero throttle only), stops the plant at
 every stop and at `Order::Disarm` (`Plant::stop`), and reports the plant's speed in
-`Observed::speed` and its target and set point in `MotorSeen`. journal.rs writes the rows with
+`Observed::speed` and its target and set point in `MotorSeen`. The orders `retry` and `end` answer
+are carried out at the next pass, where the motor is lent; and the card stays held from Start to
+the run's last file, waiting included, so the firmware takes no `HoldCard` or `ReleaseCard`.
+tests/dry_run.rs drives a dry run wired that way, and prints its lines. journal.rs writes the rows with
 record.rs's printing, names files with files.rs, and writes config.json with json.rs, its
 experiment's members from the sequence's readers (`setup`, `config_state`, `progress`, `stops`,
 `weighed_mass_g`, `microphones`). config.rs keeps its file work and takes the JSON reader and

@@ -44,6 +44,10 @@
 //! Start before anything of the folder, and removed last at its end. At boot the card's boot job
 //! looks for that one file ([`recover`]) and recovers that one folder: one folder's bounded work,
 //! never a look into every experiment.
+//!
+//! **Retry by id** (`experiment retry id=<id>`) reads an interrupted experiment's config.json back
+//! on the card's thread ([`Journal::resume`]), checks it, and writes the marker again before the
+//! run goes on in the same folder, its files appended to as a run's are.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -54,7 +58,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use experiment::json::{self, ExperimentMembers, Json};
-use experiment::{files, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
+use experiment::sequence;
+use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
 
 use crate::config::{self, Config};
 use crate::drivers::card::{self, Card};
@@ -135,8 +140,19 @@ pub struct Recovered {
     pub id: String,
     pub kind: Option<Kind>,
     pub name: Option<String>,
+    /// Whether it is a dry run, as its config.json's `dry_run` says; `None` when it says neither.
+    pub dry_run: Option<bool>,
     /// What the recovery did, in words: the `text` of `experiment state`.
     pub text: String,
+}
+
+/// **What Retry by id's job read back** from an interrupted experiment's config.json: its own
+/// members, as the experiment crate reads them, and the whole file as the device's part, whose
+/// keys and parameters the run's config.json keeps writing (protocol.md, "config.json": "the
+/// values the experiment ran with").
+pub struct Resumed {
+    pub members: ExperimentMembers,
+    pub device: Config,
 }
 
 /// **Telemetry rows in one PSRAM block**: the block, and how much of it holds rows.
@@ -257,6 +273,12 @@ impl Journal {
     /// **A write of the experiment's failed**: the run ends after its window.
     pub fn card_failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    /// **The card taken for failed by the main loop**, as a write that failed is: `warning card`,
+    /// and the run ends after its window. For a save that has not come back in its time.
+    pub fn fail(&self, problem: &str) {
+        fail(&self.failed, problem);
     }
 
     /// **Rows wait to be written**: points.csv's, events.csv's or telemetry's.
@@ -511,6 +533,24 @@ impl Journal {
                 return;
             }
             let _ = reply.send(make_folder(card, &folder));
+        });
+        match sent {
+            true => Some(answer),
+            false => None,
+        }
+    }
+
+    /// **Retry by id's job: the folder's config.json read back and checked, then the marker**,
+    /// answered on the channel; not begun at all once the main loop has given it up through
+    /// `gate`, as Start's job ([`GATE_WAITING`]). Nothing is written unless every check passes.
+    pub fn resume(&mut self, id: &str, inspected: bool, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<Resumed, Refused>>> {
+        let (reply, answer) = mpsc::channel();
+        let id = id.to_string();
+        let sent = self.send(jobs, move |card: &mut Card| {
+            if gate.compare_exchange(GATE_WAITING, GATE_MAKING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                return;
+            }
+            let _ = reply.send(resume_folder(card, &id, inspected));
         });
         match sent {
             true => Some(answer),
@@ -807,6 +847,101 @@ fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&new_path, path)
 }
 
+// --- Retry by id, and a note after the end ----------------------------------------------------
+
+/// **Retry by id's work on the card's thread**: the interrupted experiment's config.json read and
+/// checked -- an experiment of this id, `interrupted`, its inspection confirmed where one of its
+/// stops needs it (protocol.md, "After a stop or a reset": "even after a restart"), no other
+/// experiment's marker on the card -- then the running marker written, as Start writes it first,
+/// so that a reset from now on finds it again.
+fn resume_folder(card: &mut Card, id: &str, inspected: bool) -> Result<Resumed, Refused> {
+    if !card.mounted() {
+        return Err(("no_card", "no card mounted".to_string()));
+    }
+    if id.is_empty() || !is_id(id) {
+        return Err(("bad_argument", format!("{id} is not an experiment's id: letters, digits, - and _")));
+    }
+    let relative = files::folder(id);
+    let path = card::path(&relative);
+    if !Path::new(&path).is_dir() {
+        return Err(("not_found", format!("no folder {relative} on the card")));
+    }
+    let marker = card::path(files::RUNNING_MARKER);
+    if Path::new(&marker).exists() {
+        return Err((
+            "refused",
+            format!(
+                "{} is on the card: another experiment is not yet recovered; restart the board, whose boot recovers it",
+                files::RUNNING_MARKER
+            ),
+        ));
+    }
+    let config_path = format!("{path}/{}", files::CONFIG_JSON);
+    let bytes = match config::read_limited(&config_path) {
+        Ok(bytes) => bytes,
+        Err(error) => return Err(("card_error", format!("{relative}/{}: not read: {error}", files::CONFIG_JSON))),
+    };
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Err(("refused", format!("{relative}/{} is not text", files::CONFIG_JSON))),
+    };
+    let top = match json::parse(text) {
+        Ok(Json::Object(top)) => top,
+        Ok(_) => return Err(("refused", format!("{relative}/{} is not a JSON object", files::CONFIG_JSON))),
+        Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
+    };
+    let members = match json::read_experiment(&top) {
+        Ok(members) => members,
+        Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
+    };
+    if members.id != id {
+        return Err(("refused", format!("{relative}/{} names the experiment {}", files::CONFIG_JSON, members.id)));
+    }
+    if members.state != ConfigState::Interrupted {
+        return Err((
+            "refused",
+            format!("{id} is {}: retry by id resumes an experiment a reset interrupted", members.state.word()),
+        ));
+    }
+    // **A run that may have been turning the motor when the board reset** -- not a dry run, past
+    // its silence -- asks for the inspection whatever its stops say: the board cannot know what
+    // reset it, a brownout, the watchdog, the charger tripping. A dry run turned nothing, and asks
+    // only when one of its stops did.
+    let may_have_turned = !members.setup.dry_run && members.progress.sweep > 0;
+    if (sequence::inspection_needed(&members.stops) || may_have_turned) && !inspected {
+        return Err((
+            "inspection_needed",
+            "the propeller's inspection is asked for before this run goes on: unplug the charger, inspect it, then retry with inspected=yes"
+                .to_string(),
+        ));
+    }
+    let device = match Config::from_bytes(&bytes) {
+        Ok(device) => device,
+        Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
+    };
+    if let Err(error) = write_whole(&marker, format!("{id}\n").as_bytes()) {
+        let _ = fs::remove_file(&marker);
+        return Err(("card_error", format!("{} not written: {error}", files::RUNNING_MARKER)));
+    }
+    Ok(Resumed { members, device })
+}
+
+/// **An operator's note in an experiment's events.csv after its end** (`experiment note`, once
+/// the experiment's folder is closed): one row appended, on the card's thread. The file must be
+/// there: a note never begins an events.csv of its own.
+pub fn append_note(card: &mut Card, id: &str, row: &str) -> Result<(), String> {
+    if !card.mounted() {
+        return Err("no card mounted".to_string());
+    }
+    let path = card::path(&format!("{}/{}", files::folder(id), files::EVENTS_CSV));
+    let mut bytes = String::new();
+    push_line(&mut bytes, row);
+    match append(&path, bytes.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(format!("{}/{}: the note not written: {error}", files::folder(id), files::EVENTS_CSV)),
+    }
+}
+
 // --- the boot's recovery ----------------------------------------------------------------------
 
 /// **At boot, on the card's thread, the experiment a reset interrupted** (protocol.md, "After a
@@ -869,7 +1004,7 @@ pub fn recover(card: &mut Card, boot: &(i64, String)) -> Option<Recovered> {
         Ok(None) => {}
         Err(problem) => done.push(problem),
     }
-    let (kind, name, state_note) = mark_interrupted(&config_path);
+    let (kind, name, dry_run, state_note) = mark_interrupted(&config_path);
     done.push(state_note);
     // Each CSV file to its last whole line.
     for csv in CSV_FILES {
@@ -910,7 +1045,7 @@ pub fn recover(card: &mut Card, boot: &(i64, String)) -> Option<Recovered> {
     let _ = fs::remove_file(&recovering);
     lines::say!("{event_line}");
     card_event(&format!("{folder} recovered: {}", done.join("; ")));
-    Some(Recovered { id, kind, name, text })
+    Some(Recovered { id, kind, name, dry_run, text })
 }
 
 /// An `event kind=card` line, the recovery's words.
@@ -941,19 +1076,24 @@ fn reason_of(boot_line: &str) -> String {
 }
 
 /// **config.json's `state` set to `interrupted`**, atomically; what it says of the experiment --
-/// its kind and its name -- and what was done, in words.
-fn mark_interrupted(path: &str) -> (Option<Kind>, Option<String>, String) {
+/// its kind, its name and whether it is a dry run -- and what was done, in words.
+fn mark_interrupted(path: &str) -> (Option<Kind>, Option<String>, Option<bool>, String) {
     let bytes = match config::read_limited(path) {
         Ok(bytes) => bytes,
-        Err(error) => return (None, None, format!("{} not read: {error}", files::CONFIG_JSON)),
+        Err(error) => return (None, None, None, format!("{} not read: {error}", files::CONFIG_JSON)),
     };
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
-        Err(_) => return (None, None, format!("{} is not text: left as it is", files::CONFIG_JSON)),
+        Err(_) => return (None, None, None, format!("{} is not text: left as it is", files::CONFIG_JSON)),
     };
     let mut top = match json::parse(text) {
         Ok(Json::Object(top)) => top,
-        _ => return (None, None, format!("{} is not a JSON object: left as it is", files::CONFIG_JSON)),
+        _ => return (None, None, None, format!("{} is not a JSON object: left as it is", files::CONFIG_JSON)),
+    };
+    let dry_run = match json::member(&top, "dry_run") {
+        Some(Json::Text(word)) if word == "yes" => Some(true),
+        Some(Json::Text(word)) if word == "no" => Some(false),
+        _ => None,
     };
     let kind = match json::member(&top, "kind") {
         Some(Json::Text(word)) => Kind::from_word(word),
@@ -965,8 +1105,8 @@ fn mark_interrupted(path: &str) -> (Option<Kind>, Option<String>, String) {
     };
     json::upsert(&mut top, "state", Json::Text("interrupted".to_string()), None);
     match config::write_atomically(path, &json::render(&top)) {
-        Ok(()) => (kind, name, format!("{} state interrupted", files::CONFIG_JSON)),
-        Err(error) => (kind, name, format!("{} not written: {error}", files::CONFIG_JSON)),
+        Ok(()) => (kind, name, dry_run, format!("{} state interrupted", files::CONFIG_JSON)),
+        Err(error) => (kind, name, dry_run, format!("{} not written: {error}", files::CONFIG_JSON)),
     }
 }
 

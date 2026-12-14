@@ -4,14 +4,36 @@
 //! ("The supply"), the limits and the stops ("Limits, the watch and stops"),
 //! and the speed loop. Run by the main loop, about once a millisecond; the
 //! frames themselves are [`crate::drivers::dshot`]'s.
+//!
+//! ## Who may turn the motor
+//!
+//! **The USB console**, with `arm`, `speed` and `throttle` (manual control),
+//! and **an experiment**, through [`RunControl`], the one handle the
+//! experiment's code (crate::sequencer) is given: it never holds the
+//! [`Motor`] itself, so it can call nothing here that the handle does not
+//! offer.
+//!
+//! **A dry run's arming is zero throttle only, and the guarantee is this
+//! module's** (doc/protocol.md, "The dry run"): [`RunControl::arm_zero_only`]
+//! marks the ESC armed for a dry run ([`ArmedBy::DryRun`]), and from then on
+//! until [`Motor::disarm`] -- a stop and an arming again included -- every
+//! speed and manual throttle above zero is refused, from any caller, and the
+//! one writer of the line's throttle, `set_throttle`, sends 0 whatever it is
+//! asked. Nothing the sequencer does can turn the motor in a dry run: the
+//! handle has no other arming that succeeds while the sequencer's
+//! `REAL_RUNS` is off ([`RunControl::arm_turning`] refuses), and no speed
+//! above zero for an arming it did not make turning.
 
 use core::sync::atomic::Ordering;
+
+use experiment::{MotorState, Stop, StopReason};
 
 use crate::cell;
 use crate::drivers::dshot::LINE;
 use crate::lines;
 use crate::parameters::Parameters;
 use crate::readings::Ina226Result;
+use crate::sequencer;
 use crate::web::Recipients;
 
 /// **The late reply to `arm`, to the client that sent it**: the USB console,
@@ -84,6 +106,18 @@ impl State {
             State::Stopped { .. } => "stopped",
         }
     }
+
+    /// **The state in the experiment crate's words**, for the telemetry record and the step
+    /// machine: the same five, without the moments some of them carry.
+    pub fn experiment_state(&self) -> MotorState {
+        match self {
+            State::Idle => MotorState::Idle,
+            State::Arming { .. } => MotorState::Arming,
+            State::Armed => MotorState::Armed,
+            State::Run => MotorState::Run,
+            State::Stopped { .. } => MotorState::Stopped,
+        }
+    }
 }
 
 /// What turns the motor: `throttle`'s open loop, or the speed loop.
@@ -91,6 +125,38 @@ impl State {
 pub enum Control {
     Manual,
     Speed,
+}
+
+/// **Who armed the ESC**, and so what may drive it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ArmedBy {
+    /// Nobody: the ESC is disarmed, or its arming failed.
+    Nobody,
+    /// The USB console's `arm`: manual control, `speed` and `throttle`.
+    Console,
+    /// **An experiment's dry run: zero throttle only.** Kept through a stop
+    /// and an arming again, until `disarm`: while it holds, no speed and no
+    /// manual throttle above zero is taken, and the throttle sent is 0.
+    DryRun,
+    /// An experiment that turns the motor: armed only while the sequencer's
+    /// `REAL_RUNS` is on ([`RunControl::arm_turning`]).
+    Experiment,
+}
+
+/// **Whose silence stops the motor** (protocol.md, "Limits", the `heartbeat`
+/// row): under manual control the USB console's; in an experiment the last
+/// live client's, which console.rs judges.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Heartbeat {
+    /// Manual control: when the USB console last sent a line. Armed, the
+    /// motor stops after `heartbeat_usb_ms` without one.
+    Console { last_line_us: i64 },
+    /// An experiment: `lost` holds the stop's value -- the ms since the last
+    /// client's last sign of life, 0 when its connection closed -- in the pass
+    /// the last live client was lost; `None` in every other pass. The USB
+    /// console's silence alone stops nothing then: a run started from a page
+    /// needs no console.
+    Experiment { lost: Option<i64> },
 }
 
 /// What a pass of the main loop gives the motor to act on.
@@ -101,8 +167,9 @@ pub struct Inputs {
     pub ina226_count: u32,
     /// The supply's voltage averaged over a second, in mV.
     pub supply_mv: Option<f32>,
-    /// When the USB console last sent a line.
-    pub console_line_us: i64,
+    /// Whose silence stops the motor, and in an experiment whether the last
+    /// live client was lost in this pass.
+    pub heartbeat: Heartbeat,
     /// The newest cell result's count and its thrust in g, for the force
     /// stop; `None` before a zero and a calibration, or without a cell.
     pub thrust: Option<(u32, f32)>,
@@ -112,16 +179,34 @@ pub struct Inputs {
 pub struct Motor {
     pub state: State,
     pub control: Control,
-    /// The throttle in DShot steps, 0-1999.
-    pub throttle: u16,
+    /// The throttle in DShot steps, 0-1999. **Private**: it changes only
+    /// through `set_throttle`, which holds it at 0 in a dry run; read it with
+    /// [`Motor::throttle`].
+    throttle: u16,
     /// The speed loop's target and its ramped set point, in RPM.
     pub target_rpm: f32,
     pub set_point_rpm: f32,
     integral: f32,
     /// The setting the supply matched at rest, in volts.
     pub supply_setting_v: Option<u32>,
-    /// After any stop but a client's or a link's: `arm` refused until a restart.
-    pub inspection_needed: bool,
+    /// After any stop but a client's or a link's: `arm` refused until a
+    /// Retry confirms the inspection, or a restart.
+    inspection_needed: bool,
+    /// **Who armed the ESC** ([`ArmedBy`]): private, so that only this
+    /// module's arming and disarming change it.
+    armed_by: ArmedBy,
+    /// **Every stop since boot, counted, and the latest**, an idle one
+    /// included, so that an experiment sees each stop whatever pass it came
+    /// in and tells its own from the others (the crate's `MotorSeen`).
+    stops: u32,
+    last_stop: Option<Stop>,
+    /// **Every arming that failed after it began** (no steady reply in time),
+    /// counted, with its code and words, for an experiment's arming.
+    arming_failures: u32,
+    last_arming_failure: Option<(&'static str, String)>,
+    /// The speed cap as it was before an experiment set its own at arming:
+    /// put back when that experiment disarms ([`RunControl::disarm`]).
+    speed_cap_before: Option<u32>,
     /// An `arm` waits for its answer until arming ends.
     arm_waiting: bool,
     /// The throttle held at the ceiling by the loop: the `throttle_limited` flag.
@@ -165,6 +250,12 @@ impl Motor {
             integral: 0.0,
             supply_setting_v: None,
             inspection_needed: false,
+            armed_by: ArmedBy::Nobody,
+            stops: 0,
+            last_stop: None,
+            arming_failures: 0,
+            last_arming_failure: None,
+            speed_cap_before: None,
             arm_waiting: false,
             throttle_limited: false,
             runaway: false,
@@ -192,6 +283,16 @@ impl Motor {
         !matches!(self.state, State::Idle)
     }
 
+    /// The throttle now, in DShot steps: 0 whenever a dry run armed the ESC.
+    pub fn throttle(&self) -> u16 {
+        self.throttle
+    }
+
+    /// Whether `arm` waits for a Retry's confirmed inspection, or a restart.
+    pub fn inspection_needed(&self) -> bool {
+        self.inspection_needed
+    }
+
     /// The motor's speed from the latest good reply, in RPM, with the pole
     /// pairs known.
     pub fn rpm(parameters: &Parameters) -> Option<f32> {
@@ -213,14 +314,37 @@ impl Motor {
         self.force_over = 0;
     }
 
-    /// `arm`: refused, or started; its answer comes when arming ends.
+    /// `arm`, the USB console's: refused, or started; its answer comes to the
+    /// console when arming ends.
     pub fn arm(&mut self, parameters: &mut Parameters, inputs: &Inputs) -> Result<(), (&'static str, String)> {
+        self.arm_as(parameters, inputs, ArmedBy::Console, true)
+    }
+
+    /// **An arming, by `by`**: the console's, a dry run's or an experiment's.
+    /// `answer` sends the late `ok arm` or `error arm` to the USB console when
+    /// arming ends, as the `arm` command's; an experiment's arming is no
+    /// command, and is told through its count of failures instead.
+    ///
+    /// **A dry run's mark is kept**: arming again from `stopped` after a dry
+    /// run's stop stays zero throttle only, whoever asks, until a `disarm`
+    /// puts the ESC back to idle. A stop never ends a dry run's guarantee.
+    ///
+    /// No arming here waives `not_calibrated`, which `arm` does not refuse
+    /// yet (the cell's milestone brings it); once it does, the dry run's
+    /// arming is its one waiver (protocol.md, "The dry run").
+    fn arm_as(&mut self, parameters: &mut Parameters, inputs: &Inputs, by: ArmedBy, answer: bool) -> Result<(), (&'static str, String)> {
         if self.inspection_needed {
             return Err(("inspection_needed", "a limit stopped the motor: unplug the charger and inspect the propeller".to_string()));
         }
         if matches!(self.state, State::Arming { .. } | State::Armed | State::Run) {
             return Err(("armed", "already armed".to_string()));
         }
+        // From `stopped` after a dry run's stop, the mark stays; from idle,
+        // the arming's own. A `match` on the pair names each case.
+        let by = match (self.state, self.armed_by) {
+            (State::Stopped { .. }, ArmedBy::DryRun) => ArmedBy::DryRun,
+            _ => by,
+        };
         let Some(supply_mv) = inputs.supply_mv else {
             return Err(("supply", "no INA226 reading: the supply is unknown".to_string()));
         };
@@ -241,6 +365,9 @@ impl Motor {
 
         LINE.rate.store(parameters.dshot_rate, Ordering::Relaxed);
         LINE.frames_per_s.store(parameters.dshot_frames_per_s, Ordering::Relaxed);
+        // The mark first, so that the throttle below, and every one after it,
+        // is held to what the arming allows.
+        self.armed_by = by;
         self.set_throttle(0);
         self.control = Control::Manual;
         self.target_rpm = 0.0;
@@ -254,11 +381,12 @@ impl Motor {
         self.arming_pause_until_us = None;
         self.arming_tries = 1;
         self.state = State::Arming { since_us: inputs.now_us };
-        self.arm_waiting = true;
+        self.arm_waiting = answer;
         Ok(())
     }
 
     /// `disarm`: no more frames; the ESC's own failsafe stops a turning motor.
+    /// The one way out of a dry run's zero-only arming.
     pub fn disarm(&mut self) {
         if self.arm_waiting {
             self.arm_waiting = false;
@@ -268,6 +396,15 @@ impl Motor {
         self.control = Control::Manual;
         self.arming_pause_until_us = None;
         self.state = State::Idle;
+        // Idle, no frames: nobody's arming any more. Last, after the throttle
+        // above was set under the old mark.
+        self.armed_by = ArmedBy::Nobody;
+    }
+
+    /// **Whether a dry run holds the ESC at zero throttle**: every target and
+    /// throttle above zero is refused, from any caller, while it does.
+    fn zero_only(&self) -> bool {
+        self.armed_by == ArmedBy::DryRun
     }
 
     /// `throttle value=<n>`: the open loop, the speed loop off until the next `speed`.
@@ -276,6 +413,11 @@ impl Motor {
             State::Armed | State::Run => {}
             State::Stopped { .. } => return Err(("stopped", "stopped: arm again first".to_string())),
             _ => return Err(("not_armed", "arm first".to_string())),
+        }
+        // A dry run's ESC takes zero throttle and nothing else (the module's
+        // comment): 0 is allowed, as it changes nothing.
+        if self.zero_only() && value > 0 {
+            return Err(("zero_only", "a dry run armed the ESC at zero throttle only: nothing above 0 until it is disarmed".to_string()));
         }
         if value as u32 > parameters.throttle_manual_max {
             return Err(("bad_argument", format!("{value} is above throttle_manual_max, {}", parameters.throttle_manual_max)));
@@ -294,6 +436,10 @@ impl Motor {
     pub fn speed(&mut self, target: f32, parameters: &Parameters) -> Result<(), (&'static str, String)> {
         if !target.is_finite() {
             return Err(("bad_argument", "the target is not a number".to_string()));
+        }
+        // A dry run's ESC turns nothing, whoever asks (the module's comment).
+        if self.zero_only() && target > 0.0 {
+            return Err(("zero_only", "a dry run armed the ESC at zero throttle only: no speed above 0 until it is disarmed".to_string()));
         }
         if parameters.pole_pairs.is_none() {
             return Err(("no_pole_pairs", "set pole_pairs first (bringup.md, The pole count)".to_string()));
@@ -338,7 +484,15 @@ impl Motor {
     /// already stopped changes nothing but the inspection it may ask for: the
     /// coast check keeps counting from the first stop, so repeating a stop
     /// can never put off the esc_runaway rule.
-    pub fn stop(&mut self, reason: &str, value: &str, now_us: i64) {
+    ///
+    /// **Every stop is counted**, an idle one too, with the latest kept: an
+    /// experiment waits at a stop that comes in any of its steps, its silence
+    /// included, and tells the stops it ordered from the others by them.
+    ///
+    /// The reason is the experiment crate's `StopReason`, the same words the
+    /// `stop` line prints and an experiment's config.json keeps, so that no
+    /// stop can carry a word the experiment does not know.
+    pub fn stop(&mut self, reason: StopReason, value: &str, now_us: i64) {
         self.set_throttle(0);
         self.control = Control::Manual;
         self.target_rpm = 0.0;
@@ -347,7 +501,10 @@ impl Motor {
         self.throttle_limited = false;
         self.clear_holds();
         self.arming_pause_until_us = None;
-        if !matches!(reason, "client" | "heartbeat") {
+        // Every stop but a client's own or a lost link's asks for the
+        // propeller's inspection (protocol.md, "After a stop or a reset"): the
+        // crate's rule, so that the motor and the experiment agree.
+        if reason.needs_inspection() {
             self.inspection_needed = true;
         }
         match self.state {
@@ -360,14 +517,25 @@ impl Motor {
                 self.runaway_checked = false;
             }
         }
-        lines::say!("stop time_us={now_us} reason={reason} value={value}");
+        // `wrapping_add`: the count wraps after four billion stops rather than
+        // panic; the experiment compares counts for change, not size.
+        self.stops = self.stops.wrapping_add(1);
+        self.last_stop = Some(Stop { time_us: now_us, reason, value: value.to_string() });
+        lines::say!("stop time_us={now_us} reason={} value={value}", reason.word());
         if self.arm_waiting {
             self.arm_waiting = false;
-            arm_reply(|| lines::error("arm", "stopped", &format!("stopped by {reason}")));
+            arm_reply(|| lines::error("arm", "stopped", &format!("stopped by {}", reason.word())));
         }
     }
 
+    /// **The one writer of the line's throttle** (`LINE.throttle`, which the
+    /// DShot thread sends). In a dry run it sends 0 whatever it is asked: the
+    /// last of the dry run's guards, below every check that refuses a target.
     fn set_throttle(&mut self, value: u16) {
+        let value = match self.zero_only() {
+            true => 0,
+            false => value,
+        };
         if self.throttle == 0 && value > 0 {
             self.throttle_rose_ms = Some(machine::uptime_ms());
             self.turning_at_rise = LINE.turning_replies.load(Ordering::Acquire);
@@ -462,17 +630,38 @@ impl Motor {
             let waited = now - since_us;
             let steady = LINE.in_a_row.load(Ordering::Relaxed) >= STEADY_REPLIES;
             if waited >= parameters.arm_ms as i64 * 1000 && steady {
-                self.arm_waiting = false;
                 self.state = State::Armed;
-                arm_reply(|| lines::ok("arm", ""));
+                // The `arm` command's answer; an experiment's arming asked
+                // none, and sees the state.
+                if self.arm_waiting {
+                    self.arm_waiting = false;
+                    arm_reply(|| lines::ok("arm", ""));
+                }
             } else if waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
-                self.arm_waiting = false;
                 self.state = State::Idle;
+                self.armed_by = ArmedBy::Nobody;
                 let text = match LINE.good_replies.load(Ordering::Relaxed) {
                     0 => "no reply from the ESC: the DShot lead, then the pull-up of pinmap.md",
                     _ => "the ESC's replies never ran steady: the DShot lead, then the pull-up of pinmap.md",
                 };
-                arm_reply(|| lines::error("arm", "esc_silent", text));
+                // Counted for an experiment's arming, which asked no command;
+                // answered to the console for its own `arm`.
+                self.arming_failures = self.arming_failures.wrapping_add(1);
+                self.last_arming_failure = Some(("esc_silent", text.to_string()));
+                if self.arm_waiting {
+                    self.arm_waiting = false;
+                    arm_reply(|| lines::error("arm", "esc_silent", text));
+                }
+            }
+        }
+
+        // **In an experiment, the last live client lost** (protocol.md,
+        // "Limits"): a stop in any state but `stopped`, idle included, so that
+        // a run in its silence, the ESC never armed, waits all the same.
+        // Stopped already, nothing more is stopped.
+        if let Heartbeat::Experiment { lost: Some(value_ms) } = inputs.heartbeat {
+            if !matches!(self.state, State::Stopped { .. }) {
+                self.stop(StopReason::Heartbeat, &value_ms.to_string(), now);
             }
         }
 
@@ -532,32 +721,35 @@ impl Motor {
         }
         let running = self.throttle > 0;
 
-        // Under manual control, the console's silence.
-        let silent_ms = (now - inputs.console_line_us) / 1000;
-        if silent_ms > parameters.heartbeat_usb_ms as i64 {
-            self.stop("heartbeat", &silent_ms.to_string(), now);
-            return;
+        // Under manual control, the console's silence. In an experiment the
+        // clients' liveness rules instead, judged in `pass`.
+        if let Heartbeat::Console { last_line_us } = inputs.heartbeat {
+            let silent_ms = (now - last_line_us) / 1000;
+            if silent_ms > parameters.heartbeat_usb_ms as i64 {
+                self.stop(StopReason::Heartbeat, &silent_ms.to_string(), now);
+                return;
+            }
         }
         // No INA226 result for 300 ms: every power limit is blind.
         let since_result_ms = (now - self.last_ina226_us) / 1000;
         if since_result_ms > 300 {
-            self.stop("ina226_silent", &since_result_ms.to_string(), now);
+            self.stop(StopReason::Ina226Silent, &since_result_ms.to_string(), now);
             return;
         }
         if let Some(result) = inputs.ina226 {
             let voltage_mv = result.bus_mv();
             if voltage_mv > parameters.supply_max_mv as f32 {
-                self.stop("supply_high", &format!("{voltage_mv:.0}"), now);
+                self.stop(StopReason::SupplyHigh, &format!("{voltage_mv:.0}"), now);
                 return;
             }
             if running && voltage_mv < parameters.supply_min_mv as f32 {
-                self.stop("supply_low", &format!("{voltage_mv:.0}"), now);
+                self.stop(StopReason::SupplyLow, &format!("{voltage_mv:.0}"), now);
                 return;
             }
             let current_ma = result.current_ma(parameters.shunt_milliohm);
             match held(&mut self.current_high_since_us, current_ma > parameters.current_max_ma as f32, now, 200_000) {
                 true => {
-                    self.stop("current_high", &format!("{current_ma:.0}"), now);
+                    self.stop(StopReason::CurrentHigh, &format!("{current_ma:.0}"), now);
                     return;
                 }
                 false => {}
@@ -565,7 +757,7 @@ impl Motor {
             let power_w = voltage_mv * current_ma / 1.0e6;
             match held(&mut self.power_high_since_us, power_w > parameters.power_hard_limit_w, now, 200_000) {
                 true => {
-                    self.stop("power_high", &format!("{power_w:.1}"), now);
+                    self.stop(StopReason::PowerHigh, &format!("{power_w:.1}"), now);
                     return;
                 }
                 false => {}
@@ -588,7 +780,7 @@ impl Motor {
                     false => 0,
                 };
                 if self.force_over >= 2 {
-                    self.stop("force_limit", &format!("{load:.1}"), now);
+                    self.stop(StopReason::ForceLimit, &format!("{load:.1}"), now);
                     return;
                 }
             }
@@ -598,7 +790,7 @@ impl Motor {
             // age is taken signed: one newer than this pass's clock is fresh.
             let since_good_ms = age_ms(now_ms, LINE.last_good_ms.load(Ordering::Acquire));
             if since_good_ms > 100 {
-                self.stop("esc_silent", &since_good_ms.to_string(), now);
+                self.stop(StopReason::EscSilent, &since_good_ms.to_string(), now);
                 return;
             }
             // Every good reply at zero speed for 500 ms since the throttle rose:
@@ -611,7 +803,7 @@ impl Motor {
                     false => age_ms(now_ms, rose_ms),
                 };
                 if still_ms > 500 {
-                    self.stop("no_rotation", &still_ms.to_string(), now);
+                    self.stop(StopReason::NoRotation, &still_ms.to_string(), now);
                     return;
                 }
             }
@@ -621,7 +813,7 @@ impl Motor {
             if let Some(rpm) = Motor::rpm(parameters) {
                 let over = rpm > 1.05 * parameters.speed_cap_rpm as f32;
                 if held(&mut self.overspeed_since_us, over, now, 100_000) {
-                    self.stop("overspeed", &format!("{rpm:.0}"), now);
+                    self.stop(StopReason::Overspeed, &format!("{rpm:.0}"), now);
                 }
             }
         }
@@ -654,6 +846,159 @@ impl Motor {
         let throttle = wanted.clamp(1.0, ceiling.max(1.0)).round() as u16;
         self.set_throttle(throttle);
     }
+}
+
+// --- an experiment's hold on the motor -----------------------------------------------------
+
+/// An error's code and its words, as `error <command> code= text=` prints them.
+pub type Refused = (&'static str, String);
+
+/// **What an experiment may do with the motor, and all it may do** (doc/protocol.md, "An
+/// experiment"; crate::sequencer). console.rs makes one each pass from the Stand's motor, its
+/// parameters and the pass's inputs, and lends it to the sequencer, which never holds the
+/// [`Motor`] itself: its fields are private to this module, so the sequencer can reach the motor
+/// only through the methods below.
+///
+/// **No method here can turn the motor while the sequencer's `REAL_RUNS` is off**:
+/// [`RunControl::arm_zero_only`] arms for a dry run, at zero throttle only until a disarm;
+/// [`RunControl::arm_turning`] refuses; and [`RunControl::speed`] refuses a target above zero to
+/// any arming but an experiment's turning one. Below them, [`Motor::speed`], [`Motor::manual`] and
+/// the one writer of the throttle hold a dry run's ESC at zero whoever calls them.
+///
+/// `<'a>` is the *lifetime* of the borrows inside: the handle lives no longer than the pass that
+/// lent it the Stand's fields, which the compiler holds every use of it to.
+pub struct RunControl<'a> {
+    motor: &'a mut Motor,
+    parameters: &'a mut Parameters,
+    inputs: &'a Inputs,
+}
+
+impl<'a> RunControl<'a> {
+    /// The handle, for one pass.
+    pub fn new(motor: &'a mut Motor, parameters: &'a mut Parameters, inputs: &'a Inputs) -> RunControl<'a> {
+        RunControl { motor, parameters, inputs }
+    }
+
+    /// **A dry run's arming**: the speed cap and the supply's limits set as for any arming
+    /// (protocol.md, "Steps", step 1), the frames real, and the ESC held at zero throttle until
+    /// it is disarmed, whatever is asked of it after (the module's comment). Refused as `arm` is
+    /// refused: `inspection_needed`, `armed`, `supply`.
+    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>) -> Result<(), Refused> {
+        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma)
+    }
+
+    /// **An arming that may turn the motor**, for a run that is not a dry run: refused, here,
+    /// below the sequencer, while its `REAL_RUNS` switch is off -- the first runs with the motor
+    /// and the cell (milestones M7 and M8) turn it on.
+    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>) -> Result<(), Refused> {
+        if !sequencer::REAL_RUNS {
+            return Err(("refused", "real runs are off in this firmware: only a dry run arms the ESC, at zero throttle".to_string()));
+        }
+        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma)
+    }
+
+    /// **An experiment's arming**: the charger's current at the setting, as `arm` takes it from
+    /// config.json; the speed cap the experiment's, the one before it kept for its disarming
+    /// (only the first arming's: a Retry arms again over the experiment's own); then the arming,
+    /// which answers no command. An arming refused at once puts the cap back at once.
+    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>) -> Result<(), Refused> {
+        if let Some(current_ma) = charger_current_ma {
+            if let Err((_, why)) = self.parameters.set("charger_current_ma", &current_ma.to_string(), false) {
+                lines::warning("config", &format!("charger_current_ma: {why}"));
+            }
+        }
+        let first = self.motor.speed_cap_before.is_none();
+        if first {
+            self.motor.speed_cap_before = Some(self.parameters.speed_cap_rpm);
+        }
+        // A cap below the top would refuse the top's own target: rounded up, never down.
+        self.parameters.speed_cap_rpm = speed_cap_rpm.max(0.0).ceil() as u32;
+        let armed = self.motor.arm_as(self.parameters, self.inputs, by, false);
+        if armed.is_err() && first {
+            self.put_back_speed_cap();
+        }
+        armed
+    }
+
+    /// **A speed**, the speed loop's target through the ramps; 0 is zero throttle, and the motor
+    /// coasts. A target above zero only to an experiment's turning arming: a dry run's speeds go
+    /// to the simulated motor, never here, and one that came here all the same is refused.
+    pub fn speed(&mut self, target_rpm: f32) -> Result<(), Refused> {
+        if target_rpm > 0.0 && self.motor.armed_by != ArmedBy::Experiment {
+            return Err(("zero_only", "this ESC was not armed to turn the motor: no speed above 0".to_string()));
+        }
+        self.motor.speed(target_rpm, self.parameters)
+    }
+
+    /// **A stop the experiment decided** -- a rule of the watch, `trip`, a client's stop before
+    /// `experiment end` -- as every stop is: zero throttle at once, the motor coasting.
+    pub fn stop(&mut self, reason: StopReason, value: &str) {
+        let now_us = self.inputs.now_us;
+        self.motor.stop(reason, value, now_us);
+    }
+
+    /// **The experiment's disarming**: no more frames, and the speed cap put back as it was
+    /// before the experiment.
+    pub fn disarm(&mut self) {
+        self.motor.disarm();
+        self.put_back_speed_cap();
+    }
+
+    /// The speed cap as it was before the experiment's first arming, if it set one.
+    fn put_back_speed_cap(&mut self) {
+        if let Some(before) = self.motor.speed_cap_before.take() {
+            self.parameters.speed_cap_rpm = before;
+        }
+    }
+
+    /// **Retry heard `inspected=yes`**: `arm` refuses no longer (protocol.md, "After a stop or a
+    /// reset": "until then or a restart").
+    pub fn confirm_inspection(&mut self) {
+        self.motor.inspection_needed = false;
+    }
+
+    /// The motor's state.
+    pub fn state(&self) -> State {
+        self.motor.state
+    }
+
+    /// The speed loop's target, its ramped set point, and whether the throttle is held at its
+    /// ceiling.
+    pub fn target_rpm(&self) -> f32 {
+        self.motor.target_rpm
+    }
+
+    pub fn set_point_rpm(&self) -> f32 {
+        self.motor.set_point_rpm
+    }
+
+    pub fn throttle_limited(&self) -> bool {
+        self.motor.throttle_limited
+    }
+
+    /// Every stop since boot, counted, and the latest.
+    pub fn stops(&self) -> u32 {
+        self.motor.stops
+    }
+
+    pub fn last_stop(&self) -> Option<Stop> {
+        self.motor.last_stop.clone()
+    }
+
+    /// Every arming that failed after it began, counted, and the latest's code and words.
+    pub fn arming_failures(&self) -> u32 {
+        self.motor.arming_failures
+    }
+
+    pub fn last_arming_failure(&self) -> Option<(&'static str, String)> {
+        self.motor.last_arming_failure.clone()
+    }
+
+    /// The parameters in use, to read: `pole_pairs` for a real run's speed.
+    pub fn parameters(&self) -> &Parameters {
+        self.parameters
+    }
+
 }
 
 /// The setting a voltage is within 10 % of, if any.

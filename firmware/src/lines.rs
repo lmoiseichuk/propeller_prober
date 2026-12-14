@@ -85,6 +85,19 @@ pub fn emit(line: &str) {
         true => Recipients::EVERYONE,
         false => reply_to(),
     };
+    send(line, recipients, broadcast);
+}
+
+/// **A line of a command's answer, to the client that asked alone**, whatever
+/// its name: `experiment points` answers with the run's `dwell` lines, which
+/// go to every client as the run makes them, but as an answer belong to the
+/// one that asked for them.
+pub fn emit_reply(line: &str) {
+    send(line, reply_to(), false);
+}
+
+/// A line to its clients, and to the open experiment's events.csv.
+fn send(line: &str, recipients: Recipients, broadcast: bool) {
     if recipients.usb {
         println!("{line}");
     }

@@ -161,8 +161,9 @@ impl Config {
     }
 
     /// The file's bytes, checked: one JSON object, and `parameters`, when
-    /// there, an object too.
-    fn from_bytes(bytes: &[u8]) -> Result<Config, String> {
+    /// there, an object too. Also an experiment's config.json, which holds
+    /// the device's keys with the values it ran with (Retry by id, journal.rs).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Config, String> {
         if bytes.len() > LARGEST_FILE {
             return Err(format!("larger than the {LARGEST_FILE} bytes a config.json may have"));
         }

@@ -75,6 +75,9 @@ class Console:
         # `file get`: where received files go, the path asked for, its pieces.
         self.into = into
         self.getting = None
+        # When the last piece of a file arrived: a `file get` answers only after its last piece,
+        # about a minute for a 4 MB file at the console's 70 KB/s, so its wait runs from that.
+        self.last_piece_at = 0.0
         self.pieces = {}
         threading.Thread(target=self.read_lines, daemon=True).start()
 
@@ -112,6 +115,8 @@ class Console:
         fields = dict(word.split("=", 1) for word in words[1:] if "=" in word)
         if words[0] == "file_data":
             self.pieces[int(fields["index"])] = base64.b64decode(fields["data"])
+            # Pieces still coming: the `file get` waiting for its reply waits on.
+            self.last_piece_at = time.monotonic()
             return
         data = b"".join(self.pieces[index] for index in sorted(self.pieces))
         self.pieces = {}
@@ -149,6 +154,9 @@ class Console:
             try:
                 kind, command, _ = self.replies.get(timeout=0.1)
             except queue.Empty:
+                # A file's pieces still arriving keep its `file get` waiting.
+                if word == "file" and self.last_piece_at + wait > deadline:
+                    deadline = self.last_piece_at + wait
                 continue
             if command == word:
                 return kind == "ok"

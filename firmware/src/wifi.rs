@@ -37,12 +37,13 @@
 //!   [`std::mem::forget`] rather than drop it.
 //! - **One bring-up a boot.** The C6's start consumes the modem peripheral;
 //!   once it has failed, the Wi-Fi stays down until the next restart.
-//! - **esp_hosted's tasks start above the DShot line's thread**, at priority
-//!   23 on no core in particular, and once the link runs it answers a failed
-//!   SDIO transfer by restarting the board. The first is mended here: the
-//!   tasks are lowered to 19 once started ([`HOSTED_PRIORITY`]); the second
-//!   is why a card mount is refused while armed with the Wi-Fi on
-//!   (console.rs).
+//! - **esp_hosted's SDIO tasks would start above the DShot line's thread**,
+//!   at 22, and once the link runs it answers a failed SDIO transfer by
+//!   restarting the board. The first is mended here: sdkconfig.defaults
+//!   starts them at 18, and the bring-up checks them by name
+//!   ([`HOSTED_PRIORITY`]); its two RPC tasks start at 5 and are left
+//!   there. The second is why a card mount is refused while armed with the
+//!   Wi-Fi on (console.rs).
 //!
 //! The access point's settings go to the C6 as ESP-IDF's own structure,
 //! written field by field (`configure`), rather than through esp-idf-svc's
@@ -75,7 +76,9 @@
 //! A software restart resets the P4 but not the C6, which would go on
 //! beaconing the previous boot's network. esp_hosted resets it when the
 //! Wi-Fi starts; when it does not start, this file holds GPIO54 low, the C6
-//! in reset, until a `wifi on`.
+//! in reset, until a `wifi on`. ESP-Hosted 3 would start the C6 itself
+//! before app_main, and then lose it to that hold: sdkconfig.defaults turns
+//! its own start off, and [`start_access_point`] starts it instead.
 
 use std::ffi::CStr;
 use std::net::Ipv4Addr;
@@ -161,18 +164,20 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest QR version the join code may take (protocol.md, "The screen").
 const LARGEST_CODE_VERSION: u8 = 10;
 
-/// esp_hosted's tasks on the P4, by the names they are created with
-/// (esp_hosted 2.7.0: sdio_drv.c and rpc_core.c, rpc_wrap.c). They start at
-/// priority 23, above the DShot line's thread (20). The last, `rpc_supp_cb`,
-/// exists only with esp_hosted's DPP
-/// option, which is off: six are found.
-const HOSTED_TASKS: [&CStr; 7] =
-    [c"sdio_rx_buf", c"sdio_read", c"sdio_process_rx", c"sdio_write", c"rpc_rx", c"rpc_tx", c"rpc_supp_cb"];
+/// esp_hosted's SDIO tasks on the P4, by the names they are created with
+/// (ESP-Hosted 3.1.0, eh_host_bus_sdio.c), at
+/// CONFIG_ESP_HOSTED_HOST_DEFLT_TASK_PRIORITY (sdkconfig.defaults); set
+/// again here, and a later ESP-Hosted that renames them shows as a smaller
+/// count in the Wi-Fi's start event. Its two RPC tasks, `eh_rpc_rx` and
+/// `eh_rpc_tx`, start at 5, as ESP-Hosted makes them, and are left there:
+/// they carry its requests and events, not the frames.
+const HOSTED_TASKS: [&CStr; 4] = [c"sdio_rx_buf", c"sdio_read", c"sdio_process_rx", c"sdio_write"];
 
-/// The priority they are lowered to: below the DShot line's thread, so that
-/// a burst of Wi-Fi traffic can never delay a frame to the ESC; still above
-/// the microphones' readers (10) and everything else.
-const HOSTED_PRIORITY: u32 = 19;
+/// The priority they are set to: below the DShot line's thread (20) and the
+/// tower's (19), so that a burst of Wi-Fi traffic can never delay a frame to
+/// the ESC or the tower's stream; level with lwIP's (18); above the
+/// microphones' readers (10) and everything else.
+const HOSTED_PRIORITY: u32 = 18;
 
 // --- the settings ----------------------------------------------------------------------
 
@@ -675,10 +680,6 @@ pub fn spawn(
     sysloop: EspSystemEventLoop,
     card_jobs: Option<card::Jobs>,
 ) -> Result<Wifi, String> {
-    // esp_hosted's tasks run from its C constructor, before `main`, at 23,
-    // above the DShot thread: lowered now, and again after the bring-up,
-    // which starts more of them.
-    lower_hosted_tasks();
     let settings = Settings::load();
     *take(&BOOT_SETTINGS) = Some(settings.clone());
     *take(&STATUS) = Some(Status {
@@ -847,8 +848,14 @@ impl Radio {
     fn bring_up(&mut self, modem: Modem<'static>) {
         publish(|status| status.state = State::Starting);
         // GPIO54 let go, if this boot held it: esp_hosted drives it from now
-        // on, and resets the C6 with it.
-        self.c6_held = None;
+        // on, and resets the C6 with it. The driver is forgotten, not
+        // dropped: esp-idf-hal 0.47's drop takes the pin out of the GPIO
+        // interrupt service, whose tables on the P4 stop at GPIO53, and with
+        // the service running (the cell subscribes the HX711's data pin) the
+        // drop panicked on the index. ESP-Hosted sets the pin up afresh.
+        if let Some(held) = self.c6_held.take() {
+            std::mem::forget(held);
+        }
         self.c6_enable = None;
         let started_at = Instant::now();
         let settings = self.settings.clone();
@@ -904,7 +911,7 @@ impl Radio {
         };
         // Whatever the bring-up answered, the tasks it started go below the
         // DShot line.
-        let lowered = lower_hosted_tasks();
+        let placed = set_hosted_priorities();
         let (running, mac, power) = match result {
             Ok(started) => started,
             Err(why) => {
@@ -943,7 +950,7 @@ impl Radio {
         };
         event(&format!(
             "access point {name} on channel {} at {power_text}, http://{}/, up in {took_ms} ms; \
-             {lowered} of esp_hosted's tasks below the DShot line; the card's thread kept {margin} bytes of its stack; \
+             {placed} of esp_hosted's tasks below the DShot line; the card's thread kept {margin} bytes of its stack; \
              {internal_free_kb} KB of internal RAM free",
             self.settings.channel, self.settings.address
         ));
@@ -981,6 +988,16 @@ fn event(text: &str) {
 
 // --- the access point ------------------------------------------------------------------
 
+// ESP-Hosted's own start, which esp-idf-sys makes no binding for: two
+// functions of its esp_hosted.h, `int esp_hosted_init(void)` and
+// `int esp_hosted_connect_to_slave(void)`, each 0 on success. An `extern`
+// block declares C functions the linker finds; calling one is `unsafe`,
+// as Rust cannot check what it does.
+extern "C" {
+    fn esp_hosted_init() -> i32;
+    fn esp_hosted_connect_to_slave() -> i32;
+}
+
 /// **Bring the C6 up and start the access point**, on the card's thread.
 /// Answers the running Wi-Fi, the access point's MAC and the power read
 /// back, or why it failed.
@@ -992,13 +1009,39 @@ fn start_access_point(
     sysloop: EspSystemEventLoop,
     settings: &Settings,
 ) -> Result<(Running, [u8; 6], Option<i8>), String> {
-    // esp_wifi_init through esp_wifi_remote: esp_hosted resets the C6 on
-    // GPIO54, starts SDIO slot 1's card and waits for the C6's transport.
-    // `None`: no NVS for the Wi-Fi driver, so the C6 keeps no Wi-Fi settings
-    // of its own; the stand's are in the P4's NVS.
+    // ESP-Hosted started: it resets the C6 on GPIO54, starts SDIO slot 1's
+    // card and waits for the C6's transport. Both calls answer 0 at once
+    // when it has already started, as on a second `wifi on`.
+    // SAFETY: two calls of ESP-Hosted's C API with no arguments, on the
+    // card's thread, which is the only one that starts it.
+    let started = unsafe { esp_hosted_init() };
+    if started != 0 {
+        return Err(format!("ESP-Hosted did not start: {started}"));
+    }
+    // SAFETY: as above.
+    let connected = unsafe { esp_hosted_connect_to_slave() };
+    if connected != 0 {
+        return Err(format!("the C6 did not come up over SDIO: {connected}"));
+    }
+    // esp_wifi_init through esp_wifi_remote: the C6's Wi-Fi started over
+    // that link. `None`: no NVS for the Wi-Fi driver, so the C6 keeps no
+    // Wi-Fi settings of its own; the stand's are in the P4's NVS.
     let driver = match WifiDriver::new(modem, sysloop.clone(), None) {
         Ok(driver) => driver,
-        Err(error) => return Err(format!("the C6 did not answer: {error}")),
+        Err(error) => {
+            // The P4's side of a shortage: what internal RAM has left, and the largest block a
+            // DMA buffer could take (ESP-Hosted's SDIO buffers are DMA blocks of 15.5 KB).
+            // SAFETY: two reads of the heap's counters.
+            let (free_kb, largest_dma_kb) = unsafe {
+                (
+                    sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) / 1024,
+                    sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_DMA) / 1024,
+                )
+            };
+            return Err(format!(
+                "the C6 did not answer: {error} (internal RAM {free_kb} KB free, its largest DMA block {largest_dma_kb} KB)"
+            ));
+        }
     };
     // The access point's MAC: a request to the C6, which needs only its
     // driver started, not a mode.
@@ -1289,11 +1332,11 @@ fn report(heard: &[Heard], from: u8, to: u8, current: u8, took: Duration) {
     );
 }
 
-/// **Lower esp_hosted's tasks** below the DShot line's thread; answers how
-/// many were found. They are found by name, as esp_hosted keeps their
-/// handles to itself.
-fn lower_hosted_tasks() -> usize {
-    let mut lowered = 0;
+/// **Set esp_hosted's tasks to [`HOSTED_PRIORITY`]**, below the DShot
+/// line's thread; answers how many were found. They are found by name, as
+/// esp_hosted keeps their handles to itself.
+fn set_hosted_priorities() -> usize {
+    let mut placed = 0;
     for name in HOSTED_TASKS {
         // SAFETY: a FreeRTOS lookup by a NUL-terminated name; null when no
         // task has it.
@@ -1304,9 +1347,9 @@ fn lower_hosted_tasks() -> usize {
         // SAFETY: the handle of a task that exists, and esp_hosted never
         // deletes these.
         unsafe { sys::vTaskPrioritySet(task, HOSTED_PRIORITY) };
-        lowered += 1;
+        placed += 1;
     }
-    lowered
+    placed
 }
 
 /// **The screen's codes**, from the name in use and this boot's settings:

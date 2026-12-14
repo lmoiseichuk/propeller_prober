@@ -11,7 +11,7 @@
 //! ## One thread owns the bus
 //!
 //! Its thread, `tower`, runs at priority 19, under the DShot line's (20) and
-//! above the microphones' (10), and makes the bus itself
+//! above esp_hosted's (18) and the microphones' (10), and makes the bus itself
 //! ([`bus::spawn_owner`]), as the internal bus's owner does
 //! ([`crate::sensors`]). It shares the one core with everything else: the
 //! cell's reads, which turn the interrupts off for a few microseconds a bit,

@@ -91,10 +91,10 @@ codegen-units = 10000
 # CARGO_WORKSPACE_DIR=<this folder>; the generated sdkconfig shows which it
 # was (CONFIG_ESP_HOSTED_SDIO_PIN_CLK=18 when esp_hosted is in).
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/esp_wifi_remote", version = "0.15.2" }
+remote_component = { name = "espressif/esp_wifi_remote", version = "1.6.5" }
 
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/esp_hosted", version = "2.7.0" }
+remote_component = { name = "espressif/esp_hosted", version = "3.1.0" }
 
 # The cache guard (src/cache_guard.rs): canaries for dirty cache lines lost, and invalidations
 # that write back first.
@@ -106,4 +106,9 @@ component_dirs = ["components/cache_guard"]
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["components/single_core"]
 bindings_header = "components/single_core/include/single_core.h"
+
+# esp_wifi_init given the Wi-Fi task's stack size that esp-idf-svc 0.53 leaves at 0: ESP-Hosted 3.x
+# forwards it to the C6 (components/wifi_init_fix).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/wifi_init_fix"]
 

@@ -1,4 +1,4 @@
-# propeller_prober: ESP-IDF v5.5.5 settings for the FireBeetle 2 ESP32-P4 (DFR1237).
+# propeller_prober: ESP-IDF v5.5.6 settings for the FireBeetle 2 ESP32-P4 (DFR1237).
 #
 # **Check that a change here took** in the generated sdkconfig,
 # target/riscv32imafc-esp-espidf/release/build/esp-idf-sys/<hash>/out/sdkconfig.
@@ -40,10 +40,9 @@ CONFIG_RMT_RECV_FUNC_IN_IRAM=y
 # The tick at 1 kHz, so that a 1 ms sleep is 1 ms and not a 10 ms tick.
 CONFIG_FREERTOS_HZ=1000
 
-# One core: on this board (P4 rev 1.3) a cache maintenance operation running while the other
-# core uses the shared L1 data cache can hand that core another line's bytes (cache_guard.c).
-# With one core nothing else runs while an operation does: the driver that issues it holds its
-# critical section, interrupts off.
+# One core, for now: on two, the stand's first board read wrong bytes under Wi-Fi traffic
+# (cache_guard.c), which turned out to be that board's silicon; a second board of the same
+# revision runs two cores clean. Kept until two cores have been soaked on the stand's board.
 CONFIG_FREERTOS_UNICORE=y
 
 # The card (doc/bringup.md, "Before the first run"): long file names, since
@@ -80,6 +79,25 @@ CONFIG_ESP_WIFI_REMOTE_ENABLED=y
 CONFIG_ESP_WIFI_REMOTE_LIBRARY_HOSTED=y
 # esp_hosted's own debug command line is not wanted here.
 CONFIG_ESP_HOSTED_CLI_ENABLED=n
+# ESP-Hosted 3 starts the C6 before app_main by default: a boot with the Wi-Fi
+# off would wake it, and then take it from under the transport by holding
+# GPIO54 low (wifi.rs, "Wi-Fi off from boot"). Started by wifi.rs instead.
+CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN=n
+# ESP-Hosted's SDIO tasks start at this priority, 22 by default, above the DShot line's 20:
+# 18 instead, under it and the tower's 19, level with lwIP's (wifi.rs, HOSTED_PRIORITY).
+CONFIG_ESP_HOSTED_HOST_DEFLT_TASK_PRIORITY=18
+# The settings every clean load test of ESP-Hosted 3.1.0 ran with. With ESP-Hosted's and the
+# C6's defaults in their place, card downloads on one core stalled the link within seconds: the
+# C6 stopped raising its SDIO interrupt and the P4's read task waited for it for good. Which of
+# them mattered was not separated. One RX staging slot of 15.5 KB instead of two; ESP-Hosted's
+# task stacks in PSRAM; and fewer Wi-Fi buffers asked of the C6 (esp_wifi_remote sends these
+# numbers with esp_wifi_init).
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_STAGING_SLOTS=1
+CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
+CONFIG_WIFI_RMT_STATIC_RX_BUFFER_NUM=6
+CONFIG_WIFI_RMT_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_WIFI_RMT_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_WIFI_RMT_MGMT_SBUF_NUM=16
 
 # The HTTP server's WebSocket, /ws (web.rs), with the hooks around its
 # handshake: before it, the Origin check and the free slot; after it, the

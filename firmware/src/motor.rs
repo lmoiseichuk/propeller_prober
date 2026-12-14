@@ -340,7 +340,7 @@ impl Motor {
                 self.runaway_checked = false;
             }
         }
-        terminal::say!("stop time_us={now_us} reason={reason} value={value}");
+        lines::say!("stop time_us={now_us} reason={reason} value={value}");
         if self.arm_waiting {
             self.arm_waiting = false;
             lines::error("arm", "stopped", &format!("stopped by {reason}"));

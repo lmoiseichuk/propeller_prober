@@ -8,6 +8,16 @@
 //! text=...`, after any `item` lines. `arm` and `probe` answer a little later,
 //! from [`Stand::pass`]: arming takes `arm_ms`, and a probe of the bus's parts
 //! runs on the bus's own thread.
+//!
+//! **The clients** (protocol.md, "Transport"): the USB console, and up to 4
+//! browsers on the WebSocket (web.rs). Every command runs here, on the main
+//! loop, whoever sent it: a browser's lines come queued from the web server.
+//! While a command runs, the Stand's `asker` says who sent it, and every line
+//! it prints goes to that client alone (lines.rs), the `stop`, `warning`,
+//! `event` and `dwell` lines aside, which go to all; an answer that comes
+//! later, from a pass or a card job, carries its asker with it. Each client
+//! has its own `show`; manual motor control and `record` are the USB
+//! console's alone (`usb_only`).
 
 use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -16,7 +26,7 @@ use std::time::Instant;
 use terminal::Command;
 
 use crate::config::{self, Config};
-use crate::display::{self, IdleShown, Shown};
+use crate::display::{self, CodesShown, IdleShown, Shown};
 use crate::files;
 use crate::drivers::card::{self, Card};
 use crate::drivers::dshot::{self, LINE};
@@ -28,6 +38,8 @@ use crate::parameters::Parameters;
 use crate::readings::{self, EscPacket, Ina226Result};
 use crate::recorder::{self, Recorder};
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
+use crate::web::{self, ClientId, Recipients};
+use crate::wifi::{self, Wifi};
 
 /// The console's protocol version, in `boot` and `hello`.
 pub const PROTOCOL: u32 = 1;
@@ -41,6 +53,56 @@ static RESTART_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 
 /// The card's name for `probe`, beside the bus's parts and the ESC's.
 const CARD_PART: &str = "card";
+
+/// The commands only the USB console may give (protocol.md, "Commands", the
+/// ones marked USB): manual motor control and `record`. A browser's is
+/// answered `usb_only`. `wifi defaults`, `on` and `off` are checked by the
+/// `wifi` command itself.
+const USB_ONLY: [&str; 5] = ["arm", "disarm", "speed", "throttle", "record"];
+
+/// How often the browsers' sessions are looked at: their `client` events,
+/// the liveness rule and `link_full`.
+const BROWSERS_EVERY_US: i64 = 100_000;
+
+/// **Who sent the line being run**: the USB console, or a browser on the
+/// WebSocket, by its session (web.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Asker {
+    Usb,
+    Browser(ClientId),
+}
+
+impl Asker {
+    /// Its name in the lines, as `stop`'s value and `clients` print it:
+    /// `usb`, `browser3`.
+    fn name(&self) -> String {
+        match self {
+            Asker::Usb => "usb".to_string(),
+            Asker::Browser(client) => client.name(),
+        }
+    }
+
+    /// Its replies' recipients: this client alone.
+    fn recipients(&self) -> Recipients {
+        match self {
+            Asker::Usb => Recipients::USB,
+            Asker::Browser(client) => Recipients::browser(*client),
+        }
+    }
+}
+
+/// Which periodic lines a client asked for with `show`; none at first.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Show {
+    telemetry: bool,
+    status: bool,
+}
+
+/// A browser the console knows: its session, and its `show`.
+struct Browser {
+    client: ClientId,
+    show: Show,
+}
 
 /// The flags a line gathers over its interval (protocol.md, the flags row).
 #[derive(Default, Clone, Copy)]
@@ -94,6 +156,8 @@ struct StatusValues {
 /// A `probe` waiting for the bus's thread, and for the card's when the card
 /// was asked.
 struct ProbeWaiting {
+    /// Who asked: the answer goes to that client.
+    asker: Asker,
     answers: Receiver<Vec<(&'static str, Option<String>)>>,
     /// The bus's answers, kept once they are in.
     bus_answers: Option<Vec<(&'static str, Option<String>)>>,
@@ -108,6 +172,8 @@ struct ProbeWaiting {
 
 /// A `scan` waiting for the bus's thread.
 struct ScanWaiting {
+    /// Who asked: the answer goes to that client.
+    asker: Asker,
     addresses: Receiver<Vec<u8>>,
     asked_us: i64,
 }
@@ -121,8 +187,18 @@ pub struct Stand {
     scan_waiting: Option<ScanWaiting>,
     /// The microphones' handles, `record`'s recordings and their files.
     recorder: Recorder,
-    show_telemetry: bool,
-    show_status: bool,
+    /// Who sent the line being run; the USB console between lines.
+    asker: Asker,
+    /// The USB console's `show`, and each browser's, with the browsers on
+    /// the WebSocket as last looked at.
+    usb_show: Show,
+    browsers: Vec<Browser>,
+    next_browsers_us: i64,
+    /// Whether a client has made contact since boot: a line on the USB
+    /// console, or a page's `hello`. Until then the screen shows the codes.
+    contacted: bool,
+    /// The Wi-Fi's thread (wifi.rs), once main has started it.
+    wifi: Option<Wifi>,
     /// When the console last sent a line; its longest silence; when it first spoke.
     console_line_us: i64,
     console_longest_gap_ms: i64,
@@ -217,8 +293,12 @@ impl Stand {
             probes,
             probe_waiting: None,
             scan_waiting: None,
-            show_telemetry: false,
-            show_status: false,
+            asker: Asker::Usb,
+            usb_show: Show::default(),
+            browsers: Vec::new(),
+            next_browsers_us: 0,
+            contacted: false,
+            wifi: None,
             console_line_us: 0,
             console_longest_gap_ms: 0,
             console_since_us: None,
@@ -266,30 +346,79 @@ impl Stand {
         }
     }
 
-    /// A line from the console: dispatched through garden's table, with
-    /// `help` and an unknown word answered in this protocol's words.
+    /// The Wi-Fi's thread, once main has started it, after this Stand's boot
+    /// job (wifi.rs): `wifi on` and `wifi off` go to it.
+    pub fn attach_wifi(&mut self, wifi: Wifi) {
+        self.wifi = Some(wifi);
+    }
+
+    /// A line from the USB console.
     pub fn line(&mut self, line: &str) {
+        self.line_from(Asker::Usb, line);
+    }
+
+    /// A line from a browser, taken from the web server's queue (web.rs).
+    pub fn browser_line(&mut self, client: ClientId, line: &str) {
+        self.line_from(Asker::Browser(client), line);
+    }
+
+    /// **A line from a client**: run with every line it prints going to that
+    /// client (lines.rs), the broadcast words aside.
+    fn line_from(&mut self, asker: Asker, line: &str) {
         let now = lines::now_us();
-        if let Some(since) = self.console_since_us {
-            self.console_longest_gap_ms = self.console_longest_gap_ms.max((now - self.console_line_us) / 1000);
-            let _ = since;
-        } else {
-            self.console_since_us = Some(now);
+        // The USB console's liveness is its lines; a browser's is what
+        // web.rs hears from it, its pongs above all.
+        if asker == Asker::Usb {
+            if let Some(since) = self.console_since_us {
+                self.console_longest_gap_ms = self.console_longest_gap_ms.max((now - self.console_line_us) / 1000);
+                let _ = since;
+            } else {
+                self.console_since_us = Some(now);
+            }
+            self.console_line_us = now;
         }
-        self.console_line_us = now;
         let word = line.split_whitespace().next().unwrap_or("");
         if word.is_empty() {
             return;
         }
+        // A browser whose session opened since the last look: its `client`
+        // event first, and its `show` known from now on.
+        if let Asker::Browser(client) = asker {
+            if !self.browsers.iter().any(|browser| browser.client == client) {
+                self.next_browsers_us = 0;
+                self.watch_browsers(now);
+            }
+        }
+        // Contact (protocol.md, "The screen"): any line on the USB console,
+        // a page's `hello` on the WebSocket.
+        match asker {
+            Asker::Usb => self.contacted = true,
+            Asker::Browser(_) if word == "hello" => self.contacted = true,
+            Asker::Browser(_) => {}
+        }
+        self.asker = asker;
+        lines::to(asker.recipients(), || self.run_line(word, line));
+        self.asker = Asker::Usb;
+    }
+
+    /// Run one line through garden's table, with `help` and an unknown word
+    /// answered in this protocol's words.
+    fn run_line(&mut self, word: &str, line: &str) {
         if word == "help" {
             for entry in COMMANDS.iter() {
                 let text = match entry.usage.is_empty() {
                     true => entry.word.to_string(),
                     false => format!("{} {}", entry.word, entry.usage),
                 };
-                terminal::say!("item command text={text}");
+                lines::say!("item command text={text}");
             }
             lines::ok("help", "");
+            return;
+        }
+        // Manual motor control and recording: the USB console's alone
+        // (protocol.md, "Clients").
+        if matches!(self.asker, Asker::Browser(_)) && USB_ONLY.contains(&word) {
+            lines::error(word, "usb_only", "the USB console's alone");
             return;
         }
         // garden's dispatch would take `?` for its own help; protocol.md has
@@ -382,16 +511,24 @@ impl Stand {
             self.next_status_us = now + self.parameters.status_period_ms as i64 * 1000;
             let values = self.close_status_interval();
             self.last_status = Some(values);
-            if self.show_status {
-                self.status_line(now, &inputs, esc, values);
+            // To each client whose `show` asked for it.
+            let showing = self.showing(|show| show.status);
+            if !showing.nobody() {
+                lines::to(showing, || self.status_line(now, &inputs, esc, values));
             }
         }
 
         self.watch_card();
         self.take_config();
         self.recorder.pass(now, self.card_jobs.as_ref());
+        // The card back to downloads once the recorder has done with it
+        // (`record` holds it: web.rs, "the card").
+        if self.recorder.idle() {
+            web::release_card();
+        }
         self.answer_probe(now);
         self.answer_scan(now);
+        self.watch_browsers(now);
         self.screen(now, &inputs);
 
         // A restart waiting: once the recorder is idle, sent as the card's
@@ -446,6 +583,12 @@ impl Stand {
             }
             self.screen_test_until_us = None;
         }
+        // The Wi-Fi as its thread last published it (wifi.rs).
+        let wifi_status = wifi::status();
+        let wifi_running = match &wifi_status {
+            Some(status) => status.state == wifi::State::Running,
+            None => false,
+        };
         let shared = readings::lock();
         // The boot checks, in protocol.md's order; a part this firmware does
         // not run yet is not found.
@@ -458,13 +601,24 @@ impl Stand {
             ("BMP280", shared.room.pressure_pa.is_some()),
             ("SHT45", shared.room.temperature_c.is_some()),
             ("QMI8658C", false),
-            ("Wi-Fi", false),
+            ("Wi-Fi", wifi_running),
         ];
         drop(shared);
-        let clients = match self.console_since_us {
-            Some(_) => ((now - self.console_line_us) / 1000 <= self.parameters.heartbeat_usb_ms as i64) as u32,
-            None => 0,
+        // The codes, from the Wi-Fi's start until a client makes contact;
+        // none with the Wi-Fi off or failed (protocol.md, "The screen").
+        let codes = match &wifi_status {
+            Some(status) if status.state == wifi::State::Running && !self.contacted => status.codes.clone(),
+            _ => None,
         };
+        if let Some(codes) = codes {
+            display::show(Shown::Codes(CodesShown { codes, setting_v: self.motor.supply_setting_v, checks }));
+            return;
+        }
+        let (network, address) = match &wifi_status {
+            Some(status) if wifi_running => (status.name.clone(), Some(status.page_address())),
+            _ => (None, None),
+        };
+        let clients = self.live_clients(now);
         let card_free_mb = card_free_mb(&self.card);
         display::show(Shown::Idle(IdleShown {
             supply_mv: inputs.supply_mv.map(|millivolts| millivolts.round() as u32),
@@ -472,11 +626,114 @@ impl Stand {
             weighed_mass_g: None,
             card_free_mb,
             last_experiment: None,
-            network: None,
+            network,
             clients,
-            address: None,
+            address,
             checks,
         }));
+    }
+
+    /// The live clients, for the status line and the screen: the USB console
+    /// while it has spoken within `heartbeat_usb_ms`, and each browser on the
+    /// WebSocket.
+    fn live_clients(&self, now: i64) -> u32 {
+        let usb_live = self.console_since_us.is_some()
+            && (now - self.console_line_us) / 1000 <= self.parameters.heartbeat_usb_ms as i64;
+        usb_live as u32 + self.browsers.len() as u32
+    }
+
+    /// The clients whose `show` asks for a periodic line: `wants` picks
+    /// which, as `|show| show.telemetry`.
+    fn showing(&self, wants: fn(&Show) -> bool) -> Recipients {
+        let mut showing = match wants(&self.usb_show) {
+            true => Recipients::USB,
+            false => Recipients::NOBODY,
+        };
+        for browser in &self.browsers {
+            if wants(&browser.show) {
+                showing = showing.and_browser(browser.client);
+            }
+        }
+        showing
+    }
+
+    /// A client's `show`; a browser not known yet has the default, none.
+    fn show_of(&self, asker: Asker) -> Show {
+        match asker {
+            Asker::Usb => self.usb_show,
+            Asker::Browser(client) => match self.browsers.iter().find(|browser| browser.client == client) {
+                Some(browser) => browser.show,
+                None => Show::default(),
+            },
+        }
+    }
+
+    /// Keep a client's `show`.
+    fn set_show(&mut self, asker: Asker, show: Show) {
+        match asker {
+            Asker::Usb => self.usb_show = show,
+            Asker::Browser(client) => {
+                // Not found: its session closed while its line waited, and
+                // there is nothing to keep.
+                if let Some(browser) = self.browsers.iter_mut().find(|browser| browser.client == client) {
+                    browser.show = show;
+                }
+            }
+        }
+    }
+
+    /// **The browsers on the WebSocket**, looked at every 100 ms: a `client`
+    /// event for each that came or went, the liveness rule, and `link_full`
+    /// once for each whose lines were dropped (web.rs).
+    fn watch_browsers(&mut self, now: i64) {
+        if now < self.next_browsers_us {
+            return;
+        }
+        self.next_browsers_us = now + BROWSERS_EVERY_US;
+        let sessions = web::sessions();
+        // New: an event, and the default `show`.
+        for session in &sessions {
+            if self.browsers.iter().any(|browser| browser.client == session.client) {
+                continue;
+            }
+            self.browsers.push(Browser { client: session.client, show: Show::default() });
+            client_event(&format!("{} connected from {}", session.client.name(), session.address_text()));
+        }
+        // Gone: an event, and their `show` forgotten. `retain` keeps the
+        // entries for which the closure answers true, in order.
+        let mut gone: Vec<ClientId> = Vec::new();
+        self.browsers.retain(|browser| {
+            let open = sessions.iter().any(|session| session.client == browser.client);
+            if !open {
+                gone.push(browser.client);
+            }
+            open
+        });
+        for client in gone {
+            client_event(&format!("{} left", client.name()));
+        }
+        // Lost (protocol.md, the Liveness row): nothing heard, not even a
+        // pong, for heartbeat_wifi_ms. The session is closed, and its `left`
+        // event follows when it has gone.
+        // TODO: in an experiment, the last live client lost stops the motor
+        // (`stop reason=heartbeat`), once this firmware runs experiments.
+        let limit_ms = self.parameters.heartbeat_wifi_ms as i64;
+        for session in &sessions {
+            if session.closing {
+                continue;
+            }
+            let silent_ms = (now - session.last_heard_us) / 1000;
+            if silent_ms > limit_ms {
+                client_event(&format!("{} lost: nothing heard for {silent_ms} ms", session.client.name()));
+                web::close(session.client);
+            }
+        }
+        for client in web::take_link_full() {
+            lines::warning(
+                "link_full",
+                &format!("{}: its lines come faster than it takes them; its telemetry and status lines are dropped", client.name()),
+            );
+        }
     }
 
     /// The warnings decided once a second.
@@ -532,7 +789,9 @@ impl Stand {
             false => None,
         };
         self.esc_printed = esc_count;
-        if !self.show_telemetry {
+        // To each client whose `show` asked for it; nobody's, no line.
+        let showing = self.showing(|show| show.telemetry);
+        if showing.nobody() {
             return;
         }
         let speed = self.motor.control == Control::Speed && self.motor.state == State::Run;
@@ -541,7 +800,7 @@ impl Stand {
             count => Some(sum / count),
         };
         self.telemetry_sequence = self.telemetry_sequence.wrapping_add(1);
-        terminal::say!(
+        lines::to(showing, || lines::say!(
             "telemetry sequence={} time_us={now} state={} target_rpm={} set_point_rpm={} throttle={} \
              good_replies={good_replies} bad_replies={bad_replies} electrical_rpm={} cell_time_us=- cell_raw=- \
              ina226_time_us={} ina226_bus_raw={} ina226_shunt_raw={} esc_time_us={} esc_temperature_c={} \
@@ -560,7 +819,7 @@ impl Stand {
             Maybe(packet.map(|packet| packet.voltage_mv)),
             Maybe(packet.map(|packet| packet.current_ma)),
             flags.words(),
-        );
+        ));
     }
 
     /// Close the running status interval: its means and flags, the sums
@@ -595,10 +854,9 @@ impl Stand {
             .supply_mv
             .map(|millivolts| (self.parameters.kv * millivolts / 1000.0).round() as i64);
         let speed = self.motor.control == Control::Speed && self.motor.state == State::Run;
-        let console_live = self.console_since_us.is_some()
-            && (now - self.console_line_us) / 1000 <= self.parameters.heartbeat_usb_ms as i64;
+        let clients = self.live_clients(now);
         self.status_sequence = self.status_sequence.wrapping_add(1);
-        terminal::say!(
+        lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
              state={} experiment=- experiment_state=idle phase=- sweep=- sweeps=- leg=- point=- points=- \
              remaining_s=- target_rpm={} rpm={} throttle={} thrust_g=- current_ma={} power_mw={} \
@@ -619,7 +877,7 @@ impl Stand {
             Fixed(self.recorder.level_db("top", &self.parameters.microphones), 1),
             Fixed(self.recorder.level_db("plane", &self.parameters.microphones), 1),
             Fixed(self.recorder.level_db("bottom", &self.parameters.microphones), 1),
-            console_live as u32,
+            clients,
             flags.words(),
         );
     }
@@ -649,25 +907,29 @@ impl Stand {
         )
     }
 
-    /// Print a scan's answer once the bus's thread has given it.
+    /// Print a scan's answer once the bus's thread has given it, to the
+    /// client that asked.
     fn answer_scan(&mut self, now: i64) {
         let Some(waiting) = self.scan_waiting.as_ref() else {
             return;
         };
+        let to = waiting.asker.recipients();
         let addresses = match waiting.addresses.try_recv() {
             Ok(addresses) => addresses,
             Err(TryRecvError::Empty) if now - waiting.asked_us < 3_000_000 => return,
             Err(_) => {
                 self.scan_waiting = None;
-                lines::error("scan", "busy", "the bus's thread did not answer");
+                lines::to(to, || lines::error("scan", "busy", "the bus's thread did not answer"));
                 return;
             }
         };
         self.scan_waiting = None;
-        for &address in &addresses {
-            terminal::say!("item device address=0x{address:02X} part={}", bus_owner::part_at(address));
-        }
-        lines::ok("scan", &format!("devices={}", addresses.len()));
+        lines::to(to, || {
+            for &address in &addresses {
+                lines::say!("item device address=0x{address:02X} part={}", bus_owner::part_at(address));
+            }
+            lines::ok("scan", &format!("devices={}", addresses.len()));
+        });
     }
 
     /// The card's status as its thread last published it: a `card` line when
@@ -685,7 +947,8 @@ impl Stand {
         // (protocol.md: after `boot`), then one at each change of state.
         if self.card.attempts > 0 && self.card_state_said != Some(self.card.state) {
             self.card_state_said = Some(self.card.state);
-            card_line(&self.card);
+            // No one asked: every client hears of the change.
+            lines::to(Recipients::EVERYONE, || card_line(&self.card));
         }
         let free_mb = self.card.free_mb();
         let low = match free_mb {
@@ -779,21 +1042,24 @@ impl Stand {
         if let Some(answer) = waiting.card_answer {
             answers.push((CARD_PART, answer));
         }
-        let mut problems = 0;
-        for (name, problem) in answers {
-            if let Some(text) = problem {
-                problems += 1;
-                terminal::say!("item probe part={name} text={text}");
+        // To the client that asked.
+        lines::to(waiting.asker.recipients(), || {
+            let mut problems = 0;
+            for (name, problem) in answers {
+                if let Some(text) = problem {
+                    problems += 1;
+                    lines::say!("item probe part={name} text={text}");
+                }
             }
-        }
-        lines::ok("probe", &format!("problems={problems}"));
+            lines::ok("probe", &format!("problems={problems}"));
+        });
     }
 }
 
 // --- the commands -------------------------------------------------------------
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it.
-static COMMANDS: [Command<Stand>; 21] = [
+static COMMANDS: [Command<Stand>; 22] = [
     command("arm", "", "zero throttle for arm_ms, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -824,6 +1090,12 @@ static COMMANDS: [Command<Stand>; 21] = [
         file_command,
     ),
     command("clients", "", "the live clients", clients),
+    command(
+        "wifi",
+        "set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address> | status | defaults | on | off",
+        "the Wi-Fi: its settings for the next restart; those in use; the defaults (USB); on or off now, and kept (USB)",
+        wifi_command,
+    ),
     command("restart", "", "restart the board", restart),
 ];
 
@@ -908,17 +1180,26 @@ fn record(stand: &mut Stand, rest: &str) {
         lines::error("record", "busy", "a restart is waiting");
         return;
     }
+    // The card held against downloads until the recorder is idle again
+    // (Stand::pass lets it go): no card traffic inside a recording.
+    if !web::hold_card() {
+        lines::error("record", "busy", "a download from the card runs");
+        return;
+    }
     // `Ok`: the card's thread looks for the files first; `ok record`, or
     // `exists`, comes with its answer (recorder::Recorder::pass).
     let jobs = stand.card_jobs.as_ref();
     let started = stand.recorder.start(id, duration_ms, &stand.parameters.microphones, lines::now_us(), jobs, &stand.card);
     if let Err((code, text)) = started {
+        web::release_card();
         lines::error("record", code, &text);
     }
 }
 
 fn stop(stand: &mut Stand, _rest: &str) {
-    stand.motor.stop("client", "usb", lines::now_us());
+    // The value names the client: `usb`, `browser3`.
+    let client = stand.asker.name();
+    stand.motor.stop("client", &client, lines::now_us());
     lines::ok("stop", "");
 }
 
@@ -1005,6 +1286,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         }
     }
     stand.probe_waiting = Some(ProbeWaiting {
+        asker: stand.asker,
         answers,
         bus_answers: None,
         esc_answers,
@@ -1024,7 +1306,7 @@ fn scan(stand: &mut Stand, _rest: &str) {
         lines::error("scan", "busy", "the bus's thread has gone");
         return;
     }
-    stand.scan_waiting = Some(ScanWaiting { addresses, asked_us: lines::now_us() });
+    stand.scan_waiting = Some(ScanWaiting { asker: stand.asker, addresses, asked_us: lines::now_us() });
 }
 
 fn screen_command(stand: &mut Stand, rest: &str) {
@@ -1083,8 +1365,11 @@ fn show(stand: &mut Stand, rest: &str) {
         lines::error("show", "syntax", "show telemetry=on|off status=on|off");
         return;
     };
-    let mut telemetry = stand.show_telemetry;
-    let mut status = stand.show_status;
+    // This client's own (protocol.md: "sets which lines this client
+    // receives").
+    let current = stand.show_of(stand.asker);
+    let mut telemetry = current.telemetry;
+    let mut status = current.status;
     for (key, value) in fields {
         let on = match value {
             "on" => true,
@@ -1103,8 +1388,7 @@ fn show(stand: &mut Stand, rest: &str) {
             }
         }
     }
-    stand.show_telemetry = telemetry;
-    stand.show_status = status;
+    stand.set_show(stand.asker, Show { telemetry, status });
     let word = |on: bool| match on {
         true => "on",
         false => "off",
@@ -1243,6 +1527,11 @@ fn card_command(stand: &mut Stand, rest: &str) {
             lines::error("card", "busy", why);
             return;
         }
+        // A download reads the card on its own thread (web.rs).
+        if web::downloading() {
+            lines::error("card", "busy", "not while a download from the card runs");
+            return;
+        }
     }
     match action {
         "status" => card_status(stand),
@@ -1316,6 +1605,14 @@ fn card_eject(stand: &mut Stand) {
 
 /// `card mount`: mount it again, after an eject or a card put in.
 fn card_mount(stand: &mut Stand) {
+    // Starting the card's slot rewrites the SD host's clock, which the C6's
+    // slot shares: a C6 transfer it breaks, esp_hosted answers by restarting
+    // the board (drivers/card.rs, "The shared host"). Not with the motor in
+    // play, then.
+    if stand.motor.armed() && wifi_running() {
+        lines::error("card", "card_error", "not while armed with the Wi-Fi on: a mount can restart the board; disarm first");
+        return;
+    }
     stand.config_settled = false;
     send_card_job(stand, "card", "card_error", |card| match card.mount() {
         card::State::Mounted => lines::ok("card", "mount"),
@@ -1368,6 +1665,11 @@ fn file_command(stand: &mut Stand, rest: &str) {
         lines::error("file", "busy", why);
         return;
     }
+    // A file being downloaded may be the one deleted (web.rs).
+    if action == "delete" && web::downloading() {
+        lines::error("file", "busy", "not while a download from the card runs");
+        return;
+    }
     if !stand.card.mounted {
         lines::error("file", "no_card", "no card mounted");
         return;
@@ -1401,10 +1703,12 @@ fn card_busy(stand: &Stand) -> Option<&'static str> {
 }
 
 /// Queue a job on the card's thread, or answer the command's error when that
-/// thread is not running.
+/// thread is not running. The job's lines go to the client whose command
+/// sent it: its recipients go with it, and are set around it there.
 fn send_card_job(stand: &Stand, command: &str, code: &str, job: impl FnOnce(&mut Card) + Send + 'static) {
+    let to = lines::reply_to();
     let sent = match stand.card_jobs.as_ref() {
-        Some(jobs) => jobs.send(job),
+        Some(jobs) => jobs.send(move |card: &mut Card| lines::to_waiting(to, || job(card))),
         None => false,
     };
     if !sent {
@@ -1420,7 +1724,7 @@ fn read_config(card: &mut Card) -> Option<config::Loaded> {
         return None;
     }
     if let Some(timing) = card.timing() {
-        terminal::say!(
+        lines::say!(
             "event time_us={} kind=card text=mounted in {} ms, its free space read in {} ms",
             lines::now_us(),
             timing.mount_ms,
@@ -1428,7 +1732,7 @@ fn read_config(card: &mut Card) -> Option<config::Loaded> {
         );
     }
     match config::finish_interrupted_write(&config::path()) {
-        Ok(Some(note)) => terminal::say!("event time_us={} kind=card text={note}", lines::now_us()),
+        Ok(Some(note)) => lines::say!("event time_us={} kind=card text={note}", lines::now_us()),
         Ok(None) => {}
         Err(problem) => lines::warning("config", &problem),
     }
@@ -1437,7 +1741,7 @@ fn read_config(card: &mut Card) -> Option<config::Loaded> {
 
 /// The `card` line (protocol.md, "Other lines").
 fn card_line(status: &card::Status) {
-    terminal::say!("card state={} free_mb={}", status.state.word(), Maybe(status.free_mb()));
+    lines::say!("card state={} free_mb={}", status.state.word(), Maybe(status.free_mb()));
 }
 
 /// The card's free space for the screen, in MB.
@@ -1454,13 +1758,167 @@ fn card_free_mb(status: &card::Status) -> Option<u32> {
 fn clients(stand: &mut Stand, _rest: &str) {
     let now = lines::now_us();
     if let Some(since) = stand.console_since_us {
-        terminal::say!(
+        lines::say!(
             "item client name=usb address=- connected_s={} longest_gap_ms={}",
             (now - since) / 1_000_000,
             stand.console_longest_gap_ms
         );
     }
+    // Each browser on the WebSocket, its longest silence between pongs.
+    for session in web::sessions() {
+        if session.closing {
+            continue;
+        }
+        lines::say!(
+            "item client name={} address={} connected_s={} longest_gap_ms={}",
+            session.client.name(),
+            session.address_text(),
+            (now - session.opened_us) / 1_000_000,
+            session.longest_gap_ms
+        );
+    }
     lines::ok("clients", "");
+}
+
+/// An `event` line of kind `client`: a browser came, went or was lost.
+fn client_event(text: &str) {
+    lines::say!("event time_us={} kind=client text={text}", lines::now_us());
+}
+
+/// Whether the Wi-Fi's access point runs (wifi.rs).
+fn wifi_running() -> bool {
+    match wifi::status() {
+        Some(status) => status.state == wifi::State::Running,
+        None => false,
+    }
+}
+
+/// `wifi set ...`, `wifi status`, `wifi defaults`, `wifi on`, `wifi off`
+/// (protocol.md, "Commands"; wifi.rs).
+fn wifi_command(stand: &mut Stand, rest: &str) {
+    let (action, arguments) = match rest.trim().split_once(' ') {
+        Some((action, arguments)) => (action, arguments.trim()),
+        None => (rest.trim(), ""),
+    };
+    match action {
+        "status" => wifi_status(),
+        "set" => wifi_set(stand, arguments),
+        "defaults" | "on" | "off" => wifi_switch(stand, action),
+        _ => lines::error(
+            "wifi",
+            "syntax",
+            "wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address> | wifi status | \
+             wifi defaults | wifi on | wifi off",
+        ),
+    }
+}
+
+/// `wifi status`: the settings in use, never the passphrase, whether a
+/// restart is pending, and the access point's state.
+fn wifi_status() {
+    let Some(status) = wifi::status() else {
+        lines::error("wifi", "busy", "the Wi-Fi's thread did not start");
+        return;
+    };
+    let pending = match wifi::restart_pending() {
+        true => "yes",
+        false => "no",
+    };
+    let fields = format!(
+        "status name={} channel={} power_dbm={} address={} restart_pending={pending} state={}",
+        Maybe(status.name),
+        status.channel,
+        status.power_dbm,
+        status.address,
+        status.state.word()
+    );
+    lines::ok("wifi", &fields);
+}
+
+/// `wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n>
+/// address=<address>`, any of them: all checked, then all kept in NVS, for
+/// the next restart. The answer never shows the passphrase.
+fn wifi_set(stand: &mut Stand, arguments: &str) {
+    let fields = match lines::fields(arguments) {
+        Some(fields) if !fields.is_empty() => fields,
+        _ => {
+            lines::error("wifi", "syntax", "wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address>");
+            return;
+        }
+    };
+    if let Some((code, why)) = flash_write_refused(stand) {
+        lines::error("wifi", code, why);
+        return;
+    }
+    // All or none: changed on the settings kept now, stored only if every
+    // field was taken.
+    let mut settings = wifi::Settings::load();
+    for (key, value) in &fields {
+        if let Err(why) = settings.change(key, value) {
+            lines::error("wifi", "bad_argument", &why);
+            return;
+        }
+    }
+    if let Err(why) = settings.store() {
+        lines::error("wifi", "nvs", &why);
+        return;
+    }
+    let name = match settings.network_name() {
+        Some(name) => name,
+        None => "-".to_string(),
+    };
+    let fields = format!(
+        "set name={name} channel={} power_dbm={} address={}",
+        settings.channel, settings.power_dbm, settings.address
+    );
+    lines::ok("wifi", &fields);
+}
+
+/// **Why a setting may not be written to NVS now**, if it may not: a flash
+/// write stalls both cores' caches for milliseconds, which the DShot line
+/// must never see, and a recording's microphones should not.
+fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
+    if stand.motor.armed() {
+        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls both cores"));
+    }
+    if !stand.recorder.idle() {
+        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls both cores"));
+    }
+    None
+}
+
+/// `wifi defaults`, `wifi on`, `wifi off`: the USB console's alone. The
+/// defaults wait for the next restart; on and off act now, and are kept.
+fn wifi_switch(stand: &mut Stand, action: &str) {
+    if let Asker::Browser(_) = stand.asker {
+        lines::error("wifi", "usb_only", "wifi defaults, on and off are the USB console's alone");
+        return;
+    }
+    if let Some((code, why)) = flash_write_refused(stand) {
+        lines::error("wifi", code, why);
+        return;
+    }
+    let kept = match action {
+        "defaults" => wifi::store_defaults(),
+        "on" => wifi::store_off(false),
+        _ => wifi::store_off(true),
+    };
+    if let Err(why) = kept {
+        lines::error("wifi", "nvs", &why);
+        return;
+    }
+    // The Wi-Fi's thread does the rest, and says how it went in an `event`
+    // or a `wifi` warning: the C6 can take seconds to answer.
+    let asked = match (action, stand.wifi.as_ref()) {
+        ("defaults", _) => true,
+        ("on", Some(wifi)) => wifi.turn_on(),
+        (_, Some(wifi)) => wifi.turn_off(),
+        (_, None) => false,
+    };
+    if !asked {
+        lines::warning("wifi", "the Wi-Fi's thread is not running: the setting is kept for the next restart");
+    }
+    lines::ok("wifi", action);
 }
 
 fn restart(stand: &mut Stand, _rest: &str) {

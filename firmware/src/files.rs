@@ -18,6 +18,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use crate::drivers::card::MOUNT_POINT;
+use crate::lines;
 
 /// Bytes a `file_data` line carries.
 const PIECE: usize = 3072;
@@ -25,8 +26,9 @@ const PIECE: usize = 3072;
 /// Why a file command was refused: its error code and its words.
 pub type Refusal = (&'static str, String);
 
-/// The card's path for a path the console named, checked.
-fn resolve(path: &str) -> Result<PathBuf, Refusal> {
+/// The card's path for a path the console named, checked. Public for the
+/// web server's `GET /files/<path>` (web.rs), which follows the same rule.
+pub fn resolve(path: &str) -> Result<PathBuf, Refusal> {
     let path = path.trim();
     if path.starts_with('/') || path.contains('\\') {
         return Err(("refused", format!("{path}: a path on the card, relative to its root, as manual/1_bottom.wav")));
@@ -60,9 +62,9 @@ pub fn list(folder: &str) -> Result<usize, Refusal> {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         match entry.metadata() {
-            Ok(metadata) if metadata.is_dir() => terminal::say!("item file path={prefix}{name}/ bytes=-"),
-            Ok(metadata) => terminal::say!("item file path={prefix}{name} bytes={}", metadata.len()),
-            Err(_) => terminal::say!("item file path={prefix}{name} bytes=-"),
+            Ok(metadata) if metadata.is_dir() => lines::say!("item file path={prefix}{name}/ bytes=-"),
+            Ok(metadata) => lines::say!("item file path={prefix}{name} bytes={}", metadata.len()),
+            Err(_) => lines::say!("item file path={prefix}{name} bytes=-"),
         }
         count += 1;
     }
@@ -97,14 +99,14 @@ pub fn get(path: &str) -> Result<(u64, u32), Refusal> {
         }
         crc.add(&piece[..filled]);
         total += filled as u64;
-        terminal::say!("file_data index={index} data={}", terminal::base64::encode(&piece[..filled]));
+        lines::say!("file_data index={index} data={}", terminal::base64::encode(&piece[..filled]));
         index += 1;
         if filled < PIECE {
             break;
         }
     }
     let value = crc.value();
-    terminal::say!("file_end bytes={total} crc32={value:08x}");
+    lines::say!("file_end bytes={total} crc32={value:08x}");
     Ok((total, value))
 }
 

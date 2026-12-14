@@ -23,7 +23,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
@@ -37,10 +37,11 @@ use esp_idf_svc::sys::{self, EspError};
 use mipidsi::models::ILI9341Rgb565;
 use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
-use screen::{Check, Idle, Page, Rgb565, Screen, BAND_ROWS, HEIGHT, WIDTH};
+use screen::{Check, Codes, Idle, Page, Rgb565, Screen, BAND_ROWS, HEIGHT, WIDTH};
 
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
+use crate::wifi::JoinCodes;
 
 /// The SPI clock: the ILI9341's 100 ns write cycle (its datasheet, 18.3.4).
 const CLOCK_HZ: u32 = 10_000_000;
@@ -91,10 +92,23 @@ pub struct IdleShown {
     pub checks: Vec<(&'static str, bool)>,
 }
 
+/// The codes screen's contents: the two codes, made once when the Wi-Fi
+/// started (crate::wifi) and shared, not copied, through the `Arc`.
+#[derive(Clone, PartialEq)]
+pub struct CodesShown {
+    pub codes: Arc<JoinCodes>,
+    /// The supply's setting, for the band above 9 V.
+    pub setting_v: Option<u32>,
+    /// Each boot check, by the name the screen prints, and whether it passed.
+    pub checks: Vec<(&'static str, bool)>,
+}
+
 /// What the main loop asks the display to show.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
     Start,
+    /// The join code and the page's code, until a client makes contact.
+    Codes(CodesShown),
     Idle(IdleShown),
     /// Colour bars, for the first power-on: red, green, blue, white, black.
     Test,
@@ -325,6 +339,18 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
         Shown::Start => {
             let screen = Screen { page: Page::Start, above_9v: false };
             screen::render_band(&screen, first_row, band);
+        }
+        Shown::Codes(shown) => {
+            let checks: Vec<Check> = shown.checks.iter().map(|&(part, found)| Check { part, found }).collect();
+            let page = Page::Codes(Codes {
+                join: &shown.codes.join,
+                page: &shown.codes.page,
+                network: &shown.codes.network,
+                address: &shown.codes.address,
+                checks: &checks,
+            });
+            let above_9v = shown.setting_v.is_some_and(|volts| volts > 9);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Idle(idle) => {
             let checks: Vec<Check> = idle.checks.iter().map(|&(part, found)| Check { part, found }).collect();

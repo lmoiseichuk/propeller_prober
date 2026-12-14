@@ -17,7 +17,13 @@
 //!   config.json, `save`, the `card` commands and `record`'s files
 //!   ([`recorder`]), one job at a time;
 //! - **a thread for each microphone's I2S bus** ([`drivers::microphone`]), on
-//!   the second core below the DShot line's.
+//!   the second core below the DShot line's;
+//! - **the Wi-Fi's thread** ([`wifi`]): the access point on the board's
+//!   ESP32-C6, started as the card's thread's job after its boot job, then
+//!   stopped and started again by `wifi off` and `wifi on`;
+//! - **the web server's task, and its `ws_out` and `download` threads**
+//!   ([`web`]): browsers' lines queued for the main loop, which runs them
+//!   here, as the USB console's; the lines back out; files from the card.
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
@@ -33,10 +39,13 @@ mod readings;
 mod recorder;
 mod sensors;
 mod wav;
+mod web;
 mod weighting;
+mod wifi;
 
 use std::time::Duration;
 
+use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::AnyIOPin;
 use esp_idf_svc::hal::peripherals::Peripherals;
@@ -71,10 +80,10 @@ fn main() {
 
     let firmware = env!("FIRMWARE_VERSION");
     let reason = restart::reset_reason_name();
-    terminal::say!("boot protocol={} firmware={firmware} reset_reason={reason}", console::PROTOCOL);
+    lines::say!("boot protocol={} firmware={firmware} reset_reason={reason}", console::PROTOCOL);
 
-    // NVS holds the Wi-Fi settings once the stand has Wi-Fi; brought up now so
-    // that the partition is formatted from the first boot.
+    // NVS holds the Wi-Fi settings (wifi.rs); brought up now so that the
+    // partition is formatted from the first boot.
     if let Err(error) = nvs::ensure_init() {
         lines::warning("nvs", &error.to_string());
     }
@@ -183,11 +192,33 @@ fn main() {
     }
 
     let mut console = terminal::Terminal::new();
+    // A copy of the card thread's way in for the Wi-Fi: `Jobs` is a channel's
+    // sender, and a clone is a second sender to the same thread.
+    let wifi_card_jobs = card_jobs.clone();
     let mut stand = console::Stand::new(probes, card_jobs, microphones);
+
+    // The Wi-Fi (wifi.rs), after Stand::new: the card's boot job is then
+    // first on the card's thread, and the C6's start, which is that thread's
+    // next job, cannot fall inside a card transfer. The system event loop
+    // carries the Wi-Fi's events; it is taken once, here.
+    match EspSystemEventLoop::take() {
+        Ok(sysloop) => match wifi::spawn(peripherals.modem, pins.gpio54, sysloop, wifi_card_jobs) {
+            Ok(wifi) => stand.attach_wifi(wifi),
+            Err(error) => lines::warning("wifi", &format!("{error}: USB only")),
+        },
+        Err(error) => lines::warning("wifi", &format!("the system event loop is not available ({error}): USB only")),
+    }
+
     let mut watch = restart::Watch::this_task(peripherals.twdt, WATCHDOG);
     loop {
         while let Some(line) = console.poll() {
             stand.line(&line);
+        }
+        // The browsers' lines, queued by the web server's task: run here,
+        // where every command runs, their replies to the browser that sent
+        // each (web.rs, "The hand-off with the main loop").
+        while let Some(incoming) = web::next_line() {
+            stand.browser_line(incoming.client, &incoming.line);
         }
         stand.pass();
         watch.feed();

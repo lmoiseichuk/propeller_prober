@@ -45,3 +45,29 @@ CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT=1
 # revision 3 runs it at 200 MHz, its default here.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+
+# Wi-Fi through the ESP32-C6 over SDIO (Cargo.toml's extra_components). The
+# FireBeetle wires the C6 as Espressif's P4 Function EV board does (SDIO D0-D3
+# on GPIO14-17, CLK on GPIO18, CMD on GPIO19, the C6's EN on GPIO54), so that
+# board's preset fits: SDIO slot 1, 4 bits, 40 MHz. The card has slot 0 of the
+# same host (drivers/card.rs, "The shared host").
+CONFIG_ESP_HOSTED_ENABLED=y
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
+CONFIG_ESP_WIFI_REMOTE_ENABLED=y
+CONFIG_ESP_WIFI_REMOTE_LIBRARY_HOSTED=y
+# esp_hosted's own debug command line is not wanted here.
+CONFIG_ESP_HOSTED_CLI_ENABLED=n
+
+# The HTTP server's WebSocket, /ws (web.rs), with the hooks around its
+# handshake: before it, the Origin check and the free slot; after it, the
+# client's slot and the hook that frees it when the session closes.
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
+# Sockets: the server's 12 sessions, the 3 it keeps for itself, and one for
+# the captive portal's DNS responder to come.
+CONFIG_LWIP_MAX_SOCKETS=16
+# The system event task runs esp-idf-svc's Wi-Fi event handlers, which are
+# Rust closures: 4 KB rather than ESP-IDF's 2,304 bytes.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096

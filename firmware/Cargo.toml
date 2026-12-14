@@ -50,3 +50,20 @@ debug = true
 [profile.dev]
 # An unoptimised std build does not fit comfortably.
 opt-level = "z"
+
+# Wi-Fi rides the board's ESP32-C6 over SDIO (doc/pinmap.md, "The host: USB
+# and Wi-Fi"): esp_hosted on the P4 talks to the C6, and esp_wifi_remote puts
+# ESP-IDF's esp_wifi API on top of it, so esp-idf-svc's EspWifi works as on a
+# chip with its own radio. The pair, and these versions, ran on this board
+# (a station scan heard 8 networks); components_esp32p4.lock pins them.
+#
+# esp-idf-sys reads these blocks with `cargo metadata`, run in this folder: a
+# CARGO_TARGET_DIR outside it makes that run fail with only a cargo:warning,
+# and the firmware then builds without Wi-Fi. Keep target/ here, or export
+# CARGO_WORKSPACE_DIR=<this folder>; the generated sdkconfig shows which it
+# was (CONFIG_ESP_HOSTED_SDIO_PIN_CLK=18 when esp_hosted is in).
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_wifi_remote", version = "0.15.2" }
+
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_hosted", version = "2.7.0" }

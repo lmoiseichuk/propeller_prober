@@ -36,6 +36,30 @@
 //! and right for VO4, and is used. Once mounted, every file is plain `std::fs`
 //! under [`MOUNT_POINT`]: ESP-IDF's VFS hands those paths to FatFs.
 //!
+//! ## The shared host
+//!
+//! **The card and the C6 share the P4's one SDMMC host**: slot 0 is the
+//! card's, slot 1 the C6's, through esp_hosted (crate::wifi). ESP-IDF counts
+//! the slots in use and stops the host when the count falls to zero, so each
+//! side must give back only a slot it took:
+//!
+//! - esp_hosted starts the host and slot 1 before `main`, from a C
+//!   constructor, and never stops them while the firmware runs;
+//! - the mount starts the host again, which ESP-IDF skips, and then slot 0;
+//!   its unmount, and its cleanup after a failed mount, stop slot 0 alone
+//!   (`deinit_p`, the slot's own deinit);
+//! - **but a failed mount's cleanup stops slot 0 even when slot 0 never
+//!   started**, which takes the C6's count away and stops the host under
+//!   it: the next SDIO error then restarts the board. So the deinit here is
+//!   [`card_deinit_slot`], which stops slot 0 only once a command has gone
+//!   to the card since it started ([`card_do_transaction`] notes that), the
+//!   proof that the start completed and counted.
+//!
+//! **Starting a slot rewrites the clock divider the two slots share**,
+//! outside the driver's lock: the C6's start is therefore a job on this
+//! thread (crate::wifi), and `card mount` while the Wi-Fi runs is refused
+//! while the ESC is armed (console.rs).
+//!
 //! ## One thread owns the card
 //!
 //! [`spawn`] starts it: it powers the slot, mounts the card, then runs each
@@ -49,7 +73,7 @@
 use core::ffi::{c_void, CStr};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -183,8 +207,10 @@ pub const LARGEST_TEST_MB: u32 = 4_000;
 const TEST_FILE: &str = "card_test.bin";
 const PROBE_FILE: &str = "card_probe.tmp";
 
-/// The card thread's stack: FatFs, the SD driver and the jobs' own work.
-const STACK_BYTES: usize = 12 * 1024;
+/// The card thread's stack: FatFs, the SD driver and the jobs' own work,
+/// the Wi-Fi's start among them (crate::wifi), whose `event` line says how
+/// much of this it left free.
+const STACK_BYTES: usize = 16 * 1024;
 
 // --- what the card is ------------------------------------------------------------
 
@@ -339,7 +365,16 @@ impl Card {
         };
         let mount_ms = milliseconds(started.elapsed());
         if result != sys::ESP_OK {
-            let (state, problem) = mount_problem(result);
+            let (state, problem) = match host_stalled() {
+                true => (
+                    State::Failed,
+                    "the card answered its commands, then sent no data: a transfer waited 1 s for it, \
+                     which leaves the SDMMC host the C6 shares unsafe, so the Wi-Fi stays off until a restart; \
+                     reseat the card, or try another"
+                        .to_string(),
+                ),
+                false => mount_problem(result),
+            };
             self.state = state;
             self.problem = Some(problem);
             return self.state;
@@ -376,8 +411,9 @@ impl Card {
             return Ok(());
         }
         // SAFETY: `handle` is the structure the mount gave, not yet freed. The
-        // call unmounts FatFs, shuts slot 0 down (the host too when slot 1 is
-        // not in use) and frees the structure, so it is forgotten right after.
+        // call unmounts FatFs, shuts slot 0 down (never the host while the
+        // C6's slot 1 is in use: "The shared host") and frees the structure,
+        // so it is forgotten right after.
         let result = unsafe { sys::esp_vfs_fat_sdcard_unmount(MOUNT_POINT_C.as_ptr(), self.handle) };
         self.handle = core::ptr::null_mut();
         self.space = None;
@@ -565,10 +601,13 @@ fn host() -> sys::sdmmc_host_t {
         set_bus_ddr_mode: Some(sys::sdmmc_host_set_bus_ddr_mode),
         set_card_clk: Some(sys::sdmmc_host_set_card_clk),
         set_cclk_always_on: Some(sys::sdmmc_host_set_cclk_always_on),
-        do_transaction: Some(sys::sdmmc_host_do_transaction),
+        // The driver's own, noting that slot 0 really started ("The shared
+        // host", above).
+        do_transaction: Some(card_do_transaction),
         // A C union of `deinit` and `deinit_p`; HOST_FLAG_DEINIT_ARG says
-        // which is meant: the one that shuts down this slot alone.
-        __bindgen_anon_1: sys::sdmmc_host_t__bindgen_ty_1 { deinit_p: Some(sys::sdmmc_host_deinit_slot) },
+        // which is meant: the one that shuts down this slot alone, and here
+        // only a slot that started.
+        __bindgen_anon_1: sys::sdmmc_host_t__bindgen_ty_1 { deinit_p: Some(card_deinit_slot) },
         io_int_enable: Some(sys::sdmmc_host_io_int_enable),
         io_int_wait: Some(sys::sdmmc_host_io_int_wait),
         // 0: the driver's own timeouts.
@@ -585,6 +624,67 @@ fn host() -> sys::sdmmc_host_t {
         get_dma_info: None,
         check_buffer_alignment: Some(sys::sdmmc_host_check_buffer_alignment),
         is_slot_set_to_uhs1: Some(sys::sdmmc_host_is_slot_set_to_uhs1),
+    }
+}
+
+/// Set by the card's first command after slot 0 started: the proof that the
+/// start completed, and so that ESP-IDF counted the slot.
+static CARD_SLOT_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Set, for the rest of the boot, when a card transfer stalled the host
+/// ([`card_do_transaction`]): the C6 must then stay off it ([`host_stalled`]).
+static HOST_STALLED: AtomicBool = AtomicBool::new(false);
+
+/// **Whether a card transfer stalled the SDMMC host this boot.** The host is
+/// the C6's too, and a stalled host hands the C6's next read back as success
+/// with garbage in it, which esp_hosted answers with an assert and a restart:
+/// the Wi-Fi does not start once this is true (crate::wifi).
+pub fn host_stalled() -> bool {
+    HOST_STALLED.load(Ordering::Acquire)
+}
+
+/// **The host's `do_transaction`**: ESP-IDF's own, after noting that slot 0
+/// started, and with a stall made an error. ESP-IDF calls it for every
+/// command to the card, from the card's thread.
+///
+/// **A stall is otherwise reported as success.** ESP-IDF 5.5.5 waits for
+/// each of the controller's events at most the command's `timeout_ms`, and
+/// on the P4, after a transfer with data, it syncs the cache and returns that
+/// sync's result in place of the transfer's: a read that had no answer comes
+/// back `ESP_OK`, its buffer never written. So a transfer with data that took
+/// its whole timeout is taken as stalled here: its events, a few per
+/// transfer, each come within milliseconds from a working card, so only a
+/// stall adds up to the 1 s of an ordinary command, or the 5 s of a write.
+///
+/// `unsafe extern "C"`: a function with C's calling convention, so ESP-IDF
+/// can call it through its function pointer; `unsafe` because it takes a raw
+/// pointer, which it reads and hands on.
+unsafe extern "C" fn card_do_transaction(slot: i32, command: *mut sys::sdmmc_command_t) -> sys::esp_err_t {
+    CARD_SLOT_STARTED.store(true, Ordering::Release);
+    let started = Instant::now();
+    let result = sys::sdmmc_host_do_transaction(slot, command);
+    // SAFETY: ESP-IDF's own command structure, which it passed in and still
+    // owns; it is read and its error field set, as the driver itself does.
+    let command = &mut *command;
+    let timeout = Duration::from_millis(command.timeout_ms as u64);
+    let has_data = !command.data.is_null();
+    if result == sys::ESP_OK && has_data && command.timeout_ms > 0 && started.elapsed() >= timeout {
+        HOST_STALLED.store(true, Ordering::Release);
+        command.error = sys::ESP_ERR_TIMEOUT;
+        return sys::ESP_ERR_TIMEOUT;
+    }
+    result
+}
+
+/// **The host's `deinit_p`**: slot 0 stopped only when it started ("The
+/// shared host", above). A mount that failed before its first command leaves
+/// nothing to stop, and stopping it would take the C6's count away.
+unsafe extern "C" fn card_deinit_slot(slot: i32) -> sys::esp_err_t {
+    // `swap` answers the value before, and leaves `false`: each start is
+    // stopped once.
+    match CARD_SLOT_STARTED.swap(false, Ordering::AcqRel) {
+        true => sys::sdmmc_host_deinit_slot(slot),
+        false => sys::ESP_OK,
     }
 }
 

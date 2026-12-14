@@ -272,7 +272,7 @@ impl Recorder {
             Stage::Recording(job) => self.collect(job, now_us, jobs),
             Stage::Saving { id, answer } => match answer.try_recv() {
                 Ok(saved) => {
-                    terminal::say!("saved id={id} files={} bytes={}", saved.files, saved.bytes);
+                    lines::say!("saved id={id} files={} bytes={}", saved.files, saved.bytes);
                     if let Some(failure) = &saved.failure {
                         lines::warning("card", &format!("recording {id}: {failure}"));
                     }
@@ -282,7 +282,7 @@ impl Recorder {
                 Err(TryRecvError::Empty) => Stage::Saving { id, answer },
                 Err(TryRecvError::Disconnected) => {
                     lines::warning("card", &format!("recording {id}: the card's thread stopped while writing it"));
-                    terminal::say!("saved id={id} files=0 bytes=0");
+                    lines::say!("saved id={id} files=0 bytes=0");
                     Stage::Idle
                 }
             },
@@ -358,7 +358,7 @@ impl Recorder {
         if !sent {
             lines::warning("card", &format!("recording {id} not written: the card's thread is not running"));
             self.give_back(back);
-            terminal::say!("saved id={id} files=0 bytes=0");
+            lines::say!("saved id={id} files=0 bytes=0");
             return Stage::Idle;
         }
         match hand_over.send(back) {
@@ -367,7 +367,7 @@ impl Recorder {
             Err(mpsc::SendError(back)) => {
                 lines::warning("card", &format!("recording {id} not written: the card's thread stopped"));
                 self.give_back(back);
-                terminal::say!("saved id={id} files=0 bytes=0");
+                lines::say!("saved id={id} files=0 bytes=0");
                 Stage::Idle
             }
         }
@@ -457,7 +457,7 @@ fn report(job: &Job) {
         };
         dropped += recorded.dropped_frames;
     }
-    terminal::say!(
+    lines::say!(
         "recorded id={} start_us={} end_us={} frames={} dropped={dropped}",
         job.id,
         Maybe(start_us),

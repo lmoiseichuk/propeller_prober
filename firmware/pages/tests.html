@@ -237,7 +237,7 @@ function experimentsTests() {
 
 // A dwell line as the firmware's crate writes it: the speed whole, thrust and power to six
 // significant digits, the levels to 0.001 dB, flags separated by commas.
-const DWELL = "dwell sweep=1 leg=up point=6 rpm=8002 thrust_g=23.9012 power_w=3.01944 sound_top_dba=68.512 sound_plane_dba=71.204 sound_bottom_dba=66.937 flags=-";
+const DWELL = "dwell sweep=1 leg=up point=6 rpm=8002 thrust_g=23.904 power_w=3.01944 sound_top_dba=68.512 sound_plane_dba=71.204 sound_bottom_dba=66.937 flags=-";
 const BANNER = "Stopped by the watch: thrust fell 48 % in 0.3 s at 13,000 RPM, sweep 2, up leg, point 11. Unplug the charger to inspect the propeller.";
 
 function runTests() {
@@ -247,12 +247,12 @@ function runTests() {
   check("run: flags split at commas, '-' for none", [flagList("watch_armed,above_9v"), flagList("-"), flagList("unsettled;aborted")], [["watch_armed", "above_9v"], [], ["unsettled", "aborted"]]);
   check("run: flags in words, the dry run left to its mark, an unknown one as it is", flagWords(["dry_run", "link_drop", "new_flag"]), ["this page missed some status lines", "new_flag"]);
   check("run: the watch's rule and share; power in W; the table's rounding",
-    [watchWords("watch_power", "18"), watchWords("watch_sound", "-"), watchWords("-", "-"), powerWords(3019), powerWords(null), fixed(23.9012, 2), fixed(3.01944, 2), fixed(71.204, 1), fixed(null, 1)],
+    [watchWords("watch_power", "18"), watchWords("watch_sound", "-"), watchWords("-", "-"), powerWords(3019), powerWords(null), fixed(23.904, 2), fixed(3.01944, 2), fixed(71.204, 1), fixed(null, 1)],
     ["power, 18 % of its band", "sound", "-", "3.02 W", "-", "23.90", "3.02", "71.2", "-"]);
   const dwell = dwellOf(parseLine(DWELL));
   check("run: a dwell line read, its loudest microphone found",
     [dwell.sweep, dwell.leg, dwell.point, dwell.rpm, dwell.thrust, dwell.power, dwell.levels, dwell.loudest, dwell.loudestAt, dwell.flags],
-    [1, "up", 6, 8002, 23.9012, 3.01944, [68.512, 71.204, 66.937], 71.204, "plane", []]);
+    [1, "up", 6, 8002, 23.904, 3.01944, [68.512, 71.204, 66.937], 71.204, "plane", []]);
   const empty = dwellOf(parseLine("dwell sweep=1 leg=down point=1 rpm=- thrust_g=- power_w=- sound_top_dba=- sound_plane_dba=- sound_bottom_dba=- flags=aborted"));
   check("run: a dwell of '-' values: nulls, never a failure", [empty.rpm, empty.thrust, empty.loudest, empty.loudestAt, empty.flags], [null, null, null, "-", ["aborted"]]);
   const log = newLog("x");

@@ -322,6 +322,14 @@
   <div class="panel" id="settings-network">
     <h2>The network</h2>
     <p id="network-now">Reading the network's settings ...</p>
+    <fieldset class="plain" data-held-in-run>
+      <p><button type="button" id="scan-run">Scan the channels</button></p>
+    </fieldset>
+    <p id="scan-message" role="status"></p>
+    <table id="scan-table" class="points" hidden>
+      <thead><tr><th>Channel</th><th>Networks</th><th>Strongest, dBm</th><th>Load, dBm</th><th></th></tr></thead>
+      <tbody id="scan-rows"></tbody>
+    </table>
     <form id="network-form" novalidate>
       <fieldset class="plain form-grid" data-held-in-run>
         <label>Name <input id="network-name" autocomplete="off" autocapitalize="off" spellcheck="false"></label>

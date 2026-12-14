@@ -103,6 +103,7 @@ function wire() {
     element("network-channel").append(make("option", "", String(channel)));
   }
   element("network-form").addEventListener("submit", keepNetwork);
+  element("scan-run").addEventListener("click", scanChannels);
   element("restart-ask").addEventListener("click", () => {
     element("restart-warning").textContent = restartWarning();
     element("restart-confirm").hidden = false;
@@ -446,6 +447,62 @@ async function keepNetwork(submit) {
   fillNetworkForm(reply.line);
   message.textContent = `Kept for the next restart: ${networkWords(reply.line)}. Restart to use them.`;
   await loadNetwork();
+}
+
+/** `wifi scan`: each channel's networks, its strongest and the load the stand would share there,
+ *  as the board sums it (its neighbours' networks weighed in), in a table; the quietest and the one
+ *  in use named, and any other channel put in the form by its row's button, for Keep. */
+async function scanChannels() {
+  const button = element("scan-run");
+  const message = element("scan-message");
+  button.disabled = true;
+  message.textContent = "Scanning every channel, about 15 s; the stand's network pauses between them ...";
+  const reply = await connection.ask("wifi scan");
+  button.disabled = false;
+  if (!reply.ok) {
+    message.textContent = refusalText(reply);
+    return;
+  }
+  const quietest = shown(reply.line, "quietest");
+  const current = shown(reply.line, "current");
+  const rows = element("scan-rows");
+  rows.replaceChildren();
+  for (const item of reply.items) {
+    if (item.name !== "item" || item.words[0] !== "channel") {
+      continue;
+    }
+    const channel = shown(item, "channel");
+    const row = make("tr", "", "");
+    row.append(make("td", "", channel), make("td", "", shown(item, "networks")),
+      make("td", "", shown(item, "strongest_dbm")), make("td", "", shown(item, "load_dbm")));
+    const notes = make("td", "", "");
+    const names = [];
+    if (channel === quietest) {
+      names.push("quietest");
+    }
+    if (channel === current) {
+      names.push("in use");
+    }
+    if (names.length > 0) {
+      notes.append(make("span", "", names.join(", ") + " "));
+    }
+    if (channel !== current) {
+      const use = make("button", "", "Use");
+      use.type = "button";
+      use.addEventListener("click", () => {
+        element("network-channel").value = channel;
+        element("network-message").textContent = `Channel ${channel} is in the form: Keep for the next restart, then Restart.`;
+      });
+      notes.append(use);
+    }
+    row.append(notes);
+    rows.append(row);
+  }
+  element("scan-table").hidden = false;
+  const durationMs = numberOf(reply.line, "duration_ms");
+  const took = durationMs === null ? "" : ` in ${Math.round(durationMs / 1000)} s`;
+  message.textContent = `${shown(reply.line, "networks")} networks heard${took}. The lower the load, the quieter the channel. ` +
+    "ESP-NOW and Bluetooth do not show: keep a channel they use free by hand.";
 }
 
 /** What Restart does to the network, as far as this page knows. */

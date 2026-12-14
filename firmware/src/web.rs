@@ -943,9 +943,11 @@ unsafe extern "C" fn serve_console(request: *mut sys::httpd_req_t) -> sys::esp_e
 const NOISE_LARGEST_KB: usize = 102_400;
 
 /// **`GET /noise?kb=<n>`**: n KB (1 MB without `kb`) of one byte repeated, sent from internal
-/// RAM in 4 KB pieces by the server's own task. The radio's sending alone, with no card and no
+/// RAM at full speed by the download thread. The radio's sending alone, with no card and no
 /// file system: the test of the memory corruption that sustained Wi-Fi sending brings on
-/// (cache_guard.rs). The server answers nothing else while it runs.
+/// (cache_guard.rs). A download as any other: refused while a recording or an experiment
+/// holds the card (409) and while another download runs (503), and the server's own task
+/// stays free for the WebSockets meanwhile.
 unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
     let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
     let query = match uri.split_once('?') {
@@ -961,25 +963,7 @@ unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err
             }
         }
     }
-    // A heap piece: internal RAM, as malloc never hands out PSRAM in this firmware.
-    let piece = vec![0x5au8; 4096];
-    sys::httpd_resp_set_type(request, c"application/octet-stream".as_ptr());
-    sys::httpd_resp_set_hdr(request, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
-    for _ in 0..kb / 4 {
-        let sent = sys::httpd_resp_send_chunk(request, piece.as_ptr() as *const c_char, piece.len() as isize);
-        if sent != sys::ESP_OK {
-            return sent;
-        }
-    }
-    let rest = kb % 4 * 1024;
-    if rest > 0 {
-        let sent = sys::httpd_resp_send_chunk(request, piece.as_ptr() as *const c_char, rest as isize);
-        if sent != sys::ESP_OK {
-            return sent;
-        }
-    }
-    // The empty piece ends the chunked answer.
-    sys::httpd_resp_send_chunk(request, core::ptr::null(), 0)
+    hand_to_download_thread(request, Job::Noise { kb })
 }
 
 // --- the pages, from the board's flash -----------------------------------------------------
@@ -1822,6 +1806,8 @@ enum Job {
     File { path: PathBuf, attachment: bool },
     /// A ZIP of experiments or of a folder (pack.rs).
     Pack(pack::Query),
+    /// `/noise`'s `kb` KB of one byte repeated, the radio's test.
+    Noise { kb: usize },
 }
 
 // SAFETY: the copy httpd_req_async_handler_begin makes is meant for another
@@ -2000,6 +1986,7 @@ fn serve_downloads(incoming: Receiver<Download>) {
         let streamed = match &download.job {
             Job::File { path, attachment } => stream(download.request, path, *attachment, piece),
             Job::Pack(query) => stream_pack(download.request, query, piece),
+            Job::Noise { kb } => stream_noise(download.request, *kb, piece),
         };
         match streamed {
             Streamed::Whole | Streamed::Answered => {}
@@ -2090,6 +2077,31 @@ fn stream(request: *mut sys::httpd_req_t, path: &Path, attachment: bool, piece: 
             return Streamed::Broken;
         }
         left -= read as u64;
+    }
+    Streamed::Whole
+}
+
+/// **`/noise`'s bytes**, on the download thread: its head, with the exact
+/// length, then the piece filled with one byte and sent again and again,
+/// with no pause: unlike a file's, there is no card read for the radio to
+/// keep apart from.
+fn stream_noise(request: *mut sys::httpd_req_t, kb: usize, piece: &mut [u8]) -> Streamed {
+    let length = kb * 1024;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+    );
+    if !send_request_bytes(request, head.as_bytes()) {
+        return Streamed::Broken;
+    }
+    piece.fill(0x5a);
+    let mut left = length;
+    while left > 0 {
+        let sending = left.min(piece.len());
+        if !send_request_bytes(request, &piece[..sending]) {
+            return Streamed::Broken;
+        }
+        left -= sending;
     }
     Streamed::Whole
 }

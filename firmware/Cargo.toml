@@ -100,3 +100,10 @@ remote_component = { name = "espressif/esp_hosted", version = "2.7.0" }
 # that write back first.
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["components/cache_guard"]
+
+# The P4 on one core (sdkconfig.defaults): the two dual-core FreeRTOS functions esp-idf-hal calls
+# on every ESP32-P4, declared for the bindings and defined on the single-core critical section.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/single_core"]
+bindings_header = "components/single_core/include/single_core.h"
+

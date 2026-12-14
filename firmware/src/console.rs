@@ -2756,12 +2756,12 @@ fn wifi_set(stand: &mut Stand, arguments: &str) {
 }
 
 /// **Why a setting may not be written to NVS now**, if it may not: a flash
-/// write stalls both cores' caches for milliseconds, which the DShot line
+/// write stalls the core's cache for milliseconds, which the DShot line
 /// must never see, and a recording's microphones and a zero's or an
 /// average's cell should not.
 fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     if stand.motor.armed() {
-        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls both cores"));
+        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls the core"));
     }
     if !stand.recorder.idle() {
         return Some(("busy", "not while a recording runs or its files are written: a flash write stalls both cores"));

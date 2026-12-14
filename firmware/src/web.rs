@@ -42,7 +42,7 @@
 //!
 //! ## Threads
 //!
-//! - **the server's task**, ESP-IDF's, on core 0 at priority 5, below the
+//! - **the server's task**, ESP-IDF's, at priority 5, below the
 //!   main loop's 6: the handlers below, the WebSocket's frames, and every
 //!   write to a WebSocket's socket, which the sender queues to it;
 //! - **`ws_out`**: takes the queued lines, and every 500 ms a ping for each
@@ -726,7 +726,7 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
         // Below the main loop's 6.
         task_priority: 5,
         stack_size: SERVER_STACK_BYTES,
-        // Core 0, with the main loop: core 1 is the DShot line's.
+        // Core 0, the one the firmware runs on.
         core_id: 0,
         // Zero would ask for a stack from memory with no capabilities, which
         // none has (garden's portal learned this as ESP_ERR_HTTPD_TASK).

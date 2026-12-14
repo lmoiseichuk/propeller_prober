@@ -269,13 +269,13 @@ pub fn start(
     let reader = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &reads)?;
     let interface = PanelLink::new(writer, reader, PinDriver::output(data_command)?, PinDriver::output(chip_select)?, 4096)?;
 
-    // A low priority on the second core: the main loop's limits on the
-    // first, and the DShot line's thread beside it here, both come first.
+    // A low priority: the main loop's limits and the DShot line's thread
+    // both come first.
     let configuration = ThreadSpawnConfiguration {
         name: Some(c"display"),
         stack_size: STACK_BYTES,
         priority: 3,
-        pin_to_core: Some(Core::Core1),
+        pin_to_core: Some(Core::Core0),
         ..Default::default()
     };
     configuration.set()?;

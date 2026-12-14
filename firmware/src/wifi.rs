@@ -163,8 +163,8 @@ const LARGEST_CODE_VERSION: u8 = 10;
 
 /// esp_hosted's tasks on the P4, by the names they are created with
 /// (esp_hosted 2.7.0: sdio_drv.c and rpc_core.c, rpc_wrap.c). They start at
-/// priority 23, on no core in particular, above the DShot line's thread (20,
-/// core 1). The last, `rpc_supp_cb`, exists only with esp_hosted's DPP
+/// priority 23, above the DShot line's thread (20). The last, `rpc_supp_cb`,
+/// exists only with esp_hosted's DPP
 /// option, which is off: six are found.
 const HOSTED_TASKS: [&CStr; 7] =
     [c"sdio_rx_buf", c"sdio_read", c"sdio_process_rx", c"sdio_write", c"rpc_rx", c"rpc_tx", c"rpc_supp_cb"];
@@ -265,7 +265,7 @@ impl Settings {
     /// could leave some settings new and some old: `wifi status` and the
     /// screen's codes then show what the board took.
     ///
-    /// **A flash write stalls both cores' caches for a moment**: the console
+    /// **A flash write stalls the core's cache for a moment**: the console
     /// refuses it while the ESC is armed.
     pub fn store(&self) -> Result<(), String> {
         let stored = match nvs::Namespace::open(NAMESPACE) {
@@ -458,7 +458,7 @@ fn keep_devid(mac: &[u8; 6]) {
     if nvs::get_u32(NAMESPACE, KEY_DEVID) == Some(devid) {
         return;
     }
-    // A flash write stops both cores' code in flash for a while: never while
+    // A flash write stops the core's code in flash for a while: never while
     // frames go to the ESC. The next bring-up writes it.
     if LINE.sending.load(Ordering::Relaxed) {
         return;

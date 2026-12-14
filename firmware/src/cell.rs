@@ -11,10 +11,9 @@
 //! The HX711 pulls DT low when a result is ready, at the end of its conversion
 //! of about 100 ms: that moment is the telemetry line's `cell_time_us`. A
 //! falling-edge interrupt on DT stamps it to the microsecond and wakes the
-//! thread, `cell`, on the first core at priority 7, which clocks the result
-//! out ([`Hx711::read`]). The thread runs under the tower's on the other core
-//! and above the main loop's 6 on this one, for the 50-75 µs of a read ten
-//! times a second.
+//! thread, `cell`, at priority 7, which clocks the result out
+//! ([`Hx711::read`]). The thread runs under the tower's and above the main
+//! loop's 6, for the 50-75 µs of a read ten times a second.
 //!
 //! - ESP-IDF's GPIO driver turns the pin's interrupt off each time it fires
 //!   (esp-idf-hal does, against an interrupt storm), which suits the bits that
@@ -78,9 +77,9 @@ use crate::web::Recipients;
 /// The probe's name for the HX711.
 pub const PART: &str = "hx711";
 
-/// **The thread's FreeRTOS priority: 7**, on the first core: above the main
-/// loop (6) for the moments of a read, and never on the tower's core, where
-/// a read would be a gap between its transactions.
+/// **The thread's FreeRTOS priority: 7**: above the main loop (6) for the
+/// moments of a read, and under the tower's (19), which a read never
+/// preempts; only its interrupts-off windows can delay the tower's.
 const PRIORITY: u8 = 7;
 
 const STACK_BYTES: usize = 6 * 1024;

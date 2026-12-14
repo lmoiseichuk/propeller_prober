@@ -79,8 +79,8 @@ const FRESH_RESULT_US: i64 = 300_000;
 /// A new supply setting is announced once it has held this long.
 const SETTING_HOLD_US: i64 = 1_000_000;
 
-/// How long ago `then_ms` was, never negative: a stamp taken on the other core
-/// just after this core read the clock is "now", not 49 days ago.
+/// How long ago `then_ms` was, never negative: a stamp another thread took
+/// just after this one read the clock is "now", not 49 days ago.
 pub fn age_ms(now_ms: u32, then_ms: u32) -> u32 {
     (now_ms.wrapping_sub(then_ms) as i32).max(0) as u32
 }
@@ -786,7 +786,7 @@ impl Motor {
             }
         }
         if running {
-            // No good reply for 100 ms. The stamp is the other core's, so the
+            // No good reply for 100 ms. The stamp is the DShot thread's, so the
             // age is taken signed: one newer than this pass's clock is fresh.
             let since_good_ms = age_ms(now_ms, LINE.last_good_ms.load(Ordering::Acquire));
             if since_good_ms > 100 {

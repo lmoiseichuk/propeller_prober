@@ -46,9 +46,8 @@ pub const NOMINAL_INTERVAL_US: i64 = 100_000;
 const RATE_LOWEST_HZ: f32 = 8.0;
 const RATE_HIGHEST_HZ: f32 = 12.5;
 
-/// **The critical section around each clock's high phase.** On the P4 it
-/// turns this core's interrupts off and takes a spinlock that nothing else
-/// takes, so the other core never waits on it. esp-idf-hal's
+/// **The critical section around each clock's high phase.** On the P4, run
+/// on one core, it turns the interrupts off (components/single_core). esp-idf-hal's
 /// `task::CriticalSection` would not do: that is a mutex, which an interrupt
 /// ignores.
 static CLOCK_HIGH: IsrCriticalSection = IsrCriticalSection::new();

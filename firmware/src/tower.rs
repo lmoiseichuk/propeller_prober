@@ -10,11 +10,12 @@
 //!
 //! ## One thread owns the bus
 //!
-//! Its thread, `tower`, runs on the second core at priority 19, under the
-//! DShot line's (20) and above the microphones' (10), and makes the bus
-//! itself ([`bus::spawn_owner`]), so that the driver's interrupt is on its
-//! core, as the internal bus's owner does on the first core
-//! ([`crate::sensors`]).
+//! Its thread, `tower`, runs at priority 19, under the DShot line's (20) and
+//! above the microphones' (10), and makes the bus itself
+//! ([`bus::spawn_owner`]), as the internal bus's owner does
+//! ([`crate::sensors`]). It shares the one core with everything else: the
+//! cell's reads, which turn the interrupts off for a few microseconds a bit,
+//! can delay its interrupt by as much (a thing to watch on the bench).
 //! **It never prints**: a console line can block, and every microsecond counts
 //! here. What it has to say goes to [`take_warnings`], which the main loop
 //! prints, and into [`Status`], which the probes read.
@@ -927,10 +928,9 @@ impl Recording {
 
 // --- the thread -------------------------------------------------------------------
 
-/// **The tower's thread**: on the second core, under the DShot line's
-/// thread, as [`PRIORITY`] says; the bus is made on it, so that the driver's
-/// interrupt is on that core too ([`bus::spawn_owner`]).
-const OWNER: Owner = Owner { name: c"tower", core: Core::Core1, priority: PRIORITY, stack_bytes: STACK_BYTES };
+/// **The tower's thread**: under the DShot line's thread, as [`PRIORITY`]
+/// says; the bus is made on it ([`bus::spawn_owner`]).
+const OWNER: Owner = Owner { name: c"tower", core: Core::Core0, priority: PRIORITY, stack_bytes: STACK_BYTES };
 
 /// **Start the tower's thread** on I2C1 and its two pins, and answer the
 /// vibration sensor's handle for the recorder.

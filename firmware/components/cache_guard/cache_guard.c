@@ -152,6 +152,10 @@ static inline __attribute__((always_inline)) void remember(uint32_t vaddr, uint3
  * from flash. */
 static inline __attribute__((always_inline)) uint32_t stall_other_core(void)
 {
+#if CONFIG_FREERTOS_UNICORE
+    /* One core: there is no other to stall. */
+    return NO_CORE;
+#endif
     if (!s_exclusive) {
         return NO_CORE;
     }

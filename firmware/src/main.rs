@@ -3,15 +3,15 @@
 //! The stand's firmware on the FireBeetle 2 ESP32-P4, speaking the console
 //! lines of doc/protocol.md, "Console and scripting".
 //!
-//! What runs, and where:
+//! What runs, and where (all of it on one core: see below):
 //! - **the main loop**, here: the console, the motor's states and limits, the
 //!   experiment ([`sequencer`]) and its journal's decisions ([`journal`]),
 //!   the lines, about once a millisecond ([`console::Stand::pass`]);
-//! - **the bus's thread** ([`sensors`]), on the first core, where it makes
-//!   the internal I2C bus: the INA226, the room's air, the BNO055's sleep
-//!   and the probes of them;
+//! - **the bus's thread** ([`sensors`]), where it makes the internal I2C
+//!   bus: the INA226, the room's air, the BNO055's sleep and the probes of
+//!   them;
 //! - **the ESC telemetry pad's thread** ([`sensors`]);
-//! - **the DShot line's thread** ([`drivers::dshot`]), on the second core,
+//! - **the DShot line's thread** ([`drivers::dshot`]), above every other,
 //!   paced by its own timer;
 //! - **the display's thread** ([`display`]), drawing what the main loop last
 //!   asked for, band by band;
@@ -19,8 +19,8 @@
 //!   config.json, `save`, the `card` commands, `record`'s files
 //!   ([`recorder`]) and an experiment's folder ([`journal`]), one job at a
 //!   time;
-//! - **a thread for each microphone's I2S bus** ([`drivers::microphone`]), on
-//!   the second core below the DShot line's;
+//! - **a thread for each microphone's I2S bus** ([`drivers::microphone`]),
+//!   below the DShot line's and the tower's;
 //! - **the Wi-Fi's thread** ([`wifi`]): the access point on the board's
 //!   ESP32-C6, started as the card's thread's job after its boot job, then
 //!   stopped and started again by `wifi off` and `wifi on`;
@@ -28,9 +28,17 @@
 //!   ([`web`]): browsers' lines queued for the main loop, which runs them
 //!   here, as the USB console's; the lines back out; files from the card;
 //! - **the tower's bus's thread** ([`tower`]): the SDP810 and the QMI8658C
-//!   on I2C1, on the second core between the DShot line's and the
-//!   microphones', where it makes that bus;
-//! - **the load cell's thread** ([`cell`]): the HX711, on the first core.
+//!   on I2C1, between the DShot line's and the microphones', where it makes
+//!   that bus;
+//! - **the load cell's thread** ([`cell`]): the HX711.
+//!
+//! **One core.** The P4 runs on its first core alone (sdkconfig.defaults).
+//! With both, the cache maintenance around every DMA transfer (the C6's SDIO
+//! link, the card, the microphones) let a core read another line's bytes for
+//! an address whose memory was right: the corruption Wi-Fi traffic brought
+//! (components/cache_guard). The priorities above now decide alone what
+//! runs: the DShot line's first, the tower's, the microphones', the cell's,
+//! the main loop's.
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
@@ -88,9 +96,10 @@ const MAIN_PRIORITY: u32 = 6;
 const CACHE_GUARD_AT_BOOT: bool = false;
 
 /// Whether the other core is stalled through every cache invalidation and write-back of internal
-/// RAM and PSRAM from boot on (cache_guard.rs). `cache exclusive on|off` changes it until the
-/// next restart.
-const CACHE_EXCLUSIVE_AT_BOOT: bool = true;
+/// RAM and PSRAM from boot on (cache_guard.rs). Off: the firmware runs on one core, and on two
+/// the stall only delayed the corruption and lost dirty lines of its own. `cache exclusive
+/// on|off` changes it until the next restart.
+const CACHE_EXCLUSIVE_AT_BOOT: bool = false;
 
 fn main() {
     // Patches the ESP-IDF runtime that std on ESP-IDF needs; it must run first.
@@ -172,7 +181,7 @@ fn main() {
 
     // The tower's I2C bus (pinmap.md, "The QMI8658C"): I2C1 on GPIO22 (SDA)
     // and GPIO23 (SCL) at 384 kHz (drivers/tower_bus.rs says why not 400),
-    // the SDP810 and the QMI8658C, owned by its thread on the second core.
+    // the SDP810 and the QMI8658C, owned by its thread.
     // Started whether they are plugged in or not: a missing part is said
     // once (`wake_silent`, `vibration_silent`) and looked for every second.
     let vibration = match tower::spawn(peripherals.i2c1, pins.gpio22, pins.gpio23) {
@@ -184,7 +193,7 @@ fn main() {
     };
 
     // The load cell's HX711 (pinmap.md, "The HX711 and the load cell"): SCK
-    // on GPIO21, DT on GPIO20, read by its thread on the first core. Started
+    // on GPIO21, DT on GPIO20, read by its thread. Started
     // whether it is wired or not: a missing one is said once (`hx711_late`).
     if let Err(error) = cell::spawn(pins.gpio21, pins.gpio20) {
         lines::warning("hx711_late", &format!("the load cell's thread did not start: {error}"));
@@ -223,14 +232,14 @@ fn main() {
         Err(error) => lines::warning("esc_telemetry", &format!("UART1 did not start: {error}")),
     }
 
-    // The DShot line's thread: high priority, on the second core, away from
-    // the console's and the buses' work.
+    // The DShot line's thread: the highest priority of the firmware's own,
+    // above the console's and the buses' work.
     if let Some(line) = line {
         let configuration = ThreadSpawnConfiguration {
             name: Some(c"dshot"),
             stack_size: 6 * 1024,
             priority: 20,
-            pin_to_core: Some(Core::Core1),
+            pin_to_core: Some(Core::Core0),
             ..Default::default()
         };
         if let Err(error) = configuration.set() {

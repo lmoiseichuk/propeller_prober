@@ -7,7 +7,7 @@
 //! **One thread owns the bus**, so no two transfers ever overlap and no lock
 //! is held across one; a probe asked from the console comes to it as a
 //! message and its answer goes back the same way. The thread makes the bus
-//! itself, pinned to the first core, as the master driver needs
+//! itself, pinned to the one core, as the master driver needs
 //! ([`crate::drivers::bus`], "Made on its owner's thread, pinned to one
 //! core").
 
@@ -72,8 +72,8 @@ const INA226_TOO_SOON_US: i64 = 50_000;
 /// The room's air is read once a second (protocol.md, "Analysis").
 const ROOM_PERIOD_US: i64 = 1_000_000;
 
-/// The bus's owner thread: on the first core, with the main loop, which
-/// outranks it, away from the second core's DShot line and microphones; at
+/// The bus's owner thread: under the main loop, which outranks it, and the
+/// DShot line and the microphones; at
 /// the threads' default priority, 5, under the main loop's 6, and with the
 /// 10 KB of stack it always had. Its transfers wait on the bus asleep, so it
 /// takes little of the core.

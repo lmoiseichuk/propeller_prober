@@ -1139,13 +1139,13 @@ pub fn start<I2S: I2s>(
         1 => c"microphone1",
         _ => c"microphone2",
     };
-    // The second core, beside the DShot line's thread, which outranks it,
-    // and away from the main loop's.
+    // Under the DShot line's and the tower's threads, which outrank it, and
+    // above the main loop's.
     let configuration = ThreadSpawnConfiguration {
         name: Some(name),
         stack_size: STACK_BYTES,
         priority: PRIORITY,
-        pin_to_core: Some(Core::Core1),
+        pin_to_core: Some(Core::Core0),
         ..Default::default()
     };
     configuration.set().map_err(|error| failed(bus, error))?;

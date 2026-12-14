@@ -38,6 +38,13 @@ CONFIG_FATFS_MAX_LFN=255
 # FF_FS_NOFSINFO = 1: the free space from one scan of the FAT per mount, never
 # from the FSInfo sector, which a power cut can leave stale.
 CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT=1
+# FatFs's sector buffers in internal RAM, never PSRAM, so that the card's DMA
+# never reaches PSRAM. With them in PSRAM (ESP-IDF's default once PSRAM is on),
+# back-to-back card downloads at full speed crashed the board every time within
+# 10-30 s; with them here, two runs of three went 90 s clean (2026-12-14). The
+# SDMMC host is among the masters of the P4's erratum APM-560 (revisions below
+# v3.1). They cost about 5 KB of internal RAM.
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
 
 # PSRAM: the FireBeetle 2's 32 MB, for the recordings (protocol.md, "Audio":
 # 13.7 MB for a 30 s dwell). Only heap_caps_malloc(MALLOC_CAP_SPIRAM) takes

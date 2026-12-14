@@ -383,6 +383,11 @@ impl Card {
             self.problem = Some(problem.clone());
             return self.state;
         }
+        // `swap` answers what was there and leaves `true`: once a boot. A cycle that failed is
+        // not tried again; the mount goes on and says what it found.
+        if !POWER_CYCLED.swap(true, Ordering::AcqRel) {
+            let _ = power_cycle();
+        }
         let host = host();
         let slot = slot();
         let mount_config = mount_config();
@@ -658,6 +663,55 @@ fn host() -> sys::sdmmc_host_t {
         check_buffer_alignment: Some(sys::sdmmc_host_check_buffer_alignment),
         is_slot_set_to_uhs1: Some(sys::sdmmc_host_is_slot_set_to_uhs1),
     }
+}
+
+/// Whether the card's power was cycled this boot ([`power_cycle`], before the first mount).
+static POWER_CYCLED: AtomicBool = AtomicBool::new(false);
+
+/// How long the card is left without power, and then given to come up.
+const POWER_OFF_TIME: Duration = Duration::from_millis(250);
+const POWER_ON_SETTLE: Duration = Duration::from_millis(20);
+
+/// **The card's power, cycled**, before the first mount of a boot. A card keeps its state
+/// until it loses power, and a restart of the P4 does not take its power away (GPIO45
+/// undriven is the card on): a card left in SPI mode, or in the middle of a transfer, by the
+/// boot before answers the next boot's first commands and then never finishes its
+/// initialisation (measured: a card put in SPI mode failed every mount after, until this). The
+/// slot's six lines are driven low meanwhile, so that their pull-ups to VO4 do not keep the
+/// card half powered.
+fn power_cycle() -> Result<(), EspError> {
+    let lines = [CLK, CMD, D0, D1, D2, D3];
+    let mut mask = 0u64;
+    for line in lines {
+        mask |= 1u64 << line;
+    }
+    let config = sys::gpio_config_t {
+        pin_bit_mask: mask,
+        mode: sys::gpio_mode_t_GPIO_MODE_OUTPUT,
+        pull_up_en: sys::gpio_pullup_t_GPIO_PULLUP_DISABLE,
+        pull_down_en: sys::gpio_pulldown_t_GPIO_PULLDOWN_DISABLE,
+        intr_type: sys::gpio_int_type_t_GPIO_INTR_DISABLE,
+        ..Default::default()
+    };
+    // SAFETY: the slot's own pins and its power switch, which nothing else drives before
+    // the bus is set up; each level is set before its output is turned on.
+    unsafe {
+        for line in lines {
+            sys::esp!(sys::gpio_set_level(line, 0))?;
+        }
+        sys::esp!(sys::gpio_config(&config))?;
+        sys::esp!(sys::gpio_set_level(POWER_SWITCH, 1))?;
+    }
+    std::thread::sleep(POWER_OFF_TIME);
+    // SAFETY: as above; the lines go back to inputs, for the slot to take at its start.
+    unsafe {
+        sys::esp!(sys::gpio_set_level(POWER_SWITCH, 0))?;
+        for line in lines {
+            sys::esp!(sys::gpio_reset_pin(line))?;
+        }
+    }
+    std::thread::sleep(POWER_ON_SETTLE);
+    Ok(())
 }
 
 /// Set by the card's first command after slot 0 started: the proof that the

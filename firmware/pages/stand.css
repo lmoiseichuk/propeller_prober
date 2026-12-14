@@ -1,0 +1,279 @@
+/* propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License */
+/*
+  stand.css: the look of the stand's pages, on a phone or a laptop, light or dark as the device
+  prefers, and readable with large text: sizes in rem follow the reader's text size, and nothing
+  has a fixed height that text could overflow. Colours are named once, as custom properties, and
+  named again for dark screens; the STOP's red is the same in both.
+*/
+
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --text: #16181d;
+  --quiet: #545b66;
+  --rule: #c9ced6;
+  --panel: #f3f5f8;
+  --link: #0b57d0;
+  --on-link: #ffffff;
+  --stop: #c40000;
+  --stop-pressed: #8f0000;
+  --stop-unreachable: #4d0000;
+  --on-stop: #ffffff;
+  --amber: #ffb000;
+  --on-amber: #1a1200;
+  --grey-band: #e1e4e8;
+  --warning-tint: #fff3d1;
+  --refused: #b00020;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #121417;
+    --text: #e8eaed;
+    --quiet: #a7adb6;
+    --rule: #3a4049;
+    --panel: #1c2026;
+    --link: #8ab4f8;
+    --on-link: #0d1b33;
+    --grey-band: #2c3138;
+    --warning-tint: #3a2e00;
+    --refused: #ff8a8a;
+  }
+}
+
+* { box-sizing: border-box; }
+
+/* `hidden` wins over any display below: the views and the bands rely on it. */
+[hidden] { display: none !important; }
+
+html {
+  /* A phone keeps the text size the reader chose, and does not enlarge it by itself. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* A pull past the top would reload the page and close its connection: in a run, a stop. */
+  overscroll-behavior-y: contain;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* A long id or line breaks anywhere rather than widen the page past the screen. */
+  overflow-wrap: anywhere;
+}
+
+a { color: var(--link); }
+:focus-visible { outline: 0.2rem solid var(--link); outline-offset: 0.1rem; }
+
+/* --- STOP and the bands ------------------------------------------------------------------------ */
+
+/* Sticky, so on screen above whatever scrolls: STOP, its result and the two rare bands that ask
+   for an action, no more. The reminder and the other bands scroll with the page: all of them
+   sticky took half a phone's screen at default text, and all of it at 200 %. */
+.stop-bar { position: sticky; top: 0; z-index: 10; background: var(--page); border-bottom: 1px solid var(--rule); }
+
+.stop-button {
+  display: block;
+  width: 100%;
+  min-height: 3.75rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--stop);
+  color: var(--on-stop);
+  font: 700 1.75rem/1.2 system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  /* No double-tap zoom, no selection or callout menu on a long press: a press is a press. */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.stop-button:active { background: var(--stop-pressed); }
+.stop-button.unreachable { background: var(--stop-unreachable); font-size: 1.15rem; letter-spacing: 0; }
+.stop-button:focus-visible { outline: 0.25rem solid var(--amber); outline-offset: -0.4rem; }
+.stop-result { margin: 0; padding: 0.35rem 1rem; background: var(--panel); font-weight: 700; }
+.stop-result.urgent { background: var(--stop); color: var(--on-stop); }
+.stop-reminder { margin: 0; padding: 0.25rem 1rem; color: var(--quiet); font-size: 0.875rem; }
+.band { margin: 0; padding: 0.4rem 1rem; font-weight: 600; }
+.band-supply { background: var(--amber); color: var(--on-amber); }
+.band-connection { background: var(--grey-band); }
+.band-warning { background: var(--warning-tint); }
+
+.band-runaway, .band-stalled {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.band-runaway { background: var(--stop); color: var(--on-stop); }
+/* The band's own colours turned round: a button of the page's colour, with the band's white text
+   inherited, would be white on white in light mode. */
+.band-runaway button { background: var(--on-stop); color: var(--stop); border-color: var(--on-stop); font-weight: 700; }
+.band-stalled { background: var(--warning-tint); }
+
+/* --- the header, the navigation, the notices ------------------------------------------------- */
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.5rem 1rem 0;
+}
+
+.stand-name { font-weight: 700; }
+.card-state { color: var(--quiet); }
+.card-state[data-state="none"], .card-state[data-state="error"], .card-state[data-state="unmounted"] { color: var(--refused); font-weight: 600; }
+.views-nav { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.25rem 0.75rem; border-bottom: 1px solid var(--rule); }
+
+.views-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.views-nav a[aria-current="page"] { background: var(--panel); color: var(--text); box-shadow: inset 0 -0.2rem 0 var(--link); }
+.notices { padding: 0 1rem; }
+.notices summary { padding: 0.6rem 0; color: var(--quiet); cursor: pointer; }
+
+.notices ol {
+  max-height: 40vh;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+}
+
+.notices li { padding: 0.35rem 0.6rem; border-top: 1px solid var(--rule); }
+.notices li:first-child { border-top: 0; }
+.notices time { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.notice-warning { background: var(--warning-tint); }
+.notice-stop { font-weight: 700; }
+
+/* --- the views ----------------------------------------------------------------------------------- */
+
+main { max-width: 64rem; margin: 0 auto; padding: 0.5rem 1rem 3rem; }
+h1 { margin: 0.75rem 0; font-size: 1.5rem; }
+h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
+
+.panel {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  /* A jump to a panel stops below the sticky STOP, not under it. */
+  scroll-margin-top: 6rem;
+}
+
+/* The labels' column at most 40 % of the width: a long label at a large text size wraps there,
+   rather than push the values off a narrow screen. */
+.facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 0.25rem 1rem; margin: 0; }
+.facts dt { color: var(--quiet); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.hint { color: var(--quiet); font-size: 0.875rem; }
+.held, .view-failed, .confirm { padding: 0.5rem 1rem; background: var(--warning-tint); border-left: 0.3rem solid var(--amber); }
+.view-failed, .confirm { border-left-color: var(--stop); }
+/* A view whose script failed: its markup kept for a later visit, hidden but for the title and the note. */
+.view.failed > :not(h1):not(.view-failed) { display: none; }
+.refused { color: var(--refused); }
+.contents a { display: inline-block; margin: 0 0.75rem 0.25rem 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.4rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--link);
+  color: var(--on-link);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* --- forms ------------------------------------------------------------------------------------------ */
+
+button, input, select { font: inherit; color: inherit; }
+
+button {
+  min-height: 2.75rem;
+  padding: 0.4rem 1rem;
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.danger { border-color: var(--stop); color: var(--refused); font-weight: 700; }
+
+input, select {
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: 0.35rem 0.6rem;
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 0.4rem;
+}
+
+/* A fieldset groups controls to disable them at once in a run, and draws nothing; its min-width,
+   by default its widest content, would otherwise push a narrow screen sideways. */
+fieldset.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
+.form-grid { display: grid; gap: 0.6rem; max-width: 32rem; }
+.form-grid label { display: grid; gap: 0.2rem; }
+.form-grid p { margin: 0; }
+
+/* A parameter: name, value, Set and Default on a wide screen, stacked on a narrow one. */
+.parameter {
+  display: grid;
+  grid-template-columns: minmax(9rem, 14rem) minmax(5rem, 1fr) auto auto;
+  gap: 0.35rem 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.parameter-name { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; }
+.parameter-notes, .parameter-message { grid-column: 1 / -1; margin: 0; font-size: 0.875rem; }
+.parameter-notes { color: var(--quiet); }
+
+@media (max-width: 40rem) {
+  .parameter { grid-template-columns: 1fr auto; }
+  .parameter-name, .parameter .restore { grid-column: 1 / -1; justify-self: start; }
+}
+
+/* --- the console -------------------------------------------------------------------------------- */
+
+.console-log {
+  height: 18rem;
+  max-height: 50vh;
+  padding: 0.5rem;
+  overflow-y: auto;
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  font: 0.85rem/1.35 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+.console-sent { color: var(--link); }
+.console-refused { color: var(--refused); }
+.console-note { color: var(--quiet); font-style: italic; }
+.console-form { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.console-form input { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; }

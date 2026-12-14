@@ -1,0 +1,348 @@
+<!-- propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License -->
+<!doctype html>
+<!--
+  index.html: the stand's one document (doc/protocol.md, "The pages"). Every view's address, /,
+  /setup, /run, /experiments, /results/<id> and /device, answers this file, and js/shell.js shows
+  the view that matches it in place, so that the page's WebSocket never closes on the way. Paths
+  start with /assets/, as the document is served at all those addresses. The STOP bar comes first;
+  the classic script at the end runs a plain STOP if the modules never start.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>propeller_prober</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/stand.css">
+<script type="module" src="/assets/js/shell.js"></script>
+</head>
+<body>
+
+<!-- Sticky, so always on screen: STOP, what came back from a press, and two rare bands that ask
+     for an action. Everything else scrolls with the page, so that large text leaves room. -->
+<header class="stop-bar">
+  <button type="button" id="stop-button" class="stop-button unreachable" aria-describedby="stop-reminder">STOP cannot reach the stand: unplug the charger</button>
+  <p id="stop-result" class="stop-result" role="alert" hidden></p>
+  <div id="band-runaway" class="band band-runaway" role="alert" hidden>
+    <span>The motor did not slow after the stop: unplug the charger.</span>
+    <button type="button" id="band-runaway-dismiss">Dismiss</button>
+  </div>
+  <div id="band-stalled" class="band band-stalled" role="status" hidden>
+    <span id="band-stalled-text"></span>
+    <button type="button" id="band-stalled-reconnect">Reconnect</button>
+  </div>
+</header>
+<div class="bands">
+  <p id="stop-reminder" class="stop-reminder">Unplugging the charger is the stop that works when the software does not.</p>
+  <noscript><p class="band band-runaway">This page needs JavaScript: without it STOP does nothing. Unplug the charger to stop the motor.</p></noscript>
+  <p id="band-supply" class="band band-supply" role="alert" hidden></p>
+  <p id="band-connection" class="band band-connection" role="status">Connecting to the stand ...</p>
+  <p id="latest-warning" class="band band-warning" role="status" hidden></p>
+</div>
+
+<div class="masthead">
+  <span class="stand-name">propeller_prober</span>
+  <span id="card-state" class="card-state">Card: not known yet</span>
+</div>
+<nav class="views-nav" aria-label="Views">
+  <a href="/" data-view="home">Home</a>
+  <a href="/setup" data-view="setup">Set up</a>
+  <a href="/run" data-view="run">Run</a>
+  <a href="/experiments" data-view="experiments">Experiments</a>
+  <a href="/device" data-view="settings">Settings</a>
+</nav>
+<details class="notices">
+  <summary>Notices: <span id="notices-count">0</span></summary>
+  <ol id="notices-list"></ol>
+</details>
+
+<main>
+
+<section id="view-home" class="view" data-view="home" aria-labelledby="home-title" hidden>
+  <h1 id="home-title" tabindex="-1">Home</h1>
+  <div class="panel">
+    <h2>Now</h2>
+    <p id="home-summary">Waiting for the stand's first status line ...</p>
+    <p id="home-run" hidden><a class="button-link" href="/run">Open Run</a></p>
+    <dl class="facts">
+      <dt>The motor</dt><dd id="home-motor">-</dd>
+      <dt>Experiment</dt><dd id="home-experiment">-</dd>
+      <dt>Its state</dt><dd id="home-experiment-state">-</dd>
+      <dt>Phase</dt><dd id="home-phase">-</dd>
+      <dt>Progress</dt><dd id="home-progress">-</dd>
+      <dt>Time left</dt><dd id="home-remaining">-</dd>
+      <dt>The stand's clock</dt><dd id="home-clock">-</dd>
+    </dl>
+  </div>
+  <div class="panel">
+    <h2>The supply</h2>
+    <dl class="facts">
+      <dt>Voltage</dt><dd id="home-supply-voltage">-</dd>
+      <dt>Setting</dt><dd id="home-supply-setting">-</dd>
+      <dt>Unloaded top speed</dt><dd id="home-supply-top">-</dd>
+    </dl>
+  </div>
+  <div class="panel">
+    <h2>The propeller and the card</h2>
+    <dl class="facts">
+      <dt>Weighed propeller</dt><dd id="home-mass">-</dd>
+      <dt>The card</dt><dd id="home-card">-</dd>
+    </dl>
+  </div>
+  <p class="actions">
+    <a class="button-link" href="/setup?kind=propeller">New experiment</a>
+    <a class="button-link" href="/setup?kind=baseline">New baseline</a>
+    <a class="button-link" href="/experiments">The experiments</a>
+  </p>
+</section>
+
+<section id="view-setup" class="view" data-view="setup" aria-labelledby="setup-title" hidden>
+  <h1 id="setup-title" tabindex="-1">Set up</h1>
+  <div class="view-body"></div>
+</section>
+
+<section id="view-run" class="view" data-view="run" aria-labelledby="run-title" hidden>
+  <h1 id="run-title" tabindex="-1">Run</h1>
+  <div class="view-body"></div>
+</section>
+
+<section id="view-experiments" class="view" data-view="experiments" aria-labelledby="experiments-title" hidden>
+  <h1 id="experiments-title" tabindex="-1">Experiments</h1>
+  <div class="view-body"></div>
+</section>
+
+<section id="view-settings" class="view" data-view="settings" aria-labelledby="settings-title" hidden>
+  <h1 id="settings-title" tabindex="-1">Settings</h1>
+  <p id="settings-held" class="held" hidden>An experiment runs: none of these changes until it ends.</p>
+  <p class="contents">
+    <a href="#settings-parameters">Parameters</a> <a href="#settings-network">Network</a>
+    <a href="#settings-card">Card</a> <a href="#settings-board">Board</a> <a href="#settings-clients">Clients</a>
+    <a href="#settings-probe">Probe</a> <a href="#settings-console">Console</a>
+  </p>
+
+  <div class="panel" id="settings-parameters">
+    <h2>Parameters</h2>
+    <p id="parameters-note">Reading the parameters ...</p>
+    <p><label>Find a parameter <input id="parameters-filter" type="search" autocomplete="off" autocapitalize="off" spellcheck="false"></label></p>
+    <fieldset class="plain" data-held-in-run>
+      <div id="parameters-list"></div>
+      <p><button type="button" id="parameters-save">Save the kept parameters to config.json</button></p>
+    </fieldset>
+    <p id="parameters-set-since" class="hint"></p>
+    <p id="parameters-saved" role="status"></p>
+  </div>
+
+  <div class="panel" id="settings-network">
+    <h2>The network</h2>
+    <p id="network-now">Reading the network's settings ...</p>
+    <form id="network-form" novalidate>
+      <fieldset class="plain form-grid" data-held-in-run>
+        <label>Name <input id="network-name" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Passphrase: typed only to change it, never shown
+          <input id="network-passphrase" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+        <label>Channel <select id="network-channel"></select></label>
+        <p class="hint">Channels 1, 6 and 11 do not overlap: pick one that no network or radio nearby uses.</p>
+        <label>Power, dBm <input id="network-power" inputmode="numeric" autocomplete="off"></label>
+        <label>Address <input id="network-address" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+        <p><button type="submit">Keep for the next restart</button></p>
+      </fieldset>
+    </form>
+    <p id="network-message" role="status"></p>
+    <fieldset class="plain" data-held-in-run>
+      <p><button type="button" id="restart-ask">Restart the stand ...</button></p>
+      <div id="restart-confirm" class="confirm" hidden>
+        <p id="restart-warning"></p>
+        <p class="actions"><button type="button" id="restart-now" class="danger">Restart now</button>
+          <button type="button" id="restart-cancel">Cancel</button></p>
+      </div>
+    </fieldset>
+    <p id="restart-message" role="status"></p>
+  </div>
+
+  <div class="panel" id="settings-card">
+    <h2>The card</h2>
+    <p id="card-now">-</p>
+    <fieldset class="plain" data-held-in-run>
+      <p class="actions"><button type="button" id="card-eject">Eject</button> <button type="button" id="card-mount">Mount</button></p>
+    </fieldset>
+    <p id="card-message" role="status"></p>
+  </div>
+
+  <div class="panel" id="settings-board">
+    <h2>The board</h2>
+    <dl class="facts">
+      <dt>Firmware</dt><dd id="board-firmware">-</dd>
+      <dt>Running for</dt><dd id="board-uptime">-</dd>
+      <dt>Last reset's reason</dt><dd id="board-reset-reason">-</dd>
+      <dt>Its clock</dt><dd id="board-clock">-</dd>
+    </dl>
+    <p><button type="button" id="board-refresh">Read again</button></p>
+  </div>
+
+  <div class="panel" id="settings-clients">
+    <h2>The clients</h2>
+    <ul id="clients-list"><li>-</li></ul>
+  </div>
+
+  <div class="panel" id="settings-probe">
+    <h2>The parts' self-test</h2>
+    <fieldset class="plain" data-held-in-run>
+      <p><button type="button" id="probe-run">Probe every part</button></p>
+    </fieldset>
+    <ul id="probe-list"></ul>
+  </div>
+
+  <div class="panel" id="settings-console">
+    <h2>Console</h2>
+    <p class="hint">Any command of protocol.md's "Commands"; help lists this firmware's. Replies show here, with the lines every client gets.</p>
+    <div id="console-log" class="console-log" role="log"></div>
+    <p id="console-waiting" class="hint" hidden></p>
+    <form id="console-form" class="console-form" novalidate>
+      <input id="console-line" aria-label="A command for the stand" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="submit">Send</button>
+    </form>
+    <p><label><input type="checkbox" id="console-status"> Show the status lines too</label></p>
+  </div>
+</section>
+
+</main>
+
+<script>
+// The plain STOP: if js/shell.js has not started 5 s after this document began (a module that
+// failed to load, a script error, a browser too old for modules), this classic script runs a STOP
+// of its own, so that the one thing that must work still does. shell.js disarms it on starting.
+// One socket at most, as the board takes four browsers in all: a press while one opens waits for
+// it, a closed one is opened again 2 s later, and one that left a press unanswered for 1 s is
+// given up for a new one.
+(function () {
+  "use strict";
+  var button = document.getElementById("stop-button");
+  var result = document.getElementById("stop-result");
+  var socket = null;        // open or opening; null between attempts
+  var active = false;
+  var lastPress = 0;
+  var retryTimer = null;
+  var answerTimer = null;
+  var waiting = false;      // a stop sent, and neither its `stop` line nor its answer back yet
+  function look(open) {
+    button.textContent = open ? "STOP" : "STOP cannot reach the stand: unplug the charger";
+    button.className = open ? "stop-button" : "stop-button unreachable";
+  }
+  function join() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (!active || socket !== null) {
+      return;
+    }
+    var opened;
+    try {
+      opened = new WebSocket("ws://" + location.host + "/ws");
+    } catch (error) {
+      retryTimer = setTimeout(join, 2000);
+      return;
+    }
+    socket = opened;
+    // Each handler acts only while its socket is still the one: one given up must not touch the next.
+    opened.onopen = function () {
+      if (opened === socket) {
+        look(true);
+      }
+    };
+    opened.onclose = function () {
+      if (opened === socket) {
+        socket = null;
+        look(false);
+        retryTimer = setTimeout(join, 2000);
+      }
+    };
+    opened.onmessage = function (message) {
+      var line = String(message.data);
+      if (opened !== socket) {
+        return;
+      }
+      // The `stop` line comes first and says by whom and why: the answer after it, `ok stop`,
+      // shows only when no such line came.
+      if (line.indexOf("stop ") === 0) {
+        waiting = false;
+        result.textContent = line;
+      } else if (waiting && (line.indexOf("ok stop") === 0 || line.indexOf("error stop") === 0)) {
+        waiting = false;
+        result.textContent = line;
+      }
+    };
+  }
+  // The socket given up: nothing it does from now on counts, and a new one opens at once.
+  function giveUp() {
+    var old = socket;
+    socket = null;
+    if (old !== null) {
+      old.close();
+    }
+    look(false);
+    join();
+  }
+  function press() {
+    if (Date.now() - lastPress < 500) {
+      return;
+    }
+    lastPress = Date.now();
+    if (socket === null || socket.readyState !== 1) {
+      result.textContent = "STOP was not sent: the stand cannot be reached. Unplug the charger.";
+      join();
+      return;
+    }
+    socket.send("stop");
+    waiting = true;
+    result.textContent = "STOP sent: waiting for the stand's answer ...";
+    clearTimeout(answerTimer);
+    answerTimer = setTimeout(function () {
+      if (waiting) {
+        waiting = false;
+        result.textContent = "No answer: unplug the charger.";
+        giveUp();
+      }
+    }, 1000);
+  }
+  function key(pressed) {
+    if (pressed.key === "Escape" || pressed.key === "Esc") {
+      press();
+    }
+  }
+  var timer = setTimeout(function () {
+    active = true;
+    result.hidden = false;
+    result.textContent = "The page's scripts did not start: this plain STOP still works. Reload to try again.";
+    button.addEventListener("pointerdown", press);
+    button.addEventListener("click", press);
+    window.addEventListener("keydown", key, true);
+    join();
+  }, 5000);
+  window.standFallback = {
+    disarm: function () {
+      var started = active;
+      active = false;
+      waiting = false;
+      clearTimeout(timer);
+      clearTimeout(retryTimer);
+      clearTimeout(answerTimer);
+      button.removeEventListener("pointerdown", press);
+      button.removeEventListener("click", press);
+      window.removeEventListener("keydown", key, true);
+      if (socket !== null) {
+        // Set to null first: its handlers then do nothing, and its close repaints nothing.
+        var old = socket;
+        socket = null;
+        old.close();
+      }
+      if (started) {
+        // Started late: the page's own STOP takes over, unreachable until its own socket opens.
+        look(false);
+        result.hidden = true;
+      }
+    }
+  };
+})();
+</script>
+</body>
+</html>

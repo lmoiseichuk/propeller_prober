@@ -1,0 +1,164 @@
+<!-- propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License -->
+<!doctype html>
+<!--
+  tests.html: checks of the pages' pure parts, run by the browser that opens this page: lines.js,
+  and connection.js's reply matching, queue, reconnect pause, watchdog and time line. No stand is
+  needed, but a browser loads modules over HTTP only: open it where the pages are served (the
+  board's /assets/tests.html, or the host tool's), not as a file.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The pages' tests</title>
+<link rel="icon" href="data:,">
+<style>
+  body { max-width: 60rem; margin: 0 auto; padding: 1rem; background: Canvas; color: CanvasText; font: 1rem/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
+  .pass::before { content: "pass "; color: #1b7a2c; font-weight: 700; }
+  .fail::before { content: "FAIL "; color: #c40000; font-weight: 700; }
+  #summary { font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>The pages' tests</h1>
+<p id="summary">The tests did not run: a module failed to load or to parse; the browser's console says which.</p>
+<ol id="results"></ol>
+<script type="module">
+import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds } from "./js/lines.js";
+import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
+
+let passed = 0;
+let failed = 0;
+
+/** One check: what came and what was expected give the same JSON. */
+function check(name, actual, expected) {
+  const same = JSON.stringify(actual) === JSON.stringify(expected);
+  const item = document.createElement("li");
+  item.className = same ? "pass" : "fail";
+  item.textContent = same ? name : `${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
+  document.getElementById("results").append(item);
+  passed += same ? 1 : 0;
+  failed += same ? 0 : 1;
+}
+
+const keysOf = (text) => [...parseLine(text).fields.keys()];
+
+// protocol.md's "Telemetry and status lines", each one line as on the wire, and their fields.
+const TELEMETRY = "telemetry sequence=5925 time_us=296512340 state=run target_rpm=8000 set_point_rpm=8000 throttle=671 good_replies=50 bad_replies=0 electrical_rpm=56014 cell_time_us=296471902 cell_raw=104125 ina226_time_us=296498117 ina226_bus_raw=7189 ina226_shunt_raw=1344 esc_time_us=296463519 esc_temperature_c=27 esc_voltage_mv=8960 esc_current_ma=330 wake_pa=21.550 vibration_mg=9.6 recording=7 flags=watch_armed";
+const STATUS = "status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=8986 supply_setting_v=9 supply_top_rpm=26059 state=run experiment=2026-12-06_1510_p08a experiment_state=running phase=dwell sweep=1 sweeps=2 leg=up point=6 points=12 remaining_s=651 target_rpm=8000 rpm=8002 throttle=671 thrust_g=23.90 current_ma=336 power_mw=3019 esc_temperature_c=27 sound_top_dba=68.5 sound_plane_dba=71.2 sound_bottom_dba=66.9 watch_rule=watch_power watch_percent=18 clients=1 flags=watch_armed";
+const TELEMETRY_KEYS = "sequence time_us state target_rpm set_point_rpm throttle good_replies bad_replies electrical_rpm cell_time_us cell_raw ina226_time_us ina226_bus_raw ina226_shunt_raw esc_time_us esc_temperature_c esc_voltage_mv esc_current_ma wake_pa vibration_mg recording flags";
+const STATUS_KEYS = "sequence time_us clock supply_mv supply_setting_v supply_top_rpm state experiment experiment_state phase sweep sweeps leg point points remaining_s target_rpm rpm throttle thrust_g current_ma power_mw esc_temperature_c sound_top_dba sound_plane_dba sound_bottom_dba watch_rule watch_percent clients flags";
+// The status line as today's firmware prints it on the bench, most fields `-`.
+const TODAY = "status sequence=12 time_us=6000000 clock=- supply_mv=- supply_setting_v=- supply_top_rpm=- state=idle experiment=- experiment_state=idle phase=- sweep=- sweeps=- leg=- point=- points=- remaining_s=- target_rpm=- rpm=- throttle=0 thrust_g=- current_ma=- power_mw=- esc_temperature_c=- sound_top_dba=- sound_plane_dba=- sound_bottom_dba=- watch_rule=- watch_percent=- clients=1 flags=-";
+
+function linesTests() {
+  const telemetry = parseLine(TELEMETRY);
+  const status = parseLine(STATUS);
+  check("telemetry: name, no bare words", [telemetry.name, telemetry.words], ["telemetry", []]);
+  check("telemetry: its 22 fields, in order", keysOf(TELEMETRY).join(" "), TELEMETRY_KEYS);
+  check("telemetry: values as written", [shown(telemetry, "wake_pa"), numberOf(telemetry, "electrical_rpm"), shown(telemetry, "flags")], ["21.550", 56014, "watch_armed"]);
+  check("status: its 30 fields, in order", keysOf(STATUS).join(" "), STATUS_KEYS);
+  check("status: the clock, the id, thrust", [shown(status, "clock"), shown(status, "experiment"), shown(status, "thrust_g")], ["2026-12-06T15:12:31+01:00", "2026-12-06_1510_p08a", "23.90"]);
+  check("status: the line kept whole", status.text, STATUS);
+  check("today's status: the same 30 fields", keysOf(TODAY).join(" "), STATUS_KEYS);
+  const today = parseLine(TODAY);
+  check("'-': kept as null, shown as '-', no number", [today.fields.get("supply_mv"), shown(today, "supply_mv"), numberOf(today, "supply_mv")], [null, "-", null]);
+  check("'-': a field the line lacks, or no line", [shown(today, "thrust_per_watt"), shown(null, "state")], ["-", "-"]);
+  const warning = parseLine("warning time_us=5 code=card_low text=812 MB free on the card, under 1 GB");
+  check("text: the rest of the line, spaces and all", [shown(warning, "code"), shown(warning, "text")], ["card_low", "812 MB free on the card, under 1 GB"]);
+  const refusal = parseLine("error set code=bad_argument text=kp is not a number: kp=x y");
+  check("text: an '=' in it stays text", [refusal.words, [...refusal.fields.keys()], shown(refusal, "text")], [["set"], ["code", "text"], "kp is not a number: kp=x y"]);
+  const draft = parseLine("ok experiment draft kind=propeller description=Two blades, PLA=yes");
+  check("description: the rest of the line", [draft.words, shown(draft, "description")], [["experiment", "draft"], "Two blades, PLA=yes"]);
+  check("text '-' is no value", parseLine("ok experiment state id=- text=-").fields.get("text"), null);
+  check("base64 padding, CR LF, a bare name", [shown(parseLine("file_data index=0 data=QUJD=="), "data"), shown(parseLine("ok get kv=2900\r\n"), "kv"), parseLine("ok").name], ["QUJD==", "2900", "ok"]);
+  check("200 bytes sent, 201 refused", [lineRefusal("get " + "x".repeat(196)), lineRefusal("get " + "x".repeat(197)) !== null], [null, true]);
+  check("built: 200 bytes, 201 refused", [buildCommand(["set"], [["x", "a".repeat(194)]]).line.length, buildCommand(["set"], [["x", "a".repeat(195)]]).line], [200, null]);
+  check("empty, spaces, not ASCII, a tab: refused", ["", "   ", "set name=caf\u00e9", "get\tkv"].map((line) => lineRefusal(line) !== null), [true, true, true, true]);
+  check("built: words and a field", buildCommand(["set"], [["kp", "0.05"]]), { line: "set kp=0.05", refusal: null });
+  check("built: a last description with spaces", buildCommand(["experiment", "set"], [["description", "A test, two blades"]]).line, "experiment set description=A test, two blades");
+  check("built: text not last, an empty value: refused", [buildCommand(["experiment", "note"], [["text", "a"], ["name", "b"]]).line, buildCommand(["set"], [["kp", ""]]).line], [null, null]);
+  const spaced = buildCommand(["wifi", "set"], [["passphrase", "two secret words"]]);
+  check("built: a space in a value refused, the value not shown", [spaced.line, spaced.refusal.includes("secret")], [null, false]);
+  check("a decimal comma; a list's commas kept", ["0,05", "2,5", "0,125", "-12,7", "1234,567", "top,plane", "1,2,3"].map(withDecimalPoint),
+    ["0.05", "2.5", "0.125", "-12.7", "1234.567", "top,plane", "1,2,3"]);
+  check("a comma that may group thousands: as typed, for the board to refuse", ["1,000", "26,000", "-1,500"].map(withDecimalPoint), ["1,000", "26,000", "-1,500"]);
+  check("a passphrase hidden, to the next field or the end, spaces and all", [
+    "wifi set passphrase=abcdefghijkl channel=11",
+    "wifi set passphrase=correct horse battery",
+    "wifi set name=bench passphrase=two words power_dbm=8",
+  ].map(withPassphraseHidden), [
+    "wifi set passphrase=(not shown) channel=11",
+    "wifi set passphrase=(not shown)",
+    "wifi set name=bench passphrase=(not shown) power_dbm=8",
+  ]);
+  check("the value in use: as numbers when both are decimals, else as text", [
+    ["100.0", "100"], ["0.050", "0.05"], [".5", "0.5"], ["", "-"], ["top,plane", "top,plane"],
+    ["101", "100"], ["", "5"], ["0x10", "16"], ["1e3", "1000"], ["top", "top,plane"],
+  ].map(([typed, inUse]) => sameValue(typed, inUse)), [true, true, true, true, true, false, false, false, false, false]);
+  check("digits grouped", ["26059", "-1234567", "999", "23.90"].map(groupDigits), ["26,059", "-1,234,567", "999", "23.90"]);
+  check("durations", [45, 651, 11520, 190000].map(durationFromSeconds), ["45 s", "10 min 51 s", "3 h 12 min", "2 d 4 h"]);
+}
+
+function connectionTests() {
+  const route = (text, asked) => routeLine(parseLine(text), asked);
+  check("ok or error naming the command in flight: its answer", [route("ok get kv=2900", "get"), route("error card code=busy text=x", "card")], ["answer", "answer"]);
+  check("ok of another command: not its answer", route("ok status", "get"), "other");
+  check("ok stop, a command in flight or none", [route("ok stop", "get"), route("ok stop", null)], ["stop_answer", "stop_answer"]);
+  check("item and check lines in flight: parts", [route("item client name=usb", "clients"), route("check level=note code=x text=y", "experiment")], ["part", "part"]);
+  check("an item with nothing in flight, a broadcast in flight: other", [route("item file path=a", null), route("event time_us=1 kind=client text=x", "clients")], ["other", "other"]);
+  check("reconnect pauses grow to 5 s", [0, 1, 2, 3, 4, 50].map(reconnectPause), [500, 1000, 2000, 4000, 5000, 5000]);
+  check("the watchdog", [0, 2999, 3000, 5999, 6000].map(watchdogVerdict), ["quiet", "quiet", "ask", "ask", "close"]);
+  check("time: east, UTC (0, not -0), west", [timeCommand(1765000000000, -60), timeCommand(1765000000000, 0), timeCommand(1765000000000.6, 300)],
+    ["time unix_ms=1765000000000 utc_offset_min=60", "time unix_ms=1765000000000 utc_offset_min=0", "time unix_ms=1765000000001 utc_offset_min=-300"]);
+  check("restarted when the clock went back", [boardRestarted(1000000, 5000), boardRestarted(5000, 1000000), boardRestarted(null, 5000)], [true, false, false]);
+}
+
+async function queueTests() {
+  const sent = [];
+  const queue = new CommandQueue((line) => sent.push(line));
+  const take = (text) => queue.take(parseLine(text));
+  const first = queue.add("get kv");
+  const second = queue.add("card status");
+  check("queue: one command in flight", sent, ["get kv"]);
+  check("queue: a broadcast, the watchdog's ok status, ok stop, then the answer", ["warning time_us=1 code=x text=y", "ok status", "ok stop", "ok get kv=2900"].map(take), ["other", "other", "stop_answer", "answer"]);
+  const firstReply = await first;
+  check("queue: the answer", [firstReply.ok, shown(firstReply.line, "kv")], [true, "2900"]);
+  check("queue: the next sent once the first is answered", sent, ["get kv", "card status"]);
+  take("error card code=busy text=a download runs");
+  const secondReply = await second;
+  check("queue: an error answers, with its code and words", [secondReply.ok, secondReply.code, secondReply.text], [false, "busy", "a download runs"]);
+  const listing = queue.add("parameters");
+  for (const text of ["item parameter name=kp", "event time_us=9 kind=client text=x", "item parameter name=ki", "ok parameters count=2"]) {
+    take(text);
+  }
+  check("queue: the items gathered, the broadcast left out", (await listing).items.map((item) => shown(item, "name")), ["kp", "ki"]);
+  const lost = queue.add("get firmware");
+  const behind = queue.add("clients");
+  queue.failAll();
+  check("queue: a close answers the command in flight no_answer, as it may have acted, and the one waiting not_connected",
+    [(await lost).code, (await behind).code], ["no_answer", "not_connected"]);
+  check("queue: nothing in flight after it", take("ok get firmware=0.3.0"), "other");
+  const failing = new CommandQueue(() => {
+    throw new Error("not connected");
+  });
+  check("queue: a send that fails answers not_connected", (await failing.add("hello")).code, "not_connected");
+}
+
+async function main() {
+  try {
+    linesTests();
+    connectionTests();
+    await queueTests();
+  } catch (error) {
+    check(`the tests ran to their end (${error})`, false, true);
+  }
+  const summary = failed === 0 ? `All ${passed} checks passed.` : `${failed} of ${passed + failed} checks FAILED.`;
+  document.getElementById("summary").textContent = summary;
+}
+
+main();
+</script>
+</body>
+</html>

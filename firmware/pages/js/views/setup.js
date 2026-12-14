@@ -1,37 +1,631 @@
 // propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //
-// views/setup.js: Set up, `/setup`, the wizard's first step. A placeholder until the firmware runs
-// `experiment new`, `set`, `draft`, `check` and `start`: it says what the view will do, and the
-// kind of experiment Home asked for (`?kind=`).
+// views/setup.js: Set up, `/setup`, the wizard's first step (doc/protocol.md, "The pages",
+// "Points", "Commands"): a new draft of the kind Home asked for (`?kind=`), its fields read back
+// with `experiment draft` and each change sent alone with `experiment set`, the board's `experiment
+// check` in words, and Start. The board keeps the one draft and every rule: the page checks no
+// range and shows the board's words. Nothing here moves the motor but Start, confirmed inline (a
+// confirm() would block the STOP bar), and a run counts as begun only on `ok experiment start
+// id=<id>`. While an experiment runs or waits, the form is read-only. Markup: index.html's
+// `view-setup`.
 
-const WILL_DO = [
-  "This view comes with the experiment engine. It will make a new experiment's draft on the board " +
-    "and set each field as it is typed: the name and a description; the propeller, its diameter, " +
-    "blades, material and a mass from a scale; the sweep, its start, top, steps up and down, down " +
-    "offset, dwell and sweeps; and the base, a saved experiment to compare with, with Copy its points.",
-  "After each change it will show the board's check: the points per leg, the minutes, the card's " +
-    "megabytes, the weighed mass, the propeller's strength limit beside the supply's top speed, and " +
-    "every finding, refusals in red, warnings in amber, notes in grey.",
-  "Start will stay disabled while a refusal stands; pressed, it will ask once with that summary, " +
-    "then start the experiment and open Run.",
-];
+import * as connection from "../connection.js";
+import { shown, numberOf, buildCommand, withDecimalPoint, sameValue, groupDigits, sizeFromMegabytes, refusalText, LONGEST_COMMAND_BYTES, REHEARSAL } from "../lines.js";
 
-export function enter(context) {
-  const kind = new URLSearchParams(location.search).get("kind");
-  const texts = [...WILL_DO];
-  if (kind === "baseline") {
-    texts.unshift("Asked for: a baseline, the motor alone, with no propeller.");
-  } else if (kind === "propeller") {
-    texts.unshift("Asked for: an experiment with a propeller.");
+/** The fields that take a number: a decimal comma goes as a point, for the board's C locale. */
+const NUMBERS = ["diameter_mm", "blades", "mass_g", "layer_strength_mpa", "density_g_cm3", "start_rpm", "top_rpm",
+  "step_up_rpm", "step_down_rpm", "down_offset_rpm", "dwell_s", "sweeps", "room_temperature_c"];
+/** The longest description: what a line leaves after its command. */
+export const DESCRIPTION_LONGEST = LONGEST_COMMAND_BYTES - "experiment set description=".length;
+const CHECK_AFTER_MS = 300;  // one check for a burst of changes, this long after the last
+const KINDS = {
+  propeller: "An experiment with a propeller.",
+  baseline: "A baseline: the motor alone, with no propeller, to compare propellers with.",
+};
+/** The check's numbers: the element, the reply's field, the unit. */
+const CHECK_NUMBERS = [["setup-weighed", "weighed_mass_g", "g"], ["setup-strength", "strength_limit_rpm", "RPM"],
+  ["setup-supply-top", "supply_top_rpm", "RPM"], ["setup-ceiling", "ceiling_rpm", "RPM"],
+  ["setup-range-thrust", "range_thrust_g", "g of thrust"], ["setup-force-thrust", "force_thrust_g", "g of thrust"]];
+const LEVELS = [["refusal", "Refused: Start waits until each is put right"], ["warning", "Warnings: Start may go, once each is read"], ["note", "Notes"]];
+const NO_ENGINE = "This firmware does not set up experiments yet: experiment new, draft, set, check and start come with the experiment engine.";
+
+const element = (id) => document.getElementById(id);
+const rows = new Map();  // a field's name -> { field, input, message, value }: `value` as the board last showed it
+let draft = null;        // the last `ok experiment draft` line
+let lastCheck = null;    // the newest check's reply; null while one is due or asked
+let checkSequence = 0;   // counts changes and checks: only the newest check's answer is shown
+let checkTimer = null;
+let bases = [];          // `item experiment` lines: the base's suggestions and its words
+let held = false;        // an experiment runs or waits
+let generation = 0;      // each refresh and each leaving: an older refresh's answers are dropped
+let visible = false;
+let wired = false;
+let cancels = [];
+
+// --- the pure parts, checked by tests.html -------------------------------------------------------
+
+/** The kind `?kind=` asks a new draft of, or null. */
+export function kindAsked(search) {
+  const kind = new URLSearchParams(search).get("kind");
+  return kind === "propeller" || kind === "baseline" ? kind : null;
+}
+
+/** What a field's text sends: trimmed; `-` when empty, which clears a field that may be empty
+ *  (the board refuses it for one that may not); a decimal comma as a point. */
+export function draftValue(field, typed) {
+  const text = String(typed).trim();
+  if (text === "") {
+    return "-";
   }
-  const paragraphs = texts.map((text) => {
-    const paragraph = document.createElement("p");
-    paragraph.textContent = text;
-    return paragraph;
-  });
-  context.section.querySelector(".view-body").replaceChildren(...paragraphs);
+  return NUMBERS.includes(field) ? withDecimalPoint(text) : text;
+}
+
+/** `experiment set <field>=<value>`, or why not: a description too long for a line, said in
+ *  characters; a space in any other value; a line past 200 bytes or not printable ASCII. */
+export function setCommand(field, value) {
+  if (field === "description" && value.length > DESCRIPTION_LONGEST) {
+    return { line: null, refusal: `the description has ${value.length} characters, and at most ${DESCRIPTION_LONGEST} fit in a line` };
+  }
+  return buildCommand(["experiment", "set"], [[field, value]]);
+}
+
+export function descriptionRoom(text) {
+  if (text.length > DESCRIPTION_LONGEST) {
+    return `${text.length} characters: ${text.length - DESCRIPTION_LONGEST} more than fit in a line.`;
+  }
+  return `${text.length} of ${DESCRIPTION_LONGEST} characters.`;
+}
+
+/** A reply's `check` lines by level, each { level, code, text }; an unknown level with the notes. */
+export function findingsByLevel(items) {
+  const groups = { refusal: [], warning: [], note: [] };
+  for (const item of items) {
+    if (item.name !== "check") {
+      continue;
+    }
+    const level = shown(item, "level");
+    const group = level === "refusal" || level === "warning" ? groups[level] : groups.note;
+    group.push({ level, code: shown(item, "code"), text: shown(item, "text") });
+  }
+  return groups;
+}
+
+/** The refusals the board counted, or the refusal lines when it counted none. */
+export function refusalsOf(line, groups) {
+  const counted = numberOf(line, "refusals");
+  return counted === null ? groups.refusal.length : counted;
+}
+
+/** The check's plan in words; a value the reply lacks is left out. */
+export function planWords(line, sweeps, rehearsal) {
+  const parts = rehearsal ? [`A${REHEARSAL.slice(1)}.`] : [];
+  const up = shown(line, "up_points");
+  const down = shown(line, "down_points");
+  if (up === "-" || down === "-") {
+    parts.push("No points: the findings say why.");
+    return parts.join(" ");
+  }
+  let points = `${up} points up and ${down} down`;
+  if (sweeps === "1") {
+    points += " in one sweep";
+  } else if (sweeps !== "-") {
+    points += ` in each of ${sweeps} sweeps`;
+  }
+  const about = [];
+  if (shown(line, "minutes") !== "-") {
+    about.push(`about ${shown(line, "minutes")} minutes`);
+  }
+  if (numberOf(line, "card_mb") !== null) {
+    about.push(`${sizeFromMegabytes(numberOf(line, "card_mb"))} of the card`);
+  }
+  parts.push(about.length === 0 ? `${points}.` : `${points}: ${about.join(" and ")}.`);
+  return parts.join(" ");
+}
+
+/** Why Start is off, or null: { open, held, checking, checkOk, refusals }. */
+export function startHeldBecause(state) {
+  if (!state.open) {
+    return "the stand is not connected";
+  }
+  if (state.held) {
+    return "an experiment runs or waits";
+  }
+  if (state.checking) {
+    return "the board is checking the draft";
+  }
+  if (!state.checkOk) {
+    return "the board did not check the draft";
+  }
+  if (state.refusals > 0) {
+    return state.refusals === 1 ? "a refusal stands" : `${state.refusals} refusals stand`;
+  }
+  return null;
+}
+
+/** The confirmation's words: what starts, its plan, and what to do first. */
+export function startSummary(draftLine, checkLine, warnings) {
+  const rehearsal = shown(draftLine, "dry_run") === "yes";
+  const kind = shown(draftLine, "kind") === "baseline" ? "a baseline" : "an experiment";
+  const parts = [`Start ${kind}, ${shown(draftLine, "name")}?`, planWords(checkLine, shown(draftLine, "sweeps"), rehearsal)];
+  if (!rehearsal) {
+    parts.push(`The motor turns up to ${groupDigits(shown(draftLine, "top_rpm"))} RPM: the cage closed, eye protection on, nobody in the rotor's plane.`);
+  }
+  if (warnings > 0) {
+    parts.push(warnings === 1 ? "A warning stands: read it first." : `${warnings} warnings stand: read them first.`);
+  }
+  return parts.join(" ");
+}
+
+// --- the view ---------------------------------------------------------------------------------------
+
+function make(tag, className, text) {
+  const made = document.createElement(tag);
+  made.className = className;
+  made.textContent = text;
+  return made;
+}
+
+function note(text) {
+  element("setup-note").textContent = text;
+  element("setup-note").hidden = text === "";
+}
+
+function startMessage(text) {
+  element("setup-start-message").textContent = text;
+}
+
+export function enter() {
+  visible = true;
+  if (!wired) {
+    wire();
+    wired = true;
+  }
+  cancels = [
+    connection.on("ready", refresh),
+    connection.on("status", showStatus),
+    connection.on("opened", showStart),
+    connection.on("closed", showStart),
+    // A stop from anywhere, Escape's among them: no Start stays one press away.
+    connection.on("stop", closeConfirm),
+  ];
+  showStatus(connection.lastStatus(), true);
+  if (connection.isReady()) {
+    refresh();
+  }
 }
 
 export function leave() {
-  // Nothing to let go: this view subscribes to nothing.
+  visible = false;
+  generation += 1;
+  for (const cancel of cancels) {
+    cancel();
+  }
+  clearTimeout(checkTimer);
+  closeConfirm();
+}
+
+/** The controls, once: the markup stays between visits. */
+function wire() {
+  for (const input of document.querySelectorAll("#view-setup [data-field]")) {
+    const row = { field: input.dataset.field, input, message: make("p", "field-message", ""), value: "-" };
+    row.message.setAttribute("role", "status");
+    (input.closest("label") || input).after(row.message);
+    rows.set(row.field, row);
+    // `change`: the field left, Enter, or the tick box clicked; not each key.
+    input.addEventListener("change", () => sendField(row));
+  }
+  const description = rows.get("description");
+  if (description !== undefined) {
+    description.input.addEventListener("input", showDescriptionRoom);
+  }
+  element("setup-copy-points").addEventListener("click", copyPoints);
+  element("setup-new-propeller").addEventListener("click", () => makeNew("propeller"));
+  element("setup-new-baseline").addEventListener("click", () => makeNew("baseline"));
+  element("setup-recheck").addEventListener("click", runCheck);
+  element("setup-start").addEventListener("click", prepareStart);
+  element("setup-start-now").addEventListener("click", start);
+  element("setup-start-cancel").addEventListener("click", closeConfirm);
+}
+
+/** A status line: the clock the id will carry, and whether an experiment holds the stand; the
+ *  form changes only when that does, or when `force`d on entering. */
+function showStatus(status, force) {
+  const state = shown(status, "experiment_state");
+  const nowHeld = state === "running" || state === "waiting";
+  const clock = shown(status, "clock");
+  element("setup-clock").textContent = clock === "-" ? "The stand's clock is not set yet." : `The stand's clock reads ${clock}: the id takes the date and time of the Start.`;
+  if (nowHeld === held && force !== true) {
+    return;
+  }
+  const ended = held && !nowHeld;
+  held = nowHeld;
+  element("setup-held").hidden = !held;
+  element("setup-held-text").textContent = state === "waiting"
+    ? "An experiment stopped and waits for Retry or End: this setup is read-only until then."
+    : "An experiment runs: this setup is read-only until it ends.";
+  for (const fieldset of document.querySelectorAll("#view-setup [data-held-in-run]")) {
+    fieldset.disabled = held;
+  }
+  showStart();
+  if (ended && visible && connection.isReady()) {
+    refresh();
+  }
+}
+
+/** Everything read again: on entering and after every reconnect. With `?kind=`, a new draft
+ *  first, then the address without it, so that a reload continues that draft. */
+async function refresh() {
+  generation += 1;
+  const mine = generation;
+  if (!visible) {
+    return;
+  }
+  startMessage("");
+  element("setup-run").hidden = true;
+  const kind = kindAsked(location.search);
+  let afterward = "";
+  if (kind !== null && held) {
+    history.replaceState(null, "", "/setup");
+    afterward = "No new draft was made: an experiment holds the stand. Once it ends, New makes one.";
+  } else if (kind !== null) {
+    note(kind === "baseline" ? "Making a new baseline's draft ..." : "Making a new experiment's draft ...");
+    const made = await connection.askCommand(["experiment", "new"], [["kind", kind]]);
+    if (mine !== generation) {
+      return;
+    }
+    // Asked again after a reconnect only if the board never answered: one it refused is never
+    // made later by itself.
+    if (made.ok || made.line !== null) {
+      history.replaceState(null, "", "/setup");
+    }
+    if (!made.ok) {
+      note(made.code === "unknown_command" ? NO_ENGINE : `No new draft was made. ${refusalText(made)}`);
+      return;
+    }
+  }
+  if (!(await readDraft(mine, true))) {
+    return;
+  }
+  note(afterward);
+  if (held) {
+    element("setup-plan").textContent = "The check waits for the experiment's end.";
+    return;
+  }
+  await runCheck();
+  await loadBases(mine);
+}
+
+/** The board's draft into the form: every field when `force`d, else those the board changed, so
+ *  that one being typed in is left alone. False when there is none to show. */
+async function readDraft(mine, force) {
+  const reply = await connection.ask("experiment draft");
+  if (mine !== generation) {
+    return false;
+  }
+  if (!reply.ok) {
+    let text = `The draft was not read. ${refusalText(reply)}`;
+    if (reply.code === "no_draft") {
+      text = "No experiment is set up yet: New experiment or New baseline below makes a draft.";
+    } else if (reply.code === "unknown_command") {
+      text = NO_ENGINE;
+    }
+    note(text);
+    if (reply.code === "no_draft" || reply.code === "unknown_command") {
+      showForm(false);
+    }
+    return false;
+  }
+  draft = reply.line;
+  for (const row of rows.values()) {
+    const value = shown(draft, row.field);
+    if (force || value !== row.value) {
+      showRowValue(row, value);
+    }
+  }
+  const kind = shown(draft, "kind");
+  element("setup-kind").textContent = Object.prototype.hasOwnProperty.call(KINDS, kind) ? KINDS[kind] : `The draft's kind: ${kind}.`;
+  // A baseline takes no propeller's field: the board refuses any.
+  element("setup-propeller").hidden = kind === "baseline";
+  const from = shown(draft, "points_from");
+  element("setup-points-from").textContent = from === "-" ? "" : `The sweep's points were copied from ${from}.`;
+  showBaseAbout();
+  showDescriptionRoom();
+  showForm(true);
+  note("");
+  return true;
+}
+
+function showForm(on) {
+  for (const id of ["setup-form", "setup-check", "setup-start-panel"]) {
+    element(id).hidden = !on;
+  }
+}
+
+function showRowValue(row, value) {
+  row.value = value;
+  if (row.input.type === "checkbox") {
+    row.input.checked = value === "yes";
+  } else {
+    row.input.value = value === "-" ? "" : value;
+  }
+  if (row.field === "dry_run") {
+    element("setup-rehearsal").hidden = !isRehearsal();
+    element("setup-start").textContent = isRehearsal() ? "Start the rehearsal ..." : "Start ...";
+  }
+}
+
+function isRehearsal() {
+  const row = rows.get("dry_run");
+  return row !== undefined && row.value === "yes";
+}
+
+function typedValue(row) {
+  if (row.input.type !== "checkbox") {
+    return row.input.value;
+  }
+  return row.input.checked ? "yes" : "no";
+}
+
+/** One field's change, sent alone; refused, said under it, the field back to the board's value. */
+async function sendField(row) {
+  const value = draftValue(row.field, typedValue(row));
+  row.message.textContent = "";
+  row.message.classList.remove("refused");
+  if (sameValue(value, row.value)) {
+    // Nothing to send; the field shows the value as the board writes it.
+    showRowValue(row, row.value);
+    return;
+  }
+  closeConfirm();
+  const built = setCommand(row.field, value);
+  if (built.line === null) {
+    refuseAt(row, `Not sent: ${built.refusal}.`);
+    return;
+  }
+  row.message.textContent = "Setting ...";
+  const reply = await connection.ask(built.line);
+  if (!reply.ok) {
+    refuseAt(row, reply.code === "unknown_command" ? NO_ENGINE : refusalText(reply));
+    return;
+  }
+  row.message.textContent = "";
+  // The echo is the value now, as the board wrote it. Without it, the draft is read again, the
+  // field's value unknown till then, rather than the typed text taken for the board's.
+  if (reply.line.fields.has(row.field)) {
+    for (const [field, echoed] of reply.line.fields) {
+      if (rows.has(field)) {
+        showRowValue(rows.get(field), echoed === null ? "-" : echoed);
+      }
+    }
+    showBaseAbout();
+    showDescriptionRoom();
+  } else {
+    row.value = null;
+    await readDraft(generation, false);
+  }
+  scheduleCheck();
+}
+
+function refuseAt(row, text) {
+  row.message.textContent = text;
+  row.message.classList.add("refused");
+  showRowValue(row, row.value);
+}
+
+function showDescriptionRoom() {
+  const row = rows.get("description");
+  if (row === undefined) {
+    return;
+  }
+  const typed = row.input.value.trim();
+  element("setup-description-room").textContent = descriptionRoom(typed);
+  element("setup-description-room").classList.toggle("refused", typed.length > DESCRIPTION_LONGEST);
+}
+
+/** `copy_points=yes`: the base's five numbers into the draft, then the draft read to show them. */
+async function copyPoints() {
+  const out = element("setup-copy-message");
+  out.classList.remove("refused");
+  out.textContent = "Copying the base's points ...";
+  closeConfirm();
+  const reply = await connection.askCommand(["experiment", "set"], [["copy_points", "yes"]]);
+  if (!reply.ok) {
+    out.textContent = refusalText(reply);
+    out.classList.add("refused");
+    return;
+  }
+  out.textContent = "Copied: the base's start, top, steps and down offset are in the sweep's fields, still editable.";
+  await readDraft(generation, false);
+  scheduleCheck();
+}
+
+/** New experiment or New baseline: the address asks it, as Home's links do, and all is read again. */
+function makeNew(kind) {
+  closeConfirm();
+  for (const row of rows.values()) {
+    row.message.textContent = "";
+  }
+  element("setup-copy-message").textContent = "";
+  history.replaceState(null, "", `/setup?kind=${kind}`);
+  refresh();
+}
+
+/** The saved experiments as the base's suggestions; refused, the field is left to typing. */
+async function loadBases(mine) {
+  const reply = await connection.ask("experiment list");
+  if (mine !== generation) {
+    return;
+  }
+  bases = reply.items.filter((item) => item.name === "item" && item.words[0] === "experiment");
+  element("setup-bases").replaceChildren(...bases.map((line) => {
+    const option = make("option", "", `${shown(line, "name")}, ${shown(line, "kind")}`);
+    option.value = shown(line, "id");
+    return option;
+  }));
+  showBaseAbout();
+}
+
+/** The base in the list's words, or that the card does not have it. */
+function showBaseAbout() {
+  const row = rows.get("base");
+  const base = row === undefined ? "-" : row.value;
+  const line = bases.find((item) => shown(item, "id") === base);
+  let text = "";
+  if (line !== undefined) {
+    const rehearsal = shown(line, "dry_run") === "yes" ? `, ${REHEARSAL}` : "";
+    text = `${shown(line, "name")}: ${shown(line, "kind")}, ${shown(line, "state")}${rehearsal}.`;
+  } else if (base !== "-" && bases.length > 0) {
+    text = `${base} is not among the experiments on the card.`;
+  }
+  element("setup-base-about").textContent = text;
+}
+
+// --- the check and Start ------------------------------------------------------------------------------
+
+function scheduleCheck() {
+  // A check in flight is out of date now: its answer is dropped.
+  checkSequence += 1;
+  lastCheck = null;
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(runCheck, CHECK_AFTER_MS);
+  showStart();
+}
+
+async function runCheck() {
+  clearTimeout(checkTimer);
+  checkSequence += 1;
+  const asked = checkSequence;
+  lastCheck = null;
+  showStart();
+  element("setup-plan").textContent = "Checking ...";
+  const reply = await connection.ask("experiment check");
+  if (!visible || asked !== checkSequence) {
+    return;
+  }
+  lastCheck = reply;
+  showCheck(reply);
+  showStart();
+}
+
+function showCheck(reply) {
+  for (const [id, field, unit] of CHECK_NUMBERS) {
+    const value = reply.ok ? shown(reply.line, field) : "-";
+    element(id).textContent = value === "-" ? "-" : `${groupDigits(value)} ${unit}`;
+  }
+  if (!reply.ok) {
+    element("setup-plan").textContent = reply.code === "unknown_command" ? NO_ENGINE : `The draft was not checked. ${refusalText(reply)}`;
+    element("setup-findings").replaceChildren();
+    return;
+  }
+  const groups = findingsByLevel(reply.items);
+  element("setup-plan").textContent = planWords(reply.line, shown(draft, "sweeps"), isRehearsal());
+  const parts = findingLists(groups);
+  // The board's counts beside the lines that came: a difference is worth seeing.
+  for (const [level, field] of [["refusal", "refusals"], ["warning", "warnings"]]) {
+    const counted = numberOf(reply.line, field);
+    if (counted !== null && counted !== groups[level].length) {
+      parts.push(make("p", "hint", `The board counted ${counted} ${field}, and ${groups[level].length} came as lines.`));
+    }
+  }
+  element("setup-findings").replaceChildren(...parts);
+}
+
+/** The findings, refusals first, each with its code. */
+function findingLists(groups) {
+  const parts = [];
+  for (const [level, title] of LEVELS) {
+    if (groups[level].length === 0) {
+      continue;
+    }
+    parts.push(make("h3", "", `${title} (${groups[level].length})`));
+    const list = make("ul", "findings", "");
+    for (const finding of groups[level]) {
+      const item = make("li", `finding-${level}`, `${finding.text} `);
+      item.append(make("code", "", finding.code));
+      list.append(item);
+    }
+    parts.push(list);
+  }
+  if (parts.length === 0) {
+    parts.push(make("p", "", "No finding: nothing refused, warned or noted."));
+  }
+  return parts;
+}
+
+function startWhy() {
+  const checked = lastCheck !== null && lastCheck.ok;
+  return startHeldBecause({
+    open: connection.isOpen(),
+    held,
+    checking: lastCheck === null,
+    checkOk: checked,
+    refusals: checked ? refusalsOf(lastCheck.line, findingsByLevel(lastCheck.items)) : 0,
+  });
+}
+
+function showStart() {
+  const why = startWhy();
+  element("setup-start").disabled = why !== null;
+  element("setup-start-why").textContent = why === null ? "The check found nothing that stops a start." : `Start waits: ${why}.`;
+  if (why !== null) {
+    closeConfirm();
+  }
+}
+
+function closeConfirm() {
+  element("setup-confirm").hidden = true;
+}
+
+/** Start, first press: the draft read and checked once more, then the confirmation, so that what
+ *  is confirmed is what the board holds now. */
+async function prepareStart() {
+  closeConfirm();
+  element("setup-start").disabled = true;
+  startMessage("Reading the draft and checking it once more ...");
+  const mine = generation;
+  const read = await readDraft(mine, false);
+  if (read) {
+    await runCheck();
+  }
+  if (!visible || mine !== generation) {
+    return;
+  }
+  showStart();
+  const why = read ? startWhy() : "the draft was not read";
+  if (why !== null) {
+    startMessage(`Not started: ${why}.`);
+    return;
+  }
+  element("setup-confirm-text").textContent = startSummary(draft, lastCheck.line, findingsByLevel(lastCheck.items).warning.length);
+  element("setup-confirm").hidden = false;
+  startMessage("");
+}
+
+/** Start, confirmed: Run only on `ok experiment start id=<id>`, the board's word that one began. */
+async function start() {
+  closeConfirm();
+  startMessage("Starting ...");
+  const reply = await connection.ask("experiment start");
+  const id = reply.ok ? shown(reply.line, "id") : "-";
+  if (id !== "-") {
+    startMessage(`Started: ${id}.`);
+    element("setup-run").hidden = false;
+    if (visible) {
+      // A click on a link to a view is how the shell switches views in place.
+      element("setup-to-run").click();
+    }
+    return;
+  }
+  if (reply.ok) {
+    startMessage("The stand answered without an experiment's id, so this page does not take it for a start: Run or Home shows what runs.");
+    element("setup-run").hidden = false;
+  } else if (reply.code === "unknown_command") {
+    startMessage("Not started: this firmware cannot start an experiment yet; experiment start comes with the experiment engine.");
+  } else {
+    startMessage(`Not started. ${refusalText(reply)}`);
+  }
+  // A start refused by its own check sends that check's lines first: they say why.
+  if (reply.items.some((item) => item.name === "check")) {
+    element("setup-findings").replaceChildren(...findingLists(findingsByLevel(reply.items)));
+  }
 }

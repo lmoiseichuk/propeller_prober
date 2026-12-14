@@ -1,8 +1,8 @@
 // propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //
 // lines.js: the stand's line format (doc/protocol.md, "Transport", the Lines row): a board's line
-// parsed, a command built or refused, a value as the pages show it. Pure functions, no page and no
-// socket, so that tests.html checks them all.
+// parsed, a command built or refused, a value or a refusal as the pages show it. Pure functions, no
+// page and no socket, so that tests.html checks them all.
 
 /** The longest line a page may send. A longer one makes the board close the socket, which in a
  *  run is a heartbeat stop: so it is refused here and never sent. */
@@ -174,6 +174,37 @@ export function sizeFromMegabytes(megabytes) {
     return "-";
   }
   return megabytes < 1000 ? `${megabytes} MB` : `${(megabytes / 1000).toFixed(1)} GB`;
+}
+
+/** A file's bytes as "999 bytes", "12.3 KB", "4.5 MB" or "1.20 GB", in powers of 1,000 as the
+ *  card's megabytes are counted; `-` for none. Each unit up to what would round to 1,000 of it. */
+export function sizeFromBytes(bytes) {
+  if (bytes === null || !Number.isFinite(bytes)) {
+    return "-";
+  }
+  if (bytes < 1000) {
+    return `${bytes} bytes`;
+  }
+  if (bytes < 999950) {
+    return `${(bytes / 1e3).toFixed(1)} KB`;
+  }
+  return bytes < 999950000 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e9).toFixed(2)} GB`;
+}
+
+/** A dry run, in the same words wherever a view shows one, beside stand.css's `.rehearsal` mark:
+ *  a rehearsal's files must never be taken for a measurement. */
+export const REHEARSAL = "a rehearsal: the motor never turns";
+
+/** A reply that was not `ok`, in words, as every view says it. The page's own answers have no
+ *  line: a command cut off by a close may have acted, one never sent did not. */
+export function refusalText(reply) {
+  if (reply.code === "no_answer") {
+    return "No answer: the connection closed first, and the command may have acted. Read again once the page has joined again.";
+  }
+  if (reply.line === null) {
+    return `Not sent: ${reply.text}.`;
+  }
+  return `Refused, ${reply.code}: ${reply.text}`;
 }
 
 /** Seconds as "45 s", "12 min 5 s", "3 h 12 min" or "2 d 5 h". */

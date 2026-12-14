@@ -97,9 +97,96 @@
   </p>
 </section>
 
+<!-- Set up: each field with data-field is the draft's field of that name, sent alone when it
+     changes; js/views/setup.js adds the board's words under it. -->
 <section id="view-setup" class="view" data-view="setup" aria-labelledby="setup-title" hidden>
   <h1 id="setup-title" tabindex="-1">Set up</h1>
-  <div class="view-body"></div>
+  <p id="setup-held" class="held" hidden><span id="setup-held-text"></span> <a href="/run">Open Run</a></p>
+  <p id="setup-note" role="status">Reading the draft ...</p>
+  <fieldset id="setup-form" class="plain" data-held-in-run hidden>
+    <div class="panel">
+      <h2>The experiment</h2>
+      <p id="setup-kind">-</p>
+      <p id="setup-rehearsal" class="rehearsal" hidden>A rehearsal: the motor never turns</p>
+      <p id="setup-clock" class="hint">-</p>
+      <div class="form-grid">
+        <label>Name <input data-field="name" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Description, on one line <input data-field="description" autocomplete="off"></label>
+        <p id="setup-description-room" class="hint"></p>
+        <label class="check-row"><input type="checkbox" data-field="dry_run"> A rehearsal: the motor never turns</label>
+      </div>
+    </div>
+    <div class="panel" id="setup-propeller">
+      <h2>The propeller</h2>
+      <div class="form-grid">
+        <label>Its id <input data-field="propeller" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Diameter, mm <input data-field="diameter_mm" inputmode="decimal" autocomplete="off"></label>
+        <label>Blades <input data-field="blades" inputmode="numeric" autocomplete="off"></label>
+        <label>Material <input data-field="material" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <p class="hint">PLA, unless another's layer strength and density are both typed.</p>
+        <label>Layer strength, MPa <input data-field="layer_strength_mpa" inputmode="decimal" autocomplete="off"></label>
+        <label>Density, g/cm&sup3; <input data-field="density_g_cm3" inputmode="decimal" autocomplete="off"></label>
+        <label>Mass from a scale, g, if weighed <input data-field="mass_g" inputmode="decimal" autocomplete="off"></label>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>The sweep</h2>
+      <p class="hint">Up: the start, then a step up at a time while below the top, then the top. Down: the top less the down offset, then a step down at a time while at or above the start.</p>
+      <div class="form-grid">
+        <label>Start, RPM <input data-field="start_rpm" inputmode="numeric" autocomplete="off"></label>
+        <label>Top, RPM <input data-field="top_rpm" inputmode="numeric" autocomplete="off"></label>
+        <label>Step up, RPM <input data-field="step_up_rpm" inputmode="numeric" autocomplete="off"></label>
+        <label>Step down, RPM <input data-field="step_down_rpm" inputmode="numeric" autocomplete="off"></label>
+        <label>Down offset, RPM: empty for the down step, 0 to measure the top again <input data-field="down_offset_rpm" inputmode="numeric" autocomplete="off"></label>
+        <label>Dwell, s: the recording at each point <input data-field="dwell_s" inputmode="numeric" autocomplete="off"></label>
+        <label>Sweeps <input data-field="sweeps" inputmode="numeric" autocomplete="off"></label>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>The base and the room</h2>
+      <div class="form-grid">
+        <label>Base: a saved experiment's id, to compare with <input data-field="base" list="setup-bases" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <datalist id="setup-bases"></datalist>
+        <p id="setup-base-about" class="hint"></p>
+        <p><button type="button" id="setup-copy-points">Copy its points</button></p>
+        <p id="setup-copy-message" role="status"></p>
+        <p id="setup-points-from" class="hint"></p>
+        <label>Room temperature, &deg;C <input data-field="room_temperature_c" inputmode="decimal" autocomplete="off"></label>
+        <p class="hint">Typed only without a room sensor: Start keeps the SHT45's reading when it answers.</p>
+      </div>
+    </div>
+  </fieldset>
+  <div class="panel" id="setup-check" hidden>
+    <h2>The board's check</h2>
+    <p id="setup-plan">-</p>
+    <dl class="facts">
+      <dt>Weighed on the stand</dt><dd id="setup-weighed">-</dd>
+      <dt>The propeller's strength limit</dt><dd id="setup-strength">-</dd>
+      <dt>The supply's top speed, unloaded</dt><dd id="setup-supply-top">-</dd>
+      <dt>The throttle ceiling's speed, unloaded</dt><dd id="setup-ceiling">-</dd>
+      <dt>The range rule turns the up leg at</dt><dd id="setup-range-thrust">-</dd>
+      <dt>The force stop acts at</dt><dd id="setup-force-thrust">-</dd>
+    </dl>
+    <div id="setup-findings"></div>
+    <p><button type="button" id="setup-recheck">Check again</button></p>
+  </div>
+  <div class="panel" id="setup-start-panel" hidden>
+    <h2>Start</h2>
+    <p id="setup-start-why" class="hint"></p>
+    <p><button type="button" id="setup-start">Start ...</button></p>
+    <div id="setup-confirm" class="confirm" hidden>
+      <p id="setup-confirm-text"></p>
+      <p class="actions"><button type="button" id="setup-start-now" class="danger">Start now</button>
+        <button type="button" id="setup-start-cancel">Cancel</button></p>
+    </div>
+    <p id="setup-start-message" role="status"></p>
+    <p id="setup-run" hidden><a id="setup-to-run" href="/run">Open Run</a></p>
+  </div>
+  <fieldset class="plain" data-held-in-run>
+    <p class="actions"><button type="button" id="setup-new-propeller">New experiment</button>
+      <button type="button" id="setup-new-baseline">New baseline</button></p>
+    <p class="hint">A new draft starts from the device's settings and the last setup, and replaces the board's draft.</p>
+  </fieldset>
 </section>
 
 <section id="view-run" class="view" data-view="run" aria-labelledby="run-title" hidden>
@@ -107,9 +194,26 @@
   <div class="view-body"></div>
 </section>
 
+<!-- Experiments: js/views/experiments.js makes a row and a details row for each experiment. -->
 <section id="view-experiments" class="view" data-view="experiments" aria-labelledby="experiments-title" hidden>
   <h1 id="experiments-title" tabindex="-1">Experiments</h1>
-  <div class="view-body"></div>
+  <p id="experiments-results" hidden></p>
+  <p id="experiments-held" class="held" hidden></p>
+  <p id="experiments-card">-</p>
+  <p id="experiments-note" role="status">Reading the list ...</p>
+  <p id="experiments-message" role="status"></p>
+  <div class="panel" id="experiments-pack-panel" hidden>
+    <h2>Download</h2>
+    <p id="experiments-pack-summary"></p>
+    <ul id="experiments-pack-notes" class="hint"></ul>
+    <p id="experiments-pack-line" hidden><a id="experiments-pack" class="button-link" href="/pack" download>Download as a pack</a></p>
+    <p id="experiments-pack-hint" class="hint"></p>
+  </div>
+  <table id="experiments-table" class="experiments" hidden>
+    <thead><tr><th>Pack</th><th>Started</th><th>Name</th><th>Kind</th><th>State</th><th>Propeller</th><th>Base</th><th>Files</th></tr></thead>
+    <tbody id="experiments-rows"></tbody>
+  </table>
+  <p><button type="button" id="experiments-refresh">Read the list again</button></p>
 </section>
 
 <section id="view-settings" class="view" data-view="settings" aria-labelledby="settings-title" hidden>

@@ -1,10 +1,11 @@
 <!-- propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License -->
 <!doctype html>
 <!--
-  tests.html: checks of the pages' pure parts, run by the browser that opens this page: lines.js,
-  and connection.js's reply matching, queue, reconnect pause, watchdog and time line. No stand is
-  needed, but a browser loads modules over HTTP only: open it where the pages are served (the
-  board's /assets/tests.html, or the host tool's), not as a file.
+  tests.html: checks of the pages' pure parts, run by the browser that opens this page: lines.js;
+  connection.js's reply matching, queue, reconnect pause, watchdog and time line; and the plain
+  functions Set up and Experiments export beside enter and leave. No stand is needed, but a browser
+  loads modules over HTTP only: open it where the pages are served (the board's
+  /assets/tests.html, or the host tool's), not as a file.
 -->
 <html lang="en">
 <head>
@@ -25,8 +26,10 @@
 <p id="summary">The tests did not run: a module failed to load or to parse; the browser's console says which.</p>
 <ol id="results"></ol>
 <script type="module">
-import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds } from "./js/lines.js";
+import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
+import { kindAsked, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
+import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
 
 let passed = 0;
 let failed = 0;
@@ -99,6 +102,135 @@ function linesTests() {
   ].map(([typed, inUse]) => sameValue(typed, inUse)), [true, true, true, true, true, false, false, false, false, false]);
   check("digits grouped", ["26059", "-1234567", "999", "23.90"].map(groupDigits), ["26,059", "-1,234,567", "999", "23.90"]);
   check("durations", [45, 651, 11520, 190000].map(durationFromSeconds), ["45 s", "10 min 51 s", "3 h 12 min", "2 d 4 h"]);
+  check("bytes: each unit up to what would round to 1,000 of it", [null, 0, 999, 1000, 12345, 999949, 999950, 4472448, 999949999, 999950000, 1200000000].map(sizeFromBytes),
+    ["-", "0 bytes", "999 bytes", "1.0 KB", "12.3 KB", "999.9 KB", "1.0 MB", "4.5 MB", "999.9 MB", "1.00 GB", "1.20 GB"]);
+  check("a refusal in words: the board's, one not sent, one cut off by a close", [
+    refusalText({ code: "bad_argument", text: "name takes 1 to 40 letters", line: parseLine("error experiment set code=bad_argument text=name takes 1 to 40 letters") }),
+    refusalText({ code: "not_sent", text: "printable ASCII only", line: null }),
+    refusalText({ code: "no_answer", text: "x", line: null }).startsWith("No answer:"),
+  ], ["Refused, bad_argument: name takes 1 to 40 letters", "Not sent: printable ASCII only.", true]);
+}
+
+// A check's reply and a draft, as the contract writes them.
+const CHECK = "ok experiment check refusals=0 warnings=1 up_points=12 down_points=11 minutes=7 card_mb=108 weighed_mass_g=3.02 supply_top_rpm=26059 strength_limit_rpm=14853 ceiling_rpm=- range_thrust_g=90.0 force_thrust_g=110.0";
+const DRAFT = "ok experiment draft kind=propeller name=p08a top_rpm=14000 sweeps=1 dry_run=no description=Two blades, PLA";
+
+function setupTests() {
+  check("setup: the kind an address asks", ["?kind=baseline", "?kind=propeller&x=1", "?kind=other", ""].map(kindAsked), ["baseline", "propeller", null, null]);
+  check("setup: a value sent: trimmed, '-' for empty, a decimal comma in a number only",
+    [draftValue("top_rpm", " 14000 "), draftValue("mass_g", "3,02"), draftValue("name", "  "), draftValue("description", " Two blades, PLA "), draftValue("name", "a,b")],
+    ["14000", "3.02", "-", "Two blades, PLA", "a,b"]);
+  check("setup: the description's room, from the 200-byte line", DESCRIPTION_LONGEST, 173);
+  check("setup: a set built; a space only in the description", [setCommand("name", "p08a").line, setCommand("description", "Two blades, PLA").line, setCommand("name", "two words").line],
+    ["experiment set name=p08a", "experiment set description=Two blades, PLA", null]);
+  check("setup: a description of 173 characters sent, 174 refused in characters", [setCommand("description", "x".repeat(173)).line.length, setCommand("description", "x".repeat(174)).refusal],
+    [200, "the description has 174 characters, and at most 173 fit in a line"]);
+  check("setup: the description's room in words", [descriptionRoom("abc"), descriptionRoom("x".repeat(175))], ["3 of 173 characters.", "175 characters: 2 more than fit in a line."]);
+  const findings = findingsByLevel([
+    "check level=refusal code=no_clock text=the stand's clock is not set",
+    "item experiment id=x",
+    "check level=warning code=top_above_supply text=the top is above the supply's",
+    "check level=note code=no_down_points text=a down leg with no point",
+    "check level=hint code=other text=a level this page does not know",
+  ].map(parseLine));
+  check("setup: findings by level, an unknown level with the notes",
+    [findings.refusal.map((finding) => finding.code), findings.warning.map((finding) => finding.code), findings.note.map((finding) => finding.code), findings.refusal[0].text],
+    [["no_clock"], ["top_above_supply"], ["no_down_points", "other"], "the stand's clock is not set"]);
+  check("setup: the refusals, the board's count, else the lines'", [refusalsOf(parseLine(CHECK), findings), refusalsOf(parseLine("ok experiment check"), findings)], [0, 1]);
+  check("setup: the plan in words, a missing value left out", [
+    planWords(parseLine(CHECK), "1", false),
+    planWords(parseLine(CHECK), "2", true),
+    planWords(parseLine("ok experiment check refusals=1 up_points=- down_points=-"), "1", false),
+    planWords(parseLine("ok experiment check up_points=3 down_points=2"), "-", false),
+  ], [
+    "12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card.",
+    "A rehearsal: the motor never turns. 12 points up and 11 down in each of 2 sweeps: about 7 minutes and 108 MB of the card.",
+    "No points: the findings say why.",
+    "3 points up and 2 down.",
+  ]);
+  const ready = { open: true, held: false, checking: false, checkOk: true, refusals: 0 };
+  check("setup: Start goes only when connected, free, checked and unrefused", [
+    startHeldBecause(ready),
+    startHeldBecause({ ...ready, refusals: 2 }),
+    startHeldBecause({ ...ready, refusals: 1 }),
+    startHeldBecause({ ...ready, held: true }),
+    startHeldBecause({ ...ready, open: false, refusals: 3 }),
+    startHeldBecause({ ...ready, checking: true }),
+    startHeldBecause({ ...ready, checkOk: false }),
+  ], [null, "2 refusals stand", "a refusal stands", "an experiment runs or waits", "the stand is not connected", "the board is checking the draft", "the board did not check the draft"]);
+  check("setup: the confirmation's words, a rehearsal's without the motor", [
+    startSummary(parseLine(DRAFT), parseLine(CHECK), 1),
+    startSummary(parseLine("ok experiment draft kind=baseline name=b1 top_rpm=20000 sweeps=1 dry_run=yes"), parseLine(CHECK), 0),
+  ], [
+    "Start an experiment, p08a? 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card. The motor turns up to 14,000 RPM: the cage closed, eye protection on, nobody in the rotor's plane. A warning stands: read it first.",
+    "Start a baseline, b1? A rehearsal: the motor never turns. 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card.",
+  ]);
+}
+
+function experimentsTests() {
+  const BASE = "2026-12-05_0930_base1";
+  const listed = [
+    `item experiment id=${BASE} kind=baseline state=done name=base1 propeller=- base=- dry_run=no`,
+    `item experiment id=2026-12-06_1510_p08a kind=propeller state=done name=p08a propeller=p08a base=${BASE} dry_run=no`,
+    "item experiment id=2026-12-06_1530_dry_p08a kind=propeller state=ended name=p08a propeller=p08a base=2026-11-01_1200_gone dry_run=yes",
+    `item experiment id=2026-12-07_0800_p09 kind=propeller state=interrupted name=- base=${BASE}`,
+  ].map(parseLine);
+  const byId = new Map(listed.map((line) => [shown(line, "id"), line]));
+  check("experiments: when, from an id", ["2026-12-06_1510_p08a", "manual", "-"].map(whenFromId), ["2026-12-06 15:10", "-", "-"]);
+  check("experiments: newest first", newestFirst(listed).map((line) => shown(line, "id")), ["2026-12-07_0800_p09", "2026-12-06_1530_dry_p08a", "2026-12-06_1510_p08a", BASE]);
+  check("experiments: the name, or the id without one", listed.map(nameOf), ["base1", "p08a", "p08a", "2026-12-07_0800_p09"]);
+  check("experiments: the experiments a base serves", basedOn(BASE, listed), ["2026-12-06_1510_p08a", "2026-12-07_0800_p09"]);
+  check("experiments: a tick takes its base along, when the card has it", [
+    [...tickWithBase(new Set(), "2026-12-06_1510_p08a", byId)],
+    [...tickWithBase(new Set(), "2026-12-06_1530_dry_p08a", byId)],
+    [...tickWithBase(new Set(["x"]), BASE, byId)],
+  ], [["2026-12-06_1510_p08a", BASE], ["2026-12-06_1530_dry_p08a"], ["x", BASE]]);
+  check("experiments: the pack's word on each base", [
+    packNotes(["2026-12-06_1510_p08a"], new Set(["2026-12-06_1510_p08a", BASE]), byId),
+    packNotes(["2026-12-07_0800_p09"], new Set(["2026-12-07_0800_p09"]), byId),
+    packNotes(["2026-12-06_1530_dry_p08a"], new Set(["2026-12-06_1530_dry_p08a"]), byId),
+    packNotes([BASE], new Set([BASE]), byId),
+  ], [
+    [`${BASE} goes in the pack as the base of 2026-12-06_1510_p08a.`],
+    [`${BASE}, the base of 2026-12-07_0800_p09, is not ticked: the analyzer needs it to compare the two.`],
+    ["2026-11-01_1200_gone, the base of 2026-12-06_1530_dry_p08a, is not on the card: the pack goes without it."],
+    [],
+  ]);
+  check("experiments: the pack's address, 1 to 20 ids", [packAddress([]), packAddress(["a_1", "b-2"]), packAddress(new Array(20).fill("x")) !== null, packAddress(new Array(21).fill("x"))],
+    [null, "/pack?id=a_1&id=b-2", true, null]);
+  check("experiments: a file's address, each part escaped", [fileAddress("experiments/2026-12-06_1510_p08a/audio/sweep1_up_01_top.wav"), fileAddress("manual/a b#1.wav")],
+    ["/files/experiments/2026-12-06_1510_p08a/audio/sweep1_up_01_top.wav?download=1", "/files/manual/a%20b%231.wav?download=1"]);
+  const entries = entriesOf([
+    "item file path=experiments/x/README.txt bytes=1200",
+    "item file path=experiments/x/audio/ bytes=-",
+    "item file path=config.json bytes=3000",
+    "item file path=experiments/x/telemetry.csv bytes=-",
+    "event time_us=1 kind=client text=x",
+  ].map(parseLine), "experiments/x");
+  check("experiments: a folder's entries as card paths, a bare name taken as inside it", entries, {
+    files: [{ path: "experiments/x/README.txt", bytes: 1200 }, { path: "experiments/x/config.json", bytes: 3000 }, { path: "experiments/x/telemetry.csv", bytes: null }],
+    folders: ["experiments/x/audio"],
+  });
+  const estimate = packEstimate([
+    { files: [{ path: "a", bytes: 107000000 }, { path: "b", bytes: null }], refusal: null, partial: false },
+    { files: [{ path: "c", bytes: 1000000 }], refusal: null, partial: false },
+  ]);
+  check("experiments: a pack's estimate; a listing still running waits", [estimate, packEstimate([undefined]).waiting], [{ bytes: 108000000, files: 3, waiting: 0, unsized: 1 }, 1]);
+  check("experiments: the pack in words", [
+    packWords(0, estimate),
+    packWords(2, estimate),
+    packWords(1, { bytes: 12000, files: 9, waiting: 0, unsized: 0 }),
+    packWords(21, estimate),
+    packWords(2, { bytes: 0, files: 0, waiting: 1, unsized: 0 }),
+  ], [
+    "Tick experiments to download them as one pack.",
+    "2 experiments, 3 files: about 108.0 MB, about 3 min 36 s at about 500 KB/s. More than that: some sizes are not known.",
+    "One experiment, 9 files: about 12.0 KB, under a second at about 500 KB/s.",
+    "21 experiments ticked, and a pack holds at most 20.",
+    "2 experiments ticked: listing their files for the size ...",
+  ]);
+  check("experiments: the id an address names", [idAsked("/results/2026-12-06_1510_p08a", ""), idAsked("/results/a%20b", ""), idAsked("/results/%E0", ""), idAsked("/experiments", "?id=x"), idAsked("/experiments", "")],
+    ["2026-12-06_1510_p08a", "a b", "%E0", "x", null]);
 }
 
 function connectionTests() {
@@ -150,6 +282,8 @@ async function main() {
   try {
     linesTests();
     connectionTests();
+    setupTests();
+    experimentsTests();
     await queueTests();
   } catch (error) {
     check(`the tests ran to their end (${error})`, false, true);

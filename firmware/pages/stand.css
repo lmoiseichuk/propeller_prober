@@ -258,6 +258,35 @@ fieldset.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
   .parameter-name, .parameter .restore { grid-column: 1 / -1; justify-self: start; }
 }
 
+/* --- Set up and Experiments ------------------------------------------------------------------- */
+
+/* A dry run's mark, the same wherever one shows: dashed, so that it never reads as a state. */
+.rehearsal { display: inline-block; padding: 0 0.45rem; border: 0.15rem dashed var(--link); border-radius: 0.4rem; font-weight: 700; }
+p.rehearsal { margin: 0 0 0.5rem; }
+.field-message { margin: 0; font-size: 0.875rem; }
+.form-grid .check-row { display: flex; gap: 0.5rem; align-items: center; }
+#view-setup input[type="checkbox"], #view-experiments input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-height: 0; margin: 0; }
+#setup-findings h3 { margin: 0.75rem 0 0.25rem; font-size: 1rem; }
+.findings, .files { margin: 0.25rem 0; padding-left: 1.25rem; }
+.finding-refusal { color: var(--refused); font-weight: 600; }
+.finding-warning { background: var(--warning-tint); }
+.finding-note { color: var(--quiet); }
+.findings code, .files { font-size: 0.875rem; }
+.experiments { width: 100%; border-collapse: collapse; }
+.experiments th, .experiments td { padding: 0.4rem; border-top: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.experiments .details td { border-top: 0; }
+/* The list an experiment holds back: kept on screen, its actions off. */
+.held-list { opacity: 0.6; }
+
+/* A narrow screen stacks each experiment's cells, each with its column's name before it. */
+@media (max-width: 40rem) {
+  .experiments thead { display: none; }
+  .experiments tr, .experiments td { display: block; }
+  .experiments tr:not(.details) { padding: 0.4rem 0; border-top: 1px solid var(--rule); }
+  .experiments td { padding: 0.15rem 0; border-top: 0; }
+  .experiments td[data-label]::before { content: attr(data-label) ": "; color: var(--quiet); }
+}
+
 /* --- the console -------------------------------------------------------------------------------- */
 
 .console-log {

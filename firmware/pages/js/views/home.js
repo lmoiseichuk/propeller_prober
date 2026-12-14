@@ -60,9 +60,11 @@ function showStatus(status) {
     summary = `An experiment runs: ${experiment}.`;
   } else if (state === "waiting") {
     summary = `An experiment stopped and waits for Retry or End: ${experiment}.`;
+  } else if (state === "interrupted") {
+    summary = `A reset interrupted an experiment, and Run retries it from its sweep: ${experiment}.`;
   }
   element("home-summary").textContent = summary;
-  element("home-run").hidden = state !== "running" && state !== "waiting";
+  element("home-run").hidden = state !== "running" && state !== "waiting" && state !== "interrupted";
   element("home-motor").textContent = inWords(shown(status, "state"));
   element("home-experiment").textContent = experiment;
   element("home-experiment-state").textContent = state;

@@ -189,9 +189,91 @@
   </fieldset>
 </section>
 
+<!-- Run: js/views/run.js shows the parts the experiment's state calls for and makes the points'
+     rows and charts. No form: Enter in the note's field is the script's, so that nothing here can
+     submit and reload the page, which in a run with no other client is a heartbeat stop. -->
 <section id="view-run" class="view" data-view="run" aria-labelledby="run-title" hidden>
   <h1 id="run-title" tabindex="-1">Run</h1>
-  <div class="view-body"></div>
+  <p id="run-message" role="status">Reading the experiment's state ...</p>
+  <div class="panel" id="run-none" hidden>
+    <p>No experiment runs.</p>
+    <p id="run-firmware" class="hint" hidden></p>
+    <p class="actions"><a class="button-link" href="/setup">Set up</a> <a class="button-link" href="/experiments">The experiments</a></p>
+  </div>
+  <div class="panel" id="run-outcome" hidden>
+    <h2 id="run-outcome-title">-</h2>
+    <p id="run-banner" class="banner" role="alert" hidden></p>
+    <p id="run-outcome-why"></p>
+    <p class="actions"><button type="button" id="run-retry">Retry ...</button>
+      <button type="button" id="run-end" class="danger">End ...</button>
+      <a class="button-link" id="run-to-experiment" href="/experiments">Its files and its pack</a>
+      <a class="button-link" id="run-to-setup" href="/setup">Set up the next</a></p>
+    <div id="run-confirm" class="confirm" hidden>
+      <p id="run-confirm-text"></p>
+      <div id="run-inspection" hidden>
+        <ul class="checklist">
+          <li>The charger out first: hands on the stand only then. Without a computer on the board's USB this restarts the board; this page joins again by itself, and the experiment then shows as interrupted, retried from its sweep.</li>
+          <li>The cage off only with its microphone plugs out.</li>
+          <li>The propeller: no crack, no layer gap, no loose hub; one that struck anything is retired. Hold the motor's bell, not the propeller, to take one off or put one on.</li>
+          <li>Then the microphones plugged in, the cage closed, eye protection on, nobody in the rotor's plane, and the charger in.</li>
+        </ul>
+        <p><label class="check-row"><input type="checkbox" id="run-inspected"> The propeller was inspected with the charger out, and the stand is closed again</label></p>
+      </div>
+      <p class="actions"><button type="button" id="run-confirm-now" class="danger">Retry now</button>
+        <button type="button" id="run-confirm-cancel">Cancel</button></p>
+    </div>
+    <p id="run-choice-message" role="status"></p>
+  </div>
+  <p id="run-heartbeat" class="held" hidden></p>
+  <div class="panel" id="run-head" hidden>
+    <h2 id="run-name">-</h2>
+    <p id="run-rehearsal" class="rehearsal" hidden>A rehearsal: the motor never turns</p>
+    <dl class="facts">
+      <dt>Kind</dt><dd id="run-kind">-</dd>
+      <dt>Its id</dt><dd id="run-id">-</dd>
+      <dt>State</dt><dd id="run-state">-</dd>
+    </dl>
+  </div>
+  <div class="panel" id="run-live" hidden>
+    <h2>Now</h2>
+    <p id="run-progress">-</p>
+    <p id="run-phase">-</p>
+    <p class="speed"><span id="run-rpm" class="big">-</span> RPM, its target <span id="run-target">-</span></p>
+    <dl class="facts">
+      <dt>Time left</dt><dd id="run-remaining">-</dd>
+      <dt>Throttle</dt><dd id="run-throttle">-</dd>
+      <dt>Thrust</dt><dd id="run-thrust">-</dd>
+      <dt>Current</dt><dd id="run-current">-</dd>
+      <dt>Power at the ESC</dt><dd id="run-power">-</dd>
+      <dt>The ESC's temperature</dt><dd id="run-esc">-</dd>
+      <dt>Top microphone</dt><dd id="run-top">-</dd>
+      <dt>Plane microphone</dt><dd id="run-plane">-</dd>
+      <dt>Bottom microphone</dt><dd id="run-bottom">-</dd>
+      <dt>The watch's nearest rule</dt><dd><span id="run-watch">-</span><span class="meter" aria-hidden="true"><span id="run-watch-bar"></span></span></dd>
+    </dl>
+    <ul id="run-flags" class="flags"></ul>
+  </div>
+  <div class="panel" id="run-note-panel" hidden>
+    <h2>A note</h2>
+    <label for="run-note-text">One line of printable ASCII, kept in the experiment's events.csv</label>
+    <div class="note-row"><input id="run-note-text" autocomplete="off"> <button type="button" id="run-note-send">Add</button></div>
+    <p id="run-note-room" class="hint"></p>
+    <p id="run-note-message" role="status"></p>
+  </div>
+  <div class="panel" id="run-points" hidden>
+    <h2>The points so far</h2>
+    <p id="run-points-note" class="hint"></p>
+    <p id="run-chart-legend" class="hint" hidden>Against the measured speed, RPM:
+      <svg class="key" viewBox="0 0 12 12" aria-hidden="true"><circle class="dot-up" cx="6" cy="6" r="4"/></svg> an up leg's point,
+      <svg class="key" viewBox="0 0 12 12" aria-hidden="true"><circle class="dot-down" cx="6" cy="6" r="4"/></svg> a down leg's; an aborted point is in the table alone.</p>
+    <div id="run-charts" class="charts"></div>
+    <div class="table-scroll">
+      <table id="run-points-table" class="points" hidden>
+        <thead><tr><th>Point</th><th>Speed, RPM</th><th>Thrust, g</th><th>Power, W</th><th>Top, dBA</th><th>Plane, dBA</th><th>Bottom, dBA</th><th>Flags</th></tr></thead>
+        <tbody id="run-points-rows"></tbody>
+      </table>
+    </div>
+  </div>
 </section>
 
 <!-- Experiments: js/views/experiments.js makes a row and a details row for each experiment. -->

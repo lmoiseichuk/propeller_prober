@@ -264,8 +264,8 @@ fieldset.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
 .rehearsal { display: inline-block; padding: 0 0.45rem; border: 0.15rem dashed var(--link); border-radius: 0.4rem; font-weight: 700; }
 p.rehearsal { margin: 0 0 0.5rem; }
 .field-message { margin: 0; font-size: 0.875rem; }
-.form-grid .check-row { display: flex; gap: 0.5rem; align-items: center; }
-#view-setup input[type="checkbox"], #view-experiments input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-height: 0; margin: 0; }
+.form-grid .check-row, .confirm .check-row { display: flex; gap: 0.5rem; align-items: center; }
+#view-setup input[type="checkbox"], #view-experiments input[type="checkbox"], #view-run input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-height: 0; margin: 0; }
 #setup-findings h3 { margin: 0.75rem 0 0.25rem; font-size: 1rem; }
 .findings, .files { margin: 0.25rem 0; padding-left: 1.25rem; }
 .finding-refusal { color: var(--refused); font-weight: 600; }
@@ -286,6 +286,42 @@ p.rehearsal { margin: 0 0 0.5rem; }
   .experiments td { padding: 0.15rem 0; border-top: 0; }
   .experiments td[data-label]::before { content: attr(data-label) ": "; color: var(--quiet); }
 }
+
+/* --- Run ----------------------------------------------------------------------------------------- */
+
+/* After a stop: the board's banner, word for word, in the STOP bar's red. */
+.banner { margin: 0 0 0.5rem; padding: 0.6rem 1rem; background: var(--stop); color: var(--on-stop); font-weight: 700; border-radius: 0.5rem; }
+.panel.stopped { border: 0.15rem solid var(--stop); }
+.speed { margin: 0.25rem 0 0.75rem; }
+.speed .big { font-size: 2.5rem; font-weight: 700; line-height: 1.1; }
+/* The watch's share of its band: amber past half, red past four fifths. */
+.meter { display: block; max-width: 12rem; height: 0.5rem; margin-top: 0.25rem; background: var(--grey-band); border-radius: 0.25rem; overflow: hidden; }
+.meter > span { display: block; width: 0; height: 100%; background: var(--link); }
+.meter > .near { background: var(--amber); }
+.meter > .close { background: var(--stop); }
+.flags, .checklist { margin: 0.5rem 0; padding-left: 1.25rem; }
+.note-row { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
+.note-row input { flex: 1; min-width: 0; }
+/* Three small charts side by side where they fit, stacked on a phone; min() keeps a column from
+   outgrowing a narrow screen at a large text size. */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.5rem 1rem; }
+.chart { margin: 0 0 0.5rem; }
+.chart figcaption { font-size: 0.875rem; font-weight: 600; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart-grid { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart-tick { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Up legs filled, down legs open, as the report draws them; a ring of the panel's colour keeps
+   points that overlap apart. */
+.dot-up { fill: var(--link); stroke: var(--panel); stroke-width: 2; }
+.dot-down { fill: var(--panel); stroke: var(--link); stroke-width: 2; }
+.key { width: 0.8rem; height: 0.8rem; vertical-align: -0.1rem; }
+/* The table scrolls sideways within itself, never the page. */
+.table-scroll { overflow-x: auto; }
+.points { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.points th, .points td { padding: 0.25rem 0.5rem; border-top: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+.points th:last-child, .points td:last-child, .points .group th { text-align: left; white-space: normal; }
+.points .group th { background: var(--grey-band); }
+.points .aborted td { color: var(--quiet); }
 
 /* --- the console -------------------------------------------------------------------------------- */
 

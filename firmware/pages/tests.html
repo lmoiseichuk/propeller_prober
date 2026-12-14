@@ -3,7 +3,7 @@
 <!--
   tests.html: checks of the pages' pure parts, run by the browser that opens this page: lines.js;
   connection.js's reply matching, queue, reconnect pause, watchdog and time line; and the plain
-  functions Set up and Experiments export beside enter and leave. No stand is needed, but a browser
+  functions Set up, Run and Experiments export beside enter and leave. No stand is needed, but a browser
   loads modules over HTTP only: open it where the pages are served (the board's
   /assets/tests.html, or the host tool's), not as a file.
 -->
@@ -30,6 +30,8 @@ import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
 import { kindAsked, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
+import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
+  heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf, niceScale, tickText } from "./js/views/run.js";
 
 let passed = 0;
 let failed = 0;
@@ -233,6 +235,83 @@ function experimentsTests() {
     ["2026-12-06_1510_p08a", "a b", "%E0", "x", null]);
 }
 
+// A dwell line as the firmware's crate writes it: the speed whole, thrust and power to six
+// significant digits, the levels to 0.001 dB, flags separated by commas.
+const DWELL = "dwell sweep=1 leg=up point=6 rpm=8002 thrust_g=23.9012 power_w=3.01944 sound_top_dba=68.512 sound_plane_dba=71.204 sound_bottom_dba=66.937 flags=-";
+const BANNER = "Stopped by the watch: thrust fell 48 % in 0.3 s at 13,000 RPM, sweep 2, up leg, point 11. Unplug the charger to inspect the propeller.";
+
+function runTests() {
+  check("run: the progress in words, '-' outside a sweep", [progressWords(parseLine(STATUS)), progressWords(parseLine(TODAY)), progressWords(parseLine("status sweep=2 leg=down point=3")), progressWords(null)],
+    ["Sweep 1 of 2, up leg, point 6 of 12", "-", "Sweep 2, down leg, point 3", "-"]);
+  check("run: a phase in words, an unknown one as it is", [phaseWords("save"), phaseWords("coast"), phaseWords("-")], ["saving the last dwell", "coast", "-"]);
+  check("run: flags split at commas, '-' for none", [flagList("watch_armed,above_9v"), flagList("-"), flagList("unsettled;aborted")], [["watch_armed", "above_9v"], [], ["unsettled", "aborted"]]);
+  check("run: flags in words, the dry run left to its mark, an unknown one as it is", flagWords(["dry_run", "link_drop", "new_flag"]), ["this page missed some status lines", "new_flag"]);
+  check("run: the watch's rule and share; power in W; the table's rounding",
+    [watchWords("watch_power", "18"), watchWords("watch_sound", "-"), watchWords("-", "-"), powerWords(3019), powerWords(null), fixed(23.9012, 2), fixed(3.01944, 2), fixed(71.204, 1), fixed(null, 1)],
+    ["power, 18 % of its band", "sound", "-", "3.02 W", "-", "23.90", "3.02", "71.2", "-"]);
+  const dwell = dwellOf(parseLine(DWELL));
+  check("run: a dwell line read, its loudest microphone found",
+    [dwell.sweep, dwell.leg, dwell.point, dwell.rpm, dwell.thrust, dwell.power, dwell.levels, dwell.loudest, dwell.loudestAt, dwell.flags],
+    [1, "up", 6, 8002, 23.9012, 3.01944, [68.512, 71.204, 66.937], 71.204, "plane", []]);
+  const empty = dwellOf(parseLine("dwell sweep=1 leg=down point=1 rpm=- thrust_g=- power_w=- sound_top_dba=- sound_plane_dba=- sound_bottom_dba=- flags=aborted"));
+  check("run: a dwell of '-' values: nulls, never a failure", [empty.rpm, empty.thrust, empty.loudest, empty.loudestAt, empty.flags], [null, null, null, "-", ["aborted"]]);
+  const log = newLog("x");
+  const added = [DWELL, DWELL, `item ${DWELL}`, DWELL.replace("point=6", "point=7")].map((text) => addDwell(log, parseLine(text)));
+  check("run: a dwell kept once, whether it came live, in a catch-up's answer or as an item", [added, log.dwells.map((kept) => [kept.point, kept.arrival])], [[true, false, false, true], [[6, 0], [7, 1]]]);
+  const retried = newLog("x");
+  for (const text of ["dwell sweep=1 leg=up point=1 rpm=3000 flags=-", "dwell sweep=1 leg=up point=2 rpm=4000 flags=aborted", "dwell sweep=1 leg=up point=1 rpm=3001 flags=-",
+    "dwell sweep=1 leg=down point=1 rpm=3500 flags=unsettled", "dwell sweep=1 leg=up point=2 rpm=4002 flags=-", "dwell sweep=2 leg=up point=1 rpm=2999 flags=-"]) {
+    addDwell(retried, parseLine(text));
+  }
+  check("run: the table's groups, up legs before down, a point retried beside its first attempt",
+    dwellGroups(retried.dwells, "2").map((group) => [group.title, group.rows.map((row) => row.rpm)]),
+    [["Sweep 1 of 2, up leg", [3000, 3001, 4000, 4002]], ["Sweep 1 of 2, down leg", [3500]], ["Sweep 2 of 2, up leg", [2999]]]);
+  check("run: a group's title without the count of sweeps", dwellGroups(retried.dwells, "-")[0].title, "Sweep 1, up leg");
+  const ID = "2026-12-06_1510_p08a";
+  check("run: Retry's line, the id for an interrupted experiment, inspected=yes only when ticked",
+    [retryCommand("waiting", ID, false).line, retryCommand("waiting", ID, true).line, retryCommand("interrupted", ID, false).line, retryCommand("interrupted", ID, true).line],
+    ["experiment retry", "experiment retry inspected=yes", `experiment retry id=${ID}`, `experiment retry id=${ID} inspected=yes`]);
+  check("run: the note's room, from the 200-byte line", NOTE_LONGEST, 179);
+  check("run: a note trimmed; 179 characters sent, 180 refused in characters; empty or not ASCII refused", [
+    noteCommand("  a gust from the door  ").line,
+    noteCommand("x".repeat(179)).line.length,
+    noteCommand("x".repeat(180)).refusal,
+    noteCommand("   ").refusal,
+    noteCommand("caf\u00e9").refusal,
+  ], ["experiment note text=a gust from the door", 200, "the note has 180 characters, and at most 179 fit in a line", "the note is empty", "printable ASCII only"]);
+  check("run: the note's room in words", [noteRoom("abc"), noteRoom("x".repeat(181))], ["3 of 179 characters.", "181 characters: 2 more than fit in a line."]);
+  check("run: the heartbeat in words, by the clients connected", [heartbeatWords(1), heartbeatWords(3), heartbeatWords(null)], [
+    "This page is the only client: closing or reloading it, locking the phone or carrying it out of range stops the run. Keep this screen on and this page in front.",
+    "3 clients are connected: the run stops when the last of them leaves. Keep this screen on and this page in front all the same.",
+    "The run stops when its last page or console leaves: keep this screen on and this page in front.",
+  ]);
+  check("run: the banner as the board wrote it, else the stop in words",
+    [bannerWords(BANNER, "watch_thrust", "-48.0"), bannerWords("-", "client", "browser2"), bannerWords("-", "overspeed", "14420"), bannerWords("-", "-", "-")],
+    [BANNER, "Stopped by browser2.", "Stopped by the stand: overspeed, 14420.", "Stopped: the stand gave no reason; the notices may say more."]);
+  check("run: an end in words, with the stand's own; nothing for a run", [outcomeWords("done", "-", "-"), outcomeWords("ended", BANNER, "the card failed"), outcomeWords("running", "-", "-")], [
+    "Every sweep ran to its end.",
+    `It ended before its last sweep: by End, or by a card that failed. The stand said: the card failed. Its last stop: ${BANNER}`,
+    "",
+  ]);
+  check("run: what a confirmation says", [confirmWords("retry", "waiting", false, false), confirmWords("retry", "interrupted", true, false), confirmWords("retry", "waiting", false, true)], [
+    "Retry the stopped sweep from its start? The motor turns: the cage closed, eye protection on, nobody in the rotor's plane.",
+    "Retry the interrupted sweep from its start? The stand asks for the propeller's inspection first:",
+    "Retry the stopped sweep from its start? A rehearsal: the motor never turns.",
+  ]);
+  const running = parseLine("ok experiment state id=x state=running kind=propeller name=p stop_reason=- stop_value=- text=-");
+  check("run: a rehearsal on the board's word alone, never on the id", [
+    rehearsalOf(running, parseLine("status experiment=x flags=watch_armed,dry_run"), "x", []),
+    rehearsalOf(running, parseLine("status experiment=y flags=dry_run"), "x", []),
+    rehearsalOf(parseLine("ok experiment state id=x state=done dry_run=yes"), null, "x", []),
+    rehearsalOf(null, null, "x", [dwellOf(parseLine("dwell sweep=1 leg=up point=1 flags=unsettled,dry_run"))]),
+    rehearsalOf(parseLine("ok experiment state id=2026-12-06_1510_dry_p08a state=running"), parseLine(STATUS), "2026-12-06_1510_dry_p08a", [dwell]),
+  ], [true, false, true, true, false]);
+  check("run: an axis's ticks, 1, 2 or 5 times a power of ten, at most 5 steps apart",
+    [niceScale(3000, 14000, 5).ticks, niceScale(0, 90, 5).ticks, niceScale(-0.05, 0.08, 5).ticks, niceScale(45.2, 78.9, 5).ticks, niceScale(68.5, 68.5, 5).ticks],
+    [[0, 5000, 10000, 15000], [0, 20, 40, 60, 80, 100], [-0.05, 0, 0.05, 0.1], [40, 50, 60, 70, 80], [64, 66, 68, 70, 72]]);
+  check("run: a tick's label", [tickText(15000, 5000), tickText(-0.05, 0.05), tickText(0, 0.05), tickText(68, 2)], ["15,000", "-0.05", "0.00", "68"]);
+}
+
 function connectionTests() {
   const route = (text, asked) => routeLine(parseLine(text), asked);
   check("ok or error naming the command in flight: its answer", [route("ok get kv=2900", "get"), route("error card code=busy text=x", "card")], ["answer", "answer"]);
@@ -284,6 +363,7 @@ async function main() {
     connectionTests();
     setupTests();
     experimentsTests();
+    runTests();
     await queueTests();
   } catch (error) {
     check(`the tests ran to their end (${error})`, false, true);

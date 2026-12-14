@@ -1,4 +1,4 @@
-# propeller_prober: ESP-IDF v5.5.6 settings for the FireBeetle 2 ESP32-P4 (DFR1237).
+# propeller_prober: ESP-IDF v5.5.5 settings for the FireBeetle 2 ESP32-P4 (DFR1237).
 #
 # **Check that a change here took** in the generated sdkconfig,
 # target/riscv32imafc-esp-espidf/release/build/esp-idf-sys/<hash>/out/sdkconfig.

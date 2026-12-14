@@ -16,7 +16,7 @@ build-std = ["std", "panic_abort"]
 [env]
 MCU = "esp32p4"
 # The release the esp-idf crates track, which the FireBeetle's P4 has run.
-ESP_IDF_VERSION = "tag:v5.5.6"
+ESP_IDF_VERSION = "tag:v5.5.5"
 # One ESP-IDF install under ~/.espressif, shared by every checkout.
 ESP_IDF_TOOLS_INSTALL_DIR = "global"
 ESP_IDF_SDKCONFIG_DEFAULTS = { value = "sdkconfig.defaults", relative = true }

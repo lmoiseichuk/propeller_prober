@@ -32,12 +32,13 @@
 //!   that bus;
 //! - **the load cell's thread** ([`cell`]): the HX711.
 //!
-//! **One core.** The P4 runs on its first core alone (sdkconfig.defaults).
-//! With both, the cache maintenance around every DMA transfer (the C6's SDIO
-//! link, the card, the microphones) let a core read another line's bytes for
-//! an address whose memory was right: the corruption Wi-Fi traffic brought
-//! (components/cache_guard). The priorities above now decide alone what
-//! runs: the DShot line's first, the tower's, the microphones', the cell's,
+//! **One core, for now.** The P4 runs on its first core alone
+//! (sdkconfig.defaults). With both, the stand's first board read wrong bytes
+//! for memory that was right under Wi-Fi traffic (components/cache_guard):
+//! that board's silicon, as a second board of the same revision showed by
+//! running two cores clean. One core stays until two have been soaked on the
+//! stand's board. The priorities above decide alone what runs: the DShot
+//! line's first, the tower's, esp_hosted's, the microphones', the cell's,
 //! the main loop's.
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.

@@ -93,10 +93,15 @@ The experiments: their setup (`experiment new`, `set`, `draft`, `check`, `list`)
 which today makes the experiment's folder and journal, records and saves its silence, and ends
 (the sweeps come next); the pages' Set up, Run and Experiments views; and the host's analyzer.
 
-**The P4 runs on one core.** On two, sustained Wi-Fi sending brought the board down within
-minutes, the CPU reading wrong bytes for memory that was right; on one, 21 minutes of the heaviest
-load ran clean: 78 card downloads at 546 KB/s beside a WebSocket client, then 750 MB from RAM at
-1.2 MB/s (firmware/components/cache_guard says how it was found). Downloads from the card keep
+**The P4 runs on one core, for now.** On two, sustained Wi-Fi traffic brought the first board
+down within minutes, the CPU reading wrong bytes for memory that was right
+(firmware/components/cache_guard says how that was found). It was that board's silicon: a second
+board of the same revision ran the same two-core load clean, bare and with the first board's
+card, shield and supply, while the first failed with the second's card, with none, and at lower
+radio power. The second board is the stand's now. One core hid the fault (21 minutes of the
+heaviest load clean on the bad board: 78 card downloads at 546 KB/s beside a WebSocket client,
+then 750 MB from RAM at 1.2 MB/s) and stays until two cores have been soaked on the new board.
+The Wi-Fi runs ESP-Hosted 3.1.0, on the P4 and on the C6 alike. Downloads from the card keep
 their pacing of about 500 KB/s for now. The microphones' buses run only while an experiment, a
 `record` or a probe needs them. The other two microphones and the motor's first runs follow. The figures come from datasheets,
 sellers' listings, a few measurements and computation; what is still to measure is in

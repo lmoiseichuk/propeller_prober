@@ -281,11 +281,15 @@ impl Parameters {
             }
             "dshot_frames_per_s" => self.dshot_frames_per_s = take_whole(text)?,
             "cell_rating_g" => {
-                self.cell_rating_g = take_real(text)?;
-                // A new cell needs a new calibration (protocol.md).
-                self.counts_per_gram = None;
-                self.empty_counts = None;
-                self.moving_mass_g = None;
+                let rating = take_real(text)?;
+                // A new cell needs a new calibration (protocol.md): cleared by a change only,
+                // so that setting the rating already in use, as a page's form may, keeps it.
+                if rating != self.cell_rating_g {
+                    self.counts_per_gram = None;
+                    self.empty_counts = None;
+                    self.moving_mass_g = None;
+                }
+                self.cell_rating_g = rating;
             }
             "counts_per_gram" => self.counts_per_gram = Some(take_real(text)?),
             "empty_counts" => self.empty_counts = Some(take_real(text)?),

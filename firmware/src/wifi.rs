@@ -582,6 +582,16 @@ pub fn restart_pending() -> bool {
     }
 }
 
+/// Whether the passphrase kept for the next restart differs from the one this boot runs with:
+/// `wifi status` says so while a restart is pending, and never shows either. Reads NVS.
+pub fn passphrase_changes() -> bool {
+    let boot = take(&BOOT_SETTINGS).clone();
+    match boot {
+        Some(boot) => Settings::load().passphrase != boot.passphrase,
+        None => false,
+    }
+}
+
 /// Publish a change of the status, made by `change` under the lock.
 fn publish(change: impl FnOnce(&mut Status)) {
     let mut status = take(&STATUS);

@@ -1747,16 +1747,31 @@ fn set(stand: &mut Stand, rest: &str) {
             return;
         }
     }
-    stand.parameters = trial;
+    // `replace` puts the trial in and answers the parameters as they were.
+    let before = std::mem::replace(&mut stand.parameters, trial);
     for (name, _) in &fields {
         if !stand.set_since_boot.iter().any(|known| known == name) {
             stand.set_since_boot.push(name.to_string());
         }
     }
-    let shown: Vec<String> = fields
+    let mut shown: Vec<String> = fields
         .iter()
         .map(|(name, _)| format!("{name}={}", stand.parameters.get(name).unwrap_or_default()))
         .collect();
+    // A change of `cell_rating_g` clears the calibration (parameters.rs): the reply names each
+    // value it cleared, after the ones set, so that a page or a script sees what was lost.
+    let calibration = [
+        ("counts_per_gram", before.counts_per_gram.is_some(), stand.parameters.counts_per_gram.is_some()),
+        ("empty_counts", before.empty_counts.is_some(), stand.parameters.empty_counts.is_some()),
+        ("moving_mass_g", before.moving_mass_g.is_some(), stand.parameters.moving_mass_g.is_some()),
+    ];
+    for (name, was_set, is_set) in calibration {
+        // `*field`: the field is a `&str` in a borrowed tuple, compared as the text it is.
+        let named = fields.iter().any(|(field, _)| *field == name);
+        if was_set && !is_set && !named {
+            shown.push(format!("{name}={}", stand.parameters.get(name).unwrap_or_default()));
+        }
+    }
     lines::ok("set", &shown.join(" "));
 }
 
@@ -2180,18 +2195,37 @@ fn wifi_status() {
         lines::error("wifi", "busy", "the Wi-Fi's thread did not start");
         return;
     };
-    let pending = match wifi::restart_pending() {
+    let pending = wifi::restart_pending();
+    let pending_word = match pending {
         true => "yes",
         false => "no",
     };
-    let fields = format!(
-        "status name={} channel={} power_dbm={} address={} restart_pending={pending} state={}",
+    let mut fields = format!(
+        "status name={} channel={} power_dbm={} address={} restart_pending={pending_word} state={}",
         Maybe(status.name),
         status.channel,
         status.power_dbm,
         status.address,
         status.state.word()
     );
+    // While a restart is pending, the settings kept for it too, so that a page reloaded
+    // meanwhile shows what the restart will take, and can undo it: the passphrase never, only
+    // whether it changes.
+    if pending {
+        let kept = wifi::Settings::load();
+        let kept_name = match kept.network_name() {
+            Some(name) => name,
+            None => "-".to_string(),
+        };
+        let passphrase_changes = match wifi::passphrase_changes() {
+            true => "yes",
+            false => "no",
+        };
+        fields.push_str(&format!(
+            " kept_name={kept_name} kept_channel={} kept_power_dbm={} kept_address={} passphrase_changes={passphrase_changes}",
+            kept.channel, kept.power_dbm, kept.address
+        ));
+    }
     lines::ok("wifi", &fields);
 }
 

@@ -522,6 +522,22 @@ impl Recorder {
     }
 }
 
+/// **Whether a position's microphone reads only zeros**, or one value on
+/// every sample, by its bus's latest whole second: the two verdicts a
+/// recording's `microphone_silent` warning names ([`report`]), for
+/// `experiment check`'s warning of the same name. A bus that is not running,
+/// or not judged yet, is not called silent: `probe` and the `microphone`
+/// warning speak of it.
+pub fn silent(position: &str) -> bool {
+    let Some(bus) = bus_of(position) else {
+        return false;
+    };
+    match microphone::status(bus as u8).verdict {
+        Some(Verdict::Zeros { .. }) | Some(Verdict::Stuck(_)) => true,
+        Some(Verdict::Live) | Some(Verdict::OneSigned) | None => false,
+    }
+}
+
 /// **The probe of one of [`PARTS`]**: its bus's self-test.
 pub fn probe(part: &str) -> Option<String> {
     let position = match part.strip_prefix("microphone_") {

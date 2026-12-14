@@ -5,7 +5,8 @@
 //!
 //! What runs, and where:
 //! - **the main loop**, here: the console, the motor's states and limits, the
-//!   lines, about once a millisecond ([`console::Stand::pass`]);
+//!   experiment's setup ([`sequencer`]), the lines, about once a millisecond
+//!   ([`console::Stand::pass`]);
 //! - **the bus's thread** ([`sensors`]), on the first core, where it makes
 //!   the internal I2C bus: the INA226, the room's air, the BNO055's sleep
 //!   and the probes of them;
@@ -46,6 +47,7 @@ mod parameters;
 mod readings;
 mod recorder;
 mod sensors;
+mod sequencer;
 mod telnet;
 mod tower;
 mod wav;

@@ -325,10 +325,13 @@ value shown taken back unchanged.
 | `struct Checked { findings, plan: Option<Plan>, weighed_mass_g: Option<f32> }` | the answer |
 | `Checked::refusals`, `warnings`, `lines`, `reply_fields`, `start_refusal` | the counts, the `check` lines, the `ok experiment check` fields, and Start's refusal (`no_clock`, `no_card`, `card_full`, else `refused`) |
 | `fn check(&Setup, &RunParameters, &Board) -> Checked` | the check |
+| `struct Limits { supply_top_rpm: Option<f32>, strength_limit_rpm: Option<f32>, ceiling_rpm: f32, range_thrust_g: Option<f64>, force_thrust_g: Option<f64> }`, `Limits::reply_fields` | the setup page's limits, after the counts in `ok experiment check`: `supply_top_rpm=<n> strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x>`, `-` for one not known |
+| `fn limits(&Setup, &RunParameters, &Board) -> Limits` | the board's unloaded top speed, the propeller's strength limit, `speed_cap_rpm` (the top × 1.03) × `throttle_margin`, and the range rule's and the force stop's thrusts: `range_percent` and `force_limit_percent` of `cell_rating_g`, each plus `moving_mass_g` |
 
 Tests: each refusal and each warning from a minimal case, a field just outside its range
 included; the counts in the reply; a dry run's two waived refusals (calibration, `pole_pairs`) as
-notes, every other refusal standing.
+notes, every other refusal standing; the example's limits (26,059, 14,853 and 17,304 RPM, 135 and
+155 g), each following the top and the parameters, and `-` for one that cannot be known.
 
 ## B, the run's rules
 
@@ -507,7 +510,7 @@ speed refused inside a run say what motor.rs answered and ask for no inspection.
 | Caller | Calls |
 |---|---|
 | plan | points (`legs`) |
-| check | points, plan, strength, draft (`material`, `is_name`) |
+| check | points, plan, strength, draft (`material`, `is_name`), sequence (`SPEED_CAP_SHARE`) |
 | draft | strength (`Material`) |
 | record | window (`six_significant_digits`), files (`csv_field`, `redact`) |
 | files | record (the column tables, for README.txt) |
@@ -535,6 +538,7 @@ is made, with its reason.
 | **A leg turned by a rule still coasts and zeros**, as the zero line needs that zero | `Sequence` |
 | **The running marker**, experiments/running.txt, written at Start and removed last at the end, by which the boot finds an interrupted experiment without reading every folder | `files::RUNNING_MARKER`, `Order::RemoveMarker` |
 | **`experiment show`** and its `item draft` lines, the board's draft the one copy, each value shown exactly as it reads back | `draft::show`, `draft::value` |
+| **The setup page's limits** in `ok experiment check`, after the counts: `supply_top_rpm`, `strength_limit_rpm`, `ceiling_rpm`, `range_thrust_g`, `force_thrust_g`, so that the page holds none of the rules behind them | `check::Limits`, `check::limits` |
 | **An order motor.rs refuses inside a run** -- an arming, a speed -- makes the run wait with no inspection asked, and after a refused speed the frames are stopped | `MotorSeen::arm_failed`, `MotorSeen::speed_failed`, `WaitReason::NotArmed`, `WaitReason::SpeedRefused` |
 | **`event kind=stopped`** carries the stopped page's sentence, made once, to every client and events.csv | banner.rs, `EventKind::Stopped`, `Page::Stopped` |
 | **End while running**: a client's stop first, then ended at once | `Sequence::end` |

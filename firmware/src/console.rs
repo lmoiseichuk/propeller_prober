@@ -40,6 +40,7 @@ use crate::parameters::{self, Parameters};
 use crate::readings::{self, CellSample, EscPacket, Ina226Result};
 use crate::recorder::{self, Recorder};
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
+use crate::sequencer::{self, Sequencer};
 use crate::tower::{self, LineSums};
 use crate::web::{self, ClientId, Recipients};
 use crate::wifi::{self, Wifi};
@@ -296,6 +297,8 @@ pub struct Stand {
     set_since_boot: Vec<String>,
     /// `restart` answered, waiting for the recorder and the card's jobs.
     restart_pending: bool,
+    /// The experiment: its draft and the `experiment` commands (sequencer.rs).
+    sequencer: Sequencer,
 }
 
 impl Stand {
@@ -386,6 +389,7 @@ impl Stand {
             config_settled: false,
             set_since_boot: Vec::new(),
             restart_pending: false,
+            sequencer: Sequencer::new(),
         }
     }
 
@@ -608,6 +612,8 @@ impl Stand {
 
         self.watch_card();
         self.take_config();
+        // A `set ... copy_points=yes` answered once the card's thread has read its base.
+        self.sequencer.pass(now);
         self.recorder.pass(now, self.card_jobs.as_ref());
         // The card back to downloads once the recorder has done with it
         // (`record` holds it: web.rs, "the card"). Given back once: each hold
@@ -980,7 +986,7 @@ impl Stand {
         self.status_sequence = self.status_sequence.wrapping_add(1);
         lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
-             state={} experiment=- experiment_state=idle phase=- sweep=- sweeps=- leg=- point=- points=- \
+             state={} experiment={} experiment_state={} phase=- sweep=- sweeps=- leg=- point=- points=- \
              remaining_s=- target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
              esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule=- \
              watch_percent=- clients={} flags={}",
@@ -990,6 +996,9 @@ impl Stand {
             Maybe(self.motor.supply_setting_v),
             Maybe(supply_top_rpm),
             self.motor.state.name(),
+            // The experiment and its state, as `experiment state` gives them (sequencer.rs).
+            Maybe(self.sequencer.experiment()),
+            self.sequencer.state().word(),
             Maybe(speed.then_some(self.motor.target_rpm.round() as i64)),
             Maybe(rpm),
             self.motor.throttle,
@@ -1181,8 +1190,9 @@ impl Stand {
 
 // --- the commands -------------------------------------------------------------
 
-/// The table garden's `terminal::dispatch` runs; `help` lists it.
-static COMMANDS: [Command<Stand>; 25] = [
+/// The table garden's `terminal::dispatch` runs; `help` lists it. The count
+/// in its type is the compiler's check that a row added is a row counted.
+static COMMANDS: [Command<Stand>; 26] = [
     command("arm", "", "zero throttle for arm_ms, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -1219,6 +1229,12 @@ static COMMANDS: [Command<Stand>; 25] = [
         "list folder=<path> | get path=<path> | delete path=<path>",
         "the card's files: list a folder; send a file as file_data lines; delete a file or a folder",
         file_command,
+    ),
+    command(
+        "experiment",
+        sequencer::USAGE,
+        "the experiment's setup: a new draft; its fields, all or none; the draft; its findings and plan; the experiments on the card; the run's state",
+        experiment,
     ),
     command("clients", "", "the live clients", clients),
     command(
@@ -1722,8 +1738,9 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "reset_reason" => restart::reset_reason_name().to_string(),
         "clock" => stand.clock_text(lines::now_us()),
         "card_free_mb" => Maybe(stand.card.free_mb()).to_string(),
-        "experiment" => "-".to_string(),
-        "experiment_state" => "idle".to_string(),
+        // As `experiment state` and the status line give them (sequencer.rs).
+        "experiment" => Maybe(stand.sequencer.experiment()).to_string(),
+        "experiment_state" => stand.sequencer.state().word().to_string(),
         _ => return None,
     };
     Some(text)
@@ -1980,6 +1997,15 @@ fn file_command(stand: &mut Stand, rest: &str) {
             return;
         }
     };
+    // Never the experiment that runs or waits, nor a folder holding it
+    // (protocol.md): the sequencer knows which that is, and before Start
+    // exists there is none.
+    if action == "delete" {
+        if let Some(why) = stand.sequencer.delete_refused(&path) {
+            lines::error("file", "experiment_running", &why);
+            return;
+        }
+    }
     if let Some(why) = card_busy(stand) {
         lines::error("file", "busy", why);
         return;
@@ -2014,6 +2040,24 @@ fn file_command(stand: &mut Stand, rest: &str) {
             web::release_card();
         }
     });
+}
+
+/// **`experiment new|set|draft|check|list|state`** (protocol.md, "Commands"):
+/// the sequencer's (sequencer.rs). The Stand's fields are this module's, so
+/// this lends it the few it reads, for this one command; each is a separate
+/// field, so the borrows of them and of `stand.sequencer` do not overlap.
+fn experiment(stand: &mut Stand, rest: &str) {
+    let context = sequencer::Context {
+        parameters: &stand.parameters,
+        config: &stand.config,
+        card: stand.card,
+        card_jobs: stand.card_jobs.as_ref(),
+        card_busy: card_busy(stand),
+        wall: stand.wall,
+        supply_setting_v: stand.motor.supply_setting_v,
+        weighed_mass_g: stand.cell.weighed_mass_g(&stand.parameters),
+    };
+    stand.sequencer.command(rest, &context);
 }
 
 /// Why the card must not take new work now, if it must not: a recording, a

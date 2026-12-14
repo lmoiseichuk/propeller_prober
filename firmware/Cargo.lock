@@ -644,6 +644,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "experiment"
+version = "0.1.0"
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -682,6 +686,7 @@ dependencies = [
  "clock",
  "embuild",
  "esp-idf-svc",
+ "experiment",
  "flate2",
  "machine",
  "mipidsi",

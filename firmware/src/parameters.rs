@@ -5,6 +5,8 @@
 //! `set` name them. The kept ones ([`crate::config::KEPT`]) load from the
 //! card's config.json at boot, and `save` writes them there.
 
+use experiment::draft::DWELL_S;
+
 /// Why a `set` was refused: the error's code and its words.
 pub type Refusal = (&'static str, String);
 
@@ -67,7 +69,11 @@ pub const RULES: &[Rule] = &[
     // 0 (a status line only when asked), or 100 to 10,000.
     Rule { name: "status_period_ms", takes: Takes::Choice("0|100-10000"), disarmed: false },
     Rule { name: "kv", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
-    Rule { name: "dwell_s", takes: Takes::Whole(1, 600), disarmed: false },
+    // The dwell a new draft starts with: the draft's own range, 5 to 30 s (protocol.md, "Steps";
+    // the microphones' buffers hold 30 s), read from the experiment crate so that it is written
+    // once. `start()` and `end()` are `const fn`s, so a constant may call them, and `*` copies
+    // the number out of the reference each answers.
+    Rule { name: "dwell_s", takes: Takes::Whole(*DWELL_S.start(), *DWELL_S.end()), disarmed: false },
     Rule { name: "microphones", takes: Takes::Positions, disarmed: false },
     Rule { name: "watch_thrust_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
     Rule { name: "watch_power_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },

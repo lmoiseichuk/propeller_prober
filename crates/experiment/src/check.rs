@@ -32,6 +32,12 @@
 //! hands it back to `draft::set` on a copy, so that a draft read back from a config.json is held
 //! to exactly the ranges a typed one is, written once.
 //!
+//! **The setup page's limits** ([`limits`]) travel in the same reply, after the counts: the
+//! supply's unloaded top speed, the propeller's strength limit, the unloaded speed the throttle
+//! ceiling allows, and the thrusts at which the range rule and the force stop act (protocol.md,
+//! "The pages", `/setup`). They are worked here so that the page holds none of the rules behind
+//! them: the speed cap's 1.03, the throttle's margin, the two percentages of the cell's rating.
+//!
 //! The texts are plain ASCII, as every line is: "C" for °C, "g/cm3" for g/cm³.
 
 use std::fmt::Display;
@@ -39,6 +45,7 @@ use std::fmt::Display;
 use crate::draft;
 use crate::plan::{self, Plan};
 use crate::points::{self, Legs};
+use crate::sequence::SPEED_CAP_SHARE;
 use crate::strength;
 use crate::types::{Kind, Position, Refusal, RunParameters, Setup};
 
@@ -268,6 +275,107 @@ impl Checked {
             }
         }
         count
+    }
+}
+
+/// **The limits the setup page shows beside the findings**, each `None` where it cannot be known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// kv × the supply's voltage, the unloaded top speed, as [`Board::supply_top_rpm`] has it;
+    /// `None` while the INA226 reads nothing.
+    pub supply_top_rpm: Option<f32>,
+    /// The propeller's strength limit (readme.md, "Printed-propeller strength"); `None` in a
+    /// baseline, or for a propeller whose diameter is not set.
+    pub strength_limit_rpm: Option<f32>,
+    /// **The unloaded speed the throttle ceiling allows**, `speed_cap_rpm` × `throttle_margin`
+    /// (protocol.md, "The pages", `/setup`), with the speed cap Start will set: the top × 1.03.
+    pub ceiling_rpm: f32,
+    /// **The thrust at which the range rule turns an up leg**: the cell's net load, |thrust −
+    /// `moving_mass_g`|, passes `range_percent` of `cell_rating_g` (protocol.md, "The range
+    /// rule"), so the thrust is that share plus the moving mass. `None` without the calibration,
+    /// which gives the moving mass.
+    pub range_thrust_g: Option<f64>,
+    /// **The thrust at which the force stop stops the motor**: the same net load past
+    /// `force_limit_percent` of `cell_rating_g` (protocol.md, "Limits").
+    pub force_thrust_g: Option<f64>,
+}
+
+impl Limits {
+    /// **The reply's fields** after [`Checked::reply_fields`]: `supply_top_rpm=<n>
+    /// strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x>`, `-` for a
+    /// value not known.
+    ///
+    /// The speeds are whole RPM: `supply_top_rpm` and the ceiling rounded to the nearest, as `get
+    /// supply_top_rpm` gives the one, and the strength limit rounded down, the side of it the top
+    /// must stay on, as the `strength` refusal words it. The thrusts are given to 0.01 g, as the
+    /// weighed mass is in the same reply.
+    pub fn reply_fields(&self) -> String {
+        let supply_top_rpm = match self.supply_top_rpm {
+            Some(rpm) => whole(rpm),
+            None => "-".to_string(),
+        };
+        let strength_limit_rpm = match self.strength_limit_rpm {
+            Some(rpm) => format!("{}", rpm.floor() as i64),
+            None => "-".to_string(),
+        };
+        format!(
+            "supply_top_rpm={supply_top_rpm} strength_limit_rpm={strength_limit_rpm} \
+             ceiling_rpm={} range_thrust_g={} force_thrust_g={}",
+            whole(self.ceiling_rpm),
+            hundredths(self.range_thrust_g),
+            hundredths(self.force_thrust_g)
+        )
+    }
+}
+
+/// **The setup page's limits** for `setup`, with the parameters in use and the board as it is.
+pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limits {
+    // The limit only a propeller has, and only once its diameter is known.
+    let strength_limit_rpm = match (setup.kind, setup.propeller.diameter_mm) {
+        (Kind::Propeller, Some(diameter_mm)) => Some(strength::speed_limit_rpm(
+            diameter_mm,
+            draft::material(&setup.propeller),
+        )),
+        _ => None,
+    };
+    // The speed cap as Start sets it (sequence.rs, the arming), times the margin the throttle
+    // ceiling allows for the load's I × R drop (protocol.md, "The supply").
+    let speed_cap_rpm = setup.points.top_rpm * SPEED_CAP_SHARE;
+    let ceiling_rpm = speed_cap_rpm * parameters.throttle_margin;
+    // Both thrusts are a share of the cell's rating plus the moving mass, which the calibration
+    // gives: without it, neither rule can act (turning.rs; motor.rs's force stop), and neither
+    // thrust is known.
+    let (range_thrust_g, force_thrust_g) = match parameters.moving_mass_g {
+        Some(moving_mass_g) => {
+            let range_g = share_of_rating_g(parameters.range_percent, parameters);
+            let force_g = share_of_rating_g(parameters.force_limit_percent, parameters);
+            (
+                Some(range_g + moving_mass_g as f64),
+                Some(force_g + moving_mass_g as f64),
+            )
+        }
+        None => (None, None),
+    };
+    Limits {
+        supply_top_rpm: board.supply_top_rpm,
+        strength_limit_rpm,
+        ceiling_rpm,
+        range_thrust_g,
+        force_thrust_g,
+    }
+}
+
+/// `percent` of `cell_rating_g`, in g, multiplied before it is divided, as turning.rs works the
+/// range rule's load, so that the defaults' 90 % of 100 g is exactly 90 g.
+fn share_of_rating_g(percent: f32, parameters: &RunParameters) -> f64 {
+    percent as f64 * parameters.cell_rating_g as f64 / 100.0
+}
+
+/// A thrust to 0.01 g, or `-`.
+fn hundredths(value: Option<f64>) -> String {
+    match value {
+        Some(value) => format!("{value:.2}"),
+        None => "-".to_string(),
     }
 }
 

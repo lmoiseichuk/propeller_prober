@@ -40,6 +40,11 @@ mipidsi = "=0.10.0"
 # the desktop with Python's zipfile; pack.rs streams the card's files through it.
 pack = { path = "../crates/pack" }
 
+# The experiment's rules without the hardware (protocol.md, "An experiment"):
+# the setup's fields, the check's findings, the plan and the files' formats,
+# tested on the desktop; sequencer.rs runs the `experiment` commands on them.
+experiment = { path = "../crates/experiment" }
+
 [build-dependencies]
 # Passes the link arguments esp-idf-sys computed on to this binary.
 embuild = "0.33"

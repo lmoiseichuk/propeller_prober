@@ -100,8 +100,9 @@ const SETTINGS_V: [&str; 5] = ["5", "9", "12", "15", "20"];
 const CHARGER_CURRENT_MA: &str = "3000";
 
 /// A config.json larger than this is not one: refused after reading one byte
-/// more than this, so that a huge file cannot fill the memory at boot.
-const LARGEST_FILE: usize = 16 * 1024;
+/// more than this, so that a huge file cannot fill the memory at boot. The
+/// same bound holds an experiment's config.json, which sequencer.rs reads.
+pub const LARGEST_FILE: usize = 16 * 1024;
 
 /// The most values a config.json may hold, a bound on what its parse
 /// allocates whatever the bytes are: the file the device page writes holds
@@ -265,6 +266,45 @@ impl Config {
         }
     }
 
+    /// **The motor's lowest steady speed**, config.json's
+    /// `motor.lowest_steady_rpm`, measured at bring-up: `experiment check`
+    /// warns of a start below 1.2 times it. `None` until the file holds it as
+    /// a number.
+    pub fn lowest_steady_rpm(&self) -> Option<f32> {
+        let section = match member(&self.top, "motor") {
+            Some(Json::Object(section)) => section,
+            _ => return None,
+        };
+        match member(section, "lowest_steady_rpm") {
+            Some(Json::Number(text)) => finite_number(text),
+            _ => None,
+        }
+    }
+
+    /// **The stand's modes**, config.json's `stand.modes_hz`, in Hz, from the
+    /// tap test: `experiment check` warns of a point near one. Empty until the
+    /// file holds them; an item that is not a number is passed over, as no
+    /// mode at all.
+    pub fn modes_hz(&self) -> Vec<f32> {
+        let mut modes_hz = Vec::new();
+        let section = match member(&self.top, "stand") {
+            Some(Json::Object(section)) => section,
+            _ => return modes_hz,
+        };
+        let items = match member(section, "modes_hz") {
+            Some(Json::Array(items)) => items,
+            _ => return modes_hz,
+        };
+        for item in items {
+            if let Json::Number(text) = item {
+                if let Some(mode_hz) = finite_number(text) {
+                    modes_hz.push(mode_hz);
+                }
+            }
+        }
+        modes_hz
+    }
+
     /// A member of `parameters`.
     fn parameter(&self, name: &str) -> Option<&Json> {
         match member(&self.top, "parameters") {
@@ -344,8 +384,9 @@ pub fn save(parameters: &Parameters, kv_source: &str) -> Result<Saved, String> {
 
 /// A file's bytes, at most one more than [`LARGEST_FILE`]: enough to tell a
 /// file that is too large, without reading all of it. `take` wraps the file in
-/// a reader that ends after that many bytes.
-fn read_limited(file_path: &str) -> io::Result<Vec<u8>> {
+/// a reader that ends after that many bytes. Runs on the card's thread, for
+/// the device's config.json and for an experiment's (sequencer.rs).
+pub fn read_limited(file_path: &str) -> io::Result<Vec<u8>> {
     let file = File::open(file_path)?;
     let mut bytes = Vec::new();
     file.take(LARGEST_FILE as u64 + 1).read_to_end(&mut bytes)?;
@@ -530,6 +571,15 @@ fn parameter_value(text: &str) -> Json {
 /// A number value from its text, for the defaults above.
 fn number(text: &str) -> Json {
     Json::Number(text.to_string())
+}
+
+/// **A JSON number's text as an `f32`**, or `None` when it is out of
+/// `f32`'s reach: `parse` reads `1e999` as infinity, which no measurement is.
+fn finite_number(text: &str) -> Option<f32> {
+    match text.parse::<f32>() {
+        Ok(value) if value.is_finite() => Some(value),
+        _ => None,
+    }
 }
 
 /// One word of letters, digits and `-_.:+`: what `kv_source` may hold, as it

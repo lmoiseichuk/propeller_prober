@@ -842,11 +842,80 @@ fn start_names_the_clock_the_card_and_its_space_else_refused() {
     );
 }
 
+// --- the setup page's limits --------------------------------------------------------------------
+
+/// **The example's limits on a good bench**: `supply_top_rpm` as the board read it; the strength
+/// limit of a 100 mm PLA propeller, 14,853 RPM, rounded down as the `strength` refusal has it; the
+/// ceiling, 14,000 × 1.03 × 1.2 = 17,304 RPM; and the range rule's and the force stop's thrusts,
+/// 90 and 110 g of the 100 g cell, each plus the 45 g moving mass.
+#[test]
+fn the_examples_limits_on_a_good_bench() {
+    let setup = fixtures::the_100_mm_example();
+    let limits = check::limits(&setup, &fixtures::calibrated(), &a_good_bench());
+    assert_eq!(limits.supply_top_rpm, Some(26_059.0));
+    assert_eq!(
+        limits.strength_limit_rpm,
+        Some(experiment::strength::speed_limit_rpm(
+            100.0,
+            experiment::strength::PLA
+        ))
+    );
+    assert_eq!(limits.range_thrust_g, Some(135.0));
+    assert_eq!(limits.force_thrust_g, Some(155.0));
+    assert_eq!(
+        limits.reply_fields(),
+        "supply_top_rpm=26059 strength_limit_rpm=14853 ceiling_rpm=17304 range_thrust_g=135.00 \
+         force_thrust_g=155.00"
+    );
+}
+
+/// **The ceiling follows the top and the margin**: 10,000 × 1.03 × 1.5 = 15,450 RPM; and the
+/// thrusts follow the rating and the percentages: 80 % and 120 % of a 50 g cell, plus 45 g.
+#[test]
+fn the_limits_follow_the_top_and_the_parameters() {
+    let setup = the_example_with(&[("top_rpm", "10000")]);
+    let parameters = RunParameters {
+        throttle_margin: 1.5,
+        cell_rating_g: 50.0,
+        range_percent: 80.0,
+        force_limit_percent: 120.0,
+        ..fixtures::calibrated()
+    };
+    let limits = check::limits(&setup, &parameters, &a_good_bench());
+    assert_eq!(
+        limits.reply_fields(),
+        "supply_top_rpm=26059 strength_limit_rpm=14853 ceiling_rpm=15450 range_thrust_g=85.00 \
+         force_thrust_g=105.00"
+    );
+}
+
+/// **A limit that cannot be known is `-`**: no supply read, a baseline's strength limit, the
+/// thrusts without the calibration's moving mass; the ceiling is always known.
+#[test]
+fn the_limits_not_known_are_dashes() {
+    let no_supply = Board {
+        supply_top_rpm: None,
+        ..a_good_bench()
+    };
+    let limits = check::limits(&a_baseline(), &RunParameters::default(), &no_supply);
+    assert_eq!(
+        limits.reply_fields(),
+        "supply_top_rpm=- strength_limit_rpm=- ceiling_rpm=17304 range_thrust_g=- \
+         force_thrust_g=-"
+    );
+
+    // A propeller whose diameter is not set has no strength limit either.
+    let no_diameter = the_example_with(&[("diameter_mm", "-")]);
+    let limits = check::limits(&no_diameter, &fixtures::calibrated(), &a_good_bench());
+    assert_eq!(limits.strength_limit_rpm, None);
+    assert!(limits.reply_fields().contains(" strength_limit_rpm=- "));
+}
+
 /// **check.rs's interface, held still** (tests/types.rs says how): the findings, and the board's
 /// facts the firmware hands the check.
 #[test]
 fn check_keeps_its_signatures() {
-    use experiment::check::{self, Board, Checked, Conditions, Finding, Level};
+    use experiment::check::{self, Board, Checked, Conditions, Finding, Level, Limits};
     use experiment::{Position, Refusal, RunParameters, Setup};
     let _: [f32; 4] = [
         check::BASELINE_TOP_RPM,
@@ -871,6 +940,15 @@ fn check_keeps_its_signatures() {
     let _: fn(&Checked) -> Vec<String> = Checked::lines;
     let _: fn(&Checked) -> String = Checked::reply_fields;
     let _: fn(&Checked) -> Option<Refusal> = Checked::start_refusal;
+    let _: fn(&Setup, &RunParameters, &Board) -> Limits = check::limits;
+    let _: fn(&Limits) -> String = Limits::reply_fields;
+    let _ = Limits {
+        supply_top_rpm: Some(26_059f32),
+        strength_limit_rpm: None,
+        ceiling_rpm: 17_304f32,
+        range_thrust_g: Some(135f64),
+        force_thrust_g: None,
+    };
     let finding = Finding {
         level: Level::Refusal,
         code: "strength",

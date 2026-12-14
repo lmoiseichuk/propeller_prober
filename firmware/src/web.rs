@@ -169,19 +169,34 @@ const OPCODE_PING: u8 = 0x9;
 
 // --- who a line is for ---------------------------------------------------------------
 
-/// **One browser's session on the WebSocket**: its slot, 0 to 3, and its
-/// number, counted from 1 since boot, which names it, `browser<number>`
-/// (protocol.md: `usb`, `browser1` ...). `Copy`: two plain numbers.
+/// **One network client's session**: its slot, 0 to 3, its number, counted
+/// from 1 since boot, and its kind, which together name it, `browser<number>`
+/// or `telnet<number>` (protocol.md: `usb`, `browser1` ...). `Copy`: plain
+/// values.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ClientId {
     pub slot: usize,
     pub number: u32,
+    pub kind: Kind,
+}
+
+/// What kind of network client a session is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A browser on the WebSocket, `/ws`: lines in frames, pinged.
+    Browser,
+    /// A telnet console on port 23 (telnet.rs): plain lines, never pinged,
+    /// lost when its connection closes.
+    Telnet,
 }
 
 impl ClientId {
-    /// Its name in the lines: `browser3`.
+    /// Its name in the lines: `browser3`, `telnet4`.
     pub fn name(&self) -> String {
-        format!("browser{}", self.number)
+        match self.kind {
+            Kind::Browser => format!("browser{}", self.number),
+            Kind::Telnet => format!("telnet{}", self.number),
+        }
     }
 }
 
@@ -1016,7 +1031,7 @@ unsafe extern "C" fn open_session(request: *mut sys::httpd_req_t) -> sys::esp_er
         let Some(slot) = shared.clients.iter().position(|slot| slot.is_none()) else {
             return sys::ESP_FAIL;
         };
-        let id = ClientId { slot, number };
+        let id = ClientId { slot, number, kind: Kind::Browser };
         shared.clients[slot] = Some(Client {
             id,
             fd,
@@ -1298,7 +1313,10 @@ fn send_lines() {
             close_on_server(client, fd);
         }
         for batch in batches {
-            deliver(batch);
+            match batch.client.kind {
+                Kind::Browser => deliver(batch),
+                Kind::Telnet => deliver_telnet(batch),
+            }
         }
     }
 }
@@ -1328,14 +1346,22 @@ fn take_batches(shared: &mut Shared, ping: bool) -> Vec<Batch> {
                 break;
             };
             client.queued_bytes -= line.len();
-            push_frame(&mut bytes, OPCODE_TEXT, line.as_bytes());
+            match client.id.kind {
+                Kind::Browser => push_frame(&mut bytes, OPCODE_TEXT, line.as_bytes()),
+                // A telnet console takes the line as it is, ended by CR LF.
+                Kind::Telnet => {
+                    bytes.extend_from_slice(line.as_bytes());
+                    bytes.extend_from_slice(b"\r\n");
+                }
+            }
         }
         // The queue has drained: a later overflow is said again.
         let waiting = client.queued_bytes + bytes.len();
         if client.link_full == LinkFull::Said && waiting < DROP_ABOVE_BYTES / 2 {
             client.link_full = LinkFull::Clear;
         }
-        if ping {
+        // Only browsers are pinged: a telnet console has no pongs to give.
+        if ping && client.id.kind == Kind::Browser {
             push_frame(&mut bytes, OPCODE_PING, &[]);
         }
         if !bytes.is_empty() {
@@ -1501,6 +1527,101 @@ unsafe fn write_some(handle: sys::httpd_handle_t, fd: i32, bytes: &[u8]) -> Opti
     Some(sent_total)
 }
 
+/// **A telnet console's batch**, written from this thread straight to its
+/// socket: what the socket takes now, the rest kept for the next round.
+/// Written under the shared lock and only while the client is still in its
+/// slot: its reader takes it out of the slot before closing the socket, so
+/// the socket's number cannot belong to a newer connection meanwhile.
+fn deliver_telnet(batch: Batch) {
+    let written = {
+        let shared = lock();
+        let present = match shared.clients.get(batch.client.slot) {
+            Some(Some(open)) => open.id == batch.client && !open.closing,
+            _ => false,
+        };
+        match present {
+            // SAFETY: the client's own socket, open while it is in its slot.
+            true => unsafe { send_some(batch.fd, &batch.bytes) },
+            false => return,
+        }
+    };
+    match written {
+        Some(sent) => keep_unsent(batch.client, batch.bytes, sent),
+        None => close_marked(batch.client, batch.fd),
+    }
+}
+
+/// Send what a socket takes now, without waiting: `Some(bytes sent)`, perhaps
+/// 0; `None` when the socket has failed.
+unsafe fn send_some(fd: i32, bytes: &[u8]) -> Option<usize> {
+    let mut sent_total = 0;
+    while sent_total < bytes.len() {
+        let rest = &bytes[sent_total..];
+        let sent = sys::lwip_send(fd, rest.as_ptr() as *const c_void, rest.len(), sys::MSG_DONTWAIT as i32);
+        if sent > 0 {
+            sent_total += sent as usize;
+            continue;
+        }
+        // Nothing went: a full buffer says EAGAIN, which waits for the next
+        // round; any other error has ended the connection.
+        let error = *sys::__errno();
+        let full = error == sys::EAGAIN as i32 || error == sys::EWOULDBLOCK as i32;
+        return match full {
+            true => Some(sent_total),
+            false => None,
+        };
+    }
+    Some(sent_total)
+}
+
+/// **A telnet console arrives** (telnet.rs): a free slot, or `None` when
+/// four clients are on already. Its socket's writes are the sender's; its
+/// reads are its reader's.
+pub fn open_telnet(fd: i32, address: [u8; 4]) -> Option<ClientId> {
+    let now = lines::now_us();
+    let number = NEXT_NUMBER.fetch_add(1, Ordering::Relaxed);
+    let mut shared = lock();
+    let slot = shared.clients.iter().position(|slot| slot.is_none())?;
+    let id = ClientId { slot, number, kind: Kind::Telnet };
+    shared.clients[slot] = Some(Client {
+        id,
+        fd,
+        address,
+        opened_us: now,
+        last_heard_us: now,
+        longest_gap_ms: 0,
+        outgoing: VecDeque::new(),
+        queued_bytes: 0,
+        dropped: false,
+        link_full: LinkFull::Clear,
+        closing: false,
+        close_queued: false,
+        unsent: Vec::new(),
+        stalled_since: None,
+        spoke: false,
+    });
+    Some(id)
+}
+
+/// **A telnet console's line**, from its reader: as a browser's frame.
+pub fn telnet_line(client: ClientId, bytes: &[u8]) {
+    heard(client);
+    take_line(client, bytes);
+}
+
+/// **A telnet console has gone**: its slot freed, before its reader closes
+/// the socket.
+pub fn telnet_closed(client: ClientId) {
+    let mut shared = lock();
+    let held = match shared.clients.get(client.slot) {
+        Some(Some(open)) => open.id == client,
+        _ => false,
+    };
+    if held {
+        shared.clients[client.slot] = None;
+    }
+}
+
 /// Mark a browser closing, then close it: a write to it failed.
 fn close_marked(client: ClientId, fd: i32) {
     {
@@ -1518,6 +1639,21 @@ fn close_marked(client: ClientId, fd: i32) {
 /// still that session's. A close that cannot be queued now, ESP-IDF's queue
 /// of work being full, is tried again by the sender ([`closes_to_retry`]).
 fn close_on_server(client: ClientId, fd: i32) {
+    // A telnet console's socket is no session of the server's: shut down
+    // here, under the lock while it is still in its slot, and its reader
+    // reads the end and frees the slot.
+    if client.kind == Kind::Telnet {
+        let mut shared = lock();
+        if let Some(Some(open)) = shared.clients.get_mut(client.slot) {
+            if open.id == client {
+                open.closing = true;
+                open.close_queued = true;
+                // SAFETY: the client's own socket, open while it is in its slot.
+                unsafe { sys::lwip_shutdown(fd, sys::SHUT_RDWR as i32) };
+            }
+        }
+        return;
+    }
     let handle = server();
     if handle.is_null() {
         return;

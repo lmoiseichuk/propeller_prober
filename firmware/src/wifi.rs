@@ -96,6 +96,7 @@ use screen::QrGrid;
 use crate::drivers::card;
 use crate::drivers::dshot::LINE;
 use crate::lines;
+use crate::telnet;
 use crate::web;
 
 // --- the defaults (protocol.md, "Wi-Fi defaults") ----------------------------------
@@ -852,6 +853,10 @@ impl Radio {
         }
         if let Err(why) = web::start(self.settings.address) {
             lines::warning("wifi", &format!("the web server did not start ({why}): the access point runs without pages"));
+        }
+        // The telnet console beside the pages (telnet.rs).
+        if let Err(why) = telnet::start() {
+            lines::warning("wifi", &format!("the telnet console did not start ({why})"));
         }
         let name = running.name.clone();
         publish(|status| {

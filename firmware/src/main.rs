@@ -40,6 +40,7 @@ mod parameters;
 mod readings;
 mod recorder;
 mod sensors;
+mod telnet;
 mod wav;
 mod web;
 mod weighting;

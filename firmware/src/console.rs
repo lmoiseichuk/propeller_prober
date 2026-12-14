@@ -733,7 +733,9 @@ impl Stand {
         // (`stop reason=heartbeat`), once this firmware runs experiments.
         let limit_ms = self.parameters.heartbeat_wifi_ms as i64;
         for session in &sessions {
-            if session.closing {
+            // A telnet console has no pongs: it is lost when its connection
+            // closes, and TCP's keepalive finds one that vanished.
+            if session.closing || session.client.kind == web::Kind::Telnet {
                 continue;
             }
             let silent_ms = (now - session.last_heard_us) / 1000;

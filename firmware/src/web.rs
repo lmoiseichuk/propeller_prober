@@ -64,7 +64,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -98,7 +98,10 @@ const CLOSE_ABOVE_BYTES: usize = 64 * 1024;
 /// A browser's queue past which a thread that may wait, a card job's, waits
 /// for room before it adds a line: `file get`'s 4 KB lines and a long
 /// `file list` then go at the browser's pace instead of filling its queue.
-const WAIT_ABOVE_BYTES: usize = 16 * 1024;
+/// Below DROP_ABOVE_BYTES by more than the longest line (4,200 bytes), so
+/// that a patient job never pushes its own browser's queue into the drop
+/// zone, where its `telemetry` and `status` lines would go.
+const WAIT_ABOVE_BYTES: usize = 3 * 1024;
 
 /// How long such a thread waits for room, at most, for one line.
 const ROOM_PATIENCE: Duration = Duration::from_secs(5);
@@ -108,16 +111,32 @@ const ROOM_PATIENCE: Duration = Duration::from_secs(5);
 /// stuck; a line that finds it full is answered `busy`.
 const WAITING_LINES: usize = 16;
 
-/// Lines taken from one browser's queue for one batch.
-const LINES_PER_BATCH: usize = 16;
+/// The bytes of frames taken from one browser's queue for one batch, at
+/// least one line whatever its length: each write then costs the server's
+/// task a send of a few KB at most.
+const BATCH_BYTES: usize = 4 * 1024;
+
+/// The most bytes a line's frame adds before its text: a line of up to
+/// 65,535 bytes has a 4-byte header (RFC 6455, 5.2), and the board's lines
+/// are at most 4,200.
+const FRAME_HEADER_MOST: usize = 4;
+
+/// How soon the sender tries again for a browser whose last batch did not
+/// all go.
+const RETRY_EVERY: Duration = Duration::from_millis(20);
+
+/// How long a browser's unsent bytes may make no progress before it is
+/// closed: the link has gone, or the browser no longer reads.
+const STALL_CLOSE: Duration = Duration::from_secs(5);
 
 /// **How long one write to a WebSocket may block the server's task.** Its
 /// sockets keep ESP-IDF's 5 s otherwise, and one phone that walked away would
 /// then hold the one task, and every other browser's pings, for 5 s.
 const SEND_TIMEOUT_US: i64 = 200_000;
 
-/// How long the sender waits for the server's task to have written a batch
-/// before it gives the browser up.
+/// How long the sender waits for the server's task to have taken a batch
+/// before it gives the browser up: the writes never wait for the network,
+/// so only a stuck server takes this long.
 const DELIVERY_PATIENCE: Duration = Duration::from_secs(5);
 
 /// The server's sessions: 4 WebSockets and a browser's parallel requests.
@@ -283,9 +302,18 @@ struct Client {
     link_full: LinkFull,
     /// Its close is under way: no more lines for it.
     closing: bool,
+    /// Its close was handed to the server's task; until then the sender
+    /// tries again, as ESP-IDF's queue of work can be full.
+    close_queued: bool,
     /// Whether it has sent a line: a page speaks first (protocol.md, the
     /// Lines row), so no line goes to it before, the broadcast ones included.
     spoke: bool,
+    /// The bytes of frames that did not all go in the last write: they go
+    /// first in the next, as a frame cut short must be finished before any
+    /// other starts on the same socket.
+    unsent: Vec<u8>,
+    /// Since when its unsent bytes have made no progress at all.
+    stalled_since: Option<Instant>,
 }
 
 /// Everything the threads share: the browsers' sessions, by slot, and their
@@ -377,7 +405,7 @@ pub fn post(recipients: Recipients, line: &str, patient: bool) {
             if !client.spoke && recipients.browsers[client.id.slot] == ANY_SESSION {
                 continue;
             }
-            let after = client.queued_bytes + line.len();
+            let after = client.queued_bytes + client.unsent.len() + line.len();
             if droppable && after > DROP_ABOVE_BYTES {
                 client.dropped = true;
                 if client.link_full == LinkFull::Clear {
@@ -412,7 +440,7 @@ pub fn post(recipients: Recipients, line: &str, patient: bool) {
 /// thread adds to.
 fn crowded(shared: &Shared, recipients: Recipients) -> bool {
     shared.clients.iter().flatten().any(|client| {
-        !client.closing && recipients.includes(client.id) && client.queued_bytes > WAIT_ABOVE_BYTES
+        !client.closing && recipients.includes(client.id) && client.queued_bytes + client.unsent.len() > WAIT_ABOVE_BYTES
     })
 }
 
@@ -513,60 +541,87 @@ fn with_link_drop(line: &str) -> String {
 
 // --- the card, between downloads and the console -------------------------------------
 
-/// The card is free for a download.
-const CARD_FREE: u8 = 0;
-/// A download reads it.
-const CARD_DOWNLOADING: u8 = 1;
-/// The console holds it: a recording, and an experiment once there are any.
-const CARD_HELD: u8 = 2;
+/// **Who has the card besides its own thread**: a download, or holders, never
+/// both. A holder is a recording, which keeps the card for its whole run, or
+/// a card job that unmounts the volume or deletes from it, which claims it on
+/// the card's thread as it runs: checked when its command arrived, a download
+/// begun since would otherwise read a volume torn down under it.
+struct CardClaim {
+    downloading: bool,
+    /// How many holders: each `hold_card` that answered `true` is undone by
+    /// exactly one `release_card`.
+    holders: u32,
+    /// A restart is on its way: no download may start any more.
+    closing: bool,
+}
 
-/// Who has the card, as one atomic, so that a download and a recording can
-/// never both start: each claims it with one compare-and-swap.
-static CARD: AtomicU8 = AtomicU8::new(CARD_FREE);
+/// One lock for the three, held only to read or change them: a download and
+/// a holder can then never both start. A `Mutex` in a `static` is fine in
+/// Rust: `Mutex::new` is a `const fn`, so it is built when the firmware is.
+static CLAIM: Mutex<CardClaim> = Mutex::new(CardClaim { downloading: false, holders: 0, closing: false });
+
+fn lock_claim() -> MutexGuard<'static, CardClaim> {
+    match CLAIM.lock() {
+        Ok(guard) => guard,
+        // A thread that panicked while holding it left nothing half-done in
+        // three plain fields: take the value as it is.
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
 
 /// Why a download was refused.
 enum Refused {
-    /// A recording or an experiment holds the card.
+    /// A recording, a card job or a restart holds the card.
     Held,
     /// Another download runs.
     Downloading,
 }
 
-/// **Hold the card for the console**: `false` while a download runs, which
-/// the console answers `busy`. Holding it twice is holding it.
+/// **Hold the card against downloads**: `false`, and nothing held, while a
+/// download runs. Each `true` is one hold, undone by one [`release_card`].
 pub fn hold_card() -> bool {
-    // `compare_exchange` stores CARD_HELD only if the value is CARD_FREE, and
-    // answers what it found either way, atomically.
-    match CARD.compare_exchange(CARD_FREE, CARD_HELD, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(_) => true,
-        Err(CARD_HELD) => true,
-        Err(_) => false,
+    let mut claim = lock_claim();
+    if claim.downloading {
+        return false;
     }
+    claim.holders += 1;
+    true
 }
 
-/// Let downloads have the card again.
+/// One hold given back: when the last one goes, downloads may have the card.
 pub fn release_card() {
-    let _ = CARD.compare_exchange(CARD_HELD, CARD_FREE, Ordering::AcqRel, Ordering::Acquire);
+    let mut claim = lock_claim();
+    claim.holders = claim.holders.saturating_sub(1);
 }
 
-/// Whether a download is reading the card: `card eject`, `card test`,
-/// `card mount` and `file delete` wait for it.
+/// **No more downloads, for good**: a restart is coming. The download that
+/// runs, if one does, runs on; the restart's job waits for it.
+pub fn refuse_downloads() {
+    lock_claim().closing = true;
+}
+
+/// Whether a download is reading the card: the console answers `busy` at
+/// once rather than queue a job that would have to refuse anyway.
 pub fn downloading() -> bool {
-    CARD.load(Ordering::Acquire) == CARD_DOWNLOADING
+    lock_claim().downloading
 }
 
 /// Claim the card for a download.
 fn begin_download() -> Result<(), Refused> {
-    match CARD.compare_exchange(CARD_FREE, CARD_DOWNLOADING, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(_) => Ok(()),
-        Err(CARD_HELD) => Err(Refused::Held),
-        Err(_) => Err(Refused::Downloading),
+    let mut claim = lock_claim();
+    if claim.downloading {
+        return Err(Refused::Downloading);
     }
+    if claim.holders > 0 || claim.closing {
+        return Err(Refused::Held);
+    }
+    claim.downloading = true;
+    Ok(())
 }
 
 /// The download has ended.
 fn end_download() {
-    let _ = CARD.compare_exchange(CARD_DOWNLOADING, CARD_FREE, Ordering::AcqRel, Ordering::Acquire);
+    lock_claim().downloading = false;
 }
 
 // --- the server ------------------------------------------------------------------------
@@ -607,9 +662,12 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
         max_uri_handlers: ROUTES,
         max_resp_headers: 8,
         backlog_conn: 5,
-        // At the session limit, the session heard from least recently goes:
-        // never a live WebSocket, whose pongs keep it recent.
-        lru_purge_enable: true,
+        // No purge at the session limit: ESP-IDF picks the session to purge
+        // and closes it later without looking again, which could be a
+        // download's. Plain replies say `Connection: close` instead, so a
+        // browser's page loads give their sessions back at once and the
+        // limit is reached only by four WebSockets and a few loads at once.
+        lru_purge_enable: false,
         // Seconds, for every socket; WebSockets get SEND_TIMEOUT_US.
         recv_wait_timeout: 5,
         // Seconds, for every socket but the WebSockets: a download's send may
@@ -737,17 +795,30 @@ function show(text) {
   log.textContent = kept.join("\n");
   log.scrollTop = log.scrollHeight;
 }
-const socket = new WebSocket("ws://" + location.host + "/ws");
+let socket = null;
+const stop = document.getElementById("stop");
+// The STOP bar says when it cannot reach the stand, and the page joins again.
+function connected(open) {
+  stop.textContent = open ? "STOP" : "STOP cannot reach the stand: unplug the charger";
+  // Single quotes: the page is a raw string that a double quote before a
+  // hash would end.
+  stop.style.background = open ? '#c00' : '#600';
+}
+function connect() {
+  socket = new WebSocket("ws://" + location.host + "/ws");
+  socket.onopen = () => { connected(true); send("hello"); };
+  socket.onmessage = (message) => show(message.data);
+  socket.onclose = () => { connected(false); show("-- the connection closed: joining again in 2 s"); setTimeout(connect, 2000); };
+}
 function send(text) {
-  if (text.length === 0 || socket.readyState !== WebSocket.OPEN) return;
+  if (text.length === 0) return;
+  if (!socket || socket.readyState !== WebSocket.OPEN) { show("-- not sent, no connection: " + text); return; }
   socket.send(text);
   // A passphrase typed for `wifi set` is never shown on a page.
   show("> " + text.replace(/passphrase=\S+/, "passphrase=(not shown)"));
 }
-socket.onopen = () => send("hello");
-socket.onmessage = (message) => show(message.data);
-socket.onclose = () => show("-- the connection closed: reload the page");
-document.getElementById("stop").onclick = () => send("stop");
+connect();
+stop.onclick = () => send("stop");
 document.addEventListener("keydown", (key) => { if (key.key === "Escape") send("stop"); });
 document.getElementById("form").onsubmit = (submitted) => {
   submitted.preventDefault();
@@ -762,6 +833,7 @@ document.getElementById("form").onsubmit = (submitted) => {
 unsafe extern "C" fn serve_home(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
     sys::httpd_resp_set_type(request, c"text/html; charset=utf-8".as_ptr());
     sys::httpd_resp_set_hdr(request, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
+    sys::httpd_resp_set_hdr(request, c"Connection".as_ptr(), c"close".as_ptr());
     // `c_char` is `u8` on this target and `i8` on others: the cast keeps the
     // code the same for both.
     sys::httpd_resp_send(request, HOME_PAGE.as_ptr() as *const c_char, HOME_PAGE.len() as isize)
@@ -772,6 +844,7 @@ unsafe fn reply(request: *mut sys::httpd_req_t, status: &CStr, text: &str) -> sy
     sys::httpd_resp_set_status(request, status.as_ptr());
     sys::httpd_resp_set_type(request, c"text/plain; charset=utf-8".as_ptr());
     sys::httpd_resp_set_hdr(request, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
+    sys::httpd_resp_set_hdr(request, c"Connection".as_ptr(), c"close".as_ptr());
     sys::httpd_resp_send(request, text.as_ptr() as *const c_char, text.len() as isize)
 }
 
@@ -825,6 +898,9 @@ unsafe extern "C" fn open_session(request: *mut sys::httpd_req_t) -> sys::esp_er
             dropped: false,
             link_full: LinkFull::Clear,
             closing: false,
+            close_queued: false,
+            unsent: Vec::new(),
+            stalled_since: None,
             spoke: false,
         });
         id
@@ -959,13 +1035,21 @@ fn take_line(client: ClientId, bytes: &[u8]) {
                 open.spoke = true;
             }
         }
-        match shared.incoming.len() < WAITING_LINES {
-            true => {
+        // `stop` always works (protocol.md, Commands): it goes first, past
+        // the limit, which only a main loop stuck for many passes reaches.
+        let is_stop = word == "stop";
+        match (is_stop, shared.incoming.len() < WAITING_LINES) {
+            (true, _) => {
+                shared.incoming.push_front(Incoming { client, line });
+                WAITING.store(shared.incoming.len(), Ordering::Release);
+                true
+            }
+            (false, true) => {
                 shared.incoming.push_back(Incoming { client, line });
                 WAITING.store(shared.incoming.len(), Ordering::Release);
                 true
             }
-            false => false,
+            (false, false) => false,
         }
     };
     if !queued {
@@ -1023,21 +1107,34 @@ struct Batch {
     bytes: Vec<u8>,
 }
 
+/// What became of a batch on the server's task.
+enum Written {
+    /// What the socket took went; the rest, if any, was kept for the next
+    /// round on the server's task.
+    Sent,
+    /// The socket is not that browser's any more, or its send failed.
+    Failed,
+}
+
 /// A batch on its way to the server's task, and the way its outcome comes
 /// back.
 struct Delivery {
     batch: Batch,
-    done: SyncSender<bool>,
+    done: SyncSender<Written>,
 }
 
-/// **The sender's thread**: waits for lines or for the ping's time, takes a
-/// batch for each browser, and has the server's task write each one.
+/// **The sender's thread**: waits for lines, the ping's time or a retry,
+/// takes a batch for each browser, and has the server's task write each one.
+/// The writes never wait for the network ([`write_some`]), so a slow browser
+/// costs the server's task one short send a round and never holds the
+/// others' pings.
 fn send_lines() {
     let mut next_ping = Instant::now() + PING_EVERY;
     loop {
         // A `loop` that ends with `break <value>` is an expression: the
-        // batches, taken under the lock, which is let go at the block's end.
-        let batches = {
+        // batches and the closes to retry, taken under the lock, which is let
+        // go at the block's end.
+        let (batches, closes) = {
             let mut shared = lock();
             loop {
                 let now = Instant::now();
@@ -1046,10 +1143,17 @@ fn send_lines() {
                     next_ping = now + PING_EVERY;
                 }
                 let batches = take_batches(&mut shared, ping);
-                if !batches.is_empty() {
-                    break batches;
+                let closes = closes_to_retry(&mut shared);
+                if !batches.is_empty() || !closes.is_empty() {
+                    break (batches, closes);
                 }
-                let wait = next_ping.saturating_duration_since(Instant::now());
+                // Bytes left over from the last round are tried again soon.
+                let any_unsent = shared.clients.iter().flatten().any(|client| !client.unsent.is_empty());
+                let until_ping = next_ping.saturating_duration_since(Instant::now());
+                let wait = match any_unsent {
+                    true => until_ping.min(RETRY_EVERY),
+                    false => until_ping,
+                };
                 // Lets the lock go while it waits, and takes it again.
                 shared = match WORK.wait_timeout(shared, wait) {
                     Ok((guard, _)) => guard,
@@ -1059,32 +1163,45 @@ fn send_lines() {
         };
         // Lines were taken out: a thread waiting for room looks again.
         ROOM.notify_all();
+        for (client, fd) in closes {
+            close_on_server(client, fd);
+        }
         for batch in batches {
             deliver(batch);
         }
     }
 }
 
-/// Take each browser's waiting lines, up to [`LINES_PER_BATCH`], as one
-/// batch of text frames, with a ping last when one is due.
+/// Take each browser's unsent bytes and waiting lines, up to [`BATCH_BYTES`]
+/// of frames, as one batch, with a ping last when one is due.
 fn take_batches(shared: &mut Shared, ping: bool) -> Vec<Batch> {
     let mut batches = Vec::new();
     for client in shared.clients.iter_mut().flatten() {
         if client.closing {
             continue;
         }
-        let mut bytes = Vec::new();
-        let mut taken = 0;
-        while taken < LINES_PER_BATCH {
+        // What did not go last time goes first: `take` moves the bytes out
+        // and leaves an empty `Vec` behind.
+        let mut bytes = std::mem::take(&mut client.unsent);
+        // Lines while they fit; and into an empty batch one line whatever
+        // its length, so that a line longer than the batch still goes.
+        loop {
+            let Some(line) = client.outgoing.front() else {
+                break;
+            };
+            let fits = bytes.len() + FRAME_HEADER_MOST + line.len() <= BATCH_BYTES;
+            if !bytes.is_empty() && !fits {
+                break;
+            }
             let Some(line) = client.outgoing.pop_front() else {
                 break;
             };
             client.queued_bytes -= line.len();
             push_frame(&mut bytes, OPCODE_TEXT, line.as_bytes());
-            taken += 1;
         }
         // The queue has drained: a later overflow is said again.
-        if client.link_full == LinkFull::Said && client.queued_bytes < DROP_ABOVE_BYTES / 2 {
+        let waiting = client.queued_bytes + bytes.len();
+        if client.link_full == LinkFull::Said && waiting < DROP_ABOVE_BYTES / 2 {
             client.link_full = LinkFull::Clear;
         }
         if ping {
@@ -1095,6 +1212,18 @@ fn take_batches(shared: &mut Shared, ping: bool) -> Vec<Batch> {
         }
     }
     batches
+}
+
+/// The browsers marked closing whose close has not reached the server's task
+/// yet: tried again each round.
+fn closes_to_retry(shared: &mut Shared) -> Vec<(ClientId, i32)> {
+    let mut closes = Vec::new();
+    for client in shared.clients.iter_mut().flatten() {
+        if client.closing && !client.close_queued {
+            closes.push((client.id, client.fd));
+        }
+    }
+    closes
 }
 
 /// **One WebSocket frame from the server** (RFC 6455, 5.2): FIN and the
@@ -1116,8 +1245,10 @@ fn push_frame(bytes: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
     bytes.extend_from_slice(payload);
 }
 
-/// **Have the server's task write a batch**, and wait for it: written, or
-/// the browser is closed.
+/// **Have the server's task write a batch**, and wait for its outcome, which
+/// comes at once: the write never waits for the network. What did not go is
+/// kept for the next round; a browser whose bytes make no progress for
+/// [`STALL_CLOSE`] is closed.
 fn deliver(batch: Batch) {
     let handle = server();
     if handle.is_null() {
@@ -1134,29 +1265,79 @@ fn deliver(batch: Batch) {
     let queued = unsafe { sys::httpd_queue_work(handle, Some(write_batch), delivery) };
     if queued != sys::ESP_OK {
         // SAFETY: the work was not queued, so the box is still this thread's.
-        drop(unsafe { Box::from_raw(delivery as *mut Delivery) });
-        close_marked(client, fd);
+        let delivery = unsafe { Box::from_raw(delivery as *mut Delivery) };
+        // The server's queue of work is full: the bytes wait for the next
+        // round, as if none had gone.
+        keep_unsent(client, delivery.batch.bytes, 0);
         return;
     }
     match outcome.recv_timeout(DELIVERY_PATIENCE) {
-        Ok(true) => {}
-        Ok(false) | Err(_) => close_marked(client, fd),
+        // What went and what waits were settled on the server's task
+        // (`write_batch` keeps the tail): nothing more to do here.
+        Ok(Written::Sent) => {}
+        Ok(Written::Failed) | Err(_) => close_marked(client, fd),
     }
 }
 
-/// **On the server's task**: write a batch to its socket, if the socket is
-/// still that browser's session. On this task the check and the write
-/// cannot be split by the session's end, so a batch never reaches a later
-/// session that reused the socket's number.
+/// Keep a batch's unsent tail as the browser's first bytes for the next
+/// round, and note whether any went: no progress for [`STALL_CLOSE`]
+/// closes it.
+fn keep_unsent(client: ClientId, mut bytes: Vec<u8>, sent: usize) {
+    let mut to_close = None;
+    {
+        let mut shared = lock();
+        if let Some(Some(open)) = shared.clients.get_mut(client.slot) {
+            if open.id == client && !open.closing {
+                // Nothing else was added meanwhile: the sender takes unsent
+                // bytes only after this batch's outcome. `drain` removes the
+                // bytes that went from the front, in place, and keeps the
+                // rest without copying them.
+                bytes.drain(..sent.min(bytes.len()));
+                open.unsent = bytes;
+                let now = Instant::now();
+                open.stalled_since = match (sent > 0, open.unsent.is_empty(), open.stalled_since) {
+                    (_, true, _) => None,
+                    (true, false, _) => None,
+                    (false, false, Some(since)) => Some(since),
+                    (false, false, None) => Some(now),
+                };
+                if let Some(since) = open.stalled_since {
+                    if now.duration_since(since) >= STALL_CLOSE {
+                        open.closing = true;
+                        to_close = Some(open.fd);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(fd) = to_close {
+        close_on_server(client, fd);
+    }
+}
+
+/// **On the server's task**: write what a batch's socket takes now, if the
+/// socket is still that browser's session, and keep the rest. On this task
+/// the check and the write cannot be split by the session's end, so a batch
+/// never reaches a later session that reused the socket's number.
 unsafe extern "C" fn write_batch(argument: *mut c_void) {
-    let delivery = Box::from_raw(argument as *mut Delivery);
+    // `*` on the box moves the delivery out of it: its batch and its
+    // channel become this function's own values, and the box is freed.
+    let Delivery { batch, done } = *Box::from_raw(argument as *mut Delivery);
     let handle = server();
-    let written = match still_open(handle, delivery.batch.client, delivery.batch.fd) {
-        true => write_all(handle, delivery.batch.fd, &delivery.batch.bytes),
-        false => false,
+    let written = match still_open(handle, batch.client, batch.fd) {
+        true => match write_some(handle, batch.fd, &batch.bytes) {
+            Some(sent) => {
+                // The tail is put back from here, on the server's task, under
+                // the shared lock, which nobody holds across a wait.
+                keep_unsent(batch.client, batch.bytes, sent);
+                Written::Sent
+            }
+            None => Written::Failed,
+        },
+        false => Written::Failed,
     };
     // The sender may have stopped waiting: nobody is told then.
-    let _ = delivery.done.send(written);
+    let _ = done.send(written);
 }
 
 /// Whether a socket is still that browser's session: its context is that
@@ -1169,17 +1350,24 @@ unsafe fn still_open(handle: sys::httpd_handle_t, client: ClientId, fd: i32) -> 
     }
 }
 
-/// Write every byte to a session's socket, through the session's own send
-/// function; a short write is followed by the rest. For the server's task.
-unsafe fn write_all(handle: sys::httpd_handle_t, fd: i32, mut bytes: &[u8]) -> bool {
-    while !bytes.is_empty() {
-        let sent = sys::httpd_socket_send(handle, fd, bytes.as_ptr() as *const c_char, bytes.len(), 0);
-        if sent <= 0 {
-            return false;
+/// **Write what a session's socket takes now**, through the session's own
+/// send function with `MSG_DONTWAIT`: a send that would wait returns at once
+/// instead. `Some(bytes sent)`, perhaps 0 or fewer than given; `None` when
+/// the socket has failed. For the server's task.
+unsafe fn write_some(handle: sys::httpd_handle_t, fd: i32, bytes: &[u8]) -> Option<usize> {
+    let mut sent_total = 0;
+    while sent_total < bytes.len() {
+        let rest = &bytes[sent_total..];
+        let sent = sys::httpd_socket_send(handle, fd, rest.as_ptr() as *const c_char, rest.len(), sys::MSG_DONTWAIT as i32);
+        match sent {
+            // The socket's buffer is full: the rest waits for the next round.
+            sys::HTTPD_SOCK_ERR_TIMEOUT => return Some(sent_total),
+            sent if sent > 0 => sent_total += sent as usize,
+            // 0, or any other error: the connection has failed.
+            _ => return None,
         }
-        bytes = &bytes[sent as usize..];
     }
-    true
+    Some(sent_total)
 }
 
 /// Mark a browser closing, then close it: a write to it failed.
@@ -1196,8 +1384,8 @@ fn close_marked(client: ClientId, fd: i32) {
 }
 
 /// **Close a browser's session on the server's task**, if the socket is
-/// still that session's: ESP-IDF then closes it, and calls
-/// [`close_session`].
+/// still that session's. A close that cannot be queued now, ESP-IDF's queue
+/// of work being full, is tried again by the sender ([`closes_to_retry`]).
 fn close_on_server(client: ClientId, fd: i32) {
     let handle = server();
     if handle.is_null() {
@@ -1210,15 +1398,27 @@ fn close_on_server(client: ClientId, fd: i32) {
         // SAFETY: not queued, so the box is still this thread's.
         drop(unsafe { Box::from_raw(target as *mut (ClientId, i32)) });
     }
+    let mut shared = lock();
+    if let Some(Some(open)) = shared.clients.get_mut(client.slot) {
+        if open.id == client {
+            open.close_queued = queued == sys::ESP_OK;
+        }
+    }
+    drop(shared);
+    WORK.notify_one();
 }
 
-/// On the server's task: the close itself, for a session still open.
+/// **On the server's task: the close itself**, for a session still open: its
+/// socket shut down both ways. The server then reads the end of the stream,
+/// deletes the session and calls [`close_session`], so the close needs no
+/// second item in ESP-IDF's queue; and a close that comes late, for a socket
+/// number a newer session has taken, finds another context and does nothing.
 unsafe extern "C" fn close_if_open(argument: *mut c_void) {
     let target = Box::from_raw(argument as *mut (ClientId, i32));
     let (client, fd) = *target;
     let handle = server();
     if still_open(handle, client, fd) {
-        sys::httpd_sess_trigger_close(handle, fd);
+        sys::lwip_shutdown(fd, sys::SHUT_RDWR as i32);
     }
 }
 
@@ -1384,10 +1584,13 @@ fn serve_downloads(incoming: Receiver<Download>) {
         match stream(&download, &mut piece) {
             Streamed::Whole | Streamed::Answered => {}
             // SAFETY: the copy is not completed yet, so its session is still
-            // in use by this request and cannot be another one's.
+            // this request's and the socket cannot be another one's. Shut
+            // down here, the server reads the end of the stream once the
+            // request is completed and deletes the session itself: no close
+            // to queue, none to lose or to land on a later session.
             Streamed::Broken => unsafe {
                 let fd = sys::httpd_req_to_sockfd(download.request);
-                sys::httpd_sess_trigger_close(server(), fd);
+                sys::lwip_shutdown(fd, sys::SHUT_RDWR as i32);
             },
         }
         // SAFETY: the copy httpd_req_async_handler_begin made, completed
@@ -1435,8 +1638,14 @@ fn stream(download: &Download, piece: &mut [u8]) -> Streamed {
     };
     // The head, written by hand: esp-idf-svc's response would be chunked, and
     // ESP-IDF's own sends the head and body in one call, with the body in RAM.
+    // `Connection: close` gives the session back once the file has gone.
+    // The sandbox makes a page from the card, a report.html, a document of
+    // no origin: a script in it could not pass the WebSocket's Origin check
+    // and drive the stand. `nosniff` keeps a browser from taking a file for
+    // a page its type does not say it is.
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\n{disposition}\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\n\
+         Connection: close\r\nContent-Security-Policy: sandbox allow-scripts\r\nX-Content-Type-Options: nosniff\r\n{disposition}\r\n",
         content_type(&download.path)
     );
     if !send_request_bytes(request, head.as_bytes()) {

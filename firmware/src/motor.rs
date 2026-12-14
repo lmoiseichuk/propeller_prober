@@ -11,6 +11,15 @@ use crate::drivers::dshot::LINE;
 use crate::lines;
 use crate::parameters::Parameters;
 use crate::readings::Ina226Result;
+use crate::web::Recipients;
+
+/// **The late reply to `arm`, to the client that sent it**: the USB console,
+/// as `arm` is its alone (protocol.md, Commands). It comes in a later pass,
+/// or inside another command, a browser's `stop` or `disarm`, whose own
+/// lines go to that browser: routed by hand, it still reaches its asker.
+fn arm_reply(say: impl FnOnce()) {
+    lines::to(Recipients::USB, say);
+}
 
 /// The settings a PD trigger can ask for, in volts.
 const SETTINGS_V: [u32; 5] = [5, 9, 12, 15, 20];
@@ -242,7 +251,7 @@ impl Motor {
     pub fn disarm(&mut self) {
         if self.arm_waiting {
             self.arm_waiting = false;
-            lines::error("arm", "stopped", "disarmed while arming");
+            arm_reply(|| lines::error("arm", "stopped", "disarmed while arming"));
         }
         self.set_throttle(0);
         self.control = Control::Manual;
@@ -343,7 +352,7 @@ impl Motor {
         lines::say!("stop time_us={now_us} reason={reason} value={value}");
         if self.arm_waiting {
             self.arm_waiting = false;
-            lines::error("arm", "stopped", &format!("stopped by {reason}"));
+            arm_reply(|| lines::error("arm", "stopped", &format!("stopped by {reason}")));
         }
     }
 
@@ -444,7 +453,7 @@ impl Motor {
             if waited >= parameters.arm_ms as i64 * 1000 && steady {
                 self.arm_waiting = false;
                 self.state = State::Armed;
-                lines::ok("arm", "");
+                arm_reply(|| lines::ok("arm", ""));
             } else if waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
                 self.arm_waiting = false;
                 self.state = State::Idle;
@@ -452,7 +461,7 @@ impl Motor {
                     0 => "no reply from the ESC: the DShot lead, then the pull-up of pinmap.md",
                     _ => "the ESC's replies never ran steady: the DShot lead, then the pull-up of pinmap.md",
                 };
-                lines::error("arm", "esc_silent", text);
+                arm_reply(|| lines::error("arm", "esc_silent", text));
             }
         }
 

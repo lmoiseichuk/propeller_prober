@@ -631,6 +631,10 @@ fn host() -> sys::sdmmc_host_t {
 /// start completed, and so that ESP-IDF counted the slot.
 static CARD_SLOT_STARTED: AtomicBool = AtomicBool::new(false);
 
+/// How much short of its timeout a transfer still counts as stalled: FreeRTOS
+/// can end a timed wait a tick early ([`card_do_transaction`]).
+const STALL_MARGIN: Duration = Duration::from_millis(50);
+
 /// Set, for the rest of the boot, when a card transfer stalled the host
 /// ([`card_do_transaction`]): the C6 must then stay off it ([`host_stalled`]).
 static HOST_STALLED: AtomicBool = AtomicBool::new(false);
@@ -668,7 +672,10 @@ unsafe extern "C" fn card_do_transaction(slot: i32, command: *mut sys::sdmmc_com
     let command = &mut *command;
     let timeout = Duration::from_millis(command.timeout_ms as u64);
     let has_data = !command.data.is_null();
-    if result == sys::ESP_OK && has_data && command.timeout_ms > 0 && started.elapsed() >= timeout {
+    // FreeRTOS ends a timed wait at the timeout's last tick interrupt, which
+    // can come up to a tick (1 ms) before the full time: a margin of 50 ms
+    // catches every stall, and a working card's events come in milliseconds.
+    if result == sys::ESP_OK && has_data && command.timeout_ms > 0 && started.elapsed() + STALL_MARGIN >= timeout {
         HOST_STALLED.store(true, Ordering::Release);
         command.error = sys::ESP_ERR_TIMEOUT;
         return sys::ESP_ERR_TIMEOUT;

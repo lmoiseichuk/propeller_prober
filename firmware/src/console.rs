@@ -187,6 +187,9 @@ pub struct Stand {
     scan_waiting: Option<ScanWaiting>,
     /// The microphones' handles, `record`'s recordings and their files.
     recorder: Recorder,
+    /// Whether a recording holds the card against downloads (web.rs, "the
+    /// card"): one hold per recording, given back once the recorder is idle.
+    recording_holds_card: bool,
     /// Who sent the line being run; the USB console between lines.
     asker: Asker,
     /// The USB console's `show`, and each browser's, with the browsers on
@@ -289,6 +292,7 @@ impl Stand {
         Stand {
             parameters: Parameters::new(),
             recorder: Recorder::new(microphones),
+            recording_holds_card: false,
             motor: Motor::new(),
             probes,
             probe_waiting: None,
@@ -522,9 +526,11 @@ impl Stand {
         self.take_config();
         self.recorder.pass(now, self.card_jobs.as_ref());
         // The card back to downloads once the recorder has done with it
-        // (`record` holds it: web.rs, "the card").
-        if self.recorder.idle() {
+        // (`record` holds it: web.rs, "the card"). Given back once: each hold
+        // is one count in web.rs's claim.
+        if self.recording_holds_card && self.recorder.idle() {
             web::release_card();
+            self.recording_holds_card = false;
         }
         self.answer_probe(now);
         self.answer_scan(now);
@@ -538,6 +544,14 @@ impl Stand {
             match self.card_jobs.as_ref() {
                 Some(jobs) => {
                     let sent = jobs.send(|card| {
+                        // The volume is torn down under nobody: a download
+                        // still reading is waited for, at most 10 s, and the
+                        // restart goes ahead after that whatever it reads.
+                        let mut waited_ms = 0;
+                        while !web::hold_card() && waited_ms < 10_000 {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            waited_ms += 100;
+                        }
                         let _ = card.unmount();
                         // A moment for the `ok restart` to reach the host.
                         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1186,12 +1200,14 @@ fn record(stand: &mut Stand, rest: &str) {
         lines::error("record", "busy", "a download from the card runs");
         return;
     }
+    stand.recording_holds_card = true;
     // `Ok`: the card's thread looks for the files first; `ok record`, or
     // `exists`, comes with its answer (recorder::Recorder::pass).
     let jobs = stand.card_jobs.as_ref();
     let started = stand.recorder.start(id, duration_ms, &stand.parameters.microphones, lines::now_us(), jobs, &stand.card);
     if let Err((code, text)) = started {
         web::release_card();
+        stand.recording_holds_card = false;
         lines::error("record", code, &text);
     }
 }
@@ -1597,9 +1613,19 @@ fn card_test(stand: &mut Stand, arguments: &str) {
 /// files before it ends, so none is open when this one runs.
 fn card_eject(stand: &mut Stand) {
     stand.config_settled = false;
-    send_card_job(stand, "card", "card_error", |card| match card.unmount() {
-        Ok(()) => lines::ok("card", "eject"),
-        Err(problem) => lines::error("card", "card_error", &problem),
+    send_card_job(stand, "card", "card_error", |card| {
+        // Claimed here, as the job runs: checked only when the command
+        // arrived, a download begun since would read the volume this
+        // unmount tears down.
+        if !web::hold_card() {
+            lines::error("card", "busy", "a download from the card runs: eject once it has ended");
+            return;
+        }
+        match card.unmount() {
+            Ok(()) => lines::ok("card", "eject"),
+            Err(problem) => lines::error("card", "card_error", &problem),
+        }
+        web::release_card();
     });
 }
 
@@ -1609,19 +1635,25 @@ fn card_mount(stand: &mut Stand) {
     // slot shares: a C6 transfer it breaks, esp_hosted answers by restarting
     // the board (drivers/card.rs, "The shared host"). Not with the motor in
     // play, then.
-    if stand.motor.armed() && wifi_running() {
-        lines::error("card", "card_error", "not while armed with the Wi-Fi on: a mount can restart the board; disarm first");
-        return;
-    }
     stand.config_settled = false;
-    send_card_job(stand, "card", "card_error", |card| match card.mount() {
-        card::State::Mounted => lines::ok("card", "mount"),
-        _ => {
-            let problem = match card.problem() {
-                Some(problem) => problem.to_string(),
-                None => "not mounted".to_string(),
-            };
-            lines::error("card", "card_error", &problem);
+    send_card_job(stand, "card", "card_error", |card| {
+        // Judged here, as the job runs, not when the command arrived: the
+        // ESC may have been armed meanwhile. And by the C6's link having
+        // started at all this boot, not by the access point running: the
+        // link carries traffic in every state after its start.
+        if LINE.sending.load(Ordering::Relaxed) && wifi::link_started() {
+            lines::error("card", "card_error", "not while frames go to the ESC with the Wi-Fi's link up: a mount can restart the board; disarm first");
+            return;
+        }
+        match card.mount() {
+            card::State::Mounted => lines::ok("card", "mount"),
+            _ => {
+                let problem = match card.problem() {
+                    Some(problem) => problem.to_string(),
+                    None => "not mounted".to_string(),
+                };
+                lines::error("card", "card_error", &problem);
+            }
         }
     });
     // A newly mounted card's config.json is read, as at boot, before any
@@ -1675,6 +1707,13 @@ fn file_command(stand: &mut Stand, rest: &str) {
         return;
     }
     send_card_job(stand, "file", "no_card", move |_card| {
+        // A delete claims the card as it runs (the file may be the one a
+        // download begun since is reading); a list or a get only reads.
+        let deleting = action == "delete";
+        if deleting && !web::hold_card() {
+            lines::error("file", "busy", "a download from the card runs: delete once it has ended");
+            return;
+        }
         let done = match action.as_str() {
             "list" => files::list(&path).map(|count| format!("list folder={path} files={count}")),
             "get" => files::get(&path).map(|(bytes, crc)| format!("get path={path} bytes={bytes} crc32={crc:08x}")),
@@ -1683,6 +1722,9 @@ fn file_command(stand: &mut Stand, rest: &str) {
         match done {
             Ok(fields) => lines::ok("file", &fields),
             Err((code, text)) => lines::error("file", code, &text),
+        }
+        if deleting {
+            web::release_card();
         }
     });
 }
@@ -1783,14 +1825,6 @@ fn clients(stand: &mut Stand, _rest: &str) {
 /// An `event` line of kind `client`: a browser came, went or was lost.
 fn client_event(text: &str) {
     lines::say!("event time_us={} kind=client text={text}", lines::now_us());
-}
-
-/// Whether the Wi-Fi's access point runs (wifi.rs).
-fn wifi_running() -> bool {
-    match wifi::status() {
-        Some(status) => status.state == wifi::State::Running,
-        None => false,
-    }
 }
 
 /// `wifi set ...`, `wifi status`, `wifi defaults`, `wifi on`, `wifi off`
@@ -1931,6 +1965,9 @@ fn restart(stand: &mut Stand, _rest: &str) {
     // every file closed and the card unmounted first.
     stand.restart_pending = true;
     RESTART_PENDING.store(true, Ordering::Relaxed);
+    // No download may start from now on; one already running is waited for
+    // by the restart's job, before it unmounts.
+    web::refuse_downloads();
 }
 
 /// The inputs as they are now, for a command that acts outside a pass.

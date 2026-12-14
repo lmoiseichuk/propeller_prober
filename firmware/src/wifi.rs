@@ -79,6 +79,7 @@
 
 use std::ffi::CStr;
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -93,6 +94,7 @@ use esp_idf_svc::wifi::{BlockingWifi, EspWifi, WifiDeviceId, WifiDriver};
 use screen::QrGrid;
 
 use crate::drivers::card;
+use crate::drivers::dshot::LINE;
 use crate::lines;
 use crate::web;
 
@@ -101,9 +103,11 @@ use crate::web;
 /// The default passphrase, public in protocol.md, so changed at bring-up.
 const DEFAULT_PASSPHRASE: &str = "propeller_prober";
 
-/// Channel 6, at 8 dBm.
-const DEFAULT_CHANNEL: u8 = 6;
-const DEFAULT_POWER_DBM: u8 = 8;
+/// Channel 9, clear of 1, 6 and 11, the channels most networks nearby take;
+/// at 20 dBm, which carries a download at over 1 MB/s a room away where
+/// 8 dBm carried about 120 KB/s (protocol.md, "Wi-Fi defaults").
+const DEFAULT_CHANNEL: u8 = 9;
+const DEFAULT_POWER_DBM: u8 = 20;
 
 /// 192.168.71.1, clear of the 192.168.1.x most home routers use.
 const DEFAULT_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 71, 1);
@@ -453,12 +457,28 @@ fn keep_devid(mac: &[u8; 6]) {
     if nvs::get_u32(NAMESPACE, KEY_DEVID) == Some(devid) {
         return;
     }
+    // A flash write stops both cores' code in flash for a while: never while
+    // frames go to the ESC. The next bring-up writes it.
+    if LINE.sending.load(Ordering::Relaxed) {
+        return;
+    }
     if !nvs::set_u32(NAMESPACE, KEY_DEVID, devid) {
         lines::warning("wifi", "the DEVID was not kept in NVS: wifi status names the network only while it runs");
     }
 }
 
 // --- what the console and the screen read --------------------------------------------
+
+/// Set once the C6's start has begun this boot, and never cleared: from then
+/// on its SDIO link may carry traffic in any state, and a card mount, which
+/// rewrites the clock the two slots share, can break one of its transfers.
+static LINK_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the C6's link has started this boot (drivers/card.rs, "The shared
+/// host"): `card mount` is refused while frames go to the ESC once it has.
+pub fn link_started() -> bool {
+    LINK_STARTED.load(Ordering::Acquire)
+}
 
 /// The Wi-Fi's state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -610,6 +630,10 @@ pub fn spawn(
     sysloop: EspSystemEventLoop,
     card_jobs: Option<card::Jobs>,
 ) -> Result<Wifi, String> {
+    // esp_hosted's tasks run from its C constructor, before `main`, at 23,
+    // above the DShot thread: lowered now, and again after the bring-up,
+    // which starts more of them.
+    lower_hosted_tasks();
     let settings = Settings::load();
     *take(&BOOT_SETTINGS) = Some(settings.clone());
     *take(&STATUS) = Some(Status {
@@ -775,7 +799,12 @@ impl Radio {
                 true => Err("the card stalled the SDMMC host the C6 shares; `card status` says more; \
                              reseat or change the card, then restart"
                     .to_string()),
-                false => start_access_point(modem, sysloop, &settings),
+                false => {
+                    // From here on the C6's link may carry traffic, whatever
+                    // becomes of the access point: `card mount` asks.
+                    LINK_STARTED.store(true, Ordering::Release);
+                    start_access_point(modem, sysloop, &settings)
+                }
             };
             // What the stack of the thread that ran it kept free at worst,
             // in bytes: the card thread's margin, said in the event below.
@@ -805,6 +834,9 @@ impl Radio {
                 return;
             }
         };
+        // Whatever the bring-up answered, the tasks it started go below the
+        // DShot line.
+        let lowered = lower_hosted_tasks();
         let (running, mac, power) = match result {
             Ok(started) => started,
             Err(why) => {
@@ -813,7 +845,6 @@ impl Radio {
                 return;
             }
         };
-        let lowered = lower_hosted_tasks();
         keep_devid(&mac);
         let codes = make_codes(&running.name, &self.settings);
         if codes.is_none() {
@@ -998,6 +1029,14 @@ fn configure(name: &str, settings: &Settings) -> Result<(), EspError> {
     unsafe {
         esp!(sys::esp_wifi_set_mode(sys::wifi_mode_t_WIFI_MODE_AP))?;
         esp!(sys::esp_wifi_set_config(sys::wifi_interface_t_WIFI_IF_AP, &mut config))?;
+    }
+    // **20 MHz wide**, one channel's width: the C6 otherwise starts 40 MHz
+    // wide, and on channel 9 that covers channel 6 as well. A refusal leaves
+    // the C6's own width, and says so, rather than no network at all.
+    // SAFETY: a plain driver call, a request to the C6.
+    let narrowed = unsafe { esp!(sys::esp_wifi_set_bandwidth(sys::wifi_interface_t_WIFI_IF_AP, sys::wifi_bandwidth_t_WIFI_BW_HT20)) };
+    if let Err(error) = narrowed {
+        lines::warning("wifi", &format!("the access point was not set 20 MHz wide ({error}): it may cover the channels beside its own"));
     }
     Ok(())
 }

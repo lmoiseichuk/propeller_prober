@@ -92,67 +92,82 @@
   </div>
   <p class="actions">
     <a class="button-link" href="/setup?kind=propeller">New experiment</a>
-    <a class="button-link" href="/setup?kind=baseline">New baseline</a>
     <a class="button-link" href="/experiments">The experiments</a>
   </p>
 </section>
 
-<!-- Set up: each field with data-field is the draft's field of that name, sent alone when it
-     changes; js/views/setup.js adds the board's words under it. -->
+<!-- Set up: the base first, then what differs. Each field with data-field is the draft's field
+     of that name, sent alone when it changes; js/views/setup.js gives it its "?" and the board's
+     words under it. The base's list and what is on the shaft are the script's too. -->
 <section id="view-setup" class="view" data-view="setup" aria-labelledby="setup-title" hidden>
   <h1 id="setup-title" tabindex="-1">Set up</h1>
   <p id="setup-held" class="held" hidden><span id="setup-held-text"></span> <a href="/run">Open Run</a></p>
   <p id="setup-note" role="status">Reading the draft ...</p>
   <fieldset id="setup-form" class="plain" data-held-in-run hidden>
+    <div class="panel" id="setup-start-from">
+      <h2>1. Start from</h2>
+      <p class="hint">The experiment to compare with: its RPM points come into the sweep below, still editable, and it becomes this one's base. Then change what differs.</p>
+      <div class="field">
+        <label for="setup-base-pick">Base</label>
+        <button type="button" class="help" aria-controls="help-base" aria-expanded="false" aria-label="What the base is">?</button>
+        <select id="setup-base-pick"><option value="">None</option></select>
+        <p id="help-base" class="help-text" hidden>Any saved experiment can be the base, the motor alone or another propeller. Its start, top, steps and down offset come into the sweep, so that the two measure at the same speeds; the report draws both on the same charts, with the differences at each point. None: no base, the points as they are.</p>
+      </div>
+      <p id="setup-base-about" class="hint"></p>
+      <p id="setup-copy-message" role="status"></p>
+      <p id="setup-points-from" class="hint"></p>
+    </div>
     <div class="panel">
-      <h2>The experiment</h2>
+      <h2>2. The experiment</h2>
       <p id="setup-kind">-</p>
       <p id="setup-rehearsal" class="rehearsal" hidden>A rehearsal: the motor never turns</p>
       <p id="setup-clock" class="hint">-</p>
       <div class="form-grid">
         <label>Name <input data-field="name" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <label>Description, on one line <input data-field="description" autocomplete="off"></label>
+        <label>Description, on one line, optional <input data-field="description" autocomplete="off"></label>
         <p id="setup-description-room" class="hint"></p>
         <label class="check-row"><input type="checkbox" data-field="dry_run"> A rehearsal: the motor never turns</label>
       </div>
     </div>
-    <div class="panel" id="setup-propeller">
-      <h2>The propeller</h2>
-      <div class="form-grid">
-        <label>Its id <input data-field="propeller" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <label>Diameter, mm <input data-field="diameter_mm" inputmode="decimal" autocomplete="off"></label>
-        <label>Blades <input data-field="blades" inputmode="numeric" autocomplete="off"></label>
-        <label>Material <input data-field="material" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <p class="hint">PLA, unless another's layer strength and density are both typed.</p>
-        <label>Layer strength, MPa <input data-field="layer_strength_mpa" inputmode="decimal" autocomplete="off"></label>
-        <label>Density, g/cm&sup3; <input data-field="density_g_cm3" inputmode="decimal" autocomplete="off"></label>
-        <label>Mass from a scale, g, if weighed <input data-field="mass_g" inputmode="decimal" autocomplete="off"></label>
+    <div class="panel">
+      <h2>3. On the shaft</h2>
+      <fieldset class="plain choice" id="setup-shaft">
+        <legend class="visually-hidden">What is on the shaft</legend>
+        <label class="check-row"><input type="radio" name="setup-kind" value="propeller"> A propeller</label>
+        <label class="check-row"><input type="radio" name="setup-kind" value="baseline"> Nothing: the motor alone, a baseline</label>
+        <button type="button" class="help" aria-controls="help-kind" aria-expanded="false" aria-label="What a baseline is">?</button>
+      </fieldset>
+      <p id="help-kind" class="help-text" hidden>A baseline runs the motor with nothing on the shaft: it measures the motor's own thrust, power and noise, to compare propellers with, and the motor's kv. The load cell checks the choice: the board warns when it weighs a propeller in a baseline, or nothing for a propeller.</p>
+      <p id="setup-shaft-message" class="field-message" role="status"></p>
+      <p id="setup-weighed-now" class="hint">-</p>
+      <div class="form-grid" id="setup-propeller">
+        <label>The propeller's name, optional <input data-field="propeller" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Diameter, mm: needed <input data-field="diameter_mm" inputmode="decimal" autocomplete="off"></label>
+        <label>Blades, optional <input data-field="blades" inputmode="numeric" autocomplete="off"></label>
+        <label>Material, optional: PLA by default <input data-field="material" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Layer strength, MPa, optional <input data-field="layer_strength_mpa" inputmode="decimal" autocomplete="off"></label>
+        <label>Density, g/cm&sup3;, optional <input data-field="density_g_cm3" inputmode="decimal" autocomplete="off"></label>
+        <label>Mass from a scale, g, optional <input data-field="mass_g" inputmode="decimal" autocomplete="off"></label>
       </div>
     </div>
     <div class="panel">
-      <h2>The sweep</h2>
+      <h2>4. The sweep</h2>
       <p class="hint">Up: the start, then a step up at a time while below the top, then the top. Down: the top less the down offset, then a step down at a time while at or above the start.</p>
       <div class="form-grid">
         <label>Start, RPM <input data-field="start_rpm" inputmode="numeric" autocomplete="off"></label>
         <label>Top, RPM <input data-field="top_rpm" inputmode="numeric" autocomplete="off"></label>
         <label>Step up, RPM <input data-field="step_up_rpm" inputmode="numeric" autocomplete="off"></label>
         <label>Step down, RPM <input data-field="step_down_rpm" inputmode="numeric" autocomplete="off"></label>
-        <label>Down offset, RPM: empty for the down step, 0 to measure the top again <input data-field="down_offset_rpm" inputmode="numeric" autocomplete="off"></label>
-        <label>Dwell, s: the recording at each point <input data-field="dwell_s" inputmode="numeric" autocomplete="off"></label>
+        <label>Down offset, RPM, optional <input data-field="down_offset_rpm" inputmode="numeric" autocomplete="off"></label>
+        <label>Dwell, s <input data-field="dwell_s" inputmode="numeric" autocomplete="off"></label>
         <label>Sweeps <input data-field="sweeps" inputmode="numeric" autocomplete="off"></label>
       </div>
     </div>
     <div class="panel">
-      <h2>The base and the room</h2>
-      <div class="form-grid">
-        <label>Base: a saved experiment's id, to compare with <input data-field="base" list="setup-bases" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <datalist id="setup-bases"></datalist>
-        <p id="setup-base-about" class="hint"></p>
-        <p><button type="button" id="setup-copy-points">Copy its points</button></p>
-        <p id="setup-copy-message" role="status"></p>
-        <p id="setup-points-from" class="hint"></p>
+      <h2>5. The room</h2>
+      <p id="setup-room-now">-</p>
+      <div class="form-grid" id="setup-room-typed" hidden>
         <label>Room temperature, &deg;C <input data-field="room_temperature_c" inputmode="decimal" autocomplete="off"></label>
-        <p class="hint">Typed only without a room sensor: Start keeps the SHT45's reading when it answers.</p>
       </div>
     </div>
   </fieldset>
@@ -183,8 +198,7 @@
     <p id="setup-run" hidden><a id="setup-to-run" href="/run">Open Run</a></p>
   </div>
   <fieldset class="plain" data-held-in-run>
-    <p class="actions"><button type="button" id="setup-new-propeller">New experiment</button>
-      <button type="button" id="setup-new-baseline">New baseline</button></p>
+    <p class="actions"><button type="button" id="setup-new-propeller">New experiment</button></p>
     <p class="hint">A new draft starts from the device's settings and the last setup, and replaces the board's draft.</p>
   </fieldset>
 </section>

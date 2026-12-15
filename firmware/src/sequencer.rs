@@ -2342,15 +2342,16 @@ fn refuse(sub: &str, code: &str, text: &str) {
     lines::error(&format!("experiment {sub}"), code, text);
 }
 
-/// **The draft's fields as `experiment draft` gives them**: `kind`; every field `set` takes, in
-/// the crate's order (`draft::SETTABLE`), but `copy_points`, an action with no value, and the
-/// description; then `points_from`, which `copy_points=yes` sets; and the description last, as
-/// the one field whose value holds spaces must be (protocol.md, "Transport", Lines). Each value
-/// is the crate's `draft::value`, which `set` takes back unchanged; `-` for none.
+/// **The draft's fields as `experiment draft` gives them**: `kind` first; every other field
+/// `set` takes, in the crate's order (`draft::SETTABLE`), but `copy_points`, an action with no
+/// value, and the description; then `points_from`, which `copy_points=yes` sets; and the
+/// description last, as the one field whose value holds spaces must be (protocol.md,
+/// "Transport", Lines). Each value is the crate's `draft::value`, which `set` takes back
+/// unchanged; `-` for none.
 fn draft_fields(setup: &Setup) -> String {
     let mut names = vec!["kind"];
     for field in draft::SETTABLE {
-        if field != "copy_points" && field != "description" {
+        if field != "copy_points" && field != "description" && field != "kind" {
             names.push(field);
         }
     }

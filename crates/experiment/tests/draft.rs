@@ -30,13 +30,15 @@ fn a_baseline() -> Setup {
     draft::new(Kind::Baseline, 10, None)
 }
 
-/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order, then `dry_run`.
+/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order, then `dry_run` and
+/// `kind`.
 #[test]
-fn settable_is_protocols_fields_then_dry_run() {
-    assert_eq!(SETTABLE.len(), 20);
+fn settable_is_protocols_fields_then_dry_run_and_kind() {
+    assert_eq!(SETTABLE.len(), 21);
     assert_eq!(SETTABLE[0], "start_rpm");
     assert_eq!(SETTABLE[8], "copy_points");
     assert_eq!(SETTABLE[19], "dry_run");
+    assert_eq!(SETTABLE[20], "kind");
 }
 
 /// **A new draft without a last setup**: the dwell from the parameter, protocol.md's example's
@@ -119,6 +121,42 @@ fn a_draft_of_the_other_kind_starts_its_name_and_propeller_afresh() {
     assert_eq!(after_a_baseline.kind, Kind::Propeller);
     assert_eq!(after_a_baseline.name, "propeller");
     assert_eq!(after_a_baseline.propeller.material, "PLA");
+}
+
+/// **`kind` says what is on the shaft**, so that one draft serves both: a propeller's draft set to
+/// a baseline drops its propeller and takes the baseline's name while it still had the default
+/// one; back to a propeller, it starts from PLA; a typed name is kept both ways; the same kind
+/// again changes nothing; and only the two words are taken.
+#[test]
+fn kind_switches_the_draft_between_a_propeller_and_the_motor_alone() {
+    let mut draft = draft::new(Kind::Propeller, 10, None);
+    assert_eq!(draft.name, "propeller");
+    draft::set(&mut draft, &[("diameter_mm", "100"), ("blades", "3")]).unwrap();
+    draft::set(&mut draft, &[("kind", "baseline")]).unwrap();
+    assert_eq!(draft.kind, Kind::Baseline);
+    assert_eq!(draft.name, "baseline");
+    assert_eq!(draft.propeller, a_baseline().propeller);
+    draft::set(&mut draft, &[("kind", "propeller")]).unwrap();
+    assert_eq!(draft.kind, Kind::Propeller);
+    assert_eq!(draft.name, "propeller");
+    assert_eq!(draft.propeller.material, "PLA");
+    assert_eq!(draft.propeller.diameter_mm, None);
+
+    let mut named = fixtures::the_100_mm_example();
+    draft::set(&mut named, &[("kind", "baseline")]).unwrap();
+    assert_eq!(named.name, "p08a");
+    draft::set(&mut named, &[("kind", "propeller")]).unwrap();
+    assert_eq!(named.name, "p08a");
+
+    let example = fixtures::the_100_mm_example();
+    assert_eq!(set_one("kind", "propeller").unwrap(), example);
+    // In one set, the kind first, then the fields it allows.
+    let mut baseline = a_baseline();
+    draft::set(&mut baseline, &[("kind", "propeller"), ("diameter_mm", "120")]).unwrap();
+    assert_eq!(baseline.propeller.diameter_mm, Some(120.0));
+    for word in ["", "Baseline", "motor", "-"] {
+        assert_eq!(set_one("kind", word).unwrap_err().code, "bad_argument", "{word}");
+    }
 }
 
 /// **The dwell takes 5 to 30 s**, whole seconds, the microphones' buffers holding 30 s.
@@ -381,10 +419,10 @@ fn a_set_is_all_or_none() {
     assert!(first.text.starts_with("sweeps"), "{}", first.text);
 }
 
-/// **A field `set` does not take** is refused: an unknown one, `kind` and `points_from`.
+/// **A field `set` does not take** is refused: an unknown one and `points_from`.
 #[test]
 fn a_field_set_does_not_take_is_refused() {
-    for field in ["nonsense", "kind", "points_from", "id"] {
+    for field in ["nonsense", "points_from", "id"] {
         let refused = set_one(field, "x").unwrap_err();
         assert_eq!(refused.code, "bad_argument", "{field}");
     }
@@ -541,7 +579,7 @@ fn draft_keeps_its_signatures() {
     use experiment::draft::{self, SetOutcome};
     use experiment::strength::Material;
     use experiment::{Kind, PointNumbers, Propeller, Refusal, Setup};
-    let _: [&str; 20] = draft::SETTABLE;
+    let _: [&str; 21] = draft::SETTABLE;
     let _: std::ops::RangeInclusive<u32> = draft::DWELL_S;
     let _: std::ops::RangeInclusive<u32> = draft::SWEEPS;
     let _: usize = draft::NAME_LONGEST;

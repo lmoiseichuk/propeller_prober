@@ -12,8 +12,9 @@
 //! the propeller's `propeller`, `diameter_mm`, `blades`, `mass_g`, `material`,
 //! `layer_strength_mpa` and `density_g_cm3`; `base`, and `copy_points=yes`, which puts the
 //! base's five numbers into the draft once the firmware has read its config.json
-//! (protocol.md, "The base"); and `dry_run=yes|no`, proposed beside them: a rehearsal in which
-//! the motor never turns.
+//! (protocol.md, "The base"); `dry_run=yes|no`, proposed beside them: a rehearsal in which
+//! the motor never turns; and `kind`, what is on the shaft, a propeller or nothing in a
+//! baseline, so that one draft serves both and a page needs no second "new" for a baseline.
 //!
 //! **Where protocol.md gives no range, this module chooses one**, written once below, each with
 //! its reason: the five numbers are whole RPM, as the speed cap is (parameters.rs takes
@@ -38,8 +39,8 @@ use std::ops::RangeInclusive;
 use crate::strength::{Material, PLA};
 use crate::types::{Kind, PointNumbers, Propeller, Refusal, Setup};
 
-/// **Every field `experiment set` takes**, in protocol.md's order, then `dry_run`.
-pub const SETTABLE: [&str; 20] = [
+/// **Every field `experiment set` takes**, in protocol.md's order, then `dry_run` and `kind`.
+pub const SETTABLE: [&str; 21] = [
     "start_rpm",
     "top_rpm",
     "step_up_rpm",
@@ -60,6 +61,7 @@ pub const SETTABLE: [&str; 20] = [
     "layer_strength_mpa",
     "density_g_cm3",
     "dry_run",
+    "kind",
 ];
 
 /// The dwell, in seconds: 5 to 30, the microphones' buffers holding 30 s.
@@ -214,8 +216,8 @@ pub fn set(setup: &mut Setup, assignments: &[(&str, &str)]) -> Result<SetOutcome
 /// **A field's value as `item draft` and the `ok` reply show it**; `-` for none, `None` for a name
 /// that is not a field.
 ///
-/// `kind` and `points_from` are fields here though `set` does not take them: `experiment new`
-/// sets the one and `copy_points` the other. `copy_points` is an action, and has no value.
+/// `points_from` is a field here though `set` does not take it: `copy_points` sets it.
+/// `copy_points` is an action, and has no value.
 pub fn value(setup: &Setup, field: &str) -> Option<String> {
     let points = &setup.points;
     let propeller = &setup.propeller;
@@ -252,11 +254,12 @@ pub fn value(setup: &Setup, field: &str) -> Option<String> {
 }
 
 /// **`experiment show`**: an `item draft <field>=<value>` line for each field -- `kind`, then
-/// [`SETTABLE`]'s but `copy_points`, which is an action, then `points_from`.
+/// [`SETTABLE`]'s but `copy_points`, which is an action, and `kind`, already first, then
+/// `points_from`.
 pub fn show(setup: &Setup) -> Vec<String> {
     let mut fields = vec!["kind"];
     for field in SETTABLE {
-        if field != "copy_points" {
+        if field != "copy_points" && field != "kind" {
             fields.push(field);
         }
     }
@@ -322,6 +325,11 @@ pub fn material(propeller: &Propeller) -> Material {
 
 /// **One field set on the draft's copy**, or why not.
 fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> {
+    // The kind first, apart: it changes the propeller's fields as a whole, which the arms
+    // below each borrow a part of.
+    if field == "kind" {
+        return set_kind(draft, text);
+    }
     // A baseline measures the motor alone: a propeller's field may be cleared, never given.
     if draft.kind == Kind::Baseline && PROPELLER_FIELDS.contains(&field) && text != NONE {
         return Err(bad_argument(format!(
@@ -431,6 +439,28 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
         }
         _ => return Err(bad_argument(format!("no field {field}"))),
     }
+    Ok(())
+}
+
+/// **`kind`: what is on the shaft**, a propeller, or nothing in a baseline, which measures the
+/// motor alone. A change of kind starts the propeller's fields afresh, as a new draft of that kind
+/// does -- a baseline carries none, a propeller is PLA until told otherwise -- and a name still
+/// the old kind's word takes the new one's. The same kind again changes nothing, so that the
+/// check, which sets every shown field back on a copy, finds the draft as it was.
+fn set_kind(draft: &mut Setup, text: &str) -> Result<(), Refusal> {
+    let kind = match Kind::from_word(text) {
+        Some(kind) => kind,
+        None => return Err(bad_argument(format!("kind is propeller or baseline, not {text}"))),
+    };
+    // A guard clause: nothing changes for the kind the draft has.
+    if kind == draft.kind {
+        return Ok(());
+    }
+    if draft.name == draft.kind.word() {
+        draft.name = kind.word().to_string();
+    }
+    draft.propeller = fresh_propeller(kind);
+    draft.kind = kind;
     Ok(())
 }
 

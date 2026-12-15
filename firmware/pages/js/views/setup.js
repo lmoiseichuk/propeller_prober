@@ -1,9 +1,11 @@
 // propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //
 // views/setup.js: Set up, `/setup`, the wizard's first step (doc/protocol.md, "The pages",
-// "Points", "Commands"): a new draft of the kind Home asked for (`?kind=`), its fields read back
-// with `experiment draft` and each change sent alone with `experiment set`, the board's `experiment
-// check` in words, and Start. The board keeps the one draft and every rule: the page checks no
+// "Points", "Commands"): a new draft (`?kind=` from Home's link), its fields read back with
+// `experiment draft` and each change sent alone with `experiment set`, the board's `experiment
+// check` in words, and Start. The base comes first, picked from the saved experiments, its points
+// copied in; then what is on the shaft, `kind`, a propeller or nothing; every field has a "?" with
+// its help; and what the load cell weighs and the room's sensors read are asked every few seconds. The board keeps the one draft and every rule: the page checks no
 // range and shows the board's words. Nothing here moves the motor but Start, confirmed inline (a
 // confirm() would block the STOP bar), and a run counts as begun only on `ok experiment start
 // id=<id>`. While an experiment runs or waits, the form is read-only. Markup: index.html's
@@ -18,6 +20,28 @@ const NUMBERS = ["diameter_mm", "blades", "mass_g", "layer_strength_mpa", "densi
 /** The longest description: what a line leaves after its command. */
 export const DESCRIPTION_LONGEST = LONGEST_COMMAND_BYTES - "experiment set description=".length;
 const CHECK_AFTER_MS = 300;  // one check for a burst of changes, this long after the last
+const READINGS_EVERY_MS = 5000;  // the load cell's and the room's readings, asked again
+/** Each field's help, behind its "?": what it does, and whether it may stay empty. */
+const FIELD_HELP = {
+  name: "A short name, in letters, digits, - and _: the experiment's id is the date, the time and this name, as 2026-12-14_1530_p08a.",
+  description: "A line of notes kept with the experiment: what changed since the last one, anything unusual. Optional.",
+  dry_run: "A rehearsal goes through every step with the motor still and its speed simulated: to try a setup or the stand without turning anything.",
+  propeller: "The propeller's own name, the same in each of its experiments, as p08a or a maker's model: the experiments page lists it under Propeller. Optional.",
+  diameter_mm: "Tip to tip, in mm. Needed for a propeller: with the material it sets the strength limit, the highest speed a printed propeller may turn, and the board refuses a top above it.",
+  blades: "How many blades. With it, the check also warns of a point whose blade-passing tone lands on a resonance of the stand. Optional.",
+  material: "PLA unless typed. Another material counts only with its layer strength and density both typed; until then its limit is PLA's. Optional.",
+  layer_strength_mpa: "For a material other than PLA: its strength across the printed layers, in MPa, from its data sheet. Optional.",
+  density_g_cm3: "For a material other than PLA: its density in g/cm3. Optional.",
+  mass_g: "The propeller's mass from a kitchen scale, if weighed, kept beside what the stand weighs. Optional: the stand weighs it on the shaft anyway, as shown above.",
+  start_rpm: "The first point's speed, the bottom of the up leg.",
+  top_rpm: "The highest point's speed. It stays under the propeller's strength limit; above the supply's top speed it is warned.",
+  step_up_rpm: "The step between points going up: the start, the start plus a step, and so on while below the top, then the top.",
+  step_down_rpm: "The step between points coming down from the top.",
+  down_offset_rpm: "Where the down leg begins below the top: empty for one down step, 0 to measure the top again; half a step puts the down points between the up ones. Optional.",
+  dwell_s: "How long each point records once the speed has settled, in seconds: 5 to 30.",
+  sweeps: "How many times the whole sweep, up and down, runs: more sweeps show how repeatable each point is.",
+  room_temperature_c: "Typed only while the room's sensor, the SHT45, does not answer: otherwise the board takes its reading at Start.",
+};
 const KINDS = {
   propeller: "An experiment with a propeller.",
   baseline: "A baseline: the motor alone, with no propeller, to compare propellers with.",
@@ -35,12 +59,13 @@ let draft = null;        // the last `ok experiment draft` line
 let lastCheck = null;    // the newest check's reply; null while one is due or asked
 let checkSequence = 0;   // counts changes and checks: only the newest check's answer is shown
 let checkTimer = null;
-let bases = [];          // `item experiment` lines: the base's suggestions and its words
+let bases = [];          // `item experiment` lines, oldest first: the base's list and its words
 let held = false;        // an experiment runs or waits
 let generation = 0;      // each refresh and each leaving: an older refresh's answers are dropped
 let visible = false;
 let wired = false;
 let cancels = [];
+let readingsTimer = null;
 
 // --- the pure parts, checked by tests.html -------------------------------------------------------
 
@@ -48,6 +73,43 @@ let cancels = [];
 export function kindAsked(search) {
   const kind = new URLSearchParams(search).get("kind");
   return kind === "propeller" || kind === "baseline" ? kind : null;
+}
+
+/** A saved experiment as the base's list shows it: its id, which begins with its date and time,
+ *  and its kind, a rehearsal said. */
+export function baseOptionText(line) {
+  const rehearsal = shown(line, "dry_run") === "yes" ? ", a rehearsal" : "";
+  return `${shown(line, "id")}, ${shown(line, "kind")}${rehearsal}`;
+}
+
+/** What the load cell weighs above the motor's own mass, `moving_mass_g`: the propeller, with any
+ *  nut of its own; `-` while the cell does not weigh. */
+export function weighedWords(grams) {
+  if (grams === "-") {
+    return "The stand does not weigh yet: the load cell is not calibrated, or does not answer.";
+  }
+  return `On the stand now: ${grams} g above the motor's own mass.`;
+}
+
+/** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer: the
+ *  temperature and humidity are the SHT45's, the pressure the BMP280's, in hPa. */
+export function roomWords(temperature, pressurePa, humidity) {
+  const parts = [];
+  if (temperature !== "-") {
+    parts.push(`${temperature} \u00b0C`);
+  }
+  const hectopascals = Number(pressurePa) / 100;
+  if (pressurePa !== "-" && Number.isFinite(hectopascals)) {
+    parts.push(`${hectopascals.toFixed(1)} hPa`);
+  }
+  if (humidity !== "-") {
+    parts.push(`${humidity} % humidity`);
+  }
+  if (parts.length === 0) {
+    return "The room's sensors do not answer: type the room's temperature below.";
+  }
+  const typed = temperature === "-" ? " The SHT45 does not answer: type the room's temperature below." : "";
+  return `The room now: ${parts.join(", ")}, as its sensors read it; the board records them with every point.${typed}`;
 }
 
 /** What a field's text sends: trimmed; `-` when empty, which clears a field that may be empty
@@ -192,6 +254,8 @@ export function enter() {
   if (connection.isReady()) {
     refresh();
   }
+  clearInterval(readingsTimer);
+  readingsTimer = setInterval(readReadings, READINGS_EVERY_MS);
 }
 
 export function leave() {
@@ -201,6 +265,8 @@ export function leave() {
     cancel();
   }
   clearTimeout(checkTimer);
+  clearInterval(readingsTimer);
+  readingsTimer = null;
   closeConfirm();
 }
 
@@ -209,7 +275,24 @@ function wire() {
   for (const input of document.querySelectorAll("#view-setup [data-field]")) {
     const row = { field: input.dataset.field, input, message: make("p", "field-message", ""), value: "-" };
     row.message.setAttribute("role", "status");
-    (input.closest("label") || input).after(row.message);
+    // Each field in a box of its own: its label, its "?" at the input's right (shell.js shows
+    // the help), and under both the help and the board's word.
+    const label = input.closest("label") || input;
+    const box = make("div", "field", "");
+    label.before(box);
+    box.append(label);
+    if (Object.prototype.hasOwnProperty.call(FIELD_HELP, row.field)) {
+      const help = make("p", "help-text", FIELD_HELP[row.field]);
+      help.id = `help-${row.field}`;
+      help.hidden = true;
+      const button = make("button", "help", "?");
+      button.type = "button";
+      button.setAttribute("aria-controls", help.id);
+      button.setAttribute("aria-expanded", "false");
+      button.setAttribute("aria-label", `About ${label.textContent.trim()}`);
+      box.append(button, help);
+    }
+    box.append(row.message);
     rows.set(row.field, row);
     // `change`: the field left, Enter, or the tick box clicked; not each key.
     input.addEventListener("change", () => sendField(row));
@@ -218,9 +301,11 @@ function wire() {
   if (description !== undefined) {
     description.input.addEventListener("input", showDescriptionRoom);
   }
-  element("setup-copy-points").addEventListener("click", copyPoints);
+  element("setup-base-pick").addEventListener("change", pickBase);
+  for (const choice of document.querySelectorAll('#setup-shaft input[name="setup-kind"]')) {
+    choice.addEventListener("change", () => sendKind(choice.value));
+  }
   element("setup-new-propeller").addEventListener("click", () => makeNew("propeller"));
-  element("setup-new-baseline").addEventListener("click", () => makeNew("baseline"));
   element("setup-recheck").addEventListener("click", runCheck);
   element("setup-start").addEventListener("click", prepareStart);
   element("setup-start-now").addEventListener("click", start);
@@ -293,6 +378,7 @@ async function refresh() {
   }
   await runCheck();
   await loadBases(mine);
+  await readReadings();
 }
 
 /** The board's draft into the form: every field when `force`d, else those the board changed, so
@@ -305,7 +391,7 @@ async function readDraft(mine, force) {
   if (!reply.ok) {
     let text = `The draft was not read. ${refusalText(reply)}`;
     if (reply.code === "no_draft") {
-      text = "No experiment is set up yet: New experiment or New baseline below makes a draft.";
+      text = "No experiment is set up yet: New experiment below makes a draft.";
     } else if (reply.code === "unknown_command") {
       text = NO_ENGINE;
     }
@@ -322,13 +408,10 @@ async function readDraft(mine, force) {
       showRowValue(row, value);
     }
   }
-  const kind = shown(draft, "kind");
-  element("setup-kind").textContent = Object.prototype.hasOwnProperty.call(KINDS, kind) ? KINDS[kind] : `The draft's kind: ${kind}.`;
-  // A baseline takes no propeller's field: the board refuses any.
-  element("setup-propeller").hidden = kind === "baseline";
+  showKind(shown(draft, "kind"));
   const from = shown(draft, "points_from");
   element("setup-points-from").textContent = from === "-" ? "" : `The sweep's points were copied from ${from}.`;
-  showBaseAbout();
+  showBasePick();
   showDescriptionRoom();
   showForm(true);
   note("");
@@ -422,24 +505,61 @@ function showDescriptionRoom() {
   element("setup-description-room").classList.toggle("refused", typed.length > DESCRIPTION_LONGEST);
 }
 
-/** `copy_points=yes`: the base's five numbers into the draft, then the draft read to show them. */
-async function copyPoints() {
+/** **The base picked**: `base=<id> copy_points=yes`, its five numbers into the sweep in the same
+ *  set, all or none; or no base. Then the draft read to show them. */
+async function pickBase() {
+  const id = element("setup-base-pick").value;
   const out = element("setup-copy-message");
   out.classList.remove("refused");
-  out.textContent = "Copying the base's points ...";
   closeConfirm();
-  const reply = await connection.askCommand(["experiment", "set"], [["copy_points", "yes"]]);
+  const fields = id === "" ? [["base", "-"]] : [["base", id], ["copy_points", "yes"]];
+  out.textContent = id === "" ? "Setting no base ..." : "Copying its points ...";
+  const reply = await connection.askCommand(["experiment", "set"], fields);
   if (!reply.ok) {
-    out.textContent = refusalText(reply);
+    out.textContent = reply.code === "unknown_command" ? NO_ENGINE : refusalText(reply);
     out.classList.add("refused");
+    showBasePick();
     return;
   }
-  out.textContent = "Copied: the base's start, top, steps and down offset are in the sweep's fields, still editable.";
+  out.textContent = id === "" ? "No base: the sweep's points stay as they were." : "Its start, top, steps and down offset are in the sweep below, still editable.";
   await readDraft(generation, false);
   scheduleCheck();
 }
 
-/** New experiment or New baseline: the address asks it, as Home's links do, and all is read again. */
+/** What is on the shaft and its words; a baseline's propeller fields hidden, as the board refuses
+ *  them. */
+function showKind(kind) {
+  element("setup-kind").textContent = Object.prototype.hasOwnProperty.call(KINDS, kind) ? KINDS[kind] : `The draft's kind: ${kind}.`;
+  for (const choice of document.querySelectorAll('#setup-shaft input[name="setup-kind"]')) {
+    choice.checked = choice.value === kind;
+  }
+  element("setup-propeller").hidden = kind === "baseline";
+}
+
+/** **`kind=`**, the choice of what is on the shaft: a change clears the propeller's fields, and a
+ *  name still the old kind's word takes the new one's, so the whole draft is read again. */
+async function sendKind(kind) {
+  closeConfirm();
+  const out = element("setup-shaft-message");
+  out.classList.remove("refused");
+  if (draft !== null && kind === shown(draft, "kind")) {
+    return;
+  }
+  out.textContent = "Setting ...";
+  const reply = await connection.askCommand(["experiment", "set"], [["kind", kind]]);
+  if (!reply.ok) {
+    out.textContent = reply.code === "unknown_command" ? NO_ENGINE : refusalText(reply);
+    out.classList.add("refused");
+    showKind(draft === null ? "-" : shown(draft, "kind"));
+    return;
+  }
+  out.textContent = kind === "baseline" ? "The motor alone: the propeller's fields are cleared." : "";
+  await readDraft(generation, true);
+  scheduleCheck();
+}
+
+/** New experiment: the address asks it, as Home's link does, and all is read again; the kind is
+ *  then chosen in the form. */
 function makeNew(kind) {
   closeConfirm();
   for (const row of rows.values()) {
@@ -450,25 +570,49 @@ function makeNew(kind) {
   refresh();
 }
 
-/** The saved experiments as the base's suggestions; refused, the field is left to typing. */
+/** The saved experiments, for the base's list; refused, the list holds the draft's base alone. */
 async function loadBases(mine) {
   const reply = await connection.ask("experiment list");
   if (mine !== generation) {
     return;
   }
   bases = reply.items.filter((item) => item.name === "item" && item.words[0] === "experiment");
-  element("setup-bases").replaceChildren(...bases.map((line) => {
-    const option = make("option", "", `${shown(line, "name")}, ${shown(line, "kind")}`);
-    option.value = shown(line, "id");
-    return option;
-  }));
+  showBasePick();
+}
+
+/** The base's list, newest first, None at its head, the draft's base chosen in it, and one the
+ *  card does not hold said so. */
+function showBasePick() {
+  const base = draft === null ? "-" : shown(draft, "base");
+  const none = make("option", "", "None");
+  none.value = "";
+  const options = [none];
+  const listed = new Set();
+  // `experiment list` is oldest first: a copy reversed, newest first, leaves `bases` as it came.
+  for (const line of [...bases].reverse()) {
+    const id = shown(line, "id");
+    if (id === "-") {
+      continue;
+    }
+    listed.add(id);
+    const option = make("option", "", baseOptionText(line));
+    option.value = id;
+    options.push(option);
+  }
+  if (base !== "-" && !listed.has(base)) {
+    const option = make("option", "", `${base}, not on the card`);
+    option.value = base;
+    options.push(option);
+  }
+  const select = element("setup-base-pick");
+  select.replaceChildren(...options);
+  select.value = base === "-" ? "" : base;
   showBaseAbout();
 }
 
 /** The base in the list's words, or that the card does not have it. */
 function showBaseAbout() {
-  const row = rows.get("base");
-  const base = row === undefined ? "-" : row.value;
+  const base = draft === null ? "-" : shown(draft, "base");
   const line = bases.find((item) => shown(item, "id") === base);
   let text = "";
   if (line !== undefined) {
@@ -478,6 +622,29 @@ function showBaseAbout() {
     text = `${base} is not among the experiments on the card.`;
   }
   element("setup-base-about").textContent = text;
+}
+
+// --- what the stand measures now ---------------------------------------------------------------------
+
+/** **The load cell's and the room's readings**, asked with `get` on entering and every few seconds
+ *  while the page is shown and no experiment holds the stand: the weighed propeller under what is
+ *  on the shaft, the room's air in its panel, and the typed temperature only while the SHT45 does
+ *  not answer. */
+async function readReadings() {
+  if (!visible || held || !connection.isReady()) {
+    return;
+  }
+  const values = {};
+  for (const name of ["weighed_mass_g", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
+    const reply = await connection.askCommand(["get", name]);
+    values[name] = reply.ok ? shown(reply.line, name) : "-";
+  }
+  if (!visible) {
+    return;
+  }
+  element("setup-weighed-now").textContent = weighedWords(values.weighed_mass_g);
+  element("setup-room-now").textContent = roomWords(values.room_temperature_c, values.room_pressure_pa, values.room_humidity_percent);
+  element("setup-room-typed").hidden = values.room_temperature_c !== "-";
 }
 
 // --- the check and Start ------------------------------------------------------------------------------

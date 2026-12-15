@@ -247,8 +247,9 @@ pencil three or four times, a second apart, while recording; read the spectrum j
 ## The first baseline
 
 The whole chain on the motor alone: it measures kv and becomes the first propeller's base. On the
-setup page, a new baseline at 9 V: start at 1.2 times the lowest steady speed, top as high as the
-page accepts ([protocol.md](protocol.md#points)), 1,500 RPM steps, down leg offset by half a step.
+setup page, a new experiment with nothing on the shaft, a baseline, at 9 V: start at 1.2 times the
+lowest steady speed, top as high as the page accepts ([protocol.md](protocol.md#points)), 1,500 RPM
+steps, down leg offset by half a step.
 
 | Check | Expect | If not |
 |---|---|---|

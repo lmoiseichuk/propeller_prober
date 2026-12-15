@@ -301,7 +301,7 @@ Tests: PLA at 50, 75 and 100 mm: 29,706, 19,804 and 14,853 RPM, readme.md's 29,7
 
 | Item | Meaning |
 |---|---|
-| `SETTABLE: [&str; 20]` | every field `experiment set` takes, protocol.md's order, then `dry_run` |
+| `SETTABLE: [&str; 21]` | every field `experiment set` takes, protocol.md's order, then `dry_run` and `kind` |
 | `DWELL_S: RangeInclusive<u32> = 5..=30`, `SWEEPS = 1..=10`, `NAME_LONGEST = 40`, `LINE_LONGEST = 200` | the ranges |
 | `DRY_RUN_MARK: &str = "dry_"`, `fn has_dry_run_mark(&str) -> bool` | what a name may not begin with, in any case: a dry run's id carries it |
 | `struct SetOutcome { copy_points: bool }` | a `set` asked for the base's numbers: the firmware reads its config.json, then calls `copy_points` |

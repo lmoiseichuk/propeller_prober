@@ -239,6 +239,31 @@ fieldset.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
 .form-grid label { display: grid; gap: 0.2rem; }
 .form-grid p { margin: 0; }
 
+/* A field with its "?": the label (its words over its input) with the "?" at its input's right,
+   and the help and the board's word under both (setup.js wraps each of Set up's fields so). */
+.field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.2rem 0.5rem; max-width: 32rem; }
+.field > label { grid-column: 1; }
+.field > button.help { grid-column: 2; }
+.field > select { grid-column: 1; }
+.field > .help-text, .field > .field-message { grid-column: 1 / -1; margin: 0; }
+#setup-start-from .field > label { grid-column: 1 / -1; }
+#setup-start-from .field > select { grid-row: 2; }
+#setup-start-from .field > button.help { grid-row: 2; }
+
+/* What is on the shaft: two choices side by side, or stacked on a narrow screen, and its "?". */
+.choice { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; }
+#view-setup input[type="radio"] { width: 1.4rem; height: 1.4rem; min-height: 0; margin: 0; }
+
+/* Words for a screen reader alone: the radio group's legend. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 /* A parameter: name, value, Set and Default on a wide screen, stacked on a narrow one. */
 .parameter {
   display: grid;

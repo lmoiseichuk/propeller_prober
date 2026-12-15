@@ -26,10 +26,10 @@
 
 use core::sync::atomic::Ordering;
 
-use experiment::{MotorState, Stop, StopReason};
+use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
-use crate::drivers::dshot::LINE;
+use crate::drivers::dshot::{self, LINE};
 use crate::lines;
 use crate::parameters::Parameters;
 use crate::readings::Ina226Result;
@@ -173,6 +173,10 @@ pub struct Inputs {
     /// The newest cell result's count and its thrust in g, for the force
     /// stop; `None` before a zero and a calibration, or without a cell.
     pub thrust: Option<(u32, f32)>,
+    /// The propeller's weight as the cell last weighed it, in g, 0 before
+    /// it has or below zero: the force stop counts it when a propeller
+    /// pushes (the experiment crate's `turning::net_load_g`).
+    pub propeller_g: f32,
 }
 
 /// The motor's state and the timers its rules keep.
@@ -237,6 +241,10 @@ pub struct Motor {
     /// were over its load.
     last_cell_count: u32,
     force_over: u32,
+    /// **The spin direction this arming sends**, and whether its command is
+    /// out: arming ends only once it is (`pass`).
+    direction: Direction,
+    direction_sent: bool,
 }
 
 impl Motor {
@@ -275,6 +283,8 @@ impl Motor {
             last_pass_us: 0,
             last_cell_count: 0,
             force_over: 0,
+            direction: Direction::Normal,
+            direction_sent: false,
         }
     }
 
@@ -314,10 +324,10 @@ impl Motor {
         self.force_over = 0;
     }
 
-    /// `arm`, the USB console's: refused, or started; its answer comes to the
-    /// console when arming ends.
-    pub fn arm(&mut self, parameters: &mut Parameters, inputs: &Inputs) -> Result<(), (&'static str, String)> {
-        self.arm_as(parameters, inputs, ArmedBy::Console, true)
+    /// `arm [direction=normal|reversed]`, the USB console's: refused, or
+    /// started; its answer comes to the console when arming ends.
+    pub fn arm(&mut self, parameters: &mut Parameters, inputs: &Inputs, direction: Direction) -> Result<(), (&'static str, String)> {
+        self.arm_as(parameters, inputs, ArmedBy::Console, true, direction)
     }
 
     /// **An arming, by `by`**: the console's, a dry run's or an experiment's.
@@ -332,7 +342,7 @@ impl Motor {
     /// No arming here waives `not_calibrated`, which `arm` does not refuse
     /// yet (the cell's milestone brings it); once it does, the dry run's
     /// arming is its one waiver (protocol.md, "The dry run").
-    fn arm_as(&mut self, parameters: &mut Parameters, inputs: &Inputs, by: ArmedBy, answer: bool) -> Result<(), (&'static str, String)> {
+    fn arm_as(&mut self, parameters: &mut Parameters, inputs: &Inputs, by: ArmedBy, answer: bool, direction: Direction) -> Result<(), (&'static str, String)> {
         if self.inspection_needed {
             return Err(("inspection_needed", "a limit stopped the motor: unplug the charger and inspect the propeller".to_string()));
         }
@@ -380,6 +390,8 @@ impl Motor {
         self.good_at_frames = LINE.good_replies.load(Ordering::Relaxed);
         self.arming_pause_until_us = None;
         self.arming_tries = 1;
+        self.direction = direction;
+        self.direction_sent = false;
         self.state = State::Arming { since_us: inputs.now_us };
         self.arm_waiting = answer;
         Ok(())
@@ -630,12 +642,27 @@ impl Motor {
             let waited = now - since_us;
             let steady = LINE.in_a_row.load(Ordering::Relaxed) >= STEADY_REPLIES;
             if waited >= parameters.arm_ms as i64 * 1000 && steady {
-                self.state = State::Armed;
-                // The `arm` command's answer; an experiment's arming asked
-                // none, and sees the state.
-                if self.arm_waiting {
-                    self.arm_waiting = false;
-                    arm_reply(|| lines::ok("arm", ""));
+                // **The spin direction first**, the throttle still zero:
+                // AM32 takes a direction command only armed and still, once
+                // it has come in six frames running, and keeps it until it
+                // loses power, so every arming sends one. Armed only once its
+                // frames are out, so that no throttle can overtake it.
+                if !self.direction_sent {
+                    let command = match self.direction {
+                        Direction::Normal => dshot::SPIN_DIRECTION_NORMAL,
+                        Direction::Reversed => dshot::SPIN_DIRECTION_REVERSED,
+                    };
+                    dshot::send_command(command, dshot::COMMAND_FRAMES);
+                    self.direction_sent = true;
+                } else if !dshot::command_pending() {
+                    self.state = State::Armed;
+                    // The `arm` command's answer; an experiment's arming
+                    // asked none, and sees the state.
+                    if self.arm_waiting {
+                        self.arm_waiting = false;
+                        let direction = self.direction.word();
+                        arm_reply(|| lines::ok("arm", &format!("direction={direction}")));
+                    }
                 }
             } else if waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
                 self.state = State::Idle;
@@ -765,7 +792,8 @@ impl Motor {
         }
         // The cell's net load above `force_limit_percent` of `cell_rating_g`
         // in two results running (protocol.md, "Limits"), judged once a
-        // result: |thrust − moving_mass_g|, the propeller's weight left out.
+        // result, both ways: lifting, the thrust less the moving mass;
+        // pushing, the moving mass and the propeller's weight with the push.
         // Without a zero and a calibration there is no thrust, and the rule
         // cannot act; `arm` does not wait for them yet, so that the bench
         // runs without a cell.
@@ -774,7 +802,7 @@ impl Motor {
                 self.last_cell_count = count;
                 // No moving mass measured yet: none taken off.
                 let moving_mass_g = parameters.moving_mass_g.unwrap_or(0.0);
-                let load = cell::net_load_g(thrust, moving_mass_g);
+                let load = cell::net_load_g(thrust, moving_mass_g, inputs.propeller_g);
                 self.force_over = match load > cell::force_limit_g(parameters) {
                     true => self.force_over + 1,
                     false => 0,
@@ -883,25 +911,25 @@ impl<'a> RunControl<'a> {
     /// (protocol.md, "Steps", step 1), the frames real, and the ESC held at zero throttle until
     /// it is disarmed, whatever is asked of it after (the module's comment). Refused as `arm` is
     /// refused: `inspection_needed`, `armed`, `supply`.
-    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>) -> Result<(), Refused> {
-        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma)
+    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
+        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma, direction)
     }
 
     /// **An arming that may turn the motor**, for a run that is not a dry run: refused, here,
     /// below the sequencer, while its `REAL_RUNS` switch is off -- the first runs with the motor
     /// and the cell (milestones M7 and M8) turn it on.
-    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>) -> Result<(), Refused> {
+    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
         if !sequencer::REAL_RUNS {
             return Err(("refused", "real runs are off in this firmware: only a dry run arms the ESC, at zero throttle".to_string()));
         }
-        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma)
+        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma, direction)
     }
 
     /// **An experiment's arming**: the charger's current at the setting, as `arm` takes it from
     /// config.json; the speed cap the experiment's, the one before it kept for its disarming
     /// (only the first arming's: a Retry arms again over the experiment's own); then the arming,
     /// which answers no command. An arming refused at once puts the cap back at once.
-    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>) -> Result<(), Refused> {
+    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
         if let Some(current_ma) = charger_current_ma {
             if let Err((_, why)) = self.parameters.set("charger_current_ma", &current_ma.to_string(), false) {
                 lines::warning("config", &format!("charger_current_ma: {why}"));
@@ -913,7 +941,7 @@ impl<'a> RunControl<'a> {
         }
         // A cap below the top would refuse the top's own target: rounded up, never down.
         self.parameters.speed_cap_rpm = speed_cap_rpm.max(0.0).ceil() as u32;
-        let armed = self.motor.arm_as(self.parameters, self.inputs, by, false);
+        let armed = self.motor.arm_as(self.parameters, self.inputs, by, false, direction);
         if armed.is_err() && first {
             self.put_back_speed_cap();
         }

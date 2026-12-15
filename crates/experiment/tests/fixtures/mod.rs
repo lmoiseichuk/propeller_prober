@@ -12,7 +12,7 @@
 // them leaves unused.
 #![allow(dead_code)]
 
-use experiment::{Kind, PointNumbers, Propeller, RunParameters, Setup};
+use experiment::{Direction, Kind, PointNumbers, Propeller, RunParameters, Setup};
 
 /// The example's name, and its propeller's id.
 pub const NAME: &str = "p08a";
@@ -22,6 +22,7 @@ pub const NAME: &str = "p08a";
 pub fn the_100_mm_example() -> Setup {
     Setup {
         kind: Kind::Propeller,
+        direction: Direction::Normal,
         name: NAME.to_string(),
         description: String::new(),
         room_temperature_c: None,

@@ -31,7 +31,8 @@
 //! `copy_points` and `experiment list`.
 //!
 //! ```text
-//! "kind": "propeller", "id": "2026-12-06_1510_p08a", "name": "p08a", "state": "running",
+//! "kind": "propeller", "direction": "normal", "id": "2026-12-06_1510_p08a", "name": "p08a",
+//! "state": "running",
 //! "dry_run": "no", "firmware": "...", "description": "", "room_temperature_c": 21.5,
 //! "started": "2026-12-06T15:10:00+01:00", "finished": null,
 //! "clock": {"set_time_us": ..., "unix_ms": ..., "utc_offset_min": 60, "by": "browser1"},
@@ -64,8 +65,8 @@ use std::fmt::Write as _;
 
 use crate::draft::{DWELL_S, SWEEPS};
 use crate::types::{
-    Clock, ConfigState, Kind, Leg, PointNumbers, Position, Progress, Propeller, Setup, Stop,
-    StopReason, StopRecord, WaitReason,
+    Clock, ConfigState, Direction, Kind, Leg, PointNumbers, Position, Progress, Propeller, Setup,
+    Stop, StopReason, StopRecord, WaitReason,
 };
 
 /// The most values a file may hold, a bound on what a parse allocates whatever the bytes are.
@@ -943,6 +944,7 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
     }
     vec![
         entry("kind", text(setup.kind.word())),
+        entry("direction", text(setup.direction.word())),
         entry("id", text(&members.id)),
         entry("name", text(&setup.name)),
         entry("state", text(members.state.word())),
@@ -1236,6 +1238,12 @@ fn read_in_range(
 /// sentence names.
 pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, String> {
     let kind = read_word(top, "", "kind", Kind::from_word, "propeller or baseline")?;
+    // **The one member that may be missing**: a file written before the spin direction was a
+    // setting turned the ESC's own way, so it reads as `normal`; one there must be a direction.
+    let direction = match member(top, "direction") {
+        None => Direction::Normal,
+        Some(_) => read_word(top, "", "direction", Direction::from_word, "normal or reversed")?,
+    };
     let id = read_text(top, "", "id")?;
     let name = read_text(top, "", "name")?;
     let state = read_word(
@@ -1364,6 +1372,7 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
         id,
         setup: Setup {
             kind,
+            direction,
             name,
             description,
             // One member in the file: the setup's is the one the experiment used.

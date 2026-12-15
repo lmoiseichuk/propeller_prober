@@ -34,12 +34,12 @@ fn the_numbers_are_protocol_md_s() {
 #[test]
 fn the_range_rule_fires_on_two_samples_running_not_on_one() {
     let mut turning = Turning::new(&fixtures::calibrated());
-    assert_eq!(turning.thrust(135.0), None);
-    assert_eq!(turning.thrust(135.0), None);
-    assert_eq!(turning.thrust(135.5), None);
-    assert_eq!(turning.thrust(120.0), None);
-    assert_eq!(turning.thrust(135.5), None);
-    assert_eq!(turning.thrust(135.5), Some(TurnReason::Range));
+    assert_eq!(turning.thrust(135.0, 0.0), None);
+    assert_eq!(turning.thrust(135.0, 0.0), None);
+    assert_eq!(turning.thrust(135.5, 0.0), None);
+    assert_eq!(turning.thrust(120.0, 0.0), None);
+    assert_eq!(turning.thrust(135.5, 0.0), None);
+    assert_eq!(turning.thrust(135.5, 0.0), Some(TurnReason::Range));
 }
 
 /// **The net load is |thrust − `moving_mass_g`|**: the moving parts press on the cell and thrust
@@ -49,10 +49,32 @@ fn the_range_rule_fires_on_two_samples_running_not_on_one() {
 fn the_net_load_counts_the_moving_mass() {
     let mut turning = Turning::new(&fixtures::calibrated());
     for _ in 0..5 {
-        assert_eq!(turning.thrust(91.0), None);
+        assert_eq!(turning.thrust(91.0, 0.0), None);
     }
-    assert_eq!(turning.thrust(-46.0), None);
-    assert_eq!(turning.thrust(-46.0), Some(TurnReason::Range));
+    assert_eq!(turning.thrust(-46.0, 0.0), None);
+    assert_eq!(turning.thrust(-46.0, 0.0), Some(TurnReason::Range));
+}
+
+/// **A pushing propeller's own weight counts**: the cell is pressed by the moving mass, the
+/// propeller and the push. With a 5 g propeller, −41 g of thrust presses it with 91 g, past the
+/// range; without the propeller's weight it would be 86 g and the rule would not act. Lifting, the
+/// weight is left out, so a pull of 136 g against the 45 g moving mass is past the range with or
+/// without a propeller.
+#[test]
+fn a_pushing_propellers_weight_counts_on_the_pressing_side() {
+    let mut weighed = Turning::new(&fixtures::calibrated());
+    assert_eq!(weighed.thrust(-41.0, 5.0), None);
+    assert_eq!(weighed.thrust(-41.0, 5.0), Some(TurnReason::Range));
+    let mut unweighed = Turning::new(&fixtures::calibrated());
+    for _ in 0..5 {
+        assert_eq!(unweighed.thrust(-41.0, 0.0), None);
+    }
+    let mut lifting = Turning::new(&fixtures::calibrated());
+    assert_eq!(lifting.thrust(136.0, 5.0), None);
+    assert_eq!(lifting.thrust(136.0, 5.0), Some(TurnReason::Range));
+    assert_eq!(turning::net_load_g(0.0, 45.0, 5.0), 50.0);
+    assert_eq!(turning::net_load_g(136.0, 45.0, 5.0), 91.0);
+    assert_eq!(turning::net_load_g(-41.0, 45.0, 5.0), 91.0);
 }
 
 /// **Without the cell's calibration the range rule cannot act**: no moving mass, no net load.
@@ -60,7 +82,7 @@ fn the_net_load_counts_the_moving_mass() {
 fn without_the_calibration_the_range_rule_cannot_act() {
     let mut turning = Turning::new(&RunParameters::default());
     for _ in 0..5 {
-        assert_eq!(turning.thrust(500.0), None);
+        assert_eq!(turning.thrust(500.0, 0.0), None);
     }
 }
 
@@ -133,9 +155,9 @@ fn two_unsettled_points_in_a_row_turn_the_leg() {
 #[test]
 fn a_leg_turns_once_and_a_new_leg_starts_again() {
     let mut turning = Turning::new(&fixtures::calibrated());
-    assert_eq!(turning.thrust(140.0), None);
-    assert_eq!(turning.thrust(140.0), Some(TurnReason::Range));
-    assert_eq!(turning.thrust(140.0), None);
+    assert_eq!(turning.thrust(140.0, 0.0), None);
+    assert_eq!(turning.thrust(140.0, 0.0), Some(TurnReason::Range));
+    assert_eq!(turning.thrust(140.0, 0.0), None);
     assert_eq!(turning.dwell_done(&dwell(9.0, 25.0), true), None);
     turning.new_leg();
     assert_eq!(
@@ -143,10 +165,10 @@ fn a_leg_turns_once_and_a_new_leg_starts_again() {
         Some(TurnReason::Power)
     );
     turning.new_leg();
-    assert_eq!(turning.thrust(140.0), None);
+    assert_eq!(turning.thrust(140.0, 0.0), None);
     assert_eq!(turning.dwell_done(&dwell(9.0, 5.0), true), None);
     turning.new_leg();
-    assert_eq!(turning.thrust(140.0), None);
+    assert_eq!(turning.thrust(140.0, 0.0), None);
     assert_eq!(turning.dwell_done(&dwell(9.0, 5.0), true), None);
 }
 
@@ -175,7 +197,8 @@ fn turning_keeps_its_signatures() {
     let _: fn(TurnReason) -> Flag = TurnReason::flag;
     let _: fn(TurnReason) -> Option<EventKind> = TurnReason::event_kind;
     let _: fn(&RunParameters) -> Turning = Turning::new;
-    let _: fn(&mut Turning, f64) -> Option<TurnReason> = Turning::thrust;
+    let _: fn(&mut Turning, f64, f64) -> Option<TurnReason> = Turning::thrust;
+    let _: fn(f64, f32, f64) -> f64 = turning::net_load_g;
     let _: fn(&mut Turning, &Means, bool) -> Option<TurnReason> = Turning::dwell_done;
     let _: fn(&mut Turning) = Turning::new_leg;
     match TurnReason::Range {

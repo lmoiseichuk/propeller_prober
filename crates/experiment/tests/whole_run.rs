@@ -41,7 +41,7 @@ use experiment::sequence::{
     WINDOW_DELAY_US,
 };
 use experiment::{
-    ConfigState, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed, Order,
+    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed, Order,
     Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RoomRead, RunParameters,
     Save, Setup, SoundBlock, SoundLevel, Source, SpeedSample, Stop, StopReason, StopRecord,
     Telemetry, VibrationSummary, WaitReason, WatchRule, Window, WindowKind,
@@ -1161,6 +1161,7 @@ fn the_example_runs_its_steps_in_order() {
         if let Order::Arm {
             speed_cap_rpm,
             zero_only,
+            direction: _,
         } = order
         {
             arms.push((*speed_cap_rpm, *zero_only));
@@ -1502,6 +1503,7 @@ fn retry_runs_the_sweep_again_as_its_next_attempt() {
     assert!(orders.contains(&Order::Arm {
         speed_cap_rpm: 14_000.0 * SPEED_CAP_SHARE,
         zero_only: false,
+        direction: Direction::Normal,
     }));
     for order in orders {
         bench.carry_out(order);
@@ -1736,6 +1738,7 @@ fn a_dry_run_marks_every_row_and_line() {
     assert!(bench.has(&Order::Arm {
         speed_cap_rpm: 5000.0 * SPEED_CAP_SHARE,
         zero_only: true,
+        direction: Direction::Normal,
     }));
     for row in bench.rows() {
         assert!(row.flags.contains(Flag::DryRun));
@@ -1751,6 +1754,33 @@ fn a_dry_run_marks_every_row_and_line() {
         }
     }
     assert_eq!(bench.sequence.weighed_mass_g(), None);
+}
+
+/// **A propeller that pushes is said once**: its thrust below zero by more than 1 % of the cell's
+/// rating, `warning pushing` with the thrust and the way it turned, the ESC's own here; the run
+/// goes on to its end, the force stop guarding the cell both ways.
+#[test]
+fn a_pushing_propeller_is_warned_of_once_and_the_run_goes_on() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    bench.thrust_per_rpm_squared = -THRUST_PER_RPM_SQUARED;
+    bench.run_to_the_end();
+    let mut pushing = Vec::new();
+    for (_, order) in &bench.orders {
+        if let Order::Warning { code: "pushing", text } = order {
+            pushing.push(text.clone());
+        }
+    }
+    assert_eq!(pushing.len(), 1, "{pushing:?}");
+    assert!(pushing[0].starts_with("the propeller pushes: -"), "{}", pushing[0]);
+    assert!(pushing[0].contains("counter-clockwise"), "{}", pushing[0]);
+    assert!(bench.event_kinds().contains(&EventKind::Done));
+
+    // Lifting, nothing is said.
+    let mut lifting = Bench::new(short_setup(), fixtures::calibrated());
+    lifting.run_to_the_end();
+    for (_, order) in &lifting.orders {
+        assert!(!matches!(order, Order::Warning { code: "pushing", .. }), "{order:?}");
+    }
 }
 
 /// **A microphone silent through the silence is left out for the run**: its warning, no

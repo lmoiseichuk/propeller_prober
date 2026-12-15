@@ -80,11 +80,17 @@ pub fn soft_limit_w(parameters: &RunParameters, voltage_v: f64) -> f64 {
     }
 }
 
-/// **The cell's net load**, in g: |thrust − `moving_mass_g`|, as the moving parts weigh on the
-/// cell and thrust lifts them (protocol.md, "The range rule"). The propeller's own weight is left
-/// out, so the rule acts on the safe side.
-fn net_load_g(thrust_g: f64, moving_mass_g: f32) -> f64 {
-    (thrust_g - moving_mass_g as f64).abs()
+/// **The cell's net load**, in g, on the safe side both ways (protocol.md, "The range rule"). The
+/// thrust is reckoned from a zero taken with the motor and the propeller resting on the cell, so
+/// the cell carries their weights less the thrust. Lifting, the pull is the thrust less the moving
+/// mass, the propeller's weight left out, which can only make it larger; pushing, the press is the
+/// moving mass and the propeller's weight with the push, the weight counted, as leaving it out
+/// would make it smaller. The larger of the two is the load.
+pub fn net_load_g(thrust_g: f64, moving_mass_g: f32, propeller_g: f64) -> f64 {
+    let moving_mass_g = moving_mass_g as f64;
+    let pulling_g = thrust_g - moving_mass_g;
+    let pressing_g = moving_mass_g + propeller_g - thrust_g;
+    pulling_g.max(pressing_g)
 }
 
 /// **The rules' state through an up leg.** The fields are this module's own: the parameters the
@@ -111,8 +117,9 @@ impl Turning {
         }
     }
 
-    /// **A new thrust sample**, from the last zero, in g: `Some(Range)` when the range rule fires.
-    pub fn thrust(&mut self, thrust_g: f64) -> Option<TurnReason> {
+    /// **A new thrust sample**, from the last zero, in g, with the propeller's weight as weighed
+    /// (0 before it is): `Some(Range)` when the range rule fires.
+    pub fn thrust(&mut self, thrust_g: f64, propeller_g: f64) -> Option<TurnReason> {
         if self.turned {
             return None;
         }
@@ -129,7 +136,7 @@ impl Turning {
         // defaults' 90 % of 100 g is exactly 90 g.
         let range_g =
             self.parameters.range_percent as f64 * self.parameters.cell_rating_g as f64 / 100.0;
-        if net_load_g(thrust_g, moving_mass_g) > range_g {
+        if net_load_g(thrust_g, moving_mass_g, propeller_g) > range_g {
             self.over_range += 1;
         } else {
             self.over_range = 0;

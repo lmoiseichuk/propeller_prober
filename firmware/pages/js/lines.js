@@ -192,8 +192,8 @@ export function sizeFromBytes(bytes) {
 }
 
 /** A dry run, in the same words wherever a view shows one, beside stand.css's `.rehearsal` mark:
- *  a rehearsal's files must never be taken for a measurement. */
-export const REHEARSAL = "a rehearsal: the motor never turns";
+ *  a simulated run's files must never be taken for a measurement. */
+export const REHEARSAL = "a simulated run: the motor never turns";
 
 /** A reply that was not `ok`, in words, as every view says it. The page's own answers have no
  *  line: a command cut off by a close may have acted, one never sent did not. */

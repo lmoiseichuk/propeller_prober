@@ -88,8 +88,8 @@ use crate::points::{self, Legs};
 use crate::settle::{SettleTest, SettleVerdict};
 use crate::turning::{TurnReason, Turning};
 use crate::types::{
-    ConfigState, DwellLine, EventKind, Excursions, ExperimentState, Fired, Flag, Flags, IndexRow,
-    Leg, Means, MotorState, Observed, Order, Page, Phase, Point, PointsRow, Position, Progress,
+    ConfigState, Direction, DwellLine, EventKind, Excursions, ExperimentState, Fired, Flag, Flags,
+    IndexRow, Kind, Leg, Means, MotorState, Observed, Order, Page, Phase, Point, PointsRow, Position, Progress,
     RecordingsBack, Refusal, RunParameters, RunStatus, Save, SavedFile, Setup, Source, Stop,
     StopReason, StopRecord, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
 };
@@ -120,6 +120,11 @@ pub const PASS_SLACK_US: i64 = 20_000;
 
 /// `speed_cap_rpm` is the top times this (protocol.md, "Steps", step 1).
 pub const SPEED_CAP_SHARE: f32 = 1.03;
+
+/// **How far below zero a dwell's thrust says the propeller pushes**, as a share of the cell's
+/// rating: 1 g on the 100 g cell, 7.5 g on a 750 g one -- well past the cell's noise and a zero's
+/// drift, well short of the force stop.
+pub const PUSHING_SHARE: f64 = 0.01;
 
 /// **A ramp has ended** when the motor's set point is this close to the target: motor.rs clamps
 /// it to the target exactly, and half an RPM allows for a value carried through a float.
@@ -447,6 +452,8 @@ pub struct Sequence {
     /// The positions whose dwell recording read only zeros, warned of once, in
     /// [`Position::ALL`]'s order.
     silent_warned: [bool; 3],
+    /// `warning pushing` given: once a run.
+    pushing_warned: bool,
     /// The last zero, which every later window is reckoned from as its row is written.
     last_zero: Option<ZeroReading>,
     /// This attempt's zeros' mean counts, for `zero_drift`.
@@ -539,6 +546,7 @@ impl Sequence {
             watch,
             microphones,
             silent_warned: [false; 3],
+            pushing_warned: false,
             last_zero: None,
             zero_means: Vec::new(),
             weighed_mass_g,
@@ -1512,6 +1520,7 @@ impl Sequence {
         orders.push(Order::Arm {
             speed_cap_rpm: self.begin.setup.points.top_rpm * SPEED_CAP_SHARE,
             zero_only: self.begin.setup.dry_run,
+            direction: self.begin.setup.direction,
         });
         Step::Arming { ordered: true }
     }
@@ -1772,6 +1781,7 @@ impl Sequence {
         }
         let row = self.row(&run, means, flags);
         self.dwell_row(row, orders);
+        self.warn_of_pushing(&point, &means, orders);
         self.warn_of_silent_microphones(&run, orders);
         self.save(&run, means.rpm, orders);
         self.points_done += 1;
@@ -1965,6 +1975,52 @@ impl Sequence {
             orders.push(Order::DwellLine(line));
             self.last_dwell = Some(line);
         }
+    }
+
+    /// **The propeller's weight for the rules**, in g: as weighed, and none before it is or when
+    /// the weighing read below zero (a stale calibration), so that it never lightens the load.
+    fn propeller_g(&self) -> f64 {
+        match self.weighed_mass_g {
+            Some(mass_g) if mass_g > 0.0 => mass_g,
+            _ => 0.0,
+        }
+    }
+
+    /// **A propeller that pushes**: a dwell's mean thrust below zero by more than
+    /// [`PUSHING_SHARE`] of the cell's rating, the propeller pressing the motor down instead of
+    /// lifting it -- it turns the wrong way for its blades, or sits upside down. `warning pushing`
+    /// once a run, with the thrust and the speed, as the outcome of the spin direction chosen; the
+    /// run goes on, the force stop guarding the cell both ways. A baseline has no propeller to
+    /// push.
+    fn warn_of_pushing(&mut self, point: &Point, means: &Means, orders: &mut Vec<Order>) {
+        if self.pushing_warned || self.begin.setup.kind == Kind::Baseline {
+            return;
+        }
+        let thrust_g = match means.thrust_g {
+            Some(thrust_g) => thrust_g,
+            None => return,
+        };
+        let pushing_g = PUSHING_SHARE * self.begin.parameters.cell_rating_g as f64;
+        if thrust_g >= -pushing_g {
+            return;
+        }
+        self.pushing_warned = true;
+        let speed = match means.rpm {
+            Some(rpm) => format!("{rpm:.0} RPM"),
+            None => format!("a target of {:.0} RPM", point.target_rpm),
+        };
+        orders.push(Order::Warning {
+            code: "pushing",
+            text: format!(
+                "the propeller pushes: {thrust_g:.1} g at {speed}, the thrust below zero, turning {} \
+                 seen from above: the wrong way for its blades, or it sits upside down; the run goes \
+                 on, the force stop guarding the cell both ways",
+                match self.begin.setup.direction {
+                    Direction::Normal => "counter-clockwise",
+                    Direction::Reversed => "clockwise",
+                }
+            ),
+        });
     }
 
     /// **A silent microphone left out** for the rest of the run: not asked for again, out of the
@@ -2336,7 +2392,7 @@ impl Sequence {
     /// **The range rule**, on the up leg: whether this pass's thrust sample turned it.
     fn range_rule(&mut self, observed: &Observed) -> bool {
         match self.thrust_sample(observed) {
-            Some((_, thrust_g)) => match self.turning.thrust(thrust_g) {
+            Some((_, thrust_g)) => match self.turning.thrust(thrust_g, self.propeller_g()) {
                 Some(TurnReason::Range) => true,
                 Some(TurnReason::Power) | Some(TurnReason::Unsettled) | None => false,
             },

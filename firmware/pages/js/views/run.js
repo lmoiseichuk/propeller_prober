@@ -302,7 +302,7 @@ export function confirmWords(what, state, inspection, rehearsal) {
   if (inspection) {
     return `${question} The stand asks for the propeller's inspection first:`;
   }
-  return rehearsal ? `${question} A rehearsal: the motor never turns.` : `${question} The motor turns: the cage closed, eye protection on, nobody in the rotor's plane.`;
+  return rehearsal ? `${question} A simulated run: the motor never turns.` : `${question} The motor turns: the cage closed, eye protection on, nobody in the rotor's plane.`;
 }
 
 /** Whether the experiment is a rehearsal, on the board's word alone: its state's `dry_run=yes`,

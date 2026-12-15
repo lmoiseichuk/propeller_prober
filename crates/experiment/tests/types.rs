@@ -7,7 +7,7 @@
 mod fixtures;
 
 use experiment::{
-    ConfigState, EventKind, EventsRowKind, ExperimentState, Flag, Flags, Kind, Leg, Means,
+    ConfigState, Direction, EventKind, EventsRowKind, ExperimentState, Flag, Flags, Kind, Leg, Means,
     MotorState, Observed, Phase, Point, Position, RunParameters, Source, Stop, StopReason,
     Telemetry, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
 };
@@ -484,6 +484,7 @@ fn the_orders_and_pages_keep_their_variants() {
         Order::Arm {
             speed_cap_rpm: 14_420f32,
             zero_only: true,
+            direction: Direction::Reversed,
         },
         Order::Speed(8000f32),
         Order::Disarm,

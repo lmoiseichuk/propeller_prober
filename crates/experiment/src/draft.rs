@@ -13,8 +13,9 @@
 //! `layer_strength_mpa` and `density_g_cm3`; `base`, and `copy_points=yes`, which puts the
 //! base's five numbers into the draft once the firmware has read its config.json
 //! (protocol.md, "The base"); `dry_run=yes|no`, proposed beside them: a rehearsal in which
-//! the motor never turns; and `kind`, what is on the shaft, a propeller or nothing in a
-//! baseline, so that one draft serves both and a page needs no second "new" for a baseline.
+//! the motor never turns; `kind`, what is on the shaft, a propeller or nothing in a baseline,
+//! so that one draft serves both and a page needs no second "new" for a baseline; and
+//! `direction`, the motor's spin, the ESC's own or reversed, for a mirrored propeller.
 //!
 //! **Where protocol.md gives no range, this module chooses one**, written once below, each with
 //! its reason: the five numbers are whole RPM, as the speed cap is (parameters.rs takes
@@ -37,10 +38,11 @@
 use std::ops::RangeInclusive;
 
 use crate::strength::{Material, PLA};
-use crate::types::{Kind, PointNumbers, Propeller, Refusal, Setup};
+use crate::types::{Direction, Kind, PointNumbers, Propeller, Refusal, Setup};
 
-/// **Every field `experiment set` takes**, in protocol.md's order, then `dry_run` and `kind`.
-pub const SETTABLE: [&str; 21] = [
+/// **Every field `experiment set` takes**, in protocol.md's order, then `dry_run`, `kind` and
+/// `direction`.
+pub const SETTABLE: [&str; 22] = [
     "start_rpm",
     "top_rpm",
     "step_up_rpm",
@@ -62,6 +64,7 @@ pub const SETTABLE: [&str; 21] = [
     "density_g_cm3",
     "dry_run",
     "kind",
+    "direction",
 ];
 
 /// The dwell, in seconds: 5 to 30, the microphones' buffers holding 30 s.
@@ -152,6 +155,7 @@ pub fn new(kind: Kind, dwell_s: u32, last: Option<&Setup>) -> Setup {
         Some(last) => last.clone(),
         None => Setup {
             kind,
+            direction: Direction::Normal,
             name: kind.word().to_string(),
             description: String::new(),
             room_temperature_c: None,
@@ -223,6 +227,7 @@ pub fn value(setup: &Setup, field: &str) -> Option<String> {
     let propeller = &setup.propeller;
     let shown = match field {
         "kind" => setup.kind.word().to_string(),
+        "direction" => setup.direction.word().to_string(),
         "start_rpm" => number(points.start_rpm),
         "top_rpm" => number(points.top_rpm),
         "step_up_rpm" => number(points.step_up_rpm),
@@ -330,6 +335,15 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
     if field == "kind" {
         return set_kind(draft, text);
     }
+    // The spin direction, a propeller's or the motor's alone: a baseline may turn either way,
+    // to be the base of an experiment that does.
+    if field == "direction" {
+        draft.direction = match Direction::from_word(text) {
+            Some(direction) => direction,
+            None => return Err(bad_argument(format!("direction is normal or reversed, not {text}"))),
+        };
+        return Ok(());
+    }
     // A baseline measures the motor alone: a propeller's field may be cleared, never given.
     if draft.kind == Kind::Baseline && PROPELLER_FIELDS.contains(&field) && text != NONE {
         return Err(bad_argument(format!(
@@ -427,11 +441,6 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
             Ok(dry_run) => draft.dry_run = dry_run,
             Err(refusal) => return Err(refusal),
         },
-        "kind" => {
-            return Err(bad_argument(
-                "kind is set by experiment new, not by set".to_string(),
-            ))
-        }
         "points_from" => {
             return Err(bad_argument(
                 "points_from is set by copy_points=yes, not by set".to_string(),

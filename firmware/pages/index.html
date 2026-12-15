@@ -109,7 +109,7 @@
       <p class="hint">The experiment to compare with: its RPM points come into the sweep below, still editable, and it becomes this one's base. Then change what differs.</p>
       <div class="field">
         <label for="setup-base-pick">Base</label>
-        <button type="button" class="help" aria-controls="help-base" aria-expanded="false" aria-label="What the base is">?</button>
+        <span class="help" role="button" tabindex="0" aria-controls="help-base" aria-expanded="false" aria-label="What the base is">?</span>
         <select id="setup-base-pick"><option value="">None</option></select>
         <p id="help-base" class="help-text" hidden>Any saved experiment can be the base, the motor alone or another propeller. Its start, top, steps and down offset come into the sweep, so that the two measure at the same speeds; the report draws both on the same charts, with the differences at each point. None: no base, the points as they are.</p>
       </div>
@@ -120,13 +120,12 @@
     <div class="panel">
       <h2>2. The experiment</h2>
       <p id="setup-kind">-</p>
-      <p id="setup-rehearsal" class="rehearsal" hidden>A rehearsal: the motor never turns</p>
+      <p id="setup-rehearsal" class="rehearsal" hidden>A simulated run: the motor never turns</p>
       <p id="setup-clock" class="hint">-</p>
       <div class="form-grid">
         <label>Name <input data-field="name" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <label>Description, on one line, optional <input data-field="description" autocomplete="off"></label>
         <p id="setup-description-room" class="hint"></p>
-        <label class="check-row"><input type="checkbox" data-field="dry_run"> A rehearsal: the motor never turns</label>
       </div>
     </div>
     <div class="panel">
@@ -135,9 +134,16 @@
         <legend class="visually-hidden">What is on the shaft</legend>
         <label class="check-row"><input type="radio" name="setup-kind" value="propeller"> A propeller</label>
         <label class="check-row"><input type="radio" name="setup-kind" value="baseline"> Nothing: the motor alone, a baseline</label>
-        <button type="button" class="help" aria-controls="help-kind" aria-expanded="false" aria-label="What a baseline is">?</button>
+        <span class="help" role="button" tabindex="0" aria-controls="help-kind" aria-expanded="false" aria-label="What a baseline is">?</span>
       </fieldset>
-      <p id="help-kind" class="help-text" hidden>A baseline runs the motor with nothing on the shaft: it measures the motor's own thrust, power and noise, to compare propellers with, and the motor's kv. The load cell checks the choice: the board warns when it weighs a propeller in a baseline, or nothing for a propeller.</p>
+      <p id="help-kind" class="help-text" hidden>A baseline runs the motor with nothing on the shaft: it measures the motor's own thrust, power and noise, to compare propellers with, and the motor's kv. The load cell's last weighing checks the choice: the board warns when it weighed a propeller for a baseline, or nothing for a propeller.</p>
+      <fieldset class="plain choice" id="setup-direction">
+        <legend class="visually-hidden">Which way the motor turns</legend>
+        <label class="check-row"><input type="radio" name="setup-direction" value="normal"> Counter-clockwise from above, the ESC's own</label>
+        <label class="check-row"><input type="radio" name="setup-direction" value="reversed"> Clockwise from above, reversed</label>
+        <span class="help" role="button" tabindex="0" aria-controls="help-direction" aria-expanded="false" aria-label="Which way the motor turns">?</span>
+      </fieldset>
+      <p id="help-direction" class="help-text" hidden>The way the motor turns, seen from above. A usual propeller, mounted face up, lifts turning counter-clockwise, the way the ESC was set at bring-up; a mirrored one lifts turning clockwise. The board tells the ESC at every arming, and the load cell shows the outcome: a propeller turning the wrong way for its blades pushes, its thrust below zero, and the run warns of it. The force stop guards the cell both ways.</p>
       <p id="setup-shaft-message" class="field-message" role="status"></p>
       <p id="setup-weighed-now" class="hint">-</p>
       <div class="form-grid" id="setup-propeller">
@@ -170,12 +176,18 @@
         <label>Room temperature, &deg;C <input data-field="room_temperature_c" inputmode="decimal" autocomplete="off"></label>
       </div>
     </div>
+    <details class="panel" id="setup-testing">
+      <summary>Testing the stand</summary>
+      <div class="form-grid">
+        <label class="check-row"><input type="checkbox" data-field="dry_run"> Simulated motor: it never turns</label>
+      </div>
+    </details>
   </fieldset>
   <div class="panel" id="setup-check" hidden>
     <h2>The board's check</h2>
     <p id="setup-plan">-</p>
     <dl class="facts">
-      <dt>Weighed on the stand</dt><dd id="setup-weighed">-</dd>
+      <dt>Weighed on the stand, last</dt><dd id="setup-weighed">-</dd>
       <dt>The propeller's strength limit</dt><dd id="setup-strength">-</dd>
       <dt>The supply's top speed, unloaded</dt><dd id="setup-supply-top">-</dd>
       <dt>The throttle ceiling's speed, unloaded</dt><dd id="setup-ceiling">-</dd>
@@ -241,7 +253,7 @@
   <p id="run-heartbeat" class="held" hidden></p>
   <div class="panel" id="run-head" hidden>
     <h2 id="run-name">-</h2>
-    <p id="run-rehearsal" class="rehearsal" hidden>A rehearsal: the motor never turns</p>
+    <p id="run-rehearsal" class="rehearsal" hidden>A simulated run: the motor never turns</p>
     <dl class="facts">
       <dt>Kind</dt><dd id="run-kind">-</dd>
       <dt>Its id</dt><dd id="run-id">-</dd>

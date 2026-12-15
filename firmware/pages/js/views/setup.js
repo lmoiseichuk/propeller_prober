@@ -25,7 +25,7 @@ const READINGS_EVERY_MS = 5000;  // the load cell's and the room's readings, ask
 const FIELD_HELP = {
   name: "A short name, in letters, digits, - and _: the experiment's id is the date, the time and this name, as 2026-12-14_1530_p08a.",
   description: "A line of notes kept with the experiment: what changed since the last one, anything unusual. Optional.",
-  dry_run: "A rehearsal goes through every step with the motor still and its speed simulated: to try a setup or the stand without turning anything.",
+  dry_run: "For testing the stand: every step runs with the motor still and its speed simulated, the sensors and recordings real. Its folder's name begins with dry_, so it is never taken for data.",
   propeller: "The propeller's own name, the same in each of its experiments, as p08a or a maker's model: the experiments page lists it under Propeller. Optional.",
   diameter_mm: "Tip to tip, in mm. Needed for a propeller: with the material it sets the strength limit, the highest speed a printed propeller may turn, and the board refuses a top above it.",
   blades: "How many blades. With it, the check also warns of a point whose blade-passing tone lands on a resonance of the stand. Optional.",
@@ -34,7 +34,7 @@ const FIELD_HELP = {
   density_g_cm3: "For a material other than PLA: its density in g/cm3. Optional.",
   mass_g: "The propeller's mass from a kitchen scale, if weighed, kept beside what the stand weighs. Optional: the stand weighs it on the shaft anyway, as shown above.",
   start_rpm: "The first point's speed, the bottom of the up leg.",
-  top_rpm: "The highest point's speed. It stays under the propeller's strength limit; above the supply's top speed it is warned.",
+  top_rpm: "The highest point's speed. A propeller's stays under its strength limit, and a top above the supply's top speed is warned; a baseline's is refused above 23,000 RPM or 90 % of the supply's top speed.",
   step_up_rpm: "The step between points going up: the start, the start plus a step, and so on while below the top, then the top.",
   step_down_rpm: "The step between points coming down from the top.",
   down_offset_rpm: "Where the down leg begins below the top: empty for one down step, 0 to measure the top again; half a step puts the down points between the up ones. Optional.",
@@ -48,8 +48,9 @@ const KINDS = {
 };
 /** The check's numbers: the element, the reply's field, the unit. */
 const CHECK_NUMBERS = [["setup-weighed", "weighed_mass_g", "g"], ["setup-strength", "strength_limit_rpm", "RPM"],
-  ["setup-supply-top", "supply_top_rpm", "RPM"], ["setup-ceiling", "ceiling_rpm", "RPM"],
-  ["setup-range-thrust", "range_thrust_g", "g of thrust"], ["setup-force-thrust", "force_thrust_g", "g of thrust"]];
+  ["setup-supply-top", "supply_top_rpm", "RPM"], ["setup-ceiling", "ceiling_rpm", "RPM"]];
+/** The two rules' thrusts, lifting and pushing: the element, and the reply's two fields. */
+const CHECK_BOTH_WAYS = [["setup-range-thrust", "range_thrust_g", "range_push_g"], ["setup-force-thrust", "force_thrust_g", "force_push_g"]];
 const LEVELS = [["refusal", "Refused: Start waits until each is put right"], ["warning", "Warnings: Start may go, once each is read"], ["note", "Notes"]];
 const NO_ENGINE = "This firmware does not set up experiments yet: experiment new, draft, set, check and start come with the experiment engine.";
 
@@ -60,6 +61,7 @@ let lastCheck = null;    // the newest check's reply; null while one is due or a
 let checkSequence = 0;   // counts changes and checks: only the newest check's answer is shown
 let checkTimer = null;
 let bases = [];          // `item experiment` lines, oldest first: the base's list and its words
+let basesRead = false;   // `experiment list` answered since the last refresh: a base missing from it is missing
 let held = false;        // an experiment runs or waits
 let generation = 0;      // each refresh and each leaving: an older refresh's answers are dropped
 let visible = false;
@@ -77,19 +79,32 @@ export function kindAsked(search) {
 }
 
 /** A saved experiment as the base's list shows it: its id, which begins with its date and time,
- *  and its kind, a rehearsal said. */
+ *  and its kind, a simulated run said. */
 export function baseOptionText(line) {
-  const rehearsal = shown(line, "dry_run") === "yes" ? ", a rehearsal" : "";
-  return `${shown(line, "id")}, ${shown(line, "kind")}${rehearsal}`;
+  const simulated = shown(line, "dry_run") === "yes" ? ", a simulated run" : "";
+  return `${shown(line, "id")}, ${shown(line, "kind")}${simulated}`;
 }
 
-/** What the load cell weighs above the motor's own mass, `moving_mass_g`: the propeller, with any
- *  nut of its own; `-` while the cell does not weigh. */
+/** What the load cell last weighed above the motor's own mass, `moving_mass_g`: the propeller,
+ *  with any nut of its own. The board weighs at boot and at each zero or average, and the
+ *  experiment's silence weighs again at Start: a propeller changed since shows only then. `-`
+ *  while the cell has not weighed. */
 export function weighedWords(grams) {
   if (grams === "-") {
-    return "The stand does not weigh yet: the load cell is not calibrated, or does not answer.";
+    return "The stand has not weighed yet: the load cell is not calibrated, or does not answer.";
   }
-  return `On the stand now: ${grams} g above the motor's own mass.`;
+  return `Last weighed on the stand: ${grams} g above the motor's own mass; the silence weighs it again at Start.`;
+}
+
+/** A rule's thrusts both ways: lifting, then pushing, which the reply gives below zero; `-` for
+ *  one not known, and `-` alone when neither is. */
+export function bothWays(lifting, pushing) {
+  if (lifting === "-" && pushing === "-") {
+    return "-";
+  }
+  const lift = lifting === "-" ? "-" : `${groupDigits(lifting)} g of lift`;
+  const push = pushing === "-" ? "-" : `${groupDigits(pushing.replace(/^-/, ""))} g of push`;
+  return `${lift}, or ${push}`;
 }
 
 /** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer: the
@@ -286,12 +301,15 @@ function wire() {
       const help = make("p", "help-text", FIELD_HELP[row.field]);
       help.id = `help-${row.field}`;
       help.hidden = true;
-      const button = make("button", "help", "?");
-      button.type = "button";
-      button.setAttribute("aria-controls", help.id);
-      button.setAttribute("aria-expanded", "false");
-      button.setAttribute("aria-label", `About ${label.textContent.trim()}`);
-      box.append(button, help);
+      // A span with the button role, not a form control: a fieldset disabled while a run holds
+      // the stand leaves it working (shell.js, startHelp).
+      const opener = make("span", "help", "?");
+      opener.setAttribute("role", "button");
+      opener.tabIndex = 0;
+      opener.setAttribute("aria-controls", help.id);
+      opener.setAttribute("aria-expanded", "false");
+      opener.setAttribute("aria-label", `About ${label.textContent.trim()}`);
+      box.append(opener, help);
     }
     box.append(row.message);
     rows.set(row.field, row);
@@ -304,7 +322,10 @@ function wire() {
   }
   element("setup-base-pick").addEventListener("change", pickBase);
   for (const choice of document.querySelectorAll('#setup-shaft input[name="setup-kind"]')) {
-    choice.addEventListener("change", () => sendKind(choice.value));
+    choice.addEventListener("change", () => sendChoice("kind", choice.value));
+  }
+  for (const choice of document.querySelectorAll('#setup-direction input[name="setup-direction"]')) {
+    choice.addEventListener("change", () => sendChoice("direction", choice.value));
   }
   element("setup-new-propeller").addEventListener("click", () => makeNew("propeller"));
   element("setup-recheck").addEventListener("click", runCheck);
@@ -348,6 +369,8 @@ async function refresh() {
   }
   startMessage("");
   element("setup-run").hidden = true;
+  element("setup-shaft-message").textContent = "";
+  basesRead = false;
   const kind = kindAsked(location.search);
   let afterward = "";
   if (kind !== null && held) {
@@ -410,6 +433,7 @@ async function readDraft(mine, force) {
     }
   }
   showKind(shown(draft, "kind"));
+  showDirection(shown(draft, "direction"));
   const from = shown(draft, "points_from");
   element("setup-points-from").textContent = from === "-" ? "" : `The sweep's points were copied from ${from}.`;
   showBasePick();
@@ -434,7 +458,7 @@ function showRowValue(row, value) {
   }
   if (row.field === "dry_run") {
     element("setup-rehearsal").hidden = !isRehearsal();
-    element("setup-start").textContent = isRehearsal() ? "Start the rehearsal ..." : "Start ...";
+    element("setup-start").textContent = isRehearsal() ? "Start the simulated run ..." : "Start ...";
   }
 }
 
@@ -537,24 +561,43 @@ function showKind(kind) {
   element("setup-propeller").hidden = kind === "baseline";
 }
 
-/** **`kind=`**, the choice of what is on the shaft: a change clears the propeller's fields, and a
- *  name still the old kind's word takes the new one's, so the whole draft is read again. */
-async function sendKind(kind) {
+/** The way the motor turns, as the draft has it. */
+function showDirection(direction) {
+  for (const choice of document.querySelectorAll('#setup-direction input[name="setup-direction"]')) {
+    choice.checked = choice.value === direction;
+  }
+}
+
+/** The two choices' radios, held while one of their sets is on its way, so that a second click
+ *  cannot be lost against a draft not yet read back. */
+function holdChoices(on) {
+  for (const choice of document.querySelectorAll('#setup-shaft input, #setup-direction input')) {
+    choice.disabled = on;
+  }
+}
+
+/** **`kind=` or `direction=`**, a choice of what is on the shaft or of its spin: a kind's change
+ *  clears the propeller's fields, and a name still the old kind's word takes the new one's, so the
+ *  whole draft is read again either way. */
+async function sendChoice(field, value) {
   closeConfirm();
   const out = element("setup-shaft-message");
   out.classList.remove("refused");
-  if (draft !== null && kind === shown(draft, "kind")) {
+  if (draft !== null && value === shown(draft, field)) {
     return;
   }
   out.textContent = "Setting ...";
-  const reply = await connection.askCommand(["experiment", "set"], [["kind", kind]]);
+  holdChoices(true);
+  const reply = await connection.askCommand(["experiment", "set"], [[field, value]]);
+  holdChoices(false);
   if (!reply.ok) {
     out.textContent = reply.code === "unknown_command" ? NO_ENGINE : refusalText(reply);
     out.classList.add("refused");
     showKind(draft === null ? "-" : shown(draft, "kind"));
+    showDirection(draft === null ? "-" : shown(draft, "direction"));
     return;
   }
-  out.textContent = kind === "baseline" ? "The motor alone: the propeller's fields are cleared." : "";
+  out.textContent = field === "kind" && value === "baseline" ? "The motor alone: the propeller's fields are cleared." : "";
   await readDraft(generation, true);
   scheduleCheck();
 }
@@ -567,6 +610,7 @@ function makeNew(kind) {
     row.message.textContent = "";
   }
   element("setup-copy-message").textContent = "";
+  element("setup-shaft-message").textContent = "";
   history.replaceState(null, "", `/setup?kind=${kind}`);
   refresh();
 }
@@ -578,6 +622,7 @@ async function loadBases(mine) {
     return;
   }
   bases = reply.items.filter((item) => item.name === "item" && item.words[0] === "experiment");
+  basesRead = reply.ok;
   showBasePick();
 }
 
@@ -601,7 +646,8 @@ function showBasePick() {
     options.push(option);
   }
   if (base !== "-" && !listed.has(base)) {
-    const option = make("option", "", `${base}, not on the card`);
+    // Said missing only once the card's list has come: before it, or refused, the id alone.
+    const option = make("option", "", basesRead ? `${base}, not on the card` : base);
     option.value = base;
     options.push(option);
   }
@@ -685,6 +731,9 @@ function showCheck(reply) {
   for (const [id, field, unit] of CHECK_NUMBERS) {
     const value = reply.ok ? shown(reply.line, field) : "-";
     element(id).textContent = value === "-" ? "-" : `${groupDigits(value)} ${unit}`;
+  }
+  for (const [id, lifting, pushing] of CHECK_BOTH_WAYS) {
+    element(id).textContent = reply.ok ? bothWays(shown(reply.line, lifting), shown(reply.line, pushing)) : "-";
   }
   if (!reply.ok) {
     element("setup-plan").textContent = reply.code === "unknown_command" ? NO_ENGINE : `The draft was not checked. ${refusalText(reply)}`;

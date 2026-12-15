@@ -390,19 +390,32 @@ function startViews() {
 
 /** **A "?" beside a field or a parameter** shows or hides its help, the element its
  *  `aria-controls` names, in place: one listener for the whole page, so that rows made later, as
- *  the device page's parameters are, need none of their own. */
+ *  the device page's parameters are, need none of their own. The "?" is a span with the button
+ *  role, not a form control, so that a fieldset disabled while a run holds the stand leaves it
+ *  working: Enter and Space work it from the keyboard, as they would a button. */
 function startHelp() {
-  document.addEventListener("click", (click) => {
-    const button = click.target.closest("button.help");
-    if (button === null) {
-      return;
-    }
-    const help = document.getElementById(button.getAttribute("aria-controls"));
+  const toggle = (opener) => {
+    const help = document.getElementById(opener.getAttribute("aria-controls"));
     if (help === null) {
       return;
     }
     help.hidden = !help.hidden;
-    button.setAttribute("aria-expanded", help.hidden ? "false" : "true");
+    opener.setAttribute("aria-expanded", help.hidden ? "false" : "true");
+  };
+  document.addEventListener("click", (click) => {
+    const opener = click.target.closest(".help[aria-controls]");
+    if (opener !== null) {
+      toggle(opener);
+    }
+  });
+  document.addEventListener("keydown", (key) => {
+    const opener = key.target.closest !== undefined ? key.target.closest(".help[aria-controls]") : null;
+    if (opener === null || (key.key !== "Enter" && key.key !== " ")) {
+      return;
+    }
+    // Space would scroll the page, Enter submit a form: the help's alone.
+    key.preventDefault();
+    toggle(opener);
   });
 }
 

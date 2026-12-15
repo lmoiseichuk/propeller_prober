@@ -111,6 +111,7 @@ Each has `ALL` (every value, in protocol.md's order), `word(self) -> &'static st
 | `Leg` | `up`, `down` | Points |
 | `Phase` | `silence`, `arm`, `zero`, `ramp`, `settle`, `dwell`, `save`, `turn` | the status line's `phase` |
 | `Kind` | `propeller`, `baseline` | An experiment |
+| `Direction` | `normal`, `reversed` | Steps, 1. Arm |
 | `Position` | `top`, `plane`, `bottom`; also `index(self) -> usize`, 0 to 2 | config.json, `microphone_buses` |
 | `MotorState` | `idle`, `arming`, `armed`, `run`, `stopped`; `Default` is `Idle` | States; the telemetry line's `state` |
 | `ExperimentState` | `idle`, `running`, `waiting`, `done`, `ended`; `Default` is `Idle` | the `experiment_state` reading (`ended` proposed) |
@@ -176,7 +177,7 @@ empty (`idle`, every value `None`). Fields, the line's keys in its order:
 |---|---|
 | `PointNumbers` | `start_rpm`, `top_rpm`, `step_up_rpm`, `step_down_rpm` (`f32`), `down_offset_rpm: Option<f32>` (`None`: the down step) |
 | `Propeller` | `id: String` (`propeller=`), `diameter_mm: Option<f32>`, `blades: Option<u32>`, `mass_g: Option<f32>`, `material: String`, `layer_strength_mpa: Option<f32>`, `density_g_cm3: Option<f32>` |
-| `Setup` | `kind`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool` |
+| `Setup` | `kind`, `direction: Direction`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool` |
 | `Microphone` | `position`, `offset_db: f32`: a position recorded and its swap-test offset |
 | `RunParameters` | the parameters' own names: `pole_pairs: Option<u32>`, `shunt_milliohm`, `throttle_margin`, `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms: u32`, `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` (`Option<f32>`), `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w`, `charger_current_ma: u32`, `telemetry_period_ms: u32`, `kv`, `microphones: Vec<Microphone>`, `watch_thrust_percent`, `watch_power_percent`, `watch_sound_db`, `watch_sound_ms: u32`, `watch_speed_percent`, `watch_speed_ms: u32` |
 
@@ -233,7 +234,7 @@ card`); `screen_drawn: bool`; `sound_blocks: Vec<SoundBlock>`; `room: Option<Roo
 
 | Order | The firmware does |
 |---|---|
-| `Arm { speed_cap_rpm, zero_only }` | `speed_cap_rpm` set (top × 1.03), then `Motor::arm`, zero throttle only in a dry run |
+| `Arm { speed_cap_rpm, zero_only, direction }` | `speed_cap_rpm` set (top × 1.03), then `Motor::arm`, zero throttle only in a dry run, and the spin direction sent once armed |
 | `Speed(f32)` | `Motor::speed` (the plant's in a dry run); 0 is zero throttle, a coast |
 | `Disarm` | `Motor::disarm`, the speed cap put back; never in the pass that gives a turning motor its zero throttle, which coasts to 0 first |
 | `Stop { reason, value }` | `Motor::stop`: a watch rule, `trip`, the client's stop before `experiment end` |
@@ -301,7 +302,7 @@ Tests: PLA at 50, 75 and 100 mm: 29,706, 19,804 and 14,853 RPM, readme.md's 29,7
 
 | Item | Meaning |
 |---|---|
-| `SETTABLE: [&str; 21]` | every field `experiment set` takes, protocol.md's order, then `dry_run` and `kind` |
+| `SETTABLE: [&str; 22]` | every field `experiment set` takes, protocol.md's order, then `dry_run`, `kind` and `direction` |
 | `DWELL_S: RangeInclusive<u32> = 5..=30`, `SWEEPS = 1..=10`, `NAME_LONGEST = 40`, `LINE_LONGEST = 200` | the ranges |
 | `DRY_RUN_MARK: &str = "dry_"`, `fn has_dry_run_mark(&str) -> bool` | what a name may not begin with, in any case: a dry run's id carries it |
 | `struct SetOutcome { copy_points: bool }` | a `set` asked for the base's numbers: the firmware reads its config.json, then calls `copy_points` |
@@ -328,8 +329,8 @@ value shown taken back unchanged.
 | `struct Checked { findings, plan: Option<Plan>, weighed_mass_g: Option<f32> }` | the answer |
 | `Checked::refusals`, `warnings`, `lines`, `reply_fields`, `start_refusal` | the counts, the `check` lines, the `ok experiment check` fields, and Start's refusal (`no_clock`, `no_card`, `card_full`, else `refused`) |
 | `fn check(&Setup, &RunParameters, &Board) -> Checked` | the check |
-| `struct Limits { supply_top_rpm: Option<f32>, strength_limit_rpm: Option<f32>, ceiling_rpm: f32, range_thrust_g: Option<f64>, force_thrust_g: Option<f64> }`, `Limits::reply_fields` | the setup page's limits, after the counts in `ok experiment check`: `supply_top_rpm=<n> strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x>`, `-` for one not known |
-| `fn limits(&Setup, &RunParameters, &Board) -> Limits` | the board's unloaded top speed, the propeller's strength limit, `speed_cap_rpm` (the top × 1.03) × `throttle_margin`, and the range rule's and the force stop's thrusts: `range_percent` and `force_limit_percent` of `cell_rating_g`, each plus `moving_mass_g` |
+| `struct Limits { supply_top_rpm: Option<f32>, strength_limit_rpm: Option<f32>, ceiling_rpm: f32, range_thrust_g: Option<f64>, force_thrust_g: Option<f64>, range_push_g: Option<f64>, force_push_g: Option<f64> }`, `Limits::reply_fields` | the setup page's limits, after the counts in `ok experiment check`: `supply_top_rpm=<n> strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x> range_push_g=<x> force_push_g=<x>`, `-` for one not known |
+| `fn limits(&Setup, &RunParameters, &Board) -> Limits` | the board's unloaded top speed, the propeller's strength limit, `speed_cap_rpm` (the top × 1.03) × `throttle_margin`, and the range rule's and the force stop's thrusts: `range_percent` and `force_limit_percent` of `cell_rating_g`, each plus `moving_mass_g` lifting, and below zero, less it and the weighed propeller, pushing |
 
 Tests: each refusal and each warning from a minimal case, a field just outside its range
 included; the counts in the reply; a dry run's two waived refusals (calibration, `pole_pairs`) as
@@ -356,7 +357,7 @@ Tests: settled 2 s after the 0.5 s mean enters ±0.5 %; a wobble restarts the 2 
 | `RANGE_SAMPLES: u32 = 2`, `SOFT_CAP_SHARE: f64 = 0.9`, `UNSETTLED_IN_A_ROW: u32 = 2` | the rules' numbers |
 | `enum TurnReason { Range, Power, Unsettled }`, `flag() -> Flag`, `event_kind() -> Option<EventKind>` | which rule turned the leg |
 | `fn soft_limit_w(&RunParameters, voltage_v: f64) -> f64` | the soft limit at a mean voltage |
-| `Turning::new(&RunParameters)`, `thrust(thrust_g: f64) -> Option<TurnReason>`, `dwell_done(&Means, unsettled: bool) -> Option<TurnReason>`, `new_leg()` | the rules through an up leg |
+| `Turning::new(&RunParameters)`, `thrust(thrust_g: f64, propeller_g: f64) -> Option<TurnReason>`, `fn net_load_g(thrust_g: f64, moving_mass_g: f32, propeller_g: f64) -> f64` (the safe side both ways, shared with the firmware's force stop), `dwell_done(&Means, unsettled: bool) -> Option<TurnReason>`, `new_leg()` | the rules through an up leg |
 
 Tests: the range rule on two samples running and not on one, with the moving mass; the soft limit
 at each setting, 11.25, 20.25, 27, 33.75 and 36 W; two unsettled points in a row.
@@ -541,7 +542,7 @@ is made, with its reason.
 | **A leg turned by a rule still coasts and zeros**, as the zero line needs that zero | `Sequence` |
 | **The running marker**, experiments/running.txt, written at Start and removed last at the end, by which the boot finds an interrupted experiment without reading every folder | `files::RUNNING_MARKER`, `Order::RemoveMarker` |
 | **`experiment show`** and its `item draft` lines, the board's draft the one copy, each value shown exactly as it reads back | `draft::show`, `draft::value` |
-| **The setup page's limits** in `ok experiment check`, after the counts: `supply_top_rpm`, `strength_limit_rpm`, `ceiling_rpm`, `range_thrust_g`, `force_thrust_g`, so that the page holds none of the rules behind them | `check::Limits`, `check::limits` |
+| **The setup page's limits** in `ok experiment check`, after the counts: `supply_top_rpm`, `strength_limit_rpm`, `ceiling_rpm`, `range_thrust_g`, `force_thrust_g`, `range_push_g`, `force_push_g`, so that the page holds none of the rules behind them | `check::Limits`, `check::limits` |
 | **An order motor.rs refuses inside a run** -- an arming, a speed -- makes the run wait with no inspection asked, and after a refused speed the frames are stopped | `MotorSeen::arm_failed`, `MotorSeen::speed_failed`, `WaitReason::NotArmed`, `WaitReason::SpeedRefused` |
 | **`event kind=stopped`** carries the stopped page's sentence, made once, to every client and events.csv | banner.rs, `EventKind::Stopped`, `Page::Stopped` |
 | **End while running**: a client's stop first, then ended at once | `Sequence::end` |

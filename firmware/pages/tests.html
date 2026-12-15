@@ -28,7 +28,7 @@
 <script type="module">
 import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
-import { kindAsked, baseOptionText, weighedWords, roomWords, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
+import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
   heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf, niceScale, tickText } from "./js/views/run.js";
@@ -119,13 +119,16 @@ const DRAFT = "ok experiment draft kind=propeller name=p08a top_rpm=14000 sweeps
 
 function setupTests() {
   check("setup: the kind an address asks", ["?kind=baseline", "?kind=propeller&x=1", "?kind=other", ""].map(kindAsked), ["baseline", "propeller", null, null]);
-  check("setup: a base in its list: the id, which carries the date, and the kind, a rehearsal said",
+  check("setup: a base in its list: the id, which carries the date, and the kind, a simulated run said",
     [baseOptionText(parseLine("item experiment id=2026-12-14_1530_p08a kind=propeller state=done name=p08a propeller=p08a base=- dry_run=no")),
       baseOptionText(parseLine("item experiment id=2026-12-14_1200_dry_base1 kind=baseline state=done name=base1 propeller=- base=- dry_run=yes"))],
-    ["2026-12-14_1530_p08a, propeller", "2026-12-14_1200_dry_base1, baseline, a rehearsal"]);
-  check("setup: the weighed propeller, or why the stand does not weigh",
-    [weighedWords("4.21"), weighedWords("-").startsWith("The stand does not weigh yet")],
-    ["On the stand now: 4.21 g above the motor's own mass.", true]);
+    ["2026-12-14_1530_p08a, propeller", "2026-12-14_1200_dry_base1, baseline, a simulated run"]);
+  check("setup: the weighed propeller, as last weighed, or why the stand has not weighed",
+    [weighedWords("4.21"), weighedWords("-").startsWith("The stand has not weighed yet")],
+    ["Last weighed on the stand: 4.21 g above the motor's own mass; the silence weighs it again at Start.", true]);
+  check("setup: a rule's thrusts both ways, the push given below zero",
+    [bothWays("135.00", "-42.00"), bothWays("1135.50", "-62.00"), bothWays("-", "-"), bothWays("135.00", "-")],
+    ["135.00 g of lift, or 42.00 g of push", "1135.50 g of lift, or 62.00 g of push", "-", "135.00 g of lift, or -"]);
   check("setup: the room's air from its sensors; the temperature typed only without the SHT45",
     [roomWords("22.40", "101325", "45.5"), roomWords("-", "101325", "-"), roomWords("-", "-", "-")],
     ["The room now: 22.40 \u00b0C, 1013.3 hPa, 45.5 % humidity, as its sensors read it; the board records them with every point.",
@@ -158,7 +161,7 @@ function setupTests() {
     planWords(parseLine("ok experiment check up_points=3 down_points=2"), "-", false),
   ], [
     "12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card.",
-    "A rehearsal: the motor never turns. 12 points up and 11 down in each of 2 sweeps: about 7 minutes and 108 MB of the card.",
+    "A simulated run: the motor never turns. 12 points up and 11 down in each of 2 sweeps: about 7 minutes and 108 MB of the card.",
     "No points: the findings say why.",
     "3 points up and 2 down.",
   ]);
@@ -172,12 +175,12 @@ function setupTests() {
     startHeldBecause({ ...ready, checking: true }),
     startHeldBecause({ ...ready, checkOk: false }),
   ], [null, "2 refusals stand", "a refusal stands", "an experiment runs or waits", "the stand is not connected", "the board is checking the draft", "the board did not check the draft"]);
-  check("setup: the confirmation's words, a rehearsal's without the motor", [
+  check("setup: the confirmation's words, a simulated run's without the motor", [
     startSummary(parseLine(DRAFT), parseLine(CHECK), 1),
     startSummary(parseLine("ok experiment draft kind=baseline name=b1 top_rpm=20000 sweeps=1 dry_run=yes"), parseLine(CHECK), 0),
   ], [
     "Start an experiment, p08a? 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card. The motor turns up to 14,000 RPM: the cage closed, eye protection on, nobody in the rotor's plane. A warning stands: read it first.",
-    "Start a baseline, b1? A rehearsal: the motor never turns. 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card.",
+    "Start a baseline, b1? A simulated run: the motor never turns. 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card.",
   ]);
 }
 
@@ -308,10 +311,10 @@ function runTests() {
   check("run: what a confirmation says", [confirmWords("retry", "waiting", false, false), confirmWords("retry", "interrupted", true, false), confirmWords("retry", "waiting", false, true)], [
     "Retry the stopped sweep from its start? The motor turns: the cage closed, eye protection on, nobody in the rotor's plane.",
     "Retry the interrupted sweep from its start? The stand asks for the propeller's inspection first:",
-    "Retry the stopped sweep from its start? A rehearsal: the motor never turns.",
+    "Retry the stopped sweep from its start? A simulated run: the motor never turns.",
   ]);
   const running = parseLine("ok experiment state id=x state=running kind=propeller name=p stop_reason=- stop_value=- text=-");
-  check("run: a rehearsal on the board's word alone, never on the id", [
+  check("run: a simulated run on the board's word alone, never on the id", [
     rehearsalOf(running, parseLine("status experiment=x flags=watch_armed,dry_run"), "x", []),
     rehearsalOf(running, parseLine("status experiment=y flags=dry_run"), "x", []),
     rehearsalOf(parseLine("ok experiment state id=x state=done dry_run=yes"), null, "x", []),

@@ -85,6 +85,12 @@ pub struct Shared {
     /// Set by the main loop once a telemetry line: the next frame asks for a
     /// packet on the TLM pad, and clears it.
     pub telemetry_request: AtomicBool,
+    /// **A DShot command**, 1-47, sent in place of zero throttle for the next
+    /// `command_frames` frames: set by the main loop ([`send_command`]),
+    /// counted down by this module's thread. Never in place of a throttle
+    /// above zero, as an ESC acts on a command only with the motor still.
+    pub command: AtomicU16,
+    pub command_frames: AtomicU32,
     /// DShot300 or DShot600.
     pub rate: AtomicU32,
     /// Frames a second, 500-4,000.
@@ -131,6 +137,8 @@ impl Shared {
             counting: AtomicBool::new(false),
             throttle: AtomicU16::new(0),
             telemetry_request: AtomicBool::new(false),
+            command: AtomicU16::new(0),
+            command_frames: AtomicU32::new(0),
             rate: AtomicU32::new(600),
             frames_per_s: AtomicU32::new(1000),
             lease_until_ms: AtomicU32::new(0),
@@ -268,9 +276,47 @@ pub fn frame(throttle: u16, telemetry: bool) -> u16 {
         0 => 0,
         steps => steps.min(2000) + 47,
     };
+    packet(value, telemetry)
+}
+
+/// **The frame for a DShot command**, 1-47: the value as it is, not a
+/// throttle's step, with no telemetry request, which AM32 does not need for
+/// one.
+pub fn command_frame(command: u16) -> u16 {
+    packet(command.clamp(1, 47), false)
+}
+
+/// An 11-bit value and the telemetry bit, with their checksum inverted, as
+/// bidirectional DShot has it.
+fn packet(value: u16, telemetry: bool) -> u16 {
     let word = (value << 1) | telemetry as u16;
     let checksum = !(word ^ (word >> 4) ^ (word >> 8)) & 0x0F;
     (word << 4) | checksum
+}
+
+/// **The spin direction's commands**, DShot's numbering as AM32 takes them:
+/// the ESC's own direction, the one its settings hold (set at bring-up to
+/// counter-clockwise seen from above), and the reverse of it. Neither is
+/// saved: the ESC keeps it until it loses power, so every arming sends one.
+pub const SPIN_DIRECTION_NORMAL: u16 = 20;
+pub const SPIN_DIRECTION_REVERSED: u16 = 21;
+
+/// How many frames a command takes: AM32 acts on one that came in six frames
+/// running, armed and with the motor still; ten leave a margin for a frame
+/// lost.
+pub const COMMAND_FRAMES: u32 = 10;
+
+/// **Queue a DShot command** for the next `frames` frames that carry zero
+/// throttle.
+pub fn send_command(command: u16, frames: u32) {
+    // The command before its count, which the thread reads first.
+    LINE.command.store(command, Ordering::Relaxed);
+    LINE.command_frames.store(frames, Ordering::Release);
+}
+
+/// Whether a queued command still has frames to go.
+pub fn command_pending() -> bool {
+    LINE.command_frames.load(Ordering::Acquire) > 0
 }
 
 /// GCR's 5-bit codes back to their nibbles; 0xFF is no code.
@@ -629,8 +675,22 @@ impl Line {
                     0
                 }
             };
-            let telemetry = LINE.telemetry_request.swap(false, Ordering::AcqRel);
-            self.send(frame(throttle, telemetry), rate);
+            // A command in place of zero throttle, while it has frames to go:
+            // `try_update` takes one off in a single step, so a command the
+            // main loop queues meanwhile is not lost, and answers Err at 0.
+            // The telemetry request waits for the next throttle's frame.
+            let command_due = throttle == 0
+                && LINE
+                    .command_frames
+                    .try_update(Ordering::AcqRel, Ordering::Acquire, |left| left.checked_sub(1))
+                    .is_ok();
+            match command_due {
+                true => self.send(command_frame(LINE.command.load(Ordering::Relaxed)), rate),
+                false => {
+                    let telemetry = LINE.telemetry_request.swap(false, Ordering::AcqRel);
+                    self.send(frame(throttle, telemetry), rate);
+                }
+            }
             frame_out = true;
         }
     }

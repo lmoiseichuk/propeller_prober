@@ -8,7 +8,7 @@
 // would keep the STOP bar from being pressed, so Restart asks inline.
 
 import * as connection from "../connection.js";
-import { parseLine, shown, numberOf, lineRefusal, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes } from "../lines.js";
+import { parseLine, shown, numberOf, lineRefusal, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes, refusalText } from "../lines.js";
 
 const element = (id) => document.getElementById(id);
 const parameters = new Map();    // by name, in the board's order: each row's values and elements
@@ -232,17 +232,25 @@ function parameterRow(item) {
   };
   const label = make("label", "parameter-name", row.name);
   label.htmlFor = `parameter-${row.name}`;
-  // The board's words for what it does, shown by the "?" (shell.js); none from an older firmware.
-  row.about = shown(item, "text") === "-" ? "" : shown(item, "text");
-  const about = make("p", "help-text", row.about);
+  // What it does, in the board's words, shown by the "?" (shell.js toggles it): asked the first
+  // time it opens, `parameters name=<name>`, as the whole list with every help would overfill a
+  // client's queue in one go.
+  row.about = "";
+  const about = make("p", "help-text", "");
   about.id = `about-${row.name}`;
   about.hidden = true;
-  const help = make("button", "help", "?");
-  help.type = "button";
-  help.hidden = row.about === "";
+  const help = make("span", "help", "?");
+  help.setAttribute("role", "button");
+  help.tabIndex = 0;
   help.setAttribute("aria-label", `What ${row.name} does`);
   help.setAttribute("aria-expanded", "false");
   help.setAttribute("aria-controls", about.id);
+  help.addEventListener("click", () => readAbout(row, about));
+  help.addEventListener("keydown", (key) => {
+    if (key.key === "Enter" || key.key === " ") {
+      readAbout(row, about);
+    }
+  });
   const name = make("span", "parameter-label", "");
   name.append(label, help);
   row.input.id = label.htmlFor;
@@ -346,7 +354,25 @@ function showSetSince() {
   element("parameters-set-since").textContent = names === "" ? "Nothing set from this page since its last save." : `Set from this page and not saved yet: ${names}.`;
 }
 
-/** The rows whose name or help holds the words typed: "propeller" finds `moving_mass_g`. */
+/** **A parameter's help**, asked of the board the first time its "?" opens; the board's refusal
+ *  or silence said in its place. */
+async function readAbout(row, about) {
+  if (row.about !== "") {
+    return;
+  }
+  about.textContent = "Reading ...";
+  const reply = await connection.askCommand(["parameters"], [["name", row.name]]);
+  const line = reply.items.find((item) => item.name === "item" && item.words[0] === "parameter");
+  const text = line === undefined ? "-" : shown(line, "text");
+  if (!reply.ok || text === "-") {
+    about.textContent = reply.ok ? "This firmware has no help for it." : `Not read. ${refusalText(reply)}`;
+    return;
+  }
+  row.about = text;
+  about.textContent = text;
+}
+
+/** The rows whose name holds the words typed, or whose help, once read, does. */
 function applyFilter() {
   const wanted = element("parameters-filter").value.trim().toLowerCase();
   for (const row of parameters.values()) {

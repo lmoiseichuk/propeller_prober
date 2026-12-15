@@ -137,6 +137,34 @@ impl Kind {
     }
 }
 
+/// **The motor's spin direction** in a run (protocol.md, "Steps", 1. Arm): the ESC's own, set at
+/// bring-up to counter-clockwise seen from above for a usual propeller mounted face up, or the
+/// reverse, clockwise, for a mirrored one. The load cell shows the outcome: a propeller that turns
+/// the wrong way for its blades pushes, and its thrust reads below zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Normal,
+    Reversed,
+}
+
+impl Direction {
+    /// Both.
+    pub const ALL: [Direction; 2] = [Direction::Normal, Direction::Reversed];
+
+    /// As `experiment set direction=`, `arm direction=` and config.json's `direction` have it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Direction::Normal => "normal",
+            Direction::Reversed => "reversed",
+        }
+    }
+
+    /// From that word; `None` for any other.
+    pub fn from_word(word: &str) -> Option<Direction> {
+        find(&Direction::ALL, word, Direction::word)
+    }
+}
+
 /// **A microphone's position** in the cage (protocol.md, "config.json", `microphone_buses`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Position {
@@ -989,6 +1017,8 @@ pub struct Propeller {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub kind: Kind,
+    /// The motor's spin direction, the ESC's own unless reversed.
+    pub direction: Direction,
     /// 1 to 40 letters, digits, `-` and `_`.
     pub name: String,
     /// ASCII, as typed; empty for none.
@@ -1508,8 +1538,9 @@ pub struct Save {
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
-    /// `speed_cap_rpm` set to the top × 1.03, then `Motor::arm`: zero throttle only in a dry run.
-    Arm { speed_cap_rpm: f32, zero_only: bool },
+    /// `speed_cap_rpm` set to the top × 1.03, then `Motor::arm`: zero throttle only in a dry run,
+    /// and the spin direction sent to the ESC once it is armed, before any throttle.
+    Arm { speed_cap_rpm: f32, zero_only: bool, direction: Direction },
     /// `Motor::speed`: the target through the ramps; 0 sets zero throttle and the motor coasts,
     /// still armed.
     Speed(f32),

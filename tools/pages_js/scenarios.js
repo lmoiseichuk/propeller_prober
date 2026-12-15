@@ -83,7 +83,7 @@ expect("stop: a status line's new state read again", conn.sent, ["experiment sta
 conn.reset();
 el("run-retry").fire("click");
 expect("retry: the confirmation, inline", [el("run-confirm").hidden, el("run-inspection").hidden, el("run-confirm-text").textContent, el("run-confirm-now").textContent, el("run-confirm-now").disabled],
-  [false, true, "Retry the stopped sweep from its start? A rehearsal: the motor never turns.", "Retry now", false]);
+  [false, true, "Retry the stopped sweep from its start? A simulated run: the motor never turns.", "Retry now", false]);
 board.retry.push({ reply: "error experiment retry code=inspection_needed text=unplug the charger, inspect the propeller, then retry with inspected=yes" });
 el("run-confirm-now").fire("click");
 // ---
@@ -133,7 +133,7 @@ expect("interrupted: Retry by id, the link, no End and no banner", [el("run-outc
   ["Interrupted by a reset", "Retry the interrupted sweep ...", false, true, false, true, true]);
 board.retry.push({ reply: "error experiment retry code=inspection_needed text=unplug the charger, inspect the propeller, then retry with inspected=yes" });
 el("run-retry").fire("click");
-expect("interrupted: the confirmation's words", el("run-confirm-text").textContent, "Retry the interrupted sweep from its start? A rehearsal: the motor never turns.");
+expect("interrupted: the confirmation's words", el("run-confirm-text").textContent, "Retry the interrupted sweep from its start? A simulated run: the motor never turns.");
 el("run-confirm-now").fire("click");
 // ---
 el("run-inspected").checked = true;

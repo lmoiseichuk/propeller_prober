@@ -11,7 +11,7 @@ mod fixtures;
 
 use experiment::json::{self, ExperimentMembers, Json, Place, Resumption, Sensors, Supply};
 use experiment::{
-    Clock, ConfigState, Kind, Leg, Position, Progress, Stop, StopReason, StopRecord, WaitReason,
+    Clock, ConfigState, Direction, Kind, Leg, Position, Progress, Stop, StopReason, StopRecord, WaitReason,
     WatchRule,
 };
 
@@ -506,6 +506,7 @@ fn the_experiments_members_are_protocols_and_those_proposed() {
         names(&members),
         [
             "kind",
+            "direction",
             "id",
             "name",
             "state",
@@ -579,6 +580,26 @@ fn a_bare_baselines_members_are_read_back() {
     assert!(text.contains("\"silence_kept\": \"no\""), "{text}");
     assert!(text.contains("\"down_offset_rpm\": null"), "{text}");
     assert_eq!(json::read_experiment(&object(&text)), Ok(members));
+}
+
+/// **The spin direction is written and read back**, and a config.json from before it was a
+/// setting, with no `direction`, reads as the ESC's own, `normal`; a word that is neither is
+/// refused, naming the member.
+#[test]
+fn the_direction_is_read_back_and_a_file_without_one_is_normal() {
+    let mut members = the_examples_members(false);
+    members.setup.direction = Direction::Reversed;
+    let text = the_experiments_file(&members);
+    assert!(text.contains("\"direction\": \"reversed\""), "{text}");
+    assert_eq!(json::read_experiment(&object(&text)), Ok(members.clone()));
+
+    let older: Vec<(String, Json)> = object(&text).into_iter().filter(|(name, _)| name != "direction").collect();
+    let read = json::read_experiment(&older).unwrap();
+    assert_eq!(read.setup.direction, Direction::Normal);
+
+    let odd = text.replace("\"direction\": \"reversed\"", "\"direction\": \"sideways\"");
+    let refused = json::read_experiment(&object(&odd)).unwrap_err();
+    assert!(refused.contains("direction"), "{refused}");
 }
 
 /// **A dry run's config.json says so**, `"dry_run": "yes"`, so that its folder is never taken

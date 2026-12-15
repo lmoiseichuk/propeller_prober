@@ -9,7 +9,7 @@ mod fixtures;
 
 use experiment::draft::{self, SetOutcome, DWELL_S, LINE_LONGEST, NAME_LONGEST, SETTABLE, SWEEPS};
 use experiment::strength::{Material, PLA};
-use experiment::{Kind, PointNumbers, Refusal, Setup};
+use experiment::{Direction, Kind, PointNumbers, Refusal, Setup};
 
 /// `experiment set <field>=<value>` alone on the example.
 fn set_one(field: &str, value: &str) -> Result<Setup, Refusal> {
@@ -30,15 +30,16 @@ fn a_baseline() -> Setup {
     draft::new(Kind::Baseline, 10, None)
 }
 
-/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order, then `dry_run` and
-/// `kind`.
+/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order, then `dry_run`, `kind`
+/// and `direction`.
 #[test]
-fn settable_is_protocols_fields_then_dry_run_and_kind() {
-    assert_eq!(SETTABLE.len(), 21);
+fn settable_is_protocols_fields_then_dry_run_kind_and_direction() {
+    assert_eq!(SETTABLE.len(), 22);
     assert_eq!(SETTABLE[0], "start_rpm");
     assert_eq!(SETTABLE[8], "copy_points");
     assert_eq!(SETTABLE[19], "dry_run");
     assert_eq!(SETTABLE[20], "kind");
+    assert_eq!(SETTABLE[21], "direction");
 }
 
 /// **A new draft without a last setup**: the dwell from the parameter, protocol.md's example's
@@ -156,6 +157,22 @@ fn kind_switches_the_draft_between_a_propeller_and_the_motor_alone() {
     assert_eq!(baseline.propeller.diameter_mm, Some(120.0));
     for word in ["", "Baseline", "motor", "-"] {
         assert_eq!(set_one("kind", word).unwrap_err().code, "bad_argument", "{word}");
+    }
+}
+
+/// **`direction` is the ESC's own, `normal`, or `reversed`**, in a propeller's draft or a
+/// baseline's, and a new draft keeps the last setup's; any other word is refused.
+#[test]
+fn direction_is_normal_or_reversed() {
+    assert_eq!(draft::new(Kind::Propeller, 10, None).direction, Direction::Normal);
+    let reversed = set_one("direction", "reversed").unwrap();
+    assert_eq!(reversed.direction, Direction::Reversed);
+    let mut baseline = a_baseline();
+    draft::set(&mut baseline, &[("direction", "reversed")]).unwrap();
+    assert_eq!(baseline.direction, Direction::Reversed);
+    assert_eq!(draft::new(Kind::Propeller, 10, Some(&reversed)).direction, Direction::Reversed);
+    for word in ["", "Reversed", "clockwise", "-"] {
+        assert_eq!(set_one("direction", word).unwrap_err().code, "bad_argument", "{word}");
     }
 }
 
@@ -494,6 +511,7 @@ fn show_lists_kind_every_field_and_points_from() {
         "item draft layer_strength_mpa=-",
         "item draft density_g_cm3=-",
         "item draft dry_run=no",
+        "item draft direction=normal",
         "item draft points_from=-",
     ];
     assert_eq!(lines, expected);
@@ -579,7 +597,7 @@ fn draft_keeps_its_signatures() {
     use experiment::draft::{self, SetOutcome};
     use experiment::strength::Material;
     use experiment::{Kind, PointNumbers, Propeller, Refusal, Setup};
-    let _: [&str; 21] = draft::SETTABLE;
+    let _: [&str; 22] = draft::SETTABLE;
     let _: std::ops::RangeInclusive<u32> = draft::DWELL_S;
     let _: std::ops::RangeInclusive<u32> = draft::SWEEPS;
     let _: usize = draft::NAME_LONGEST;

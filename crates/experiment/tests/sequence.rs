@@ -32,7 +32,7 @@ use experiment::sequence::{
     SPEED_CAP_SHARE, STILL_US, WINDOW_DELAY_US, ZERO_US,
 };
 use experiment::{
-    ConfigState, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed, Order,
+    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed, Order,
     Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RunParameters, Setup,
     SoundLevel, SpeedSample, Stop, StopReason, StopRecord, Telemetry, WaitReason, WatchRule,
     Window, WindowKind,
@@ -688,6 +688,7 @@ fn the_arming_sets_the_speed_cap_and_a_dry_run_arms_at_zero_only() {
         Order::Arm {
             speed_cap_rpm: 14_000.0 * SPEED_CAP_SHARE,
             zero_only: false,
+            direction: Direction::Normal,
         }
     );
     assert!((14_000.0 * SPEED_CAP_SHARE - 14_420.0).abs() < 0.01);
@@ -944,6 +945,7 @@ fn retry_is_refused_running_and_needs_the_inspection_after_a_limit() {
             Order::Arm {
                 speed_cap_rpm: 14_000.0 * SPEED_CAP_SHARE,
                 zero_only: false,
+                direction: Direction::Normal,
             },
         ]
     );

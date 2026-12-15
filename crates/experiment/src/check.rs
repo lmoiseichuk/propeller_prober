@@ -298,12 +298,18 @@ pub struct Limits {
     /// **The thrust at which the force stop stops the motor**: the same net load past
     /// `force_limit_percent` of `cell_rating_g` (protocol.md, "Limits").
     pub force_thrust_g: Option<f64>,
+    /// **The same two for a propeller that pushes**, below zero: the cell is then pressed by the
+    /// moving parts, the propeller's own weight and the push, so each rule acts at its share less
+    /// both weights, negated. The propeller's weight counts on this side, the safe one, as the
+    /// weighing gives it; none before it is weighed. `None` without the calibration.
+    pub range_push_g: Option<f64>,
+    pub force_push_g: Option<f64>,
 }
 
 impl Limits {
     /// **The reply's fields** after [`Checked::reply_fields`]: `supply_top_rpm=<n>
-    /// strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x>`, `-` for a
-    /// value not known.
+    /// strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x>
+    /// range_push_g=<x> force_push_g=<x>`, `-` for a value not known.
     ///
     /// The speeds are whole RPM: `supply_top_rpm` and the ceiling rounded to the nearest, as `get
     /// supply_top_rpm` gives the one, and the strength limit rounded down, the side of it the top
@@ -320,10 +326,12 @@ impl Limits {
         };
         format!(
             "supply_top_rpm={supply_top_rpm} strength_limit_rpm={strength_limit_rpm} \
-             ceiling_rpm={} range_thrust_g={} force_thrust_g={}",
+             ceiling_rpm={} range_thrust_g={} force_thrust_g={} range_push_g={} force_push_g={}",
             whole(self.ceiling_rpm),
             hundredths(self.range_thrust_g),
-            hundredths(self.force_thrust_g)
+            hundredths(self.force_thrust_g),
+            hundredths(self.range_push_g),
+            hundredths(self.force_push_g)
         )
     }
 }
@@ -342,19 +350,27 @@ pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limit
     // ceiling allows for the load's I × R drop (protocol.md, "The supply").
     let speed_cap_rpm = setup.points.top_rpm * SPEED_CAP_SHARE;
     let ceiling_rpm = speed_cap_rpm * parameters.throttle_margin;
-    // Both thrusts are a share of the cell's rating plus the moving mass, which the calibration
-    // gives: without it, neither rule can act (turning.rs; motor.rs's force stop), and neither
-    // thrust is known.
-    let (range_thrust_g, force_thrust_g) = match parameters.moving_mass_g {
+    // The lifting thrusts are a share of the cell's rating plus the moving mass, which the
+    // calibration gives: without it, neither rule can act (turning.rs; motor.rs's force stop),
+    // and no thrust is known. The pushing ones are that share less the moving mass and the
+    // propeller's weight, negated (turning.rs, `net_load_g`).
+    let propeller_g = match board.weighed_mass_g {
+        Some(mass_g) if mass_g > 0.0 => mass_g as f64,
+        _ => 0.0,
+    };
+    let (range_thrust_g, force_thrust_g, range_push_g, force_push_g) = match parameters.moving_mass_g {
         Some(moving_mass_g) => {
+            let moving_mass_g = moving_mass_g as f64;
             let range_g = share_of_rating_g(parameters.range_percent, parameters);
             let force_g = share_of_rating_g(parameters.force_limit_percent, parameters);
             (
-                Some(range_g + moving_mass_g as f64),
-                Some(force_g + moving_mass_g as f64),
+                Some(range_g + moving_mass_g),
+                Some(force_g + moving_mass_g),
+                Some(-(range_g - moving_mass_g - propeller_g)),
+                Some(-(force_g - moving_mass_g - propeller_g)),
             )
         }
-        None => (None, None),
+        None => (None, None, None, None),
     };
     Limits {
         supply_top_rpm: board.supply_top_rpm,
@@ -362,6 +378,8 @@ pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limit
         ceiling_rpm,
         range_thrust_g,
         force_thrust_g,
+        range_push_g,
+        force_push_g,
     }
 }
 

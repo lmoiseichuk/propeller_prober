@@ -353,11 +353,13 @@ pub fn thrust_g(zero: f64, raw: i32, counts_per_gram: f32) -> Option<f32> {
     Some(((zero - raw as f64) / counts_per_gram as f64) as f32)
 }
 
-/// **The cell's net load**, in g: |thrust − `moving_mass_g`|, as the moving
-/// parts weigh on the cell and thrust lifts them; the propeller's own weight
-/// left out, on the safe side (protocol.md, "The range rule").
-pub fn net_load_g(thrust_g: f32, moving_mass_g: f32) -> f32 {
-    (thrust_g - moving_mass_g).abs()
+/// **The cell's net load**, in g, on the safe side both ways: lifting, the
+/// thrust less the moving mass, the propeller's weight left out; pushing,
+/// the moving mass and the propeller's weight with the push (protocol.md,
+/// "The range rule"). The experiment crate's formula, which its range rule
+/// uses too, so that the two rules can never disagree on the load.
+pub fn net_load_g(thrust_g: f32, moving_mass_g: f32, propeller_g: f32) -> f32 {
+    experiment::turning::net_load_g(thrust_g as f64, moving_mass_g, propeller_g as f64) as f32
 }
 
 /// **The force stop's load**, in g: `force_limit_percent` of `cell_rating_g`.
@@ -750,9 +752,11 @@ mod tests {
     /// thrust lifting; 110 % of 100 g is 110 g.
     #[test]
     fn the_net_load() {
-        assert_eq!(net_load_g(0.0, 20.0), 20.0);
-        assert_eq!(net_load_g(20.0, 20.0), 0.0);
-        assert_eq!(net_load_g(110.0, 20.0), 90.0);
+        assert_eq!(net_load_g(0.0, 20.0, 0.0), 20.0);
+        assert_eq!(net_load_g(20.0, 20.0, 0.0), 0.0);
+        assert_eq!(net_load_g(110.0, 20.0, 0.0), 90.0);
+        // Pushing, a 5 g propeller's weight counts: −85 g of thrust presses with 110 g.
+        assert_eq!(net_load_g(-85.0, 20.0, 5.0), 110.0);
         let parameters = Parameters::new();
         assert!((force_limit_g(&parameters) - 110.0).abs() < 1e-4);
     }

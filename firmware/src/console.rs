@@ -35,7 +35,7 @@ use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
-use experiment::{Clock, Flag, StopReason, Telemetry};
+use experiment::{Clock, Direction, Flag, StopReason, Telemetry};
 use terminal::Command;
 
 use crate::cache_guard;
@@ -609,6 +609,7 @@ impl Stand {
                 supply_mv: shared.supply_mv(now),
                 heartbeat,
                 thrust: cell_thrust(&self.cell, cell_sample, cell_count, &self.parameters),
+                propeller_g: propeller_g(&self.cell, &self.parameters),
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
             (inputs, i2c_error, shared.esc, shared.esc_count, shared.esc_bad)
@@ -1585,7 +1586,7 @@ const PROBE_LISTEN_US: i64 = 2_300_000;
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
 static COMMANDS: [Command<Stand>; 27] = [
-    command("arm", "", "zero throttle for arm_ms, armed if the ESC answers (USB)", arm),
+    command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
     command("throttle", "value=<n>", "open-loop throttle, 0 to throttle_manual_max (USB)", throttle),
@@ -1609,7 +1610,7 @@ static COMMANDS: [Command<Stand>; 27] = [
     command("get", "<name>", "a parameter or a reading", get),
     command("set", "<name>=<value> ...", "set parameters", set),
     command("save", "", "keep the parameters in config.json", save),
-    command("parameters", "", "every parameter: its value, default, range, kept and disarmed-only", parameters_command),
+    command("parameters", "[name=<name>]", "every parameter: its value, default, range, kept and disarmed-only; with a name, that one and its help", parameters_command),
     command(
         "card",
         "status | test size_mb=<n> | eject | mount",
@@ -1655,7 +1656,18 @@ fn field<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
     fields.into_iter().find(|(name, _)| *name == key).map(|(_, value)| value)
 }
 
-fn arm(stand: &mut Stand, _rest: &str) {
+fn arm(stand: &mut Stand, rest: &str) {
+    // `direction=normal|reversed`, the ESC's own spin unless reversed.
+    let direction = match rest.trim() {
+        "" => Direction::Normal,
+        text => match text.strip_prefix("direction=").and_then(Direction::from_word) {
+            Some(direction) => direction,
+            None => {
+                lines::error("arm", "syntax", "arm [direction=normal|reversed]");
+                return;
+            }
+        },
+    };
     if stand.restart_pending {
         lines::error("arm", "busy", "a restart is waiting");
         return;
@@ -1675,7 +1687,7 @@ fn arm(stand: &mut Stand, _rest: &str) {
         }
     }
     let inputs = current_inputs(stand);
-    match stand.motor.arm(&mut stand.parameters, &inputs) {
+    match stand.motor.arm(&mut stand.parameters, &inputs, direction) {
         // The answer comes when arming ends: Motor::pass.
         Ok(()) => {}
         Err((code, text)) => lines::error("arm", code, &text),
@@ -1751,15 +1763,30 @@ fn record(stand: &mut Stand, rest: &str) {
     }
 }
 
-/// `parameters`: an `item parameter` line for each, its value now, its
-/// default, whether config.json keeps it, whether it waits for the ESC to be
-/// disarmed, whether `set` takes it, the range `set` takes and what it does,
-/// all from parameters.rs's RULES (protocol.md, "Parameters"). For the
-/// settings page, which shows the last as the parameter's help.
-fn parameters_command(stand: &mut Stand, _rest: &str) {
+/// `parameters [name=<name>]`: an `item parameter` line for each, its value
+/// now, its default, whether config.json keeps it, whether it waits for the
+/// ESC to be disarmed, whether `set` takes it and the range `set` takes, all
+/// from parameters.rs's RULES (protocol.md, "Parameters"). For the settings
+/// page. **With a name, that one alone, and what it does as its `text`**:
+/// the page asks it when its "?" is opened, as the whole list with every help
+/// would pass the 8 KB a client's queue holds (web.rs) in one pass.
+fn parameters_command(stand: &mut Stand, rest: &str) {
+    let wanted = match rest.trim() {
+        "" => None,
+        text => match text.strip_prefix("name=").and_then(parameters::rule) {
+            Some(rule) => Some(rule.name),
+            None => {
+                lines::error("parameters", "bad_argument", "parameters [name=<name>]: no such parameter");
+                return;
+            }
+        },
+    };
     let defaults = parameters::Parameters::new();
     let mut count = 0;
     for rule in parameters::RULES {
+        if wanted.is_some_and(|name| name != rule.name) {
+            continue;
+        }
         let value = match stand.parameters.get(rule.name) {
             Some(value) => value,
             None => "-".to_string(),
@@ -1770,14 +1797,19 @@ fn parameters_command(stand: &mut Stand, _rest: &str) {
         };
         let kept = config::KEPT.contains(&rule.name);
         let settable = !matches!(rule.takes, parameters::Takes::Board);
+        // The help only for the one asked by name: `text` goes last, as a
+        // line's free text must.
+        let help = match wanted {
+            Some(_) => format!(" text={}", rule.about),
+            None => String::new(),
+        };
         lines::say!(
-            "item parameter name={} value={value} default={default} kept={} disarmed={} settable={} range={} text={}",
+            "item parameter name={} value={value} default={default} kept={} disarmed={} settable={} range={}{help}",
             rule.name,
             yes_no(kept),
             yes_no(rule.disarmed),
             yes_no(settable),
-            rule.takes.text(),
-            rule.about
+            rule.takes.text()
         );
         count += 1;
     }
@@ -2881,6 +2913,17 @@ fn current_inputs(stand: &Stand) -> Inputs {
         supply_mv: shared.supply_mv(now),
         heartbeat: Heartbeat::Console { last_line_us: stand.console_line_us },
         thrust: cell_thrust(&stand.cell, shared.cell, shared.cell_count, &stand.parameters),
+        propeller_g: propeller_g(&stand.cell, &stand.parameters),
+    }
+}
+
+/// **The propeller's weight for the force stop**, in g: the cell's last
+/// weighing, 0 before there is one or when it read below zero, so that it
+/// never lightens the load the stop judges.
+fn propeller_g(cell: &Cell, parameters: &Parameters) -> f32 {
+    match cell.weighed_mass_g(parameters) {
+        Some(mass_g) if mass_g > 0.0 => mass_g,
+        _ => 0.0,
     }
 }
 

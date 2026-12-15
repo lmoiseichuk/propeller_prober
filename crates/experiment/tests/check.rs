@@ -865,8 +865,12 @@ fn the_examples_limits_on_a_good_bench() {
     assert_eq!(
         limits.reply_fields(),
         "supply_top_rpm=26059 strength_limit_rpm=14853 ceiling_rpm=17304 range_thrust_g=135.00 \
-         force_thrust_g=155.00"
+         force_thrust_g=155.00 range_push_g=-42.00 force_push_g=-62.00"
     );
+    // Pushing, the cell is pressed by the 45 g moving mass, the 3 g propeller and the push: the
+    // range's 90 g at 42 g of push, the force stop's 110 g at 62 g.
+    assert_eq!(limits.range_push_g, Some(-42.0));
+    assert_eq!(limits.force_push_g, Some(-62.0));
 }
 
 /// **The ceiling follows the top and the margin**: 10,000 × 1.03 × 1.5 = 15,450 RPM; and the
@@ -885,7 +889,7 @@ fn the_limits_follow_the_top_and_the_parameters() {
     assert_eq!(
         limits.reply_fields(),
         "supply_top_rpm=26059 strength_limit_rpm=14853 ceiling_rpm=15450 range_thrust_g=85.00 \
-         force_thrust_g=105.00"
+         force_thrust_g=105.00 range_push_g=8.00 force_push_g=-12.00"
     );
 }
 
@@ -901,7 +905,7 @@ fn the_limits_not_known_are_dashes() {
     assert_eq!(
         limits.reply_fields(),
         "supply_top_rpm=- strength_limit_rpm=- ceiling_rpm=17304 range_thrust_g=- \
-         force_thrust_g=-"
+         force_thrust_g=- range_push_g=- force_push_g=-"
     );
 
     // A propeller whose diameter is not set has no strength limit either.
@@ -948,6 +952,8 @@ fn check_keeps_its_signatures() {
         ceiling_rpm: 17_304f32,
         range_thrust_g: Some(135f64),
         force_thrust_g: None,
+        range_push_g: Some(-42f64),
+        force_push_g: None,
     };
     let finding = Finding {
         level: Level::Refusal,

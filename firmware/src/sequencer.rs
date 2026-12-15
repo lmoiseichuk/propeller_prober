@@ -89,7 +89,7 @@ use experiment::plant::Plant;
 use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
 use experiment::{
-    draft, files, Clock, ConfigState, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Microphone, MotorSeen, MotorState, Observed,
+    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Microphone, MotorSeen, MotorState, Observed,
     Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomRead, RunParameters, RunStatus, Save, Setup, SpeedSample,
     Telemetry, WaitReason, Window,
 };
@@ -1712,7 +1712,7 @@ impl Run {
                 // The run's own `dry_run`, fixed at Start, routes the arming; the step machine
                 // asks zero throttle only for a dry run, from the same setup, so the two agree,
                 // and motor.rs holds a dry run's ESC at zero whatever is asked after.
-                Order::Arm { speed_cap_rpm, zero_only: _ } => self.arm(speed_cap_rpm, live),
+                Order::Arm { speed_cap_rpm, zero_only: _, direction } => self.arm(speed_cap_rpm, direction, live),
                 Order::Speed(target_rpm) => self.speed(target_rpm, live),
                 Order::Disarm => {
                     live.motor.disarm();
@@ -1757,15 +1757,15 @@ impl Run {
     /// **The arming ordered**: a dry run's at zero throttle only; another's, through the handle
     /// that refuses it while real runs are off. Refused at once, the refusal is the step machine's
     /// `arm_failed` in the next pass; one that fails later comes through the motor's count.
-    fn arm(&mut self, speed_cap_rpm: f32, live: &mut Live) {
+    fn arm(&mut self, speed_cap_rpm: f32, direction: Direction, live: &mut Live) {
         // The charger's current at the setting matched at rest, as `arm` takes it from config.json.
         let charger_current_ma = match live.setting_v {
             Some(setting_v) => live.config.charger_current_ma(setting_v),
             None => None,
         };
         let armed = match self.dry_run {
-            true => live.motor.arm_zero_only(speed_cap_rpm, charger_current_ma),
-            false => live.motor.arm_turning(speed_cap_rpm, charger_current_ma),
+            true => live.motor.arm_zero_only(speed_cap_rpm, charger_current_ma, direction),
+            false => live.motor.arm_turning(speed_cap_rpm, charger_current_ma, direction),
         };
         if let Err((code, text)) = armed {
             self.arm_failed = Some(Refusal { code, text });

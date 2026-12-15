@@ -165,13 +165,12 @@ mod tests {
     use super::*;
 
     /// **The defaults' versions are protocol.md's**: the join code with the default name and
-    /// passphrase is version 4, the page's address version 2.
+    /// passphrase is version 3, the page's address version 2.
     #[test]
-    fn the_defaults_are_versions_4_and_2() {
-        let join =
-            QrGrid::encode(&join_text("propeller_A1B2", "propeller_prober"), 10).expect("fits");
-        assert_eq!(join.version(), 4);
-        assert_eq!(join.size(), 33);
+    fn the_defaults_are_versions_3_and_2() {
+        let join = QrGrid::encode(&join_text("propeller_A1B2", "++A1B2++"), 10).expect("fits");
+        assert_eq!(join.version(), 3);
+        assert_eq!(join.size(), 29);
         let page = QrGrid::encode("http://192.168.71.1/", 10).expect("fits");
         assert_eq!(page.version(), 2);
         assert_eq!(page.size(), 25);
@@ -184,9 +183,10 @@ mod tests {
             join_text("my;net", "pass:word,\"quoted\"\\"),
             "WIFI:T:WPA;S:my\\;net;P:pass\\:word\\,\\\"quoted\\\"\\\\;;"
         );
+        // The default passphrase's `+` is not one of the five: it stays as it is.
         assert_eq!(
-            join_text("propeller_A1B2", "propeller_prober"),
-            "WIFI:T:WPA;S:propeller_A1B2;P:propeller_prober;;"
+            join_text("propeller_A1B2", "++A1B2++"),
+            "WIFI:T:WPA;S:propeller_A1B2;P:++A1B2++;;"
         );
     }
 

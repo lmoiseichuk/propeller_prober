@@ -248,7 +248,7 @@ fn realistic_codes_screens_read_back() {
             failures.push(format!("{problem} on {screen:?}, {text}"));
         }
         // protocol.md: 4 pixels a module, or 3 for the longest settings. Never fewer than 3 up to
-        // version 10; and 4 for a join code no larger than the defaults' version 4 wherever the
+        // version 10; and 4 for a join code of version 4 or less (the defaults' is 3) wherever the
         // band leaves the room -- without it, five lines of 12 point always fit under 4 pixels.
         let area = screen::layout::content(screen.above_9v);
         let module = screen::pages::codes::plan(&codes, area).module;

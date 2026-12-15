@@ -236,7 +236,7 @@ fn every_printable_character_reads_back() {
 #[test]
 fn awkward_settings_read_back() {
     let cases = [
-        ("propeller_A1B2", "propeller_prober"),
+        ("propeller_A1B2", "++A1B2++"),
         ("\\;,:\"", "\";:,\\"),
         ("\\\\;;,,::\"\"", "x\\\\\\;"),
         ("S:", "P:"),

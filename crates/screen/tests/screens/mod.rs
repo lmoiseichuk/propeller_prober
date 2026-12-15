@@ -64,8 +64,8 @@ pub struct Fixtures {
 
 /// The default network's name, `propeller_<DEVID>`.
 pub const DEFAULT_NAME: &str = "propeller_A1B2";
-/// The default passphrase, public: protocol.md, "Transport".
-pub const DEFAULT_PASSPHRASE: &str = "propeller_prober";
+/// The default passphrase, `++<DEVID>++`, and no secret: protocol.md, "Transport".
+pub const DEFAULT_PASSPHRASE: &str = "++A1B2++";
 /// The default address.
 pub const DEFAULT_ADDRESS: &str = "http://192.168.71.1/";
 /// The longest address an IPv4 address can make.

@@ -57,8 +57,8 @@ fn the_functions_keep_their_signatures() {
     assert_eq!(size(&grid), 25);
     assert!(module(&grid, 0, 0), "a finder pattern's corner is dark");
     assert_eq!(
-        join("propeller_A1B2", "propeller_prober"),
-        "WIFI:T:WPA;S:propeller_A1B2;P:propeller_prober;;"
+        join("propeller_A1B2", "++A1B2++"),
+        "WIFI:T:WPA;S:propeller_A1B2;P:++A1B2++;;"
     );
     let mut band = vec![Rgb565::new(31, 0, 31); WIDTH as usize * BAND_ROWS as usize];
     render(

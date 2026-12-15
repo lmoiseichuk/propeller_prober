@@ -64,9 +64,9 @@
 //!
 //! ## The DEVID
 //!
-//! The default name is `propeller_<DEVID>`, DEVID being the last four
-//! hexadecimal digits of the access point's MAC address, the one a phone
-//! sees. That MAC is the C6's, read from it once its driver runs: the P4's
+//! The default name is `propeller_<DEVID>` and the default passphrase
+//! `++<DEVID>++`, DEVID being the last four hexadecimal digits of the access
+//! point's MAC address, the one a phone sees. That MAC is the C6's, read from it once its driver runs: the P4's
 //! eFuse holds no Wi-Fi MAC, and `esp_read_mac` answers an error for one. The
 //! DEVID is kept in NVS too, so that `wifi status` can name the network on a
 //! boot that leaves the Wi-Fi off.
@@ -104,8 +104,12 @@ use crate::web;
 
 // --- the defaults (protocol.md, "Wi-Fi defaults") ----------------------------------
 
-/// The default passphrase, public in protocol.md, so changed at bring-up.
-const DEFAULT_PASSPHRASE: &str = "propeller_prober";
+/// **The default passphrase is the DEVID between these**: `++A1B2++` on the
+/// network `propeller_A1B2` (protocol.md, "Wi-Fi defaults"). Different on
+/// every stand, but no secret -- anyone who knows the rule reads it off the
+/// network's name -- so changed at bring-up. Eight characters, WPA2's least;
+/// a passphrase set with `wifi set` takes 12 or more ([`SHORTEST_PASSPHRASE`]).
+const AROUND_THE_DEVID: &str = "++";
 
 /// Channel 9, clear of 1, 6 and 11, the channels most networks nearby take;
 /// at 20 dBm, which carries a download at over 1 MB/s a room away where
@@ -192,7 +196,8 @@ const HOSTED_PRIORITY: u32 = 18;
 pub struct Settings {
     /// The network's name; `None` for the default, `propeller_<DEVID>`.
     pub name: Option<String>,
-    passphrase: String,
+    /// The passphrase; `None` for the default, `++<DEVID>++`.
+    passphrase: Option<String>,
     pub channel: u8,
     pub power_dbm: u8,
     /// The access point's own address; its network is the /24 around it.
@@ -206,7 +211,7 @@ impl Settings {
     fn defaults() -> Settings {
         Settings {
             name: None,
-            passphrase: DEFAULT_PASSPHRASE.to_string(),
+            passphrase: None,
             channel: DEFAULT_CHANNEL,
             power_dbm: DEFAULT_POWER_DBM,
             address: DEFAULT_ADDRESS,
@@ -231,7 +236,7 @@ impl Settings {
         }
         if let Some(passphrase) = read_text(&stored, KEY_PASSPHRASE, LONGEST_PASSPHRASE) {
             if check_passphrase(&passphrase).is_ok() {
-                settings.passphrase = passphrase;
+                settings.passphrase = Some(passphrase);
             }
         }
         if let Some(channel) = stored.get_u32(KEY_CHANNEL) {
@@ -293,7 +298,7 @@ impl Settings {
             }
             "passphrase" => {
                 check_passphrase(value)?;
-                self.passphrase = value.to_string();
+                self.passphrase = Some(value.to_string());
             }
             "channel" => {
                 let channel = match value.parse::<u8>() {
@@ -331,6 +336,16 @@ impl Settings {
                 Some(devid) => Some(default_name(&devid)),
                 None => None,
             },
+        }
+    }
+
+    /// The passphrase these settings give the network of this DEVID: the one
+    /// set, or the default. Private, as the field is: it leaves this file
+    /// only inside the access point's settings and the join code.
+    fn passphrase_for(&self, devid: &str) -> String {
+        match &self.passphrase {
+            Some(passphrase) => passphrase.clone(),
+            None => default_passphrase(devid),
         }
     }
 
@@ -382,9 +397,9 @@ fn write_settings(stored: &nvs::Namespace, settings: &Settings) -> Result<(), Es
         Some(name) => stored.set_blob(KEY_NAME, name.as_bytes())?,
         None => stored.erase_key(KEY_NAME)?,
     }
-    match settings.passphrase == DEFAULT_PASSPHRASE {
-        true => stored.erase_key(KEY_PASSPHRASE)?,
-        false => stored.set_blob(KEY_PASSPHRASE, settings.passphrase.as_bytes())?,
+    match &settings.passphrase {
+        Some(passphrase) => stored.set_blob(KEY_PASSPHRASE, passphrase.as_bytes())?,
+        None => stored.erase_key(KEY_PASSPHRASE)?,
     }
     stored.set_u32(KEY_CHANNEL, settings.channel as u32)?;
     stored.set_u32(KEY_POWER, settings.power_dbm as u32)?;
@@ -441,6 +456,12 @@ fn check_address(address: Ipv4Addr) -> Result<(), String> {
 /// The default name for a DEVID.
 fn default_name(devid: &str) -> String {
     format!("{NAME_PREFIX}{devid}")
+}
+
+/// The default passphrase for a DEVID: `++A1B2++`, always 8 characters, as
+/// a DEVID is always 4.
+fn default_passphrase(devid: &str) -> String {
+    format!("{AROUND_THE_DEVID}{devid}{AROUND_THE_DEVID}")
 }
 
 /// The DEVID of a MAC address: its last two bytes in upper-case
@@ -745,6 +766,9 @@ struct Running {
     wifi: BlockingWifi<EspWifi<'static>>,
     /// The network's name, with its DEVID.
     name: String,
+    /// The passphrase in use, the default one made from the DEVID too: for
+    /// the screen's join code, and never printed.
+    passphrase: String,
 }
 
 /// The thread: the start, or the C6 held, then each request in turn.
@@ -921,7 +945,7 @@ impl Radio {
             }
         };
         keep_devid(&mac);
-        let codes = make_codes(&running.name, &self.settings);
+        let codes = make_codes(&running.name, &running.passphrase, &self.settings);
         if codes.is_none() {
             lines::warning("wifi", "the screen's codes could not be made: the settings are too long for a QR code");
         }
@@ -1052,10 +1076,12 @@ fn start_access_point(
             return Err(format!("the C6 did not give its MAC: {error}"));
         }
     };
+    let devid = devid_of(&mac);
     let name = match &settings.name {
         Some(name) => name.clone(),
-        None => default_name(&devid_of(&mac)),
+        None => default_name(&devid),
     };
+    let passphrase = settings.passphrase_for(&devid);
     // The access point's interface: the stand's address on a /24, its DHCP
     // server handing out the rest and naming the stand as the DNS server
     // (the captive portal's DNS responder is for later: web.rs). esp-idf-svc
@@ -1095,7 +1121,7 @@ fn start_access_point(
         Ok(wifi) => wifi,
         Err(error) => return Err(format!("the Wi-Fi's events were not had: {error}")),
     };
-    if let Err(error) = configure(&name, settings) {
+    if let Err(error) = configure(&name, &passphrase, settings) {
         std::mem::forget(wifi);
         return Err(format!("the C6 did not take the access point's settings: {error}"));
     }
@@ -1104,13 +1130,13 @@ fn start_access_point(
         return Err(format!("the access point did not start: {error}"));
     }
     let power = set_power(settings.power_dbm);
-    Ok((Running { wifi, name }, mac, power))
+    Ok((Running { wifi, name, passphrase }, mac, power))
 }
 
 /// **The access point's settings, every field written out**, then the radio
 /// put in access point mode (never station mode) and given them: two
 /// requests to the C6.
-fn configure(name: &str, settings: &Settings) -> Result<(), EspError> {
+fn configure(name: &str, passphrase: &str, settings: &Settings) -> Result<(), EspError> {
     // `wifi_config_t` is a C union of the station's and the access point's
     // settings; bindgen's `Default` fills it with zeros, every field's "not
     // set", and only the access point's member is then written.
@@ -1120,11 +1146,12 @@ fn configure(name: &str, settings: &Settings) -> Result<(), EspError> {
     // the access point's settings because `WIFI_IF_AP` says so below.
     unsafe {
         let access_point = &mut config.ap;
-        // The name and the passphrase are ASCII, checked by Settings, and
-        // fit: 32 and 63 bytes at most, in fields of 32 and 64.
+        // The name and the passphrase are ASCII, checked by Settings or made
+        // from the DEVID, and fit: 32 and 63 bytes at most, in fields of 32
+        // and 64.
         access_point.ssid[..name.len()].copy_from_slice(name.as_bytes());
         access_point.ssid_len = name.len() as u8;
-        access_point.password[..settings.passphrase.len()].copy_from_slice(settings.passphrase.as_bytes());
+        access_point.password[..passphrase.len()].copy_from_slice(passphrase.as_bytes());
         access_point.channel = settings.channel;
         access_point.authmode = sys::wifi_auth_mode_t_WIFI_AUTH_WPA2_PSK;
         // AES-CCMP alone: with 0, a C6 may offer TKIP beside it.
@@ -1352,11 +1379,11 @@ fn set_hosted_priorities() -> usize {
     placed
 }
 
-/// **The screen's codes**, from the name in use and this boot's settings:
-/// `None` when either text needs a QR code past version 10.
-fn make_codes(name: &str, settings: &Settings) -> Option<Arc<JoinCodes>> {
+/// **The screen's codes**, from the name and the passphrase in use and this
+/// boot's settings: `None` when either text needs a QR code past version 10.
+fn make_codes(name: &str, passphrase: &str, settings: &Settings) -> Option<Arc<JoinCodes>> {
     let address = format!("http://{}/", settings.address);
-    let join = QrGrid::encode(&screen::join_text(name, &settings.passphrase), LARGEST_CODE_VERSION)?;
+    let join = QrGrid::encode(&screen::join_text(name, passphrase), LARGEST_CODE_VERSION)?;
     let page = QrGrid::encode(&address, LARGEST_CODE_VERSION)?;
     Some(Arc::new(JoinCodes { join, page, network: name.to_string(), address }))
 }

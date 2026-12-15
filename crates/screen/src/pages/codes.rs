@@ -8,8 +8,8 @@
 //! ```text
 //!   +---------------------+  +-----------------+
 //!   |  join code          |  |  page's code    |    white squares: each code and its quiet
-//!   |  version 4, 33 x 33 |  |  version 2      |    zone of 4 modules, 4 pixels a module
-//!   |  41 x 4 = 164 px    |  |  33 x 4 = 132   |
+//!   |  version 3, 29 x 29 |  |  version 2      |    zone of 4 modules, 4 pixels a module
+//!   |  37 x 4 = 148 px    |  |  33 x 4 = 132   |
 //!   +---------------------+  +-----------------+
 //!   join propeller_A1B2
 //!   open http://192.168.71.1/
@@ -23,9 +23,10 @@
 //!
 //! **4 pixels a module, or 3 for the longest settings -- computed, not chosen by hand.** Both codes
 //! share one module size, the largest at which the two squares stand side by side inside the
-//! margins, 304 pixels, and the text under them holds whole. With the defaults, versions 4 and 2,
-//! that is 4 pixels: 164 + 8 + 132 = 304. Version 5 at 4 pixels would be 180 + 8 + 132 = 320, too
-//! wide, so from version 5 the codes are drawn at 3 pixels; version 10, the largest the firmware
+//! margins, 304 pixels, and the text under them holds whole. With the defaults, versions 3 and 2,
+//! that is 4 pixels: 148 + 8 + 132 = 288; version 4 still fits at 4, 164 + 8 + 132 = 304. Version
+//! 5 at 4 pixels would be 180 + 8 + 132 = 320, too wide, so from version 5 the codes are drawn at
+//! 3 pixels; version 10, the largest the firmware
 //! asks for, at 3 is 195 + 8 + 99 = 302, and version 11 would not fit. A module of 3 pixels is
 //! half a millimetre, which a phone reads from a hand's breadth. The codes go down to 3 pixels
 //! for the text's sake too -- the band above 9 V and a long list of missing parts can leave a code
@@ -349,8 +350,7 @@ mod tests {
     /// gaps closed up.
     #[test]
     fn the_defaults_take_four_pixels_a_module() {
-        let join =
-            QrGrid::encode(&join_text("propeller_A1B2", "propeller_prober"), 10).expect("fits");
+        let join = QrGrid::encode(&join_text("propeller_A1B2", "++A1B2++"), 10).expect("fits");
         let page = QrGrid::encode("http://192.168.71.1/", 10).expect("fits");
         let checks = all_found();
         let codes = Codes {
@@ -360,7 +360,7 @@ mod tests {
             address: "http://192.168.71.1/",
             checks: &checks,
         };
-        assert_eq!(across(&codes, 4), 304);
+        assert_eq!(across(&codes, 4), 288);
         for above_9v in [false, true] {
             let laid = plan(&codes, content(above_9v));
             assert_eq!(

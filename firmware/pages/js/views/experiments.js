@@ -4,8 +4,8 @@
 // pages", "Download"): the experiments on the card, newest first, from `experiment list`; each
 // one's files from `file list`, every file a link to `GET /files/<path>?download=1`; a ticked
 // set, each with its base, as one link to the board's `GET /pack?id=<id>...`, its size and time
-// estimated from the files'; and Delete, the folder with all it holds, confirmed inline by typing
-// the name. While an experiment runs or waits, the card is the run's: nothing is asked of it from
+// estimated from the files'; and Delete, the folder with all it holds, confirmed inline with Yes
+// or No. While an experiment runs or waits, the card is the run's: nothing is asked of it from
 // here, and downloads and deletions wait. Markup: index.html's `view-experiments`; rows made here.
 
 import * as connection from "../connection.js";
@@ -54,7 +54,7 @@ export function newestFirst(lines) {
   });
 }
 
-/** The name an experiment goes by, which Delete asks to be typed: its id without one. */
+/** The name an experiment goes by: its id without one. */
 export function nameOf(line) {
   return shown(line, "name") === "-" ? shown(line, "id") : shown(line, "name");
 }
@@ -534,28 +534,20 @@ function showFiles(id) {
   row.files.replaceChildren(...parts);
 }
 
-/** Delete, asked inline: what goes, which experiments lose their base, and the name typed. */
+/** Delete, asked inline: what goes and which experiments lose their base, then Yes or No. No
+ *  has the focus, so that Enter or a second tap on the same spot never deletes; a stand that an
+ *  experiment takes meanwhile closes the question (`showActions`). */
 function openDelete(row) {
   openDetails(row, "delete");
-  const word = nameOf(row.line);
   const users = basedOn(row.id, experiments);
   const based = users.length === 0 ? "" : ` It is the base of ${users.join(", ")}, which would then have none on the card.`;
-  const typed = document.createElement("input");
-  typed.setAttribute("autocomplete", "off");
-  typed.setAttribute("autocapitalize", "off");
-  typed.setAttribute("spellcheck", "false");
-  const label = make("label", "", `Type its name, ${word}, to delete it `);
-  label.append(typed);
-  const now = button("Delete for good", () => deleteExperiment(row));
-  now.className = "danger";
-  now.disabled = true;
-  typed.addEventListener("input", () => {
-    now.disabled = held || typed.value.trim() !== word;
-  });
+  const yes = button("Yes, delete it", () => deleteExperiment(row));
+  yes.className = "danger";
+  const no = button("No", () => openDetails(row, null));
   const actions = make("p", "actions", "");
-  actions.append(now, button("Cancel", () => openDetails(row, null)));
-  row.confirm.replaceChildren(make("p", "", `Delete ${row.id} from the card, its folder and every file in it? Nothing brings it back.${based}`), label, actions);
-  typed.focus();
+  actions.append(yes, no);
+  row.confirm.replaceChildren(make("p", "", `Delete ${nameOf(row.line)}, ${row.id}, from the card: its folder and every file in it? Nothing brings it back.${based}`), actions);
+  no.focus();
 }
 
 async function deleteExperiment(row) {

@@ -5,11 +5,11 @@
 // `experiment draft` and each change sent alone with `experiment set`, the board's `experiment
 // check` in words, and Start. The base comes first, picked from the saved experiments, its points
 // copied in; then what is on the shaft, `kind`, a propeller or nothing; every field has a "?" with
-// its help; and what the load cell weighs and the room's sensors read are asked every few seconds. The board keeps the one draft and every rule: the page checks no
-// range and shows the board's words. Nothing here moves the motor but Start, confirmed inline (a
-// confirm() would block the STOP bar), and a run counts as begun only on `ok experiment start
-// id=<id>`. While an experiment runs or waits, the form is read-only. Markup: index.html's
-// `view-setup`.
+// its help; and what the load cell weighs and the room's sensors read are asked every few
+// seconds. The board keeps the one draft and every rule: the page checks no range and shows the
+// board's words. Nothing here moves the motor but Start, confirmed inline (a confirm() would
+// block the STOP bar), and a run counts as begun only on `ok experiment start id=<id>`. While an
+// experiment runs or waits, the form is read-only. Markup: index.html's `view-setup`.
 
 import * as connection from "../connection.js";
 import { shown, numberOf, buildCommand, withDecimalPoint, sameValue, groupDigits, sizeFromMegabytes, refusalText, LONGEST_COMMAND_BYTES, REHEARSAL } from "../lines.js";
@@ -66,6 +66,7 @@ let visible = false;
 let wired = false;
 let cancels = [];
 let readingsTimer = null;
+let reading = false;     // a round of readings is out: the timer's next waits for it
 
 // --- the pure parts, checked by tests.html -------------------------------------------------------
 
@@ -631,13 +632,19 @@ function showBaseAbout() {
  *  on the shaft, the room's air in its panel, and the typed temperature only while the SHT45 does
  *  not answer. */
 async function readReadings() {
-  if (!visible || held || !connection.isReady()) {
+  // A guard clause: one round at a time, as a slow link could make a round outlast the timer's 5 s.
+  if (reading || !visible || held || !connection.isReady()) {
     return;
   }
+  reading = true;
   const values = {};
-  for (const name of ["weighed_mass_g", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
-    const reply = await connection.askCommand(["get", name]);
-    values[name] = reply.ok ? shown(reply.line, name) : "-";
+  try {
+    for (const name of ["weighed_mass_g", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
+      const reply = await connection.askCommand(["get", name]);
+      values[name] = reply.ok ? shown(reply.line, name) : "-";
+    }
+  } finally {
+    reading = false;
   }
   if (!visible) {
     return;

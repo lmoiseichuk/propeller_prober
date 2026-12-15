@@ -48,11 +48,11 @@
 //!
 //! **A dry run goes the whole way** (protocol.md, "The dry run"): the silence; the arming; the
 //! zeros, the ESC's idle draw averaged; each point's ramp, settle, dwell and save; the turns;
-//! every sweep; the end. Its ESC is armed at zero throttle only and its speeds are the crate's
-//! simulated motor's (`Plant`), which the settle, the watch's speed rule, the status line's `rpm`
-//! and the dwells' `rpm` read; every other reading -- the frames and the ESC's answers, the
-//! supply and its idle draw, the microphones, the room -- is real, and every file and line says it
-//! is a dry run.
+//! every sweep; the silence after; the end. Its ESC is armed at zero throttle only and its speeds
+//! are the crate's simulated motor's (`Plant`), which the settle, the watch's speed rule, the
+//! status line's `rpm` and the dwells' `rpm` read; every other reading -- the frames and the ESC's
+//! answers, the supply and its idle draw, the microphones, the room -- is real, and every file and
+//! line says it is a dry run.
 //!
 //! **The motor is reached through one handle** (motor.rs, `RunControl`), lent for each pass: this
 //! module never holds the `Motor`, and **cannot turn it in a dry run** -- the handle's dry-run
@@ -89,9 +89,9 @@ use experiment::plant::Plant;
 use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
 use experiment::{
-    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Microphone, MotorSeen, MotorState, Observed,
-    Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomRead, RunParameters, RunStatus, Save, Setup, SpeedSample,
-    Telemetry, WaitReason, Window,
+    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Listened, Microphone, MotorSeen,
+    MotorState, Observed, Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord, RoomRead, RunParameters, RunStatus, Save, Setup,
+    SpeedSample, Telemetry, WaitReason, Window,
 };
 
 use crate::config::{self, Config};
@@ -139,6 +139,11 @@ const COPIED: [&str; 6] = ["start_rpm", "top_rpm", "step_up_rpm", "step_down_rpm
 /// already making the folder is waited for, so that a folder never stands on the card for a Start
 /// that was refused. Retry by id's job waits as long, by the same gate.
 const START_PATIENCE_US: i64 = 10_000_000;
+
+/// **How old a `listen` may be for Start to keep it: 15 minutes.** The last one answered within
+/// this time before Start goes into config.json's `room_noise`, for information, as the room's
+/// noise heard before starting; an older one may no longer be the room Start finds.
+const LISTEN_KEPT_US: i64 = 900_000_000;
 
 /// **The end of a run that is not a dry run, while [`REAL_RUNS`] is off**: `event kind=ended`'s
 /// text and `experiment state`'s.
@@ -217,6 +222,10 @@ pub struct Context<'a> {
     /// Whether the recorder is idle: no `record` under way, none of its files being written,
     /// and every recording buffer home, which the silence's window waits for.
     pub recorder_idle: bool,
+    /// **The last `listen` answered** (console.rs, `answer_listen`): when, µs since boot, and each
+    /// position's level in [`Position::ALL`]'s order, `None` for its `-`. Start keeps one
+    /// answered within [`LISTEN_KEPT_US`] in config.json's `room_noise`.
+    pub last_listen: Option<(i64, [Option<f32>; 3])>,
     /// Who sent the command, `usb` or `browser3`, and its line as it came: events.csv's first row.
     pub asker: String,
     pub line: &'a str,
@@ -588,10 +597,13 @@ impl Sequencer {
 
     /// **Whether the run's clients are judged for its heartbeat** (protocol.md, "Limits": in an
     /// experiment, the last live client lost): while it runs, not while it waits after a stop or
-    /// once it is over, when nothing turns that a stop would stop (console.rs, `heartbeat`).
+    /// once it is over, when nothing turns that a stop would stop (console.rs, `heartbeat`), and
+    /// not in the silence after, where the ESC is disarmed and nothing is left to arm: a browser
+    /// closed after the last dwell stops nothing. The step machine says which (its own
+    /// `heartbeat_judged`).
     pub fn heartbeat_judged(&self) -> bool {
         match &self.run {
-            Some(run) => run.ended.is_none() && run.sequence.state() == ExperimentState::Running,
+            Some(run) => run.ended.is_none() && run.sequence.heartbeat_judged(),
             None => false,
         }
     }
@@ -851,12 +863,14 @@ impl Sequencer {
     }
 
     /// **The interrupted experiment resumed** (protocol.md, "After a stop or a reset"): its own
-    /// config.json read back -- its setup, how far it went, its stops and its weighed mass -- and
-    /// the step machine begun from them, the interrupted sweep from its start as its next attempt,
-    /// or the silence first when none was kept. **It runs with the values it started with**: its
-    /// config.json's parameters, put onto those in use, for its rules and its config.json, and
-    /// only the microphones it still recorded. Its folder is opened again, the marker written by
-    /// the job, and config.json gains this boot's `resumptions` entry at the first pass.
+    /// config.json read back -- its setup, how far it went, its stops, its weighed mass and the
+    /// room's noise -- and the step machine begun from them, the interrupted sweep from its start
+    /// as its next attempt, or the silence first when none was kept, or the silence after alone
+    /// when every sweep was done, or done at once when that was kept too. **It runs with the
+    /// values it started with**: its config.json's parameters, put onto those in use, for its
+    /// rules and its config.json, and only the microphones it still recorded. Its folder is opened
+    /// again, the marker written by the job, and config.json gains this boot's `resumptions` entry
+    /// at the first pass.
     fn resume(&mut self, resuming: Resuming, resumed: Resumed, now_us: i64, live: &Live) {
         let Resumed { members, device } = resumed;
         let mut parameters = resuming.parameters.clone();
@@ -876,16 +890,22 @@ impl Sequencer {
             resume: Some(members.progress),
             stops: members.stops.clone(),
             weighed_mass_g: members.weighed_mass_g,
+            // config.json's `room_noise` read back whole: the listen before Start, carried as it
+            // was; the silence's levels, which the silence after is compared with; and the
+            // silence after's, when it was kept, so that a run found done but for its last writes
+            // keeps them and their floor.
+            room_noise: members.room_noise,
         };
         let sequence = Box::new(Sequence::new(begin));
         // Where the resumed run begins, asked before its first pass, as config.json's
-        // `resumptions` keeps it.
-        let progress = sequence.progress();
+        // `resumptions` keeps it: the sweep and attempt it runs, (0, 0) for the silence, the sweep
+        // after the last with 0 for the silence after, or with 1 when nothing is left to run.
+        let (sweep, attempt) = sequence.resumes_at();
         let mut resumptions = members.resumptions.clone();
         resumptions.push(Resumption {
             time_us: now_us,
-            sweep: progress.sweep,
-            attempt: progress.attempt,
+            sweep,
+            attempt,
             stops: members.stops.len() as u32,
             clock: Some(resuming.clock.clone()),
         });
@@ -916,8 +936,9 @@ impl Sequencer {
         let mut run = Run::new(sequence, facts, &run_parameters, resuming.inspected, now_us, live);
         // A run that may have been turning when the board reset asked for the inspection whatever
         // its stops said (crate::journal, `resume_folder`): its confirmation said at the first
-        // pass, as the step machine says one its stops asked for.
-        let may_have_turned = !members.setup.dry_run && members.progress.sweep > 0;
+        // pass, as the step machine says one its stops asked for. The crate's rule, as the
+        // journal's: from the last sweep's zero after on, the ESC is disarmed.
+        let may_have_turned = sequence::may_have_turned(&members.setup, &members.progress);
         if resuming.inspected && may_have_turned && !sequence::inspection_needed(&members.stops) {
             run.deferred.push(Order::Event { kind: EventKind::Inspected, text: "the propeller was inspected".to_string() });
         }
@@ -1155,6 +1176,13 @@ impl Sequencer {
             resume: None,
             stops: Vec::new(),
             weighed_mass_g,
+            room_noise: RoomNoiseRecord {
+                listen: kept_listen(context.last_listen, now),
+                // None yet: the silences measure them.
+                silence_dba: [None; 3],
+                silence_after_dba: [None; 3],
+                floor_dba: [None; 3],
+            },
         };
         let sequence = Box::new(Sequence::new(begin));
         let device = Device {
@@ -1814,7 +1842,7 @@ impl Run {
             Page::Recording { window, points, last } => {
                 let (point, target_rpm) = match window.kind.point() {
                     Some(point) => (point.index, point.target_rpm),
-                    // The silence: no point, the motor still.
+                    // A silence, before the sweeps or after them: no point, the motor still.
                     None => (0, 0.0),
                 };
                 let last_result = match last {
@@ -1890,17 +1918,15 @@ impl Run {
 
     /// **The experiment's progress, 0 to 1**, for the run page's bar: the points before the one
     /// under way, over every sweep's points as planned. A leg turned early, or a sweep run again,
-    /// moves it as the points do.
+    /// moves it as the points do. The sweeps before count from those done, so that the bar is full
+    /// in the silence after, every sweep done, where the status still names the last sweep.
     fn progress(&self, status: &RunStatus) -> f32 {
         let per_sweep = self.up_points + self.down_points;
         let total = per_sweep * self.sequence.setup().sweeps;
         if total == 0 {
             return 0.0;
         }
-        let sweeps_before = match status.sweep {
-            Some(sweep) => sweep.saturating_sub(1),
-            None => 0,
-        };
+        let sweeps_before = self.sequence.progress().sweeps_done;
         let in_sweep = match (status.leg, status.point) {
             (Some(Leg::Up), Some(point)) => point.saturating_sub(1),
             (Some(Leg::Down), Some(point)) => self.up_points + point.saturating_sub(1),
@@ -2163,7 +2189,36 @@ fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Opt
         progress,
         sensors: facts.sensors.clone(),
         microphones: sequence.microphones().to_vec(),
+        // The listen before Start, each silence's levels once kept, and their floor.
+        room_noise: sequence.room_noise(),
     }
+}
+
+/// **The listen Start keeps** in config.json's `room_noise` (protocol.md, `listen`): the last one
+/// answered, when that was no more than [`LISTEN_KEPT_US`] before Start, each level as its reply
+/// gave it and its age in whole seconds; `None` without one, or with an older one. config.json
+/// prints the levels to 0.1 dB, as the reply did: `f64::from` widens each `f32` exactly, so the
+/// same value gives the same digits.
+fn kept_listen(last_listen: Option<(i64, [Option<f32>; 3])>, now_us: i64) -> Option<Listened> {
+    let (answered_us, levels) = match last_listen {
+        Some(last) => last,
+        None => return None,
+    };
+    let age_us = now_us - answered_us;
+    // A guard clause: answered too long ago for the room to be the one Start finds.
+    if !(0..=LISTEN_KEPT_US).contains(&age_us) {
+        return None;
+    }
+    let mut levels_dba = [None; 3];
+    for (index, level) in levels.iter().enumerate() {
+        levels_dba[index] = match level {
+            Some(level_db) => Some(f64::from(*level_db)),
+            None => None,
+        };
+    }
+    // Whole seconds, rounded down: at most 900, which a `u32` holds.
+    let age_s = (age_us / 1_000_000) as u32;
+    Some(Listened { levels_dba, age_s })
 }
 
 /// **The last stop's reason and value**, as `experiment state` gives them: a stop's own, or for
@@ -2194,8 +2249,8 @@ fn speed_of(record: &Telemetry, pole_pairs: Option<u32>) -> Option<SpeedSample> 
 }
 
 /// **The phase as the screen's run page words it**: a dry run's with "dry " before it, as the
-/// glass shows its speed, the simulated motor's, large -- "dry settle", "dry dwell" -- and the
-/// silence, briefly on the run page once its window has ended, "dry run". At most 10
+/// glass shows its speed, the simulated motor's, large -- "dry settle", "dry dwell" -- and either
+/// silence, briefly on the run page around its window, "dry run". At most 10
 /// characters, which the page's 100-pixel phase room holds in its 14-point face, 10 pixels a
 /// character (crates/screen, pages/run.rs).
 fn screen_phase(phase: &str, dry_run: bool) -> String {

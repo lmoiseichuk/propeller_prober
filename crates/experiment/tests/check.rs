@@ -103,7 +103,7 @@ fn text_of(checked: &Checked, code: &str) -> String {
 // --- a clean check ------------------------------------------------------------------------------
 
 /// **The example on a good bench has no finding**, and its reply gives the plan's figures: 12 and
-/// 11 points, 7 minutes (6.8), 108 MB, the 3 g weighed.
+/// 11 points, 7 minutes (7.0), 113 MB, the 3 g weighed.
 #[test]
 fn the_example_on_a_good_bench_has_no_finding() {
     let checked = check_on(&fixtures::the_100_mm_example(), &a_good_bench());
@@ -114,10 +114,10 @@ fn the_example_on_a_good_bench_has_no_finding() {
     assert_eq!(checked.start_refusal(), None);
     assert_eq!(checked.weighed_mass_g, Some(3.0));
     let planned = checked.plan.unwrap();
-    assert_eq!(planned.wav_bytes, 107_338_752);
+    assert_eq!(planned.wav_bytes, 111_811_200);
     assert_eq!(
         checked.reply_fields(),
-        "refusals=0 warnings=0 up_points=12 down_points=11 minutes=7 card_mb=108 \
+        "refusals=0 warnings=0 up_points=12 down_points=11 minutes=7 card_mb=113 \
          weighed_mass_g=3.00"
     );
 }
@@ -241,7 +241,7 @@ fn less_room_than_the_experiment_and_64_mb_is_refused() {
     assert_eq!(found(&checked), vec![(Level::Refusal, "card_full")]);
     assert_eq!(
         text_of(&checked, "card_full"),
-        "the card has 172 MB free, and the experiment needs 173 MB: its 108 MB and 64 MB more"
+        "the card has 176 MB free, and the experiment needs 177 MB: its 113 MB and 64 MB more"
     );
 
     let enough = Board {
@@ -583,7 +583,7 @@ fn a_sensor_not_answering_is_warned() {
     };
     let checked = check_on(&example, &no_vibration);
     assert_eq!(found(&checked), vec![(Level::Warning, "vibration_silent")]);
-    assert_eq!(checked.plan.unwrap().wav_bytes, 24 * 4_321_536);
+    assert_eq!(checked.plan.unwrap().wav_bytes, 25 * 4_321_536);
 
     let no_room = Board {
         room_sensors_missing: vec!["BMP280".to_string(), "SHT45".to_string()],

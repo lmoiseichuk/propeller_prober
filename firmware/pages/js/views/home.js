@@ -61,7 +61,7 @@ function showStatus(status) {
   } else if (state === "waiting") {
     summary = `An experiment stopped and waits for Retry or End: ${experiment}.`;
   } else if (state === "interrupted") {
-    summary = `A reset interrupted an experiment, and Run retries it from its sweep: ${experiment}.`;
+    summary = `A reset interrupted an experiment, and Run retries it: ${experiment}.`;
   }
   element("home-summary").textContent = summary;
   element("home-run").hidden = state !== "running" && state !== "waiting" && state !== "interrupted";

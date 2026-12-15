@@ -45,10 +45,10 @@ fn one_recording_counts_its_headers_and_samples() {
     assert_eq!(plan::recording_bytes(10, 0, false), 0);
 }
 
-/// **The example's WAV files**: the silence and 23 dwells, three microphones and the vibration
-/// sensor each, 24 × 4,472,448 = 107,338,752 bytes, 107.3 MB -- protocol.md's "107 MB".
+/// **The example's WAV files**: the two silences and 23 dwells, three microphones and the
+/// vibration sensor each, 25 × 4,472,448 = 111,811,200 bytes, 111.8 MB -- protocol.md's "112 MB".
 #[test]
-fn the_examples_wav_files_are_107_3_mb() {
+fn the_examples_wav_files_are_111_8_mb() {
     let planned = plan::plan(
         &fixtures::the_100_mm_example(),
         &fixtures::calibrated(),
@@ -59,10 +59,11 @@ fn the_examples_wav_files_are_107_3_mb() {
     assert_eq!(planned.down_points, 11);
     assert_eq!(planned.sweeps, 1);
     assert_eq!(planned.dwells(), 23);
-    assert_eq!(planned.wav_bytes, 107_338_752);
+    assert_eq!(planned.wav_bytes, 25 * 4_472_448);
+    assert_eq!(planned.wav_bytes, 111_811_200);
     let wav_megabytes = planned.wav_bytes as f32 / plan::BYTES_PER_MEGABYTE as f32;
-    assert_eq!(to_a_tenth(wav_megabytes), 107.3);
-    assert_eq!(wav_megabytes.round(), 107.0);
+    assert_eq!(to_a_tenth(wav_megabytes), 111.8);
+    assert_eq!(wav_megabytes.round(), 112.0);
 }
 
 /// **The example's duration, worked by hand** from protocol.md's steps and the default
@@ -77,13 +78,12 @@ fn the_examples_wav_files_are_107_3_mb() {
 /// | the turn: a coast from 14,000 RPM, then 3 still and 5 averaged | 8 + coast |
 /// | the down leg: ramps 13,500 ÷ 2,000 + 10 × 1,000 ÷ 1,000 = 16.75; 11 settles; 11 dwells | 181.75 |
 /// | the zero after: a coast from 3,500 RPM, 3 still, 5 averaged | 8 + coast |
+/// | the silence after: the ESC idle 3 s, then a dwell long | 13 |
 ///
-/// 404.25 s and the two coasts, each a halving every 0.33 s down to 100 RPM: 0.33 × log2(140)
-/// and 0.33 × log2(35), 4.05 s together. 408.3 s, 6.8 minutes: near protocol.md's "about 6.5
-/// minutes", whose first version counted 385 s, a 5 s settle holding the ramp and three zeros of
-/// 10 s.
+/// 417.25 s and the two coasts, each a halving every 0.33 s down to 100 RPM: 0.33 × log2(140)
+/// and 0.33 × log2(35), 4.05 s together. 421.3 s, 7.0 minutes: protocol.md's "about 7 minutes".
 #[test]
-fn the_examples_duration_is_near_six_and_a_half_minutes() {
+fn the_examples_duration_is_near_seven_minutes() {
     let planned = plan::plan(
         &fixtures::the_100_mm_example(),
         &fixtures::calibrated(),
@@ -91,25 +91,29 @@ fn the_examples_duration_is_near_six_and_a_half_minutes() {
     )
     .unwrap();
     let coasts_seconds = 0.33 * (140.0f64.log2() + 35.0f64.log2());
-    let by_hand_seconds = 10.0 + 1.5 + 8.0 + 187.0 + 8.0 + 181.75 + 8.0 + coasts_seconds;
+    let by_hand_seconds =
+        10.0 + 1.5 + 8.0 + 187.0 + 8.0 + 181.75 + 8.0 + coasts_seconds + 3.0 + 10.0;
     assert!(
         (planned.duration_s as f64 - by_hand_seconds).abs() < 0.001,
         "{} s against {by_hand_seconds} s worked by hand",
         planned.duration_s
     );
-    assert_eq!(to_a_tenth(planned.minutes()), 6.8);
     assert!(
-        (planned.minutes() - 6.5).abs() < 0.5,
+        (by_hand_seconds - 421.2953).abs() < 0.0001,
+        "{by_hand_seconds}"
+    );
+    assert_eq!(to_a_tenth(planned.minutes()), 7.0);
+    assert!(
+        (planned.minutes() - 7.0).abs() < 0.5,
         "{} minutes",
         planned.minutes()
     );
 }
 
-/// **With telemetry at 2 kB/s**: 408.3 s add 816,591 bytes, and the example comes to
-/// 108,155,343 bytes, 108.2 MB. (A figure of 108.1 MB would take protocol.md's 6.5 minutes for
-/// the duration; the crate's own duration, above, is 18 s longer.)
+/// **With telemetry at 2 kB/s**: 421.3 s add 842,591 bytes, and the example comes to
+/// 112,653,791 bytes, 112.7 MB.
 #[test]
-fn the_example_with_telemetry_is_108_2_mb() {
+fn the_example_with_telemetry_is_112_7_mb() {
     let planned = plan::plan(
         &fixtures::the_100_mm_example(),
         &fixtures::calibrated(),
@@ -118,10 +122,11 @@ fn the_example_with_telemetry_is_108_2_mb() {
     .unwrap();
     let telemetry_by_hand = (planned.duration_s as f64 * 2000.0).round() as u64;
     assert!(telemetry_by_hand.abs_diff(planned.telemetry_bytes) <= 1);
-    assert_eq!(planned.telemetry_bytes, 816_591);
-    assert_eq!(planned.bytes(), 107_338_752 + 816_591);
-    assert_eq!(to_a_tenth(planned.megabytes()), 108.2);
-    assert_eq!(planned.megabytes().round(), 108.0);
+    assert_eq!(planned.telemetry_bytes, 842_591);
+    assert_eq!(planned.bytes(), 111_811_200 + 842_591);
+    assert_eq!(planned.bytes(), 112_653_791);
+    assert_eq!(to_a_tenth(planned.megabytes()), 112.7);
+    assert_eq!(planned.megabytes().round(), 113.0);
 }
 
 /// **Fewer microphones, no vibration**: the files shrink with them, the duration does not move.
@@ -131,19 +136,19 @@ fn fewer_microphones_and_no_vibration_make_fewer_bytes() {
     let all = plan::plan(&example, &fixtures::calibrated(), true).unwrap();
 
     let one = plan::plan(&example, &with_microphones(&[Position::Bottom]), false).unwrap();
-    assert_eq!(one.wav_bytes, 24 * 1_440_512);
-    assert_eq!(one.wav_bytes, 34_572_288);
+    assert_eq!(one.wav_bytes, 25 * 1_440_512);
+    assert_eq!(one.wav_bytes, 36_012_800);
     assert_eq!(one.duration_s, all.duration_s);
 
     let three_without_vibration = plan::plan(&example, &fixtures::calibrated(), false).unwrap();
-    assert_eq!(three_without_vibration.wav_bytes, 24 * 4_321_536);
+    assert_eq!(three_without_vibration.wav_bytes, 25 * 4_321_536);
 
     let vibration_alone = plan::plan(&example, &with_microphones(&[]), true).unwrap();
-    assert_eq!(vibration_alone.wav_bytes, 24 * 150_912);
+    assert_eq!(vibration_alone.wav_bytes, 25 * 150_912);
 }
 
-/// **Two sweeps**: twice the dwells, one silence, one arming and one zero before; each sweep
-/// its own legs, turn and zero after.
+/// **Two sweeps**: twice the dwells, one silence, one arming, one zero before and one silence
+/// after; each sweep its own legs, turn and zero after.
 #[test]
 fn a_second_sweep_adds_its_legs_and_zeros_but_no_silence() {
     let one_sweep = fixtures::the_100_mm_example();
@@ -154,10 +159,11 @@ fn a_second_sweep_adds_its_legs_and_zeros_but_no_silence() {
     let once = plan::plan(&one_sweep, &fixtures::calibrated(), true).unwrap();
     let twice = plan::plan(&two_sweeps, &fixtures::calibrated(), true).unwrap();
     assert_eq!(twice.dwells(), 46);
-    assert_eq!(twice.wav_bytes, 47 * 4_472_448);
-    // The silence, the arming and the zero before, 19.5 s, are counted once.
-    let one_sweep_seconds = once.duration_s - 19.5;
-    assert!((twice.duration_s - (19.5 + 2.0 * one_sweep_seconds)).abs() < 0.01);
+    assert_eq!(twice.wav_bytes, 48 * 4_472_448);
+    // The silence, the arming, the zero before and the silence after, 10 + 1.5 + 8 + 13 =
+    // 32.5 s, are counted once.
+    let one_sweep_seconds = once.duration_s - 32.5;
+    assert!((twice.duration_s - (32.5 + 2.0 * one_sweep_seconds)).abs() < 0.01);
 }
 
 /// **The 64 MB margin**: Start needs the experiment's bytes and 64,000,000 more.
@@ -171,7 +177,7 @@ fn start_needs_the_experiment_and_64_mb_more() {
     )
     .unwrap();
     assert_eq!(planned.needed_bytes(), planned.bytes() + 64_000_000);
-    assert_eq!(planned.needed_bytes(), 172_155_343);
+    assert_eq!(planned.needed_bytes(), 176_653_791);
 }
 
 /// **A leg of over 60 points makes no plan**, as `points::legs` refuses it.
@@ -203,8 +209,8 @@ fn remaining_s_counts_the_points_to_come_at_the_mean_time_a_point_has_taken() {
         true,
     )
     .unwrap();
-    // At the start, all 23 to come: the plan's duration, 408 s.
-    assert_eq!(plan::remaining_s(&planned, 23, 0, 0), 408);
+    // At the start, all 23 to come: the plan's duration, 421 s.
+    assert_eq!(plan::remaining_s(&planned, 23, 0, 0), 421);
     // Five points done in 100 s, 20 s each: 18 to come take 360 s.
     assert_eq!(plan::remaining_s(&planned, 18, 5, 100_000_000), 360);
     // Slower points stretch it: 5 in 150 s, 30 s each.
@@ -244,7 +250,12 @@ fn plan_keeps_its_signatures() {
         plan::MARGIN_BYTES,
     ];
     let _: u64 = plan::BYTES_PER_MEGABYTE;
-    let _: [f32; 3] = [plan::SETTLE_ESTIMATE_S, plan::STILL_S, plan::ZERO_S];
+    let _: [f32; 4] = [
+        plan::SETTLE_ESTIMATE_S,
+        plan::STILL_S,
+        plan::ZERO_S,
+        plan::AFTER_DISARM_S,
+    ];
     let _: fn(&Setup, &RunParameters, bool) -> Result<Plan, TooManyPoints> = plan::plan;
     let _: fn(u32, usize, bool) -> u64 = plan::recording_bytes;
     let _: fn(&Plan, u32, u32, i64) -> u32 = plan::remaining_s;

@@ -29,7 +29,7 @@
 //! | [`settle`] | the settle test: the 0.5 s mean within ±0.5 % for 2 s, or 15 s | Steps |
 //! | [`turning`] | the range rule, the power rule's soft limit, two unsettled points | The range rule; The supply |
 //! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
-//! | [`window`] | the window rules, the means, the zero line, `zero_drift` | Analysis; Steps |
+//! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
 //! | [`sequence`] | the run's step machine: observations in, orders out | An experiment; Steps; A stop; After a stop or a reset |
 //! | [`plant`] | a simulated motor, for the tests and the dry run | (the dry run, proposed beside it) |
 //! | [`record`] | the telemetry line and its CSV row, the points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment fields | Telemetry and status lines; The CSV files; Other lines |

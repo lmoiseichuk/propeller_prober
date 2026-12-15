@@ -346,6 +346,69 @@ fn the_silences_row() {
     }
 }
 
+/// **The silence after's row**: no sweep, attempt, leg, place or target, as the silence's; its
+/// kind `silence_after`; `room_changed` when the two silences were more than 3 dB apart, printed in
+/// its place among the flags.
+#[test]
+fn the_silence_afters_row() {
+    let row = PointsRow {
+        window: Window {
+            kind: WindowKind::SilenceAfter,
+            start_us: 420_050_000,
+            end_us: 430_050_000,
+            recording: Some(25),
+        },
+        flags: Flags::of(&[Flag::DryRun, Flag::RoomChanged, Flag::Aborted]),
+        means: Means {
+            samples: 99,
+            thrust_g: Some(0.012),
+            sound_top_dba: Some(42.5),
+            sound_bottom_dba: Some(69.0),
+            wake_pa: Some(0.375),
+            ..Means::default()
+        },
+        watch: Excursions::default(),
+    };
+    let printed = row.csv_row();
+    for (column, value) in [
+        ("sweep", ""),
+        ("attempt", ""),
+        ("leg", ""),
+        ("index", ""),
+        ("kind", "silence_after"),
+        ("target_rpm", ""),
+        ("start_us", "420050000"),
+        ("end_us", "430050000"),
+        ("samples", "99"),
+        ("flags", "aborted;room_changed;dry_run"),
+        ("rpm", ""),
+        ("sound_top_dba", "42.500"),
+        ("sound_plane_dba", ""),
+        ("sound_bottom_dba", "69.000"),
+        ("wake_pa", "0.375"),
+        ("esc_temperature_c", ""),
+    ] {
+        assert_eq!(cell(&printed, column), value, "{column} in {printed}");
+    }
+    assert_eq!(
+        cell(&printed, "thrust_g"),
+        six_significant_digits(0.012),
+        "{printed}"
+    );
+
+    // Its files' index.csv rows, as the silence's: no sweep, attempt, leg, point or target.
+    let index = IndexRow {
+        file: "audio/silence_after_bottom.wav".to_string(),
+        source: Source::Microphone(Position::Bottom),
+        window: row.window,
+        rpm: None,
+    };
+    assert_eq!(
+        index.csv_row(),
+        "audio/silence_after_bottom.wav,,,,,bottom,,,420050000,430050000"
+    );
+}
+
 /// **A zero's row**: its sweep and attempt, no leg, place or target.
 #[test]
 fn a_zeros_row() {
@@ -602,6 +665,9 @@ fn a_dwell_line_comes_from_a_dwells_row_only() {
     let mut silence = row;
     silence.window.kind = WindowKind::Silence;
     assert_eq!(DwellLine::from_row(&silence), None);
+    let mut silence_after = row;
+    silence_after.window.kind = WindowKind::SilenceAfter;
+    assert_eq!(DwellLine::from_row(&silence_after), None);
     let mut zero = row;
     zero.window.kind = WindowKind::ZeroTurn {
         sweep: 2,

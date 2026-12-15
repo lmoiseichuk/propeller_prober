@@ -109,8 +109,8 @@ pub struct CodesShown {
 
 /// **The recording page's contents** (crates/screen, `Recording`), drawn once
 /// before an experiment's window and left up through it: the point, its
-/// target, when the window ends, the last point's result; for the silence,
-/// no point (0 of 0), which the page shows as the silence.
+/// target, when the window ends, the last point's result; for the silence or
+/// the silence after, no point (0 of 0), which the page shows as the silence.
 #[derive(Clone, PartialEq)]
 pub struct RecordingShown {
     pub point: u32,
@@ -174,7 +174,7 @@ pub enum Shown {
     Stopped(StoppedShown),
     /// Colour bars, for the first power-on: red, green, blue, white, black.
     Test,
-    /// A recording, a zero or an average runs: nothing is drawn.
+    /// A recording, a zero, an average or a listen runs: nothing is drawn.
     Quiet,
 }
 

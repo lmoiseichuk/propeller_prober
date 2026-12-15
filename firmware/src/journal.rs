@@ -904,10 +904,11 @@ fn resume_folder(card: &mut Card, id: &str, inspected: bool) -> Result<Resumed, 
         ));
     }
     // **A run that may have been turning the motor when the board reset** -- not a dry run, past
-    // its silence -- asks for the inspection whatever its stops say: the board cannot know what
+    // its silence, and not yet past its last sweep's zero after, from which on the ESC is
+    // disarmed -- asks for the inspection whatever its stops say: the board cannot know what
     // reset it, a brownout, the watchdog, the charger tripping. A dry run turned nothing, and asks
-    // only when one of its stops did.
-    let may_have_turned = !members.setup.dry_run && members.progress.sweep > 0;
+    // only when one of its stops did. The rule is the crate's, which sequencer.rs asks too.
+    let may_have_turned = sequence::may_have_turned(&members.setup, &members.progress);
     if (sequence::inspection_needed(&members.stops) || may_have_turned) && !inspected {
         return Err((
             "inspection_needed",

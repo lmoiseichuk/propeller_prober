@@ -2,8 +2,9 @@
 //!
 //! **The microphones as the console uses them** (doc/protocol.md, "Audio" and
 //! "Console and scripting"): `record`, from the command to its `recorded` and
-//! `saved` lines; an experiment's windows; the status line's levels; the
-//! `audio_overrun` and `microphone_silent` warnings; the probe's three parts.
+//! `saved` lines; an experiment's windows; the status line's levels; a
+//! listen's levels; the `audio_overrun` and `microphone_silent` warnings; the
+//! probe's three parts.
 //!
 //! The buses run by themselves ([`crate::drivers::microphone`]). This keeps
 //! their handles, and the vibration sensor's ([`crate::tower`]).
@@ -139,6 +140,17 @@ pub fn offset_db(_position: &str) -> f32 {
 /// Whether the `microphones` parameter keeps a position.
 fn keeps(microphones: &str, position: &str) -> bool {
     microphones.split(',').any(|word| word == position)
+}
+
+/// **Whether the `microphones` parameter keeps any position at all**: a
+/// `listen` with none kept has nothing to hear, and is refused.
+pub fn keeps_any(microphones: &str) -> bool {
+    for position in POSITIONS {
+        if keeps(microphones, position) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A recording's file, relative to the card's root.
@@ -681,6 +693,40 @@ impl Recorder {
             (Some(Verdict::Live), Some(level)) => Some(level - offset_db(position)),
             _ => None,
         }
+    }
+
+    /// **A position's level for `listen`** (protocol.md, "Commands"): the
+    /// energy mean of its bus's newest [`microphone::LISTEN_BLOCKS`] block
+    /// levels, 2 s, less its offset, as the silences measure the room over
+    /// theirs. `None` (`-`) for a position not kept, a bus not mapped, a
+    /// microphone not live (`probe` says why), a bus too lately started for 2 s
+    /// past its first 150 ms, or a block of zeros among the 40.
+    pub fn listen_level_db(&self, position: &str, microphones: &str) -> Option<f32> {
+        if !keeps(microphones, position) {
+            return None;
+        }
+        let bus = match bus_of(position) {
+            Some(bus) => bus,
+            None => return None,
+        };
+        let status = microphone::status(bus as u8);
+        // Only a live microphone is heard: one that reads zeros, one value or
+        // one sign only is not, and a stopped bus has no verdict at all.
+        match status.verdict {
+            Some(Verdict::Live) => {}
+            _ => return None,
+        }
+        let levels = match microphone::newest_block_levels(&status, microphone::LISTEN_BLOCKS) {
+            Some(levels) => levels,
+            None => return None,
+        };
+        // The crate's energy mean, the one the room's floor is taken with:
+        // 10·lg of the mean of the blocks' powers.
+        let mean_db = match experiment::window::energy_mean_db(&levels) {
+            Some(mean_db) => mean_db,
+            None => return None,
+        };
+        Some(mean_db as f32 - offset_db(position))
     }
 
     /// **Once a second: frames lost on any bus** since the last look, each

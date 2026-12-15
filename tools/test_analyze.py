@@ -13,11 +13,13 @@ pack; the board's check passing on a correct folder and naming the window and th
 number changed in points.csv; the A-weighted level of a tone of known amplitude, and of sound
 whose history the board's filter heard and no file holds; protocol.md's window rules at their
 edges, against a fake board one microsecond wrong at each; an experiment a reset cut and a retry
-resumed, in each shape its second boot's clock can take; each file's header and format; the
-verdict, never "trusted" when a number could not be checked; a dry run marked in every output,
-and a name holding `dry_` not taken for one; missing parts giving empty columns and no error; the
-report folder's files, and an output folder that would overwrite an input refused. Each class makes
-its folders in a temporary folder of its own and removes it afterwards.
+resumed, in each shape its second boot's clock can take, a reset in the silence after among them;
+each file's header and format; the verdict, never "trusted" when a number could not be checked; a
+dry run marked in every output, and a name holding `dry_` not taken for one; missing parts giving
+empty columns and no error; the room, compared between the silence and the silence after, its
+floor drawn and a change past 3 dB flagged, said and checked; the report folder's files, and an
+output folder that would overwrite an input refused. Each class makes its folders in a temporary
+folder of its own and removes it afterwards.
 """
 import csv
 import dataclasses
@@ -216,8 +218,10 @@ class TheBoardsCheck(Temporary):
         self.assertEqual(outcome["disagreements"], [])
         self.assertEqual(outcome["verdict"], "passed")
         compared = {entry["quantity"] for entry in outcome["comparisons"] if entry["verdict"] == "agrees"}
-        # Every quantity of points.csv a file gives is compared, with the two flags the lines give.
-        self.assertEqual(compared, set(analyze.QUANTITIES) | {"flags (throttle_limited)", "flags (zero_drift)"})
+        # Every quantity of points.csv a file gives is compared, with the two flags the lines give
+        # and the one the silences' levels give.
+        self.assertEqual(compared, set(analyze.QUANTITIES) | {"flags (throttle_limited)", "flags (zero_drift)",
+                                                              "flags (room_changed)"})
 
     def test_the_means_are_the_fake_s_known_numbers(self):
         experiment, _ = self.analyze_one(self.made.folder)
@@ -525,16 +529,18 @@ class WindowRules(Temporary):
         return {(entry["where"], entry["quantity"]) for entry in outcome["disagreements"]}
 
     def test_a_board_counting_one_microsecond_early_or_late_is_caught(self):
-        silence, zero_after = "the silence", "sweep 1, the zero after"
+        silence, zero_after, silence_after = "the silence", "sweep 1, the zero after", "the silence after"
         first, second, third, fifth = (f"sweep 1, up leg, point {index} ({speed} RPM)"
                                        for index, speed in ((1, 3000), (2, 4000), (3, 5000), (5, 7000)))
         down_third = "sweep 1, down leg, point 3 (4500 RPM)"
         expectations = (
             # An HX711 sample 99,999 µs after the start: the third point's start was set on one.
             (fake_experiment.BoardRules(cell_covers_us=99_999), {third}, {(third, "samples"), (third, "cell_mean")}),
-            # "By the end" taken as before it: the windows with a sample exactly at the end.
-            (fake_experiment.BoardRules(end_inclusive=False), {silence, first, fifth, zero_after},
-             {(silence, "samples"), (first, "rpm"), (fifth, "power_w"), (zero_after, "samples")}),
+            # "By the end" taken as before it: the windows with a sample exactly at the end -- the
+            # silence after, the fourteenth window, set on the first edge again, among them.
+            (fake_experiment.BoardRules(end_inclusive=False), {silence, first, fifth, zero_after, silence_after},
+             {(silence, "samples"), (first, "rpm"), (fifth, "power_w"), (zero_after, "samples"),
+              (silence_after, "samples")}),
             # An INA226 result 67,999 µs after the start.
             (fake_experiment.BoardRules(ina226_covers_us=67_999), {down_third},
              {(down_third, "power_w"), (down_third, "supply_v")}),
@@ -952,6 +958,42 @@ def without_boot_rows(rows):
     return [row for row in rows if row[2] != "boot" and "kind=retry" not in row[3]]
 
 
+def append_a_boot_that_found_nothing_left_to_run(folder, retry_us, lines=8):
+    """**A second boot whose retry found every window kept**, appended to a finished experiment:
+    a few idle lines, written while its folder was open -- the experiment's own first lines moved
+    to `retry_us`, every time column with them and `sequence` counted again from its boot -- then
+    the recovery's rows, the retry that says nothing was left to run, and `done`. It writes no
+    row, as the crate's sequence.rs is done at once."""
+    identifier = os.path.basename(folder)
+
+    def boot_2_lines(rows):
+        header = rows[0]
+        timed = [header.index(name) for name in ("time_us", "cell_time_us", "ina226_time_us", "esc_time_us")]
+        time, sequence = header.index("time_us"), header.index("sequence")
+        shift = retry_us - int(rows[1][time])
+        moved = []
+        for row in rows[1:1 + lines]:
+            row = list(row)
+            for column in timed:
+                row[column] = str(int(row[column]) + shift) if row[column] else ""
+            # The board's line count is its period's number since boot.
+            row[sequence] = str(int(row[time]) // fake_experiment.LINE_PERIOD_US)
+            moved.append(row)
+        return rows + moved
+
+    def boot_2_events(rows):
+        return rows + [
+            ["1200000", "", "boot", f"boot protocol=1 firmware={fake_experiment.FIRMWARE} reset_reason=brownout"],
+            ["1300000", "", "event", f"event time_us=1300000 kind=interrupted text={identifier}"],
+            [str(retry_us - 100_000), "browser1", "command", f"experiment retry id={identifier} inspected=yes"],
+            [str(retry_us), "", "event", f"event time_us={retry_us} kind=retry text=nothing left to run, the silence "
+                                         "after kept, after a reset"],
+            [str(retry_us + 200_000), "", "event", f"event time_us={retry_us + 200_000} kind=done text={identifier}"]]
+
+    rewrite_rows(os.path.join(folder, "telemetry.csv"), boot_2_lines)
+    rewrite_rows(os.path.join(folder, "events.csv"), boot_2_events)
+
+
 class Boots(Temporary):
     """**A reset in mid-experiment, then Retry by id** (fake_experiment.make_reset_experiment):
     boot 2's times are its own uptime, and neither telemetry.csv nor points.csv names a boot. Each
@@ -1109,7 +1151,101 @@ class Boots(Temporary):
                                                  "reset"), ("sweep", 2, 2))
         self.assertEqual(analyze.retry_beginning("event time_us=5 kind=retry text=the silence first, as none was "
                                                  "kept"), ("silence",))
+        self.assertEqual(analyze.retry_beginning("event time_us=5 kind=retry text=the silence after, as none was "
+                                                 "kept, after a reset"), ("silence_after",))
+        self.assertEqual(analyze.retry_beginning("event time_us=5 kind=retry text=nothing left to run, the silence "
+                                                 "after kept, after a reset"), ("nothing",))
         self.assertIsNone(analyze.retry_beginning("event time_us=5 kind=retry text=again"))
+
+    def test_a_reset_in_the_silence_after(self):
+        # Boot 1 runs every window but the silence after, its last line a second after the zero
+        # after; Retry by id, 30 s into boot 2, records the silence after alone, the ESC never
+        # armed, reckoned from no zero, and compares it with boot 1's silence: a room 4 dB louder
+        # at the bottom is flagged by boot 2, as the board flags it against config.json's levels.
+        for name, change in (("silence_after_steady", {}), ("silence_after_louder", {"bottom": 4.0})):
+            made = fake_experiment.make_reset_experiment(os.path.join(self.folder, name),
+                                                         quiet_setup(room_change_db=change), 13, 30_000_000)
+            self.assertEqual([window.kind for window, boot in zip(made.windows, made.boots) if boot == 1],
+                             ["silence_after"], name)
+            with open(os.path.join(made.folder, "events.csv"), newline="") as file:
+                texts = [row["text"] for row in csv.DictReader(file)]
+            self.assertIn("event time_us=30000000 kind=retry text=the silence after, as none was kept, after a reset",
+                          texts, name)
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertEqual(len(experiment.telemetry.segments), 2, name)
+            self.assert_placed_in_their_boots(experiment, made)
+            self.assertEqual(outcome["windows_worked_out"], len(made.windows), name)
+            self.assertEqual(experiment.problems, [], name)
+            self.assertEqual(outcome["verdict"], "passed", name)
+            silence_after = [row for row in experiment.rows if row.kind == "silence_after"][0]
+            self.assertIn(silence_after.number, experiment.boot_starts, name)
+            self.assertIsNone(silence_after.recomputed["thrust_g"], name)
+            self.assertEqual("room_changed" in silence_after.flags, bool(change), name)
+            self.assertEqual(outcome["room"]["changed"], ["bottom"] if change else [], name)
+
+    def test_a_silence_after_resumed_from_a_config_json_without_room_noise(self):
+        # Begun on a firmware without room_noise and interrupted after its last sweep, then
+        # retried on one with the silence after: Retry by id reads no level of the silence back,
+        # so the board compares nothing, flags nothing, warns of nothing and works no floor,
+        # though points.csv's two silences are 4 dB apart at the bottom. The board was right: the
+        # check agrees with it and says why, and the report still tells of the change it sees.
+        made = fake_experiment.make_reset_experiment(os.path.join(self.folder, "older_config"),
+                                                     quiet_setup(room_change_db={"bottom": 4.0}), 13, 30_000_000)
+
+        def without_the_flag(row):
+            if row["kind"] == "silence_after":
+                row["flags"] = ";".join(word for word in row["flags"].split(";") if word and word != "room_changed")
+
+        def without_the_warning(rows):
+            return [row for row in rows if not any("code=room_changed" in cell for cell in row)]
+
+        rewrite_points(made.folder, without_the_flag)
+        rewrite_rows(os.path.join(made.folder, "events.csv"), without_the_warning)
+        path = os.path.join(made.folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        for member in ("silence_dba", "floor_dba"):
+            config["room_noise"][member] = {position: None for position in analyze.POSITIONS}
+        with open(path, "w") as file:
+            json.dump(config, file, indent=2)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["disagreements"], [])
+        self.assertEqual(outcome["verdict"], "passed")
+        entries = [entry for entry in outcome["comparisons"] if entry["quantity"] == "flags (room_changed)"]
+        self.assertEqual([(entry["points_csv"], entry["recomputed"], entry["verdict"]) for entry in entries],
+                         [(False, False, "agrees")])
+        self.assertIn("config.json's room_noise holds no level of the silence at bottom", entries[0]["reason"])
+        self.assertEqual(outcome["room"]["changed"], ["bottom"])
+        # The same files with config.json's levels of the silence back: the board had them, so its
+        # missing flag is a disagreement.
+        config["room_noise"]["silence_dba"] = {"top": None, "plane": None, "bottom": 40.0}
+        with open(path, "w") as file:
+            json.dump(config, file, indent=2)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(outcome["verdict"], "failed")
+        self.assertEqual([entry["quantity"] for entry in outcome["disagreements"]], ["flags (room_changed)"])
+
+    def test_a_retry_that_found_nothing_left_to_run(self):
+        # A reset after the silence after's config.json said it was kept: Retry by id finds
+        # nothing left to run. Its boot writes a few idle lines while its folder is open, its clock
+        # gone back, and no row: the silence after, the last row, is still placed in boot 1, as
+        # the retry says that boot wrote no window. Without the retry, two boots' lines could hold
+        # it, and it is not checked.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "nothing_left"), quiet_setup())
+        append_a_boot_that_found_nothing_left_to_run(made.folder, 30_000_000)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(len(experiment.telemetry.segments), 2)
+        self.assert_placed_in_their_boots(experiment, made)
+        self.assertEqual(outcome["windows_worked_out"], len(made.windows))
+        self.assertEqual(outcome["verdict"], "passed")
+        self.assertTrue(any("which found nothing left to run" in note for note in experiment.notes), experiment.notes)
+        rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(outcome["disagreements"], [])
+        silence_after = [row for row in experiment.rows if row.kind == "silence_after"][0]
+        self.assertIsNone(silence_after.segment)
+        self.assertEqual(outcome["verdict"], "partly checked")
 
 
 class FileChecks(Temporary):
@@ -1346,6 +1482,301 @@ class Charts(Temporary):
         svg = analyze.chart_against_speed([group, later], "Thrust (g)", False, 1)
         self.assertIn("base x", svg)
         self.assertIn("later sweeps", svg)
+
+
+class RoomFloor(Temporary):
+    """**The room, between the silence before the sweeps and the silence after them** (protocol.md,
+    Steps): each microphone's level in both, their energy mean the room's floor that the level
+    charts draw, and a change of more than 3 dB, which the board flags `room_changed`, the check
+    holds to points.csv's levels, and the report says. The fake's silence after is the silence's
+    own sound scaled, so the room changes by exactly what it was made to, and a steady one never
+    changes by chance."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+
+        def made(name, setup):
+            return fake_experiment.make_experiment(os.path.join(cls.folder, name), setup)
+
+        every = analyze.POSITIONS
+        cls.steady = made("steady", fake_experiment.Setup())
+        cls.bottom = made("bottom", fake_experiment.Setup(room_change_db={"bottom": 4.0}))
+        cls.louder = made("louder", fake_experiment.Setup(room_change_db={position: 6.0 for position in every}))
+        cls.quieter = made("quieter", fake_experiment.Setup(room_change_db={position: -6.0 for position in every}))
+        cls.below = made("below", quiet_setup(room_change_db={"bottom": 2.9}))
+        cls.above = made("above", quiet_setup(room_change_db={"bottom": 3.1}))
+        cls.alone = made("alone", quiet_setup(closing_silence=False))
+
+    def room_flag(self, outcome):
+        """The check's entries for points.csv's `room_changed`."""
+        return [entry for entry in outcome["comparisons"] if entry["quantity"] == "flags (room_changed)"]
+
+    def silence_after(self, experiment):
+        return [row for row in experiment.rows if row.kind == "silence_after"][0]
+
+    def test_the_energy_mean(self):
+        self.assertAlmostEqual(analyze.energy_mean_db([40.0, 40.0]), 40.0, delta=1e-12)
+        # 10 lg((10^4 + 10^4.3) ÷ 2): 3 dB apart, the floor 1.754 dB above the quieter.
+        self.assertAlmostEqual(analyze.energy_mean_db([40.0, 43.0]), 41.754, delta=0.001)
+        self.assertAlmostEqual(analyze.energy_mean_db([65.0]), 65.0, delta=1e-12)
+        self.assertAlmostEqual(analyze.energy_mean_db([None, 65.0]), 65.0, delta=1e-12)
+        self.assertIsNone(analyze.energy_mean_db([]))
+        self.assertIsNone(analyze.energy_mean_db([None, None]))
+
+    def test_a_steady_room(self):
+        experiment, outcome = analyze.analyze([self.steady.folder]).experiments[0]
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["verdict"], "passed")
+        room = outcome["room"]
+        self.assertEqual((room["silences"], room["changed"]), (2, []))
+        self.assertEqual(sorted(room["positions"]), sorted(analyze.POSITIONS))
+        for position, levels in room["positions"].items():
+            self.assertLess(abs(levels["change_db"]), 0.004, position)
+            self.assertAlmostEqual(levels["floor_db"], levels["before_db"], delta=0.004, msg=position)
+        entries = self.room_flag(outcome)
+        self.assertEqual([(entry["where"], entry["points_csv"], entry["recomputed"], entry["verdict"])
+                          for entry in entries], [("the silence after", False, False, "agrees")])
+        summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
+        self.assertIs(summary["room_changed"], False)
+        self.assertEqual(analyze.room_column(summary), "steady")
+        page = analyze.experiment_html(experiment, outcome, summary, None, [0])
+        self.assertNotIn("banner room", page)
+        self.assertIn("the energy mean of the two silences</dd>", page)
+
+    def test_the_silence_after_is_disarmed_and_reckoned_from_the_zero_after(self):
+        # The ESC disarmed in the pass of the zero after's row: no speed and no ESC packet in the
+        # silence after, its lines idle; reckoned from that zero, as every row is from the last
+        # one, its thrust is the cell's drift since -- none in the fake -- and its power less the
+        # armed idle draw a little negative.
+        experiment, outcome = analyze.analyze([self.steady.folder]).experiments[0]
+        row = self.silence_after(experiment)
+        for quantity in ("rpm", "esc_temperature_c"):
+            self.assertIsNone(row.board[quantity], quantity)
+            self.assertIsNone(row.recomputed[quantity], quantity)
+        self.assertEqual(row.recomputed["thrust_g"], 0.0)
+        self.assertLess(row.recomputed["power_less_idle_w"], 0.0)
+        self.assertEqual(row.recomputed["wake_pa"], row.recomputed["wake_read_pa"])
+        lines = experiment.telemetry
+        inside = [number for number in range(lines.count)
+                  if row.start_us <= lines.columns["time_us"][number] <= row.end_us]
+        with open(os.path.join(self.steady.folder, "telemetry.csv"), newline="") as file:
+            states = [line["state"] for line in csv.DictReader(file)]
+        self.assertTrue(inside)
+        self.assertEqual({states[number] for number in inside}, {"idle"})
+        self.assertEqual({float(lines.columns["good_replies"][number]) for number in inside}, {0.0})
+
+    def test_louder_or_quieter_at_every_microphone(self):
+        for made, direction in ((self.louder, "louder"), (self.quieter, "quieter")):
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertEqual(outcome["verdict"], "passed", direction)
+            self.assertIn("room_changed", self.silence_after(experiment).flags, direction)
+            room = outcome["room"]
+            self.assertEqual(room["changed"], list(analyze.POSITIONS), direction)
+            for position in analyze.POSITIONS:
+                change = room["positions"][position]["change_db"]
+                self.assertAlmostEqual(change, 6.0 if direction == "louder" else -6.0, delta=0.004,
+                                       msg=f"{direction} {position}")
+            self.assertEqual(analyze.change_words(room), f"top 6.0 dB {direction}, plane 6.0 dB {direction}, "
+                                                         f"bottom 6.0 dB {direction}")
+            self.assertEqual([(entry["points_csv"], entry["verdict"]) for entry in self.room_flag(outcome)],
+                             [(True, "agrees")], direction)
+
+    def test_three_db_is_the_edge(self):
+        # 2.9 dB is no change and 3.1 dB is one: the board's flag, the check and the analyzer's
+        # own judgement all say so.
+        for made, changed in ((self.below, False), (self.above, True)):
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            self.assertEqual(outcome["verdict"], "passed", changed)
+            self.assertEqual("room_changed" in self.silence_after(experiment).flags, changed)
+            self.assertEqual(outcome["room"]["changed"], ["bottom"] if changed else [])
+            self.assertEqual([entry["verdict"] for entry in self.room_flag(outcome)], ["agrees"])
+
+    def test_one_microphone_s_room_changed(self):
+        experiment, outcome = analyze.analyze([self.bottom.folder]).experiments[0]
+        self.assertEqual(outcome["verdict"], "passed")
+        positions = outcome["room"]["positions"]
+        self.assertEqual(outcome["room"]["changed"], ["bottom"])
+        self.assertLess(abs(positions["top"]["change_db"]), 0.004)
+        self.assertAlmostEqual(positions["bottom"]["change_db"], 4.0, delta=0.004)
+        # The floor of two levels 4 dB apart: 10 lg((1 + 10^0.4) ÷ 2), 2.445 dB above the quieter.
+        self.assertAlmostEqual(positions["bottom"]["floor_db"] - positions["bottom"]["before_db"], 2.445, delta=0.004)
+        with open(os.path.join(self.bottom.folder, "events.csv"), newline="") as file:
+            warnings = [row["text"] for row in csv.DictReader(file) if "code=room_changed" in row["text"]]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("text=the room changed between the silence and the silence after: the bottom microphone 4.0 dB "
+                      "louder, ", warnings[0])
+        self.assertTrue(warnings[0].endswith("dB(A); equipment started or stopped nearby? The room's floor, their "
+                                             "energy mean, held at neither end"), warnings[0])
+        self.assertNotIn("top microphone", warnings[0])
+
+    def test_the_silence_alone(self):
+        # As a firmware before the silence after wrote it: one silence, its level the dotted line,
+        # nothing to compare, and no room_noise in config.json.
+        experiment, outcome = analyze.analyze([self.alone.folder]).experiments[0]
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["verdict"], "passed")
+        self.assertEqual(self.room_flag(outcome), [])
+        room = outcome["room"]
+        self.assertEqual((room["silences"], room["changed"]), (1, []))
+        level = room["positions"]["bottom"]["before_db"]
+        self.assertEqual(analyze.room_reference(room, "bottom", "Levels"),
+                         ((level, "the silence"), "Levels; the dotted line is the silence's level."))
+        self.assertEqual(analyze.floor_words(room), f"the silence alone: bottom {level:.1f} dB(A)")
+        summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
+        self.assertEqual((analyze.room_column(summary), summary["room_changed"]), ("one silence", None))
+        self.assertNotIn("room_noise", experiment.config)
+        self.assertNotIn("silence_after_kept", experiment.config["progress"])
+
+    def test_neither_silence_nor_room_noise_says_nothing(self):
+        experiment, _ = analyze.analyze([self.alone.folder]).experiments[0]
+        experiment.rows = [row for row in experiment.rows if row.kind not in analyze.SILENCES]
+        room = analyze.room_floor(experiment)
+        self.assertEqual(room, {"silences": 0, "positions": {}, "changed": []})
+        self.assertIsNone(analyze.floor_words(room))
+        self.assertIsNone(analyze.listen_before_start(experiment))
+        summary = analyze.experiment_summary(experiment, {"room": room}, {experiment.id})
+        self.assertEqual(analyze.room_column(summary), "—")
+        page = analyze.experiment_html(experiment, {"room": room}, summary, None, [0])
+        self.assertNotIn("Room&#x27;s floor", page)
+        self.assertNotIn("<h3>The room</h3>", page)
+
+    def test_the_report_says_the_room_changed(self):
+        out = os.path.join(self.folder, "bottom_report")
+        status, printed = run_main([self.bottom.folder, "--out", out])
+        self.assertEqual(status, 0)
+        self.assertIn("\n  the room changed between the silences: bottom +4.0 dB (louder)\n", printed)
+        with open(os.path.join(out, "report.html")) as file:
+            page = file.read()
+        self.assertIn("<p class=\"banner room\"><strong>The room changed:</strong> between the silence and the silence "
+                      "after, bottom 4.0 dB louder. Its floor, their energy mean, held at neither end", page)
+        self.assertIn("<span class=\"partial\">changed: bottom +4.0 dB</span>", page)
+        # The dotted line's label, in the chart, and the caption that says what it is.
+        self.assertIn("the room's floor", page)
+        self.assertIn("the energy mean of the silences before and after the sweeps. The room changed by +4.0 dB "
+                      "between the silences at this microphone: the floor held at neither end.", page)
+        self.assertIn("<h3>The room</h3>", page)
+        with open(os.path.join(out, "experiments.csv"), newline="") as file:
+            summary = list(csv.DictReader(file))[0]
+        self.assertEqual((summary["silences"], summary["room_changed"]), ("2", "yes"))
+        self.assertAlmostEqual(float(summary["room_change_bottom_db"]), 4.0, delta=0.004)
+        self.assertLess(abs(float(summary["room_change_top_db"])), 0.004)
+        self.assertTrue(all(summary[f"room_floor_{position}_dba"] for position in analyze.POSITIONS))
+        with open(os.path.join(out, "analysis.json")) as file:
+            document = json.load(file)
+        self.assertEqual(document["analyzer"]["settings"]["room_change_db"], 3.0)
+        room = document["experiments"][0]["room"]
+        self.assertEqual((room["silences"], room["changed"]), (2, ["bottom"]))
+        self.assertIs(room["positions"]["bottom"]["changed"], True)
+
+    def test_the_silence_after_s_vibration(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "vibration"), quiet_setup(vibration=True))
+        self.assertIn("vibration/silence_after.wav", made.files)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["verdict"], "passed")
+        agreeing = {entry["quantity"] for entry in outcome["comparisons"]
+                    if entry["where"] == "the silence after" and entry["verdict"] == "agrees"}
+        self.assertTrue({"vibration_x_mg", "vibration_rate_hz", "vibration_lost", "sound_bottom_dba"} <= agreeing,
+                        agreeing)
+
+    def test_a_flag_the_levels_do_not_bear_out(self):
+        def toggle(row):
+            if row["kind"] != "silence_after":
+                return
+            flags = [word for word in row["flags"].split(";") if word]
+            if "room_changed" in flags:
+                flags.remove("room_changed")
+            else:
+                flags.append("room_changed")
+            row["flags"] = ";".join(flags)
+
+        for made, name in ((self.steady, "flag_added"), (self.bottom, "flag_removed")):
+            folder = self.copy_of(made, name)
+            rewrite_points(folder, toggle)
+            _, outcome = analyze.analyze([folder]).experiments[0]
+            self.assertEqual([(entry["where"], entry["quantity"]) for entry in outcome["disagreements"]],
+                             [("the silence after", "flags (room_changed)")], name)
+            self.assertIn("the silence after against the silence in points.csv", analyze.describe(
+                outcome["disagreements"][0]), name)
+
+    def test_within_a_thousandth_of_3_db_the_board_s_flag_stands(self):
+        # points.csv prints its levels to 0.001 dB and the board judges them before: a printed
+        # change within 0.001 dB of 3 dB may have been either side of it, and the board's flag
+        # stands, set or not; 0.002 dB from it, the printed levels decide, as does another
+        # microphone's change past 3 dB, whatever the one at the edge.
+        bottom = {"bottom": "65.000"}
+        top_and_bottom = {"top": "60.000", "bottom": "65.000"}
+        cases = ((self.below, bottom, {"bottom": "68.001"}, False, "agrees"),
+                 (self.below, bottom, {"bottom": "68.001"}, True, "agrees"),
+                 (self.below, bottom, {"bottom": "67.999"}, True, "agrees"),
+                 (self.below, bottom, {"bottom": "68.002"}, False, "disagrees"),
+                 (self.below, bottom, {"bottom": "67.998"}, True, "disagrees"),
+                 (self.steady, top_and_bottom, {"top": "65.000", "bottom": "68.001"}, False, "disagrees"),
+                 (self.steady, top_and_bottom, {"top": "65.000", "bottom": "68.001"}, True, "agrees"))
+        for number, (made, before, after, flagged, verdict) in enumerate(cases):
+            folder = self.copy_of(made, f"edge_{number}")
+
+            def edit(row, before=before, after=after, flagged=flagged):
+                # The defaults bind this case's values now, not the loop's last.
+                if row["kind"] == "silence":
+                    for position, level in before.items():
+                        row[f"sound_{position}_dba"] = level
+                elif row["kind"] == "silence_after":
+                    for position, level in after.items():
+                        row[f"sound_{position}_dba"] = level
+                    row["flags"] = "room_changed" if flagged else ""
+
+            rewrite_points(folder, edit)
+            _, outcome = analyze.analyze([folder]).experiments[0]
+            self.assertEqual([entry["verdict"] for entry in self.room_flag(outcome)], [verdict], (after, flagged))
+
+    def test_config_json_keeps_the_room(self):
+        # As the crate's json.rs writes it, after the amendment: progress says both silences were
+        # kept, and room_noise, last, holds no listen, each silence's levels as points.csv prints
+        # them, and their floor.
+        with open(os.path.join(self.bottom.folder, "config.json")) as file:
+            config = json.load(file)
+        self.assertEqual((config["progress"]["silence_kept"], config["progress"]["silence_after_kept"]), ("yes", "yes"))
+        self.assertEqual(list(config)[-1], "room_noise")
+        room_noise = config["room_noise"]
+        self.assertEqual(list(room_noise), ["listen_dba", "listen_age_s", "silence_dba", "silence_after_dba",
+                                            "floor_dba"])
+        self.assertEqual((room_noise["listen_dba"], room_noise["listen_age_s"]),
+                         ({"top": None, "plane": None, "bottom": None}, None))
+        with open(os.path.join(self.bottom.folder, "points.csv"), newline="") as file:
+            rows = {row["kind"]: row for row in csv.DictReader(file) if row["kind"] in analyze.SILENCES}
+        for position in analyze.POSITIONS:
+            before = room_noise["silence_dba"][position]
+            after = room_noise["silence_after_dba"][position]
+            self.assertEqual(f"{before:.3f}", rows["silence"][f"sound_{position}_dba"], position)
+            self.assertEqual(f"{after:.3f}", rows["silence_after"][f"sound_{position}_dba"], position)
+            self.assertAlmostEqual(room_noise["floor_dba"][position], analyze.energy_mean_db([before, after]),
+                                   delta=0.001, msg=position)
+
+    def test_the_listen_before_start_is_a_fact(self):
+        # config.json's room_noise, for the report's facts only: the comparison is points.csv's.
+        folder = self.copy_of(self.steady, "listened")
+        path = os.path.join(folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config["room_noise"]["listen_dba"] = {"top": None, "plane": 36.9, "bottom": 38.2}
+        config["room_noise"]["listen_age_s"] = 41
+        with open(path, "w") as file:
+            json.dump(config, file)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertEqual(analyze.listen_before_start(experiment),
+                         {"levels_dba": {"plane": 36.9, "bottom": 38.2}, "age_s": 41})
+        summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
+        page = analyze.experiment_html(experiment, outcome, summary, None, [0])
+        self.assertIn("<dt>Listen before Start</dt><dd>plane 36.9, bottom 38.2 dB(A), 41 s before Start</dd>", page)
+        # Not an object: a file problem, as config.json's other objects are.
+        config["room_noise"] = 5
+        with open(path, "w") as file:
+            json.dump(config, file)
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        self.assertIn("config.json's room_noise is not an object", experiment.problems)
+        self.assertIsNone(analyze.listen_before_start(experiment))
 
 
 if __name__ == "__main__":

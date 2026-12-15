@@ -23,10 +23,13 @@
 //! **An experiment's config.json** holds the device's keys with the values it ran with, then the
 //! members protocol.md's table adds -- `kind`, `id`, `name`, `state`, `firmware`, `description`,
 //! `room_temperature_c`, `started`, `finished`, `clock`, `supply`, `propeller`, `sweep`, `base`,
-//! `stops`, the sensors found at Start -- and four proposed beside them: `dry_run` (`"yes"` or
-//! `"no"`), which marks a rehearsal in which the motor never turned; `resumptions`, each Retry by
-//! id's boot and its clock ([`Resumption`]); `progress`, which Retry by id reads back; and
-//! `microphones`, the positions recorded, less any that read only zeros through the silence.
+//! `stops`, the sensors found at Start, and `room_noise`, the room's noise for information -- the
+//! last `listen` answered before Start, each silence's levels and their floor -- which Retry by id
+//! reads back whole, the silence after being compared with the silence -- and four proposed
+//! beside them: `dry_run` (`"yes"` or `"no"`), which marks a rehearsal in which the motor never
+//! turned; `resumptions`, each Retry by id's boot and its clock ([`Resumption`]); `progress`,
+//! which Retry by id reads back; and `microphones`, the positions recorded, less any that read
+//! only zeros through the silence.
 //! [`experiment_members`] writes them; [`read_experiment`] reads them back, for Retry by id,
 //! `copy_points` and `experiment list`.
 //!
@@ -45,19 +48,24 @@
 //!           "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 1, "speed_cap_rpm": 14420,
 //!           "points_from": null},
 //! "base": null,
-//! "progress": {"silence_kept": "yes", "sweeps_done": 0, "sweep": 1, "attempt": 1,
-//!              "recordings": 1},
+//! "progress": {"silence_kept": "yes", "silence_after_kept": "no", "sweeps_done": 0, "sweep": 1,
+//!              "attempt": 1, "recordings": 1},
 //! "stops": [{"time_us": ..., "reason": "watch_thrust", "value": "-48", "sweep": 2,
 //!            "attempt": 1, "leg": "up", "point": 11, "inspected_us": null}],
 //! "wake_sensor": null, "wake_scale": null, "vibration_sensor": null, "vibration_scale": null,
-//! "room_sensors": ["BMP280", "SHT45"], "microphones": ["top", "plane", "bottom"]
+//! "room_sensors": ["BMP280", "SHT45"], "microphones": ["top", "plane", "bottom"],
+//! "room_noise": {"listen_dba": {"top": null, "plane": null, "bottom": 38.2}, "listen_age_s": 41,
+//!                "silence_dba": {"top": 38.212, "plane": 36.904, "bottom": null},
+//!                "silence_after_dba": {"top": null, "plane": null, "bottom": null},
+//!                "floor_dba": {"top": null, "plane": null, "bottom": null}}
 //! ```
 //!
 //! **A number is written as the shortest text that reads back as the same value** -- Rust's own
 //! printing of an `f32`, `100` or `14853.07` -- so a setup read back for Retry by id is the one
 //! that ran, bit for bit; the weighed mass alone is rounded to 0.001 g, as the cell drifts by 0.1
-//! to 0.2 g (protocol.md, "Using the stand") and further digits would be noise. A value the
-//! experiment lacks is `null`.
+//! to 0.2 g (protocol.md, "Using the stand") and further digits would be noise, and the room's
+//! levels to 0.001 dB, as points.csv has them, the listen's to 0.1 dB, as its reply gave them. A
+//! value the experiment lacks is `null`.
 
 // `write!` into a `String` needs the `Write` trait in scope; `as _` brings in its methods without
 // its name, which `std::io::Write` would clash with in a file that used both.
@@ -65,8 +73,8 @@ use std::fmt::Write as _;
 
 use crate::draft::{DWELL_S, SWEEPS};
 use crate::types::{
-    Clock, ConfigState, Direction, Kind, Leg, PointNumbers, Position, Progress, Propeller, Setup,
-    Stop, StopReason, StopRecord, WaitReason,
+    Clock, ConfigState, Direction, Kind, Leg, Listened, PointNumbers, Position, Progress,
+    Propeller, RoomNoiseRecord, Setup, Stop, StopReason, StopRecord, WaitReason,
 };
 
 /// The most values a file may hold, a bound on what a parse allocates whatever the bytes are.
@@ -755,24 +763,26 @@ pub struct Sensors {
 /// run writes counts from the new boot, which this entry's `clock` dates.
 ///
 /// **Which boot a time belongs to** is told by where it sits in the run, with no column added: a
-/// resumption begins a new attempt, or the silence, and every attempt runs within one boot. So a
-/// points.csv or index.csv row belongs to the last resumption at or before its sweep and attempt,
-/// the silence counting as sweep 0, attempt 0, and before the first resumption to the boot
-/// `clock` dates. `stops` lists the stops in the order they came and a resumption counts those
+/// resumption begins a new attempt, the silence or the silence after, and every attempt runs
+/// within one boot. So a points.csv or index.csv row belongs to the last resumption at or before
+/// its sweep and attempt, the silence counting as sweep 0, attempt 0, and the silence after as
+/// the sweep after the last, attempt 0; and before the first resumption, to the boot `clock`
+/// dates. `stops` lists the stops in the order they came and a resumption counts those
 /// before it, so a stop belongs to the boot that recorded it; an inspection is confirmed as the
 /// attempt after its stop begins, and belongs to that attempt's boot. telemetry.csv and
 /// events.csv are split at each reset by their own marks: the lines' `sequence`, which a reset
 /// starts again, and the `boot` row the boot's recovery adds.
 ///
-/// The firmware makes one at Retry by id: the new boot's clock, the retry's moment, the sweep and
-/// attempt [`Sequence::progress`](crate::sequence::Sequence::progress) answers before the first
-/// pass, and the number of stops config.json held.
+/// The firmware makes one at Retry by id: the new boot's clock, the retry's moment, where the
+/// resumed run begins as [`Sequence::resumes_at`](crate::sequence::Sequence::resumes_at) answers
+/// it before the first pass, and the number of stops config.json held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resumption {
     /// Retry by id's moment, in the new boot's microseconds.
     pub time_us: i64,
-    /// Where the resumed run begins: the sweep and attempt it runs, or 0 and 0 when it begins
-    /// with the silence.
+    /// Where the resumed run begins: the sweep and attempt it runs; 0 and 0 when it begins with
+    /// the silence; the sweep after the last and 0 when it begins with the silence after; the
+    /// sweep after the last and 1 when nothing was left to run.
     pub sweep: u32,
     pub attempt: u32,
     /// The stops recorded before it, in earlier boots: `stops` from this many on are this boot's
@@ -811,6 +821,8 @@ pub struct ExperimentMembers {
     pub sensors: Sensors,
     /// The positions recorded.
     pub microphones: Vec<Position>,
+    /// The room's noise: the last `listen` before Start, each silence's levels, their floor.
+    pub room_noise: RoomNoiseRecord,
 }
 
 /// **A stop's reason in `stops` for an arming that failed in the run**: not one of the `stop`
@@ -822,13 +834,18 @@ const NOT_ARMED: &str = "not_armed";
 /// for an arming: `Motor::speed`'s answer as its value.
 const SPEED_REFUSED: &str = "speed_refused";
 
-/// The words for `dry_run` and `progress.silence_kept`: a dry run's config.json says
-/// `"dry_run": "yes"`.
+/// The words for `dry_run`, `progress.silence_kept` and `progress.silence_after_kept`: a dry run's
+/// config.json says `"dry_run": "yes"`.
 const YES: &str = "yes";
 const NO: &str = "no";
 
 /// The weighed mass's decimals: 0.001 g.
 const MASS_DECIMALS: usize = 3;
+
+/// The room's levels' decimals: each silence's and their floor to 0.001 dB, as points.csv prints
+/// a level; a listen's to 0.1 dB, as its reply gave them.
+const LEVEL_DECIMALS: usize = 3;
+const LISTEN_DECIMALS: usize = 1;
 
 /// A member as written: its name and its value.
 fn entry(key: &str, value: Json) -> (String, Json) {
@@ -904,6 +921,48 @@ fn mass(value: Option<f64>) -> Json {
 /// An object from its members.
 fn object(members: Vec<(String, Json)>) -> Json {
     Json::Object(members)
+}
+
+/// A level in dB to `decimals`, or `null` for none or one that is not a number.
+fn level(value: Option<f64>, decimals: usize) -> Json {
+    match value {
+        // `{value:.decimals$}` takes the count of decimals from the variable `decimals`.
+        Some(value) if value.is_finite() => Json::Number(format!("{value:.decimals$}")),
+        _ => Json::Null,
+    }
+}
+
+/// **Three levels as an object**, a member for each position in [`Position::ALL`]'s order:
+/// `{"top": 38.212, "plane": 36.904, "bottom": null}`.
+fn levels(values: &[Option<f64>; 3], decimals: usize) -> Json {
+    let mut members = Vec::new();
+    for position in Position::ALL {
+        members.push(entry(
+            position.word(),
+            level(values[position.index()], decimals),
+        ));
+    }
+    object(members)
+}
+
+/// **`room_noise`**: the listen's levels and its age at Start, both `null` without one; each
+/// silence's levels; their floor.
+fn room_noise(record: &RoomNoiseRecord) -> Json {
+    // A tuple gives the listen's two members at once.
+    let (listen_dba, listen_age_s) = match record.listen {
+        Some(listened) => (listened.levels_dba, Some(listened.age_s)),
+        None => ([None; 3], None),
+    };
+    object(vec![
+        entry("listen_dba", levels(&listen_dba, LISTEN_DECIMALS)),
+        entry("listen_age_s", optional_integer(listen_age_s)),
+        entry("silence_dba", levels(&record.silence_dba, LEVEL_DECIMALS)),
+        entry(
+            "silence_after_dba",
+            levels(&record.silence_after_dba, LEVEL_DECIMALS),
+        ),
+        entry("floor_dba", levels(&record.floor_dba, LEVEL_DECIMALS)),
+    ])
 }
 
 /// **The experiment's members**, to follow the device's keys in its config.json.
@@ -997,6 +1056,10 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
             "progress",
             object(vec![
                 entry("silence_kept", yes_or_no(members.progress.silence_kept)),
+                entry(
+                    "silence_after_kept",
+                    yes_or_no(members.progress.silence_after_kept),
+                ),
                 entry("sweeps_done", integer(members.progress.sweeps_done)),
                 entry("sweep", integer(members.progress.sweep)),
                 entry("attempt", integer(members.progress.attempt)),
@@ -1016,6 +1079,7 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
         ),
         entry("room_sensors", Json::Array(room_sensors)),
         entry("microphones", Json::Array(microphones)),
+        entry("room_noise", room_noise(&members.room_noise)),
     ]
 }
 
@@ -1232,14 +1296,16 @@ fn read_in_range(
 /// **An experiment's members read back** from its config.json's top-level object; why not, as a
 /// sentence naming the member.
 ///
-/// Every member [`experiment_members`] writes must be there with its type; the device's keys and
-/// any member another tool added are passed over. Each read answers a `Result`, and `?` after it
-/// hands an `Err` straight back to the caller, so the first member that is wrong is the one the
-/// sentence names.
+/// Every member [`experiment_members`] writes must be there with its type, but three a file
+/// written before them lacks; the device's keys and any member another tool added are passed
+/// over. Each read answers a `Result`, and `?` after it hands an `Err` straight back to the
+/// caller, so the first member that is wrong is the one the sentence names.
 pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, String> {
     let kind = read_word(top, "", "kind", Kind::from_word, "propeller or baseline")?;
-    // **The one member that may be missing**: a file written before the spin direction was a
-    // setting turned the ESC's own way, so it reads as `normal`; one there must be a direction.
+    // **The members that may be missing**, each read as a file written before it was: `direction`
+    // here, `progress.silence_after_kept` and `room_noise` below. One there must hold what
+    // `experiment_members` writes. A file written before the spin direction was a setting turned
+    // the ESC's own way, so it reads as `normal`.
     let direction = match member(top, "direction") {
         None => Direction::Normal,
         Some(_) => read_word(top, "", "direction", Direction::from_word, "normal or reversed")?,
@@ -1319,8 +1385,14 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
 
     let progress_members = read_object(top, "", "progress")?;
     let place = "progress";
+    // A file written before the silence after was recorded kept none.
+    let silence_after_kept = match member(progress_members, "silence_after_kept") {
+        None => false,
+        Some(_) => read_yes_or_no(progress_members, place, "silence_after_kept")?,
+    };
     let progress = Progress {
         silence_kept: read_yes_or_no(progress_members, place, "silence_kept")?,
+        silence_after_kept,
         sweeps_done: read_number(progress_members, place, "sweeps_done", WHOLE)?,
         sweep: read_number(progress_members, place, "sweep", WHOLE)?,
         attempt: read_number(progress_members, place, "attempt", WHOLE)?,
@@ -1368,6 +1440,12 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
         }
     }
 
+    // A file written before the room's noise was kept knows none of it.
+    let room_noise = match member(top, "room_noise") {
+        None => RoomNoiseRecord::default(),
+        Some(_) => read_room_noise(read_object(top, "", "room_noise")?)?,
+    };
+
     Ok(ExperimentMembers {
         id,
         setup: Setup {
@@ -1400,7 +1478,62 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
         progress,
         sensors,
         microphones,
+        room_noise,
     })
+}
+
+/// **`room_noise` read back**: each of its five members may be missing, read as nothing known; one
+/// there must hold what [`experiment_members`] writes. The listen is there when its age is: one
+/// that heard no microphone has every level `null`, its age a number.
+fn read_room_noise(members: &[(String, Json)]) -> Result<RoomNoiseRecord, String> {
+    let place = "room_noise";
+    let listen_dba = read_levels(members, place, "listen_dba")?;
+    let listen_age_s: Option<u32> = match member(members, "listen_age_s") {
+        None => None,
+        Some(_) => read_optional_number(members, place, "listen_age_s", WHOLE)?,
+    };
+    let listen = match listen_age_s {
+        Some(age_s) => Some(Listened {
+            levels_dba: listen_dba,
+            age_s,
+        }),
+        None => None,
+    };
+    Ok(RoomNoiseRecord {
+        listen,
+        silence_dba: read_levels(members, place, "silence_dba")?,
+        silence_after_dba: read_levels(members, place, "silence_after_dba")?,
+        floor_dba: read_levels(members, place, "floor_dba")?,
+    })
+}
+
+/// **Three levels read back**, in [`Position::ALL`]'s order: an object with a member for each
+/// position, each a finite number or `null`; all `None` when the object is missing.
+fn read_levels(
+    members: &[(String, Json)],
+    place: &str,
+    key: &str,
+) -> Result<[Option<f64>; 3], String> {
+    let inner = match member(members, key) {
+        None => return Ok([None; 3]),
+        Some(_) => read_object(members, place, key)?,
+    };
+    let place = path(place, key);
+    let mut read_dba = [None; 3];
+    for position in Position::ALL {
+        let value_dba: Option<f64> = read_optional_number(inner, &place, position.word(), NUMBER)?;
+        // A JSON number too large for an `f64`, such as `1e999`, parses as infinity.
+        read_dba[position.index()] = match value_dba {
+            Some(value) if !value.is_finite() => {
+                return Err(format!(
+                    "config.json's {} is too large for a number here",
+                    path(&place, position.word())
+                ))
+            }
+            other => other,
+        };
+    }
+    Ok(read_dba)
 }
 
 /// **A member that must be `yes` or `no`.**

@@ -117,7 +117,7 @@ fn flag_words(flags: Flags, separator: &str) -> Option<String> {
 }
 
 /// **A dwell's leg, place and target**, as points.csv and index.csv print them; no value for each
-/// of a zero and the silence, which have no point. A tuple of three answers is one value made of
+/// of a zero and the silences, which have no point. A tuple of three answers is one value made of
 /// three, taken apart where it is used: `let (leg, index, target) = point_cells(..)`.
 fn point_cells(kind: &WindowKind) -> (Option<String>, Option<String>, Option<String>) {
     match kind.point() {
@@ -299,8 +299,8 @@ impl PointsRow {
         csv_header(&PointsRow::COLUMNS)
     }
 
-    /// **The row**: the flags separated by `;`, the leg and index empty for a zero or the silence,
-    /// the sweep and attempt empty for the silence.
+    /// **The row**: the flags separated by `;`, the leg and index empty for a zero or a silence,
+    /// the sweep and attempt empty for the silences.
     pub fn csv_row(&self) -> String {
         let kind = &self.window.kind;
         let (leg, index, target_rpm) = point_cells(kind);
@@ -415,6 +415,7 @@ impl DwellLine {
         let point = match row.window.kind {
             WindowKind::Dwell(point) => point,
             WindowKind::Silence
+            | WindowKind::SilenceAfter
             | WindowKind::ZeroBefore { .. }
             | WindowKind::ZeroTurn { .. }
             | WindowKind::ZeroAfter { .. } => return None,

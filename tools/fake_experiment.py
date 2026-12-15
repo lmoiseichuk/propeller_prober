@@ -10,6 +10,8 @@
     tools/fake_experiment.py out --with-base --pack out/pack.zip   # a baseline as its base, both packed
     tools/fake_experiment.py out --zero-rule line        # points.csv from protocol.md's zero line
     tools/fake_experiment.py out --reset-after 4 --retry-at 30   # a reset, then Retry by id in boot 2
+    tools/fake_experiment.py out --room-change 4         # the silence after 4 dB louder: room_changed
+    tools/fake_experiment.py out --no-closing-silence    # as a firmware before the silence after wrote
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
 stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays it out, the formats
@@ -39,6 +41,13 @@ has settled into it, and its mean square is exactly the sum of each sine's A² �
 filter's gain there squared: the gain is worked out from the A-weighting's coefficients
 (firmware/src/weighting.rs) in the frequency domain, never by filtering. That level less the
 position's offset, to 0.001 dB, is what points.csv gets.
+
+**The room** (protocol.md, Steps): after the last sweep's zero after the board disarms, waits 3 s
+idle and records the silence after, which it compares with the silence before the sweeps. The
+fake's silence after is the silence's own sound, its every sine scaled by --room-change's dB, so
+the change between the two is exactly that many dB and a steady room never changes by chance; past
+3 dB its row is flagged `room_changed`, events.csv has the warning, and config.json's `room_noise`
+keeps both silences' levels and their floor.
 
 **A reset in mid-experiment** (`make_reset_experiment`, --reset-after): boot 1 runs some windows
 and the board resets; the boot's recovery cuts each file back to its last whole line and writes a
@@ -96,6 +105,12 @@ START_US = 20_000_000
 #: After a retry, the ESC arms in this long, and the zero before waits the 3 s still after it.
 ARMED_AFTER_US = 1_000_000
 RESUMED_ZERO_AFTER_US = 4_500_000
+#: **From the last zero after's end to the silence after's earliest start**: the disarm, the 3 s
+#: the ESC is idle first (the crate's `AFTER_DISARM_US`) and the recorder's page.
+SILENCE_AFTER_GAP_US = 4_000_000
+#: The silence after more than this many dB from the silence, at a microphone recorded in both,
+#: flags its row `room_changed` (the crate's `window::ROOM_CHANGE_DB`); exactly 3.0 is no change.
+ROOM_CHANGE_DB = 3.0
 
 #: The microphones' files: mono, 24-bit, 48,000 samples a second, after a 512-byte header.
 SAMPLE_RATE_HZ = 48_000
@@ -223,16 +238,23 @@ class Setup:
     rules: BoardRules = dataclasses.field(default_factory=BoardRules)
     #: **The boot's own run** (make_reset_experiment sets these for boot 2): the board's microsecond
     #: at Start or at the retry; whether the silence comes first; the sweep and attempt the run
-    #: begins with.
+    #: begins with, the sweep after the last for a run that records only the silence after.
     start_us: int = START_US
     silence: bool = True
     first_sweep: int = 1
     first_attempt: int = 1
+    #: **The silence after the sweeps**, after the last zero after. False: the folder as a firmware
+    #: before the silence after wrote it, which also has no `silence_after_kept` and no `room_noise`
+    #: in config.json.
+    closing_silence: bool = True
+    #: **How much louder the room is in the silence after**, in dB by position, a missing one 0:
+    #: the silence's own sound scaled, so the change is exactly this.
+    room_change_db: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
 class Window:
-    """**One window**: the silence, a zero or a dwell, [start_us, end_us), with its point."""
+    """**One window**: a silence, a zero or a dwell, [start_us, end_us), with its point."""
     kind: str
     sweep: int = None
     attempt: int = None
@@ -241,7 +263,7 @@ class Window:
     target_rpm: int = None
     start_us: int = 0
     end_us: int = 0
-    #: The recording's number, the silence the first; None for a zero.
+    #: The recording's number, the silence the first, the silence after the last; None for a zero.
     recording: int = None
     #: Which stream's edge the window's start was set on, for the tests: ("cell", "A") ...
     alignment: tuple = None
@@ -254,13 +276,15 @@ class Window:
     wake_pa: float = 0.0
 
     def records(self):
-        """The silence and a dwell record; a zero does not."""
-        return self.kind in ("silence", "dwell")
+        """The two silences and a dwell record; a zero does not."""
+        return self.kind in ("silence", "silence_after", "dwell")
 
     def label(self):
         """As the analyzer names a window in a disagreement."""
         if self.kind == "silence":
             return "the silence"
+        if self.kind == "silence_after":
+            return "the silence after"
         sweep = f"sweep {self.sweep}"
         if self.attempt and self.attempt > 1:
             sweep += f", attempt {self.attempt}"
@@ -284,6 +308,9 @@ class Made:
     files: list
     #: Each window's boot, 0 for the first, in `windows`' order; every 0 without a reset.
     boots: list = None
+    #: **The silence's sound** by position -- its spectrum and its level before the offset -- which
+    #: the silence after renders again, scaled, and which a resumed boot is given to compare with.
+    room: dict = None
 
 
 # --- the points and the windows' order ------------------------------------------------------------
@@ -344,11 +371,14 @@ def aligned_start(earliest_us, alignment, duration_us, start_us=START_US):
 def plan_windows(setup):
     """**Every window in order**, its start set on its edge: the silence, the zero before, the up
     leg, the zero at the turn, the down leg and the zero after, then each further sweep from the
-    zero after the last (protocol.md, "Steps"). A run resumed by a retry has no silence: it arms,
-    waits the still, and runs its first sweep from a zero before of its own as `first_attempt`."""
+    zero after the last, then the silence after (protocol.md, "Steps"). A run resumed by a retry
+    has no silence: it arms, waits the still, and runs its first sweep from a zero before of its own
+    as `first_attempt`; one resumed with every sweep run (`first_sweep` past the last) records the
+    silence after alone, the ESC never armed."""
     up, down = leg_points(setup)
     kinds = [("silence", None, None, None, None)] if setup.silence else []
-    kinds.append(("zero_before", setup.first_sweep, None, None, None))
+    if setup.first_sweep <= setup.sweeps:
+        kinds.append(("zero_before", setup.first_sweep, None, None, None))
     for sweep in range(setup.first_sweep, setup.sweeps + 1):
         for index, target in enumerate(up, start=1):
             kinds.append(("dwell", sweep, "up", index, target))
@@ -356,6 +386,8 @@ def plan_windows(setup):
         for index, target in enumerate(down, start=1):
             kinds.append(("dwell", sweep, "down", index, target))
         kinds.append(("zero_after", sweep, None, None, None))
+    if setup.closing_silence:
+        kinds.append(("silence_after", None, None, None, None))
     windows = []
     earliest = setup.start_us + (500_000 if setup.silence else RESUMED_ZERO_AFTER_US)
     recordings = 0
@@ -363,6 +395,9 @@ def plan_windows(setup):
         window = Window(kind=kind, sweep=sweep, leg=leg, index=index, target_rpm=target)
         if sweep is not None:
             window.attempt = setup.first_attempt if sweep == setup.first_sweep else 1
+        if kind == "silence_after":
+            # The disarm, 3 s idle and the page after the last zero after, or after the retry.
+            earliest = (windows[-1].end_us if windows else setup.start_us) + SILENCE_AFTER_GAP_US
         duration = ZERO_US if kind.startswith("zero") else setup.dwell_s * 1_000_000
         window.alignment = EDGES[number % len(EDGES)]
         window.start_us = aligned_start(earliest, window.alignment, duration, setup.start_us)
@@ -391,6 +426,11 @@ def choose_values(setup, windows):
     for window in windows:
         if window.kind == "silence":
             window.cell = weighed_counts
+            amperes = 0.030
+        elif window.kind == "silence_after":
+            # Disarmed, as in the silence; the cell where the last zero left it, so its thrust,
+            # reckoned from that zero, is the drift since: none here.
+            window.cell = zero
             amperes = 0.030
         elif window.kind.startswith("zero"):
             # Each zero a little off the one before, as a warming cell drifts.
@@ -470,16 +510,29 @@ def build_streams(setup, windows):
     """**Every sample of every stream, with its time**, before the lines carry them: the HX711's,
     the INA226's, each line's speed, wake and flags, the ESC's packets. Samples a window counts by
     protocol.md's rules get its value and a pattern; samples outside every window get a value far
-    from the nearest window's."""
+    from the nearest window's. The ESC answers only while armed, [armed_us, disarmed_us)."""
     end_us = windows[-1].end_us + 2_000_000
     start_us = setup.start_us
     line_times = numpy.arange(start_us, end_us, LINE_PERIOD_US, dtype=numpy.int64)
     cell_times = numpy.arange(start_us + CELL_PHASE_US, end_us, CELL_PERIOD_US, dtype=numpy.int64)
     ina226_times = numpy.arange(start_us + INA226_PHASE_US, end_us, INA226_PERIOD_US, dtype=numpy.int64)
-    # Arming follows the silence, or the retry when there is none.
-    armed_us = (windows[0].end_us if setup.silence else start_us) + ARMED_AFTER_US
+    # Arming follows the silence, or the retry when there is none; a boot that records only the
+    # silence after never arms: `end_us`, which no stream reaches, stands for never.
+    has_zero_before = any(window.kind == "zero_before" for window in windows)
+    if has_zero_before:
+        armed_us = (windows[0].end_us if setup.silence else start_us) + ARMED_AFTER_US
+    else:
+        armed_us = end_us
+    # The disarm comes in the pass that writes the last zero after's row, a line after its end,
+    # when the silence after follows; otherwise the ESC stays armed to the streams' end, as the
+    # fake always had it.
+    zeros_after = [window for window in windows if window.kind == "zero_after"]
+    if setup.closing_silence and zeros_after:
+        disarmed_us = zeros_after[-1].end_us + LINE_PERIOD_US
+    else:
+        disarmed_us = end_us
     esc_times = line_times - ESC_LEAD_US
-    esc_times = esc_times[esc_times >= armed_us]
+    esc_times = esc_times[(esc_times >= armed_us) & (esc_times < disarmed_us)]
     streams = {
         "line": {"time": line_times},
         "cell": {"time": cell_times},
@@ -543,7 +596,8 @@ def build_streams(setup, windows):
 
     def assign_lines(window, members, inside):
         for number in members:
-            good_values[number] = 0 if line_times[number] < armed_us else 50
+            # Good replies only while the ESC is armed and answering.
+            good_values[number] = 50 if armed_us <= line_times[number] < disarmed_us else 0
         if setup.dry_run:
             # Telemetry stays real in a dry run: the ESC armed, its own zero speed.
             for number in members:
@@ -597,6 +651,7 @@ def build_streams(setup, windows):
     streams["line"]["wake"] = numpy.round(wake_values, 3)
     streams["esc"]["temperature"] = temperature_values
     streams["armed_us"] = armed_us
+    streams["disarmed_us"] = disarmed_us
     return streams
 
 
@@ -675,7 +730,9 @@ def board_means(setup, window, streams, last_zero, parameters):
     if setup.dry_run and window.kind == "dwell":
         # The simulated motor's speed: the target and a little seeded noise.
         means["rpm"] = window.target_rpm * (1.0 + 0.0004 * math.sin(window.start_us))
-    elif setup.dry_run and window.kind != "silence":
+    elif setup.dry_run and window.kind not in ("silence", "silence_after"):
+        # A zero's simulated motor stands still; in either silence the ESC is disarmed, and the
+        # speed stays as the lines give it: none.
         means["rpm"] = 0.0
     wakes = [float(lines["wake"][number]) for number in chosen] if setup.wake else []
     wake_mean, means["wake_deviation_pa"] = decimal_moments(wakes)
@@ -700,11 +757,21 @@ def board_means(setup, window, streams, last_zero, parameters):
 # --- the sound ---------------------------------------------------------------------------------------
 
 
-def recording_signal(setup, window, position, generator):
+def recording_signal(setup, window, position, generator, room):
     """**One recording's samples and its level before the offset**: a 1 kHz tone, a pink noise of
     sines with random phases and a 30 Hz rumble, each on the window's frequency grid, so the
-    filter's steady state is the board's and the level follows from the gains alone."""
+    filter's steady state is the board's and the level follows from the gains alone.
+
+    **The room**: the silence keeps its spectrum and level in `room`, by position; the silence
+    after renders that same spectrum with every sine scaled by 10^(Δ/20), Δ the setup's
+    `room_change_db` there, so its level is exactly Δ above the silence's, and draws nothing from
+    the generator. Without the silence's sound to hand, it draws a silence afresh, scaled alike."""
     frames = setup.dwell_s * SAMPLE_RATE_HZ
+    change_db = setup.room_change_db.get(position, 0.0) if window.kind == "silence_after" else 0.0
+    scale = 10.0 ** (change_db / 20.0)
+    if window.kind == "silence_after" and position in room:
+        kept = room[position]
+        return render(kept["spectrum"] * scale, frames), kept["level"] + change_db
     spectrum = numpy.zeros(frames // 2 + 1, dtype=complex)
     amplitudes = numpy.zeros(frames // 2 + 1)
     bin_hz = SAMPLE_RATE_HZ / frames
@@ -728,11 +795,19 @@ def recording_signal(setup, window, position, generator):
     for bin_number, amplitude in ((tone_bin, tone_amplitude), (rumble_bin, 3000.0)):
         amplitudes[bin_number] = amplitude
         spectrum[bin_number] = (frames / 2.0) * amplitude * numpy.exp(1j * generator.uniform(0.0, 2.0 * math.pi))
-    samples = numpy.fft.irfft(spectrum, frames)
-    samples = numpy.clip(numpy.round(samples), -(2 ** 23), 2 ** 23 - 1).astype(numpy.int64)
     gains = a_weighting_gain(numpy.arange(frames // 2 + 1) * bin_hz)
     mean_square = float(numpy.sum(amplitudes ** 2 / 2.0 * gains ** 2))
-    return samples, 10.0 * math.log10(mean_square) + NOMINAL_DB
+    level = 10.0 * math.log10(mean_square) + NOMINAL_DB
+    if window.kind == "silence":
+        room[position] = {"spectrum": spectrum, "level": level}
+    # Every amplitude scaled by `scale` scales the mean square by its square: + Δ dB exactly.
+    return render(spectrum * scale, frames), level + change_db
+
+
+def render(spectrum, frames):
+    """**A spectrum's samples**, as whole counts within 24 bits: the inverse real FFT, rounded."""
+    samples = numpy.fft.irfft(spectrum, frames)
+    return numpy.clip(numpy.round(samples), -(2 ** 23), 2 ** 23 - 1).astype(numpy.int64)
 
 
 def wav_header(channels, rate_hz, bits, frames):
@@ -869,9 +944,47 @@ def iso_time(setup, seconds_after):
     return moment.strftime("%Y-%m-%dT%H:%M:%S") + f"{sign}{offset // 60:02d}:{offset % 60:02d}"
 
 
-def config_json(setup, identifier, windows, parameters, up, down):
+def room_changes(setup, room, levels):
+    """**Each microphone recorded in both silences**, in points.csv's order: (position, the
+    silence's level, the silence after's), each less the position's offset, unrounded, as the
+    board compares them."""
+    changes = []
+    for position in POSITIONS:
+        if position not in room or position not in levels:
+            continue
+        offset = setup.offsets_db.get(position, 0.0)
+        changes.append((position, room[position]["level"] - offset, levels[position] - offset))
+    return changes
+
+
+def room_noise_member(setup, room, after_levels):
+    """**config.json's `room_noise`**, written last: no listen in the 15 minutes before Start, as
+    the fake never listens; each position's level in the silence and in the silence after, less
+    its offset, to 0.001 dB, null for one not recorded; and their floor, the energy mean of the
+    two, null where either is missing."""
+    silence = {}
+    silence_after = {}
+    floor = {}
+    for position in POSITIONS:
+        offset = setup.offsets_db.get(position, 0.0)
+        before = room[position]["level"] - offset if position in room else None
+        after = after_levels[position] - offset if position in after_levels else None
+        silence[position] = round(before, 3) if before is not None else None
+        silence_after[position] = round(after, 3) if after is not None else None
+        if before is not None and after is not None:
+            # 10 lg((10^(a/10) + 10^(b/10)) / 2): the two windows' sound taken together.
+            mean_power = (10.0 ** (before / 10.0) + 10.0 ** (after / 10.0)) / 2.0
+            floor[position] = round(10.0 * math.log10(mean_power), 3)
+        else:
+            floor[position] = None
+    return {"listen_dba": {position: None for position in POSITIONS}, "listen_age_s": None,
+            "silence_dba": silence, "silence_after_dba": silence_after, "floor_dba": floor}
+
+
+def config_json(setup, identifier, windows, parameters, up, down, room_noise=None):
     """**The experiment's config.json**: the device's keys with the values it ran with, then the
-    experiment's own (protocol.md, "config.json"; the crate's json.rs)."""
+    experiment's own (protocol.md, "config.json"; the crate's json.rs). With the silence after,
+    `progress.silence_after_kept` and `room_noise` too; without, as a firmware before it wrote."""
     calibrated = setup.cell and setup.calibrated
     duration_s = (windows[-1].end_us - setup.start_us) / 1e6
     epoch = setup.started - datetime.timedelta(minutes=setup.utc_offset_min)
@@ -881,7 +994,12 @@ def config_json(setup, identifier, windows, parameters, up, down):
         propeller = {"id": setup.name, "diameter_mm": 100, "blades": 2, "mass_g": None, "material": "PLA",
                      "layer_strength_mpa": None, "density_g_cm3": None, "weighed_mass_g": 3.021,
                      "strength_limit_rpm": 14853.07}
-    return {
+    progress = {"silence_kept": "yes"}
+    if setup.closing_silence:
+        progress["silence_after_kept"] = "yes"
+    progress.update({"sweeps_done": setup.sweeps, "sweep": setup.sweeps, "attempt": 1,
+                     "recordings": sum(1 for window in windows if window.records())})
+    config = {
         "parameters": {
             "pole_pairs": parameters["pole_pairs"], "shunt_milliohm": parameters["shunt_milliohm"],
             "throttle_margin": 1.2, "kp": 0.05, "ki": 0.5, "ramp_up_rpm_per_s": 2000,
@@ -925,8 +1043,7 @@ def config_json(setup, identifier, windows, parameters, up, down):
                   "dwell_s": setup.dwell_s, "sweeps": setup.sweeps, "speed_cap_rpm": round(setup.top_rpm * 1.03, 2),
                   "points_from": None, "up_points": len(up), "down_points": len(down)},
         "base": setup.base,
-        "progress": {"sweeps_done": setup.sweeps, "sweep": setup.sweeps, "attempt": 1,
-                     "recordings": sum(1 for window in windows if window.records())},
+        "progress": progress,
         "stops": [],
         "wake_sensor": "SDP810-500Pa" if setup.wake else None,
         "wake_scale": 60 if setup.wake else None,
@@ -935,6 +1052,10 @@ def config_json(setup, identifier, windows, parameters, up, down):
         "room_sensors": ["BMP280", "SHT45"],
         "microphones": list(setup.microphones),
     }
+    if room_noise is not None:
+        # Last, after `microphones`, as the crate's json.rs writes it.
+        config["room_noise"] = room_noise
+    return config
 
 
 def readme_text(identifier, dry_run):
@@ -951,11 +1072,13 @@ def readme_text(identifier, dry_run):
     lines.append("Files")
     for name, meaning in (("README.txt", "this file"), ("config.json", "the device's keys and the experiment's own"),
                           ("telemetry.csv", "every telemetry line"),
-                          ("points.csv", "one row per dwell, per zero and for the silence: the board's means and levels"),
+                          ("points.csv", "one row per dwell, per zero and for each silence: the board's means and "
+                                         "levels"),
                           ("index.csv", "one row per recorded file, added once the file is whole"),
                           ("events.csv", "commands with their clients, replies, stops, warnings, events and notes"),
-                          ("audio/", "one WAV file per dwell and microphone, and the silence's"),
-                          ("vibration/", "one WAV file per dwell, and the silence's; none without the vibration sensor")):
+                          ("audio/", "one WAV file per dwell and microphone, and each silence's"),
+                          ("vibration/", "one WAV file per dwell, and each silence's; none without the vibration "
+                                         "sensor")):
         lines.append(f"  {name:<14}{meaning}")
     return "\n".join(lines) + "\n"
 
@@ -999,10 +1122,12 @@ def telemetry_rows(setup, windows, streams):
         top_window = max(dwells, key=lambda window: window.target_rpm)
     rows = []
     armed_us = streams["armed_us"]
+    disarmed_us = streams["disarmed_us"]
     for number, time_us in enumerate(line_times.tolist()):
         window = nearest_window(windows, time_us)
-        running = window.kind == "dwell" and time_us >= armed_us and not setup.dry_run
-        state = "idle" if time_us < armed_us else ("run" if running else "armed")
+        armed = armed_us <= time_us < disarmed_us
+        running = window.kind == "dwell" and armed and not setup.dry_run
+        state = "idle" if not armed else ("run" if running else "armed")
         target = window.target_rpm if running else None
         throttle = round(window.target_rpm * 0.084) if running else 0
         good = int(streams["line"]["good"][number])
@@ -1060,8 +1185,25 @@ def mark_flags(windows, streams):
     streams["flags"] = flags
 
 
-def events_rows(setup, windows, identifier):
-    """**events.csv**: the commands and lines an experiment's events tap would keep, a few of each."""
+def room_warning_words(changes):
+    """**The `room_changed` warning's text**, as the crate words it: one part per microphone
+    changed by more than 3 dB, its levels to 0.1 dB. None when no microphone changed."""
+    parts = []
+    for position, before, after in changes:
+        change = after - before
+        if abs(change) <= ROOM_CHANGE_DB:
+            continue
+        direction = "louder" if change > 0 else "quieter"
+        parts.append(f"the {position} microphone {abs(change):.1f} dB {direction}, {before:.1f} to {after:.1f} dB(A)")
+    if not parts:
+        return None
+    return ("the room changed between the silence and the silence after: " + ", ".join(parts)
+            + "; equipment started or stopped nearby? The room's floor, their energy mean, held at neither end")
+
+
+def events_rows(setup, windows, identifier, changes=()):
+    """**events.csv**: the commands and lines an experiment's events tap would keep, a few of each;
+    the `room_changed` warning when `changes` says the room changed."""
     start_us = setup.start_us
     rows = [[start_us - 400_000, "browser1", "command", f"experiment set name={setup.name} dwell_s={setup.dwell_s}"],
             [start_us - 390_000, "browser1", "reply", f"ok experiment set name={setup.name} dwell_s={setup.dwell_s}"],
@@ -1070,16 +1212,28 @@ def events_rows(setup, windows, identifier):
             [start_us + 10, "browser1", "reply", f"ok experiment start id={identifier}"]]
     if setup.silence:
         rows.append([windows[0].start_us, "", "event",
-                     f"event time_us={windows[0].start_us} kind=silence text=the silence, 5 s"])
+                     f"event time_us={windows[0].start_us} kind=silence text=the silence, {setup.dwell_s} s"])
     for window in windows:
         if window.kind == "dwell":
             time_us = window.start_us - 1_000_000
             rows.append([time_us, "", "event", f"event time_us={time_us} kind=point text=sweep {window.sweep}, "
                                                f"{window.leg} leg, point {window.index}, {window.target_rpm} RPM"])
-    note_us = windows[2].end_us + 100_000
-    rows.append([note_us, "browser1", "note", "experiment note text=door shut, fan off, \"quiet\" room"])
-    warning_us = windows[3].end_us + 200_000
-    rows.append([warning_us, "", "warning", f"warning time_us={warning_us} code=card_slow text=a write took 612 ms"])
+        if window.kind == "silence_after":
+            rows.append([window.start_us, "", "event", f"event time_us={window.start_us} kind=silence text=the "
+                                                       f"silence after the sweeps, {setup.dwell_s} s"])
+            words = room_warning_words(changes)
+            if words is not None:
+                # In the pass that keeps the silence after's row, its window ended.
+                warning_us = window.end_us + 50_000
+                rows.append([warning_us, "", "warning", f"warning time_us={warning_us} code=room_changed text={words}"])
+    # A note and a slow write early in the run; a boot that records only the silence after has
+    # no such moments.
+    if len(windows) > 3:
+        note_us = windows[2].end_us + 100_000
+        rows.append([note_us, "browser1", "note", "experiment note text=door shut, fan off, \"quiet\" room"])
+        warning_us = windows[3].end_us + 200_000
+        rows.append([warning_us, "", "warning",
+                     f"warning time_us={warning_us} code=card_slow text=a write took 612 ms"])
     done_us = windows[-1].end_us + 100_000
     rows.append([done_us, "", "event", f"event time_us={done_us} kind=done text={identifier}"])
     # The tap appends rows as the lines go out: in time order.
@@ -1087,11 +1241,15 @@ def events_rows(setup, windows, identifier):
     return rows
 
 
-def make_experiment(parent, setup=None):
+def make_experiment(parent, setup=None, room=None):
     """**Write one experiment's folder under `parent`** and say what it holds. `parent/<id>/` must
-    not exist yet."""
+    not exist yet. `room` is the silence's sound from an earlier boot (`Made.room`), for a run
+    resumed after it, which compares its silence after with that silence as the board compares
+    with config.json's levels read back."""
     if setup is None:
         setup = Setup()
+    # A copy: this run's silence fills it, never the caller's.
+    room = dict(room) if room else {}
     identifier = experiment_id(setup)
     folder = os.path.join(parent, identifier)
     os.makedirs(os.path.join(folder, "audio"))
@@ -1114,6 +1272,9 @@ def make_experiment(parent, setup=None):
     last_zero = None
     sweep_zero_means = []
     counter = 1000
+    # The silence after's levels, and the room's comparison, once it is recorded.
+    after_levels = {}
+    changes = []
     for window_number, window in enumerate(windows):
         means = board_means(setup, window, streams, last_zero, parameters)
         flags = []
@@ -1130,18 +1291,17 @@ def make_experiment(parent, setup=None):
                 if (max(sweep_zero_means) - min(sweep_zero_means)) / abs(counts_per_gram) > 0.1:
                     flags.append("zero_drift")
                 sweep_zero_means = [means["cell_mean"]]
-        if setup.dry_run:
-            flags.append("dry_run")
         # The recordings: each position's file and level; the vibration's.
         levels = {}
         vibration = None
         if window.records():
-            # Attempt k + 1 is retry k, after the sweep (the crate's files.rs, decision D3).
+            # Attempt k + 1 is retry k, after the sweep (the crate's files.rs, decision D3); each
+            # silence is named by its kind, so the silence after never takes the silence's names.
             retry = f"_retry{window.attempt - 1}" if window.attempt and window.attempt > 1 else ""
-            stem = ("silence" if window.kind == "silence"
+            stem = (window.kind if window.kind in ("silence", "silence_after")
                     else f"sweep{window.sweep}{retry}_{window.leg}_{window.index:02d}")
             for position in setup.microphones:
-                samples, level = recording_signal(setup, window, position, generator)
+                samples, level = recording_signal(setup, window, position, generator, room)
                 name = f"audio/{stem}_{position}.wav"
                 write_audio(os.path.join(folder, name), samples)
                 files.append(name)
@@ -1155,6 +1315,15 @@ def make_experiment(parent, setup=None):
                 write_vibration(os.path.join(folder, name), axes, counts, VIBRATION_RATE_HZ)
                 files.append(name)
                 index.append(index_row(setup, window, name, "vibration", means["rpm"]))
+        if window.kind == "silence_after":
+            # The board compares its unrounded levels, less the offsets, with the silence's.
+            after_levels = levels
+            changes = room_changes(setup, room, levels)
+            if any(abs(after - before) > ROOM_CHANGE_DB for _, before, after in changes):
+                flags.append("room_changed")
+        # The flags in the crate's order: room_changed before dry_run.
+        if setup.dry_run:
+            flags.append("dry_run")
         means["levels"] = levels
         means["vibration"] = vibration
         means["flags"] = flags
@@ -1173,15 +1342,16 @@ def make_experiment(parent, setup=None):
     with open(os.path.join(folder, "telemetry.csv"), "w", newline="") as file:
         file.write(csv_text([list(TELEMETRY_KEYS)] + telemetry_rows(setup, windows, streams)))
     with open(os.path.join(folder, "events.csv"), "w", newline="") as file:
-        file.write(csv_text([["time_us", "client", "kind", "text"]] + events_rows(setup, windows, identifier)))
+        file.write(csv_text([["time_us", "client", "kind", "text"]] + events_rows(setup, windows, identifier, changes)))
+    room_noise = room_noise_member(setup, room, after_levels) if setup.closing_silence else None
     with open(os.path.join(folder, "config.json"), "w") as file:
-        json.dump(config_json(setup, identifier, windows, parameters, up, down), file, indent=2)
+        json.dump(config_json(setup, identifier, windows, parameters, up, down, room_noise), file, indent=2)
         file.write("\n")
     with open(os.path.join(folder, "README.txt"), "w") as file:
         file.write(readme_text(identifier, setup.dry_run))
     files += ["README.txt", "config.json", "events.csv", "index.csv", "points.csv", "telemetry.csv"]
     return Made(id=identifier, folder=folder, setup=setup, windows=windows, means=expected_means,
-                levels=expected_levels, files=sorted(files), boots=[0] * len(windows))
+                levels=expected_levels, files=sorted(files), boots=[0] * len(windows), room=room)
 
 
 def read_rows(path):
@@ -1197,16 +1367,28 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
     reset falls between that window's points.csv row and its lines, so its closing lines are lost
     too. At boot the recovery writes the `boot` row and `event kind=interrupted`; `retry_us` into
     boot 2, Retry by id runs the interrupted sweep again from a zero before of its own as its next
-    attempt, then the sweeps after it, every time boot 2's own uptime. Each boot's means and levels
-    are known as `make_experiment` knows them; `Made.boots` says each window's boot."""
+    attempt, then the sweeps after it, every time boot 2's own uptime. A reset in the silence after
+    has every sweep run: boot 2 records the silence after alone, the ESC never armed, and compares
+    it with boot 1's silence. Each boot's means and levels are known as `make_experiment` knows
+    them; `Made.boots` says each window's boot."""
     setup = dataclasses.replace(setup, attempt_column=True)
     work = os.path.join(parent, ".boots")
     first = make_experiment(os.path.join(work, "1"), setup)
     interrupted = first.windows[completed]
-    sweep = interrupted.sweep or 1
-    attempt = (interrupted.attempt or 1) + 1
-    second = make_experiment(os.path.join(work, "2"), dataclasses.replace(
-        setup, start_us=retry_us, silence=False, first_sweep=sweep, first_attempt=attempt, seed=setup.seed + 7))
+    if interrupted.kind == "silence_after":
+        # Every sweep ran: the sequence keeps the last sweep's place, and records the silence after.
+        attempt = first.windows[completed - 1].attempt or 1
+        retry_words = "the silence after, as none was kept"
+        resumed = dataclasses.replace(setup, start_us=retry_us, silence=False, first_sweep=setup.sweeps + 1,
+                                      first_attempt=1, seed=setup.seed + 7)
+    else:
+        sweep = interrupted.sweep or 1
+        attempt = (interrupted.attempt or 1) + 1
+        retry_words = f"sweep {sweep} of {setup.sweeps}, attempt {attempt}"
+        resumed = dataclasses.replace(setup, start_us=retry_us, silence=False, first_sweep=sweep,
+                                      first_attempt=attempt, seed=setup.seed + 7)
+    # Boot 2 compares its silence after with boot 1's silence, as the board does with config.json's.
+    second = make_experiment(os.path.join(work, "2"), resumed, room=first.room)
     kept = first.windows[:completed]
     last = kept[-1]
     flushed_us = last.end_us - 10_000 if lose_closing_lines else last.end_us + 1_000_000
@@ -1243,20 +1425,27 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
     recovery = [[1_200_000, "", "boot", f"boot protocol=1 firmware={FIRMWARE} reset_reason=brownout"],
                 [1_300_000, "", "event", f"event time_us=1300000 kind=interrupted text={first.id}"],
                 [retry_us - 100_000, "browser1", "command", f"experiment retry id={first.id} inspected=yes"],
-                [retry_us, "", "event", f"event time_us={retry_us} kind=retry text=sweep {sweep} of {setup.sweeps}, "
-                                        f"attempt {attempt}, after a reset"]]
+                [retry_us, "", "event", f"event time_us={retry_us} kind=retry text={retry_words}, after a reset"]]
     # Boot 2's own run, without the commands and the start event of a Start it never had.
     boot_2 = [row for row in read_rows(os.path.join(second.folder, "events.csv"))[1:]
               if int(row[0]) >= retry_us and "kind=start" not in row[3] and row[2] not in ("command", "reply")]
     with open(os.path.join(folder, "events.csv"), "w", newline="") as file:
         file.write(csv_text([events[0]] + boot_1 + recovery + boot_2))
-    # config.json, as the run left it at its end.
+    # config.json, as the run left it at its end: boot 1's, with boot 2's end, progress and room.
     with open(os.path.join(first.folder, "config.json")) as file:
         config = json.load(file)
     with open(os.path.join(second.folder, "config.json")) as file:
-        config["finished"] = json.load(file)["finished"]
-    config["progress"] = {"sweeps_done": setup.sweeps, "sweep": setup.sweeps, "attempt": attempt,
-                          "recordings": sum(1 for window in kept + second.windows if window.records())}
+        second_config = json.load(file)
+    config["finished"] = second_config["finished"]
+    progress = {"silence_kept": "yes"}
+    if setup.closing_silence:
+        progress["silence_after_kept"] = "yes"
+    progress.update({"sweeps_done": setup.sweeps, "sweep": setup.sweeps, "attempt": attempt,
+                     "recordings": sum(1 for window in kept + second.windows if window.records())})
+    config["progress"] = progress
+    if "room_noise" in second_config:
+        # Boot 2 compared its silence after with boot 1's silence, which its room_noise holds.
+        config["room_noise"] = second_config["room_noise"]
     with open(os.path.join(folder, "config.json"), "w") as file:
         json.dump(config, file, indent=2)
         file.write("\n")
@@ -1271,7 +1460,7 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
     for walked, _, names in os.walk(folder):
         files += [os.path.relpath(os.path.join(walked, name), folder).replace(os.sep, "/") for name in names]
     return Made(id=first.id, folder=folder, setup=setup, windows=kept + second.windows, means=means, levels=levels,
-                files=sorted(files), boots=[0] * len(kept) + [1] * len(second.windows))
+                files=sorted(files), boots=[0] * len(kept) + [1] * len(second.windows), room=first.room)
 
 
 def written_order(setup, windows):
@@ -1474,16 +1663,25 @@ def main(arguments=None):
     parser.add_argument("--with-base", action="store_true", help="a baseline too, named as the base")
     parser.add_argument("--pack", help="also write a ZIP of the experiment(s), as the board packs")
     parser.add_argument("--reset-after", type=int,
-                        help="a reset after this many windows (the silence counts), then Retry by id")
+                        help="a reset after this many windows (the silence counts), then Retry by id; one fewer "
+                             "than the windows puts the reset in the silence after, the last")
     parser.add_argument("--retry-at", type=float, default=30.0,
                         help="with --reset-after: boot 2's uptime at the retry, in seconds (default 30)")
+    parser.add_argument("--no-closing-silence", action="store_true",
+                        help="no silence after the sweeps, as a firmware before it wrote the folder")
+    parser.add_argument("--room-change", type=float, default=0.0, metavar="DB",
+                        help="the silence after this many dB louder than the silence at every microphone "
+                             "(negative: quieter); past 3 dB its row is flagged room_changed")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args(arguments)
+    # The same change at every position; a missing position would be 0 dB.
+    room_change_db = {position: options.room_change for position in POSITIONS}
     setup = Setup(name=options.name, kind=options.kind, dry_run=options.dry_run,
                   microphones=tuple(word for word in options.microphones.split(",") if word),
                   cell=not options.no_cell, wake=not options.no_wake, esc_telemetry=not options.no_esc_telemetry,
                   vibration=options.vibration, sweeps=options.sweeps, dwell_s=options.dwell,
-                  attempt_column=options.attempt_column, zero_rule=options.zero_rule, seed=options.seed)
+                  attempt_column=options.attempt_column, zero_rule=options.zero_rule, seed=options.seed,
+                  closing_silence=not options.no_closing_silence, room_change_db=room_change_db)
     os.makedirs(options.folder, exist_ok=True)
     folders = []
     if options.with_base:

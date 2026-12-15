@@ -37,14 +37,14 @@ mod fixtures;
 use experiment::plan;
 use experiment::plant::Plant;
 use experiment::sequence::{
-    Begin, Sequence, AFTER_COAST_US, PASS_SLACK_US, SCREEN_WAIT_US, SPEED_CAP_SHARE,
-    WINDOW_DELAY_US,
+    Begin, Sequence, AFTER_COAST_US, AFTER_DISARM_US, PASS_SLACK_US, SCREEN_WAIT_US,
+    SPEED_CAP_SHARE, WINDOW_DELAY_US,
 };
 use experiment::{
-    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed, Order,
-    Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RoomRead, RunParameters,
-    Save, Setup, SoundBlock, SoundLevel, Source, SpeedSample, Stop, StopReason, StopRecord,
-    Telemetry, VibrationSummary, WaitReason, WatchRule, Window, WindowKind,
+    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed,
+    Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord,
+    RoomRead, RunParameters, Save, Setup, SoundBlock, SoundLevel, Source, SpeedSample, Stop,
+    StopReason, StopRecord, Telemetry, VibrationSummary, WaitReason, WatchRule, Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -122,6 +122,7 @@ struct CardConfig {
     stops: Vec<StopRecord>,
     microphones: Vec<Position>,
     weighed_mass_g: Option<f64>,
+    room_noise: experiment::RoomNoiseRecord,
 }
 
 impl CardConfig {
@@ -132,6 +133,7 @@ impl CardConfig {
             stops: Vec::new(),
             microphones: parameters.positions(),
             weighed_mass_g: None,
+            room_noise: experiment::RoomNoiseRecord::default(),
         }
     }
 }
@@ -169,6 +171,9 @@ struct Bench {
     thrust_offset_g: f64,
     /// A microphone that reads only zeros.
     silent: Vec<Position>,
+    /// How much louder each position hears the room in the silence after than in the silence,
+    /// in dB, in `Position::ALL`'s order.
+    room_change_db: [f32; 3],
     /// The card's speed, and when it fails.
     card_bytes_per_second: f64,
     card_fails_at_us: Option<i64>,
@@ -205,12 +210,13 @@ impl Bench {
             resume,
             stops: Vec::new(),
             weighed_mass_g: None,
+            room_noise: RoomNoiseRecord::default(),
         })
     }
 
     /// **A bench for Retry by id after a reset**, a new boot from 0, resumed from what the card's
-    /// config.json held: its progress, its stops, its weighed mass, and only the microphones it
-    /// lists, as the firmware hands them over.
+    /// config.json held: its progress, its stops, its weighed mass, its `room_noise`, and only the
+    /// microphones it lists, as the firmware hands them over.
     fn resumed(setup: Setup, parameters: RunParameters, card: &CardConfig) -> Bench {
         let mut microphones = Vec::new();
         for microphone in &parameters.microphones {
@@ -230,6 +236,7 @@ impl Bench {
             resume: Some(card.progress),
             stops: card.stops.clone(),
             weighed_mass_g: card.weighed_mass_g,
+            room_noise: card.room_noise,
         })
     }
 
@@ -264,6 +271,7 @@ impl Bench {
             thrust_per_rpm_squared: THRUST_PER_RPM_SQUARED,
             thrust_offset_g: 0.0,
             silent: Vec::new(),
+            room_change_db: [0.0; 3],
             card_bytes_per_second: CARD_BYTES_PER_SECOND,
             card_fails_at_us: None,
             draw_us: Some(DRAW_US),
@@ -573,7 +581,8 @@ impl Bench {
         }
     }
 
-    /// **The recordings of the window ordered**, 30 ms after its end.
+    /// **The recordings of the window ordered**, 30 ms after its end: each microphone at 65 dB,
+    /// the room changed by `room_change_db` in the silence after.
     fn recordings_back(&mut self) -> Option<RecordingsBack> {
         let back_us = match &self.recording {
             Some((window, _, _)) => window.end_us + RECORDINGS_BACK_US,
@@ -582,15 +591,19 @@ impl Bench {
         if self.now_us < back_us {
             return None;
         }
-        let (_, microphones, vibration) = match self.recording.take() {
+        let (window, microphones, vibration) = match self.recording.take() {
             Some(recording) => recording,
             None => return None,
         };
         let mut sound = Vec::new();
         for position in microphones {
+            let room_change_db = match window.kind {
+                WindowKind::SilenceAfter => self.room_change_db[position.index()],
+                _ => 0.0,
+            };
             let level_db = match self.silent.contains(&position) {
                 true => None,
-                false => Some(65.0),
+                false => Some(65.0 + room_change_db),
             };
             sound.push(SoundLevel {
                 position,
@@ -691,6 +704,7 @@ impl Bench {
                     stops: self.sequence.stops().to_vec(),
                     microphones: self.sequence.microphones().to_vec(),
                     weighed_mass_g: self.sequence.weighed_mass_g(),
+                    room_noise: self.sequence.room_noise(),
                 };
                 self.config_writes.push((job, written));
             }
@@ -716,10 +730,16 @@ impl Bench {
         self.orders.push((now_us, order));
     }
 
-    /// **A stop, as motor.rs makes one**: zero throttle, the coast, the count, the last stop.
+    /// **A stop, as motor.rs makes one**: zero throttle, the coast, the count, the last stop; an
+    /// idle motor stays idle, as motor.rs leaves it.
     fn motor_stop(&mut self, reason: StopReason, value: &str) {
         self.plant.stop();
-        self.state = MotorState::Stopped;
+        self.state = match self.state {
+            MotorState::Idle => MotorState::Idle,
+            MotorState::Arming | MotorState::Armed | MotorState::Run | MotorState::Stopped => {
+                MotorState::Stopped
+            }
+        };
         self.arming_until_us = None;
         self.stops += 1;
         self.last_stop = Some(Stop {
@@ -987,6 +1007,7 @@ fn window_words(kind: &WindowKind) -> String {
             point.index,
             point.target_rpm
         ),
+        WindowKind::SilenceAfter => "silence_after".to_string(),
     }
 }
 
@@ -1078,8 +1099,8 @@ fn is_stopped_page(order: &Order) -> bool {
 
 /// **protocol.md's 100 mm example, step by step**: the silence, the arming, the zero before, 12
 /// dwells up from 3,000 to 14,000 RPM, the zero at the turn, 11 down from 13,500 to 3,500, the
-/// zero after, done -- every window its length, every invariant held, the duration near the
-/// plan's, the card released once at the end.
+/// zero after, the ESC disarmed, the silence after, done -- every window its length, every
+/// invariant held, the duration near the plan's, the card released once at the end.
 #[test]
 fn the_example_runs_its_steps_in_order() {
     let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
@@ -1088,13 +1109,15 @@ fn the_example_runs_its_steps_in_order() {
 
     let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
     expected.extend(sweep_words(1, 1, &example_up(), &down_from(14_000.0)));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
 
-    // Every window its length: a dwell's 10 s, a zero's 5 s; the recordings numbered from 1.
+    // Every window its length: a silence's and a dwell's 10 s, a zero's 5 s; the recordings
+    // numbered from 1, the silence after the last.
     let mut recording = 0;
     for (_, window) in &bench.windows {
         match window.kind {
-            WindowKind::Silence | WindowKind::Dwell(_) => {
+            WindowKind::Silence | WindowKind::Dwell(_) | WindowKind::SilenceAfter => {
                 assert_eq!(window.duration_us(), 10 * SECOND_US);
                 recording += 1;
                 assert_eq!(window.recording, Some(recording));
@@ -1105,37 +1128,40 @@ fn the_example_runs_its_steps_in_order() {
             }
         }
     }
-    assert_eq!(recording, 24);
+    assert_eq!(recording, 25);
 
     // The events, in order.
     let mut kinds = vec![EventKind::Start, EventKind::Silence, EventKind::Sweep];
     kinds.extend([EventKind::Point; 12]);
     kinds.push(EventKind::Turn);
     kinds.extend([EventKind::Point; 11]);
+    kinds.push(EventKind::Silence);
     kinds.push(EventKind::Done);
     assert_eq!(bench.event_kinds(), kinds);
 
     // A row per window, none flagged; a dwell line per dwell; a save per recording, each with
     // the three microphones and the vibration sensor, under protocol.md's names.
     let rows = bench.rows();
-    assert_eq!(rows.len(), 27);
+    assert_eq!(rows.len(), 28);
     for row in &rows {
         assert!(row.flags.is_empty(), "{:?}", row.flags);
     }
     assert_eq!(bench.count(is_dwell_line), 23);
     let saves = bench.saves();
-    assert_eq!(saves.len(), 24);
+    assert_eq!(saves.len(), 25);
     for save in &saves {
         assert_eq!(save.files.len(), 4);
     }
     assert_eq!(saves[0].files[0].row.file, "audio/silence_top.wav");
     assert_eq!(saves[0].files[3].row.file, "vibration/silence.wav");
-    // The silence's, then the up leg's twelve, then the down leg's.
+    // The silence's, then the up leg's twelve, then the down leg's, then the silence after's.
     assert_eq!(saves[6].files[1].row.file, "audio/sweep1_up_06_plane.wav");
     assert_eq!(
         saves[12 + 7].files[1].row.file,
         "audio/sweep1_down_07_plane.wav"
     );
+    assert_eq!(saves[24].files[0].row.file, "audio/silence_after_top.wav");
+    assert_eq!(saves[24].files[3].row.file, "vibration/silence_after.wav");
 
     // The dwells' means: each speed within ±0.5 % of its target, thrust from the zero line.
     for row in &rows {
@@ -1155,7 +1181,8 @@ fn the_example_runs_its_steps_in_order() {
         None => panic!("the silence did not weigh the propeller"),
     }
 
-    // The motor: armed once with the cap at the top × 1.03, disarmed once at the end.
+    // The motor: armed once with the cap at the top × 1.03, disarmed once, in the pass of the
+    // zero after's row, before the silence after.
     let mut arms = Vec::new();
     for (_, order) in &bench.orders {
         if let Order::Arm {
@@ -1172,6 +1199,10 @@ fn the_example_runs_its_steps_in_order() {
     assert!((arms[0].0 - 14_420.0).abs() < 0.01);
     assert!(!arms[0].1);
     assert_eq!(bench.count(|order| *order == Order::Disarm), 1);
+    let disarmed_us = bench
+        .first_after(0, |order| *order == Order::Disarm)
+        .expect("disarmed");
+    assert_eq!(bench.first_after(0, is_zero_after_row), Some(disarmed_us));
     assert_eq!(bench.count(|order| *order == Order::RemoveMarker), 1);
     assert_eq!(bench.count(|order| *order == Order::HoldCard), 0);
     assert_eq!(bench.count(|order| *order == Order::ReleaseCard), 1);
@@ -1185,10 +1216,11 @@ fn the_example_runs_its_steps_in_order() {
         bench.sequence.progress(),
         Progress {
             silence_kept: true,
+            silence_after_kept: true,
             sweeps_done: 1,
             sweep: 1,
             attempt: 1,
-            recordings: 24,
+            recordings: 25,
         }
     );
     assert!(bench.sequence.stops().is_empty());
@@ -1207,7 +1239,8 @@ fn the_example_runs_its_steps_in_order() {
         assert!(bench.phases.contains(&Some(phase)), "{phase:?}");
     }
 
-    // The duration near the plan's estimate, which protocol.md puts at about 6.5 minutes.
+    // The duration, to `event kind=done`, near the plan's estimate, which protocol.md puts at
+    // about 7 minutes.
     let planned = plan::plan(
         &fixtures::the_100_mm_example(),
         &fixtures::calibrated(),
@@ -1215,8 +1248,14 @@ fn the_example_runs_its_steps_in_order() {
     )
     .expect("the example's plan");
     let done_us = bench
-        .first_after(0, |order| *order == Order::Disarm)
-        .expect("disarmed");
+        .first_after(0, |order| match order {
+            Order::Event {
+                kind: EventKind::Done,
+                ..
+            } => true,
+            _ => false,
+        })
+        .expect("done");
     let minutes = done_us as f32 / 60e6;
     assert!(
         (minutes - planned.minutes()).abs() < planned.minutes() * 0.15,
@@ -1229,6 +1268,17 @@ fn the_example_runs_its_steps_in_order() {
 fn is_dwell_line(order: &Order) -> bool {
     match order {
         Order::DwellLine(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether an order is a zero after's points.csv row.
+fn is_zero_after_row(order: &Order) -> bool {
+    match order {
+        Order::PointsRow(row) => match row.window.kind {
+            WindowKind::ZeroAfter { .. } => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -1254,7 +1304,7 @@ fn place_of(kinds: &[EventKind], kind: EventKind) -> Option<usize> {
 
 /// **Two sweeps share the zero between them**: the first sweep's zero after starts the second,
 /// which climbs from its first point again; one arming; config.json written before each save, at
-/// the second sweep's start and at the end.
+/// the second sweep's start and at the disarming before the silence after.
 #[test]
 fn two_sweeps_share_the_zero_between_them() {
     let mut setup = fixtures::the_100_mm_example();
@@ -1266,6 +1316,7 @@ fn two_sweeps_share_the_zero_between_them() {
     let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
     expected.extend(sweep_words(1, 1, &example_up(), &down_from(14_000.0)));
     expected.extend(sweep_words(2, 1, &example_up(), &down_from(14_000.0)));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
     let mut sweeps = 0;
     for kind in bench.event_kinds() {
@@ -1275,9 +1326,10 @@ fn two_sweeps_share_the_zero_between_them() {
     }
     assert_eq!(sweeps, 2);
     assert_eq!(bench.count(is_arm), 1);
-    assert_eq!(bench.saves().len(), 47);
-    // Before each of the 47 saves, at the second sweep's start, and at the run's end.
-    assert_eq!(bench.count(|order| *order == Order::WriteConfig), 47 + 2);
+    assert_eq!(bench.saves().len(), 48);
+    // Before each of the 48 saves, at the second sweep's start, and at the disarming; the end's
+    // is the silence after's save's, in the same pass.
+    assert_eq!(bench.count(|order| *order == Order::WriteConfig), 48 + 2);
     assert_eq!(bench.sequence.progress().sweeps_done, 2);
     assert_eq!(bench.sequence.state(), ExperimentState::Done);
 }
@@ -1301,6 +1353,7 @@ fn the_range_rule_turns_the_up_leg_mid_ramp() {
     let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
     expected.extend(sweep_words(1, 1, up, &down));
     expected.extend(sweep_words(2, 1, up, &down));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
 
     // The range event, then the turn; the zero at the turn carries in_range, as the point that
@@ -1336,7 +1389,12 @@ fn the_range_rule_before_the_first_dwell_flags_the_zero_after() {
     bench.assert_no_card_job_in_a_window();
     assert_eq!(
         bench.window_words(),
-        ["silence", "zero_before 1/1", "zero_after 1/1"]
+        [
+            "silence",
+            "zero_before 1/1",
+            "zero_after 1/1",
+            "silence_after"
+        ]
     );
     let kinds = bench.event_kinds();
     match (
@@ -1389,6 +1447,7 @@ fn the_range_rule_in_a_dwell_finishes_the_dwell() {
     }
     let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
     expected.extend(sweep_words(1, 1, &example_up()[..8], &down_from(10_000.0)));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
 }
 
@@ -1519,6 +1578,7 @@ fn retry_runs_the_sweep_again_as_its_next_attempt() {
     }
     expected.push("zero_before 1/2".to_string());
     expected.extend(sweep_words(1, 2, &example_up(), &down_from(14_000.0)));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
     let saves = bench.saves();
     let retried = &saves[7];
@@ -1686,6 +1746,7 @@ fn an_arming_that_fails_waits_without_an_inspection() {
         &[3000.0, 4000.0, 5000.0],
         &[4500.0, 3500.0],
     ));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
 }
 
@@ -1701,7 +1762,7 @@ fn a_slow_card_stretches_the_settle_never_a_window() {
     assert!(bench.phases.contains(&Some(Phase::Save)));
     for (_, window) in &bench.windows {
         let expected_us = match window.kind {
-            WindowKind::Silence | WindowKind::Dwell(_) => 10 * SECOND_US,
+            WindowKind::Silence | WindowKind::Dwell(_) | WindowKind::SilenceAfter => 10 * SECOND_US,
             _ => 5 * SECOND_US,
         };
         assert_eq!(window.duration_us(), expected_us);
@@ -1808,7 +1869,7 @@ fn a_silent_microphone_is_left_out_for_the_run() {
         {
             match window.kind {
                 WindowKind::Silence => assert_eq!(microphones, &Position::ALL.to_vec()),
-                WindowKind::Dwell(_) => {
+                WindowKind::Dwell(_) | WindowKind::SilenceAfter => {
                     assert_eq!(microphones, &vec![Position::Plane, Position::Bottom])
                 }
                 _ => assert!(microphones.is_empty()),
@@ -1889,9 +1950,9 @@ fn a_page_never_drawn_holds_a_window_back_half_a_second() {
                 asked_us + SCREEN_WAIT_US + PASS_SLACK_US + WINDOW_DELAY_US
             );
         }
-        // The silence and the five dwells, each asked for once.
-        assert_eq!(recordings, 6, "{pass_us}");
-        assert_eq!(bench.pages.len(), 6, "{pass_us}");
+        // The two silences and the five dwells, each asked for once.
+        assert_eq!(recordings, 7, "{pass_us}");
+        assert_eq!(bench.pages.len(), 7, "{pass_us}");
     }
 }
 
@@ -1944,6 +2005,7 @@ fn trip_fires_a_rule_with_every_consequence() {
 fn retry_by_id_resumes_the_interrupted_sweep_without_a_silence() {
     let progress = Progress {
         silence_kept: true,
+        silence_after_kept: false,
         sweeps_done: 0,
         sweep: 1,
         attempt: 1,
@@ -1973,9 +2035,21 @@ fn retry_by_id_resumes_the_interrupted_sweep_without_a_silence() {
         &[3000.0, 4000.0, 5000.0],
         &[4500.0, 3500.0],
     ));
+    expected.push("silence_after".to_string());
     assert_eq!(bench.window_words(), expected);
     assert_eq!(bench.dwell_windows()[0].recording, Some(8));
-    assert_eq!(bench.sequence.progress().recordings, 12);
+    assert_eq!(bench.sequence.progress().recordings, 13);
+    assert_eq!(
+        bench.sequence.progress(),
+        Progress {
+            silence_kept: true,
+            silence_after_kept: true,
+            sweeps_done: 1,
+            sweep: 1,
+            attempt: 2,
+            recordings: 13,
+        }
+    );
     assert_eq!(bench.sequence.state(), ExperimentState::Done);
 }
 
@@ -2110,13 +2184,13 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
         }
     }
     // The silence; the zero before, five dwells and the stopped one; the retry's zero before, 12
-    // dwells up, the zero at the turn, 11 down and the zero after.
-    assert_eq!(rows, 1 + 1 + 6 + 1 + 12 + 1 + 11 + 1);
+    // dwells up, the zero at the turn, 11 down and the zero after; the silence after.
+    assert_eq!(rows, 1 + 1 + 6 + 1 + 12 + 1 + 11 + 1 + 1);
     assert_eq!(lines, 6 + 23);
-    assert_eq!(saved, (1 + 6 + 23) * 4);
+    assert_eq!(saved, (1 + 6 + 23 + 1) * 4);
     // start, silence, sweep, six points, stopped, inspected, retry, 12 points, turn, 11 points,
-    // done.
-    assert_eq!(events, 3 + 6 + 3 + 12 + 1 + 11 + 1);
+    // the silence after, done.
+    assert_eq!(events, 3 + 6 + 3 + 12 + 1 + 11 + 1 + 1);
 
     // config.json's experiment members, from the sequence's readers and the board's own facts.
     let clock = Clock {
@@ -2148,6 +2222,7 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
         progress: bench.sequence.progress(),
         sensors: Sensors::default(),
         microphones: bench.sequence.microphones().to_vec(),
+        room_noise: bench.sequence.room_noise(),
     };
     let text = json::render(&json::experiment_members(&members));
     let top = match json::parse(&text) {
@@ -2173,6 +2248,28 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
     match (read.weighed_mass_g, bench.sequence.weighed_mass_g()) {
         (Some(read_g), Some(weighed_g)) => assert!((read_g - weighed_g).abs() <= 0.0005),
         other => panic!("{other:?}"),
+    }
+    // The room's levels to 0.001 dB, as config.json keeps them: each silence's and their floor,
+    // at every microphone; no listen, as none was handed over at Start.
+    let kept = bench.sequence.room_noise();
+    assert_eq!(read.room_noise.listen, None);
+    let pairs = [
+        (read.room_noise.silence_dba, kept.silence_dba),
+        (read.room_noise.silence_after_dba, kept.silence_after_dba),
+        (read.room_noise.floor_dba, kept.floor_dba),
+    ];
+    for (read_levels, kept_levels) in pairs {
+        for (read_dba, kept_dba) in read_levels.iter().zip(kept_levels.iter()) {
+            match (read_dba, kept_dba) {
+                (Some(read_dba), Some(kept_dba)) => {
+                    assert!(
+                        (read_dba - kept_dba).abs() <= 0.0005,
+                        "{read_dba} {kept_dba}"
+                    )
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 }
 
@@ -2203,35 +2300,45 @@ fn a_wait_after_a_stop_does_not_count_in_the_time_left() {
 }
 
 /// **Where a window sits in a run**, for dating it by its resumption: the silence first, as sweep
-/// 0, attempt 0, then each sweep's attempts in turn. Tuples compare item by item, so `(1, 2) <
-/// (2, 1)`.
-fn run_place(kind: &WindowKind) -> (u32, u32) {
-    match (kind.sweep(), kind.attempt()) {
-        (Some(sweep), Some(attempt)) => (sweep, attempt),
-        _ => (0, 0),
+/// 0, attempt 0, then each sweep's attempts in turn, then the silence after, as the sweep after
+/// the last, attempt 0. Tuples compare item by item, so `(1, 2) < (2, 1)`.
+fn run_place(kind: &WindowKind, sweeps: u32) -> (u32, u32) {
+    match kind {
+        WindowKind::SilenceAfter => (sweeps + 1, 0),
+        _ => match (kind.sweep(), kind.attempt()) {
+            (Some(sweep), Some(attempt)) => (sweep, attempt),
+            _ => (0, 0),
+        },
     }
 }
 
 /// **Retry by id after a reset at `reset_us` in `first`**: a new boot resumed from what the card
 /// held, run to its end. No file name is written twice, no recording numbered twice, and every row
-/// the resumed run writes is dated by its resumption -- at or after the sweep and attempt it began
-/// with -- while every file the first boot left on the card lies before it. Answers how many
-/// silences are on the card.
-fn resumed_without_a_file_twice(setup: &Setup, first: &Bench, reset_us: i64, what: &str) -> usize {
+/// the resumed run writes is dated by its resumption -- at or after the place it began at -- while
+/// every file the first boot left on the card lies before it. Answers how many silences and how
+/// many silences after are on the card.
+fn resumed_without_a_file_twice(
+    setup: &Setup,
+    first: &Bench,
+    reset_us: i64,
+    what: &str,
+) -> (usize, usize) {
     let (card, saved) = first.after_a_reset(reset_us);
     let mut resumed = Bench::resumed(setup.clone(), fixtures::calibrated(), &card);
     // Where the resumed run begins, as config.json's `resumptions` records it.
-    let begins = resumed.sequence.progress();
-    let begins_at = (begins.sweep, begins.attempt);
+    let begins_at = resumed.sequence.resumes_at();
     resumed.run_to_the_end();
     resumed.assert_no_card_job_in_a_window();
     assert_eq!(resumed.sequence.state(), ExperimentState::Done, "{what}");
     let mut names = Vec::new();
     let mut recordings = Vec::new();
     let mut silences = 0;
+    let mut silences_after = 0;
     for save in saved.iter().chain(resumed.saves().iter()) {
-        if save.window.kind == WindowKind::Silence {
-            silences += 1;
+        match save.window.kind {
+            WindowKind::Silence => silences += 1,
+            WindowKind::SilenceAfter => silences_after += 1,
+            _ => {}
         }
         assert!(
             !recordings.contains(&save.window.recording),
@@ -2250,14 +2357,14 @@ fn resumed_without_a_file_twice(setup: &Setup, first: &Bench, reset_us: i64, wha
     }
     for save in &saved {
         assert!(
-            run_place(&save.window.kind) < begins_at,
+            run_place(&save.window.kind, setup.sweeps) < begins_at,
             "{what}: {:?} on the card, the run resumed at {begins_at:?}",
             save.window.kind
         );
     }
     for row in resumed.rows() {
         assert!(
-            run_place(&row.window.kind) >= begins_at,
+            run_place(&row.window.kind, setup.sweeps) >= begins_at,
             "{what}: {:?} written after resuming at {begins_at:?}",
             row.window.kind
         );
@@ -2269,26 +2376,48 @@ fn resumed_without_a_file_twice(setup: &Setup, first: &Bench, reset_us: i64, wha
     for (kept, read_back) in stops.iter().zip(card.stops.iter()) {
         assert_eq!(kept.why, read_back.why, "{what}");
     }
-    silences
+    // config.json's `room_noise` loses nothing the card held: the listen; the silence's levels
+    // once kept; and once the silence after was kept too, its levels and the floor, which the
+    // resumed run works again from the two. The bench keeps the levels unrounded, so the floor
+    // comes out the same to the last bit.
+    let room_noise = resumed.sequence.room_noise();
+    assert_eq!(room_noise.listen, card.room_noise.listen, "{what}");
+    if card.progress.silence_kept {
+        assert_eq!(
+            room_noise.silence_dba, card.room_noise.silence_dba,
+            "{what}"
+        );
+    }
+    if card.progress.silence_after_kept {
+        assert_eq!(
+            room_noise.silence_after_dba, card.room_noise.silence_after_dba,
+            "{what}"
+        );
+        assert_eq!(room_noise.floor_dba, card.room_noise.floor_dba, "{what}");
+        assert!(room_noise.floor_dba.iter().any(Option::is_some), "{what}");
+    }
+    (silences, silences_after)
 }
 
-/// **A moment to reset a first boot at**: its name, how many silences the card ends with, and a
-/// function that answers true where the reset comes.
+/// **A moment to reset a first boot at**: its name, how many silences and silences after the card
+/// ends with, and a function that answers true where the reset comes.
 struct ResetMoment {
     what: &'static str,
     silences: usize,
+    silences_after: usize,
     reset_here: fn(&Bench) -> bool,
 }
 
 /// **A reset anywhere in a run, then Retry by id from what the card held** (protocol.md, "After a
 /// stop or a reset": "only an unwritten recording is lost"). The first boot of a two-sweep run is
 /// reset in the silence, between the silence's config.json and its files, at the zero before, in
-/// the third dwell, in the second sweep, while waiting after a stop, and after a stop that came
-/// before the silence's window; config.json being
+/// the third dwell, in the second sweep, a second after the last zero after's disarming, in the
+/// silence after, between the silence after's config.json and its files, while waiting after a
+/// stop, and after a stop that came before the silence's window; config.json being
 /// written before every save, the resumed run never names a file or numbers a recording that the
-/// card already holds, records the silence when none was kept, and keeps one silence at most --
-/// none only when the reset fell between the silence's config.json and its files, the one
-/// recording then lost.
+/// card already holds, records each silence when none was kept, and keeps one of each at most --
+/// none only when the reset fell between its config.json and its files, the one recording then
+/// lost.
 #[test]
 fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
     let mut setup = short_setup();
@@ -2297,6 +2426,7 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
         ResetMoment {
             what: "in the silence",
             silences: 1,
+            silences_after: 1,
             reset_here: |bench| match bench.open_window() {
                 Some(window) => {
                     window.kind == WindowKind::Silence
@@ -2308,6 +2438,7 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
         ResetMoment {
             what: "between the silence's config.json and its files",
             silences: 0,
+            silences_after: 1,
             reset_here: |bench| {
                 for (job, save) in &bench.saved {
                     if save.window.kind == WindowKind::Silence
@@ -2323,6 +2454,7 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
         ResetMoment {
             what: "at the zero before",
             silences: 1,
+            silences_after: 1,
             reset_here: |bench| {
                 bench.sequence.phase() == Some(Phase::Zero) && bench.open_window().is_some()
             },
@@ -2330,17 +2462,60 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
         ResetMoment {
             what: "in the third dwell",
             silences: 1,
+            silences_after: 1,
             reset_here: |bench| bench.dwell_windows().len() == 3 && bench.open_window().is_some(),
         },
         ResetMoment {
             what: "in the second sweep",
             silences: 1,
+            silences_after: 1,
             reset_here: |bench| match bench.open_window() {
                 Some(window) => match window.kind {
                     WindowKind::Dwell(point) => point.sweep == 2,
                     _ => false,
                 },
                 None => false,
+            },
+        },
+        // The config.json written in the disarming's pass says every sweep is done: Retry by id
+        // records the silence after alone, repeating no sweep.
+        ResetMoment {
+            what: "a second after the last zero after's disarming, before the page",
+            silences: 1,
+            silences_after: 1,
+            reset_here: |bench| match bench.first_after(0, |order| *order == Order::Disarm) {
+                Some(disarmed_us) => bench.now_us >= disarmed_us + SECOND_US,
+                None => false,
+            },
+        },
+        ResetMoment {
+            what: "in the silence after",
+            silences: 1,
+            silences_after: 1,
+            reset_here: |bench| match bench.open_window() {
+                Some(window) => {
+                    window.kind == WindowKind::SilenceAfter
+                        && bench.now_us > window.start_us + 2 * SECOND_US
+                }
+                None => false,
+            },
+        },
+        // config.json says the silence after was kept, its files never made it: done at once,
+        // that one recording lost.
+        ResetMoment {
+            what: "between the silence after's config.json and its files",
+            silences: 1,
+            silences_after: 0,
+            reset_here: |bench| {
+                for (job, save) in &bench.saved {
+                    if save.window.kind == WindowKind::SilenceAfter
+                        && job.start_us < bench.now_us
+                        && bench.now_us < job.finish_us
+                    {
+                        return true;
+                    }
+                }
+                false
             },
         },
     ];
@@ -2353,7 +2528,7 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
         );
         let reset_us = first.now_us;
         let kept = resumed_without_a_file_twice(&setup, &first, reset_us, what);
-        assert_eq!(kept, moment.silences, "{what}");
+        assert_eq!(kept, (moment.silences, moment.silences_after), "{what}");
     }
 
     // Waiting after a stop by the watch in sweep 1's second dwell, its writes done: the stop is
@@ -2371,7 +2546,7 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
     assert_eq!(card.stops.len(), 1);
     assert_eq!((card.progress.sweep, card.progress.attempt), (1, 1));
     let kept = resumed_without_a_file_twice(&setup, &first, first.now_us, "waiting after a stop");
-    assert_eq!(kept, 1);
+    assert_eq!(kept, (1, 1));
 
     // A client's stop before the silence's window was ordered, then a reset: no silence was
     // kept, so the resumed run begins with it, at sweep 0 -- and the stop, which has no sweep,
@@ -2386,5 +2561,349 @@ fn a_reset_anywhere_is_resumed_without_writing_a_file_twice() {
     assert_eq!(card.stops.len(), 1);
     assert_eq!(card.stops[0].sweep, None);
     let kept = resumed_without_a_file_twice(&setup, &first, first.now_us, "stopped before");
-    assert_eq!(kept, 1);
+    assert_eq!(kept, (1, 1));
+}
+
+// --- the silence after ----------------------------------------------------------------------------
+
+/// The silence after's points.csv row.
+fn silence_after_row(bench: &Bench) -> PointsRow {
+    for row in bench.rows() {
+        if row.window.kind == WindowKind::SilenceAfter {
+            return row;
+        }
+    }
+    panic!("no row of the silence after");
+}
+
+/// The words of every `warning` of `code`, in order.
+fn warnings_of(bench: &Bench, code: &str) -> Vec<String> {
+    let mut texts = Vec::new();
+    for (_, order) in &bench.orders {
+        if let Order::Warning { code: given, text } = order {
+            if *given == code {
+                texts.push(text.clone());
+            }
+        }
+    }
+    texts
+}
+
+/// Whether an order is `warning room_changed`.
+fn is_room_warning(order: &Order) -> bool {
+    match order {
+        Order::Warning {
+            code: "room_changed",
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
+/// **The silence after waits 3 s disarmed** (protocol.md, "Steps", the silence after): the last
+/// zero after's row, the disarming and config.json in one pass, config.json saying every sweep is
+/// done and the silence after not yet kept; meanwhile `phase=silence` at the last sweep, with no
+/// leg, point or points and no time left, the heartbeat not judged; then its page no earlier than
+/// [`AFTER_DISARM_US`] after the motor first reads idle, and its window a dwell long, the last
+/// recording.
+#[test]
+fn the_silence_after_waits_three_seconds_disarmed() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    let swept = bench.run_until(20 * 60 * SECOND_US, |bench| {
+        bench.sequence.progress().sweeps_done == 1
+    });
+    assert!(swept);
+    let zero_after_us = bench.now_us;
+    let mut in_that_pass = Vec::new();
+    for (time_us, order) in &bench.orders {
+        if *time_us == zero_after_us {
+            in_that_pass.push(order.clone());
+        }
+    }
+    assert_eq!(bench.first_after(0, is_zero_after_row), Some(zero_after_us));
+    assert!(in_that_pass.contains(&Order::Disarm), "{in_that_pass:?}");
+    assert!(
+        in_that_pass.contains(&Order::WriteConfig),
+        "{in_that_pass:?}"
+    );
+    // That pass's config.json, the first written from it on: the card queues its jobs in order.
+    let mut written = None;
+    for (job, card) in &bench.config_writes {
+        if job.start_us >= zero_after_us {
+            written = Some(card.clone());
+            break;
+        }
+    }
+    let written = written.expect("config.json in the disarming's pass");
+    assert!(written.progress.silence_kept);
+    assert_eq!(written.progress.sweeps_done, 1);
+    assert!(!written.progress.silence_after_kept);
+
+    bench.run_for(SECOND_US);
+    assert_eq!(bench.state, MotorState::Idle);
+    let status = bench.sequence.status(bench.now_us);
+    assert_eq!(status.experiment_state, ExperimentState::Running);
+    assert_eq!(status.phase, Some(Phase::Silence));
+    assert_eq!(status.sweep, Some(1));
+    assert_eq!(
+        (status.leg, status.point, status.points),
+        (None, None, None)
+    );
+    assert_eq!(status.remaining_s, Some(0));
+    assert_eq!(status.target_rpm, None);
+    assert!(!bench.sequence.heartbeat_judged());
+
+    bench.run_to_the_end();
+    bench.assert_no_card_job_in_a_window();
+    let mut page = None;
+    for (asked_us, window) in &bench.pages {
+        if window.kind == WindowKind::SilenceAfter {
+            page = Some((*asked_us, *window));
+        }
+    }
+    let (asked_us, window) = page.expect("the silence after's page");
+    // The motor reads idle from the pass after the disarming's.
+    let idle_us = zero_after_us + PASS_US;
+    assert!(
+        asked_us >= idle_us + AFTER_DISARM_US,
+        "{}",
+        asked_us - idle_us
+    );
+    assert!(
+        asked_us < idle_us + AFTER_DISARM_US + 100_000,
+        "{}",
+        asked_us - idle_us
+    );
+    assert_eq!(window.duration_us(), 10 * SECOND_US);
+    // The silence, five dwells, then the silence after.
+    assert_eq!(window.recording, Some(7));
+    assert_eq!(
+        bench.event_text(EventKind::Silence),
+        Some("the silence, 10 s".to_string())
+    );
+    let mut silence_words = Vec::new();
+    for (_, order) in &bench.orders {
+        if let Order::Event {
+            kind: EventKind::Silence,
+            text,
+        } = order
+        {
+            silence_words.push(text.clone());
+        }
+    }
+    assert_eq!(
+        silence_words,
+        ["the silence, 10 s", "the silence after the sweeps, 10 s"]
+    );
+}
+
+/// **A steady room gives its floor and no flag**: the silence after's row unflagged, no warning,
+/// `event kind=done` with the room's floor at each microphone, the energy mean of the two
+/// silences, and config.json's `room_noise` with each silence's levels and the floor.
+#[test]
+fn a_steady_room_gives_its_floor_and_no_flag() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    bench.run_to_the_end();
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+    let row = silence_after_row(&bench);
+    assert!(row.flags.is_empty(), "{:?}", row.flags);
+    assert_eq!(bench.count(is_room_warning), 0);
+    assert_eq!(
+        bench.event_text(EventKind::Done),
+        Some(
+            "done: 1 sweep; the room's floor, the energy mean of the two silences: top 65.0, \
+             plane 65.0, bottom 65.0 dB(A), the two within 3 dB of each other"
+                .to_string()
+        )
+    );
+    let room = bench.sequence.room();
+    assert_eq!(room.len(), 3);
+    for (noise, position) in room.iter().zip(Position::ALL) {
+        assert_eq!(noise.position, position);
+        assert!((noise.floor_dba - 65.0).abs() < 1e-9, "{}", noise.floor_dba);
+        assert!(noise.change_db.abs() < 1e-9, "{}", noise.change_db);
+        assert!(!noise.changed);
+    }
+    let record = bench.sequence.room_noise();
+    assert_eq!(record.listen, None);
+    assert_eq!(record.silence_dba, [Some(65.0); 3]);
+    assert_eq!(record.silence_after_dba, [Some(65.0); 3]);
+    for floor_dba in record.floor_dba {
+        match floor_dba {
+            Some(floor_dba) => assert!((floor_dba - 65.0).abs() < 1e-9, "{floor_dba}"),
+            None => panic!("no floor"),
+        }
+    }
+}
+
+/// **A louder room is flagged and warned**: the bottom microphone 4 dB louder in the silence
+/// after; its row `room_changed`, one `warning room_changed` naming it, its floor 67.445 dB(A),
+/// and the done event saying where the two silences part. Two microphones changed, one each way,
+/// are named in one warning, in `Position::ALL`'s order.
+#[test]
+fn a_louder_room_is_flagged_and_warned() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    bench.room_change_db = [0.0, 0.0, 4.0];
+    bench.run_to_the_end();
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+    let row = silence_after_row(&bench);
+    assert_eq!(row.flags.words(";"), "room_changed");
+    assert_eq!(row.means.sound_bottom_dba, Some(69.0));
+    assert_eq!(
+        warnings_of(&bench, "room_changed"),
+        [
+            "the room changed between the silence and the silence after: the bottom microphone \
+             4.0 dB louder, 65.0 to 69.0 dB(A); equipment started or stopped nearby? The room's \
+             floor, their energy mean, held at neither end"
+        ]
+    );
+    let room = bench.sequence.room();
+    assert_eq!(room.len(), 3);
+    assert_eq!(room[2].position, Position::Bottom);
+    assert!(
+        (room[2].floor_dba - 67.445).abs() < 0.001,
+        "{}",
+        room[2].floor_dba
+    );
+    assert!(room[2].changed);
+    assert!(!room[0].changed && !room[1].changed);
+    match bench.sequence.room_noise().floor_dba[2] {
+        Some(floor_dba) => assert!((floor_dba - 67.445).abs() < 0.001, "{floor_dba}"),
+        None => panic!("no floor at the bottom"),
+    }
+    match bench.event_text(EventKind::Done) {
+        Some(text) => assert!(
+            text.ends_with(
+                "bottom 67.4 dB(A), the two more than 3 dB apart at the bottom microphone"
+            ),
+            "{text}"
+        ),
+        None => panic!("not done"),
+    }
+
+    let mut both = Bench::new(short_setup(), fixtures::calibrated());
+    both.room_change_db = [-6.0, 0.0, 4.0];
+    both.run_to_the_end();
+    let warnings = warnings_of(&both, "room_changed");
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains(
+            "after: the top microphone 6.0 dB quieter, 65.0 to 59.0 dB(A), the bottom microphone \
+             4.0 dB louder, 65.0 to 69.0 dB(A); equipment"
+        ),
+        "{}",
+        warnings[0]
+    );
+    match both.event_text(EventKind::Done) {
+        Some(text) => assert!(
+            text.ends_with("more than 3 dB apart at the top and bottom microphones"),
+            "{text}"
+        ),
+        None => panic!("not done"),
+    }
+}
+
+/// **3 dB exactly is not flagged**: louder or quieter by 3.0 dB, the row unflagged and nothing
+/// warned; by 3.01 dB, flagged and warned.
+#[test]
+fn three_db_exactly_is_not_flagged() {
+    for (change_db, flagged) in [(3.0, false), (-3.0, false), (3.01, true)] {
+        let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+        bench.room_change_db = [change_db, 0.0, 0.0];
+        bench.run_to_the_end();
+        let row = silence_after_row(&bench);
+        assert_eq!(
+            row.flags.contains(Flag::RoomChanged),
+            flagged,
+            "{change_db}"
+        );
+        let warned = match flagged {
+            true => 1,
+            false => 0,
+        };
+        assert_eq!(bench.count(is_room_warning), warned, "{change_db}");
+    }
+}
+
+/// **The heartbeat is not judged in the silence after** (protocol.md, "Limits"): judged in a
+/// dwell; from the disarming's pass on, with nothing left to arm, never, to the end and after it.
+#[test]
+fn the_heartbeat_is_not_judged_in_the_silence_after() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    bench.run_into_dwell(Leg::Up, 1);
+    assert!(bench.sequence.heartbeat_judged());
+    let disarmed = bench.run_until(10 * 60 * SECOND_US, |bench| bench.has(&Order::Disarm));
+    assert!(disarmed);
+    // The closure counts the passes that judge it: `judged` is captured mutably, which an
+    // `FnMut` may do.
+    let mut judged = 0;
+    let done = bench.run_until(60 * SECOND_US, |bench| {
+        if bench.sequence.heartbeat_judged() {
+            judged += 1;
+        }
+        bench.sequence.state() == ExperimentState::Done
+    });
+    assert!(done);
+    assert_eq!(judged, 0);
+    assert!(!bench.sequence.heartbeat_judged());
+}
+
+/// **A resumed silence after is compared with the silence read back**: a reset in the silence
+/// after, with the bottom 4 dB louder; config.json held the silence's levels and the listen
+/// handed over at Start, and Retry by id, recording the silence after alone, warns
+/// `room_changed` against them and carries the listen unchanged.
+#[test]
+fn a_resumed_silence_after_is_compared_with_the_silence_read_back() {
+    let listened = experiment::Listened {
+        levels_dba: [Some(38.2), None, None],
+        age_s: 41,
+    };
+    let mut first = Bench::begun(Begin {
+        id: ID.to_string(),
+        setup: short_setup(),
+        parameters: fixtures::calibrated(),
+        vibration: true,
+        now_us: 0,
+        resume: None,
+        stops: Vec::new(),
+        weighed_mass_g: None,
+        room_noise: RoomNoiseRecord {
+            listen: Some(listened),
+            ..RoomNoiseRecord::default()
+        },
+    });
+    first.room_change_db = [0.0, 0.0, 4.0];
+    let in_it = first.run_until(20 * 60 * SECOND_US, |bench| match bench.open_window() {
+        Some(window) => {
+            window.kind == WindowKind::SilenceAfter
+                && bench.now_us > window.start_us + 2 * SECOND_US
+        }
+        None => false,
+    });
+    assert!(in_it);
+    let (card, _) = first.after_a_reset(first.now_us);
+    assert!(!card.progress.silence_after_kept);
+    assert_eq!(card.room_noise.silence_dba, [Some(65.0); 3]);
+    assert_eq!(card.room_noise.listen, Some(listened));
+
+    let mut resumed = Bench::resumed(short_setup(), fixtures::calibrated(), &card);
+    resumed.room_change_db = [0.0, 0.0, 4.0];
+    resumed.run_to_the_end();
+    assert_eq!(resumed.sequence.state(), ExperimentState::Done);
+    assert_eq!(resumed.window_words(), ["silence_after"]);
+    assert_eq!(
+        resumed.event_text(EventKind::Retry),
+        Some("the silence after, as none was kept, after a reset".to_string())
+    );
+    let warnings = warnings_of(&resumed, "room_changed");
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains("the bottom microphone 4.0 dB louder, 65.0 to 69.0 dB(A)"),
+        "{}",
+        warnings[0]
+    );
+    assert!(silence_after_row(&resumed)
+        .flags
+        .contains(Flag::RoomChanged));
+    assert_eq!(resumed.sequence.room_noise().listen, Some(listened));
 }

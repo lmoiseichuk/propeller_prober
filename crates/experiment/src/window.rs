@@ -1,7 +1,7 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The window rules, the means, the zero line and `zero_drift`** (protocol.md, "Analysis";
-//! "Steps"). A window is the silence, a zero or a dwell, `[start_us,
+//! **The window rules, the means, the zero line, `zero_drift` and the room** (protocol.md,
+//! "Analysis"; "Steps"). A window is a silence, a zero or a dwell, `[start_us,
 //! end_us)`; a sample counts in it by its own time, by these rules, held here once so that the
 //! board and the host's analyzer, which checks the board's numbers to 0.01 %, count the same:
 //!
@@ -31,12 +31,17 @@
 //! later than the end, as cell.rs's `in_window` has it. A moment, an ESC packet or a room read,
 //! counts inside `[start_us, end_us)`. **Which zero a row is reckoned from** is the caller's: the
 //! last zero taken before the window, so a zero's own row shows how far the cell drifted since
-//! the zero before it, and the silence, before any zero, has no thrust. The wake of a zero or the
-//! silence is its mean as read (protocol.md, "The CSV files", `wake_pa`).
+//! the zero before it, the silence, before any zero, has no thrust, and the silence after is
+//! reckoned from the zero after, as every window from the last zero. A silence's wake, as a
+//! zero's, is its mean as read (protocol.md, "The CSV files", `wake_pa`).
+//!
+//! **The room**: each silence's levels, their energy mean -- the room's floor -- and whether the
+//! two are more than [`ROOM_CHANGE_DB`] apart at any microphone, which flags the silence after's
+//! row `room_changed` (protocol.md, "Steps", the silence after).
 
 use crate::types::{
-    Flag, Flags, Means, Position, RecordingsBack, RoomRead, RunParameters, SpeedSample, Telemetry,
-    VibrationSummary, Window, WindowKind, ZeroReading,
+    Flag, Flags, Means, Position, RecordingsBack, RoomNoise, RoomRead, RunParameters, SpeedSample,
+    Telemetry, VibrationSummary, Window, WindowKind, ZeroReading,
 };
 
 /// An HX711 sample covers the 100 ms before it was ready.
@@ -163,6 +168,79 @@ pub fn zero_drift(cell_means: &[f64], counts_per_gram: f32) -> bool {
     }
     // Signed calibrations exist (bring-up allows either sign): the drift is a distance.
     (highest - lowest) / counts_per_gram.abs() > ZERO_DRIFT_G
+}
+
+// --- the room -----------------------------------------------------------------------------------
+
+/// **The two silences further apart than this, in dB, at any microphone**, flag the silence
+/// after's row `room_changed`: the room's noise changed under the run, and its floor held at
+/// neither end. Exactly 3.0 dB apart is not more than it.
+pub const ROOM_CHANGE_DB: f64 = 3.0;
+
+/// **The energy mean of levels in dB**: 10·lg of the mean of their powers, 10^(L/10) each -- the
+/// level of the mean power, which is the level over the windows together when they are equally
+/// long; `None` for no level at all. 40 and 43 dB give 41.754 dB, nearer the louder, as a mean of
+/// powers is.
+pub fn energy_mean_db(levels_db: &[f64]) -> Option<f64> {
+    if levels_db.is_empty() {
+        return None;
+    }
+    let mut power_sum = 0.0;
+    // `for &level_db in levels_db` takes each `f64` out of the slice by value.
+    for &level_db in levels_db {
+        // `powf` raises 10 to a power that need not be whole: the level back to a power ratio.
+        power_sum += 10f64.powf(level_db / 10.0);
+    }
+    let mean_power = power_sum / levels_db.len() as f64;
+    Some(10.0 * mean_power.log10())
+}
+
+/// **A window's three levels**, each less its offset, in [`Position::ALL`]'s order, an array kept
+/// per position: `None` where a microphone was not recorded or read only zeros.
+pub fn sound_levels(means: &Means) -> [Option<f64>; 3] {
+    [
+        means.sound_top_dba,
+        means.sound_plane_dba,
+        means.sound_bottom_dba,
+    ]
+}
+
+/// **The room over a run**: for each of `positions` recorded in both silences, in
+/// [`Position::ALL`]'s order, its level `before` and `after`, their energy mean -- the room's
+/// floor -- after less before, and whether they are more than [`ROOM_CHANGE_DB`] apart. A position
+/// without a level in either silence has nothing to compare, and is left out.
+pub fn room_noise(
+    before: &[Option<f64>; 3],
+    after: &[Option<f64>; 3],
+    positions: &[Position],
+) -> Vec<RoomNoise> {
+    let mut room = Vec::new();
+    for position in Position::ALL {
+        if !positions.contains(&position) {
+            continue;
+        }
+        let index = position.index();
+        // A tuple pattern takes both levels at once: the position counts only with the two.
+        let (before_dba, after_dba) = match (before[index], after[index]) {
+            (Some(before_dba), Some(after_dba)) => (before_dba, after_dba),
+            _ => continue,
+        };
+        // Two levels always have an energy mean; the `None` arm only completes the match.
+        let floor_dba = match energy_mean_db(&[before_dba, after_dba]) {
+            Some(floor_dba) => floor_dba,
+            None => continue,
+        };
+        let change_db = after_dba - before_dba;
+        room.push(RoomNoise {
+            position,
+            before_dba,
+            after_dba,
+            floor_dba,
+            change_db,
+            changed: change_db.abs() > ROOM_CHANGE_DB,
+        });
+    }
+    room
 }
 
 /// **A mean as points.csv prints it**: six significant digits, in plain decimal notation.
@@ -594,7 +672,7 @@ impl WindowSums {
     }
 
     /// **The wake's pressure**: in a dwell, the window's mean less the last zero's; in a zero or
-    /// the silence, the mean as read (protocol.md, "The CSV files", `wake_pa`).
+    /// a silence, the mean as read (protocol.md, "The CSV files", `wake_pa`).
     fn wake_pa(&self, zero: Option<&ZeroReading>) -> Option<f64> {
         let read_pa = match self.wake.mean() {
             Some(read_pa) => read_pa,
@@ -609,6 +687,7 @@ impl WindowSums {
                 None => None,
             },
             WindowKind::Silence
+            | WindowKind::SilenceAfter
             | WindowKind::ZeroBefore { .. }
             | WindowKind::ZeroTurn { .. }
             | WindowKind::ZeroAfter { .. } => Some(read_pa),

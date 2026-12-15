@@ -76,19 +76,23 @@ the run's last file, waiting included, so the firmware takes no `HoldCard` or `R
 tests/dry_run.rs drives a dry run wired that way, and prints its lines. journal.rs writes the rows with
 record.rs's printing, names files with files.rs, and writes config.json with json.rs, its
 experiment's members from the sequence's readers (`setup`, `config_state`, `progress`, `stops`,
-`weighed_mass_g`, `microphones`). config.rs keeps its file work and takes the JSON reader and
-writer from json.rs.
+`weighed_mass_g`, `microphones`, `room_noise`). config.rs keeps its file work and takes the JSON
+reader and writer from json.rs. At Start the firmware hands `Begin` a `room_noise` holding only
+the last `listen` it answered, as a `Listened`, when it is no more than 15 minutes old; it judges the heartbeat while
+`Sequence::heartbeat_judged` holds, which it does not in the silence after.
 
 **Retry by id** reads the interrupted experiment back with `json::read_experiment`, answers
-`inspection_needed` while `sequence::inspection_needed` holds for its `stops` and `inspected=yes`
-was not given, holds the card, and begins a `Sequence` with `resume` (its `progress`), its `stops`
-and its `weighed_mass_g`, its parameters' `microphones` cut to the positions config.json's
-`microphones` lists, so that one left out at the silence for reading only zeros stays out. It
-adds a `json::Resumption` to the members it writes: the new boot's clock, the retry's moment, the
-sweep and attempt `Sequence::progress` answers before the first pass, and the number of stops
-read back. The first pass then confirms the inspection, says `event kind=inspected` and `event
-kind=retry`, and writes config.json; a run whose silence was never kept records the silence
-first.
+`inspection_needed` while `sequence::inspection_needed` holds for its `stops`, or
+`sequence::may_have_turned` for its setup and progress, and `inspected=yes` was not given, holds
+the card, and begins a `Sequence` with `resume` (its `progress`), its `stops`, its
+`weighed_mass_g` and its whole `room_noise`, its parameters' `microphones`
+cut to the positions config.json's `microphones` lists, so that one left out at the silence for
+reading only zeros stays out. It adds a `json::Resumption` to the members it writes: the new
+boot's clock, the retry's moment, the sweep and attempt `Sequence::resumes_at` answers, and the
+number of stops read back. The first pass then confirms the inspection, says `event
+kind=inspected` and `event kind=retry`, and writes config.json; a run whose silence was never kept
+records the silence first, and one whose sweeps were all done records the silence after alone,
+compared with the `silence_dba` read back, or is done at once when that was kept too.
 
 **config.json is never behind the card**: the sequence orders `WriteConfig` before every
 recording's `Save`, once a pass, so a reset leaves it naming every attempt and recording whose
@@ -118,9 +122,9 @@ Each has `ALL` (every value, in protocol.md's order), `word(self) -> &'static st
 | `ConfigState` | `running`, `done`, `ended`, `interrupted` | config.json's `state` |
 | `WatchRule` | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed` | The watch |
 | `StopReason` | `overspeed`, `force_limit`, `esc_silent`, `ina226_silent`, `no_rotation`, `supply_high`, `supply_low`, `current_high`, `power_high`, `heartbeat`, `Watch(WatchRule)`, `trip`, `client`; also `needs_inspection(self) -> bool`, false only for `client` and `heartbeat` | Limits; After a stop |
-| `EventKind` | `start`, `silence`, `sweep`, `point`, `turn`, `range`, `power`, `zero_drift`, `inspected`, `retry`, `done`, `ended`, `interrupted`, `stopped` | Other lines, `event` (`stopped` proposed: it carries the banner) |
+| `EventKind` | `start`, `silence`, `sweep`, `point`, `turn`, `range`, `power`, `zero_drift`, `inspected`, `retry`, `done`, `ended`, `interrupted`, `stopped` | Other lines, `event` (`stopped` proposed: it carries the banner); `silence` for both silences, the second's text `the silence after the sweeps, <dwell_s> s` |
 | `EventsRowKind` | `command`, `reply`, `boot`, `stop`, `warning`, `event`, `note`, `clock`, `client`, `card` | events.csv's `kind` |
-| `Flag` | points.csv's `unsettled`, `aborted`, `throttle_limited`, `in_range`, `near_power`, `zero_drift`, `card_error`; the lines' `above_9v`, `watch_armed`, `near_speed_cap`, `heartbeat_late`, `hx711_late`, `lost_sample`, `vibration_lost`, `i2c_error`, `audio_overrun`, `link_drop`; and `dry_run` (proposed) | The CSV files; the flags row |
+| `Flag` | points.csv's `unsettled`, `aborted`, `throttle_limited`, `in_range`, `near_power`, `zero_drift`, `card_error`, `room_changed`; the lines' `above_9v`, `watch_armed`, `near_speed_cap`, `heartbeat_late`, `hx711_late`, `lost_sample`, `vibration_lost`, `i2c_error`, `audio_overrun`, `link_drop`; and `dry_run` (proposed) | The CSV files; the flags row |
 
 `Source` is `Microphone(Position)` or `Vibration`; `word` gives index.csv's `microphone` column.
 
@@ -138,8 +142,10 @@ empty for none) and `line_words() -> String` (commas, `-` for none).
 | `Stop` | `time_us`, `reason: StopReason`, `value: String` | a `stop` line |
 | `WaitReason` | `Stopped(Stop)`, `NotArmed { time_us, code: String }` or `SpeedRefused { time_us, code: String }`; `time_us()`, `needs_inspection()` (never for a refused order) | why a run waits |
 | `StopRecord` | `why: WaitReason`, `sweep`, `attempt`, `leg`, `point` (each `Option`), `inspected_us: Option<i64>` | config.json's `stops` |
-| `Progress` | `silence_kept: bool`, `sweeps_done`, `sweep` (0 before the first), `attempt`, `recordings` (all `u32`); `Default`, as Start leaves it | config.json's `progress`, which Retry by id reads back |
+| `Progress` | `silence_kept`, `silence_after_kept` (`bool`), `sweeps_done`, `sweep` (0 before the first), `attempt`, `recordings` (all `u32`); `Default`, as Start leaves it | config.json's `progress`, which Retry by id reads back |
 | `Clock` | `set_time_us`, `unix_ms`, `utc_offset_min: i32`, `by: String` | config.json's `clock`: the board's microsecond 0, dated |
+| `Listened` | `levels_dba: [Option<f64>; 3]` (`Position::ALL`'s order, `None` for a `-`), `age_s: u32` | the last `listen` answered before Start, within 15 minutes of it, and its age in whole seconds |
+| `RoomNoiseRecord` | `listen: Option<Listened>`, `silence_dba`, `silence_after_dba`, `floor_dba` (each `[Option<f64>; 3]`); `Default`, all none | config.json's `room_noise`: the listen, each silence's level less its offset, and their floor, none until kept; an older file reads as `Default` |
 
 ### The telemetry record
 
@@ -190,7 +196,7 @@ microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_per
 | Type | Fields / variants | Meaning |
 |---|---|---|
 | `Point` | `sweep`, `attempt`, `leg`, `index` (from 1 in its leg), `target_rpm` | a target held for a dwell |
-| `WindowKind` | `Silence`, `ZeroBefore { sweep, attempt }`, `ZeroTurn { .. }`, `ZeroAfter { .. }`, `Dwell(Point)`; `word()` (points.csv's `kind`), `records()` (silence and dwells), `sweep()`, `attempt()`, `point()` | what a window is for |
+| `WindowKind` | `Silence`, `ZeroBefore { sweep, attempt }`, `ZeroTurn { .. }`, `ZeroAfter { .. }`, `Dwell(Point)`, `SilenceAfter`; `word()` (points.csv's `kind`, `silence_after` for the last), `records()` (the silences and dwells), `sweep()`, `attempt()`, `point()` (none for the silences) | what a window is for |
 | `Window` | `kind`, `start_us`, `end_us`, `recording: Option<u32>`; `duration_us()` | a window, its start 50 ms after it is asked for |
 
 ### What a window gives
@@ -198,7 +204,8 @@ microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_per
 | Type | Fields | Meaning |
 |---|---|---|
 | `Means` | `samples: u32`, then each `Option<f64>` in points.csv's order: `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba`, `wake_pa`, `wake_deviation_pa`, `vibration_x_mg`, `vibration_y_mg`, `vibration_z_mg`, `vibration_rate_hz`, `vibration_lost: Option<u32>`, `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, `esc_temperature_c`; `Default` | a window's means |
-| `ZeroReading` | `cell_mean`, `current_a`, `wake_pa` (`Option<f64>`); `from_means(&Means)` | the last zero, which later windows are reckoned from as their rows are written |
+| `RoomNoise` | `position`, `before_dba`, `after_dba`, `floor_dba`, `change_db` (`f64`), `changed: bool` | one microphone's room over a run: its level in each silence less its offset, the floor their energy mean, after less before, and more than 3 dB apart |
+| `ZeroReading` | `cell_mean`, `current_a`, `wake_pa` (`Option<f64>`); `from_means(&Means)` | the last zero, which later windows are reckoned from as their rows are written, the silence after's from the zero after |
 | `Excursions` | `thrust`, `power`, `sound`, `speed` (`Option<f32>`) | each rule's largest excursion at a point, signed, as a share of its band: 1.0 is the edge |
 | `Fired` | `rule`, `excursion: f32` (signed %, or dB for sound: the stop's value), `over_us: i64` (from the last sample inside the band), `time_us` | a rule of the watch that fired |
 
@@ -244,7 +251,7 @@ card`); `screen_drawn: bool`; `sound_blocks: Vec<SoundBlock>`; `room: Option<Roo
 | `DwellLine(DwellLine)` | the line to every client |
 | `Save(Save)` | the files written (`.new`, synced, renamed), then their index.csv rows, then the rows waiting, then the buffers home |
 | `Event { kind, text }` | an `event` line to every client, and so an events.csv row |
-| `Warning { code, text }` | a `warning` line: `microphone_silent` |
+| `Warning { code, text }` | a `warning` line: `microphone_silent`, `pushing`, `room_changed` |
 | `WriteConfig` | config.json written again, from the sequence's state as the pass left it: before every save, once a pass |
 | `Flush` | the journal's rows to the card now |
 | `HoldCard`, `ReleaseCard` | the card held against downloads before the run's writes, or free while it waits and once it is over |
@@ -273,18 +280,18 @@ the step is still the last up point; start equal to top; a down leg from a turne
 | Item | Meaning |
 |---|---|
 | `WAV_HEADER_BYTES = 512`, `AUDIO_BYTES_PER_SECOND = 144_000`, `VIBRATION_BYTES_PER_SECOND = 15_040`, `TELEMETRY_BYTES_PER_SECOND = 2_000`, `MARGIN_BYTES = 64 MB`, `BYTES_PER_MEGABYTE = 1_000_000` (`u64`) | the byte rules |
-| `SETTLE_ESTIMATE_S = 5.0`, `STILL_S = 3.0`, `ZERO_S = 5.0` (`f32`) | the duration's estimates |
+| `SETTLE_ESTIMATE_S = 5.0`, `STILL_S = 3.0`, `ZERO_S = 5.0`, `AFTER_DISARM_S = 3.0` (`f32`) | the duration's estimates; the last, the ESC idle before the silence after |
 | `struct Plan { up_points, down_points: usize, sweeps: u32, wav_bytes, telemetry_bytes: u64, duration_s: f32 }` | a plan |
 | `Plan::bytes`, `needed_bytes` (with the margin), `megabytes`, `minutes`, `dwells` | its figures |
-| `fn plan(&Setup, &RunParameters, vibration: bool) -> Result<Plan, TooManyPoints>` | the plan of a setup |
+| `fn plan(&Setup, &RunParameters, vibration: bool) -> Result<Plan, TooManyPoints>` | the plan of a setup: the two silences' recordings and every dwell's |
 | `fn recording_bytes(dwell_s: u32, microphones: usize, vibration: bool) -> u64` | one recording's files: 4,321,536 bytes for three microphones and 10 s, 4,472,448 with the vibration sensor |
 | `fn remaining_s(&Plan, points_to_come: u32, points_done: u32, elapsed_us: i64) -> u32` | the status line's `remaining_s` |
 
-Tests: the example's 107,338,752 bytes of WAV files (107.3 MB, protocol.md's "107 MB"); its
-duration worked by hand from protocol.md's steps, 408.3 s or 6.8 minutes, near protocol.md's
-"about 6.5 minutes"; 108.2 MB with telemetry at 2 kB/s over that duration (108.1 MB would take
-protocol.md's 6.5 minutes for it); fewer microphones, no vibration; the 64 MB margin;
-`remaining_s` from the mean time a point has taken.
+Tests: the example's 111,811,200 bytes of WAV files, 25 recordings of 4,472,448 (111.8 MB,
+protocol.md's "112 MB"); its duration worked by hand from protocol.md's steps, 421.3 s or 7.0
+minutes, protocol.md's "about 7 minutes"; 112.7 MB with telemetry at 2 kB/s over that duration;
+fewer microphones, no vibration; the 64 MB margin; `remaining_s` from the mean time a point has
+taken.
 
 ### src/strength.rs: the printed propeller's limit (readme.md, "Printed-propeller strength")
 
@@ -388,17 +395,23 @@ thrust off in a baseline; the excursion as a share of the band, and the nearest 
 
 | Item | Meaning |
 |---|---|
-| `CELL_COVERS_US = 100_000`, `INA226_COVERS_US = 68_000` (`i64`); `ZERO_DRIFT_G = 0.1`, `BUS_VOLTS_PER_STEP = 0.00125`, `SHUNT_VOLTS_PER_STEP = 0.0000025` (`f64`); `SIGNIFICANT_DIGITS: usize = 6` | the rules' numbers |
+| `CELL_COVERS_US = 100_000`, `INA226_COVERS_US = 68_000` (`i64`); `ZERO_DRIFT_G = 0.1`, `ROOM_CHANGE_DB = 3.0`, `BUS_VOLTS_PER_STEP = 0.00125`, `SHUNT_VOLTS_PER_STEP = 0.0000025` (`f64`); `SIGNIFICANT_DIGITS: usize = 6` | the rules' numbers |
 | `fn cell_counts(&Window, ready_us) -> bool`, `ina226_counts(&Window, ready_us)`, `line_counts(&Window, line_time_us, telemetry_period_us)`, `inside(&Window, time_us)` | the window rules |
 | `fn volts(u16) -> f64`, `amperes(i16, shunt_milliohm: f32) -> f64` | the INA226's registers |
 | `fn thrust_g(zero_cell_mean: f64, raw: f64, counts_per_gram: f32) -> f64` | the zero line |
 | `fn weighed_mass_g(cell_mean: f64, &RunParameters) -> Option<f64>` | the propeller's weighed mass |
 | `fn zero_drift(cell_means: &[f64], counts_per_gram: f32) -> bool` | a sweep's zeros over 0.1 g apart |
+| `fn energy_mean_db(levels_db: &[f64]) -> Option<f64>` | 10·lg of the mean of 10^(L/10): the level over equally long windows together; `None` for none |
+| `fn sound_levels(&Means) -> [Option<f64>; 3]` | a window's three levels, less their offsets, in `Position::ALL`'s order |
+| `fn room_noise(before: &[Option<f64>; 3], after: &[Option<f64>; 3], positions: &[Position]) -> Vec<RoomNoise>` | the room over a run: one `RoomNoise` for each of `positions` recorded in both silences, in `Position::ALL`'s order, changed when more than `ROOM_CHANGE_DB` apart |
 | `fn six_significant_digits(f64) -> String` | how a mean is printed, plain decimal notation |
 | `WindowSums::new(Window, &RunParameters)`, `add_record(&Telemetry)`, `add_speed(&SpeedSample)`, `add_room(&RoomRead)`, `add_recordings(&RecordingsBack)`, `complete() -> bool`, `flags() -> Flags`, `means(Option<&ZeroReading>) -> Means` | a window's sums; speed only through `add_speed`, so a dry run's is the plant's |
 
 Tests: each window rule at its edge (100 ms, 68 ms, one period); the means against values worked by
-hand; six significant digits; thrust from the last zero; `zero_drift` at 0.1 g.
+hand; six significant digits; thrust from the last zero; `zero_drift` at 0.1 g; the energy mean,
+40 and 43 dB giving 41.754 dB; the room of two silences, 65 to 69 dB a floor of 67.445 dB and a
+change, exactly 3 dB none and 3.001 dB one either way, a position not recorded left out; the
+silence after's wake as read.
 
 ## C, the run
 
@@ -406,15 +419,16 @@ hand; six significant digits; thrust from the last zero; `zero_drift` at 0.1 g.
 
 | Item | Meaning |
 |---|---|
-| `STILL_US = 3_000_000`, `ZERO_US = 5_000_000`, `AFTER_COAST_US = 3_000_000`, `WINDOW_DELAY_US = 50_000`, `SCREEN_WAIT_US = 500_000`, `PASS_SLACK_US = 20_000` (`i64`); `SPEED_CAP_SHARE: f32 = 1.03` | the steps' numbers; a recording starts `SCREEN_WAIT_US` + `PASS_SLACK_US` + `WINDOW_DELAY_US` after its page is asked for, so that the first pass after a wait for a page never drawn still orders it on time |
-| `struct Begin { id, setup, parameters: RunParameters, vibration: bool, now_us, resume: Option<Progress>, stops: Vec<StopRecord>, weighed_mass_g: Option<f64> }` | what Start hands the machine; `resume` for Retry by id: Arming, the interrupted sweep as its next attempt, no second silence -- or the silence first when none was kept; `stops` and `weighed_mass_g` what config.json holds already (none at Start, the setup's weighing), so that the readers answer for the whole experiment |
+| `STILL_US = 3_000_000`, `ZERO_US = 5_000_000`, `AFTER_COAST_US = 3_000_000`, `AFTER_DISARM_US = 3_000_000`, `WINDOW_DELAY_US = 50_000`, `SCREEN_WAIT_US = 500_000`, `PASS_SLACK_US = 20_000` (`i64`); `SPEED_CAP_SHARE: f32 = 1.03` | the steps' numbers, `AFTER_DISARM_US` the ESC idle before the silence after's page is asked for; a recording starts `SCREEN_WAIT_US` + `PASS_SLACK_US` + `WINDOW_DELAY_US` after its page is asked for, so that the first pass after a wait for a page never drawn still orders it on time |
+| `struct Begin { id, setup, parameters: RunParameters, vibration: bool, now_us, resume: Option<Progress>, stops: Vec<StopRecord>, weighed_mass_g: Option<f64>, room_noise: RoomNoiseRecord }` | what Start hands the machine; `resume` for Retry by id: Arming, the interrupted sweep as its next attempt, no second silence -- or the silence first when none was kept, or the silence after when the last sweep was done, or done at once when that was kept too; `stops`, `weighed_mass_g` and `room_noise` what config.json holds already (none at Start, the setup's weighing, only the listen), so that the readers answer for the whole experiment: the silence after is compared with the silence read back, and a run found done but for its last writes keeps both silences, its floor worked again from them (to the last digit of levels kept to 0.001 dB); the listen is the last `listen` answered within 15 minutes of Start, and for Retry by id the one config.json held |
 | `fn inspection_needed(&[StopRecord]) -> bool` | a stop that needs an inspection not yet confirmed: Retry's and Retry by id's `inspection_needed` |
-| `Sequence::new(Begin)` | the experiment begins: the silence, or Arming when resumed with a silence kept |
+| `fn may_have_turned(&Setup, &Progress) -> bool` | not a dry run, in a sweep, and not past the last: the motor may have been turning when the board reset, so Retry by id asks for the inspection whatever the stops say |
+| `Sequence::new(Begin)` | the experiment begins: the silence, or Arming when resumed with a silence kept, or the silence after when every sweep was done, or done at once when that was kept too |
 | `pass(&Observed) -> Vec<Order>` | one step forward |
 | `retry(inspected: bool, now_us) -> Result<Vec<Order>, Refusal>` | `inspection_needed`, `busy` while the stopped recording is saved; `experiment_running` while running, `refused` once over; the silence first when none was kept |
-| `end(client: &str, now_us) -> Vec<Order>` | a client's stop first while running, then ended at once; the card held again before the writes; a turning motor disarmed once it has coasted to 0 |
+| `end(client: &str, now_us) -> Vec<Order>` | a client's stop first while running, then ended at once; the card held again before the writes; a turning motor disarmed once it has coasted to 0; in the silence after, `ended by <client> in the silence after, every sweep run` |
 | `trip(WatchRule, now_us) -> Result<Vec<Order>, Refusal>` | in a dwell, every consequence; `not_armed` otherwise |
-| `state()`, `config_state()`, `phase()`, `status(now_us) -> RunStatus`, `recording()`, `quiet()`, `progress()`, `stops() -> &[StopRecord]`, `microphones() -> &[Position]`, `banner()`, `weighed_mass_g() -> Option<f64>`, `setup() -> &Setup`, `id() -> &str` | what the firmware reads back: config.json's `stops` (those `Begin` brought first), `microphones` (the positions still recorded) and `weighed_mass_g` among them |
+| `state()`, `config_state()`, `phase()`, `status(now_us) -> RunStatus`, `recording()`, `quiet()`, `progress()`, `stops() -> &[StopRecord]`, `microphones() -> &[Position]`, `banner()`, `weighed_mass_g() -> Option<f64>`, `setup() -> &Setup`, `id() -> &str`, `resumes_at() -> (u32, u32)`, `heartbeat_judged() -> bool`, `silence_dba() -> [Option<f64>; 3]`, `room() -> &[RoomNoise]`, `room_noise() -> RoomNoiseRecord` | what the firmware reads back: config.json's `stops` (those `Begin` brought first), `microphones` (the positions still recorded), `weighed_mass_g` and `room_noise` among them; where a resumed run begins, for its `Resumption`: (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run, else its sweep and attempt; whether the heartbeat is judged, not in the silence after; the silence's levels and the room's comparison, once the silence after is kept |
 
 ### src/plant.rs (for the tests and the dry run)
 
@@ -426,16 +440,21 @@ hand; six significant digits; thrust from the last zero; `zero_drift` at 0.1 g.
 | `advance(now_us) -> SpeedSample` | moved on to `now_us`; exactly 0 when still |
 | `target_rpm()`, `set_point_rpm()`, `speed_rpm()` | its state |
 
-Tests (tests/sequence.rs and tests/whole_run.rs): a whole experiment against the plant, the steps
-in order for the example, two sweeps, a range turn mid-leg (the top becomes the last dwelled point,
-the down leg from it) and before the first dwell (no down leg, the zero after flagged `in_range`),
-a stop in a dwell (the recording kept, `aborted`), Retry (arm, zero, the same sweep, the next
-attempt; the silence first when none was kept), Retry by id (the earlier stops kept and their
-inspection confirmed, the weighed mass kept), a reset at seven moments resumed from what the card
-held with no file name written and no recording numbered twice, End (the motor disarmed once
-still, the card held again), the heartbeat, a refused speed, a coast whose replies stop, the
-watch's samples at a dwell's two edges, a dwell's microphone of zeros, a page never drawn with
-passes off the half second's grid; **at every step: no window opens unless the card is idle, no
+Tests (tests/sequence.rs, tests/whole_run.rs and tests/dry_run.rs): a whole experiment against the
+plant, the steps in order for the example, the silence after last, two sweeps, a range turn
+mid-leg (the top becomes the last dwelled point, the down leg from it) and before the first dwell
+(no down leg, the zero after flagged `in_range`), a stop in a dwell (the recording kept,
+`aborted`), Retry (arm, zero, the same sweep, the next attempt; the silence first when none was
+kept), Retry by id (the earlier stops kept and their inspection confirmed, the weighed mass kept;
+after the last sweep, the silence after alone, or done at once), a reset at ten moments, three of
+them after the last sweep's zero after, resumed from what the card held with no file name written
+and no recording numbered twice, End (the motor disarmed once still, the card held again; in the
+silence after, every sweep run), the heartbeat (not judged in the silence after), a refused speed,
+a coast whose replies stop, the watch's samples at a dwell's two edges, a dwell's microphone of
+zeros, a page never drawn with passes off the half second's grid; the silence after: its page 3 s
+after the motor reads idle, a steady room's floor and no flag, a louder room flagged and warned,
+exactly 3 dB not flagged, a stop in it that makes no wait, a resumed run compared with the silence
+read back; **at every step: no window opens unless the card is idle, no
 card order while a window is open, no dwell before the last save is home, config.json before
 every save**; a slow card stretches the settle, never a window. The plant's own tests in
 tests/plant.rs.
@@ -456,7 +475,8 @@ The column orders are part of the interface.
 | `RunStatus::experiment_fields() -> String` | `experiment= ... remaining_s=`, the status line's run of them |
 
 Tests: the telemetry line and its CSV row carry the same values; the header is the keys; `-`
-becomes empty; the points.csv header in protocol.md's column order; the `dwell` line.
+becomes empty; the points.csv header in protocol.md's column order; the `dwell` line; the silence
+after's points.csv and index.csv rows, their place cells empty and `room_changed` printed.
 
 ### src/files.rs (protocol.md, "Data files", "Audio", "Vibration")
 
@@ -466,12 +486,13 @@ becomes empty; the points.csv header in protocol.md's column order; the `dwell` 
 | `struct LocalTime { year: i32, month, day, hour, minute, second: u32 }` | a local wall-clock moment |
 | `fn local_time(&Clock, now_us) -> LocalTime`, `iso_8601(&Clock, now_us) -> String` | dating a moment |
 | `fn experiment_id(&LocalTime, name, dry_run) -> String`, `folder(id) -> String` | `2026-12-06_1510_p08a`, `..._dry_p08a` |
-| `fn audio_path(&WindowKind, Position) -> Option<String>`, `vibration_path(&WindowKind) -> Option<String>` | the files' paths in the folder; `_retry<k>` from the first retry; `None` for a zero |
+| `fn audio_path(&WindowKind, Position) -> Option<String>`, `vibration_path(&WindowKind) -> Option<String>` | the files' paths in the folder; `_retry<k>` from the first retry; the silence after's `audio/silence_after_<position>.wav` and `vibration/silence_after.wav`, never the silence's names, as the journal removes a file of the name it writes before the rename; `None` for a zero |
 | `fn readme(id, dry_run) -> String` | README.txt from record.rs's tables |
 | `fn csv_field(&str) -> String`, `redact(&str) -> String`, `whole_lines(&[u8]) -> usize` | quoting, the passphrase hidden, the length to cut back to |
 
-Tests: `sweep2_down_07_plane.wav`, `silence_bottom.wav`, the id from a local time and a name, a
-retry's names with `_retry<k>`; README.txt; CSV quoting; `redact`; cutting back to the last LF.
+Tests: `sweep2_down_07_plane.wav`, `silence_bottom.wav`, `silence_after_bottom.wav`, the id from a
+local time and a name, a retry's names with `_retry<k>`; README.txt, with the silence after's names
+and its place in the dating rule; CSV quoting; `redact`; cutting back to the last LF.
 
 ### src/json.rs (protocol.md, "config.json")
 
@@ -491,12 +512,14 @@ and `is_word`.
 | `fn render(&[(String, Json)]) -> String`, `compact(&Json) -> String`, `quoted(&str) -> String` | writing |
 | `struct Supply { setting_v, start_mv, end_mv: Option<u32> }` | the supply at the start and the end |
 | `struct Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors: Vec<String> }` | the sensors found at Start |
-| `struct Resumption { time_us: i64, sweep: u32, attempt: u32, stops: u32, clock: Option<Clock> }` | one Retry by id: the new boot's moment, where the resumed run began (0, 0 for the silence), the stops recorded before it, the new boot's clock; a row belongs to the last resumption at or before its sweep and attempt, a stop to the boot its place in `stops` says |
-| `struct ExperimentMembers { id, setup, state: ConfigState, firmware, room_temperature_c, started, finished, clock: Option<Clock>, resumptions: Vec<Resumption>, supply, weighed_mass_g: Option<f64>, strength_limit_rpm, speed_cap_rpm, stops: Vec<StopRecord>, progress, sensors, microphones: Vec<Position> }` | an experiment's own members |
-| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list` |
+| `struct Resumption { time_us: i64, sweep: u32, attempt: u32, stops: u32, clock: Option<Clock> }` | one Retry by id: the new boot's moment, where the resumed run began as `Sequence::resumes_at` answers it -- (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run -- the stops recorded before it, the new boot's clock; a row belongs to the last resumption at or before its sweep and attempt, the silence counting as sweep 0, attempt 0, and the silence after as the sweep after the last, attempt 0; a stop to the boot its place in `stops` says |
+| `struct ExperimentMembers { id, setup, state: ConfigState, firmware, room_temperature_c, started, finished, clock: Option<Clock>, resumptions: Vec<Resumption>, supply, weighed_mass_g: Option<f64>, strength_limit_rpm, speed_cap_rpm, stops: Vec<StopRecord>, progress, sensors, microphones: Vec<Position>, room_noise: RoomNoiseRecord }` | an experiment's own members |
+| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; three members a file written before them lacks read as it was: `direction` as `normal`, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
 
 Tests: order kept, numbers kept as written, unknown members kept; the experiment's members written
-and read back, `resumptions` and `progress` among them, a refused speed's stop as `speed_refused`.
+and read back, `resumptions`, `progress` and `room_noise` among them, a refused speed's stop as
+`speed_refused`; an older file without `silence_after_kept` or `room_noise`; the levels kept to a
+thousandth; a wrong `silence_after_kept` or `room_noise` named.
 
 ### src/banner.rs (protocol.md, "A stop")
 
@@ -533,10 +556,10 @@ is made, with its reason.
 | **A dry run**: the ESC armed at zero throttle only, the speed simulated, everything else recorded for real and marked -- the id `<date>_<HHMM>_dry_<name>`, config.json's `"dry_run": "yes"`, README.txt's first line, `dry_run` on every points.csv row, `dwell` line and status line; the check waives only the calibration and `pole_pairs`, each as a note | `Setup::dry_run`; `Order::Arm { zero_only }`; `Plant`; `files::experiment_id`, `DRY_RUN_FIRST_LINE`; json's `dry_run`; `Flag::DryRun`; check's two waivers; draft refuses a name beginning with `dry_` |
 | **Each points.csv row against the last zero**, written at once so that a reset loses no row; the straight zero line left to the analyzer | `ZeroReading`, `WindowSums::means(Option<&ZeroReading>)` |
 | **An `attempt` column** in points.csv and index.csv, and a retried sweep's files named `sweep<n>_retry<k>_...` from the first retry, so that the stopped attempt's files, which hold the stop's sound, are never written over | `Point::attempt`, `WindowKind`'s attempts, the `attempt` columns, `audio_path`'s `_retry<k>` |
-| **config.json's `progress`**, which Retry by id reads back -- the silence kept, the sweeps done, the sweep and attempt under way, the recordings made -- written before every recording's files, so that it is never behind the card | `Progress`, `Order::WriteConfig` before each `Order::Save` |
+| **config.json's `progress`**, which Retry by id reads back -- the silence kept, the silence after kept, the sweeps done, the sweep and attempt under way, the recordings made -- written before every recording's files, so that it is never behind the card | `Progress`, `Order::WriteConfig` before each `Order::Save` |
 | **config.json's `resumptions`**: each Retry by id's boot, its clock and where it began, so that every time in the folder is dated by the clock of the boot that wrote it, `clock` dating the first | `json::Resumption`, `ExperimentMembers::resumptions` |
 | **The card free while the run waits**, so that the stopped recording can be downloaded and heard; Retry and End hold it again before they write, and answer `busy` while a download runs | `Order::ReleaseCard`, `Order::HoldCard` |
-| **A microphone silent through the silence is not recorded for the run**: no files of zeros, its columns empty, config.json's `microphones` the positions recorded; one that falls silent in a dwell stays recorded, its file of zeros kept, with one `microphone_silent` warning | `SoundLevel::level_db` `None`; `Watch::leave_out`; `OpenWindow::microphones`; json's `microphones` |
+| **A microphone silent through the silence is not recorded for the run**: no files of zeros, its columns empty, config.json's `microphones` the positions recorded; one that falls silent in a dwell or the silence after stays recorded, its file of zeros kept, with one `microphone_silent` warning | `SoundLevel::level_db` `None`; `Watch::leave_out`; `OpenWindow::microphones`; json's `microphones` |
 | **`watch_speed` at an unsettled point** against the settle's last 2 s median, as at the throttle ceiling the speed never reaches its set point | `Watch::arm(.., settled)` |
 | **The watch takes each sample by its own time**: before a dwell's window it seeds, inside it is judged, after it is no part of the dwell | `Sequence`'s dwell step |
 | **A leg turned by a rule still coasts and zeros**, as the zero line needs that zero | `Sequence` |
@@ -549,9 +572,10 @@ is made, with its reason.
 | **A motor turning when the run ends coasts to 0 before its disarming**, so that the ESC has had zero throttle before its frames stop | `Sequence::end`, and the end after a card failure |
 | **A coast counts a pass without a speed as still**, as the zero before's 3 s do, so that an ESC falling silent at zero throttle does not hold the run in its turn | `Sequence`'s coast |
 | **Retry and Retry by id record the silence first when none was kept** | `Progress::silence_kept`, `Sequence::retry`, `Sequence::new` |
+| **The silence after and the room's floor**: once the last sweep's zero after is taken, the ESC disarmed and idle 3 s, a second silence, compared per microphone with the first; config.json's `progress` keeps `silence_after_kept`, and a Retry by id after the last sweep records the silence after alone, its resumption at (sweeps + 1, 0), or is done at once, at (sweeps + 1, 1); a stop there makes no wait, and the heartbeat is not judged there | `WindowKind::SilenceAfter`, `Flag::RoomChanged`, `RoomNoise`, `RoomNoiseRecord`, `Progress::silence_after_kept`, `window::room_noise`, `sequence::AFTER_DISARM_US`, `Sequence::resumes_at`, `Sequence::heartbeat_judged` |
 | **A recording page never drawn holds its window back half a second, no more**, a pass's slack planned in | `PASS_SLACK_US` |
 | **`experiment_state=ended`** beside protocol.md's four, after `experiment end` or a card failure; **`experiment retry`** answers `experiment_running` while running, `refused` once over and `busy` while the stopped recording is saved, beside its row's `inspection_needed` | `ExperimentState::Ended`, `Sequence::retry` |
-| **The telemetry line's `recording`**, which protocol.md never defines, counts recordings from 1, the silence the first, then each dwell; `-` outside a recording, a zero included: 7 at protocol.md's example (point 6 of sweep 1's up leg) | `Telemetry::recording`, `Sequence::recording` |
+| **The telemetry line's `recording`**, which protocol.md never defines, counts recordings from 1, the silence the first, then each dwell, then the silence after; `-` outside a recording, a zero included: 7 at protocol.md's example (point 6 of sweep 1's up leg) | `Telemetry::recording`, `Sequence::recording` |
 | **The `save` phase**, while a settled point waits for the last dwell's files, and **the settle's 15 s counted from the ramp's end** | `Phase::Save`, settle.rs |
 
 The Wi-Fi channel is not this crate's.

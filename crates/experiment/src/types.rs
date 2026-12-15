@@ -594,6 +594,7 @@ pub enum Flag {
     NearPower,
     ZeroDrift,
     CardError,
+    RoomChanged,
     Above9v,
     WatchArmed,
     NearSpeedCap,
@@ -608,9 +609,9 @@ pub enum Flag {
 }
 
 impl Flag {
-    /// **Every flag, in the order [`Flags::words`] prints them**: points.csv's seven in its order,
+    /// **Every flag, in the order [`Flags::words`] prints them**: points.csv's eight in its order,
     /// then the status line's others in theirs, then `dry_run`.
-    pub const ALL: [Flag; 18] = [
+    pub const ALL: [Flag; 19] = [
         Flag::Unsettled,
         Flag::Aborted,
         Flag::ThrottleLimited,
@@ -618,6 +619,7 @@ impl Flag {
         Flag::NearPower,
         Flag::ZeroDrift,
         Flag::CardError,
+        Flag::RoomChanged,
         Flag::Above9v,
         Flag::WatchArmed,
         Flag::NearSpeedCap,
@@ -641,6 +643,7 @@ impl Flag {
             Flag::NearPower => "near_power",
             Flag::ZeroDrift => "zero_drift",
             Flag::CardError => "card_error",
+            Flag::RoomChanged => "room_changed",
             Flag::Above9v => "above_9v",
             Flag::WatchArmed => "watch_armed",
             Flag::NearSpeedCap => "near_speed_cap",
@@ -830,6 +833,9 @@ pub struct Progress {
     /// Whether the silence's row and files were kept: a resumed experiment without them records
     /// the silence first, as protocol.md's step 0 comes "once, first".
     pub silence_kept: bool,
+    /// Whether the silence after's row and files were kept: a resumed run with its sweeps done
+    /// records it unless they were.
+    pub silence_after_kept: bool,
     /// Sweeps finished, their zero after taken.
     pub sweeps_done: u32,
     /// The sweep under way, from 1; 0 before the first.
@@ -906,9 +912,9 @@ pub struct Telemetry {
     /// The three axes' combined RMS over the period, each less its mean, in mg: printed to 0.1.
     pub vibration_mg: Option<f32>,
     /// **The recording in progress**, counted from 1 with the silence the first, then each
-    /// dwell's; `None` outside a recording. protocol.md never defines the key: this reading
-    /// matches its example, `recording=7` at point 6 of sweep 1's up leg -- the silence and six
-    /// dwells.
+    /// dwell's, then the silence after's; `None` outside a recording. protocol.md never defines
+    /// the key: this reading matches its example, `recording=7` at point 6 of sweep 1's up leg --
+    /// the silence and six dwells.
     pub recording: Option<u32>,
     /// The line's flags, gathered over the period.
     pub flags: Flags,
@@ -1166,7 +1172,8 @@ pub struct Point {
 
 /// **What a window is for**: points.csv's `kind` (protocol.md, "The CSV files"), each variant
 /// carrying what its row and its files' names need. A zero belongs to a sweep and an attempt;
-/// a dwell to its point; the silence to neither.
+/// a dwell to its point; the silences to neither: the silence comes before the first sweep, the
+/// silence after once the last sweep's zero after is taken.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowKind {
     Silence,
@@ -1174,10 +1181,12 @@ pub enum WindowKind {
     ZeroTurn { sweep: u32, attempt: u32 },
     ZeroAfter { sweep: u32, attempt: u32 },
     Dwell(Point),
+    SilenceAfter,
 }
 
 impl WindowKind {
-    /// points.csv's `kind`: `silence`, `zero_before`, `zero_turn`, `zero_after` or `dwell`.
+    /// points.csv's `kind`: `silence`, `zero_before`, `zero_turn`, `zero_after`, `dwell` or
+    /// `silence_after`.
     pub fn word(&self) -> &'static str {
         match self {
             WindowKind::Silence => "silence",
@@ -1185,24 +1194,25 @@ impl WindowKind {
             WindowKind::ZeroTurn { .. } => "zero_turn",
             WindowKind::ZeroAfter { .. } => "zero_after",
             WindowKind::Dwell(_) => "dwell",
+            WindowKind::SilenceAfter => "silence_after",
         }
     }
 
-    /// **Whether the window is a recording**: the silence and a dwell record sound and vibration;
-    /// a zero averages the cell, the wake and the current, and records nothing.
+    /// **Whether the window is a recording**: the silences and a dwell record sound and
+    /// vibration; a zero averages the cell, the wake and the current, and records nothing.
     pub fn records(&self) -> bool {
         match self {
-            WindowKind::Silence | WindowKind::Dwell(_) => true,
+            WindowKind::Silence | WindowKind::SilenceAfter | WindowKind::Dwell(_) => true,
             WindowKind::ZeroBefore { .. }
             | WindowKind::ZeroTurn { .. }
             | WindowKind::ZeroAfter { .. } => false,
         }
     }
 
-    /// The sweep it belongs to; `None` for the silence.
+    /// The sweep it belongs to; `None` for the silences.
     pub fn sweep(&self) -> Option<u32> {
         match self {
-            WindowKind::Silence => None,
+            WindowKind::Silence | WindowKind::SilenceAfter => None,
             WindowKind::ZeroBefore { sweep, .. }
             | WindowKind::ZeroTurn { sweep, .. }
             | WindowKind::ZeroAfter { sweep, .. } => Some(*sweep),
@@ -1210,10 +1220,10 @@ impl WindowKind {
         }
     }
 
-    /// Its attempt; `None` for the silence.
+    /// Its attempt; `None` for the silences.
     pub fn attempt(&self) -> Option<u32> {
         match self {
-            WindowKind::Silence => None,
+            WindowKind::Silence | WindowKind::SilenceAfter => None,
             WindowKind::ZeroBefore { attempt, .. }
             | WindowKind::ZeroTurn { attempt, .. }
             | WindowKind::ZeroAfter { attempt, .. } => Some(*attempt),
@@ -1221,7 +1231,7 @@ impl WindowKind {
         }
     }
 
-    /// The dwell's point; `None` for the silence and a zero.
+    /// The dwell's point; `None` for the silences and a zero.
     pub fn point(&self) -> Option<Point> {
         match self {
             WindowKind::Dwell(point) => Some(*point),
@@ -1230,7 +1240,7 @@ impl WindowKind {
     }
 }
 
-/// **A window**: the silence, a zero or a dwell, `[start_us, end_us)`, the start 50 ms after it
+/// **A window**: a silence, a zero or a dwell, `[start_us, end_us)`, the start 50 ms after it
 /// was asked for, as `record`'s is. Every mean of a window is counted by window.rs's rules
 /// (protocol.md, "Analysis").
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1278,7 +1288,7 @@ pub struct Means {
     pub sound_top_dba: Option<f64>,
     pub sound_plane_dba: Option<f64>,
     pub sound_bottom_dba: Option<f64>,
-    /// The wake's pressure less its zero (as read for a zero or the silence), and the standard
+    /// The wake's pressure less its zero (as read for a zero or a silence), and the standard
     /// deviation of the lines' values, in Pa.
     pub wake_pa: Option<f64>,
     pub wake_deviation_pa: Option<f64>,
@@ -1291,6 +1301,51 @@ pub struct Means {
     pub room_temperature_c: Option<f64>,
     pub room_humidity_percent: Option<f64>,
     pub esc_temperature_c: Option<f64>,
+}
+
+/// **One microphone's room over a run** (protocol.md, "Steps", the silence after): its level in
+/// each silence less its offset, in dB(A); the floor, their energy mean,
+/// 10·lg((10^(before/10) + 10^(after/10)) ÷ 2); after less before, in dB; and whether the two are
+/// more than 3 dB apart ([`window::ROOM_CHANGE_DB`](crate::window::ROOM_CHANGE_DB)), which flags
+/// the silence after's row `room_changed`. window.rs makes one for each position recorded in
+/// both silences.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomNoise {
+    pub position: Position,
+    pub before_dba: f64,
+    pub after_dba: f64,
+    pub floor_dba: f64,
+    pub change_db: f64,
+    pub changed: bool,
+}
+
+/// **The last `listen` the board answered before Start** (protocol.md, "Commands", `listen`),
+/// kept with the experiment for information: each position's level as the reply gave it, to
+/// 0.1 dB(A), `None` for its `-`, in [`Position::ALL`]'s order; and how long before Start it was
+/// answered, in whole seconds. The firmware hands over one answered within 15 minutes of Start,
+/// and Retry by id the one config.json held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Listened {
+    pub levels_dba: [Option<f64>; 3],
+    pub age_s: u32,
+}
+
+/// **config.json's `room_noise`**, the room's noise kept with every experiment for information:
+/// the last `listen` before Start, each silence's level and their floor, each in dB(A) per
+/// position in [`Position::ALL`]'s order, `None` where there is none. `Default` holds nothing,
+/// which is also how a config.json written before the member reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoomNoiseRecord {
+    /// The listen, written as `listen_dba` and `listen_age_s`; `None` when there was none within
+    /// 15 minutes of Start.
+    pub listen: Option<Listened>,
+    /// Each position's level in the silence less its offset: none until the silence is kept.
+    pub silence_dba: [Option<f64>; 3],
+    /// The same in the silence after: none until it is kept.
+    pub silence_after_dba: [Option<f64>; 3],
+    /// The two silences' energy mean, where both have a level: none until the silence after is
+    /// kept.
+    pub floor_dba: [Option<f64>; 3],
 }
 
 /// **What a zero read**, which every later window is reckoned from until the next zero
@@ -1345,7 +1400,7 @@ pub struct Fired {
 
 // --- rows and lines ---------------------------------------------------------------------------
 
-/// **One points.csv row**: a dwell, a zero or the silence (protocol.md, "The CSV files"). Its
+/// **One points.csv row**: a dwell, a zero or a silence (protocol.md, "The CSV files"). Its
 /// window gives the sweep, the attempt, the leg, the index, the kind, the target and the times;
 /// record.rs prints it in protocol.md's column order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1570,7 +1625,7 @@ pub enum Order {
     Save(Save),
     /// An `event` line, to every client, and so a row of events.csv.
     Event { kind: EventKind, text: String },
-    /// A `warning` line: `microphone_silent` at the silence.
+    /// A `warning` line: `microphone_silent`, `pushing`, `room_changed`.
     Warning { code: &'static str, text: String },
     /// **config.json written again**: before every recording's files are queued, so that it is
     /// never behind the card; at a stop, an inspection confirmed, a sweep's end, a retry, the

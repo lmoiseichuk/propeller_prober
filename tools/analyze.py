@@ -29,7 +29,12 @@ experiments.csv is its output, and is left out. For each experiment it:
 3. **draws** thrust, electrical power and each microphone's A-weighted level against the speed,
    the up and down legs apart, the sweeps overlaid, the base beside when one is named and among
    the inputs: from telemetry.csv and the WAV files, so a chart shows what was measured whatever
-   points.csv says, thrust from the zero line that runs straight from each zero to the next.
+   points.csv says, thrust from the zero line that runs straight from each zero to the next;
+4. **compares the room**: each microphone's A-weighted level in the silence before the sweeps and
+   in the silence after them, the room's floor their energy mean, which the level charts draw, and
+   the change between them; more than 3 dB is a change, which points.csv's `room_changed` flag
+   must say, and the floor then held at neither end. An experiment with the silence alone, as a
+   firmware before the silence after wrote it, has that silence's level as its floor.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
 holding it): report.html, self-contained, its charts inline SVG; points.csv, one row per window of
@@ -113,7 +118,7 @@ from matplotlib import pyplot  # noqa: E402  (pyplot after the backend is chosen
 from matplotlib.lines import Line2D  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -143,6 +148,15 @@ SDP810_CALIBRATION_HPA = 966.0
 
 #: A sweep's zeros further apart than this, in g, flag its zero after `zero_drift`.
 ZERO_DRIFT_G = 0.1
+#: **The room's change**: the silence after more than this many dB from the silence, at any
+#: microphone with a level in both, flags the silence after's row `room_changed` (protocol.md,
+#: Steps; the crate's `window::ROOM_CHANGE_DB`). Exactly 3.0 dB is not a change.
+ROOM_CHANGE_DB = 3.0
+#: The two silences' kinds in points.csv: the silence before the sweeps, the silence after them.
+SILENCES = ("silence", "silence_after")
+#: points.csv prints a level to 0.001 dB, and the board judges the room on its levels before that
+#: rounding: a change worked out from two printed levels may sit this far from the board's.
+PRINTED_LEVEL_DB = 0.001
 #: The vibration sensor's counts per g when config.json does not say.
 DEFAULT_VIBRATION_COUNTS_PER_G = 2048
 
@@ -777,17 +791,20 @@ class PointsRow:
         return self.start_us is not None and self.end_us is not None
 
     def records(self):
-        """The silence and a dwell record sound and vibration; a zero does not."""
-        return self.kind in ("silence", "dwell")
+        """The two silences and a dwell record sound and vibration; a zero does not."""
+        return self.kind in ("silence", "silence_after", "dwell")
 
     def middle_us(self):
         return (self.start_us + self.end_us) / 2.0
 
 
 def window_label(kind, sweep, attempt, leg, index, target_rpm):
-    """**A window's name in a report**: "sweep 1, up leg, point 2 (4000 RPM)", "the silence"."""
+    """**A window's name in a report**: "sweep 1, up leg, point 2 (4000 RPM)", "the silence", "the
+    silence after"."""
     if kind == "silence":
         return "the silence"
+    if kind == "silence_after":
+        return "the silence after"
     where = f"sweep {sweep}" if sweep is not None else "no sweep"
     if attempt is not None and attempt > 1:
         where += f", attempt {attempt}"
@@ -889,7 +906,8 @@ class Experiment:
                     self.problems.append(f"{self.config_source} is not a JSON object")
             except ValueError as error:
                 self.problems.append(f"{self.config_source} is not JSON: {error}")
-        for member in ("parameters", "calibration", "sweep", "clock"):
+        # `room_noise` came with the silence after: an older file has none, which is no problem.
+        for member in ("parameters", "calibration", "sweep", "clock", "room_noise"):
             if member in self.config and self.config[member] is not None and not isinstance(self.config[member], dict):
                 self.problems.append(f"config.json's {member} is not an object")
         self.id = str(self.config.get("id") or files.leaf)
@@ -1359,10 +1377,12 @@ class Analysis:
 
 def expected_audio_name(row, position):
     """**A window's file by protocol.md's names**, `_retry<k>` after the sweep from its first retry
-    (the crate's files.rs, decision D3): `audio/sweep2_down_07_plane.wav`, `audio/silence_top.wav`;
-    position None for the vibration file."""
-    if row.kind == "silence":
-        stem = "silence"
+    (the crate's files.rs, decision D3): `audio/sweep2_down_07_plane.wav`, `audio/silence_top.wav`,
+    `audio/silence_after_top.wav`; position None for the vibration file. Each silence is named by
+    its kind: the silence after never takes the silence's names, as the board deletes a file of the
+    same name before it renames one into place."""
+    if row.kind in SILENCES:
+        stem = row.kind
     else:
         retry = f"_retry{row.attempt - 1}" if row.attempt and row.attempt > 1 else ""
         index = f"{row.index:02d}" if row.index is not None else "xx"
@@ -1531,8 +1551,9 @@ def boots_from_events(events):
     appends a `boot` row to an interrupted experiment's events.csv, and Retry by id writes `event
     kind=retry` in the boot that resumes it, its text naming what it runs. Returns how many boots
     wrote the experiment's lines and rows -- the first, and each later one with a retry -- and, for
-    each later one, what its rows begin with: ("sweep", n, attempt), ("silence",), or None when the
-    text says neither."""
+    each later one, what its rows begin with: ("sweep", n, attempt), ("silence",), ("silence_after",),
+    ("nothing",) for a retry that found every window kept and wrote no row, or None when the text
+    says none of them."""
     segments = [[]]
     for event in events:
         if event.get("kind", "").strip() == "boot":
@@ -1550,30 +1571,44 @@ def boots_from_events(events):
 
 def retry_beginning(line):
     """**What a retry's `event` line says it runs**, as the crate words it (sequence.rs,
-    `retry_words`): "sweep 2 of 3, attempt 2, after a reset" or "the silence first, as none was
-    kept"; None for any other wording."""
+    `retry_words`): "sweep 2 of 3, attempt 2, after a reset", "the silence first, as none was
+    kept", "the silence after, as none was kept" when every sweep had run, or "nothing left to run,
+    the silence after kept"; None for any other wording."""
     text = line.split("text=", 1)[1] if "text=" in line else ""
     sweep = re.match(r"\s*sweep (\d+) of \d+(?:, attempt (\d+))?", text)
     if sweep:
         return ("sweep", int(sweep.group(1)), int(sweep.group(2) or 1))
-    if text.strip().startswith("the silence first"):
+    # Each wording by its own opening words: "the silence first" and "the silence after" share
+    # their first two, so neither is matched by "the silence" alone.
+    words = text.strip()
+    if words.startswith("the silence first"):
         return ("silence",)
+    if words.startswith("the silence after"):
+        return ("silence_after",)
+    if words.startswith("nothing left to run"):
+        return ("nothing",)
     return None
 
 
 def boot_first_rows(rows, beginnings):
     """**The row each later boot's rows begin with**, by what its retry runs: the first row after
-    the last boot's of that sweep and attempt, or the silence. None when one cannot be found in
-    order, as with protocol.md's columns alone, which have no `attempt`."""
+    the last boot's of that sweep and attempt, the silence, or the silence after. A boot that found
+    nothing left to run wrote no row, and is passed over. None when one cannot be found in order,
+    as with protocol.md's columns alone, which have no `attempt`."""
     firsts = []
     position = 0
     for beginning in beginnings:
         if beginning is None:
             return None
+        if beginning[0] == "nothing":
+            # Its retry found the silence after kept and the run done: no row begins there.
+            continue
         found = None
         for number in range(position, len(rows)):
             row = rows[number]
             if beginning[0] == "silence" and row.kind == "silence":
+                found = number
+            elif beginning[0] == "silence_after" and row.kind == "silence_after":
                 found = number
             elif beginning[0] == "sweep" and (row.sweep, row.attempt) == beginning[1:] and row.kind != "silence":
                 found = number
@@ -1586,7 +1621,7 @@ def boot_first_rows(rows, beginnings):
     return firsts
 
 
-def assign_runs(rows, spans, ordered, firsts, strictness):
+def assign_runs(rows, spans, ordered, firsts, strictness, empty_runs=frozenset()):
     """**The runs of lines each row may belong to**, over every assignment that keeps the rules;
     a row with one is placed, one with several is not. The rules, `strictness` 3 to 0 dropping the
     last first: a row's run never comes before the row before's (a boot's rows follow the last
@@ -1594,12 +1629,16 @@ def assign_runs(rows, spans, ordered, firsts, strictness):
     Start or its retry, before its windows); and, but for its run's last row, whose closing lines a
     reset may have lost, go on past its end. (2) Rows of one run follow each other: ordered, as
     decision D2 writes them, each opens after the one before ended; else they never overlap. (3) A
-    row the retries name as a boot's first begins a new run. A dynamic programme over the rows: which
+    row the retries name as a boot's first begins a new run, and a run in `empty_runs`, a boot's
+    whose retry found nothing left to run, holds no row. A dynamic programme over the rows: which
     runs are reachable from the first row (`forward`) and can reach the last (`backward`)."""
     count = len(rows)
     runs = len(spans)
 
     def opens(number, run):
+        if strictness >= 3 and run in empty_runs:
+            # That boot wrote a few lines and no row: no window opens in its run.
+            return False
         return spans[run][0] <= rows[number].start_us
 
     def holds(number, run):
@@ -1670,14 +1709,22 @@ def place_rows(experiment, ordered=True):
         if not choices:
             row.placement = "no boot's lines in telemetry.csv begin before this window opened"
             row.candidates = []
-    # The retries say where each boot's rows begin, when events.csv names as many boots as runs.
+    # The retries say where each boot's rows begin, when events.csv names as many boots as runs,
+    # and which boot found nothing left to run: its few lines, the k-th run for the k-th boot, hold
+    # no window, which would otherwise make the last row's boot one two runs could hold.
     firsts = None
-    if boots == runs and experiment.boot_starts:
-        firsts = [number for number, row in enumerate(chained) if row.number in experiment.boot_starts]
+    empty_runs = set()
+    if boots == runs:
+        if experiment.boot_starts:
+            firsts = [number for number, row in enumerate(chained) if row.number in experiment.boot_starts]
+        # enumerate from 1: the first later boot's lines are the second run, run 1.
+        for run, beginning in enumerate(beginnings, start=1):
+            if beginning == ("nothing",):
+                empty_runs.add(run)
     placements = []
     strictness = 3
     while chained:
-        placements = assign_runs(chained, telemetry.spans, ordered, set(firsts or ()), strictness)
+        placements = assign_runs(chained, telemetry.spans, ordered, set(firsts or ()), strictness, empty_runs)
         if placements and placements[0]:
             break
         strictness -= 1
@@ -1692,9 +1739,14 @@ def place_rows(experiment, ordered=True):
             row.placement = ("the boots cannot be told apart: telemetry.csv and points.csv name no boot, and "
                              f"{len(choices)} boots' lines could hold this window")
     placed = sum(1 for row in rows if row.segment is not None)
+    retries_say = ""
+    if firsts:
+        retries_say += ", and where each later one begins"
+    if empty_runs:
+        retries_say += ", and which found nothing left to run"
     experiment.notes.append(
         f"the board's clock went back {runs - 1} time(s) in telemetry.csv and {descents} in points.csv; events.csv "
-        f"records {boots} boot(s) that wrote lines{', and where each later one begins' if firsts else ''}: "
+        f"records {boots} boot(s) that wrote lines{retries_say}: "
         f"{placed} of {len(rows)} windows placed in their boot. Neither file names a line's or a row's boot: a boot "
         "column, or times re-based onto the first boot, would place every window")
     if boots != runs:
@@ -1789,15 +1841,16 @@ def analyze_experiment(experiment, zero_rule="last"):
             continue
         # A boot began at this row, as its retry names it, or since the last zero, where the clock
         # went back. The board begins each boot without a zero, and its first window is its zero
-        # before, or the silence when none was kept (the crate's sequence.rs): that row is reckoned
-        # from no zero. Any other row with no zero of its own boot before it is one the crate never
-        # writes, and the board's zero for it unknown.
+        # before, the silence when none was kept, or the silence after when every sweep had run
+        # (the crate's sequence.rs): that row is reckoned from no zero. Any other row with no zero
+        # of its own boot before it is one the crate never writes, and the board's zero for it
+        # unknown.
         boot_began = row.number in experiment.boot_starts or (
             row.segment is not None and last_zero_segment is not None and row.segment != last_zero_segment)
-        if boot_began and row.kind in ("zero_before", "silence"):
+        if boot_began and row.kind in ("zero_before", "silence", "silence_after"):
             last_zero, last_zero_segment = None, row.segment
         reckoned_from = last_zero
-        if boot_began and row.kind not in ("zero_before", "silence") and last_zero is not None:
+        if boot_began and row.kind not in ("zero_before", "silence", "silence_after") and last_zero is not None:
             reckoned_from = NotChecked("no zero of its own boot comes before it in points.csv, where the board begins "
                                        "each boot with one")
         # A gap in the lines since the last zero may be a boot whose clock ran on past the last
@@ -1893,6 +1946,9 @@ def analyze_experiment(experiment, zero_rule="last"):
                 row.recomputed[quantity] = float(summary["header_rate_hz"])
             else:
                 row.recomputed[quantity] = summary[quantity]
+    # The room: points.csv's flag against its own levels, then the floor from the analyzer's.
+    judge_room_flag(experiment, result)
+    result["room"] = room_floor(experiment)
     zero_line(experiment)
     if zero_rule == "line":
         for row in experiment.rows:
@@ -2075,6 +2131,234 @@ def chart_value(row, quantity, experiment):
     return float(board) if board is not None else None
 
 
+# --- the room (doc/protocol.md, Steps: the silence and the silence after) -------------------------------
+
+
+def silence_rows(experiment):
+    """**The two silences' rows**, as a pair (before, after): the first `silence` row with a
+    window, the silence before the sweeps, and the last `silence_after` row with a window, the
+    silence after them -- the last, as a retry records again one whose files a reset lost. Either
+    is None when points.csv has none, as a firmware before the silence after writes no such row."""
+    before = None
+    after = None
+    for row in experiment.rows:
+        if not row.has_window():
+            continue
+        if row.kind == "silence" and before is None:
+            before = row
+        elif row.kind == "silence_after":
+            after = row
+    return before, after
+
+
+def energy_mean_db(levels):
+    """**The energy mean of levels in dB**: 10 lg of the mean of 10^(L/10), the level of the
+    windows' sound taken together when they are equally long, as the two silences are. A None is
+    left out; None when no level is left."""
+    powers = []
+    for level in levels:
+        if level is None:
+            continue
+        powers.append(10.0 ** (level / 10.0))
+    if not powers:
+        return None
+    return 10.0 * math.log10(sum(powers) / len(powers))
+
+
+def room_floor(experiment):
+    """**The room over the experiment**, from the analyzer's levels, else points.csv's
+    ([`chart_value`]): for each microphone, its level in the silence before the sweeps and in the
+    silence after them, the floor their energy mean, the change after less before, and whether it
+    is more than 3 dB. A microphone with a level in neither silence is left out; one with a level
+    in one silence only has that level as its floor, and no change. Returns `silences`, how many of
+    the two points.csv has, `positions`, and `changed`, the microphones whose room changed.
+
+    The board judges its own flag on its unrounded levels, and the analyzer's levels may sit a
+    hundredth of a dB from those: within that of 3 dB the two may disagree, which is accepted
+    (doc/analysis.md); the check of the flag itself is [`judge_room_flag`]'s, on points.csv's."""
+    before, after = silence_rows(experiment)
+    positions = {}
+    for position in POSITIONS:
+        quantity = f"sound_{position}_dba"
+        before_db = chart_value(before, quantity, experiment) if before is not None else None
+        after_db = chart_value(after, quantity, experiment) if after is not None else None
+        if before_db is None and after_db is None:
+            continue
+        change_db = None
+        changed = None
+        if before_db is not None and after_db is not None:
+            change_db = after_db - before_db
+            # Strictly more: exactly 3 dB is not a change, as the crate's ROOM_CHANGE_DB.
+            changed = abs(change_db) > ROOM_CHANGE_DB
+        positions[position] = {"before_db": before_db, "after_db": after_db,
+                               "floor_db": energy_mean_db([before_db, after_db]),
+                               "change_db": change_db, "changed": changed}
+    silences = 0
+    for row in (before, after):
+        if row is not None:
+            silences += 1
+    changed = [position for position in POSITIONS if position in positions and positions[position]["changed"]]
+    return {"silences": silences, "positions": positions, "changed": changed}
+
+
+def board_silence_positions(experiment):
+    """**Where the board had the silence's level to compare the silence after with**: the
+    positions with a level in config.json's `room_noise.silence_dba`, which the run that recorded
+    the silence after compared with and wrote there. Retry by id reads that member back, so an
+    experiment begun on a firmware that kept no `room_noise` and resumed on this one into its
+    silence after holds none, and its board compared nothing. None when the file has no
+    `room_noise` with a `silence_dba` object: it cannot say, and points.csv's silence row stands
+    for what the board had."""
+    room_noise = experiment.config.get("room_noise")
+    if not isinstance(room_noise, dict):
+        return None
+    silence = room_noise.get("silence_dba")
+    if not isinstance(silence, dict):
+        return None
+    positions = set()
+    for position in POSITIONS:
+        if number(silence.get(position)) is not None:
+            positions.add(position)
+    return positions
+
+
+def judge_room_flag(experiment, result):
+    """**points.csv's `room_changed` against its own levels**: the silence after's row carries it
+    when, at a microphone with a level in both silences, the silence after is more than 3 dB from
+    the silence (protocol.md, Steps). The board judges its levels before printing them to 0.001
+    dB, so within that of 3 dB the printed levels cannot say which side the change fell: when no
+    other microphone's change decides it, the board's flag stands. A microphone whose level of
+    the silence config.json's `room_noise` does not hold is left out, as the board had nothing to
+    compare it with there (`board_silence_positions`). Without the silence's row the files
+    cannot say: not checked."""
+    before, after = silence_rows(experiment)
+    if after is None:
+        # A firmware before the silence after, or a run that never reached it: nothing to judge.
+        return
+    if before is None:
+        result["comparisons"].append(not_checked_entry(
+            experiment, after, "flags (room_changed)",
+            "points.csv has no row for the silence, which the silence after is compared with"))
+        return
+    held = board_silence_positions(experiment)
+    changes = []
+    unheld = []
+    for position in POSITIONS:
+        quantity = f"sound_{position}_dba"
+        level_before = before.board.get(quantity)
+        level_after = after.board.get(quantity)
+        if level_before is None or level_after is None:
+            continue
+        if held is not None and position not in held:
+            unheld.append(position)
+            continue
+        changes.append((position, level_after - level_before))
+    board_has = "room_changed" in after.flags
+    # Said of each microphone the board could not compare: begun on a firmware before the
+    # silence after, the levels of its silence are in points.csv but not in config.json.
+    unheld_words = ""
+    if unheld:
+        unheld_words = (f"config.json's room_noise holds no level of the silence at {', '.join(unheld)}, "
+                        "so the board compared nothing there (an experiment begun on a firmware without "
+                        "room_noise and resumed on one with the silence after)")
+    if not changes:
+        reason = "no microphone has a level in both silences in points.csv: nothing to compare"
+        if unheld:
+            reason = unheld_words + ": nothing to compare"
+        result["comparisons"].append(flag_entry(experiment, after, "room_changed", board_has, False, reason))
+        return
+    # Each change decided past the limit, or undecided within the printed levels' rounding of it.
+    decided_past = False
+    undecided = []
+    for position, change in changes:
+        # A whisker over the allowance: the subtraction itself is in binary floating point.
+        if abs(abs(change) - ROOM_CHANGE_DB) <= PRINTED_LEVEL_DB + 1e-9:
+            undecided.append(position)
+        elif abs(change) > ROOM_CHANGE_DB:
+            decided_past = True
+    reason = ("the silence after against the silence in points.csv: "
+              + ", ".join(f"{position} {change:+.3f} dB" for position, change in changes)
+              + f", the limit {ROOM_CHANGE_DB} dB")
+    if decided_past:
+        files_say = True
+    elif undecided:
+        files_say = board_has
+        reason += (f"; {', '.join(undecided)} within {PRINTED_LEVEL_DB} dB of it, which the printed levels cannot "
+                   "decide: the board's flag stands")
+    else:
+        files_say = False
+    if unheld:
+        reason += "; " + unheld_words
+    result["comparisons"].append(flag_entry(experiment, after, "room_changed", board_has, files_say, reason))
+
+
+def change_words(room):
+    """**Each changed microphone's change in words**: "bottom 4.6 dB louder", joined by commas, in
+    points.csv's order."""
+    parts = []
+    for position in room["changed"]:
+        change = room["positions"][position]["change_db"]
+        parts.append(f"{position} {abs(change):.1f} dB {'louder' if change > 0 else 'quieter'}")
+    return ", ".join(parts)
+
+
+def floor_words(room):
+    """**The room's floor as a fact**: "top 38.3, plane 36.9, bottom 37.4 dB(A), the energy mean of
+    the two silences" for the microphones with a level in both; "the silence alone: ..." when only
+    the silence has levels, "the silence after alone: ..." when only it has; None when neither
+    silence has one."""
+    positions = room["positions"]
+    both = []
+    alone = []
+    after_alone = []
+    for position in POSITIONS:
+        levels = positions.get(position)
+        if levels is None:
+            continue
+        if levels["before_db"] is not None and levels["after_db"] is not None:
+            both.append(f"{position} {levels['floor_db']:.1f}")
+        elif levels["before_db"] is not None:
+            alone.append(f"{position} {levels['before_db']:.1f}")
+        else:
+            after_alone.append(f"{position} {levels['after_db']:.1f}")
+    if both:
+        return ", ".join(both) + " dB(A), the energy mean of the two silences"
+    if alone:
+        return "the silence alone: " + ", ".join(alone) + " dB(A)"
+    if after_alone:
+        return "the silence after alone: " + ", ".join(after_alone) + " dB(A)"
+    return None
+
+
+def listen_before_start(experiment):
+    """**The last `listen` before Start**, as config.json's `room_noise` keeps it: each position's
+    level as the reply gave it, to 0.1 dB, and its age at Start in whole seconds. For the report's
+    facts only: the analyzer's own comparison is points.csv's two silences. None when the file has
+    no `room_noise` (a firmware before it), or no listen came in the 15 minutes before Start."""
+    room_noise = experiment.config.get("room_noise")
+    if not isinstance(room_noise, dict):
+        return None
+    listened = room_noise.get("listen_dba")
+    if not isinstance(listened, dict):
+        return None
+    levels = {}
+    for position in POSITIONS:
+        level = number(listened.get(position))
+        if level is not None:
+            levels[position] = level
+    if not levels:
+        return None
+    return {"levels_dba": levels, "age_s": whole_number(room_noise.get("listen_age_s"))}
+
+
+def listen_words(listened):
+    """The listen as a fact: "top 38.2, bottom 37.9 dB(A), 41 s before Start"."""
+    words = ", ".join(f"{position} {level:.1f}" for position, level in listened["levels_dba"].items()) + " dB(A)"
+    if listened["age_s"] is not None:
+        words += f", {listened['age_s']} s before Start"
+    return words
+
+
 def analyze_loose(recording):
     """**A loose WAV file**: its levels at the nominal sensitivity, no offset (no position's
     calibration applies), and its spectrum; a vibration file its axes' RMS and spectra."""
@@ -2127,7 +2411,7 @@ def analyze(paths, base=None, zero_rule="last"):
         "level_tolerance_db": LEVEL_TOLERANCE_DB, "warm_up_samples": WARM_UP_SAMPLES,
         "a_weighting": "the board's: firmware/src/weighting.rs's coefficients, as single-precision values, "
                        "in double-precision arithmetic, after an odd extension of the file's first half second",
-        "nominal_db": NOMINAL_DB, "base": base, "zero_rule": zero_rule,
+        "nominal_db": NOMINAL_DB, "base": base, "zero_rule": zero_rule, "room_change_db": ROOM_CHANGE_DB,
     }
     inputs = find_inputs(paths)
     analysis.problems += inputs.problems
@@ -2149,7 +2433,7 @@ def analyze(paths, base=None, zero_rule="last"):
         except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
             outcome = {"comparisons": [], "recordings": [], "verdict": "not run", "compared": 0, "both_empty": 0,
                        "unchecked": 0, "disagreements": [], "not_checked": [], "windows": len(experiment.rows),
-                       "windows_worked_out": 0, "missing_columns": []}
+                       "windows_worked_out": 0, "missing_columns": [], "room": None}
             experiment.problems.append("the analyzer failed on this experiment: " + traceback.format_exc(limit=3))
         analysis.experiments.append((experiment, outcome))
     # Each experiment's base: --base for all but itself, else the pack's index.json, else config.json.
@@ -2353,21 +2637,46 @@ def chart_groups(experiment, quantity, base_experiment=None):
     return groups
 
 
+def room_reference(room, position, caption):
+    """**A microphone's dotted line, and its chart's caption ended to say what it is**: the room's
+    floor, the energy mean of the silences before and after the sweeps, when both have the
+    microphone's level, with a change past 3 dB said; the silence's level when it alone has one, as
+    a firmware before the silence after wrote; none, and nothing said of it, without a level."""
+    levels = room["positions"].get(position)
+    if levels is None:
+        return None, caption + "."
+    if levels["before_db"] is not None and levels["after_db"] is not None:
+        words = (caption + "; the dotted line is the room's floor, the energy mean of the silences before and after "
+                 "the sweeps.")
+        if levels["changed"]:
+            words += (f" The room changed by {levels['change_db']:+.1f} dB between the silences at this microphone: "
+                      "the floor held at neither end.")
+        return (levels["floor_db"], "the room's floor"), words
+    if levels["before_db"] is not None:
+        return (levels["before_db"], "the silence"), caption + "; the dotted line is the silence's level."
+    return (levels["after_db"], "the silence after"), caption + "; the dotted line is the silence after's level."
+
+
 def experiment_charts(experiment, base_experiment, counter):
     """**An experiment's charts**: thrust, electrical power and each microphone's level against the
-    speed, each only when there is something to draw. Returns (title, caption, svg) triples."""
+    speed, each only when there is something to draw; a microphone's chart with the room's floor
+    as its dotted line ([`room_reference`]). Returns (title, caption, svg) triples."""
     charts = []
     simulated = experiment.dry_run
     note = "Dry run: speeds simulated" if simulated else None
+    # Worked out here, not taken from the outcome, so that a chart can be drawn from an experiment
+    # alone, as the tests draw one.
+    room = room_floor(experiment)
     specifications = [("thrust_g", "Thrust (g)", "Thrust against speed",
                        "Thrust from the zero line, straight between the zeros either side of each dwell.")]
     specifications.append(("power_w", "Electrical power (W)", "Electrical power against speed",
                            "The mean of V × I at the ESC, from the INA226's results in each window."))
     for position in POSITIONS:
+        # The caption's end is said once the dotted line is known.
         specifications.append((f"sound_{position}_dba", "A-weighted level (dB)",
                                f"The {position} microphone's A-weighted level against speed",
                                "From each dwell's WAV file through the board's A-weighting, less the position's "
-                               "offset; the dotted line is the silence's level."))
+                               "offset"))
     for quantity, y_label, title, caption in specifications:
         groups = chart_groups(experiment, quantity, base_experiment)
         own = [group for group in groups if not group["base"]]
@@ -2375,11 +2684,9 @@ def experiment_charts(experiment, base_experiment, counter):
             continue
         reference = None
         if quantity.startswith("sound_"):
-            silence = [row for row in experiment.rows if row.kind == "silence"]
-            if silence:
-                level = chart_value(silence[0], quantity, experiment)
-                if level is not None:
-                    reference = (level, "the silence")
+            # "sound_top_dba" -> "top": the position between the prefix and the unit.
+            position = quantity[len("sound_"):-len("_dba")]
+            reference, caption = room_reference(room, position, caption)
         counter[0] += 1
         if simulated:
             title = "Dry run: " + title[0].lower() + title[1:]
@@ -2424,10 +2731,32 @@ def json_value(value):
 
 
 def experiment_summary(experiment, outcome, present_ids):
-    """**One experiment's row**: what it is and how its checks went."""
+    """**One experiment's row**: what it is, how its checks went, and its room: how many silences
+    points.csv has, each microphone's floor and change, and whether the room changed (empty when
+    no microphone has a level in both silences). The room's columns are there for every experiment,
+    empty when it has nothing to say, so that experiments.csv's header is the same every time."""
     sweep = experiment.config.get("sweep") if isinstance(experiment.config.get("sweep"), dict) else {}
     problems = experiment.problems
-    return {
+    room = outcome.get("room") or {"silences": 0, "positions": {}, "changed": []}
+    floors = {}
+    changes = {}
+    compared = False
+    for position in POSITIONS:
+        levels = room["positions"].get(position)
+        if levels is None:
+            floors[f"room_floor_{position}_dba"] = None
+            changes[f"room_change_{position}_db"] = None
+            continue
+        floors[f"room_floor_{position}_dba"] = levels["floor_db"]
+        changes[f"room_change_{position}_db"] = levels["change_db"]
+        if levels["change_db"] is not None:
+            compared = True
+    room_columns = {"silences": room["silences"]}
+    room_columns.update(floors)
+    room_columns.update(changes)
+    # yes, no, or None -- an empty cell -- when no microphone had a level in both silences.
+    room_columns["room_changed"] = bool(room["changed"]) if compared else None
+    summary = {
         "experiment": experiment.id, "where": experiment.where, "kind": experiment.kind, "name": experiment.name,
         "propeller": experiment.propeller, "dry_run": experiment.dry_run,
         "speeds": "simulated" if experiment.dry_run else "measured", "state": experiment.state,
@@ -2444,6 +2773,10 @@ def experiment_summary(experiment, outcome, present_ids):
         "boots": len(experiment.telemetry.segments), "dropped_lines": experiment.telemetry.dropped_lines(),
         "offsets_from": experiment.offsets_source,
     }
+    # The room's columns last: a dict keeps the order its keys were added in, which is
+    # experiments.csv's column order.
+    summary.update(room_columns)
+    return summary
 
 
 def points_table(analysis):
@@ -2573,6 +2906,7 @@ def analysis_document(analysis, summaries):
                       "disagreements": outcome.get("disagreements", []), "not_checked": outcome.get("not_checked", []),
                       "comparisons": outcome.get("comparisons", [])},
             "files": {"problems": experiment.problems, "notes": experiment.notes, "count": len(experiment.names)},
+            "room": outcome.get("room"),
             "windows": windows,
             "recordings": outcome.get("recordings", []),
             "events": experiment.events,
@@ -2635,6 +2969,24 @@ def check_cell(disagreeing):
     return "<span class=\"good\">✓</span>"
 
 
+def room_column(summary):
+    """**The summary's room column**: "steady" when no microphone's room changed between the two
+    silences, each change past 3 dB when one did, "one silence" when points.csv has only one, and a
+    dash when there is nothing to say."""
+    if summary["room_changed"] is True:
+        changes = []
+        for position in POSITIONS:
+            change = summary[f"room_change_{position}_db"]
+            if change is not None and abs(change) > ROOM_CHANGE_DB:
+                changes.append(f"{position} {change:+.1f} dB")
+        return f"<span class=\"partial\">changed: {escape(', '.join(changes))}</span>"
+    if summary["room_changed"] is False:
+        return "steady"
+    if summary["silences"] == 1:
+        return "one silence"
+    return "—"
+
+
 def base_words(summary):
     """The summary's base column: its id, and whether it is among the inputs."""
     if not summary["base"]:
@@ -2670,6 +3022,12 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
     if experiment.dry_run:
         parts.append(f"<p class=\"banner dry\"><strong>Dry run:</strong> {escape(DRY_RUN_WORDS)} "
                      f"<span class=\"marks\">Marked by: {escape('; '.join(experiment.dry_run_marks))}.</span></p>")
+    # The room, as the analyzer found it: an outcome from an analysis that failed has none.
+    room = outcome.get("room") or {"silences": 0, "positions": {}, "changed": []}
+    if room["changed"]:
+        parts.append(f"<p class=\"banner room\"><strong>The room changed:</strong> between the silence and the silence "
+                     f"after, {escape(change_words(room))}. Its floor, their energy mean, held at neither end: "
+                     "equipment started or stopped nearby?</p>")
     sweep = experiment.config.get("sweep") if isinstance(experiment.config.get("sweep"), dict) else {}
     dwell = f"{sweep.get('dwell_s')} s" if sweep.get("dwell_s") is not None else None
     facts = [("Kind", experiment.kind), ("Name", experiment.name), ("Propeller", experiment.propeller),
@@ -2688,6 +3046,12 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
         recorded = str(experiment.parameters.get("microphones", "?")).split(",")
     sensors.append("microphones: " + ", ".join(str(position) for position in recorded))
     facts.append(("Sensors", "; ".join(sensors)))
+    # The room's noise: the floor from points.csv's silences, the listen from config.json's
+    # room_noise; with neither, nothing is said of the room.
+    facts.append(("Room's floor", floor_words(room)))
+    listened = listen_before_start(experiment)
+    if listened is not None:
+        facts.append(("Listen before Start", listen_words(listened)))
     if experiment.base:
         present = summary["base_present"]
         facts.append(("Base", f"{experiment.base} (from {experiment.base_source}; "
@@ -2783,10 +3147,36 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
                  check_cell(disagreeing.get(row.number))]
         rows.append(line)
     if rows:
-        parts.append("<h3>The dwells and the silence</h3>")
+        parts.append("<h3>The dwells and the silences</h3>")
         parts.append("<p class=\"small\">The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is "
                      "points.csv's, simulated. Thrust and the power less the idle draw from the zero line.</p>")
         parts.append(table_html(header, rows, numeric=tuple(range(1, 8 + len(positions) + 1))))
+    if room["positions"]:
+        room_rows = []
+        for position in POSITIONS:
+            levels = room["positions"].get(position)
+            if levels is None:
+                continue
+            change = levels["change_db"]
+            # A change and its judgement only where both silences have a level.
+            if change is None:
+                shown_change = shown(None)
+                changed = shown(None)
+            elif levels["changed"]:
+                shown_change = escape(f"{change:+.2f}")
+                changed = "<strong>yes</strong>"
+            else:
+                shown_change = escape(f"{change:+.2f}")
+                changed = "no"
+            room_rows.append([escape(position), shown(levels["before_db"], 2), shown(levels["after_db"], 2),
+                              shown_change, shown(levels["floor_db"], 2), changed])
+        parts.append("<h3>The room</h3>")
+        parts.append("<p class=\"small\">Each microphone's A-weighted level in the silence before the sweeps and in "
+                     "the silence after them, from the WAV files, less the position's offset; the floor is their "
+                     f"energy mean, or one silence's level alone, and more than {ROOM_CHANGE_DB:g} dB between them is "
+                     "a change.</p>")
+        parts.append(table_html(["Microphone", "The silence dB(A)", "The silence after dB(A)", "Change (dB)",
+                                 "Floor dB(A)", "Changed"], room_rows, numeric=(1, 2, 3, 4)))
     zero_rows = []
     counts_per_gram = experiment.parameter("counts_per_gram")
     for row in experiment.rows:
@@ -2891,8 +3281,8 @@ h3 { font-size: 16px; margin: 24px 0 8px; }
 .lead, .small { color: var(--ink-secondary); } .small { font-size: 13px; }
 section.experiment, section.summary { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
   padding: 20px; margin: 20px 0; }
-.banner.dry { background: color-mix(in srgb, var(--warning) 22%, var(--surface)); border-left: 4px solid var(--warning);
-  padding: 10px 12px; border-radius: 4px; }
+.banner.dry, .banner.room { background: color-mix(in srgb, var(--warning) 22%, var(--surface));
+  border-left: 4px solid var(--warning); padding: 10px 12px; border-radius: 4px; }
 .banner .marks { display: block; color: var(--ink-secondary); font-size: 13px; }
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 8px 0; font-size: 14px; }
 dl.facts dt { color: var(--ink-secondary); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -2950,10 +3340,11 @@ def report_html(analysis, summaries):
                      else f"<span class=\"bad\">✗ {summary['file_problems']}</span>")
             rows.append([f"<a href=\"#{escape(summary['experiment'])}\">{escape(summary['experiment'])}</a>",
                          escape(summary["kind"]), "<strong>dry run</strong>" if summary["dry_run"] else "no",
-                         escape(summary["state"]), check, files,
+                         escape(summary["state"]), check, files, room_column(summary),
                          base_words(summary)])
         parts.append("<section class=\"summary\"><h3>Experiments</h3>")
-        parts.append(table_html(["Experiment", "Kind", "Dry run", "State", "The board's numbers", "Files", "Base"], rows))
+        parts.append(table_html(["Experiment", "Kind", "Dry run", "State", "The board's numbers", "Files", "The room",
+                                 "Base"], rows))
         parts.append("</section>")
     for (experiment, outcome), summary in zip(analysis.experiments, summaries):
         base_experiment = by_id.get(experiment.base) if experiment.base and experiment.base != experiment.id else None
@@ -3038,6 +3429,15 @@ def main(arguments=None):
         print(f"{experiment.id}{dry}: {words}, {outcome.get('compared', 0)} numbers compared, the telemetry means of "
               f"{outcome.get('windows_worked_out', 0)} of {outcome.get('windows', 0)} windows worked out, "
               f"{problems} file problem(s)")
+        room = outcome.get("room")
+        if room and room["changed"]:
+            # Said, not counted against the check: a room that changed is a fact about the
+            # experiment, not a fault of the board's numbers.
+            changes = []
+            for position in room["changed"]:
+                change = room["positions"][position]["change_db"]
+                changes.append(f"{position} {change:+.1f} dB ({'louder' if change > 0 else 'quieter'})")
+            print(f"  the room changed between the silences: {', '.join(changes)}")
         for entry in outcome.get("disagreements", []):
             print(f"  {describe(entry)}")
         if verdict in ("partly checked", "not run"):

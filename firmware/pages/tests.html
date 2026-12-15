@@ -28,7 +28,7 @@
 <script type="module">
 import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
-import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
+import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
   heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf, niceScale, tickText } from "./js/views/run.js";
@@ -134,6 +134,10 @@ function setupTests() {
     ["The room now: 22.40 \u00b0C, 1013.3 hPa, 45.5 % humidity, as its sensors read it; the board records them with every point.",
       "The room now: 1013.3 hPa, as its sensors read it; the board records them with every point. The SHT45 does not answer: type the room's temperature below.",
       "The room's sensors do not answer: type the room's temperature below."]);
+  check("setup: a listen's levels in words, '-' for a microphone not heard; none heard, why",
+    [listenWords("38.2", "36.9", "-"), listenWords("-", "-", "-")],
+    ["The room's noise now, over 2 s: top 38.2 dB(A), plane 36.9 dB(A), bottom -.",
+      "No microphone was heard: none is kept, plugged in or hearing; probe says why."]);
   check("setup: a value sent: trimmed, '-' for empty, a decimal comma in a number only",
     [draftValue("top_rpm", " 14000 "), draftValue("mass_g", "3,02"), draftValue("name", "  "), draftValue("description", " Two blades, PLA "), draftValue("name", "a,b")],
     ["14000", "3.02", "-", "Two blades, PLA", "a,b"]);
@@ -305,13 +309,15 @@ function runTests() {
     [BANNER, "Stopped by browser2.", "Stopped by the stand: overspeed, 14420.", "Stopped: the stand gave no reason; the notices may say more."]);
   check("run: an end in words, with the stand's own; nothing for a run", [outcomeWords("done", "-", "-"), outcomeWords("ended", BANNER, "the card failed"), outcomeWords("running", "-", "-")], [
     "Every sweep ran to its end.",
-    `It ended before its last sweep: by End, or by a card that failed. The stand said: the card failed. Its last stop: ${BANNER}`,
+    `It ended early: by End, or by a card that failed. The stand said: the card failed. Its last stop: ${BANNER}`,
     "",
   ]);
-  check("run: what a confirmation says", [confirmWords("retry", "waiting", false, false), confirmWords("retry", "interrupted", true, false), confirmWords("retry", "waiting", false, true)], [
+  check("run: what a confirmation says", [confirmWords("retry", "waiting", false, false), confirmWords("retry", "interrupted", true, false), confirmWords("retry", "waiting", false, true), confirmWords("retry", "interrupted", false, false), confirmWords("retry", "interrupted", false, true)], [
     "Retry the stopped sweep from its start? The motor turns: the cage closed, eye protection on, nobody in the rotor's plane.",
     "Retry the interrupted sweep from its start? The stand asks for the propeller's inspection first:",
     "Retry the stopped sweep from its start? A simulated run: the motor never turns.",
+    "Retry the interrupted experiment? Its sweep runs again from its start, or only the silence after is recorded once every sweep was done. The motor may turn: the cage closed, eye protection on, nobody in the rotor's plane.",
+    "Retry the interrupted experiment? Its sweep runs again from its start, or only the silence after is recorded once every sweep was done. A simulated run: the motor never turns.",
   ]);
   const running = parseLine("ok experiment state id=x state=running kind=propeller name=p stop_reason=- stop_value=- text=-");
   check("run: a simulated run on the board's word alone, never on the id", [

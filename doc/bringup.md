@@ -71,9 +71,12 @@ their pins. **Leaves in config.json:** the version and these settings, on the de
 
 An unarmed AM32 ESC that gets no frame for 2 s restarts and plays its 0.6 s start-up tune at every
 start, so in `idle`, when the board sends no frames, it may chirp about every 2.6 s (computed from
-[AM32's source](https://github.com/am32-firmware/AM32)). Before the first silence is recorded,
-listen for 10 s with the charger in and the board idle. If it chirps, the silence would catch it:
-what to do is still to settle ([open questions](readme.md#open-questions)).
+[AM32's source](https://github.com/am32-firmware/AM32)). The silence after the sweeps waits 3 s
+past their `disarm`, so that the first restart's tune is over before it
+([protocol.md](protocol.md#steps)); chirps every 2.6 s would fall in both silences alike. Before
+the first silence is recorded, listen by ear for 10 s with the charger in and the board idle. If it
+chirps, both silences would catch it: what to do is still to settle
+([open questions](readme.md#open-questions)).
 
 ## Calibrating the load cell
 
@@ -206,6 +209,7 @@ Recordings land in the card's `manual/`, where the Python tool fetches them with
 | `record id=31 duration_ms=2000` | `recorded` with `dropped=0`, then `saved` with `files=4`: three of 288,512 bytes and the vibration's, about 30 kB | dropped frames: the firmware; a position missing: `microphones` or `microphone_buses` in config.json |
 | Fingers snapped by each microphone in turn, during `record id=32 duration_ms=10000` | a clean signal, loudest in that position's file | silence: that microphone's lead or socket; loudest in another's file: two plugs swapped, or `microphone_buses`; spikes: the lead ([pinmap.md](pinmap.md#the-microphones)) |
 | `record id=33 duration_ms=10000`, the motor still and the ESC unarmed; the A-weighted levels from the analyzer | between the microphones' own 33 dB(A) ([readme.md](readme.md#what-each-sensor-resolves)) and the room's level, the three within a few dB | far below: the conversion; all about 6 dB off: one bit misaligned; one high: a faulty module |
+| `listen`, the motor still and the ESC unarmed | `ok listen` with a level for each microphone, between the microphones' own 33 dB(A) and the room's | `-` for one: `probe` says why; far from the analyzer's for `record id=33`, the room as it was: the board's own A-weighted levels |
 | The board on a plain lead with `wifi off`, then, after `wifi on`, on the charger with a page open: each time `average duration_ms=10000` and 10 s recorded | the cell's `deviation` about 35 counts both times; no comb of lines 9.77 Hz apart, the access point's beacons | the comb, or more noise with the radio on: a lower `power_dbm`; more noise on the charger: the Mini360 further from the HX711 and the leads |
 | The motor still, the display's jumpers off at its header, then on again, the board unplugged for each change: each time `average duration_ms=10000` and 10 s recorded (`record id=34 duration_ms=10000`, then `id=35`) | the cell's `deviation` about 35 counts both times; in the analyzer, the same spectra | a line at the panel's frame rate, about 70 Hz, or its line rate, about 22.7 kHz: the display's jumpers further from the microphones' sockets; more noise on the cell: further from the HX711 |
 
@@ -257,7 +261,7 @@ steps, down leg offset by half a step.
 | The logic analyzer on the display's CS, DC, SCK and SDI through a dwell | no activity inside the dwell's window; a redraw before it | a redraw inside: the firmware |
 | points.csv's `cell_deviation` | near the motor-still value, about 35 counts | rising with speed: the phase leads near the cell's lead |
 | kv, which the baseline sets | within about 10 % of the motor's rating | 12-17 % off: the pole count |
-| The files | a WAV file for every dwell and position, a vibration file for every dwell, and both for the silence; no `card_error` | [the card](#before-the-first-run) |
+| The files | a WAV file for every dwell and position, a vibration file for every dwell, and both for each silence; no `card_error` | [the card](#before-the-first-run) |
 | The ZIP from the experiments page, timed, with `average duration_ms=10000` and 10 s recorded meanwhile | about 940 KB/s ([protocol.md](protocol.md#download)); the deviation and the spectra as with the radio idle | well under it, about 500 KB/s or less: a weak signal, or take the card to a reader; more noise: a lower `power_dbm` |
 | The analyzer on the ZIP | its check of the board's means passes ([analysis.md](analysis.md#the-analyzer)) | the board's numbers are not trusted until they agree |
 | `clients` | each page's `longest_gap_ms` under 1,000 | longer: a busy channel, or a device's power saving |

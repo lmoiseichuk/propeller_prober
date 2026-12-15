@@ -12,7 +12,8 @@
 //!   audio/sweep2_down_07_plane.wav       a dwell's, per microphone
 //!   audio/sweep2_retry1_down_07_plane.wav  its first retry's
 //!   audio/silence_bottom.wav             the silence's
-//!   vibration/sweep2_down_07.wav  vibration/silence.wav
+//!   audio/silence_after_bottom.wav       the silence after's
+//!   vibration/sweep2_down_07.wav  vibration/silence.wav  vibration/silence_after.wav
 //! ```
 //!
 //! **Plain ASCII, C locale, LF line ends**; a CSV cell quoted by RFC 4180 when it holds a comma, a
@@ -204,10 +205,16 @@ fn dwell_stem(point: &Point) -> String {
 
 /// **A microphone's file for a window**, inside the experiment's folder:
 /// `audio/sweep2_down_07_plane.wav`, `audio/sweep2_retry1_down_07_plane.wav` from the first retry,
-/// `audio/silence_bottom.wav`; `None` for a zero, which records nothing.
+/// `audio/silence_bottom.wav`, `audio/silence_after_bottom.wav`; `None` for a zero, which records
+/// nothing. The silence after's names are its own, never the silence's: the journal removes a
+/// file of the name it writes before it renames the new one onto it.
 pub fn audio_path(kind: &WindowKind, position: Position) -> Option<String> {
     match kind {
         WindowKind::Silence => Some(format!("{AUDIO_FOLDER}/silence_{}.wav", position.word())),
+        WindowKind::SilenceAfter => Some(format!(
+            "{AUDIO_FOLDER}/silence_after_{}.wav",
+            position.word()
+        )),
         WindowKind::Dwell(point) => Some(format!(
             "{AUDIO_FOLDER}/{}_{}.wav",
             dwell_stem(point),
@@ -220,10 +227,11 @@ pub fn audio_path(kind: &WindowKind, position: Position) -> Option<String> {
 }
 
 /// **The vibration sensor's file for a window**: `vibration/sweep2_down_07.wav`, with `_retry<k>`
-/// as the audio's, `vibration/silence.wav`; `None` for a zero.
+/// as the audio's, `vibration/silence.wav`, `vibration/silence_after.wav`; `None` for a zero.
 pub fn vibration_path(kind: &WindowKind) -> Option<String> {
     match kind {
         WindowKind::Silence => Some(format!("{VIBRATION_FOLDER}/silence.wav")),
+        WindowKind::SilenceAfter => Some(format!("{VIBRATION_FOLDER}/silence_after.wav")),
         WindowKind::Dwell(point) => Some(format!("{VIBRATION_FOLDER}/{}.wav", dwell_stem(point))),
         WindowKind::ZeroBefore { .. }
         | WindowKind::ZeroTurn { .. }
@@ -267,8 +275,9 @@ pub fn readme(id: &str, dry_run: bool) -> String {
          utc_offset_min minutes east of UTC. An experiment resumed after a reset goes on in a new \
          boot, which an entry of config.json's resumptions dates the same way, from the sweep and \
          attempt it names on: a row belongs to the last resumption at or before its sweep and \
-         attempt, the silence counting as sweep 0, attempt 0. doc/protocol.md in the \
-         propeller_prober repository specifies every file.",
+         attempt, the silence counting as sweep 0, attempt 0, and the silence after as the sweep \
+         after the last, attempt 0. doc/protocol.md in the propeller_prober repository specifies \
+         every file.",
     );
 
     out.push_str("Files\n");
@@ -285,7 +294,7 @@ pub fn readme(id: &str, dry_run: bool) -> String {
         (TELEMETRY_CSV, "every telemetry line"),
         (
             POINTS_CSV,
-            "one row per dwell, per zero and for the silence: the board's means and levels",
+            "one row per dwell, per zero and for each silence: the board's means and levels",
         ),
         (
             INDEX_CSV,
@@ -297,11 +306,11 @@ pub fn readme(id: &str, dry_run: bool) -> String {
         ),
         (
             audio.as_str(),
-            "one WAV file per dwell and microphone, and the silence's",
+            "one WAV file per dwell and microphone, and each silence's",
         ),
         (
             vibration.as_str(),
-            "one WAV file per dwell, and the silence's; none without the vibration sensor",
+            "one WAV file per dwell, and each silence's; none without the vibration sensor",
         ),
     ];
     table(&mut out, &files);
@@ -324,7 +333,7 @@ pub fn readme(id: &str, dry_run: bool) -> String {
     );
     columns(
         &mut out,
-        "points.csv: one row per dwell, per zero and for the silence, as each window ends; every \
+        "points.csv: one row per dwell, per zero and for each silence, as each window ends; every \
          mean over its window, reckoned from the last zero before it.",
         &PointsRow::COLUMNS,
         points_column,
@@ -362,13 +371,15 @@ fn recordings(out: &mut String) {
         attempt: 2,
         ..point
     };
-    // A dwell and the silence always have names; `name_of` only takes them out of their
+    // A dwell and the silences always have names; `name_of` only takes them out of their
     // `Option`.
     let dwell = name_of(audio_path(&WindowKind::Dwell(point), Position::Plane));
     let retry = name_of(audio_path(&WindowKind::Dwell(retried), Position::Plane));
     let silence = name_of(audio_path(&WindowKind::Silence, Position::Bottom));
+    let silence_after = name_of(audio_path(&WindowKind::SilenceAfter, Position::Bottom));
     let vibration = name_of(vibration_path(&WindowKind::Dwell(point)));
     let vibration_silence = name_of(vibration_path(&WindowKind::Silence));
+    let vibration_silence_after = name_of(vibration_path(&WindowKind::SilenceAfter));
 
     out.push_str("Recordings\n");
     paragraph(
@@ -379,8 +390,10 @@ fn recordings(out: &mut String) {
              microphone, top, plane or bottom, such as {dwell}. A sweep run again after a stop \
              keeps the stopped attempt's files and names its k-th retry's with _retry<k> after \
              the sweep, such as {retry}. The silence's is {AUDIO_FOLDER}/silence_<position>.wav, \
-             such as {silence}. The vibration sensor's files are named as the audio's without \
-             the position: {vibration}, {vibration_silence}."
+             such as {silence}, and the silence after's, recorded once the last sweep is done, \
+             {AUDIO_FOLDER}/silence_after_<position>.wav, such as {silence_after}. The vibration \
+             sensor's files are named as the audio's without the position: {vibration}, \
+             {vibration_silence}, {vibration_silence_after}."
         ),
     );
     paragraph(
@@ -511,7 +524,8 @@ fn telemetry_column(name: &str) -> Option<&'static str> {
         "wake_pa" => "the SDP810's mean over the line's period, before its zero line, in Pa",
         "vibration_mg" => "the three axes' combined RMS over the period, each less its mean, in mg",
         "recording" => {
-            "the recording in progress, counted from 1, the silence the first; empty outside one"
+            "the recording in progress, counted from 1, the silence the first, the silence after \
+             the last; empty outside one"
         }
         "flags" => {
             "the line's flags, separated by commas: the cell in double quotes when there are two \
@@ -527,18 +541,20 @@ fn telemetry_column(name: &str) -> Option<&'static str> {
 /// analyzer).
 fn points_column(name: &str) -> Option<&'static str> {
     let meaning = match name {
-        "sweep" => "the sweep, from 1; empty for the silence",
+        "sweep" => "the sweep, from 1; empty for the silences",
         "attempt" => "the sweep's attempt, from 1: a sweep run again after a stop is the next",
-        "leg" => "up or down; empty for a zero and the silence",
+        "leg" => "up or down; empty for a zero and the silences",
         "index" => "the point's place in its leg, from 1",
-        "kind" => "dwell, silence, zero_before, zero_turn or zero_after",
+        "kind" => "dwell, silence, zero_before, zero_turn, zero_after or silence_after",
         "target_rpm" => "the point's target, in RPM",
         "start_us" => "when the window opened",
         "end_us" => "when it closed: a moment counts from start_us up to, and not at, end_us",
         "samples" => "the HX711's samples in the window",
         "flags" => {
             "separated by semicolons: unsettled, aborted, throttle_limited, in_range, near_power, \
-             zero_drift, card_error, and dry_run on every row of a dry run"
+             zero_drift, card_error, room_changed on the silence after's row when the two \
+             silences are more than 3 dB apart at a microphone, and dry_run on every row of a dry \
+             run"
         }
         "thrust_g" => "thrust from the last zero, in g, to six significant digits",
         "cell_mean" => "the HX711's mean count, to six significant digits",
@@ -556,7 +572,7 @@ fn points_column(name: &str) -> Option<&'static str> {
         "sound_bottom_dba" => "the bottom microphone's",
         "wake_pa" => {
             "the wake's pressure less the last zero's, in Pa, to 0.001; for a zero and the \
-             silence, the mean as read"
+             silences, the mean as read"
         }
         "wake_deviation_pa" => "the standard deviation of the lines' wake_pa in the window, in Pa",
         "vibration_x_mg" => "the x axis's RMS less its mean, in the stand's axes, in mg, to 0.001",
@@ -587,9 +603,9 @@ fn points_column(name: &str) -> Option<&'static str> {
 fn index_column(name: &str) -> Option<&'static str> {
     let meaning = match name {
         "file" => "the file's path in this folder",
-        "sweep" => "the sweep, from 1; empty for the silence",
+        "sweep" => "the sweep, from 1; empty for the silences",
         "attempt" => "the sweep's attempt, from 1",
-        "leg" => "up or down; empty for the silence",
+        "leg" => "up or down; empty for the silences",
         "point" => "the point's place in its leg, from 1",
         "microphone" => "top, plane or bottom; vibration for the vibration sensor's file",
         "target_rpm" => "the point's target, in RPM",

@@ -37,8 +37,8 @@ use experiment::plant::Plant;
 use experiment::sequence::{Begin, Sequence};
 use experiment::{
     ExperimentState, Flag, MotorSeen, MotorState, Observed, Order, Phase, Position, RecordingsBack,
-    Refusal, RunParameters, RunStatus, Save, Setup, SoundLevel, SpeedSample, Stop, StopReason,
-    Telemetry, WaitReason, Window, WindowKind,
+    Refusal, RoomNoiseRecord, RunParameters, RunStatus, Save, Setup, SoundLevel, SpeedSample, Stop,
+    StopReason, Telemetry, WaitReason, Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -219,6 +219,7 @@ impl Board {
             resume: None,
             stops: Vec::new(),
             weighed_mass_g: None,
+            room_noise: RoomNoiseRecord::default(),
         });
         Board {
             now_us: 0,
@@ -652,9 +653,9 @@ fn is_speed_above_zero(order: &Order) -> bool {
 
 /// **A whole dry run, Start to its end, as the board prints it**: the silence, the arming at zero
 /// throttle only, the zero before, three dwells up, the turn, two dwells down, the zero after,
-/// done and disarmed. Every speed went to the simulated motor, the ESC's throttle stayed 0, every
-/// dwell line and the status line say `dry_run`, and the dwells' speeds are the plant's, within
-/// ±0.5 % of their targets, while telemetry kept the ESC's own zero.
+/// disarmed, the silence after, done. Every speed went to the simulated motor, the ESC's throttle
+/// stayed 0, every dwell line and the status line say `dry_run`, and the dwells' speeds are the
+/// plant's, within ±0.5 % of their targets, while telemetry kept the ESC's own zero.
 #[test]
 fn a_whole_dry_run_prints_its_lines() {
     let mut board = Board::new(short_dry_run(), true);
@@ -696,7 +697,8 @@ fn a_whole_dry_run_prints_its_lines() {
         }
     }
     let expected = [
-        "start", "silence", "sweep", "point", "point", "point", "turn", "point", "point", "done",
+        "start", "silence", "sweep", "point", "point", "point", "turn", "point", "point",
+        "silence", "done",
     ];
     assert_eq!(kinds, expected);
     for line in &board.lines {
@@ -842,4 +844,108 @@ fn a_limit_stop_asks_for_the_inspection() {
     for zero_only in &board.zero_only_asked {
         assert!(*zero_only);
     }
+}
+
+/// Whether the silence after records: every sweep done and a recording under way.
+fn in_the_silence_after(board: &Board) -> bool {
+    board.sequence.progress().sweeps_done == 1 && board.sequence.recording().is_some()
+}
+
+/// The silence after's points.csv row, once kept.
+fn silence_after_row(board: &Board) -> Option<experiment::PointsRow> {
+    for order in &board.orders {
+        if let Order::PointsRow(row) = order {
+            if row.window.kind == WindowKind::SilenceAfter {
+                return Some(*row);
+            }
+        }
+    }
+    None
+}
+
+/// **A stop in the silence after makes no wait** (protocol.md, "A stop"): a client's stop while
+/// its window records, the ESC idle and every sweep run. The run never waits: the stop is kept
+/// where the run was -- the last sweep, no leg and no point -- the window runs to its end, its
+/// row flagged `aborted`, and the run is done. motor.rs's `stop` line alone tells of it: no
+/// `event kind=stopped`, no banner.
+#[test]
+fn a_stop_in_the_silence_after_does_not_make_the_run_wait() {
+    let mut board = Board::new(short_dry_run(), false);
+    assert!(board.run_until(10 * 60 * SECOND_US, in_the_silence_after));
+    assert_eq!(board.esc.state, MotorState::Idle);
+    let now_us = board.now_us;
+    let line = board.esc.stop(StopReason::Client, "browser1", now_us);
+    board.say(line);
+    let mut waited = false;
+    let until_us = board.now_us + 60 * SECOND_US;
+    while board.now_us < until_us && board.sequence.state() != ExperimentState::Done {
+        board.pass();
+        if board.sequence.state() == ExperimentState::Waiting {
+            waited = true;
+        }
+    }
+    assert!(!waited);
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    assert_eq!(board.sequence.banner(), None);
+    let stops = board.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    match &stops[0].why {
+        WaitReason::Stopped(stop) => assert_eq!(stop.reason, StopReason::Client),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(stops[0].sweep, Some(1));
+    assert_eq!(stops[0].leg, None);
+    assert_eq!(stops[0].point, None);
+    match silence_after_row(&board) {
+        Some(row) => assert!(row.flags.contains(Flag::Aborted), "{:?}", row.flags),
+        None => panic!("no row of the silence after"),
+    }
+    for line in &board.lines {
+        assert!(!line.contains("kind=stopped"), "{line}");
+    }
+    assert_eq!(board.ordered(is_marker_removal), 1);
+    board.run_to_the_end();
+}
+
+/// **End in the silence after** ends a run whose every sweep ran: ended, its words saying so; the
+/// window runs to its end and is kept, its row `aborted` and its files saved; then config.json,
+/// the flush and the marker.
+#[test]
+fn end_in_the_silence_after_ends_with_every_sweep_run() {
+    let mut board = Board::new(short_dry_run(), false);
+    assert!(board.run_until(10 * 60 * SECOND_US, in_the_silence_after));
+    board.end("browser1");
+    // Ended at once; the window records to its end before the last writes.
+    let written = board.run_until(30 * SECOND_US, |board| {
+        board.ordered(is_marker_removal) == 1
+    });
+    assert!(written);
+    assert_eq!(board.sequence.state(), ExperimentState::Ended);
+    let mut ended = Vec::new();
+    for line in &board.lines {
+        if line.contains("kind=ended") {
+            ended.push(line.clone());
+        }
+    }
+    assert_eq!(ended.len(), 1);
+    assert!(
+        ended[0].ends_with("text=ended by browser1 in the silence after, every sweep run"),
+        "{}",
+        ended[0]
+    );
+    match silence_after_row(&board) {
+        Some(row) => assert!(row.flags.contains(Flag::Aborted), "{:?}", row.flags),
+        None => panic!("no row of the silence after"),
+    }
+    let mut saved = false;
+    for order in &board.orders {
+        if let Order::Save(save) = order {
+            if save.window.kind == WindowKind::SilenceAfter {
+                assert_eq!(save.files.len(), 3);
+                saved = true;
+            }
+        }
+    }
+    assert!(saved);
+    assert_eq!(board.ordered(is_marker_removal), 1);
 }

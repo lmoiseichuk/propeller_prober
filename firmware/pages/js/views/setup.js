@@ -6,7 +6,8 @@
 // check` in words, and Start. The base comes first, picked from the saved experiments, its points
 // copied in; then what is on the shaft, `kind`, a propeller or nothing; every field has a "?" with
 // its help; and what the load cell weighs and the room's sensors read are asked every few
-// seconds. The board keeps the one draft and every rule: the page checks no range and shows the
+// seconds, and Listen asks the board for the room's noise now (`listen`), each microphone's level
+// over 2 s. The board keeps the one draft and every rule: the page checks no range and shows the
 // board's words. Nothing here moves the motor but Start, confirmed inline (a confirm() would
 // block the STOP bar), and a run counts as begun only on `ok experiment start id=<id>`. While an
 // experiment runs or waits, the form is read-only. Markup: index.html's `view-setup`.
@@ -53,6 +54,7 @@ const CHECK_NUMBERS = [["setup-weighed", "weighed_mass_g", "g"], ["setup-strengt
 const CHECK_BOTH_WAYS = [["setup-range-thrust", "range_thrust_g", "range_push_g"], ["setup-force-thrust", "force_thrust_g", "force_push_g"]];
 const LEVELS = [["refusal", "Refused: Start waits until each is put right"], ["warning", "Warnings: Start may go, once each is read"], ["note", "Notes"]];
 const NO_ENGINE = "This firmware does not set up experiments yet: experiment new, draft, set, check and start come with the experiment engine.";
+const NO_LISTEN = "This firmware has no listen yet: the silence at Start measures the room.";
 
 const element = (id) => document.getElementById(id);
 const rows = new Map();  // a field's name -> { field, input, message, value }: `value` as the board last showed it
@@ -69,6 +71,7 @@ let wired = false;
 let cancels = [];
 let readingsTimer = null;
 let reading = false;     // a round of readings is out: the timer's next waits for it
+let listening = false;   // a `listen` is out: Listen waits for its answer
 
 // --- the pure parts, checked by tests.html -------------------------------------------------------
 
@@ -126,6 +129,16 @@ export function roomWords(temperature, pressurePa, humidity) {
   }
   const typed = temperature === "-" ? " The SHT45 does not answer: type the room's temperature below." : "";
   return `The room now: ${parts.join(", ")}, as its sensors read it; the board records them with every point.${typed}`;
+}
+
+/** A `listen`'s answer in words: each position's level in dB(A), as the reply gives it, `-` for
+ *  one not heard; with none heard, why that may be. */
+export function listenWords(top, plane, bottom) {
+  if (top === "-" && plane === "-" && bottom === "-") {
+    return "No microphone was heard: none is kept, plugged in or hearing; probe says why.";
+  }
+  const level = (value) => (value === "-" ? "-" : `${value} dB(A)`);
+  return `The room's noise now, over 2 s: top ${level(top)}, plane ${level(plane)}, bottom ${level(bottom)}.`;
 }
 
 /** What a field's text sends: trimmed; `-` when empty, which clears a field that may be empty
@@ -332,6 +345,7 @@ function wire() {
   element("setup-start").addEventListener("click", prepareStart);
   element("setup-start-now").addEventListener("click", start);
   element("setup-start-cancel").addEventListener("click", closeConfirm);
+  element("setup-listen").addEventListener("click", listen);
 }
 
 /** A status line: the clock the id will carry, and whether an experiment holds the stand; the
@@ -370,6 +384,12 @@ async function refresh() {
   startMessage("");
   element("setup-run").hidden = true;
   element("setup-shaft-message").textContent = "";
+  // An old listen's words go, unless one is out: after a reconnect the board may have restarted
+  // and kept none, and on a later visit its 15 minutes may be over.
+  if (!listening) {
+    element("setup-listen-heard").textContent = "";
+    element("setup-listen-kept").hidden = true;
+  }
   basesRead = false;
   const kind = kindAsked(location.search);
   let afterward = "";
@@ -698,6 +718,42 @@ async function readReadings() {
   element("setup-weighed-now").textContent = weighedWords(values.weighed_mass_g);
   element("setup-room-now").textContent = roomWords(values.room_temperature_c, values.room_pressure_pa, values.room_humidity_percent);
   element("setup-room-typed").hidden = values.room_temperature_c !== "-";
+}
+
+/** **Listen**: `listen`, each kept microphone's A-weighted level over 2 s, the room's noise now,
+ *  which the board answers 2.5 s later and keeps for the next experiment started within 15
+ *  minutes, as the note under it says. One at a time, and not while an experiment holds the
+ *  stand, whose form disables the button anyway. */
+async function listen() {
+  // A guard clause: one listen at a time, on a page shown, free and connected.
+  if (listening || !visible || held || !connection.isReady()) {
+    return;
+  }
+  listening = true;
+  const out = element("setup-listen-heard");
+  element("setup-listen").disabled = true;
+  element("setup-listen-kept").hidden = true;
+  out.textContent = "Listening for 2.5 s: keep quiet ...";
+  let reply = null;
+  try {
+    reply = await connection.ask("listen");
+  } finally {
+    listening = false;
+    element("setup-listen").disabled = false;
+  }
+  if (!visible) {
+    // Left meanwhile: no "Listening" stays behind for the next visit.
+    out.textContent = "";
+    return;
+  }
+  if (reply.ok) {
+    out.textContent = listenWords(shown(reply.line, "sound_top_dba"), shown(reply.line, "sound_plane_dba"), shown(reply.line, "sound_bottom_dba"));
+    element("setup-listen-kept").hidden = false;
+  } else if (reply.code === "unknown_command") {
+    out.textContent = NO_LISTEN;
+  } else {
+    out.textContent = `Not heard. ${refusalText(reply)}`;
+  }
 }
 
 // --- the check and Start ------------------------------------------------------------------------------

@@ -5,7 +5,8 @@
 //! opens, an INA226 result 68 ms after, a line one telemetry period after, and each by the end;
 //! the INA226's registers as protocol.md's example line reads them; a window's means against
 //! values worked by hand, from integer sums that stay exact; six significant digits; thrust
-//! from the last zero; the propeller's weighed mass; and `zero_drift` at 0.1 g.
+//! from the last zero; the propeller's weighed mass; `zero_drift` at 0.1 g; and the room, the two
+//! silences' levels compared and their energy mean, with its 3 dB edge.
 
 mod fixtures;
 
@@ -98,6 +99,7 @@ fn the_numbers_are_protocol_md_s() {
     assert_eq!(window::BUS_VOLTS_PER_STEP, 0.001_25);
     assert_eq!(window::SHUNT_VOLTS_PER_STEP, 0.000_002_5);
     assert_eq!(window::SIGNIFICANT_DIGITS, 6);
+    assert_eq!(window::ROOM_CHANGE_DB, 3.0);
 }
 
 /// **Each window rule at its edge**, for a window from 1 s to 2 s: an HX711 sample counts from
@@ -433,6 +435,129 @@ fn a_zero_s_row_reads_the_wake_as_read_and_its_drift() {
     assert_eq!(silence.means(None).thrust_g, None);
 }
 
+/// **The silence after's row**, reckoned from the zero after as every window from the last zero:
+/// its wake as read, as a zero's and the silence's; its thrust the cell's drift since the zero
+/// after; its power less the armed ESC's idle draw a little below zero, the ESC now disarmed.
+#[test]
+fn the_silence_afters_wake_is_as_read() {
+    let window = Window {
+        kind: WindowKind::SilenceAfter,
+        start_us: 20_000_000,
+        end_us: 30_000_000,
+        recording: Some(25),
+    };
+    let mut sums = WindowSums::new(window, &fixtures::calibrated());
+    sums.add_record(&wake_line(20_100_000, 0.5));
+    sums.add_record(&cell_line(20_200_000, 128_050));
+    // 100 shunt steps over 10 mΩ, 25 mA, at 9 V.
+    sums.add_record(&ina226_line(20_300_000, 7200, 100));
+    let zero_after = ZeroReading {
+        cell_mean: Some(128_125.0),
+        current_a: Some(0.05),
+        wake_pa: Some(0.375),
+    };
+    let means = sums.means(Some(&zero_after));
+    assert!(close_some(means.wake_pa, 0.5), "{:?}", means.wake_pa);
+    // 128,050 counts against the zero after's 128,125: 75 counts, 0.075 g.
+    assert!(close_some(means.thrust_g, 0.075), "{:?}", means.thrust_g);
+    // 9 V × 0.025 A less 9 V × the zero's 0.05 A.
+    assert!(
+        close_some(means.power_less_idle_w, -0.225),
+        "{:?}",
+        means.power_less_idle_w
+    );
+}
+
+// --- the room -------------------------------------------------------------------------------------
+
+/// **The energy mean of levels**: the level of their mean power. Equal levels give themselves; 40
+/// and 43 dB give 41.754 dB, nearer the louder; one level is its own mean; none has no mean.
+#[test]
+fn the_energy_mean_of_levels() {
+    assert!(close_some(window::energy_mean_db(&[40.0, 40.0]), 40.0));
+    match window::energy_mean_db(&[40.0, 43.0]) {
+        Some(mean_db) => assert!((mean_db - 41.754).abs() < 0.001, "{mean_db}"),
+        None => panic!("no mean"),
+    }
+    assert!(close_some(window::energy_mean_db(&[65.0]), 65.0));
+    assert_eq!(window::energy_mean_db(&[]), None);
+}
+
+/// **A window's levels, per position**, in `Position::ALL`'s order: `None` where there is none.
+#[test]
+fn a_windows_levels_are_kept_per_position() {
+    let means = experiment::Means {
+        sound_top_dba: Some(38.212),
+        sound_bottom_dba: Some(37.4),
+        ..experiment::Means::default()
+    };
+    assert_eq!(
+        window::sound_levels(&means),
+        [Some(38.212), None, Some(37.4)]
+    );
+}
+
+/// **The room compares the two silences** at each position recorded in both: the top 4 dB louder,
+/// 65 to 69 dB(A), their floor 67.445 dB(A), changed; the plane half a decibel louder, not; the
+/// bottom, which had no level in the silence, left out.
+#[test]
+fn the_room_noise_compares_the_two_silences() {
+    let before = [Some(65.0), Some(65.0), None];
+    let after = [Some(69.0), Some(65.5), Some(60.0)];
+    let room = window::room_noise(&before, &after, &Position::ALL);
+    assert_eq!(room.len(), 2, "{room:?}");
+    let top = room[0];
+    assert_eq!(top.position, Position::Top);
+    assert_eq!((top.before_dba, top.after_dba), (65.0, 69.0));
+    assert!((top.floor_dba - 67.445).abs() < 0.001, "{}", top.floor_dba);
+    assert!(close(top.change_db, 4.0), "{}", top.change_db);
+    assert!(top.changed);
+    let plane = room[1];
+    assert_eq!(plane.position, Position::Plane);
+    assert!(close(plane.change_db, 0.5), "{}", plane.change_db);
+    assert!(!plane.changed);
+}
+
+/// **3 dB exactly is not a change**: a change is *more* than 3 dB, louder or quieter.
+#[test]
+fn three_db_exactly_is_not_a_change() {
+    // The top's level in the silence, 65 dB(A), against `after_dba` in the silence after.
+    let changed = |after_dba: f64| {
+        let room = window::room_noise(
+            &[Some(65.0), None, None],
+            &[Some(after_dba), None, None],
+            &[Position::Top],
+        );
+        assert_eq!(room.len(), 1);
+        room[0].changed
+    };
+    assert!(!changed(68.0));
+    assert!(!changed(62.0));
+    assert!(changed(68.001));
+    assert!(changed(61.999));
+}
+
+/// **A position not recorded has no room**: one the run did not record, though both its levels
+/// are given, and one with a level in one silence only; the rest in `Position::ALL`'s order
+/// whatever the order of the positions recorded.
+#[test]
+fn a_position_not_recorded_has_no_room_noise() {
+    let both = [Some(40.0), Some(41.0), Some(42.0)];
+    let mut positions = Vec::new();
+    for noise in window::room_noise(&both, &both, &[Position::Bottom, Position::Top]) {
+        positions.push(noise.position);
+    }
+    assert_eq!(positions, [Position::Top, Position::Bottom]);
+    let room = window::room_noise(
+        &[Some(40.0), None, Some(42.0)],
+        &[None, Some(41.0), Some(42.0)],
+        &Position::ALL,
+    );
+    assert_eq!(room.len(), 1);
+    assert_eq!(room[0].position, Position::Bottom);
+    assert!(window::room_noise(&both, &both, &[]).is_empty());
+}
+
 /// **A sum of 24-bit counts stays exact**: the HX711's rails, far apart, give the mean and the
 /// deviation to the count, where squares summed in `f64` would have lost the last digits.
 #[test]
@@ -489,21 +614,28 @@ fn an_empty_window_has_no_means() {
     assert_eq!(means.vibration_x_mg, None);
 }
 
-/// **window.rs's interface, held still** (tests/types.rs says how): the window rules and the
-/// means.
+/// **window.rs's interface, held still** (tests/types.rs says how): the window rules, the means
+/// and the room. Clippy would have the room's long signature named with a `type` alias, but here
+/// it is spelled out whole on purpose, as the signature it holds still.
 #[test]
+#[allow(clippy::type_complexity)]
 fn window_keeps_its_signatures() {
     use experiment::window::{self, WindowSums};
     use experiment::{
-        Flags, Means, RecordingsBack, RoomRead, RunParameters, SpeedSample, Telemetry, Window,
-        ZeroReading,
+        Flags, Means, Position, RecordingsBack, RoomNoise, RoomRead, RunParameters, SpeedSample,
+        Telemetry, Window, ZeroReading,
     };
     let _: [i64; 2] = [window::CELL_COVERS_US, window::INA226_COVERS_US];
-    let _: [f64; 3] = [
+    let _: [f64; 4] = [
         window::ZERO_DRIFT_G,
         window::BUS_VOLTS_PER_STEP,
         window::SHUNT_VOLTS_PER_STEP,
+        window::ROOM_CHANGE_DB,
     ];
+    let _: fn(&[f64]) -> Option<f64> = window::energy_mean_db;
+    let _: fn(&Means) -> [Option<f64>; 3] = window::sound_levels;
+    let _: fn(&[Option<f64>; 3], &[Option<f64>; 3], &[Position]) -> Vec<RoomNoise> =
+        window::room_noise;
     let _: usize = window::SIGNIFICANT_DIGITS;
     let _: fn(&Window, i64) -> bool = window::cell_counts;
     let _: fn(&Window, i64) -> bool = window::ina226_counts;

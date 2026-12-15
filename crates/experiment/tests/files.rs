@@ -54,6 +54,8 @@ fn a_dwells_files_are_named_as_protocol_writes_them() {
     );
 }
 
+/// **Each silence's files**: the silence's as protocol.md writes them, and the silence after's
+/// names of its own, never one of the silence's, which the journal would remove as it renames.
 #[test]
 fn the_silences_files_are_named_as_protocol_writes_them() {
     assert_eq!(
@@ -63,6 +65,24 @@ fn the_silences_files_are_named_as_protocol_writes_them() {
     assert_eq!(
         files::vibration_path(&WindowKind::Silence),
         Some("vibration/silence.wav".to_string())
+    );
+    assert_eq!(
+        files::audio_path(&WindowKind::SilenceAfter, Position::Bottom),
+        Some("audio/silence_after_bottom.wav".to_string())
+    );
+    assert_eq!(
+        files::vibration_path(&WindowKind::SilenceAfter),
+        Some("vibration/silence_after.wav".to_string())
+    );
+    for position in Position::ALL {
+        assert_ne!(
+            files::audio_path(&WindowKind::SilenceAfter, position),
+            files::audio_path(&WindowKind::Silence, position)
+        );
+    }
+    assert_ne!(
+        files::vibration_path(&WindowKind::SilenceAfter),
+        files::vibration_path(&WindowKind::Silence)
     );
 }
 
@@ -329,8 +349,10 @@ fn readme_says_the_id_the_format_version_and_the_layout() {
         "audio/sweep2_down_07_plane.wav",
         "audio/sweep2_retry1_down_07_plane.wav",
         "audio/silence_bottom.wav",
+        "audio/silence_after_bottom.wav",
         "vibration/sweep2_down_07.wav",
         "vibration/silence.wav",
+        "vibration/silence_after.wav",
         "48000 samples a second",
         "header of exactly 512 bytes",
     ] {
@@ -348,6 +370,8 @@ fn readme_says_the_id_the_format_version_and_the_layout() {
         "Times are microseconds since the board's boot, which config.json's clock dates",
         "An experiment resumed after a reset goes on in a new boot, which an entry of \
          config.json's resumptions dates the same way",
+        "the silence counting as sweep 0, attempt 0, and the silence after as the sweep after \
+         the last, attempt 0",
     ] {
         assert!(joined.contains(sentence), "{sentence} missing:\n{readme}");
     }

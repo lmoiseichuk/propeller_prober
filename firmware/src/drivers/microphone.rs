@@ -28,8 +28,8 @@
 //!   (a resistor, 100 kΩ is enough), and an empty socket reads 0.
 //!
 //! **The bus runs while it is wanted** (protocol.md): while an experiment
-//! runs, a `record` or a probe needs it, as the main loop says each pass
-//! ([`want`]). Stopped, its controller keeps its settings and its thread
+//! runs, a `record`, a probe or a listen needs it, as the main loop says each
+//! pass ([`want`]). Stopped, its controller keeps its settings and its thread
 //! sleeps, looking every 10 ms; started, it begins a fresh stream: the
 //! filter, the levels and the verdict from nothing. An INMP441 sends zeros
 //! for 2¹⁸ SCK cycles, 85 ms, after its clock starts: the first 100 ms of
@@ -520,6 +520,45 @@ pub fn blocks_after(bus: u8, seen: u32, mut each: impl FnMut(u32, Option<f32>)) 
     status.blocks
 }
 
+/// **Blocks a `listen` takes: 40 of 50 ms, 2 s**, the newest. Their energy
+/// mean is the level over the 2 s, as the blocks are equally long, and the
+/// level the silences measure over theirs (protocol.md, "Commands", `listen`).
+pub const LISTEN_BLOCKS: u32 = 40;
+
+/// **A bus's first blocks, never listened to: 3, 150 ms**, the INMP441's 85 ms
+/// of zeros after its clock starts and the A-weighting filter's settling. A
+/// bus started for a listen has 40 blocks past them after 2.15 s.
+pub const START_BLOCKS: u32 = 3;
+
+/// **The newest `count` block levels**, oldest first, in dB as the crate's
+/// energy mean takes them: blocks `blocks - count` to `blocks - 1` counted
+/// from 0, each at its slot in the ring. `None` for a count of 0 or more than
+/// the ring keeps, for a bus fewer than [`START_BLOCKS`] + `count` blocks past
+/// its start (a stopped bus has none), and for a block of zeros among them,
+/// whose level is `None`.
+pub fn newest_block_levels(status: &Status, count: u32) -> Option<Vec<f64>> {
+    if count == 0 || count as usize > BLOCK_RING {
+        return None;
+    }
+    if status.blocks < START_BLOCKS + count {
+        return None;
+    }
+    // `with_capacity` reserves room for every level at once: the loop below
+    // never grows the vector.
+    let mut levels = Vec::with_capacity(count as usize);
+    let mut block = status.blocks - count;
+    while block < status.blocks {
+        match status.block_levels[block as usize % BLOCK_RING] {
+            // `f64::from` widens the `f32` exactly, for the mean's sums.
+            Some(level) => levels.push(f64::from(level)),
+            // A block of zeros: the microphone did not hear the whole 2 s.
+            None => return None,
+        }
+        block += 1;
+    }
+    Some(levels)
+}
+
 // --- the self-test ----------------------------------------------------------------------
 
 /// **The self-test**: `None` while samples arrive and vary, a sentence saying
@@ -535,7 +574,7 @@ pub fn probe_text(status: &Status, now_us: i64) -> Option<String> {
         return Some(format!("did not start: {}", error_name(code)));
     }
     let Some(started_us) = status.started_us else {
-        return Some("not running: the buses run while an experiment, a record or a probe needs them".to_string());
+        return Some("not running: the buses run while an experiment, a record, a probe or a listen needs them".to_string());
     };
     match status.last_buffer_us {
         None if now_us - started_us > STALLED_US => {
@@ -1741,7 +1780,7 @@ mod tests {
     #[test]
     fn probe_sentences() {
         let never = Status::new();
-        assert_eq!(probe_text(&never, 0).as_deref(), Some("not running: the buses run while an experiment, a record or a probe needs them"));
+        assert_eq!(probe_text(&never, 0).as_deref(), Some("not running: the buses run while an experiment, a record, a probe or a listen needs them"));
         let mut status = Status::new();
         status.started_us = Some(1_000_000);
         status.mclk_hz = EXPECTED_MCLK_HZ;
@@ -1789,5 +1828,29 @@ mod tests {
         let mut all = 0;
         blocks_after(1, 0, |_, _| all += 1);
         assert_eq!(all, BLOCK_RING);
+    }
+
+    /// **`newest_block_levels`, for a listen**: a bus 45 blocks past its
+    /// start gives its newest 40; one only 42 past gives none, as its first 3
+    /// are its start-up's; a block of zeros among them gives none.
+    #[test]
+    fn newest_block_levels_for_a_listen() {
+        let mut stream = started_stream();
+        // 225 buffers of 10 ms: 45 blocks of 50 ms.
+        feed(&mut stream, 0, 225, None, &tone(1000.0, 4_204.26));
+        let status = *stream.status();
+        assert_eq!(status.blocks, 45);
+        let levels = newest_block_levels(&status, LISTEN_BLOCKS).expect("40 levels");
+        assert_eq!(levels.len(), 40);
+        // A hundredth of a pascal, as in block_levels_for_the_watch.
+        assert!((levels[39] - 53.979).abs() < 0.02, "{}", levels[39]);
+        let mut young = status;
+        young.blocks = 42;
+        assert_eq!(newest_block_levels(&young, LISTEN_BLOCKS), None);
+        let mut zeros = status;
+        zeros.block_levels[44 % BLOCK_RING] = None;
+        assert_eq!(newest_block_levels(&zeros, LISTEN_BLOCKS), None);
+        assert_eq!(newest_block_levels(&status, 0), None);
+        assert_eq!(newest_block_levels(&status, BLOCK_RING as u32 + 1), None);
     }
 }

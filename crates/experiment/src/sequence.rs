@@ -14,19 +14,22 @@
 //! | Silence | `silence` | the window has ended and every recording is back | Arming; the silence's files and row to the card meanwhile |
 //! | Arming | `arm` | the motor answers armed (`speed_cap_rpm` = top × 1.03 first) | Still; or waiting when arming fails, no inspection asked, as nothing turned |
 //! | Still | `zero` | 3 s with the speed at 0 | Zero, once the card is idle |
-//! | Zero (before, turn, after) | `zero` | its 5 s window has ended | the up leg's first Ramp; the down leg's; the next sweep's; or done after the last |
+//! | Zero (before, turn, after) | `zero` | its 5 s window has ended | the up leg's first Ramp; the down leg's; the next sweep's; or, after the last sweep's zero after, the ESC disarmed, the silence after |
 //! | Ramp | `ramp` | the set point has reached the target | Settle; or Coast when the range rule turns the up leg |
 //! | Settle | `settle`, `save` | settled, the last dwell's files written, the card idle, the recording page drawn | Dwell; at 15 s the target sent again, the point `unsettled`, then Dwell |
 //! | Dwell | `dwell` | the window has ended and every recording is back | the next Ramp; or Coast at the leg's end or when a rule turns it; a stop when the watch fires |
 //! | Coast | `turn` | the speed has read 0 for 3 s | Zero (turn after the up leg, after after the down leg), once the card is idle |
+//! | Silence after | `silence` | the ESC idle 3 s, then its window ended and every recording back | done; its files, row, comparison and warning meanwhile |
 //!
 //! **Any step: a stop** -- the last live client lost, a limit, a client's `stop`, a rule of the
-//! watch, `trip` -- and the run waits; the recording in progress runs to its end and is saved,
-//! its point flagged `aborted`; the card is released, so that the stopped recording can be
-//! downloaded and heard before Retry or End. **Retry** arms, zeros and runs the stopped sweep
-//! again from its first point as its next attempt, whose files are named for it so that none of
-//! the stopped attempt's is written over; **End** ends it, from waiting or, after a client's
-//! stop, while running. A sweep turned early keeps its planned top for the next sweep; a turned
+//! watch, `trip` -- and the run waits, but in the silence after, where nothing is left to run:
+//! there the stop is kept, the window flagged `aborted` if it records, and the run goes on to
+//! its end. Waiting, the recording in progress runs to its end and is saved, its point flagged
+//! `aborted`; the card is released, so that the stopped recording can be downloaded and heard
+//! before Retry or End. **Retry** arms, zeros and runs the stopped sweep again from its first
+//! point as its next attempt, whose files are named for it so that none of the stopped attempt's
+//! is written over; **End** ends it, from waiting or, after a client's stop, while running, the
+//! silence after included. A sweep turned early keeps its planned top for the next sweep; a turned
 //! leg still coasts and zeros, as the zero line needs its zero. Where protocol.md is silent --
 //! an arming or a speed that motor.rs refuses inside a run, End while running, the `save` phase
 //! -- each rule here is a proposal, named where it is made.
@@ -38,7 +41,7 @@
 //!
 //! ## How a window opens
 //!
-//! A window is the silence, a zero or a dwell. **A recording** -- the silence or a dwell -- is
+//! A window is a silence, a zero or a dwell. **A recording** -- a silence or a dwell -- is
 //! planned once the last recording's buffers are home and the card is idle: its page is asked for
 //! (`Order::Show(Page::Recording)`), with the window it will open, `[start_us, end_us)`, starting
 //! [`SCREEN_WAIT_US`] + [`PASS_SLACK_US`] + [`WINDOW_DELAY_US`] after the ask, so that the screen
@@ -89,9 +92,10 @@ use crate::settle::{SettleTest, SettleVerdict};
 use crate::turning::{TurnReason, Turning};
 use crate::types::{
     ConfigState, Direction, DwellLine, EventKind, Excursions, ExperimentState, Fired, Flag, Flags,
-    IndexRow, Kind, Leg, Means, MotorState, Observed, Order, Page, Phase, Point, PointsRow, Position, Progress,
-    RecordingsBack, Refusal, RunParameters, RunStatus, Save, SavedFile, Setup, Source, Stop,
-    StopReason, StopRecord, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
+    IndexRow, Kind, Leg, Means, MotorState, Observed, Order, Page, Phase, Point, PointsRow,
+    Position, Progress, RecordingsBack, Refusal, RoomNoise, RoomNoiseRecord, RunParameters,
+    RunStatus, Save, SavedFile, Setup, Source, Stop, StopReason, StopRecord, WaitReason, WatchRule,
+    Window, WindowKind, ZeroReading,
 };
 use crate::watch::{self, Watch};
 use crate::window::{self, WindowSums};
@@ -104,6 +108,10 @@ pub const ZERO_US: i64 = 5_000_000;
 
 /// After a coast reads 0, before its zero.
 pub const AFTER_COAST_US: i64 = 3_000_000;
+
+/// **The ESC idle this long before the silence after's page is asked**: AM32 restarts 2 s after
+/// its last frame and plays a 0.6 s tune, both over before the room is heard.
+pub const AFTER_DISARM_US: i64 = 3_000_000;
 
 /// A window starts this long after it is asked for, as `record` does.
 pub const WINDOW_DELAY_US: i64 = 50_000;
@@ -138,11 +146,13 @@ const SECOND_US: i64 = 1_000_000;
 /// id=<id>` after a reset -- how far the interrupted experiment had gone: it then starts at
 /// Arming, the interrupted sweep from its start as its next attempt, without a second silence;
 /// or, when no silence was kept before the reset, with the silence, as protocol.md's step 0
-/// comes "once, first".
+/// comes "once, first"; or with the silence after when its last sweep was done, or done at once
+/// when that was kept too.
 ///
 /// **What config.json holds already comes in too**, so that the machine's readers --
-/// [`Sequence::stops`], [`Sequence::weighed_mass_g`] -- answer for the whole experiment and a
-/// config.json written from them loses nothing. For Retry by id the firmware reads them back with
+/// [`Sequence::stops`], [`Sequence::weighed_mass_g`], [`Sequence::room_noise`] -- answer for the
+/// whole experiment and a config.json written from them loses nothing. For Retry by id the
+/// firmware reads them back with
 /// [`json::read_experiment`](crate::json::read_experiment), and gives `parameters.microphones`
 /// only the positions config.json's `microphones` lists, those still recorded, so that a
 /// microphone left out at the silence for reading only zeros stays out.
@@ -162,6 +172,16 @@ pub struct Begin {
     /// **The propeller's weighed mass so far**: at Start the board's weighing at setup, which the
     /// silence weighs again; for Retry by id, the one read back, as no silence is run again.
     pub weighed_mass_g: Option<f64>,
+    /// **config.json's `room_noise` so far**. At Start only its listen: the last `listen` the
+    /// board answered within 15 minutes ([`Listened`](crate::types::Listened)), or `None`; the levels none, as the
+    /// silences measure them. For Retry by id, the member read back: the listen carried as it
+    /// was; the silence's levels, which the silence after is compared with; and, when the silence
+    /// after was kept too, its levels, the room worked again from the two as the first boot
+    /// worked it -- so that the config.json and the `event kind=done` of a run found done but
+    /// for its last writes keep both silences and their floor. Its `floor_dba` is not read: the
+    /// floor is worked from the levels, kept to 0.001 dB, so it may differ from the first boot's
+    /// in that last digit.
+    pub room_noise: RoomNoiseRecord,
 }
 
 /// **Whether Retry must first hear `inspected=yes`**: a stop among `stops` that needs an
@@ -179,6 +199,14 @@ pub fn inspection_needed(stops: &[StopRecord]) -> bool {
     false
 }
 
+/// **Whether the motor may have been turning when the board reset**, from config.json's setup and
+/// progress: not a dry run, past the silence, and not yet past the last sweep's zero after, from
+/// which on the ESC is disarmed. The firmware's Retry by id then asks for the propeller's
+/// inspection whatever the stops say, as the board cannot know what reset it.
+pub fn may_have_turned(setup: &Setup, progress: &Progress) -> bool {
+    !setup.dry_run && progress.sweep > 0 && progress.sweeps_done < setup.sweeps
+}
+
 // --- a window, from its planning to its analysis ------------------------------------------------
 
 /// **Which zero** a zero step takes: before the up leg, at the turn, or after the down leg, which
@@ -188,6 +216,24 @@ enum Zero {
     Before,
     Turn,
     After,
+}
+
+/// **Which silence** a silence step records: the one before the first sweep, or the one after
+/// the last sweep's zero after (protocol.md, "Steps", 0 and 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Silence {
+    Before,
+    After,
+}
+
+impl Silence {
+    /// Its window's kind.
+    fn kind(self) -> WindowKind {
+        match self {
+            Silence::Before => WindowKind::Silence,
+            Silence::After => WindowKind::SilenceAfter,
+        }
+    }
 }
 
 /// **Where a window is.**
@@ -336,8 +382,11 @@ impl WindowRun {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum Step {
-    /// 0. The silence: its window, once planned.
-    Silence { run: Option<WindowRun> },
+    /// 0 and 6. A silence, before the first sweep or after the last: its window, once planned.
+    Silence {
+        which: Silence,
+        run: Option<WindowRun>,
+    },
     /// 1. Arming: `ordered` once `Order::Arm` has been given.
     Arming { ordered: bool },
     /// 2. The motor still before the zero before, since `since_us`.
@@ -370,7 +419,8 @@ enum Step {
         shown: bool,
         written: bool,
     },
-    /// The last sweep's zero after taken: config.json, the flush and the marker ordered at once.
+    /// The silence after kept, or a resumed run found with nothing left to run: `event
+    /// kind=done`, config.json, the flush and the marker ordered at once.
     Done,
     /// **After `experiment end` or a card failure**: `written` once config.json, the flush and the
     /// marker are ordered; `coasting` while a motor given zero throttle as the run ended coasts to
@@ -382,11 +432,11 @@ enum Step {
 }
 
 impl Step {
-    /// **The step's window, taken out of it**: the silence's, a zero's, a dwell's, or a settle's
+    /// **The step's window, taken out of it**: a silence's, a zero's, a dwell's, or a settle's
     /// being opened. `self` is taken by value, so the step is used up and its window moves out.
     fn into_window(self) -> Option<WindowRun> {
         match self {
-            Step::Silence { run } => run,
+            Step::Silence { run, .. } => run,
             Step::Zero { run, .. } | Step::Dwell { run, .. } => Some(run),
             Step::Settle { opening, .. } => opening,
             Step::Arming { .. }
@@ -432,6 +482,20 @@ pub struct Sequence {
     /// Whether the silence's row and files were kept: until then, Retry and Retry by id record the
     /// silence first.
     silence_kept: bool,
+    /// Whether the silence after's row and files were kept: until then, Retry by id after the
+    /// last sweep records it.
+    silence_after_kept: bool,
+    /// Each position's level in the silence less its offset, which the silence after is
+    /// compared with: as the silence measured it, or as Retry by id read it back.
+    silence_dba: [Option<f64>; 3],
+    /// The same in the silence after, once it is kept.
+    silence_after_dba: [Option<f64>; 3],
+    /// The room over the run, once the silence after is kept: each microphone recorded in both
+    /// silences.
+    room: Vec<RoomNoise>,
+    /// The first pass of the silence after that saw the motor idle: its page waits
+    /// [`AFTER_DISARM_US`] from there.
+    idle_since_us: Option<i64>,
     /// The sweep under way and its attempt, from 1; 0 before the first.
     sweep: u32,
     attempt: u32,
@@ -508,19 +572,50 @@ impl Sequence {
         // Retry by id: the interrupted sweep from its start as its next attempt, without a second
         // silence; one whose silence was kept but whose first sweep had not begun starts that
         // sweep; one whose silence was never kept -- the reset came before its files were
-        // queued -- records the silence first, as Start does.
+        // queued -- records the silence first, as Start does; one whose every sweep was done
+        // records the silence after, its sweep and attempt as they were, or is done at once in
+        // its first pass when the silence after was kept too.
         let progress = match begin.resume {
             Some(progress) => progress,
             None => Progress::default(),
         };
-        let (step, sweep, attempt) = match (begin.resume, progress.silence_kept, progress.sweep) {
-            (None, _, _) | (Some(_), false, _) => (Step::Silence { run: None }, 0, 0),
-            (Some(_), true, 0) => (Step::Arming { ordered: false }, 1, 1),
-            (Some(_), true, sweep) => {
-                (Step::Arming { ordered: false }, sweep, progress.attempt + 1)
-            }
-        };
+        let swept = progress.sweeps_done >= begin.setup.sweeps;
+        let (step, sweep, attempt) =
+            match (begin.resume, progress.silence_kept, swept, progress.sweep) {
+                (None, _, _, _) | (Some(_), false, _, _) => (
+                    Step::Silence {
+                        which: Silence::Before,
+                        run: None,
+                    },
+                    0,
+                    0,
+                ),
+                (Some(_), true, true, _) => (
+                    Step::Silence {
+                        which: Silence::After,
+                        run: None,
+                    },
+                    progress.sweep,
+                    progress.attempt,
+                ),
+                (Some(_), true, false, 0) => (Step::Arming { ordered: false }, 1, 1),
+                (Some(_), true, false, sweep) => {
+                    (Step::Arming { ordered: false }, sweep, progress.attempt + 1)
+                }
+            };
         let weighed_mass_g = begin.weighed_mass_g;
+        let silence_dba = begin.room_noise.silence_dba;
+        // The silence after's levels come back only with the silence after kept: a run that has
+        // it still to record measures them again. With both silences back, the room is worked
+        // again from them, for config.json's floor and `event kind=done`'s words.
+        let (silence_after_dba, room) = match progress.silence_after_kept {
+            true => {
+                let after_dba = begin.room_noise.silence_after_dba;
+                let room = window::room_noise(&silence_dba, &after_dba, &microphones);
+                (after_dba, room)
+            }
+            false => ([None; 3], Vec::new()),
+        };
         Sequence {
             begin,
             step,
@@ -534,6 +629,11 @@ impl Sequence {
             turned: None,
             range_outside_dwell: false,
             silence_kept: progress.silence_kept,
+            silence_after_kept: progress.silence_after_kept,
+            silence_dba,
+            silence_after_dba,
+            room,
+            idle_since_us: None,
             sweep,
             attempt,
             sweeps_done: progress.sweeps_done,
@@ -590,7 +690,7 @@ impl Sequence {
         // The step is moved out of `self` (see `take_step`): each arm then owns the step's values
         // and gives back the step it ends in, as recorder.rs steps its stages.
         self.step = match self.take_step() {
-            Step::Silence { run } => self.silence(run, observed, &mut orders),
+            Step::Silence { which, run } => self.silence(which, run, observed, &mut orders),
             Step::Arming { ordered } => self.arming(ordered, observed, &mut orders),
             Step::Still { since_us } => self.still(since_us, observed),
             Step::Zero { which, run } => self.zero(which, run, observed, &mut orders),
@@ -674,7 +774,10 @@ impl Sequence {
         // Without a silence kept, the silence comes first, the ESC still unarmed as it must be.
         self.step = match self.silence_kept {
             true => self.arm(&mut orders),
-            false => Step::Silence { run: None },
+            false => Step::Silence {
+                which: Silence::Before,
+                run: None,
+            },
         };
         Ok(orders)
     }
@@ -683,10 +786,19 @@ impl Sequence {
     /// proposed beside protocol.md, which names End after a stop only; then ended, config.json
     /// `ended`, the marker removed, `event kind=ended`; disarmed at once, or, when the motor may be
     /// turning, once it has coasted to 0. The card, free while the run waited, is held again
-    /// before the last writes.
+    /// before the last writes. In the silence after, the words say that every sweep ran.
     pub fn end(&mut self, client: &str, now_us: i64) -> Vec<Order> {
         let mut orders = Vec::new();
         let coast_first = self.motor_may_turn();
+        // The words, taken while the step is still there to tell them: the step is moved out
+        // below.
+        let words = match &self.step {
+            Step::Silence {
+                which: Silence::After,
+                ..
+            } => format!("ended by {client} in the silence after, every sweep run"),
+            _ => format!("ended by {client}"),
+        };
         match &self.step {
             Step::Done | Step::Ended { .. } => return orders,
             Step::Waiting { .. } => {}
@@ -719,7 +831,7 @@ impl Sequence {
             true => Some(now_us),
             false => None,
         };
-        self.step = self.end_now(format!("ended by {client}"), coast_from_us, &mut orders);
+        self.step = self.end_now(words, coast_from_us, &mut orders);
         orders
     }
 
@@ -859,7 +971,7 @@ impl Sequence {
             return run.recording_now();
         }
         match &self.step {
-            Step::Silence { run: Some(run) } | Step::Dwell { run, .. } => run.recording_now(),
+            Step::Silence { run: Some(run), .. } | Step::Dwell { run, .. } => run.recording_now(),
             _ => None,
         }
     }
@@ -874,9 +986,9 @@ impl Sequence {
             return run.quiet();
         }
         match &self.step {
-            Step::Silence { run: Some(run) } | Step::Zero { run, .. } | Step::Dwell { run, .. } => {
-                run.quiet()
-            }
+            Step::Silence { run: Some(run), .. }
+            | Step::Zero { run, .. }
+            | Step::Dwell { run, .. } => run.quiet(),
             Step::Settle {
                 opening: Some(run), ..
             } => run.quiet(),
@@ -884,17 +996,74 @@ impl Sequence {
         }
     }
 
-    /// **How far the experiment has gone**: config.json's `progress`. Asked before the first pass
-    /// of Retry by id, it says where the resumed run begins -- the attempt it runs, or sweep 0 for
-    /// the silence -- for config.json's `resumptions`
-    /// ([`json::Resumption`](crate::json::Resumption)).
+    /// **How far the experiment has gone**: config.json's `progress`. Where a run resumed by
+    /// Retry by id begins, for config.json's `resumptions`, is [`Sequence::resumes_at`]'s.
     pub fn progress(&self) -> Progress {
         Progress {
             silence_kept: self.silence_kept,
+            silence_after_kept: self.silence_after_kept,
             sweeps_done: self.sweeps_done,
             sweep: self.sweep,
             attempt: self.attempt,
             recordings: self.recordings,
+        }
+    }
+
+    /// **Where a run resumed by Retry by id begins**, asked before its first pass, as config.json's
+    /// `resumptions` keeps it ([`json::Resumption`](crate::json::Resumption)): (0, 0) for the
+    /// silence; the sweep after the last and 0 for the silence after; the sweep after the last and
+    /// 1 when nothing was left to run, the silence after kept; else the sweep and attempt it runs.
+    /// A row belongs to the last resumption at or before its place in the run.
+    pub fn resumes_at(&self) -> (u32, u32) {
+        let after_the_last = self.begin.setup.sweeps + 1;
+        match (self.silence_kept, self.swept(), self.silence_after_kept) {
+            (false, _, _) => (0, 0),
+            (true, true, false) => (after_the_last, 0),
+            (true, true, true) => (after_the_last, 1),
+            (true, false, _) => (self.sweep, self.attempt),
+        }
+    }
+
+    /// **Whether the heartbeat is judged** (protocol.md, "Limits"): while the run goes, but not in
+    /// the silence after, where the ESC is disarmed and nothing is left to arm, so that a browser
+    /// closed after the last dwell stops nothing.
+    pub fn heartbeat_judged(&self) -> bool {
+        match &self.step {
+            Step::Silence {
+                which: Silence::After,
+                ..
+            } => false,
+            _ => self.running(),
+        }
+    }
+
+    /// **The silence's levels**, each position's less its offset, in [`Position::ALL`]'s order:
+    /// as the silence measured them, or as Retry by id brought them ([`Begin::room_noise`]).
+    pub fn silence_dba(&self) -> [Option<f64>; 3] {
+        self.silence_dba
+    }
+
+    /// **The room over the run**, once the silence after is kept: each microphone recorded in
+    /// both silences, in [`Position::ALL`]'s order, with its two levels, their floor and the
+    /// change between them; empty before.
+    pub fn room(&self) -> &[RoomNoise] {
+        &self.room
+    }
+
+    /// **config.json's `room_noise`**: the listen [`Begin::room_noise`] brought; the silence's
+    /// levels; once the silence after is kept, its levels, and the floor where both silences have
+    /// one. A run that Retry by id finds done but for its last writes records no silence after:
+    /// both silences' levels come back in [`Begin::room_noise`], and the floor is worked from them.
+    pub fn room_noise(&self) -> RoomNoiseRecord {
+        let mut floor_dba = [None; 3];
+        for noise in &self.room {
+            floor_dba[noise.position.index()] = Some(noise.floor_dba);
+        }
+        RoomNoiseRecord {
+            listen: self.begin.room_noise.listen,
+            silence_dba: self.silence_dba,
+            silence_after_dba: self.silence_after_dba,
+            floor_dba,
         }
     }
 
@@ -958,8 +1127,9 @@ impl Sequence {
                     text: format!("{}, after a reset", self.retry_words()),
                 });
                 write_config(orders);
-                // Interrupted after its last sweep's zero after: nothing is left to run.
-                if self.sweeps_done >= self.begin.setup.sweeps {
+                // Interrupted with every sweep done and the silence after kept: nothing is left
+                // to run.
+                if self.swept() && self.silence_after_kept {
                     self.step = self.done(orders);
                 }
             }
@@ -1012,6 +1182,24 @@ impl Sequence {
                 let record = self.stop_record(WaitReason::Stopped(stop));
                 self.stops.push(record);
             }
+            // **The silence after**, where nothing is left to run: the stop makes no wait. It is
+            // kept for config.json, a window that records is flagged `aborted` and runs on to its
+            // end, and the run is done after it. motor.rs's own `stop` line has told the clients.
+            Step::Silence {
+                which: Silence::After,
+                ..
+            } => {
+                let record = self.stop_record(WaitReason::Stopped(stop));
+                self.stops.push(record);
+                // `&mut self.step` lends the step mutably, so the flag goes into the window where
+                // it lives.
+                if let Step::Silence { run: Some(run), .. } = &mut self.step {
+                    match run.stage {
+                        WindowStage::Open { .. } => run.flags.insert(Flag::Aborted),
+                        WindowStage::Opening { .. } | WindowStage::Over => {}
+                    }
+                }
+            }
             _ => {
                 let old = self.take_step();
                 self.step = self.wait(WaitReason::Stopped(stop), None, old.into_window(), orders);
@@ -1033,8 +1221,13 @@ impl Sequence {
             None => return,
         };
         match &self.step {
-            // Waiting or done: no speed was ordered, nothing to act on.
-            Step::Waiting { .. } | Step::Done => {}
+            // Waiting, done, or in the silence after: no speed was ordered, nothing to act on.
+            Step::Waiting { .. }
+            | Step::Done
+            | Step::Silence {
+                which: Silence::After,
+                ..
+            } => {}
             Step::Ended { written, coasting } => {
                 if coasting.is_some() {
                     orders.push(Order::Disarm);
@@ -1099,11 +1292,15 @@ impl Sequence {
 
     // --- the steps ------------------------------------------------------------------------------
 
-    /// **0. The silence**: its page asked once the card is idle, its window ordered once drawn;
-    /// then the propeller weighed, a microphone that read only zeros left out, the row, config.json
-    /// and the files, and the first sweep armed.
+    /// **0. The silence, and 6. the silence after**: the silence after's page waits until the ESC
+    /// has been idle [`AFTER_DISARM_US`]; then each silence's page is asked once the card is idle
+    /// and its window ordered once drawn. Once it is complete, the silence weighs the propeller,
+    /// leaves out a microphone that read only zeros, keeps its row, config.json and files, and the
+    /// first sweep is armed; the silence after is compared with it, its row, config.json and
+    /// files kept, and the run is done.
     fn silence(
         &mut self,
+        which: Silence,
         run: Option<WindowRun>,
         observed: &Observed,
         orders: &mut Vec<Order>,
@@ -1111,40 +1308,86 @@ impl Sequence {
         let mut run = match run {
             Some(run) => run,
             None => {
-                let run = self.ask_page(WindowKind::Silence, 0, observed, orders);
-                return Step::Silence { run };
+                if which == Silence::After && !self.disarm_settled(observed) {
+                    return Step::Silence { which, run: None };
+                }
+                let run = self.ask_page(which.kind(), 0, observed, orders);
+                return Step::Silence { which, run };
             }
         };
         match self.advance_window(&mut run, observed, orders) {
             WindowNews::Opened => {
+                let dwell_s = self.begin.setup.dwell_s;
+                let text = match which {
+                    Silence::Before => format!("the silence, {dwell_s} s"),
+                    Silence::After => format!("the silence after the sweeps, {dwell_s} s"),
+                };
                 orders.push(Order::Event {
                     kind: EventKind::Silence,
-                    text: format!("the silence, {} s", self.begin.setup.dwell_s),
+                    text,
                 });
-                Step::Silence { run: Some(run) }
+                Step::Silence {
+                    which,
+                    run: Some(run),
+                }
             }
             WindowNews::Ended => {
                 orders.push(Order::Show(Page::Run));
-                Step::Silence { run: Some(run) }
-            }
-            WindowNews::Complete => {
-                // The first sweep's first attempt begins here, and the config.json written ahead
-                // of the silence's files says so: a reset in the sweep then resumes it as attempt
-                // 2, whose files no name of attempt 1's can be.
-                self.sweep = 1;
-                self.attempt = 1;
-                self.keep_files(run, orders);
-                if self.card_failed {
-                    return self.end_for_the_card(None, orders);
+                Step::Silence {
+                    which,
+                    run: Some(run),
                 }
-                orders.push(Order::Event {
-                    kind: EventKind::Sweep,
-                    text: self.sweep_words(),
-                });
-                self.arm(orders)
             }
-            WindowNews::Nothing | WindowNews::Started => Step::Silence { run: Some(run) },
+            WindowNews::Complete => match which {
+                Silence::Before => {
+                    // The first sweep's first attempt begins here, and the config.json written
+                    // ahead of the silence's files says so: a reset in the sweep then resumes it
+                    // as attempt 2, whose files no name of attempt 1's can be.
+                    self.sweep = 1;
+                    self.attempt = 1;
+                    self.keep_files(run, orders);
+                    if self.card_failed {
+                        return self.end_for_the_card(None, orders);
+                    }
+                    orders.push(Order::Event {
+                        kind: EventKind::Sweep,
+                        text: self.sweep_words(),
+                    });
+                    self.arm(orders)
+                }
+                Silence::After => {
+                    // Its row, the room compared, config.json and its files; then done, as
+                    // nothing is left to run.
+                    self.keep_files(run, orders);
+                    if self.card_failed {
+                        return self.end_for_the_card(None, orders);
+                    }
+                    self.done(orders)
+                }
+            },
+            WindowNews::Nothing | WindowNews::Started => Step::Silence {
+                which,
+                run: Some(run),
+            },
         }
+    }
+
+    /// **Whether the ESC has been idle [`AFTER_DISARM_US`]**, before the silence after: counted
+    /// from the first pass that sees the motor idle -- the pass after the disarming, or a resumed
+    /// run's first -- so that AM32, which restarts 2 s after its last frame and plays its tune, is
+    /// quiet again when the room is heard.
+    fn disarm_settled(&mut self, observed: &Observed) -> bool {
+        if observed.motor.state != MotorState::Idle {
+            return false;
+        }
+        let idle_since_us = match self.idle_since_us {
+            Some(since_us) => since_us,
+            None => {
+                self.idle_since_us = Some(observed.now_us);
+                observed.now_us
+            }
+        };
+        observed.now_us - idle_since_us >= AFTER_DISARM_US
     }
 
     /// **1. Arming**: the order given, then armed, or failed. An arming that fails inside a run
@@ -1548,7 +1791,8 @@ impl Sequence {
     }
 
     /// **A zero analysed**: its row, `zero_drift` judged at the zero after, the new zero line;
-    /// then the up leg, the down leg, the next sweep or done.
+    /// then the up leg, the down leg, the next sweep, or after the last sweep the disarming and
+    /// the silence after.
     fn zero_done(&mut self, which: Zero, run: WindowRun, orders: &mut Vec<Order>) -> Step {
         let means = self.means_of(&run);
         let mut flags = Flags::none();
@@ -1594,12 +1838,13 @@ impl Sequence {
         }
     }
 
-    /// **A sweep's zero after taken**: done after the last sweep; else this zero starts the next
-    /// sweep (protocol.md, step 5), whose up leg climbs to the planned top again.
+    /// **A sweep's zero after taken**: the silence after once the last sweep is done; else this
+    /// zero starts the next sweep (protocol.md, step 5), whose up leg climbs to the planned top
+    /// again.
     fn sweep_done(&mut self, zero_cell_mean: Option<f64>, orders: &mut Vec<Order>) -> Step {
         self.sweeps_done += 1;
         if self.sweep >= self.begin.setup.sweeps {
-            return self.done(orders);
+            return self.after_the_sweeps(orders);
         }
         self.sweep += 1;
         self.attempt = 1;
@@ -1798,14 +2043,29 @@ impl Sequence {
         }
     }
 
-    /// **Done**: disarmed, `event kind=done`, config.json, the flush and the marker removed; the
-    /// card released once they are written.
-    fn done(&mut self, orders: &mut Vec<Order>) -> Step {
+    /// **Every sweep done** (protocol.md, step 5, "after the last, `disarm`"): the leg and the
+    /// point cleared, as the silence after has neither; the ESC disarmed, the motor having been
+    /// still for the zero's 8 s; config.json written, so that the card says every sweep is done
+    /// before anything else; then the silence after.
+    fn after_the_sweeps(&mut self, orders: &mut Vec<Order>) -> Step {
+        self.leg = None;
         self.point = None;
         orders.push(Order::Disarm);
+        write_config(orders);
+        Step::Silence {
+            which: Silence::After,
+            run: None,
+        }
+    }
+
+    /// **Done**: `event kind=done` with the room's floor, config.json, the flush and the marker
+    /// removed; the card released once they are written. The ESC is idle already: disarmed before
+    /// the silence after, or never armed by a resumed run that is done at once.
+    fn done(&mut self, orders: &mut Vec<Order>) -> Step {
+        self.point = None;
         orders.push(Order::Event {
             kind: EventKind::Done,
-            text: format!("done: {}", plural(self.sweeps_done, "sweep")),
+            text: self.done_words(),
         });
         finishing_writes(orders);
         Step::Done
@@ -1920,8 +2180,9 @@ impl Sequence {
     }
 
     /// **A window's files kept** without a step to follow: the silence's (weighed, a silent
-    /// microphone left out), a dwell's row, line and files, a zero's row. Used for the silence and
-    /// for every window a stop left open. Once the silence is kept, no Retry and no Retry by id
+    /// microphone left out, its levels kept for the silence after), a dwell's row, line and
+    /// files, a zero's row, the silence after's (the room compared). Used for both silences and
+    /// for every window a stop left open. Once a silence is kept, no Retry and no Retry by id
     /// records it again, so that its files are never written twice.
     fn keep_files(&mut self, run: WindowRun, orders: &mut Vec<Order>) {
         let means = self.means_of(&run);
@@ -1951,12 +2212,32 @@ impl Sequence {
                     self.leave_out(position, orders);
                 }
                 self.silence_kept = true;
+                // The room as the silence heard it, which the silence after is compared with.
+                self.silence_dba = window::sound_levels(&means);
                 orders.push(Order::PointsRow(self.row(&run, means, Flags::none())));
                 self.save(&run, means.rpm, orders);
             }
             WindowKind::Dwell(_) => {
                 let row = self.row(&run, means, Flags::none());
                 self.dwell_row(row, orders);
+                self.warn_of_silent_microphones(&run, orders);
+                self.save(&run, means.rpm, orders);
+            }
+            WindowKind::SilenceAfter => {
+                // The room compared with the silence's at each microphone recorded in both: more
+                // than 3 dB apart at any of them flags the row.
+                let after_dba = window::sound_levels(&means);
+                self.room = window::room_noise(&self.silence_dba, &after_dba, &self.microphones);
+                self.silence_after_dba = after_dba;
+                let mut flags = Flags::none();
+                for noise in &self.room {
+                    if noise.changed {
+                        flags.insert(Flag::RoomChanged);
+                    }
+                }
+                self.silence_after_kept = true;
+                orders.push(Order::PointsRow(self.row(&run, means, flags)));
+                self.warn_of_a_changed_room(orders);
                 self.warn_of_silent_microphones(&run, orders);
                 self.save(&run, means.rpm, orders);
             }
@@ -2048,12 +2329,48 @@ impl Sequence {
         });
     }
 
-    /// **A dwell's microphone that read only zeros**, `warning microphone_silent` once a run for
-    /// each position. protocol.md defines the warning for the silence, where such a microphone is
-    /// left out; one that falls silent later -- a plug pulled, a lead broken, a loose contact that
-    /// may come back -- stays recorded, its file of zeros kept as the evidence (protocol.md, "Data
-    /// files": one WAV file per dwell and microphone) and its level empty in points.csv, which
-    /// keeps its zeros out of the analysis.
+    /// **A room that changed between the two silences**, `warning room_changed`: each microphone
+    /// whose levels are more than 3 dB apart, louder or quieter, from and to; their energy mean,
+    /// the room's floor, held at neither end. Said once the run is over, for whoever reads its
+    /// sound against the floor.
+    fn warn_of_a_changed_room(&self, orders: &mut Vec<Order>) {
+        let mut parts = Vec::new();
+        for noise in &self.room {
+            if !noise.changed {
+                continue;
+            }
+            let direction = match noise.change_db > 0.0 {
+                true => "louder",
+                false => "quieter",
+            };
+            parts.push(format!(
+                "the {} microphone {:.1} dB {direction}, {:.1} to {:.1} dB(A)",
+                noise.position.word(),
+                noise.change_db.abs(),
+                noise.before_dba,
+                noise.after_dba
+            ));
+        }
+        if parts.is_empty() {
+            return;
+        }
+        orders.push(Order::Warning {
+            code: "room_changed",
+            text: format!(
+                "the room changed between the silence and the silence after: {}; equipment \
+                 started or stopped nearby? The room's floor, their energy mean, held at neither \
+                 end",
+                parts.join(", ")
+            ),
+        });
+    }
+
+    /// **A dwell's or the silence after's microphone that read only zeros**, `warning
+    /// microphone_silent` once a run for each position. protocol.md defines the warning for the
+    /// silence, where such a microphone is left out; one that falls silent later -- a plug pulled,
+    /// a lead broken, a loose contact that may come back -- stays recorded, its file of zeros kept
+    /// as the evidence (protocol.md, "Data files": one WAV file per dwell and microphone) and its
+    /// level empty in points.csv, which keeps its zeros out of the analysis.
     fn warn_of_silent_microphones(&mut self, run: &WindowRun, orders: &mut Vec<Order>) {
         let back = match &run.recordings {
             Some(back) => back,
@@ -2066,6 +2383,7 @@ impl Sequence {
                 point.leg.word(),
                 point.index
             ),
+            WindowKind::SilenceAfter => "the silence after".to_string(),
             WindowKind::Silence
             | WindowKind::ZeroBefore { .. }
             | WindowKind::ZeroTurn { .. }
@@ -2411,11 +2729,17 @@ impl Sequence {
     /// the run.
     fn window_ordered(&self) -> bool {
         match &self.step {
-            Step::Silence { run: Some(run) } | Step::Zero { run, .. } | Step::Dwell { run, .. } => {
-                run.ordered()
-            }
+            Step::Silence { run: Some(run), .. }
+            | Step::Zero { run, .. }
+            | Step::Dwell { run, .. } => run.ordered(),
             _ => false,
         }
+    }
+
+    /// **Whether every sweep is done**, its zero after taken: from there on, only the silence
+    /// after is left.
+    fn swept(&self) -> bool {
+        self.sweeps_done >= self.begin.setup.sweeps
     }
 
     /// Whether the motor may be turning: from a point's ramp to the coast's end.
@@ -2493,8 +2817,12 @@ impl Sequence {
         ))
     }
 
-    /// **The dwells still to come**: this attempt's not yet done, and every later sweep's.
+    /// **The dwells still to come**: this attempt's not yet done, and every later sweep's; none
+    /// once every sweep is done, as the silence after has no point.
     fn points_to_come(&self) -> u32 {
+        if self.swept() {
+            return 0;
+        }
         let per_sweep = (self.legs.up.len() + self.legs.down.len()) as u32;
         let sweeps = self.begin.setup.sweeps;
         match self.sweep {
@@ -2527,13 +2855,53 @@ impl Sequence {
         words
     }
 
-    /// **What a Retry runs**, for its event: the sweep and its attempt, or the silence first when
-    /// none was kept.
+    /// **What a Retry runs**, for its event: the sweep and its attempt; the silence first when
+    /// none was kept; once every sweep is done, the silence after, or nothing when that was kept
+    /// too.
     fn retry_words(&self) -> String {
-        match self.silence_kept {
-            true => self.sweep_words(),
-            false => "the silence first, as none was kept".to_string(),
+        match (self.silence_kept, self.swept(), self.silence_after_kept) {
+            (false, _, _) => "the silence first, as none was kept".to_string(),
+            (true, true, false) => "the silence after, as none was kept".to_string(),
+            (true, true, true) => "nothing left to run, the silence after kept".to_string(),
+            (true, false, _) => self.sweep_words(),
         }
+    }
+
+    /// **`event kind=done`'s words**: the sweeps; then the room's floor at each microphone
+    /// recorded in both silences, and whether the two agree -- "done: 1 sweep; the room's floor,
+    /// the energy mean of the two silences: top 38.3, plane 36.9, bottom 37.4 dB(A), the two
+    /// within 3 dB of each other". Without a microphone in both, the sweeps alone.
+    fn done_words(&self) -> String {
+        let mut words = format!("done: {}", plural(self.sweeps_done, "sweep"));
+        if self.room.is_empty() {
+            return words;
+        }
+        let mut floors = Vec::new();
+        let mut changed = Vec::new();
+        for noise in &self.room {
+            floors.push(format!("{} {:.1}", noise.position.word(), noise.floor_dba));
+            if noise.changed {
+                changed.push(noise.position.word());
+            }
+        }
+        words.push_str(&format!(
+            "; the room's floor, the energy mean of the two silences: {} dB(A), ",
+            floors.join(", ")
+        ));
+        // `{}` prints the 3.0 of `ROOM_CHANGE_DB` as `3`, the words' number.
+        let apart_db = window::ROOM_CHANGE_DB;
+        match changed.len() {
+            0 => words.push_str(&format!("the two within {apart_db} dB of each other")),
+            1 => words.push_str(&format!(
+                "the two more than {apart_db} dB apart at the {} microphone",
+                changed[0]
+            )),
+            _ => words.push_str(&format!(
+                "the two more than {apart_db} dB apart at the {} microphones",
+                and_words(&changed)
+            )),
+        }
+        words
     }
 
     /// "sweep 2 of 3", with the attempt from the second: "sweep 2 of 3, attempt 2".
@@ -2630,6 +2998,22 @@ fn plural(count: u32, word: &str) -> String {
         1 => format!("1 {word}"),
         count => format!("{count} {word}s"),
     }
+}
+
+/// "top", "top and bottom", "top, plane and bottom".
+fn and_words(words: &[&str]) -> String {
+    let mut out = String::new();
+    // `enumerate` pairs each word with its place, counted from 0.
+    for (place, word) in words.iter().enumerate() {
+        if place > 0 {
+            match place + 1 == words.len() {
+                true => out.push_str(" and "),
+                false => out.push_str(", "),
+            }
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// What a rule that turned the up leg reached, for its event.

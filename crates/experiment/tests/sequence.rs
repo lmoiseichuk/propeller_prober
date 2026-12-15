@@ -28,14 +28,14 @@
 mod fixtures;
 
 use experiment::sequence::{
-    inspection_needed, Begin, Sequence, AFTER_COAST_US, PASS_SLACK_US, SCREEN_WAIT_US,
-    SPEED_CAP_SHARE, STILL_US, WINDOW_DELAY_US, ZERO_US,
+    inspection_needed, Begin, Sequence, AFTER_COAST_US, AFTER_DISARM_US, PASS_SLACK_US,
+    SCREEN_WAIT_US, SPEED_CAP_SHARE, STILL_US, WINDOW_DELAY_US, ZERO_US,
 };
 use experiment::{
-    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed, Order,
-    Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RunParameters, Setup,
-    SoundLevel, SpeedSample, Stop, StopReason, StopRecord, Telemetry, WaitReason, WatchRule,
-    Window, WindowKind,
+    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, Listened, MotorSeen, MotorState,
+    Observed, Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal,
+    RoomNoiseRecord, RunParameters, Setup, SoundLevel, SpeedSample, Stop, StopReason, StopRecord,
+    Telemetry, WaitReason, WatchRule, Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -96,6 +96,7 @@ impl Driver {
             resume,
             stops: Vec::new(),
             weighed_mass_g: None,
+            room_noise: RoomNoiseRecord::default(),
         })
     }
 
@@ -358,9 +359,15 @@ impl Driver {
         self.orders.push((self.now_us, order.clone()));
     }
 
-    /// **A stop, as motor.rs makes one**: counted, the last stop kept, the motor still at once.
+    /// **A stop, as motor.rs makes one**: counted, the last stop kept, the motor still at once; an
+    /// idle motor stays idle, as motor.rs leaves it.
     fn motor_stop(&mut self, reason: StopReason, value: &str) {
-        self.motor.state = MotorState::Stopped;
+        self.motor.state = match self.motor.state {
+            MotorState::Idle => MotorState::Idle,
+            MotorState::Arming | MotorState::Armed | MotorState::Run | MotorState::Stopped => {
+                MotorState::Stopped
+            }
+        };
         self.motor.stops += 1;
         self.motor.last_stop = Some(Stop {
             time_us: self.now_us,
@@ -1151,12 +1158,15 @@ fn the_status_line_in_a_dwell() {
         driver.sequence.progress(),
         Progress {
             silence_kept: true,
+            silence_after_kept: false,
             sweeps_done: 0,
             sweep: 1,
             attempt: 1,
             recordings: 4,
         }
     );
+    // A dwell judges the heartbeat.
+    assert!(driver.sequence.heartbeat_judged());
 }
 
 /// **A coast waits for the speed to read 0, then 3 s** (protocol.md, "Steps", step 4), at the end
@@ -1186,28 +1196,194 @@ fn a_coast_waits_for_zero_then_three_seconds() {
     }
 }
 
-/// **Retry by id with every sweep already done is done at once**: config.json, `event kind=done`
-/// and the marker, nothing armed.
+/// **Retry by id with every sweep done records the silence after**, none having been kept: the
+/// page, `event kind=retry` and config.json in the first pass, where the run resumes the sweep
+/// after the last, attempt 0; nothing armed or disarmed, the ESC idle since the boot; the silence
+/// after's page no earlier than [`AFTER_DISARM_US`] after that first pass, its window the next
+/// recording, 25; then its row, done, and the marker removed.
 #[test]
-fn retry_by_id_after_the_last_sweep_is_done_at_once() {
+fn retry_by_id_after_the_last_sweep_records_the_silence_after() {
     let progress = Progress {
         silence_kept: true,
+        silence_after_kept: false,
         sweeps_done: 1,
         sweep: 1,
         attempt: 1,
         recordings: 24,
     };
     let mut driver = Driver::with(fixtures::the_100_mm_example(), Some(progress));
+    assert_eq!(driver.sequence.resumes_at(), (2, 0));
     let orders = driver.pass();
-    assert!(has_event(&orders, EventKind::Retry));
-    assert!(has_event(&orders, EventKind::Done));
+    let first_us = driver.now_us;
+    assert_eq!(
+        orders,
+        [
+            Order::Show(Page::Run),
+            Order::Event {
+                kind: EventKind::Retry,
+                text: "the silence after, as none was kept, after a reset".to_string(),
+            },
+            Order::WriteConfig,
+        ]
+    );
+    assert_eq!(driver.sequence.phase(), Some(Phase::Silence));
+    assert!(!driver.sequence.heartbeat_judged());
+    let (asked_us, page) = driver.until(5 * SECOND_US, is_recording_page);
+    assert!(asked_us - first_us >= AFTER_DISARM_US, "{asked_us}");
+    assert!(
+        asked_us - first_us < AFTER_DISARM_US + PASS_US,
+        "{asked_us}"
+    );
+    let (_, open) = driver.until(SECOND_US, is_open_window);
+    let window = window_of(&open);
+    assert_eq!(window, window_of(&page));
+    assert_eq!(window.kind, WindowKind::SilenceAfter);
+    assert_eq!(window.recording, Some(25));
+    assert!(driver.all_orders().contains(&Order::Event {
+        kind: EventKind::Silence,
+        text: "the silence after the sweeps, 10 s".to_string(),
+    }));
+    driver.until(15 * SECOND_US, |order| *order == Order::RemoveMarker);
+    let all = driver.all_orders();
+    assert!(has_event(&all, EventKind::Done));
+    for order in &all {
+        assert!(!is_arm(order), "{order:?}");
+        assert_ne!(*order, Order::Disarm);
+    }
+    assert_eq!(driver.sequence.state(), ExperimentState::Done);
+    let rows = driver.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].window, window);
+    assert!(driver.sequence.progress().silence_after_kept);
+    assert_eq!(driver.sequence.progress().recordings, 25);
+}
+
+/// **Retry by id with the silence after kept too is done at once**: nothing left to run, said so;
+/// `event kind=done`, config.json, the flush and the marker in the first pass, nothing armed or
+/// disarmed; the card released in the next.
+#[test]
+fn retry_by_id_with_the_silence_after_kept_is_done_at_once() {
+    let progress = Progress {
+        silence_kept: true,
+        silence_after_kept: true,
+        sweeps_done: 1,
+        sweep: 1,
+        attempt: 1,
+        recordings: 25,
+    };
+    let mut driver = Driver::with(fixtures::the_100_mm_example(), Some(progress));
+    assert_eq!(driver.sequence.resumes_at(), (2, 1));
+    let orders = driver.pass();
+    assert!(orders.contains(&Order::Event {
+        kind: EventKind::Retry,
+        text: "nothing left to run, the silence after kept, after a reset".to_string(),
+    }));
+    assert!(orders.contains(&Order::Event {
+        kind: EventKind::Done,
+        text: "done: 1 sweep".to_string(),
+    }));
     assert!(orders.contains(&Order::RemoveMarker));
     for order in &orders {
-        assert!(!is_arm(order));
+        assert!(!is_arm(order), "{order:?}");
+        assert_ne!(*order, Order::Disarm);
     }
     assert_eq!(driver.sequence.state(), ExperimentState::Done);
     assert_eq!(driver.sequence.config_state(), ConfigState::Done);
     assert_eq!(driver.pass(), [Order::ReleaseCard]);
+}
+
+/// **A run found done but for its last writes keeps both silences and their floor**: Retry by id
+/// brings config.json's `room_noise` back whole, so the config.json it writes again and its `event
+/// kind=done` keep the silence after's levels and the room's floor, worked from the two as the
+/// first boot worked them -- here 4 dB louder at the bottom, which the words name. The floor read
+/// back is not used. A run that has its silence after still to record takes none of that
+/// silence's levels back: it measures them again.
+#[test]
+fn retry_by_id_done_at_once_keeps_the_room_noise_it_read_back() {
+    let listened = Listened {
+        levels_dba: [None, None, Some(38.2)],
+        age_s: 41,
+    };
+    let read_back = RoomNoiseRecord {
+        listen: Some(listened),
+        silence_dba: [Some(40.0), Some(40.0), Some(40.0)],
+        silence_after_dba: [Some(40.0), Some(40.0), Some(44.0)],
+        floor_dba: [Some(1.0), Some(1.0), Some(1.0)],
+    };
+    let begin = |silence_after_kept: bool| Begin {
+        id: ID.to_string(),
+        setup: fixtures::the_100_mm_example(),
+        parameters: fixtures::calibrated(),
+        vibration: true,
+        now_us: 0,
+        resume: Some(Progress {
+            silence_kept: true,
+            silence_after_kept,
+            sweeps_done: 1,
+            sweep: 1,
+            attempt: 1,
+            recordings: 25,
+        }),
+        stops: Vec::new(),
+        weighed_mass_g: None,
+        room_noise: read_back,
+    };
+    let mut driver = Driver::begun(begin(true));
+    let orders = driver.pass();
+    assert!(orders.contains(&Order::WriteConfig));
+    let done = "done: 1 sweep; the room's floor, the energy mean of the two silences: top 40.0, \
+                plane 40.0, bottom 42.4 dB(A), the two more than 3 dB apart at the bottom microphone";
+    assert!(orders.contains(&Order::Event {
+        kind: EventKind::Done,
+        text: done.to_string(),
+    }));
+    let kept = driver.sequence.room_noise();
+    assert_eq!(kept.listen, Some(listened));
+    assert_eq!(kept.silence_dba, read_back.silence_dba);
+    assert_eq!(kept.silence_after_dba, read_back.silence_after_dba);
+    // 10 lg((10^4 + 10^4.4) / 2) = 42.4451 dB.
+    let floor = kept.floor_dba;
+    assert!((floor[0].unwrap() - 40.0).abs() < 1e-9, "{floor:?}");
+    assert!((floor[1].unwrap() - 40.0).abs() < 1e-9, "{floor:?}");
+    assert!((floor[2].unwrap() - 42.4451).abs() < 1e-4, "{floor:?}");
+    assert_eq!(driver.sequence.room().len(), 3);
+
+    let still_to_record = Driver::begun(begin(false));
+    let before_it = still_to_record.sequence.room_noise();
+    assert_eq!(before_it.silence_dba, read_back.silence_dba);
+    assert_eq!(before_it.silence_after_dba, [None; 3]);
+    assert_eq!(before_it.floor_dba, [None; 3]);
+    assert!(still_to_record.sequence.room().is_empty());
+}
+
+/// **Whether the motor may have been turning when the board reset**: past the silence and before
+/// the last sweep's zero after, in a run that drives the motor; never before the first sweep, once
+/// every sweep is done -- the ESC then disarmed for the silence after -- or in a dry run.
+#[test]
+fn may_have_turned_until_the_last_sweep_is_done() {
+    use experiment::sequence::may_have_turned;
+    let setup = Setup {
+        sweeps: 2,
+        ..fixtures::the_100_mm_example()
+    };
+    // `at` is a closure: a function written in place, here making a progress at a sweep.
+    let at = |sweep: u32, sweeps_done: u32| Progress {
+        silence_kept: true,
+        sweep,
+        attempt: 1,
+        sweeps_done,
+        ..Progress::default()
+    };
+    assert!(!may_have_turned(&setup, &Progress::default()));
+    assert!(!may_have_turned(&setup, &at(0, 0)));
+    assert!(may_have_turned(&setup, &at(1, 0)));
+    assert!(may_have_turned(&setup, &at(2, 1)));
+    assert!(!may_have_turned(&setup, &at(2, 2)));
+    let dry = Setup {
+        dry_run: true,
+        ..setup.clone()
+    };
+    assert!(!may_have_turned(&dry, &at(1, 0)));
 }
 
 /// **A stop as config.json keeps it**, in sweep 1's up leg at `point`, for the tests of Retry by
@@ -1238,6 +1414,7 @@ fn resumed(stops: Vec<StopRecord>, weighed_mass_g: Option<f64>, now_us: i64) -> 
         now_us,
         resume: Some(Progress {
             silence_kept: true,
+            silence_after_kept: false,
             sweeps_done: 0,
             sweep: 1,
             attempt: 1,
@@ -1245,6 +1422,10 @@ fn resumed(stops: Vec<StopRecord>, weighed_mass_g: Option<f64>, now_us: i64) -> 
         }),
         stops,
         weighed_mass_g,
+        room_noise: RoomNoiseRecord {
+            silence_dba: [Some(41.0), Some(40.5), None],
+            ..RoomNoiseRecord::default()
+        },
     }
 }
 
@@ -1299,6 +1480,11 @@ fn retry_by_id_carries_the_earlier_stops_and_confirms_their_inspection() {
     assert_eq!(stops[1].inspected_us, Some(begun_us));
     assert!(!inspection_needed(driver.sequence.stops()));
     assert_eq!(driver.sequence.weighed_mass_g(), Some(3.021));
+    // The silence's levels read back stay, for the silence after to be compared with.
+    assert_eq!(
+        driver.sequence.silence_dba(),
+        [Some(41.0), Some(40.5), None]
+    );
 
     // A limit on the first ramp: the new stop follows the earlier ones, and Retry asks for the
     // inspection again, for it alone.
@@ -1342,6 +1528,7 @@ fn started(parameters: RunParameters) -> Begin {
         resume: None,
         stops: Vec::new(),
         weighed_mass_g: Some(2.9),
+        room_noise: RoomNoiseRecord::default(),
     }
 }
 
@@ -1370,10 +1557,12 @@ fn the_silence_weighs_again_the_mass_start_brought() {
 #[test]
 fn sequence_keeps_its_signatures() {
     use experiment::sequence;
-    let _: [i64; 6] = [
+    use experiment::RoomNoise;
+    let _: [i64; 7] = [
         sequence::STILL_US,
         sequence::ZERO_US,
         sequence::AFTER_COAST_US,
+        sequence::AFTER_DISARM_US,
         sequence::WINDOW_DELAY_US,
         sequence::SCREEN_WAIT_US,
         sequence::PASS_SLACK_US,
@@ -1397,7 +1586,13 @@ fn sequence_keeps_its_signatures() {
     let _: fn(&Sequence) -> Option<f64> = Sequence::weighed_mass_g;
     let _: fn(&Sequence) -> &Setup = Sequence::setup;
     let _: fn(&Sequence) -> &str = Sequence::id;
+    let _: fn(&Sequence) -> (u32, u32) = Sequence::resumes_at;
+    let _: fn(&Sequence) -> bool = Sequence::heartbeat_judged;
+    let _: fn(&Sequence) -> [Option<f64>; 3] = Sequence::silence_dba;
+    let _: fn(&Sequence) -> &[RoomNoise] = Sequence::room;
+    let _: fn(&Sequence) -> RoomNoiseRecord = Sequence::room_noise;
     let _: fn(&[StopRecord]) -> bool = sequence::inspection_needed;
+    let _: fn(&Setup, &Progress) -> bool = sequence::may_have_turned;
     let _ = Begin {
         id: ID.to_string(),
         setup: fixtures::the_100_mm_example(),
@@ -1407,6 +1602,15 @@ fn sequence_keeps_its_signatures() {
         resume: Some(Progress::default()),
         stops: Vec::<StopRecord>::new(),
         weighed_mass_g: Some(3.0f64),
+        room_noise: RoomNoiseRecord {
+            listen: Some(Listened {
+                levels_dba: [None, None, Some(38.2f64)],
+                age_s: 41u32,
+            }),
+            silence_dba: [Some(38.212f64), None, None],
+            silence_after_dba: [Some(38.5f64), None, None],
+            floor_dba: [None; 3],
+        },
     };
 }
 

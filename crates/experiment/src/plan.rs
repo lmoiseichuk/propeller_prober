@@ -7,21 +7,22 @@
 //!
 //! **The size is counted from the byte rules**, never written by hand (protocol.md, "Audio" and
 //! "Vibration"): a WAV file is a 512-byte header and its samples, 144,000 bytes a second for a
-//! microphone and 15,040 for the vibration sensor; one file per microphone for the silence and
+//! microphone and 15,040 for the vibration sensor; one file per microphone for each silence and
 //! every dwell, and one vibration file for each; telemetry.csv about 2 kB a second. The 100 mm
-//! example, 23 dwells and the silence with three microphones and the vibration sensor, makes
-//! 107,338,752 bytes of WAV files, 107.3 MB: protocol.md's "107 MB" should then come from here.
-//! The other files -- config.json, points.csv, index.csv, events.csv, README.txt -- are a few
-//! kilobytes, inside the 64 MB margin.
+//! example, 23 dwells and the two silences with three microphones and the vibration sensor, makes
+//! 25 × 4,472,448 = 111,811,200 bytes of WAV files, 111.8 MB: protocol.md's "112 MB" should then
+//! come from here. The other files -- config.json, points.csv, index.csv, events.csv, README.txt
+//! -- are a few kilobytes, inside the 64 MB margin.
 //!
 //! **The duration is an estimate** from protocol.md's own steps: the silence, a dwell long; the
 //! arming, `arm_ms`; the zero before, 3 s still and a 5 s average; then each point's ramp at the
 //! parameters' rates, a 5 s settle and the dwell; each turn and each zero after, a coast to rest,
-//! 3 s still and a 5 s average. A coast halves the speed in 0.29-0.37 s (protocol.md, "A stop",
-//! computed), taken here at 0.33 s, until the speed reads 0 below about 100 RPM (an estimate). For
-//! the example this comes to 408 s, 6.8 minutes, near protocol.md's "about 6.5 minutes": its first
-//! version counted 385 s, a 5 s settle that held the ramp, and zeros of 10 s; and so 108.2 MB with
-//! telemetry. Megabytes here are 1,000,000 bytes, as protocol.md's figures are.
+//! 3 s still and a 5 s average; once the sweeps are done, the silence after, the ESC idle for
+//! [`AFTER_DISARM_S`] and then a dwell long. A coast halves the speed in 0.29-0.37 s (protocol.md,
+//! "A stop", computed), taken here at 0.33 s, until the speed reads 0 below about 100 RPM (an
+//! estimate). For the example this comes to 421.3 s, 7.0 minutes, protocol.md's "about 7
+//! minutes"; and so 842,591 bytes of telemetry, and 112,653,791 bytes in all, 112.7 MB.
+//! Megabytes here are 1,000,000 bytes, as protocol.md's figures are.
 //!
 //! **Every sweep of a plan is the same**, as planned: a leg turned early by a rule is the run's,
 //! not the plan's. So a sweep's duration is worked out once and multiplied, and a plan costs the
@@ -58,6 +59,11 @@ pub const STILL_S: f32 = 3.0;
 /// A zero's average, in seconds.
 pub const ZERO_S: f32 = 5.0;
 
+/// **The ESC idle before the silence after**, in seconds, as the sequence waits
+/// ([`AFTER_DISARM_US`](crate::sequence::AFTER_DISARM_US)): AM32 restarts 2 s after its last frame
+/// and plays its tune before the room is heard.
+pub const AFTER_DISARM_S: f32 = 3.0;
+
 /// A coast halves the speed in this long, in seconds: protocol.md's 0.29-0.37 s ("A stop",
 /// computed), taken at its middle.
 const COAST_HALF_LIFE_SECONDS: f64 = 0.33;
@@ -80,7 +86,7 @@ pub struct Plan {
     pub up_points: usize,
     pub down_points: usize,
     pub sweeps: u32,
-    /// Every WAV file: the silence's and each dwell's, sound and vibration.
+    /// Every WAV file: the two silences' and each dwell's, sound and vibration.
     pub wav_bytes: u64,
     /// telemetry.csv over the duration.
     pub telemetry_bytes: u64,
@@ -140,8 +146,9 @@ pub fn plan(
         duration_s: 0.0,
     };
 
-    // The silence and every dwell are recordings of the same length, each with the same files.
-    let recordings = 1 + plan.dwells() as u64;
+    // The two silences and every dwell are recordings of the same length, each with the same
+    // files.
+    let recordings = 2 + plan.dwells() as u64;
     let one_recording = recording_bytes(setup.dwell_s, parameters.microphones.len(), vibration);
     plan.wav_bytes = recordings.saturating_mul(one_recording);
 
@@ -152,7 +159,7 @@ pub fn plan(
     Ok(plan)
 }
 
-/// **One recording's files**, in bytes: a dwell's or the silence's, `dwell_s` long, each
+/// **One recording's files**, in bytes: a dwell's or a silence's, `dwell_s` long, each
 /// microphone's and the vibration sensor's when it records: 4,321,536 bytes for three microphones
 /// and 10 s, 4,472,448 with the vibration sensor's 150,912.
 pub fn recording_bytes(dwell_s: u32, microphones: usize, vibration: bool) -> u64 {
@@ -188,7 +195,7 @@ pub fn remaining_s(plan: &Plan, points_to_come: u32, points_done: u32, elapsed_u
 }
 
 /// **The whole run's estimate, in seconds**: the silence, the arming and the zero before once,
-/// then every sweep alike.
+/// then every sweep alike, then the silence after once.
 fn duration_seconds(setup: &Setup, parameters: &RunParameters, legs: &Legs) -> f64 {
     // 0. The silence: each microphone and the vibration sensor record a dwell's length.
     let silence = setup.dwell_s as f64;
@@ -196,7 +203,13 @@ fn duration_seconds(setup: &Setup, parameters: &RunParameters, legs: &Legs) -> f
     let arming = parameters.arm_ms as f64 / MILLISECONDS_PER_SECOND;
     // 2. The zero before: the motor is still already, so 3 s still and the 5 s average.
     let zero_before = zero_seconds(0.0);
-    silence + arming + zero_before + setup.sweeps as f64 * sweep_seconds(setup, parameters, legs)
+    // 6. The silence after: the ESC disarmed and idle for 3 s, then a dwell's length recorded.
+    let silence_after = AFTER_DISARM_S as f64 + setup.dwell_s as f64;
+    silence
+        + arming
+        + zero_before
+        + setup.sweeps as f64 * sweep_seconds(setup, parameters, legs)
+        + silence_after
 }
 
 /// **One sweep**: the up leg from rest, the turn's zero, the down leg from rest, the zero after.

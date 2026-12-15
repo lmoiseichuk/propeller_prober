@@ -177,8 +177,8 @@ fn inspection_is_asked_after_every_stop_but_two() {
     assert_eq!(speed_refused.time_us(), 11);
 }
 
-/// **Every flag is protocol.md's word**: points.csv's seven in its order, then the status line's,
-/// then the dry run's.
+/// **Every flag is protocol.md's word**: points.csv's eight in its order, `room_changed` the
+/// silence after's, then the status line's, then the dry run's.
 #[test]
 fn the_flags_are_protocols() {
     assert_eq!(
@@ -191,6 +191,7 @@ fn the_flags_are_protocols() {
             "near_power",
             "zero_drift",
             "card_error",
+            "room_changed",
             "above_9v",
             "watch_armed",
             "near_speed_cap",
@@ -292,7 +293,9 @@ fn an_empty_record_carries_nothing() {
     assert!(record.flags.is_empty());
 }
 
-/// **A window's kind**: its word, whether it records, and its sweep, attempt and point.
+/// **A window's kind**: its word, whether it records, and its sweep, attempt and point. The
+/// silence after records, as the silence does, and belongs to no sweep; its word starts with no
+/// `zero`, which the analyzer keys on.
 #[test]
 fn a_windows_kind_knows_its_place() {
     let point = Point {
@@ -317,23 +320,34 @@ fn a_windows_kind_knows_its_place() {
             attempt: 1,
         },
         WindowKind::Dwell(point),
+        WindowKind::SilenceAfter,
     ];
     assert_eq!(
         kinds.map(|kind| kind.word()),
-        ["silence", "zero_before", "zero_turn", "zero_after", "dwell"]
+        [
+            "silence",
+            "zero_before",
+            "zero_turn",
+            "zero_after",
+            "dwell",
+            "silence_after"
+        ]
     );
     assert_eq!(
         kinds.map(|kind| kind.records()),
-        [true, false, false, false, true]
+        [true, false, false, false, true, true]
     );
     assert_eq!(
         kinds.map(|kind| kind.sweep()),
-        [None, Some(2), Some(2), Some(2), Some(2)]
+        [None, Some(2), Some(2), Some(2), Some(2), None]
     );
     assert_eq!(kinds[0].attempt(), None);
     assert_eq!(kinds[4].attempt(), Some(1));
+    assert_eq!(kinds[5].attempt(), None);
     assert_eq!(kinds[4].point(), Some(point));
     assert_eq!(kinds[1].point(), None);
+    assert_eq!(kinds[5].point(), None);
+    assert!(!WindowKind::SilenceAfter.word().starts_with("zero"));
 
     let window = Window {
         kind: WindowKind::Dwell(point),
@@ -554,7 +568,8 @@ fn the_orders_and_pages_keep_their_variants() {
         | WindowKind::ZeroBefore { .. }
         | WindowKind::ZeroTurn { .. }
         | WindowKind::ZeroAfter { .. }
-        | WindowKind::Dwell(_) => {}
+        | WindowKind::Dwell(_)
+        | WindowKind::SilenceAfter => {}
     }
     let reasons = [
         WaitReason::NotArmed {
@@ -575,12 +590,13 @@ fn the_orders_and_pages_keep_their_variants() {
     }
 }
 
-/// **What the board hands the machine each pass, every field typed**, and what config.json's
-/// `progress` holds.
+/// **What the board hands the machine each pass, every field typed**, what config.json's
+/// `progress` and `room_noise` hold, and the room the two silences give.
 #[test]
 fn the_observation_keeps_its_fields() {
     use experiment::{
-        EventsRow, Progress, RecordingsBack, Refusal, RoomRead, RunStatus, SoundBlock, SpeedSample,
+        EventsRow, Listened, Progress, RecordingsBack, Refusal, RoomNoise, RoomNoiseRecord,
+        RoomRead, RunStatus, SoundBlock, SpeedSample,
     };
     let _ = Observed {
         now_us: 296_512_340i64,
@@ -651,9 +667,29 @@ fn the_observation_keeps_its_fields() {
     };
     let _ = Progress {
         silence_kept: true,
+        silence_after_kept: false,
         sweeps_done: 0u32,
         sweep: 1u32,
         attempt: 1u32,
         recordings: 7u32,
     };
+    let _ = RoomNoise {
+        position: Position::Bottom,
+        before_dba: 65f64,
+        after_dba: 69f64,
+        floor_dba: 67.445f64,
+        change_db: 4f64,
+        changed: true,
+    };
+    let listened = Listened {
+        levels_dba: [None, None, Some(38.2f64)],
+        age_s: 41u32,
+    };
+    let _ = RoomNoiseRecord {
+        listen: Some(listened),
+        silence_dba: [Some(38.212f64), Some(36.904f64), None],
+        silence_after_dba: [None; 3],
+        floor_dba: [None; 3],
+    };
+    assert_eq!(RoomNoiseRecord::default().listen, None);
 }

@@ -5,10 +5,11 @@
 //! `terminal`, and the `telemetry` and `status` lines.
 //!
 //! **One reply per command**: `ok <command> ...` or `error <command> code=...
-//! text=...`, after any `item` lines. `arm`, `probe`, `zero` and `average`
-//! answer a little later, from [`Stand::pass`]: arming takes `arm_ms`, a
-//! probe of the bus's parts runs on the bus's own thread, and a zero or an
-//! average answers when its window ends.
+//! text=...`, after any `item` lines. `arm`, `probe`, `listen`, `zero` and
+//! `average` answer a little later, from [`Stand::pass`]: arming takes
+//! `arm_ms`, a probe of the bus's parts runs on the bus's own thread, a listen
+//! runs the microphones' buses for 2.5 s, as a probe of theirs does, and a
+//! zero or an average answers when its window ends.
 //!
 //! **The clients** (protocol.md, "Transport"): the USB console, and up to 4
 //! browsers on the WebSocket (web.rs). Every command runs here, on the main
@@ -269,6 +270,15 @@ struct ProbeWaiting {
     asked_us: i64,
 }
 
+/// **A `listen` waiting for its 2.5 s** ([`LISTEN_US`]): the microphones' buses
+/// run meanwhile, the screen still and the card held against downloads.
+struct ListenWaiting {
+    /// Who asked: the answer goes to that client.
+    asker: Asker,
+    /// When it is answered, µs since boot.
+    due_us: i64,
+}
+
 /// A `scan` waiting for the bus's thread.
 struct ScanWaiting {
     /// Who asked: the answer goes to that client.
@@ -286,6 +296,13 @@ pub struct Stand {
     /// Until when a probe keeps the microphones' buses running, µs since
     /// boot: they run only while something needs them (microphone.rs).
     probe_listen_until_us: i64,
+    /// A `listen` running, its buses wanted until it is answered.
+    listen_waiting: Option<ListenWaiting>,
+    /// **The last `listen` answered**: when, µs since boot, and each
+    /// position's level in [`recorder::POSITIONS`]' order, `None` for its `-`.
+    /// An experiment started within 15 minutes keeps it in its config.json
+    /// (sequencer.rs, Start).
+    last_listen: Option<(i64, [Option<f32>; 3])>,
     scan_waiting: Option<ScanWaiting>,
     /// The microphones' handles, `record`'s recordings and their files.
     recorder: Recorder,
@@ -440,6 +457,8 @@ impl Stand {
             probes,
             probe_waiting: None,
             probe_listen_until_us: 0,
+            listen_waiting: None,
+            last_listen: None,
             scan_waiting: None,
             asker: Asker::Usb,
             usb_show: Show::default(),
@@ -773,17 +792,20 @@ impl Stand {
         }
         self.recorder.pass(now, self.card_jobs.as_ref());
         // The microphones' buses run while an experiment runs, `record` or a
-        // recording buffer needs them, or a probe listens (microphone.rs).
-        // A probe still waiting for its microphones keeps them running past
-        // its listen, until answer_probe below has read them: stopped first,
-        // they would answer "not running". `is_some_and` asks a question of
-        // the value inside an Option, false when there is none.
+        // recording buffer needs them, a probe listens, or a `listen` waits
+        // for its answer (microphone.rs). A probe still waiting for its
+        // microphones keeps them running past its listen, until answer_probe
+        // below has read them: stopped first, they would answer "not
+        // running"; a `listen` likewise until answer_listen has read its
+        // levels. `is_some_and` asks a question of the value inside an Option,
+        // false when there is none.
         let probe_waiting_for_microphones =
             self.probe_waiting.as_ref().is_some_and(|waiting| !waiting.microphones.is_empty());
         let microphones_needed = self.sequencer.running()
             || self.recorder.needs_microphones()
             || now < self.probe_listen_until_us
-            || probe_waiting_for_microphones;
+            || probe_waiting_for_microphones
+            || self.listen_waiting.is_some();
         microphone::want(microphones_needed);
         // The card back to downloads once the recorder has done with it
         // (`record` holds it: web.rs, "the card"). Given back once: each hold
@@ -793,15 +815,18 @@ impl Stand {
             self.recording_holds_card = false;
         }
         self.answer_probe(now);
+        self.answer_listen(now);
         self.answer_scan(now);
         self.watch_browsers(now);
         // What the tower's thread had to say, which it never prints itself.
         tower::take_warnings();
         self.screen(now, &inputs);
 
-        // A restart waiting: once the recorder is idle, sent as the card's
-        // last job, so every job queued before it has closed its files.
-        if self.restart_pending && self.restart_at_us.is_none() && self.recorder.idle() {
+        // A restart waiting: once the recorder is idle and no listen runs,
+        // sent as the card's last job, so every job queued before it has
+        // closed its files. A listen asked before the restart, at most 2.5 s
+        // before, is answered first: `listen` refuses one after it.
+        if self.restart_pending && self.restart_at_us.is_none() && self.recorder.idle() && self.listen_waiting.is_none() {
             let now = lines::now_us();
             match self.card_jobs.as_ref() {
                 Some(jobs) => {
@@ -843,9 +868,9 @@ impl Stand {
         }
         let period = self.parameters.status_period_ms.max(100) as i64 * 1000;
         self.next_screen_us = now + period;
-        // Nothing drawn while a recording, a zero or an average runs
-        // (protocol.md, "The screen").
-        if self.recorder.recording() || self.cell.averaging() {
+        // Nothing drawn while a recording, a zero, an average or a listen
+        // runs (protocol.md, "The screen").
+        if self.recorder.recording() || self.cell.averaging() || self.listen_waiting.is_some() {
             display::show(Shown::Quiet);
             return;
         }
@@ -1571,6 +1596,49 @@ impl Stand {
             lines::ok("probe", &format!("problems={problems}"));
         });
     }
+
+    /// **A listen answered once its 2.5 s are over** ([`listen`]): each kept
+    /// microphone's A-weighted level over its bus's newest 2 s, `-` for one
+    /// not heard; the card given back to downloads, the screen drawn again at
+    /// once, and the answer kept as `last_listen` for the next experiment's
+    /// config.json.
+    fn answer_listen(&mut self, now: i64) {
+        // Guard clauses: no listen waits, or its moment has not come.
+        let due_us = match &self.listen_waiting {
+            Some(waiting) => waiting.due_us,
+            None => return,
+        };
+        if now < due_us {
+            return;
+        }
+        // `take` moves the waiting listen out and leaves `None` behind: it is
+        // answered once.
+        let asker = match self.listen_waiting.take() {
+            Some(waiting) => waiting.asker,
+            None => return,
+        };
+        // Read in this pass, before the next one stops the buses that only
+        // the listen wanted.
+        let mut levels: [Option<f32>; 3] = [None; 3];
+        for (index, position) in recorder::POSITIONS.iter().enumerate() {
+            levels[index] = self.recorder.listen_level_db(position, &self.parameters.microphones);
+        }
+        web::release_card();
+        self.next_screen_us = now;
+        self.last_listen = Some((now, levels));
+        // To the client that asked, in the status line's keys, to 0.1 dB.
+        lines::to(asker.recipients(), || {
+            lines::ok(
+                "listen",
+                &format!(
+                    "sound_top_dba={} sound_plane_dba={} sound_bottom_dba={}",
+                    Fixed(levels[0], 1),
+                    Fixed(levels[1], 1),
+                    Fixed(levels[2], 1)
+                ),
+            )
+        });
+    }
 }
 
 // --- the commands -------------------------------------------------------------
@@ -1583,9 +1651,16 @@ impl Stand {
 /// pass: early buffers are never counted as lost.
 const PROBE_LISTEN_US: i64 = 2_300_000;
 
+/// **How long a `listen` runs the microphones' buses** before it answers: a
+/// stopped bus's start (its 10 ms look and its first 10 ms buffer), its first
+/// 150 ms, never listened to (microphone.rs, `START_BLOCKS`), the 2 s measured
+/// (`LISTEN_BLOCKS`), and about 330 ms to spare. A bus later than that
+/// answers `-`.
+const LISTEN_US: i64 = 2_500_000;
+
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 27] = [
+static COMMANDS: [Command<Stand>; 28] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -1600,6 +1675,12 @@ static COMMANDS: [Command<Stand>; 27] = [
     command("average", "duration_ms=<ms>", "the cell's mean over 100-60000 ms, the motor still (USB)", average),
     command("stop", "", "stop the motor: zero throttle, it coasts", stop),
     command("probe", "[part]", "each part's self-test: only the problems are listed", probe),
+    command(
+        "listen",
+        "",
+        "each kept microphone's A-weighted level over 2 s, the room's noise now; its bus run for 2.5 s first",
+        listen,
+    ),
     command("scan", "", "every address on the internal I2C bus that answers", scan),
     command("screen", "test", "colour bars on the display for 5 s: red, green, blue, white, black", screen_command),
     command("hello", "", "greet the board", hello),
@@ -1735,6 +1816,10 @@ fn record(stand: &mut Stand, rest: &str) {
     }
     if !(100..=30_000).contains(&duration_ms) {
         lines::error("record", "bad_argument", "duration_ms is 100 to 30000");
+        return;
+    }
+    if stand.listen_waiting.is_some() {
+        lines::error("record", "busy", "a listen is running");
         return;
     }
     if stand.restart_pending {
@@ -1943,6 +2028,10 @@ fn probe(stand: &mut Stand, rest: &str) {
         lines::error("probe", "busy", "a probe is running");
         return;
     }
+    if stand.listen_waiting.is_some() {
+        lines::error("probe", "busy", "a listen is running");
+        return;
+    }
     // The ESC's two, from what the line and the pad have seen.
     let mut esc_answers = Vec::new();
     if only.as_deref().is_none_or(|name| name == "esc") {
@@ -2047,6 +2136,60 @@ fn probe(stand: &mut Stand, rest: &str) {
         microphones_due_us: now + PROBE_LISTEN_US,
         asked_us: now,
     });
+}
+
+/// **`listen`**: the room's noise now, as the silences measure it
+/// (protocol.md, "Commands"): each kept microphone's bus runs, a stopped one
+/// started, for [`LISTEN_US`], with the screen still and the card held
+/// against downloads, and [`Stand::answer_listen`] then gives each one's
+/// A-weighted level over the newest 2 s. Refused, in this order: an argument
+/// given; no microphone kept; a listen or a probe running; the ESC armed, as
+/// the silences hear the room with the motor still and the ESC disarmed; a
+/// recording, a restart or a download. Any client may ask.
+fn listen(stand: &mut Stand, rest: &str) {
+    if !rest.trim().is_empty() {
+        lines::error("listen", "syntax", "listen takes no argument");
+        return;
+    }
+    if !recorder::keeps_any(&stand.parameters.microphones) {
+        lines::error("listen", "bad_argument", "no microphone kept: set microphones");
+        return;
+    }
+    if stand.listen_waiting.is_some() {
+        lines::error("listen", "busy", "a listen is running");
+        return;
+    }
+    if stand.probe_waiting.is_some() {
+        lines::error("listen", "busy", "a probe is running");
+        return;
+    }
+    if stand.motor.armed() {
+        lines::error(
+            "listen",
+            "armed",
+            "the ESC is armed: listen hears the room with the motor still and the ESC disarmed, as the silences do",
+        );
+        return;
+    }
+    if !stand.recorder.idle() {
+        lines::error("listen", "busy", "a recording runs, or its files are being written");
+        return;
+    }
+    if stand.restart_pending {
+        lines::error("listen", "busy", "a restart is waiting");
+        return;
+    }
+    // The last check takes the card's hold, given back with the answer: no
+    // download reads the card while the microphones listen (web.rs, "the
+    // card"). Refused, nothing is held.
+    if !web::hold_card() {
+        lines::error("listen", "busy", "a download from the card runs");
+        return;
+    }
+    // The display stilled at once, as for a zero's window: no band of a
+    // picture is sent while the buses listen.
+    display::show(Shown::Quiet);
+    stand.listen_waiting = Some(ListenWaiting { asker: stand.asker, due_us: lines::now_us() + LISTEN_US });
 }
 
 fn scan(stand: &mut Stand, _rest: &str) {
@@ -2546,6 +2689,7 @@ fn experiment(stand: &mut Stand, rest: &str) {
         armed: stand.motor.armed(),
         motor_inspection_needed: stand.motor.inspection_needed(),
         recorder_idle: stand.recorder.idle() && stand.recorder.buffers_home(),
+        last_listen: stand.last_listen,
         asker: stand.asker.name(),
         line: &line,
     };
@@ -2555,11 +2699,11 @@ fn experiment(stand: &mut Stand, rest: &str) {
 /// **Whether a command waits for the experiment's end** (protocol.md,
 /// "Commands"): the USB console's manual control and recordings, all but
 /// `trip`; and every command that would write the card or the flash, read the
-/// card, talk on the internal bus, change the screen or pause the stand's
-/// network, which the run owns -- `set` too, as an experiment runs with the
-/// values it started with. `card status` and `wifi status` only read what is
-/// published, and answer. The experiment's own sub-commands are the
-/// sequencer's to refuse.
+/// card, talk on the internal bus, listen with the microphones, change the
+/// screen or pause the stand's network, which the run owns -- `set` too, as an
+/// experiment runs with the values it started with. `card status` and `wifi
+/// status` only read what is published, and answer. The experiment's own
+/// sub-commands are the sequencer's to refuse.
 fn refused_in_an_experiment(word: &str, line: &str) -> bool {
     // The word after the command's: `card status`, `wifi status`.
     let second = match line.split_whitespace().nth(1) {
@@ -2568,14 +2712,15 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
     };
     match word {
         "arm" | "disarm" | "speed" | "throttle" | "record" | "zero" | "average" => true,
-        "set" | "save" | "restart" | "probe" | "scan" | "screen" | "file" => true,
+        "set" | "save" | "restart" | "probe" | "listen" | "scan" | "screen" | "file" => true,
         "card" | "wifi" => second != "status",
         _ => false,
     }
 }
 
 /// Why the card must not take new work now, if it must not: a recording, a
-/// zero or an average holds it, or a restart waits.
+/// zero, an average or a listen holds it, or a restart waits. Start, the
+/// file and card commands and `save` answer `busy` with it.
 fn card_busy(stand: &Stand) -> Option<&'static str> {
     if stand.restart_pending {
         return Some("a restart is waiting for the card's work to end");
@@ -2585,6 +2730,9 @@ fn card_busy(stand: &Stand) -> Option<&'static str> {
     }
     if stand.cell.averaging() {
         return Some("not while a zero or an average runs");
+    }
+    if stand.listen_waiting.is_some() {
+        return Some("not while a listen runs");
     }
     if stand.card.attempts == 0 {
         return Some("the card is still mounting");

@@ -175,6 +175,10 @@
       <div class="form-grid" id="setup-room-typed" hidden>
         <label>Room temperature, &deg;C <input data-field="room_temperature_c" inputmode="decimal" autocomplete="off"></label>
       </div>
+      <p class="actions"><button type="button" id="setup-listen">Listen</button> <span class="help" role="button" tabindex="0" aria-controls="help-listen" aria-expanded="false" aria-label="What Listen measures">?</span></p>
+      <p id="help-listen" class="help-text" hidden>The board runs its microphones for 2.5 s, the screen still, and gives each one's A-weighted level over the last 2 s, as the silences measure it: the room's noise now. The experiment records a silence at its start and another after its last sweep and compares them. A dash: a microphone not kept, not plugged in or not hearing; probe says why.</p>
+      <p id="setup-listen-heard" role="status"></p>
+      <p id="setup-listen-kept" class="hint" hidden>Kept with the next experiment started within 15 minutes.</p>
     </div>
     <details class="panel" id="setup-testing">
       <summary>Testing the stand</summary>

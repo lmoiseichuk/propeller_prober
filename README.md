@@ -103,7 +103,7 @@ heaviest load clean on the bad board: 78 card downloads at 546 KB/s beside a Web
 then 750 MB from RAM at 1.2 MB/s) and stays until two cores have been soaked on the new board.
 The Wi-Fi runs ESP-Hosted 3.1.0, on the P4 and on the C6 alike. Downloads from the card run at
 about 940 KB/s, close to what the radio carries. The microphones' buses run only while an experiment, a
-`record` or a probe needs them. The other two microphones and the motor's first runs follow. The figures come from datasheets,
+`record`, a probe or a listen needs them. The other two microphones and the motor's first runs follow. The figures come from datasheets,
 sellers' listings, a few measurements and computation; what is still to measure is in
 [open questions](doc/readme.md#open-questions).
 

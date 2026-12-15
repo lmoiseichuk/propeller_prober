@@ -11,8 +11,8 @@ mod fixtures;
 
 use experiment::json::{self, ExperimentMembers, Json, Place, Resumption, Sensors, Supply};
 use experiment::{
-    Clock, ConfigState, Direction, Kind, Leg, Position, Progress, Stop, StopReason, StopRecord, WaitReason,
-    WatchRule,
+    Clock, ConfigState, Direction, Kind, Leg, Listened, Position, Progress, RoomNoiseRecord, Stop,
+    StopReason, StopRecord, WaitReason, WatchRule,
 };
 
 /// A text the test knows to be JSON: parsed, or the test fails with the reader's sentence.
@@ -454,6 +454,7 @@ fn the_examples_members(dry_run: bool) -> ExperimentMembers {
         stops: vec![stopped, not_armed, speed_refused],
         progress: Progress {
             silence_kept: true,
+            silence_after_kept: false,
             sweeps_done: 1,
             sweep: 2,
             attempt: 2,
@@ -467,6 +468,17 @@ fn the_examples_members(dry_run: bool) -> ExperimentMembers {
             room_sensors: vec!["BMP280".to_string(), "SHT45".to_string()],
         },
         microphones: vec![Position::Top, Position::Bottom],
+        // A listen 41 s before Start that heard the bottom microphone alone, and the silence's
+        // levels; the silence after not yet recorded.
+        room_noise: RoomNoiseRecord {
+            listen: Some(Listened {
+                levels_dba: [None, None, Some(38.2)],
+                age_s: 41,
+            }),
+            silence_dba: [Some(38.212), Some(36.904), None],
+            silence_after_dba: [None; 3],
+            floor_dba: [None; 3],
+        },
     }
 }
 
@@ -498,7 +510,7 @@ fn the_experiments_file(members: &ExperimentMembers) -> String {
 
 /// **protocol.md's members, and those proposed beside them**, in the order written:
 /// `dry_run` after `state`, `resumptions` after `clock`, `progress` after `base`, `microphones`
-/// last.
+/// and `room_noise` last.
 #[test]
 fn the_experiments_members_are_protocols_and_those_proposed() {
     let members = json::experiment_members(&the_examples_members(false));
@@ -530,6 +542,7 @@ fn the_experiments_members_are_protocols_and_those_proposed() {
             "vibration_scale",
             "room_sensors",
             "microphones",
+            "room_noise",
         ]
     );
 }
@@ -572,6 +585,7 @@ fn a_bare_baselines_members_are_read_back() {
     members.stops = Vec::new();
     members.sensors = Sensors::default();
     members.microphones = Vec::new();
+    members.room_noise = RoomNoiseRecord::default();
     members.state = ConfigState::Interrupted;
     members.finished = Some("2026-12-06T15:40:12+01:00".to_string());
     let text = the_experiments_file(&members);
@@ -579,7 +593,120 @@ fn a_bare_baselines_members_are_read_back() {
     assert!(text.contains("\"resumptions\": []"), "{text}");
     assert!(text.contains("\"silence_kept\": \"no\""), "{text}");
     assert!(text.contains("\"down_offset_rpm\": null"), "{text}");
+    // The room's noise with nothing known: every level `null`, and no listen.
+    assert!(text.contains("\"listen_age_s\": null"), "{text}");
+    for key in [
+        "listen_dba",
+        "silence_dba",
+        "silence_after_dba",
+        "floor_dba",
+    ] {
+        let nothing = format!("\"{key}\": {{\"top\": null, \"plane\": null, \"bottom\": null}}");
+        assert!(text.contains(&nothing), "{key}: {text}");
+    }
     assert_eq!(json::read_experiment(&object(&text)), Ok(members));
+}
+
+/// **A config.json written before the silence after and the room's noise** has neither
+/// `progress.silence_after_kept` nor `room_noise`: it reads as no silence after kept and nothing
+/// known of the room, so that an older interrupted run still resumes. A `room_noise` with some of
+/// its members reads the others as nothing known.
+#[test]
+fn an_older_config_json_reads_the_silence_after_as_not_kept() {
+    let mut members = the_examples_members(false);
+    members.progress.silence_after_kept = true;
+    let mut top = object(&the_experiments_file(&members));
+    match json::position(&top, "room_noise") {
+        Some(index) => {
+            top.remove(index);
+        }
+        None => panic!("no room_noise"),
+    }
+    let progress = inside(&mut top, "progress");
+    match json::position(progress, "silence_after_kept") {
+        Some(index) => {
+            progress.remove(index);
+        }
+        None => panic!("no silence_after_kept"),
+    }
+    let read = match json::read_experiment(&top) {
+        Ok(read) => read,
+        Err(why) => panic!("{why}"),
+    };
+    assert!(!read.progress.silence_after_kept);
+    assert_eq!(read.room_noise, RoomNoiseRecord::default());
+    assert_eq!(read.progress.sweeps_done, members.progress.sweeps_done);
+
+    let some = changed(|top| {
+        json::upsert(
+            top,
+            "room_noise",
+            parsed("{\"silence_dba\": {\"top\": 40.5, \"plane\": null, \"bottom\": 41}}"),
+            None,
+        )
+    });
+    match some {
+        Ok(read) => assert_eq!(
+            read.room_noise,
+            RoomNoiseRecord {
+                silence_dba: [Some(40.5), None, Some(41.0)],
+                ..RoomNoiseRecord::default()
+            }
+        ),
+        Err(why) => panic!("{why}"),
+    }
+}
+
+/// **The room's levels to their decimals**: each silence's and their floor to 0.001 dB, as
+/// points.csv prints a level; a listen's to 0.1 dB, as its reply gave them; a value that is not a
+/// number as `null`; a listen that heard no microphone still has its age.
+#[test]
+fn the_silences_levels_are_kept_to_a_thousandth() {
+    let mut members = the_examples_members(false);
+    members.room_noise = RoomNoiseRecord {
+        listen: Some(Listened {
+            levels_dba: [None; 3],
+            age_s: 0,
+        }),
+        silence_dba: [Some(38.2124), None, Some(f64::NAN)],
+        silence_after_dba: [Some(38.2126), None, None],
+        floor_dba: [Some(40.0), None, None],
+    };
+    let written = json::experiment_members(&members);
+    let room_noise = match json::member(&written, "room_noise") {
+        Some(value) => json::compact(value),
+        None => panic!("no room_noise"),
+    };
+    assert_eq!(
+        room_noise,
+        "{\"listen_dba\": {\"top\": null, \"plane\": null, \"bottom\": null}, \"listen_age_s\": 0, \
+         \"silence_dba\": {\"top\": 38.212, \"plane\": null, \"bottom\": null}, \
+         \"silence_after_dba\": {\"top\": 38.213, \"plane\": null, \"bottom\": null}, \
+         \"floor_dba\": {\"top\": 40.000, \"plane\": null, \"bottom\": null}}"
+    );
+    members.room_noise.listen = Some(Listened {
+        levels_dba: [Some(38.24), None, Some(36.96)],
+        age_s: 41,
+    });
+    let written = json::experiment_members(&members);
+    match json::member(&written, "room_noise") {
+        Some(Json::Object(room_noise)) => match json::member(room_noise, "listen_dba") {
+            Some(listen_dba) => assert_eq!(
+                json::compact(listen_dba),
+                "{\"top\": 38.2, \"plane\": null, \"bottom\": 37.0}"
+            ),
+            None => panic!("no listen_dba"),
+        },
+        other => panic!("room_noise is {other:?}"),
+    }
+    // Read back, the listen with no level heard keeps its age.
+    let mut quiet = the_examples_members(false);
+    quiet.room_noise.listen = Some(Listened {
+        levels_dba: [None; 3],
+        age_s: 7,
+    });
+    let text = the_experiments_file(&quiet);
+    assert_eq!(json::read_experiment(&object(&text)), Ok(quiet));
 }
 
 /// **The spin direction is written and read back**, and a config.json from before it was a
@@ -674,7 +801,7 @@ fn the_stops_are_written_with_their_reasons() {
 
 /// **Each resumption after a reset, in order, with its boot's clock** (proposed beside
 /// protocol.md's one `clock`): where the resumed run began, and when, in the new boot's
-/// microseconds; `progress` says whether the silence was kept.
+/// microseconds; `progress` says whether each silence was kept.
 #[test]
 fn the_resumptions_and_the_progress_are_written() {
     let members = json::experiment_members(&the_examples_members(false));
@@ -694,8 +821,8 @@ fn the_resumptions_and_the_progress_are_written() {
     };
     assert_eq!(
         progress,
-        "{\"silence_kept\": \"yes\", \"sweeps_done\": 1, \"sweep\": 2, \"attempt\": 2, \
-         \"recordings\": 26}"
+        "{\"silence_kept\": \"yes\", \"silence_after_kept\": \"no\", \"sweeps_done\": 1, \
+         \"sweep\": 2, \"attempt\": 2, \"recordings\": 26}"
     );
 }
 
@@ -818,6 +945,86 @@ fn a_member_that_is_wrong_is_named() {
         Err("config.json's progress.silence_kept is \"maybe\", not yes or no".to_string())
     );
 
+    // A member that may be missing must be right when it is there.
+    let silence_after = changed(|top| {
+        json::upsert(
+            inside(top, "progress"),
+            "silence_after_kept",
+            Json::Text("maybe".to_string()),
+            None,
+        )
+    });
+    assert_eq!(
+        silence_after,
+        Err("config.json's progress.silence_after_kept is \"maybe\", not yes or no".to_string())
+    );
+
+    let room_noise = changed(|top| json::upsert(top, "room_noise", json::number("5"), None));
+    assert_eq!(
+        room_noise,
+        Err("config.json's room_noise is not an object".to_string())
+    );
+
+    let silence_dba = changed(|top| {
+        json::upsert(
+            inside(top, "room_noise"),
+            "silence_dba",
+            json::number("5"),
+            None,
+        )
+    });
+    assert_eq!(
+        silence_dba,
+        Err("config.json's room_noise.silence_dba is not an object".to_string())
+    );
+
+    let level = changed(|top| {
+        let floor = inside(inside(top, "room_noise"), "floor_dba");
+        json::upsert(floor, "plane", Json::Text("quiet".to_string()), None)
+    });
+    assert_eq!(
+        level,
+        Err("config.json's room_noise.floor_dba.plane is not a number or null".to_string())
+    );
+
+    let position = changed(|top| {
+        json::upsert(
+            inside(top, "room_noise"),
+            "silence_dba",
+            parsed("{\"top\": 38.2}"),
+            None,
+        )
+    });
+    assert_eq!(
+        position,
+        Err("config.json has no room_noise.silence_dba.plane".to_string())
+    );
+
+    let loud = changed(|top| {
+        let silence_after = inside(inside(top, "room_noise"), "silence_after_dba");
+        json::upsert(silence_after, "top", json::number("1e999"), None)
+    });
+    assert_eq!(
+        loud,
+        Err(
+            "config.json's room_noise.silence_after_dba.top is too large for a number here"
+                .to_string()
+        )
+    );
+
+    let age = changed(|top| {
+        json::upsert(
+            inside(top, "room_noise"),
+            "listen_age_s",
+            json::number("-1"),
+            None,
+        )
+    });
+    assert_eq!(
+        age,
+        Err("config.json's room_noise.listen_age_s is -1, not a whole number from 0".to_string())
+    );
+
     let resumptions = changed(|top| json::upsert(top, "resumptions", Json::Null, None));
     assert_eq!(
         resumptions,
@@ -933,6 +1140,7 @@ fn json_keeps_its_signatures() {
         stops: Vec::<StopRecord>::new(),
         progress: Progress {
             silence_kept: true,
+            silence_after_kept: false,
             sweeps_done: 0u32,
             sweep: 1u32,
             attempt: 1u32,
@@ -946,6 +1154,15 @@ fn json_keeps_its_signatures() {
             room_sensors: vec!["BMP280".to_string()],
         },
         microphones: Position::ALL.to_vec(),
+        room_noise: RoomNoiseRecord {
+            listen: Some(Listened {
+                levels_dba: [Some(38.2f64), None, None],
+                age_s: 41u32,
+            }),
+            silence_dba: [None; 3],
+            silence_after_dba: [None; 3],
+            floor_dba: [None; 3],
+        },
     };
     let value = Json::Null;
     match value {

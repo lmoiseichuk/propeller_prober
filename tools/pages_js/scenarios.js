@@ -119,7 +119,7 @@ el("run-confirm-now").fire("click");
 // ---
 expect("end: sent, then the state", conn.sent.slice(-2), ["experiment end", "experiment state"]);
 expect("end: the end's panel", [shownOnes(PANELS), el("run-outcome-title").textContent, el("run-outcome-why").textContent, el("run-to-experiment").hidden, el("run-to-experiment").getAttribute("href"), el("run-to-setup").hidden, el("run-retry").hidden, el("run-end").hidden],
-  [["run-outcome", "run-head", "run-points"], "Ended", "It ended before its last sweep: by End, or by a card that failed. Its last stop: Stopped by browser1, sweep 1, up leg, point 5.", false, `/experiments?id=${ID}`, false, true, true]);
+  [["run-outcome", "run-head", "run-points"], "Ended", "It ended early: by End, or by a card that failed. Its last stop: Stopped by browser1, sweep 1, up leg, point 5.", false, `/experiments?id=${ID}`, false, true, true]);
 // Step 6: a restart: interrupted, the board's list begun again, Retry by id with the inspection.
 conn.reset();
 board.state = `ok experiment state id=${ID} state=interrupted kind=propeller name=p08a stop_reason=watch_thrust stop_value=-48.0 text=${BANNER}`;
@@ -130,10 +130,10 @@ runTimers();
 expect("restart: the state, then the points from 0", conn.sent, ["experiment state", "experiment points from=0", "experiment points from=1"]);
 expect("restart: the table read again from its start", el("run-points-rows").children.length, 2);
 expect("interrupted: Retry by id, the link, no End and no banner", [el("run-outcome-title").textContent, el("run-retry").textContent, el("run-retry").hidden, el("run-end").hidden, el("run-to-experiment").hidden, el("run-banner").hidden, el("run-to-setup").hidden],
-  ["Interrupted by a reset", "Retry the interrupted sweep ...", false, true, false, true, true]);
+  ["Interrupted by a reset", "Retry the interrupted experiment ...", false, true, false, true, true]);
 board.retry.push({ reply: "error experiment retry code=inspection_needed text=unplug the charger, inspect the propeller, then retry with inspected=yes" });
 el("run-retry").fire("click");
-expect("interrupted: the confirmation's words", el("run-confirm-text").textContent, "Retry the interrupted sweep from its start? A simulated run: the motor never turns.");
+expect("interrupted: the confirmation's words", el("run-confirm-text").textContent, "Retry the interrupted experiment? Its sweep runs again from its start, or only the silence after is recorded once every sweep was done. A simulated run: the motor never turns.");
 el("run-confirm-now").fire("click");
 // ---
 el("run-inspected").checked = true;
@@ -143,6 +143,7 @@ board.state = `ok experiment state id=${ID} state=running kind=propeller name=p0
 el("run-confirm-now").fire("click");
 // ---
 expect("interrupted: Retry by id, then with the inspection", conn.sent.filter((line) => line.startsWith("experiment retry")), [`experiment retry id=${ID}`, `experiment retry id=${ID} inspected=yes`]);
+expect("interrupted: retried, in words that hold after the last sweep too", el("run-choice-message").textContent, "Retried: the run goes on, its sweep from its start or the silence after alone.");
 // Step 7: the note.
 conn.reset();
 el("run-note-text").value = "x".repeat(180);

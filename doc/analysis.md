@@ -21,7 +21,7 @@ index ([download](protocol.md#download)).
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
 | Vibration | the vibration sensor under the motor's seat, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
 | The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
-| The silence; the zeros | sound and vibration with the motor still; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/ and vibration/; points.csv | the backgrounds, the zero lines, the idle draw |
+| The silences; the zeros | sound and vibration with the motor still, before the sweeps and after them, and a `listen` before Start, if any; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/ and vibration/; points.csv; config.json's `room_noise` | the backgrounds, the room's floor and its change, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 
 [Sizes](protocol.md#audio): 4.32 MB of sound and 0.15 MB of vibration a 10 s dwell, about 103 MB a
@@ -83,10 +83,15 @@ motor and seat bend the wake's core, so the ring is estimated; the probe sounds 
 **Levels.** Pascals by each microphone's nominal sensitivity less its swap-test offset
 ([readme.md](readme.md#what-each-sensor-resolves)); per dwell the Z-, A- and C-weighted levels
 (IEC 61672-1) and 25 one-third-octave bands, 50 Hz-12.5 kHz (IEC 61260-1). **Two backgrounds**: the
-silence, the room's, and the baseline at the same speed, which adds the drive's, a real source at
-these sizes (Zawodny and others), though quieter unloaded; so a propeller's own sound is the total
-less the baseline alone. A band within 3 dB of its background is an upper bound, flagged and left
-out; 3-10 dB above, it is corrected to L + 10 lg(1 − 10^(−ΔL/10)).
+room's floor, and the baseline at the same speed, which adds the drive's, a real source at these
+sizes (Zawodny and others), though quieter unloaded; so a propeller's own sound is the total less
+the baseline alone. **The room's floor** is the energy mean of the silence before the sweeps and the
+silence after them, 10 lg((10^(a/10) + 10^(b/10)) ÷ 2) for their levels a and b: the level over
+both windows, as they are equally long. Two silences more than 3 dB apart at a microphone mean
+equipment started or stopped nearby, the floor held at neither end and a correction near it is
+doubtful: the board flags the silence after's row `room_changed`. With one silence, as in a run
+ended early, the floor is its level. A band within 3 dB of its background is an upper bound,
+flagged and left out; 3-10 dB above, it is corrected to L + 10 lg(1 − 10^(−ΔL/10)).
 
 **Spectra.** Welch's method, Hann windows overlapping by half, of 32,768 samples (1.46 Hz) for tones
 and 4,096 (11.7 Hz) for broadband: over a 10 s dwell a broadband bin scatters by −1.8/+1.5 dB and
@@ -209,7 +214,7 @@ dwell's measured rate. The analyzer marks lines fixed in frequency or off the sh
 - **The stand**: a waterfall of every dwell's spectrum against speed, a Campbell diagram, draws
   orders as rays from the origin and [the tap test](bringup.md#the-tap-test)'s modes as vertical
   lines; a tone swelling where they cross is the stand's. Lines fixed in frequency and present in
-  the silence are electrical ([the microphones](bringup.md#the-microphones)).
+  the silences are electrical ([the microphones](bringup.md#the-microphones)).
 
 ### Comparisons and verdicts
 
@@ -248,12 +253,24 @@ board's own window rules and A-weighting filter, and trusts the board's numbers 
 agrees within 0.01 %, or 0.001 of its unit near zero, and every level within 0.01 dB, a failure
 naming the dwell and the quantity. It runs on [the first baseline](bringup.md#the-first-baseline)
 and after every firmware change; the filter is checked once against IEC 61672-1's tolerances.
+**The room** comes from points.csv's two silence rows: each microphone's floor and its change
+between the silences, from the analyzer's own levels, drawn on the sound charts as a dotted line and
+listed in a table, with a banner when the two are more than 3 dB apart. It checks the board's
+`room_changed` flag against points.csv's two levels, allowing 0.001 dB at the 3 dB edge for their
+rounding; its own levels may sit up to about 0.02 dB from the board's, so within that of the edge
+its table may judge a microphone otherwise than the flag. A microphone whose level in the silence
+config.json's `room_noise` does not hold is left out of that check, as the board had nothing to
+compare it with: an experiment begun on a firmware before the silence after and resumed on one
+with it. With one silence the floor is its level.
+config.json's `room_noise` adds the last `listen` before Start, when there was one, to the report's
+facts; with neither the silence rows nor the member, the report says nothing about the room.
 
 ## What runs where
 
 | Work | The board, during the run | The analyzer, afterwards |
 |---|---|---|
 | Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
+| The room: each microphone's floor and its change between the silences | the `room_changed` flag and warning, the floors in `event kind=done`, config.json's `room_noise` | the flag checked; the floor and the change from its own levels, in the report |
 | The watch | in real time | its headroom, from points.csv |
 | Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; spectra and orders |
 | Deltas to the base, means across sweeps, basic charts; ZIP packs | the results and experiments pages | the same with intervals; read |

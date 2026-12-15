@@ -35,7 +35,7 @@ const STATES = {
   running: "running",
   waiting: "stopped: it waits for Retry or End",
   done: "done",
-  ended: "ended before its last sweep",
+  ended: "ended early",
   interrupted: "interrupted by a reset",
 };
 const KINDS = { propeller: "with a propeller", baseline: "a baseline: the motor alone" };
@@ -70,9 +70,9 @@ const FLAGS = {
 const TITLES = { waiting: "Stopped", interrupted: "Interrupted by a reset", done: "Done", ended: "Ended" };
 const OUTCOMES = {
   waiting: "The motor coasts to a stop and the experiment waits, its stopped points kept and flagged aborted: Retry runs the stopped sweep again from its start, End ends the experiment here.",
-  interrupted: "A reset cut it short: a watchdog, a brownout, the charger out or tripping, or the USB console attached. Its files end at their last whole line; Retry runs the interrupted sweep again from its start.",
+  interrupted: "A reset cut it short: a watchdog, a brownout, the charger out or tripping, or the USB console attached. Its files end at their last whole line; Retry runs the interrupted sweep again from its start, or, once every sweep was done, records the silence after alone.",
   done: "Every sweep ran to its end.",
-  ended: "It ended before its last sweep: by End, or by a card that failed.",
+  ended: "It ended early: by End, or by a card that failed.",
 };
 /** An axis's steps, smallest first: 1, 2 and 5 times a power of ten, written out so that every
  *  browser gets the same doubles. */
@@ -298,10 +298,19 @@ export function confirmWords(what, state, inspection, rehearsal) {
   if (what === "end") {
     return "End the experiment here? It stays on the card as it stands, its stopped points flagged aborted, and nothing more of it runs.";
   }
-  const question = state === "interrupted" ? "Retry the interrupted sweep from its start?" : "Retry the stopped sweep from its start?";
+  // The stand asks for an inspection only when the motor may have been turning at the reset or
+  // the stop, so a sweep is what runs again.
   if (inspection) {
-    return `${question} The stand asks for the propeller's inspection first:`;
+    const asked = state === "interrupted" ? "Retry the interrupted sweep from its start?" : "Retry the stopped sweep from its start?";
+    return `${asked} The stand asks for the propeller's inspection first:`;
   }
+  // An interrupted experiment's state does not say how far it went: a reset after the last sweep
+  // leaves only the silence after to record, and the motor then stays still.
+  if (state === "interrupted") {
+    const question = "Retry the interrupted experiment? Its sweep runs again from its start, or only the silence after is recorded once every sweep was done.";
+    return rehearsal ? `${question} A simulated run: the motor never turns.` : `${question} The motor may turn: the cage closed, eye protection on, nobody in the rotor's plane.`;
+  }
+  const question = "Retry the stopped sweep from its start?";
   return rehearsal ? `${question} A simulated run: the motor never turns.` : `${question} The motor turns: the cage closed, eye protection on, nobody in the rotor's plane.`;
 }
 
@@ -835,7 +844,7 @@ function renderOutcome(state) {
   put(element("run-banner"), bannerWords(model.text, model.stopReason, model.stopValue));
   put(element("run-outcome-why"), outcomeWords(state, model.text, model.eventText));
   element("run-retry").hidden = !retried;
-  put(element("run-retry"), state === "interrupted" ? "Retry the interrupted sweep ..." : "Retry ...");
+  put(element("run-retry"), state === "interrupted" ? "Retry the interrupted experiment ..." : "Retry ...");
   element("run-end").hidden = !stopped;
   // The experiments view opens the one its address names, ticked for the pack, its files listed.
   const link = element("run-to-experiment");
@@ -939,10 +948,12 @@ async function retryNow(inspected) {
     return;
   }
   say(out, inspected ? "Retrying, the inspection confirmed ..." : "Retrying ...", false);
+  // Asked before the reply: the state read after it is the resumed run's.
+  const interrupted = model.state === "interrupted";
   const reply = await connection.ask(built.line);
   if (reply.ok) {
     inspectionAsked = false;
-    say(out, "Retried: the sweep runs again from its start.", false);
+    say(out, interrupted ? "Retried: the run goes on, its sweep from its start or the silence after alone." : "Retried: the sweep runs again from its start.", false);
     readState();
   } else if (reply.code === "inspection_needed") {
     inspectionAsked = true;

@@ -216,8 +216,8 @@ async function readParametersAgain(bySet) {
   showSetSince();
 }
 
-/** A row from an `item parameter` line: name, value, Set, its default, notes, and the board's
- *  last word on it. */
+/** A row from an `item parameter` line: name, its help behind a "?", value, Set, its default,
+ *  notes, and the board's last word on it. */
 function parameterRow(item) {
   const row = {
     name: shown(item, "name"),
@@ -232,6 +232,19 @@ function parameterRow(item) {
   };
   const label = make("label", "parameter-name", row.name);
   label.htmlFor = `parameter-${row.name}`;
+  // The board's words for what it does, shown by the "?" (shell.js); none from an older firmware.
+  row.about = shown(item, "text") === "-" ? "" : shown(item, "text");
+  const about = make("p", "help-text", row.about);
+  about.id = `about-${row.name}`;
+  about.hidden = true;
+  const help = make("button", "help", "?");
+  help.type = "button";
+  help.hidden = row.about === "";
+  help.setAttribute("aria-label", `What ${row.name} does`);
+  help.setAttribute("aria-expanded", "false");
+  help.setAttribute("aria-controls", about.id);
+  const name = make("span", "parameter-label", "");
+  name.append(label, help);
   row.input.id = label.htmlFor;
   row.input.placeholder = "not set";
   row.input.disabled = !row.settable;
@@ -259,7 +272,7 @@ function parameterRow(item) {
   }
   row.message.setAttribute("role", "status");
   row.form.noValidate = true;
-  row.form.append(label, row.input, setButton, row.restore, make("p", "parameter-notes", notes.join(", ")), row.message);
+  row.form.append(name, row.input, setButton, row.restore, about, make("p", "parameter-notes", notes.join(", ")), row.message);
   row.form.addEventListener("submit", (submit) => {
     // A form's own submit would load another page: this one stays and sends a line instead.
     submit.preventDefault();
@@ -333,10 +346,11 @@ function showSetSince() {
   element("parameters-set-since").textContent = names === "" ? "Nothing set from this page since its last save." : `Set from this page and not saved yet: ${names}.`;
 }
 
+/** The rows whose name or help holds the words typed: "propeller" finds `moving_mass_g`. */
 function applyFilter() {
   const wanted = element("parameters-filter").value.trim().toLowerCase();
   for (const row of parameters.values()) {
-    row.form.hidden = !row.name.toLowerCase().includes(wanted);
+    row.form.hidden = !row.name.toLowerCase().includes(wanted) && !row.about.toLowerCase().includes(wanted);
   }
 }
 

@@ -250,12 +250,24 @@ fieldset.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
 }
 
 .parameter-name { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; }
-.parameter-notes, .parameter-message { grid-column: 1 / -1; margin: 0; font-size: 0.875rem; }
+.parameter-label { display: flex; align-items: center; gap: 0.4rem; }
+.parameter-notes, .parameter-message, .parameter .help-text { grid-column: 1 / -1; margin: 0; font-size: 0.875rem; }
+
+/* A "?" beside a field or a parameter, and the help it shows (shell.js, startHelp). */
+button.help {
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.5rem;
+  border-radius: 50%;
+  font-size: 0.875rem;
+  line-height: 1;
+}
+.help-text { max-width: 44rem; margin: 0.25rem 0 0.5rem; font-size: 0.875rem; }
 .parameter-notes { color: var(--quiet); }
 
 @media (max-width: 40rem) {
   .parameter { grid-template-columns: 1fr auto; }
-  .parameter-name, .parameter .restore { grid-column: 1 / -1; justify-self: start; }
+  .parameter-label, .parameter .restore { grid-column: 1 / -1; justify-self: start; }
 }
 
 /* --- Set up and Experiments ------------------------------------------------------------------- */

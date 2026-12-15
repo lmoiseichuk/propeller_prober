@@ -1753,8 +1753,9 @@ fn record(stand: &mut Stand, rest: &str) {
 
 /// `parameters`: an `item parameter` line for each, its value now, its
 /// default, whether config.json keeps it, whether it waits for the ESC to be
-/// disarmed, whether `set` takes it, and the range `set` takes, all from
-/// parameters.rs's RULES (protocol.md, "Parameters"). For the settings page.
+/// disarmed, whether `set` takes it, the range `set` takes and what it does,
+/// all from parameters.rs's RULES (protocol.md, "Parameters"). For the
+/// settings page, which shows the last as the parameter's help.
 fn parameters_command(stand: &mut Stand, _rest: &str) {
     let defaults = parameters::Parameters::new();
     let mut count = 0;
@@ -1770,12 +1771,13 @@ fn parameters_command(stand: &mut Stand, _rest: &str) {
         let kept = config::KEPT.contains(&rule.name);
         let settable = !matches!(rule.takes, parameters::Takes::Board);
         lines::say!(
-            "item parameter name={} value={value} default={default} kept={} disarmed={} settable={} range={}",
+            "item parameter name={} value={value} default={default} kept={} disarmed={} settable={} range={} text={}",
             rule.name,
             yes_no(kept),
             yes_no(rule.disarmed),
             yes_no(settable),
-            rule.takes.text()
+            rule.takes.text(),
+            rule.about
         );
         count += 1;
     }

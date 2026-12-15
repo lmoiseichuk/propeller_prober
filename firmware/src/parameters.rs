@@ -32,56 +32,272 @@ pub struct Rule {
     pub takes: Takes,
     /// It changes only while the ESC is disarmed (protocol.md marks it "disarmed").
     pub disarmed: bool,
+    /// **What it does, in plain words**, for the settings page's help: printable ASCII and no
+    /// `=`, as it goes last in a line, as its `text` (protocol.md, "Lines").
+    pub about: &'static str,
 }
 
-/// **Every parameter, in protocol.md's order**: what `set` takes and whether it waits for the
-/// ESC to be disarmed.
+/// **Every parameter, in protocol.md's order**: what `set` takes, whether it waits for the ESC
+/// to be disarmed, and what it does.
 pub const RULES: &[Rule] = &[
-    Rule { name: "pole_pairs", takes: Takes::Whole(1, 50), disarmed: true },
-    Rule { name: "shunt_milliohm", takes: Takes::Real(0.1, 1000.0), disarmed: true },
-    Rule { name: "speed_cap_rpm", takes: Takes::Whole(0, 100_000), disarmed: true },
-    Rule { name: "throttle_max", takes: Takes::Board, disarmed: false },
-    Rule { name: "throttle_margin", takes: Takes::Real(0.5, 2.0), disarmed: true },
-    Rule { name: "throttle_manual_max", takes: Takes::Whole(0, 1999), disarmed: false },
-    Rule { name: "feed_forward", takes: Takes::Board, disarmed: false },
-    Rule { name: "kp", takes: Takes::Real(0.0, 10.0), disarmed: false },
-    Rule { name: "ki", takes: Takes::Real(0.0, 100.0), disarmed: false },
-    Rule { name: "ramp_up_rpm_per_s", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
-    Rule { name: "ramp_down_rpm_per_s", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
-    Rule { name: "arm_ms", takes: Takes::Whole(100, 10_000), disarmed: true },
-    Rule { name: "dshot_rate", takes: Takes::Choice("300|600"), disarmed: true },
-    Rule { name: "dshot_frames_per_s", takes: Takes::Whole(500, 4000), disarmed: true },
-    Rule { name: "cell_rating_g", takes: Takes::Real(1.0, 100_000.0), disarmed: true },
-    Rule { name: "counts_per_gram", takes: Takes::Real(-1.0e7, 1.0e7), disarmed: true },
-    Rule { name: "empty_counts", takes: Takes::Real(-1.0e8, 1.0e8), disarmed: true },
-    Rule { name: "moving_mass_g", takes: Takes::Real(0.0, 10_000.0), disarmed: true },
-    Rule { name: "range_percent", takes: Takes::Real(1.0, 100.0), disarmed: false },
-    Rule { name: "force_limit_percent", takes: Takes::Real(1.0, 200.0), disarmed: false },
-    Rule { name: "power_soft_percent", takes: Takes::Real(1.0, 100.0), disarmed: false },
-    Rule { name: "power_hard_limit_w", takes: Takes::Real(1.0, 200.0), disarmed: false },
-    Rule { name: "supply_max_mv", takes: Takes::Whole(1000, 25_000), disarmed: false },
-    Rule { name: "supply_min_mv", takes: Takes::Whole(0, 25_000), disarmed: false },
-    Rule { name: "current_max_ma", takes: Takes::Whole(100, 10_000), disarmed: false },
-    Rule { name: "charger_current_ma", takes: Takes::Whole(500, 10_000), disarmed: false },
-    Rule { name: "heartbeat_usb_ms", takes: Takes::Whole(100, 10_000), disarmed: false },
-    Rule { name: "heartbeat_wifi_ms", takes: Takes::Whole(1000, 3000), disarmed: false },
-    Rule { name: "telemetry_period_ms", takes: Takes::Whole(10, 50), disarmed: false },
+    Rule {
+        name: "pole_pairs",
+        takes: Takes::Whole(1, 50),
+        disarmed: true,
+        about: "The motor's pairs of magnet poles: the ESC reports electrical turns, and this divides them into the propeller's RPM. Counted at bring-up; the motor does not turn until it is set.",
+    },
+    Rule {
+        name: "shunt_milliohm",
+        takes: Takes::Real(0.1, 1000.0),
+        disarmed: true,
+        about: "The INA226 module's current-sense resistor in milliohms: 10 for the R010 it comes with. Change it only if that resistor is replaced.",
+    },
+    Rule {
+        name: "speed_cap_rpm",
+        takes: Takes::Whole(0, 100_000),
+        disarmed: true,
+        about: "The highest speed a target may ask for; 5 % above it for 100 ms stops the motor. An experiment sets it to its top x 1.03 while it runs, then puts it back; 0 refuses every target.",
+    },
+    Rule {
+        name: "throttle_max",
+        takes: Takes::Board,
+        disarmed: false,
+        about: "The speed loop's highest throttle, out of 1999, worked out by the board from the supply's voltage at every arm and every power reading. Not set by hand.",
+    },
+    Rule {
+        name: "throttle_margin",
+        takes: Takes::Real(0.5, 2.0),
+        disarmed: true,
+        about: "Room for the voltage the load costs: the throttle ceiling allows the throttle that would turn the motor unloaded at the speed cap times this. Too low and a loaded propeller cannot reach its top.",
+    },
+    Rule {
+        name: "throttle_manual_max",
+        takes: Takes::Whole(0, 1999),
+        disarmed: false,
+        about: "The highest throttle the USB console's manual throttle command may give, out of 1999: 200 is about 10 %.",
+    },
+    Rule {
+        name: "feed_forward",
+        takes: Takes::Board,
+        disarmed: false,
+        about: "The speed loop's first guess of the throttle per RPM, worked out at every arm from kv and the supply's voltage. Not set by hand.",
+    },
+    Rule {
+        name: "kp",
+        takes: Takes::Real(0.0, 10.0),
+        disarmed: false,
+        about: "The speed loop's proportional gain: how strongly the throttle answers the speed error of the moment. Tuned at bring-up.",
+    },
+    Rule {
+        name: "ki",
+        takes: Takes::Real(0.0, 100.0),
+        disarmed: false,
+        about: "The speed loop's integral gain: how quickly it removes a speed error that lasts, held while the throttle sits at a limit. Tuned at bring-up.",
+    },
+    Rule {
+        name: "ramp_up_rpm_per_s",
+        takes: Takes::Real(10.0, 100_000.0),
+        disarmed: false,
+        about: "How fast the target climbs to the next point, in RPM per second.",
+    },
+    Rule {
+        name: "ramp_down_rpm_per_s",
+        takes: Takes::Real(10.0, 100_000.0),
+        disarmed: false,
+        about: "How fast the target comes down, in RPM per second: gently, so that no braking energy flows back into the charger.",
+    },
+    Rule {
+        name: "arm_ms",
+        takes: Takes::Whole(100, 10_000),
+        disarmed: true,
+        about: "How long the ESC is sent zero throttle before it counts as armed, in milliseconds.",
+    },
+    Rule {
+        name: "dshot_rate",
+        takes: Takes::Choice("300|600"),
+        disarmed: true,
+        about: "The speed of the DShot signal to the ESC: DShot300 or DShot600.",
+    },
+    Rule {
+        name: "dshot_frames_per_s",
+        takes: Takes::Whole(500, 4000),
+        disarmed: true,
+        about: "How many DShot frames go to the ESC each second; each one also brings its speed back.",
+    },
+    Rule {
+        name: "cell_rating_g",
+        takes: Takes::Real(1.0, 100_000.0),
+        disarmed: true,
+        about: "The load cell's rated load in grams: the range rule and the force stop are shares of it. Changing it clears the calibration, as a new cell needs one.",
+    },
+    Rule {
+        name: "counts_per_gram",
+        takes: Takes::Real(-1.0e7, 1.0e7),
+        disarmed: true,
+        about: "The load cell's reading per gram of downward load, signed. Set by the calibration.",
+    },
+    Rule {
+        name: "empty_counts",
+        takes: Takes::Real(-1.0e8, 1.0e8),
+        disarmed: true,
+        about: "The load cell's reading with nothing on its free end. Set by the calibration.",
+    },
+    Rule {
+        name: "moving_mass_g",
+        takes: Takes::Real(0.0, 10_000.0),
+        disarmed: true,
+        about: "What the cell carries without a propeller, in grams: the motor, its holder and the vibration sensor. Set by the calibration; whatever the cell weighs above it is the propeller.",
+    },
+    Rule {
+        name: "range_percent",
+        takes: Takes::Real(1.0, 100.0),
+        disarmed: false,
+        about: "The range rule: once the cell's net load passes this share of its rating, the up leg turns and the sweep comes down.",
+    },
+    Rule {
+        name: "force_limit_percent",
+        takes: Takes::Real(1.0, 200.0),
+        disarmed: false,
+        about: "The force stop: past this share of the cell's rating the motor stops, to spare the cell.",
+    },
+    Rule {
+        name: "power_soft_percent",
+        takes: Takes::Real(1.0, 100.0),
+        disarmed: false,
+        about: "The soft power limit, as a share of the charger's power: once a point's mean power passes it, the up leg turns. Held under 90 % of the hard limit.",
+    },
+    Rule {
+        name: "power_hard_limit_w",
+        takes: Takes::Real(1.0, 200.0),
+        disarmed: false,
+        about: "The hard power limit in watts, the motor's maximum: above it for 200 ms the motor stops.",
+    },
+    Rule {
+        name: "supply_max_mv",
+        takes: Takes::Whole(1000, 25_000),
+        disarmed: false,
+        about: "The highest supply voltage allowed, in millivolts; above it the motor stops. Set by the board from the supply setting at every arm.",
+    },
+    Rule {
+        name: "supply_min_mv",
+        takes: Takes::Whole(0, 25_000),
+        disarmed: false,
+        about: "The lowest supply voltage allowed while the throttle is up, in millivolts; below it the motor stops. Set by the board from the supply setting at every arm.",
+    },
+    Rule {
+        name: "current_max_ma",
+        takes: Takes::Whole(100, 10_000),
+        disarmed: false,
+        about: "The highest current allowed, in milliamps; above it for 200 ms the motor stops. Set by the board at every arm from the charger's current.",
+    },
+    Rule {
+        name: "charger_current_ma",
+        takes: Takes::Whole(500, 10_000),
+        disarmed: false,
+        about: "The charger's current at the voltage in use, from its label, in milliamps. The current limit and the soft power limit follow it.",
+    },
+    Rule {
+        name: "heartbeat_usb_ms",
+        takes: Takes::Whole(100, 10_000),
+        disarmed: false,
+        about: "Under manual control, how long the USB console may stay silent before the motor stops, in milliseconds.",
+    },
+    Rule {
+        name: "heartbeat_wifi_ms",
+        takes: Takes::Whole(1000, 3000),
+        disarmed: false,
+        about: "How long a browser may miss the board's pings before it counts as lost, in milliseconds. In an experiment, losing the last client stops the motor.",
+    },
+    Rule {
+        name: "telemetry_period_ms",
+        takes: Takes::Whole(10, 50),
+        disarmed: false,
+        about: "How often a telemetry line goes out while the motor runs, in milliseconds.",
+    },
     // 0 (a status line only when asked), or 100 to 10,000.
-    Rule { name: "status_period_ms", takes: Takes::Choice("0|100-10000"), disarmed: false },
-    Rule { name: "kv", takes: Takes::Real(10.0, 100_000.0), disarmed: false },
+    Rule {
+        name: "status_period_ms",
+        takes: Takes::Choice("0|100-10000"),
+        disarmed: false,
+        about: "How often a status line goes out, in milliseconds; 0 sends one only when asked.",
+    },
+    Rule {
+        name: "kv",
+        takes: Takes::Real(10.0, 100_000.0),
+        disarmed: false,
+        about: "The motor's RPM per volt: its nominal figure until a baseline, a run with no propeller, measures it.",
+    },
     // The dwell a new draft starts with: the draft's own range, 5 to 30 s (protocol.md, "Steps";
     // the microphones' buffers hold 30 s), read from the experiment crate so that it is written
     // once. `start()` and `end()` are `const fn`s, so a constant may call them, and `*` copies
     // the number out of the reference each answers.
-    Rule { name: "dwell_s", takes: Takes::Whole(*DWELL_S.start(), *DWELL_S.end()), disarmed: false },
-    Rule { name: "microphones", takes: Takes::Positions, disarmed: false },
-    Rule { name: "watch_thrust_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
-    Rule { name: "watch_power_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
-    Rule { name: "watch_sound_db", takes: Takes::Real(0.0, 60.0), disarmed: false },
-    Rule { name: "watch_sound_ms", takes: Takes::Whole(0, 10_000), disarmed: false },
-    Rule { name: "watch_speed_percent", takes: Takes::Real(0.0, 100.0), disarmed: false },
-    Rule { name: "watch_speed_ms", takes: Takes::Whole(0, 10_000), disarmed: false },
+    Rule {
+        name: "dwell_s",
+        takes: Takes::Whole(*DWELL_S.start(), *DWELL_S.end()),
+        disarmed: false,
+        about: "How long each point records, in seconds: the value a new experiment starts with.",
+    },
+    Rule {
+        name: "microphones",
+        takes: Takes::Positions,
+        disarmed: false,
+        about: "Which microphones record: top, plane and bottom, separated by commas.",
+    },
+    Rule {
+        name: "watch_thrust_percent",
+        takes: Takes::Real(0.0, 100.0),
+        disarmed: false,
+        about: "The watch on thrust: a sample this far from its point's median, twice running, stops the run; not used in a baseline. 0 turns it off.",
+    },
+    Rule {
+        name: "watch_power_percent",
+        takes: Takes::Real(0.0, 100.0),
+        disarmed: false,
+        about: "The watch on power: a reading this far from its point's median, twice running, stops the run. 0 turns it off.",
+    },
+    Rule {
+        name: "watch_sound_db",
+        takes: Takes::Real(0.0, 60.0),
+        disarmed: false,
+        about: "The watch on sound: this many dB above a microphone's median, at two microphones, stops the run. 0 turns it off.",
+    },
+    Rule {
+        name: "watch_sound_ms",
+        takes: Takes::Whole(0, 10_000),
+        disarmed: false,
+        about: "How long the sound must stay above the watch's level before it stops the run, in milliseconds.",
+    },
+    Rule {
+        name: "watch_speed_percent",
+        takes: Takes::Real(0.0, 100.0),
+        disarmed: false,
+        about: "The watch on speed: this far from the target, and at least 150 RPM, stops the run. 0 turns it off.",
+    },
+    Rule {
+        name: "watch_speed_ms",
+        takes: Takes::Whole(0, 10_000),
+        disarmed: false,
+        about: "How long the speed must stay that far off before the watch stops the run, in milliseconds.",
+    },
 ];
+
+/// **Every `about` can go last in a line as its `text`**: printable ASCII without `=`, checked
+/// as the firmware compiles. A `const` item's value is worked out then, so a failed `assert!` in
+/// it stops the build, as a test would, with no board needed; `while` because a `for` loop is
+/// not allowed in a constant.
+const _: () = {
+    let mut rule = 0;
+    while rule < RULES.len() {
+        let bytes = RULES[rule].about.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            assert!(byte >= b' ' && byte <= b'~' && byte != b'=', "an about text is printable ASCII without =");
+            index += 1;
+        }
+        rule += 1;
+    }
+};
 
 /// A parameter's rule, by its name.
 pub fn rule(name: &str) -> Option<&'static Rule> {

@@ -388,8 +388,27 @@ function startViews() {
   showView();
 }
 
+/** **A "?" beside a field or a parameter** shows or hides its help, the element its
+ *  `aria-controls` names, in place: one listener for the whole page, so that rows made later, as
+ *  the device page's parameters are, need none of their own. */
+function startHelp() {
+  document.addEventListener("click", (click) => {
+    const button = click.target.closest("button.help");
+    if (button === null) {
+      return;
+    }
+    const help = document.getElementById(button.getAttribute("aria-controls"));
+    if (help === null) {
+      return;
+    }
+    help.hidden = !help.hidden;
+    button.setAttribute("aria-expanded", help.hidden ? "false" : "true");
+  });
+}
+
 try {
   startBandsAndNotices();
+  startHelp();
   startViews();
 } catch (error) {
   // STOP stays wired; the rest is said here, and the console has the details.

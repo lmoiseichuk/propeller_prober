@@ -186,6 +186,12 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
 .facts dt { color: var(--quiet); }
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .hint { color: var(--quiet); font-size: 0.875rem; }
+/* The PD trigger's guide, beside the supply on Home and in Set up's check: folded until asked for,
+   then as wide as the panel allows and never wider than the picture itself. */
+.switches { margin-top: 0.75rem; }
+/* The summary stays a list item, which is what draws its triangle: its height from padding. */
+.switches summary { padding: 0.6rem 0; cursor: pointer; }
+.switches img { display: block; width: 100%; max-width: 39rem; height: auto; border-radius: 0.4rem; }
 .held, .view-failed, .confirm { padding: 0.5rem 1rem; background: var(--warning-tint); border-left: 0.3rem solid var(--amber); }
 .view-failed, .confirm { border-left-color: var(--stop); }
 /* A view whose script failed: its markup kept for a later visit, hidden but for the title and the note. */

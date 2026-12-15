@@ -41,7 +41,7 @@ use esp_idf_svc::sys::{self, EspError};
 use mipidsi::models::ILI9341Rgb565;
 use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
-use screen::{Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen, BAND_ROWS, HEIGHT, WIDTH};
+use screen::{Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen, Switches, BAND_ROWS, HEIGHT, WIDTH};
 
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
@@ -159,6 +159,18 @@ pub struct StoppedShown {
     pub setting_v: Option<u32>,
 }
 
+/// **The switches page's contents** (crates/screen, `Switches`): the supply's
+/// voltage and the setting it matches now, beside the PD trigger's switches,
+/// from a change of the supply between two levels until 30 s after the last
+/// (crates/experiment's supply.rs). The setting is the voltage's own match of
+/// this moment, not the one held for a second, so the marked row follows a
+/// switch at once; the band above 9 V follows it too.
+#[derive(Clone, PartialEq)]
+pub struct SwitchesShown {
+    pub supply_mv: Option<u32>,
+    pub setting_v: Option<u32>,
+}
+
 /// What the main loop asks the display to show.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
@@ -172,6 +184,9 @@ pub enum Shown {
     Run(RunShown),
     /// After a stop in an experiment, until Retry or End.
     Stopped(StoppedShown),
+    /// The PD trigger's switches, while someone sets them, in place of the
+    /// codes and the idle screen.
+    Switches(SwitchesShown),
     /// Colour bars, for the first power-on: red, green, blue, white, black.
     Test,
     /// A recording, a zero, an average or a listen runs: nothing is drawn.
@@ -497,6 +512,11 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
         Shown::Stopped(stopped) => {
             let page = Page::Stopped { banner: &stopped.banner };
             let above_9v = stopped.setting_v.is_some_and(|volts| volts > 9);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
+        }
+        Shown::Switches(switches) => {
+            let page = Page::Switches(Switches { supply_mv: switches.supply_mv, setting_v: switches.setting_v });
+            let above_9v = switches.setting_v.is_some_and(|volts| volts > 9);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Test => screen::render_colour_bars(first_row, band),

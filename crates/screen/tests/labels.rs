@@ -8,7 +8,8 @@
 //! A cut anywhere else fails here, so a layout that starts to cut is seen.
 //!
 //! **Legible from a seat**: the screens read across the bench -- run, recording, stopped, BOOT
-//! held -- set nothing in the 12-point face, the one face here below 14 points.
+//! held, and the switches, read with a hand on the trigger -- set nothing in the 12-point face,
+//! the one face here below 14 points.
 
 mod screens;
 
@@ -23,7 +24,7 @@ const CUT_ALLOWED: [&str; 4] = [
 ];
 
 /// The screens read from a seat, by the start of their file names.
-const READ_FROM_A_SEAT: [&str; 4] = ["run", "recording", "stopped", "boot_held"];
+const READ_FROM_A_SEAT: [&str; 5] = ["run", "recording", "stopped", "boot_held", "switches"];
 
 #[test]
 fn every_label_fits_and_is_cut_only_where_allowed() {

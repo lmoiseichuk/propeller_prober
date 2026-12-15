@@ -28,6 +28,7 @@
 //! | [`check`] | the findings: refusals, warnings and notes, from the draft and the board | Points, the findings table |
 //! | [`settle`] | the settle test: the 0.5 s mean within ±0.5 % for 2 s, or 15 s | Steps |
 //! | [`turning`] | the range rule, the power rule's soft limit, two unsettled points | The range rule; The supply |
+//! | [`supply`] | the supply's settings and the match within 10 %, and the watch on the trigger's switches that puts their map on the screen | The supply; The screen |
 //! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
 //! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
 //! | [`sequence`] | the run's step machine: observations in, orders out | An experiment; Steps; A stop; After a stop or a reset |
@@ -75,6 +76,7 @@ pub mod record;
 pub mod sequence;
 pub mod settle;
 pub mod strength;
+pub mod supply;
 pub mod turning;
 pub mod types;
 pub mod watch;

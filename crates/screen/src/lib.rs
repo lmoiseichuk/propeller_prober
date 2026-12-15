@@ -7,8 +7,9 @@
 //! on the desktop before it is flashed.
 //!
 //! The screens are protocol.md's, "The screen": **start**, the logo; **codes**, the join code and
-//! the page's code; **idle**; **run**; **recording**; **stopped**, the run page's red banner; and
-//! **BOOT held**. Above 9 V, every one of them carries the amber band.
+//! the page's code; **idle**; **run**; **recording**; **stopped**, the run page's red banner;
+//! **switches**, the PD trigger's switches while someone sets them; and **BOOT held**. Above 9 V,
+//! every one of them carries the amber band.
 //!
 //! ## The panel, in landscape
 //!
@@ -30,7 +31,7 @@
 //! | [`qr`] | [`QrGrid`], a code's modules made once and drawn many times, and [`join_text`], the Wi-Fi string |
 //! | [`runs`] | runs of pixels, PackBits' scheme over whole RGB565 pixels -- shared with build.rs |
 //! | [`raster`] | a picture with transparency made into the panel's pixels: laid onto black, each row as runs -- shared with build.rs |
-//! | [`pages`] | the seven screens and the band above 9 V, each laid out as a [`scene::Scene`] |
+//! | [`pages`] | the eight screens and the band above 9 V, each laid out as a [`scene::Scene`] |
 //!
 //! ## Drawn band by band
 //!
@@ -186,6 +187,17 @@ pub struct Recording<'a> {
     pub last_result: Option<&'a str>,
 }
 
+/// **The switches screen**: the supply's voltage and the setting it matches, beside the PD
+/// trigger's switches -- which of them ask for which voltage, the matched setting's row marked --
+/// while someone sets them (pages/switches.rs).
+#[derive(Clone, Copy, Debug)]
+pub struct Switches {
+    /// The supply's voltage, the INA226's bus voltage averaged over 1 s, in millivolts.
+    pub supply_mv: Option<u32>,
+    /// The setting that voltage matches now, 5, 9, 12, 15 or 20; `None` while it matches none.
+    pub setting_v: Option<u32>,
+}
+
 /// **Which screen**, and what it shows.
 ///
 /// An `enum` whose variants carry data: `Page::Run(run)` is a page that *is* the run screen and
@@ -206,6 +218,8 @@ pub enum Page<'a> {
     Recording(Recording<'a>),
     /// After a stop: the run page's red banner, word for word.
     Stopped { banner: &'a str },
+    /// The PD trigger's switches, from a change of the supply until 30 s after the last.
+    Switches(Switches),
     /// The BOOT button held: the seconds left until the Wi-Fi defaults come back.
     BootHeld { seconds_left: u32 },
 }

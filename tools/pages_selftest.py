@@ -563,6 +563,12 @@ def check_pages(checks, port, files):
     checks.check("GET /assets/js/shell.js gives the module as text/javascript",
                  status == 200 and body == files["js/shell.js"]
                  and fields.get("content-type") == "text/javascript; charset=utf-8", f"{status} {fields}")
+    status, fields, body = get(port, "/assets/usb_pd.png")
+    with open(os.path.join(HERE, "..", "doc", "usb_pd.png"), "rb") as picture:
+        expected = picture.read()
+    checks.check("GET /assets/usb_pd.png gives doc/'s picture as image/png, as the board serves it",
+                 status == 200 and body == expected and fields.get("content-type") == "image/png",
+                 f"{status} {fields}")
     status, fields, body = get(port, "/no/such/page")
     checks.check("GET /no/such/page is 404", status == 404, f"{status}")
     statuses = [get(port, target)[0] for target in ("/assets/missing.css", "/index.html", "/assets/js/")]

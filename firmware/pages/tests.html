@@ -28,6 +28,7 @@
 <script type="module">
 import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
+import { keptBox, rgbOf, darkPixels } from "./js/pictures.js";
 import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
@@ -378,10 +379,36 @@ async function queueTests() {
   check("queue: a send that fails answers not_connected", (await failing.add("hello")).code, "not_connected");
 }
 
+// pictures.js: the PD trigger's guide drawn for a dark screen, its photo kept.
+function picturesTests() {
+  check("pictures: a box from its four edges", keptBox("99,100,486,252"), { left: 99, top: 100, right: 486, bottom: 252 });
+  check("pictures: no box from nothing, three numbers, a word, a negative or edges the wrong way round",
+    [keptBox(""), keptBox(undefined), keptBox("1,2,3"), keptBox("1,2,x,4"), keptBox("-1,0,4,4"), keptBox("5,5,1,9")],
+    [null, null, null, null, null, null]);
+  check("pictures: the page's colours as it writes them, and nothing else",
+    [rgbOf(" #1c2026"), rgbOf("#E8EAED"), rgbOf("red"), rgbOf("#fff")], [[28, 32, 38], [232, 234, 237], null, null]);
+  const page = [28, 32, 38];
+  const text = [232, 234, 237];
+  // A row of six: white, black, mid grey, the guide's arrow blue, a half-clear white, and one
+  // more white in the box kept.
+  const data = [255, 255, 255, 255, 0, 0, 0, 255, 128, 128, 128, 255, 35, 73, 120, 255, 255, 255, 255, 128, 255, 255, 255, 255];
+  darkPixels(data, 6, { left: 5, top: 0, right: 5, bottom: 0 }, page, text);
+  check("pictures: white made the panel's colour", data.slice(0, 4), [28, 32, 38, 255]);
+  check("pictures: black made the text's colour", data.slice(4, 8), [232, 234, 237, 255]);
+  check("pictures: a soft edge, half ink, made half text and half panel", data.slice(8, 12), [130, 133, 137, 255]);
+  check("pictures: the arrows' blue made light, and still blue", data.slice(12, 16), [165, 175, 187, 255]);
+  check("pictures: alpha left as it was", data.slice(16, 20), [28, 32, 38, 128]);
+  check("pictures: a pixel in the box kept as it was", data.slice(20, 24), [255, 255, 255, 255]);
+  const below = [255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+  darkPixels(below, 2, { left: 0, top: 0, right: 1, bottom: 0 }, page, text);
+  check("pictures: the box by rows too: the first row kept, the second made dark", below, [255, 255, 255, 255, 255, 255, 255, 255, 232, 234, 237, 255, 232, 234, 237, 255]);
+}
+
 async function main() {
   try {
     linesTests();
     connectionTests();
+    picturesTests();
     setupTests();
     experimentsTests();
     runTests();

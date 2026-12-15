@@ -26,6 +26,9 @@
 
 use core::sync::atomic::Ordering;
 
+// The settings and the match within 10 % come from crates/experiment's supply.rs, shared with
+// the switches' watch (console.rs) and tested on the desktop.
+use experiment::supply::matching_setting;
 use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
@@ -43,9 +46,6 @@ use crate::web::Recipients;
 fn arm_reply(say: impl FnOnce()) {
     lines::to(Recipients::USB, say);
 }
-
-/// The settings a PD trigger can ask for, in volts.
-const SETTINGS_V: [u32; 5] = [5, 9, 12, 15, 20];
 
 /// The leads' resistance in the supply's lower limit, in Ω (an estimate).
 const LEADS_OHM: f32 = 0.27;
@@ -1027,13 +1027,6 @@ impl<'a> RunControl<'a> {
         self.parameters
     }
 
-}
-
-/// The setting a voltage is within 10 % of, if any.
-pub fn matching_setting(supply_mv: f32) -> Option<u32> {
-    SETTINGS_V
-        .into_iter()
-        .find(|&setting| (supply_mv - setting as f32 * 1000.0).abs() <= setting as f32 * 100.0)
 }
 
 /// The throttle ceiling: 1999 × cap × margin ÷ (kv × V), at most 1999; 1999

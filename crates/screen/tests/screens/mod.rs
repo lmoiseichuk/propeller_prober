@@ -19,7 +19,9 @@ use embedded_graphics::pixelcolor::{Rgb565, Rgb888, RgbColor};
 use embedded_graphics::primitives::Rectangle;
 use screen::pages::codes::QUIET_ZONE;
 use screen::scene::{Label, Mark, Scene};
-use screen::{join_text, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, HEIGHT, WIDTH};
+use screen::{
+    join_text, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, Switches, HEIGHT, WIDTH,
+};
 
 /// The boot checks, in the order the firmware lists them (protocol.md, "The screen").
 pub const PARTS: [&str; 9] = [
@@ -441,6 +443,29 @@ pub fn pictures(fixtures: &Fixtures) -> Vec<Picture<'_>> {
         },
         &[],
     );
+
+    // The switches: at a setting, each of the five marked in turn; between two settings, none
+    // marked and the setting "none"; no reading at all.
+    for (file, supply_mv, setting_v) in [
+        ("switches_5v", Some(5_020), Some(5)),
+        ("switches", Some(9_010), Some(9)),
+        ("switches_12v", Some(12_030), Some(12)),
+        ("switches_15v", Some(14_960), Some(15)),
+        ("switches_20v", Some(20_050), Some(20)),
+        ("switches_between", Some(7_120), None),
+        ("switches_unknown", None, None),
+    ] {
+        push(
+            &mut list,
+            texts,
+            file,
+            Page::Switches(Switches {
+                supply_mv,
+                setting_v,
+            }),
+            &[],
+        );
+    }
 
     // BOOT held: counting, and done.
     push(

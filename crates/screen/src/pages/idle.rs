@@ -24,7 +24,7 @@
 
 use embedded_graphics::primitives::Rectangle;
 
-use super::{line_of, right_of};
+use super::{line_of, supply_row};
 use crate::fonts::Face;
 use crate::layout::{self, Paragraph, CONTENT_WIDTH, MARGIN};
 use crate::palette;
@@ -32,12 +32,8 @@ use crate::scene::{rectangle, Align, Label, Scene};
 use crate::words;
 use crate::{Idle, WIDTH};
 
-/// The black between the voltage and its unit, and between two columns.
+/// The black between two columns.
 const GAP: i32 = 8;
-
-/// The setting's column at the right of the voltage's row: wide enough for "setting", "20 V" and
-/// "none".
-const SETTING_WIDTH: i32 = 80;
 
 /// From a caption's tails to the top of the value under it.
 const UNDER_CAPTION: i32 = 4;
@@ -66,7 +62,7 @@ pub fn scene<'a>(idle: &Idle<'a>, area: Rectangle) -> Scene<'a> {
     ];
     let tops = layout::spread(area, &heights);
 
-    voltage(&mut scene, idle, tops[0]);
+    supply_row(&mut scene, idle.supply_mv, idle.setting_v, tops[0]);
     propeller_and_card(&mut scene, idle, tops[1]);
     draw_last(&mut scene, &last, tops[2]);
 
@@ -89,63 +85,6 @@ pub fn scene<'a>(idle: &Idle<'a>, area: Rectangle) -> Scene<'a> {
     address_and_clients(&mut scene, idle, tops[4]);
     checks(&mut scene, idle, &grid, tops[5]);
     scene
-}
-
-/// **The voltage's row**: the volts in the doubled face and "V" beside them on its baseline; at
-/// the right, "setting" over the setting's value, which stands on the same baseline. The row is
-/// the doubled face's capitals, 38 rows: the digits have no tails.
-fn voltage(scene: &mut Scene, idle: &Idle, top: i32) {
-    let height = Face::Huge.cap_height();
-    let baseline = top + height;
-    let setting_left = WIDTH as i32 - MARGIN - SETTING_WIDTH;
-    let room = rectangle(MARGIN, top, setting_left - GAP - MARGIN, height);
-    let volts = Label::new(
-        &words::volts(idle.supply_mv),
-        Face::Huge,
-        MARGIN,
-        baseline,
-        Align::Left,
-        room,
-        palette::TEXT,
-    );
-    let unit_x = MARGIN + volts.width() + GAP;
-    scene.text(volts);
-    scene.text(Label::new(
-        "V",
-        Face::Large,
-        unit_x,
-        baseline,
-        Align::Left,
-        room,
-        palette::TEXT,
-    ));
-
-    // The setting, right-aligned: the caption's capitals at the row's top, the value on the
-    // voltage's baseline.
-    let setting_room = rectangle(setting_left, top, SETTING_WIDTH, height);
-    let right = right_of(setting_room);
-    scene.text(Label::new(
-        "setting",
-        Face::Caption,
-        right,
-        top + Face::Caption.cap_height(),
-        Align::Right,
-        setting_room,
-        palette::CAPTION,
-    ));
-    let (text, colour) = match idle.setting_v {
-        Some(volts) => (format!("{volts} V"), palette::TEXT),
-        None => ("none".to_owned(), palette::AMBER),
-    };
-    scene.text(Label::new(
-        &text,
-        Face::Large,
-        right,
-        baseline,
-        Align::Right,
-        setting_room,
-        colour,
-    ));
 }
 
 /// **A caption over a value**: the caption's capitals and tails, a gap, the value's capitals and

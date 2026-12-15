@@ -16,7 +16,7 @@
 //! tests/bands.rs and the preview check that pixel for pixel.
 //!
 //! The shape follows color_point's `crates/screen/src/scene.rs`: its `Label` that knows its room,
-//! its marks, its picture kept as runs and unpacked as it is copied -- trimmed to what these seven
+//! its marks, its picture kept as runs and unpacked as it is copied -- trimmed to what these eight
 //! screens draw.
 
 use std::fmt;

@@ -10,8 +10,8 @@ mod screens;
 
 use embedded_graphics::pixelcolor::Rgb565;
 use screen::{
-    render_band, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, BAND_PIXELS, BAND_ROWS,
-    HEIGHT, WIDTH,
+    render_band, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, Switches, BAND_PIXELS,
+    BAND_ROWS, HEIGHT, WIDTH,
 };
 
 /// Every band of `screen`, laid end to end, and the screen drawn whole: the two must agree.
@@ -107,6 +107,21 @@ fn odd_words_and_readings_draw_without_a_panic() {
         },
         "BOOT held, odd",
     );
+    // A voltage past any reading, a setting no trigger has, nothing at all.
+    for (supply_mv, setting_v) in [
+        (Some(u32::MAX), Some(u32::MAX)),
+        (Some(0), Some(0)),
+        (Some(u32::MAX), None),
+        (None, Some(12)),
+    ] {
+        check(
+            Page::Switches(Switches {
+                supply_mv,
+                setting_v,
+            }),
+            "switches, odd",
+        );
+    }
 }
 
 #[test]

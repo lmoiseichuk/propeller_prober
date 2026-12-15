@@ -21,7 +21,8 @@
 //! The panel's 2.8-inch diagonal over 320 x 240 pixels makes a pixel 0.18 mm: a capital of 11
 //! pixels is 2 mm tall, about seven minutes of arc from a seat a metre away -- small print, but
 //! print; 14 pixels and more read at a glance. On the screens read from a seat -- run, recording,
-//! stopped, BOOT held -- nothing is set smaller than [`Face::Caption`] (tests/labels.rs); 12 point
+//! stopped, BOOT held, and the switches, read with a hand on the trigger -- nothing is set smaller
+//! than [`Face::Caption`] (tests/labels.rs); 12 point
 //! is the last resort for a name or an address too long for 14, and for a banner longer than any
 //! stop's words.
 //!

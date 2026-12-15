@@ -1,6 +1,6 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The seven screens, and the band above 9 V**, each laid out as a [`Scene`]: protocol.md,
+//! **The eight screens, and the band above 9 V**, each laid out as a [`Scene`]: protocol.md,
 //! "The screen".
 //!
 //! | Module | Screen |
@@ -11,6 +11,7 @@
 //! | [`run`] | point n of N and the phase; the RPM, large, and its target; thrust, power, current, the ESC's temperature, the time left, the watch, the progress |
 //! | [`recording`] | before each window: the point, its target, when the window ends, the last point's result |
 //! | [`stopped`] | the run page's red banner, word for word |
+//! | [`switches`] | the supply's voltage, large, and its setting; the PD trigger's switches, which ask for which voltage, the setting's row marked |
 //! | [`boot_held`] | the seconds left until the Wi-Fi defaults come back |
 //! | [`alarm`] | the amber band across the top of every screen above 9 V |
 //! | [`colour_bars`] | not a screen of its own: `screen test`'s colour bars, for bring-up |
@@ -30,15 +31,17 @@ pub mod recording;
 pub mod run;
 pub mod start;
 pub mod stopped;
+pub mod switches;
 
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::primitives::Rectangle;
 
 use crate::fonts::Face;
-use crate::layout;
+use crate::layout::{self, MARGIN};
 use crate::palette;
 use crate::scene::{rectangle, Align, Label, Scene};
-use crate::{Page, Screen};
+use crate::words;
+use crate::{Page, Screen, WIDTH};
 
 /// **The screen laid out**: its page in the room the band above 9 V leaves, and the band over it
 /// when the supply is above 9 V.
@@ -54,6 +57,7 @@ pub fn scene<'a>(screen: &Screen<'a>) -> Scene<'a> {
         Page::Run(run) => run::scene(&run, area),
         Page::Recording(recording) => recording::scene(&recording, area),
         Page::Stopped { banner } => stopped::scene(banner, area),
+        Page::Switches(switches) => switches::scene(&switches, area),
         Page::BootHeld { seconds_left } => boot_held::scene(seconds_left, area),
     };
     // Drawn last, so it lies over anything under it: on the start screen, the top of the logo.
@@ -170,4 +174,69 @@ pub fn bar(scene: &mut Scene, area: Rectangle, share: f32, colour: Rgb565) {
 /// The right edge of `area`: one past its last column.
 pub fn right_of(area: Rectangle) -> i32 {
     area.top_left.x + area.size.width as i32
+}
+
+/// The black between the supply's volts and their unit.
+const SUPPLY_GAP: i32 = 8;
+
+/// The setting's column at the right of the supply's row: wide enough for "setting", "20 V" and
+/// "none".
+const SETTING_WIDTH: i32 = 80;
+
+/// **The supply's row, on the idle and the switches screens**: the volts in the doubled face and
+/// "V" beside them on its baseline; at the right, "setting" over the setting's value, which stands
+/// on the same baseline -- "none" in amber for a voltage near no setting, as `arm` would refuse
+/// it. The row is the doubled face's capitals, 38 rows: the digits have no tails.
+pub fn supply_row(scene: &mut Scene, supply_mv: Option<u32>, setting_v: Option<u32>, top: i32) {
+    let height = Face::Huge.cap_height();
+    let baseline = top + height;
+    let setting_left = WIDTH as i32 - MARGIN - SETTING_WIDTH;
+    let room = rectangle(MARGIN, top, setting_left - SUPPLY_GAP - MARGIN, height);
+    let volts = Label::new(
+        &words::volts(supply_mv),
+        Face::Huge,
+        MARGIN,
+        baseline,
+        Align::Left,
+        room,
+        palette::TEXT,
+    );
+    let unit_x = MARGIN + volts.width() + SUPPLY_GAP;
+    scene.text(volts);
+    scene.text(Label::new(
+        "V",
+        Face::Large,
+        unit_x,
+        baseline,
+        Align::Left,
+        room,
+        palette::TEXT,
+    ));
+
+    // The setting, right-aligned: the caption's capitals at the row's top, the value on the
+    // voltage's baseline.
+    let setting_room = rectangle(setting_left, top, SETTING_WIDTH, height);
+    let right = right_of(setting_room);
+    scene.text(Label::new(
+        "setting",
+        Face::Caption,
+        right,
+        top + Face::Caption.cap_height(),
+        Align::Right,
+        setting_room,
+        palette::CAPTION,
+    ));
+    let (text, colour) = match setting_v {
+        Some(volts) => (format!("{volts} V"), palette::TEXT),
+        None => ("none".to_owned(), palette::AMBER),
+    };
+    scene.text(Label::new(
+        &text,
+        Face::Large,
+        right,
+        baseline,
+        Align::Right,
+        setting_room,
+        colour,
+    ));
 }

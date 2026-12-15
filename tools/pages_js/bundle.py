@@ -6,8 +6,9 @@ and the views, which import only by name or as a namespace."""
 import re
 from pathlib import Path
 
-MODULES = [("lines", "js/lines.js"), ("connection", "js/connection.js"), ("setup", "js/views/setup.js"),
-           ("experiments", "js/views/experiments.js"), ("run", "js/views/run.js"), ("home", "js/views/home.js")]
+MODULES = [("lines", "js/lines.js"), ("connection", "js/connection.js"), ("pictures", "js/pictures.js"),
+           ("setup", "js/views/setup.js"), ("experiments", "js/views/experiments.js"), ("run", "js/views/run.js"),
+           ("home", "js/views/home.js")]
 
 
 def variable_for(source):

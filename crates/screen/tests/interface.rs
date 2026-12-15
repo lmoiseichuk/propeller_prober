@@ -15,7 +15,7 @@
 
 use screen::{
     join_text, render_band, Check, Codes, Idle, Page, QrGrid, Recording, Rgb565, Run, Screen,
-    BAND_ROWS, HEIGHT, WIDTH,
+    Switches, BAND_ROWS, HEIGHT, WIDTH,
 };
 
 /// **The panel's size and the band's rows**: 320 across, 240 down, 16 rows a band, and 15 bands
@@ -129,6 +129,10 @@ fn every_struct_keeps_its_fields() {
         window_ends: "15:12:41",
         last_result: Some("7,998 RPM, 23.9 g, 3.02 W"),
     };
+    let switches = Switches {
+        supply_mv: Some(12_030u32),
+        setting_v: Some(12u32),
+    };
     let pages = [
         Page::Start,
         Page::Codes(codes),
@@ -138,6 +142,7 @@ fn every_struct_keeps_its_fields() {
         Page::Stopped {
             banner: "Stopped by the watch.",
         },
+        Page::Switches(switches),
         Page::BootHeld { seconds_left: 3u32 },
     ];
     let mut names = Vec::new();
@@ -158,12 +163,13 @@ fn every_struct_keeps_its_fields() {
             "run",
             "recording",
             "stopped",
+            "switches",
             "BOOT held"
         ]
     );
 }
 
-/// **The seven screens, by name**: a `match` with an arm for every variant and no catch-all, so a
+/// **The eight screens, by name**: a `match` with an arm for every variant and no catch-all, so a
 /// variant added to [`Page`] does not compile here until it is named. The struct variants'
 /// fields are bound with their types.
 fn page_name(page: &Page) -> &'static str {
@@ -176,6 +182,11 @@ fn page_name(page: &Page) -> &'static str {
         Page::Stopped { banner } => {
             let _: &str = banner;
             "stopped"
+        }
+        Page::Switches(switches) => {
+            let _: Option<u32> = switches.supply_mv;
+            let _: Option<u32> = switches.setting_v;
+            "switches"
         }
         Page::BootHeld { seconds_left } => {
             let _: u32 = *seconds_left;

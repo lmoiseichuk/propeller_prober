@@ -9,6 +9,7 @@
 
 import * as connection from "./connection.js";
 import { shown, numberOf, sizeFromMegabytes, withPassphraseHidden } from "./lines.js";
+import { startPictures } from "./pictures.js";
 
 const element = (id) => document.getElementById(id);
 
@@ -427,4 +428,12 @@ try {
   // STOP stays wired; the rest is said here, and the console has the details.
   console.error("the shell failed:", error);
   showStopResult(`The page failed to start (${error}): STOP still works.`, true);
+}
+
+// The pictures drawn for a dark screen (pictures.js): last, and on their own, so that nothing of
+// theirs can keep a view from starting. A picture that fails is shown as it is.
+try {
+  startPictures(document);
+} catch (error) {
+  console.error("the pictures could not follow the colour scheme:", error);
 }

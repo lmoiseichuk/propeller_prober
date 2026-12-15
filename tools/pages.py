@@ -18,6 +18,8 @@ Served from the pages folder, as the board serves them (firmware/src/web.rs and 
                     index.html, the one document, whose views these addresses are
   /assets/<path>    the folder's <path>: /assets/stand.css, /assets/js/shell.js; the JavaScript
                     tests are /assets/tests.html
+  /assets/<name>    for the pictures of doc/ that build.rs puts beside the pages (its
+                    DOC_PICTURES, and DOC_PICTURES here): doc/<name>, /assets/usb_pd.png
   anything else     404
 each with its Content-Type from the board's table (html, css, js, json, svg, png, ico, txt),
 Cache-Control: no-cache and Connection: close, without the board's gzip.
@@ -71,6 +73,10 @@ DEFAULT_BOARD = "192.168.71.1"
 DEFAULT_PORT = 8071
 # The pages folder found from this file's own place, so that the tool runs from any folder.
 DEFAULT_PAGES = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware", "pages"))
+# The pictures of doc/ that the pages show, served at /assets/<name> as the board serves them:
+# firmware/build.rs's DOC_PICTURES, which tools/check_pages.py holds this list to.
+DOC_PICTURES = ("usb_pd.png",)
+DOC_FOLDER = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "doc"))
 # This computer alone: the docstring's "Who may connect".
 LISTEN_ADDRESS = "127.0.0.1"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
@@ -338,7 +344,11 @@ def route(path):
 def asset_file(pages, relative):
     """The file of the pages folder that /assets/<relative> names, or None. As on the board the
     path is taken as written, never %-decoded; a part that is empty, `.` or `..` names no file, and
-    the real path must stay inside the folder, so that neither `..` nor a symbolic link leads out."""
+    the real path must stay inside the folder, so that neither `..` nor a symbolic link leads out.
+    A picture of DOC_PICTURES, named exactly, is doc/'s: the board has it beside the pages."""
+    if relative in DOC_PICTURES:
+        candidate = os.path.join(DOC_FOLDER, relative)
+        return candidate if os.path.isfile(candidate) else None
     parts = relative.split("/")
     for part in parts:
         if part in ("", ".", "..") or "\\" in part or "\0" in part:

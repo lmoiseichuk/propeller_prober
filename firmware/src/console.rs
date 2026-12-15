@@ -36,13 +36,14 @@ use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
+use experiment::supply::{matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry};
 use terminal::Command;
 
 use crate::cache_guard;
 use crate::cell::{self, Cell};
 use crate::config::{self, Config};
-use crate::display::{self, CodesShown, IdleShown, Shown};
+use crate::display::{self, CodesShown, IdleShown, Shown, SwitchesShown};
 use crate::files;
 use crate::journal;
 use crate::drivers::card::{self, Card};
@@ -376,6 +377,10 @@ pub struct Stand {
     /// When the next picture is due, and until when the test bars stay.
     next_screen_us: i64,
     screen_test_until_us: Option<i64>,
+    /// **The watch on the PD trigger's switches**: a change of the supply
+    /// between two levels at rest puts their map on the screen, until 30 s
+    /// after the last (crates/experiment's supply.rs).
+    switch_watch: SwitchWatch,
     /// The card's thread, where every card job runs; `None` if it did not start.
     card_jobs: Option<card::Jobs>,
     /// The card as its thread last published it, and the publication's count.
@@ -500,6 +505,7 @@ impl Stand {
             restart_at_us: None,
             next_screen_us: 0,
             screen_test_until_us: None,
+            switch_watch: SwitchWatch::new(),
             card_jobs,
             // The count before the status: see watch_card.
             card_changes_seen: card::changes(),
@@ -634,6 +640,10 @@ impl Stand {
             (inputs, i2c_error, shared.esc, shared.esc_count, shared.esc_bad)
         };
         self.motor.pass(&mut self.parameters, &inputs);
+        // The trigger's switches: the supply's voltage of the last second,
+        // judged only at rest, the motor disarmed (crates/experiment's
+        // supply.rs). What it decides is drawn by `screen` below.
+        self.switch_watch.observe(now, inputs.supply_mv, self.motor.armed());
         // When the frames began: the ESC's packets are not missing before it
         // has had a second of them.
         match (LINE.sending.load(Ordering::Relaxed), self.sending_since_us) {
@@ -912,6 +922,24 @@ impl Stand {
                 return;
             }
             self.screen_test_until_us = None;
+        }
+        // The trigger's switches being set: their map in place of the codes
+        // and the idle screen, until 30 s after the supply's last change
+        // (protocol.md, "The screen"). The row marked is the voltage's match
+        // now, so a switch turned shows its row at once -- which is why the
+        // map is drawn only with the motor disarmed: armed, the voltage sags
+        // under load and would mark a lower setting and drop the band above
+        // 9 V, so the idle screen comes back, with the setting held at rest.
+        if self.switch_watch.showing(now) && !self.motor.armed() {
+            let setting_v = match inputs.supply_mv {
+                Some(millivolts) => matching_setting(millivolts),
+                None => None,
+            };
+            display::show(Shown::Switches(SwitchesShown {
+                supply_mv: inputs.supply_mv.map(|millivolts| millivolts.round() as u32),
+                setting_v,
+            }));
+            return;
         }
         // The Wi-Fi as its thread last published it (wifi.rs).
         let wifi_status = wifi::status();

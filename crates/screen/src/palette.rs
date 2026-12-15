@@ -1,7 +1,8 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **Every colour the screen uses**, in one place: black behind everything, white text, grey
-//! captions, the amber band above 9 V, the red banner of a stop.
+//! captions, the amber band above 9 V, the red banner of a stop, the white block of a table's
+//! marked row.
 //!
 //! **Written in 8-bit channels, stored as RGB565.** A colour is easier to read and to check as
 //! the familiar 0-255 triple; [`rgb`] narrows it to the panel's five bits of red, six of green
@@ -11,7 +12,9 @@
 //!
 //! **Legible from a seat a metre away**: light on black throughout, the captions' grey kept light
 //! enough to read at that distance, and colour never the only sign -- a missing part is an amber
-//! block with dark text, not only an amber word (pages/idle.rs).
+//! block with dark text, not only an amber word (pages/idle.rs). Two blocks are dark on light by
+//! design: that amber one, and the white block of the switches screen's marked row
+//! (pages/switches.rs), each with black words.
 
 use embedded_graphics::pixelcolor::Rgb565;
 
@@ -51,8 +54,16 @@ pub const RED: Rgb565 = rgb(204, 0, 0);
 /// The empty part of a bar -- the progress, the watch's share of its band.
 pub const TRACK: Rgb565 = rgb(64, 64, 64);
 
+/// **A table's marked row**: a white block, the row the supply matches on the switches screen
+/// (pages/switches.rs). Its words are [`ON_MARKED`].
+pub const MARKED: Rgb565 = rgb(255, 255, 255);
+
+/// Words on the marked row: black.
+pub const ON_MARKED: Rgb565 = rgb(0, 0, 0);
+
 /// A QR code's light modules and its quiet zone: a code is read as dark modules on light, and not
-/// every reader takes the mirror image, so the codes are the one large white area of any screen.
+/// every reader takes the mirror image, so the codes are the largest white areas of any screen;
+/// the switches screen's marked row ([`MARKED`]) is the only other.
 pub const QR_LIGHT: Rgb565 = rgb(255, 255, 255);
 
 /// A QR code's dark modules.

@@ -16,7 +16,7 @@ and `cargo fmt --check` pass with the stable toolchain.
 | Group | Source files | Test files |
 |---|---|---|
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
-| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs |
+| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs, tests/supply.rs |
 | C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
 | D, the files | src/record.rs, src/files.rs, src/json.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/banner.rs |
 | shared | Cargo.toml, rust-toolchain.toml, src/lib.rs, src/types.rs, API.md | tests/types.rs, tests/fixtures/mod.rs |
@@ -391,6 +391,23 @@ not; sound +10 dB for 200 ms at two of three microphones fires, at one of three 
 only one kept does; speed ±5 % and at least 150 RPM for 50 ms; seeding from the settle's last 2 s;
 thrust off in a baseline; the excursion as a share of the band, and the nearest rule.
 
+### src/supply.rs (protocol.md, "The supply", "The screen")
+
+| Item | Meaning |
+|---|---|
+| `SETTINGS_V: [u32; 5] = [5, 9, 12, 15, 20]`, `fn matching_setting(supply_mv: f32) -> Option<u32>` | the settings, and the one a voltage is within 10 % of: the firmware's motor.rs matches the supply with it |
+| `PRESENT_MV: f32 = 4_000.0`; `HOLD_US = 1_000_000`, `REST_US = 2_000_000`, `SHOWN_FOR_US = 30_000_000` (`i64`) | the watch's numbers: under 4 V the supply gone at once; a level holds a second; nothing judged for 2 s after the motor was armed; the map up 30 s after the last change |
+| `enum Level { Absent, Setting(u32), NearNone }`, `fn level(supply_mv: f32) -> Level` | what the supply is at a moment |
+| `SwitchWatch::new()`, `observe(now_us, supply_mv: Option<f32>, armed: bool)`, `showing(now_us) -> bool`, `held() -> Option<Level>` | the watch on the PD trigger's switches: a change between two levels held at rest puts their map on the screen |
+
+Tests: the bands' edges, 4.5 to 5.5 V and so on, and nothing between; no map for the board
+starting on a supply, the charger in, or the charger out and in again at any setting, an outage of
+0.6 s included; a change from
+9 to 12 V shown from the second the new level has held, within 2 s of the switch, for exactly 30 s;
+the 12 V band crossed on the way from 9 to 15 V not held; near no setting a level of its own; no map
+for a sag while armed, and a change made while armed shown only REST_US and a held second after the
+disarm; a gap in the readings restarting the hold; each change starting the 30 s again.
+
 ### src/window.rs (protocol.md, "Analysis", "Steps")
 
 | Item | Meaning |
@@ -577,6 +594,7 @@ is made, with its reason.
 | **`experiment_state=ended`** beside protocol.md's four, after `experiment end` or a card failure; **`experiment retry`** answers `experiment_running` while running, `refused` once over and `busy` while the stopped recording is saved, beside its row's `inspection_needed` | `ExperimentState::Ended`, `Sequence::retry` |
 | **The telemetry line's `recording`**, which protocol.md never defines, counts recordings from 1, the silence the first, then each dwell, then the silence after; `-` outside a recording, a zero included: 7 at protocol.md's example (point 6 of sweep 1's up leg) | `Telemetry::recording`, `Sequence::recording` |
 | **The `save` phase**, while a settled point waits for the last dwell's files, and **the settle's 15 s counted from the ramp's end** | `Phase::Save`, settle.rs |
+| **A gap in the INA226's readings starts a level's second again**, for the switches' watch: a level holds only across readings | `SwitchWatch::observe` |
 
 The Wi-Fi channel is not this crate's.
 

@@ -195,8 +195,8 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    LOAD_CELL_SOCKET beside it: the display's stand goes over the HX711, facing the operator's seat.
 2. Screw the IO board to the tray's short posts, its I2C-block end outwards, and clamp the tray
    beside the base; the perfboard goes onto the tall posts in [stage 9](#9-first-power-on).
-3. Set the PD trigger to 9 V with its switches. Plug the charger in with nothing on the trigger's
-   output, read that output with a multimeter, and unplug.
+3. Set the PD trigger to 9 V with its switches, as [its guide](usb_pd.png) shows. Plug the charger
+   in with nothing on the trigger's output, read that output with a multimeter, and unplug.
 4. Wire the voltmeter across the trigger's output, where it can be read from the bench.
 5. Wire the rest of [pinmap.md's Power section](pinmap.md#power) but the heavy lead to the
    INA226, which waits for [stage 6](#6-the-ina226). The Mini360's IN- lead goes on last: on the

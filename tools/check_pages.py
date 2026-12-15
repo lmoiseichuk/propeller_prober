@@ -7,8 +7,10 @@
 Tokenizes each module and each inline script (strings, template literals, regular expressions,
 comments), then reports: unbalanced brackets; names imported but not exported; identifiers used but
 declared nowhere in the file and not a browser global; ids asked with getElementById that are not
-in index.html; duplicate ids; non-ASCII characters in JavaScript. A rough check, not a parser: it
-treats every declaration as file-wide, so it misses scope errors, and may report a false alarm.
+in index.html; duplicate ids; non-ASCII characters in JavaScript; an /assets/ address in the pages
+that names no file the board serves, and the docs' pictures listed differently by build.rs and
+tools/pages.py. A rough check, not a parser: it treats every declaration as file-wide, so it misses
+scope errors, and may report a false alarm.
 """
 import re
 import sys
@@ -417,6 +419,40 @@ def scripts_of_html(text):
     return found
 
 
+def check_assets(root, problems):
+    """Every /assets/<path> the pages name is a file the board serves: one under the pages folder,
+    or a picture of doc/ that build.rs's DOC_PICTURES puts beside them -- which tools/pages.py's
+    DOC_PICTURES must list alike, so that the pages on this computer show what the board shows.
+    build.rs, pages.py and doc/ are found from this tool's own place, whatever pages folder it was
+    given: a copy of the folder is checked against this repository's lists."""
+    repository = Path(__file__).resolve().parent.parent
+    try:
+        build = (repository / "firmware" / "build.rs").read_text()
+        tool = (repository / "tools" / "pages.py").read_text()
+    except OSError as error:
+        problems.append(f"the docs' pictures not checked: {error}")
+        return
+    found = re.search(r"const DOC_PICTURES: \[&str; \d+\] = \[([^\]]*)\];", build)
+    if not found:
+        problems.append("build.rs: no DOC_PICTURES list")
+        return
+    pictures = re.findall(r'"([^"]+)"', found.group(1))
+    tool_found = re.search(r"^DOC_PICTURES = \(([^)]*)\)", tool, re.M)
+    tool_pictures = re.findall(r'"([^"]+)"', tool_found.group(1)) if tool_found else None
+    if tool_pictures != pictures:
+        problems.append(f"tools/pages.py's DOC_PICTURES {tool_pictures} differ from build.rs's {pictures}")
+    for name in pictures:
+        if not (repository / "doc" / name).is_file():
+            problems.append(f"build.rs: DOC_PICTURES names doc/{name}, which is not there")
+    for page in sorted(root.glob("*.html")):
+        for match in re.finditer(r'(?:src|href)="/assets/([^"?#]+)"', page.read_text()):
+            path = match.group(1)
+            if path in pictures:
+                continue
+            if not (root / path).is_file():
+                problems.append(f"{page.name}: /assets/{path} names no file the board serves")
+
+
 def main():
     root = Path(sys.argv[1])
     problems = []
@@ -483,6 +519,7 @@ def main():
         for needed in ("enter", "leave"):
             if needed not in exports[target]:
                 problems.append(f"{module} does not export {needed}")
+    check_assets(root, problems)
     for problem in problems:
         print(problem)
     print(f"{len(problems)} problems")

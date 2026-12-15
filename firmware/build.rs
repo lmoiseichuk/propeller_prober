@@ -10,10 +10,19 @@
 //! `src/pages.rs` includes: the board serves the pages from its flash, gzip-compressed
 //! (protocol.md, "Transport"), and never compresses anything itself. A missing `pages/` makes an
 //! empty table, so the firmware builds without it.
+//!
+//! **The docs' pictures the pages show** ([`DOC_PICTURES`]) join the table under their own names,
+//! read from `doc/`: one copy of each picture, for the docs and the pages alike.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// **The pictures under `doc/` that the pages show**, each served at `/assets/<name>` as a file
+/// of `pages/` would be: the PD trigger's guide, beside the supply on Home and in Set up's check.
+/// tools/pages.py serves the same list from disk, and tools/check_pages.py holds the two lists
+/// and the pages' references together.
+const DOC_PICTURES: [&str; 1] = ["usb_pd.png"];
 
 fn main() {
     buildstamp::stamp();
@@ -32,13 +41,30 @@ fn pages() {
     if source.is_dir() {
         collect(&source, &source, &mut files);
     }
-    // The table's order never changes between builds of the same files.
-    files.sort();
-    let mut table = String::new();
-    table.push_str("// Made by build.rs from the files under pages/: never edited by hand.\n");
-    table.push_str("pub static PAGES: &[Page] = &[\n");
+    // Each file's served path and where it is read from: the pages' own, then the docs'
+    // pictures, which come only with pages to show them.
+    let mut sources: Vec<(String, PathBuf)> = Vec::new();
     for relative in &files {
-        let bytes = fs::read(source.join(relative)).expect("a page file read");
+        sources.push((relative.clone(), source.join(relative)));
+    }
+    if source.is_dir() {
+        for name in DOC_PICTURES {
+            // A guard clause: a picture of the same name as a page file would be served twice.
+            if files.iter().any(|relative| relative == name) {
+                panic!("doc/{name} has the name of a file under pages/");
+            }
+            let path = PathBuf::from("../doc").join(name);
+            println!("cargo:rerun-if-changed={}", path.display());
+            sources.push((name.to_string(), path));
+        }
+    }
+    // The table's order never changes between builds of the same files.
+    sources.sort();
+    let mut table = String::new();
+    table.push_str("// Made by build.rs from the files under pages/ and the pictures of doc/ it names: never edited by hand.\n");
+    table.push_str("pub static PAGES: &[Page] = &[\n");
+    for (relative, path) in &sources {
+        let bytes = fs::read(path).expect("a page file read");
         let compressed = gzip(&bytes);
         let target = out.join("pages").join(format!("{relative}.gz"));
         fs::create_dir_all(target.parent().expect("a file has a folder")).expect("the folder made");

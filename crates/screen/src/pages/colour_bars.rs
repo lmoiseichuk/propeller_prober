@@ -5,7 +5,7 @@
 //! time. Swapped red and blue are the panel's colour order set the wrong way, white shown black an
 //! inversion; a bar missing or striped is a data line.
 //!
-//! **Not one of the seven screens**: no band above 9 V over it, and not a [`crate::Page`], so the
+//! **Not one of the eight screens**: no band above 9 V over it, and not a [`crate::Page`], so the
 //! interface the firmware is written against keeps its shape. [`crate::render_colour_bars`] draws
 //! it a band at a time like every screen.
 //!

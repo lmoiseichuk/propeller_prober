@@ -63,7 +63,8 @@ GPIO45 (the card).
 *The charger, trigger, voltmeter, Mini360, diode, INA226, ESC and P4 in colour, the rest faded.*
 
 The charger's cable goes into the PD trigger, which asks for one fixed voltage
-([protocol.md](protocol.md#the-supply)) and passes it to its output. The voltmeter across that
+([protocol.md](protocol.md#the-supply)), set by its three switches as [its guide](usb_pd.png)
+shows, and passes it to its output. The voltmeter across that
 output shows what the charger and the trigger's switches produced, without the pages; ahead of the
 INA226, its own draw is not counted. Heavy leads carry the ESC's supply from the trigger through
 the INA226 to the ESC and back; the Mini360 takes a thin branch and feeds the board's VIN through

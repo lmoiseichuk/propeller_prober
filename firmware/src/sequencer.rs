@@ -72,6 +72,13 @@
 //! stays held from Start until the run's last file is closed**, waiting included: one rule, the
 //! experiment owns the card while it runs or waits, and no download beside a stopped run.
 //!
+//! **The supply's setting is the run's** (protocol.md, "The supply"): the step machine keeps
+//! the one the supply held steadily at Start (the crate's `supply::steady_setting`), or the one
+//! Retry by id read back -- refused while the supply holds steadily another (journal.rs) --
+//! reads the supply's last second at every pass, and ends the run when the supply holds another
+//! level at rest, the trigger's switches turned (the crate's `supply::SettingGuard`);
+//! config.json's `supply.setting_v` is its.
+//!
 //! **The experiment's state** -- `idle`, `running`, `waiting`, `done`, `ended`, and `interrupted`
 //! after a boot that recovered one -- is read by `experiment state`, the `experiment` and
 //! `experiment_state` readings and the status line, all from here. `file delete` asks
@@ -88,6 +95,7 @@ use experiment::json::{self, ExperimentMembers, Json, Resumption, Sensors, Suppl
 use experiment::plant::Plant;
 use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
+use experiment::supply::{self, Second};
 use experiment::{
     draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Listened, Microphone, MotorSeen,
     MotorState, Observed, Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord, RoomRead, RunParameters, RunStatus, Save, Setup,
@@ -242,6 +250,9 @@ pub struct Live<'a> {
     pub config: &'a Config,
     /// The supply over the last second, in mV: config.json's at the end.
     pub supply_mv: Option<f32>,
+    /// The supply's last second, its mean and its lowest: the guard on the experiment's setting
+    /// reads it (the crate's `supply::SettingGuard`).
+    pub supply_second: Option<Second>,
     /// The room's air as last read, with its count of reads.
     pub room: Room,
     /// The supply's setting, for the band above 9 V on the run's pages and the charger's current.
@@ -293,8 +304,10 @@ struct BaseRead {
 
 /// **What an experiment's config.json says that the step machine does not hold**: the clock
 /// that dates it and this boot's, which dates what this boot writes -- the same at Start, the new
-/// boot's after Retry by id -- its start, the room's temperature and the supply then, the
-/// propeller's strength limit, the speed cap, the sensors found, and each Retry by id's boot.
+/// boot's after Retry by id -- its start, the room's temperature and the supply's voltage then,
+/// the propeller's strength limit, the speed cap, the sensors found, and each Retry by id's boot.
+/// The supply's setting is the step machine's, which ends the run when the supply leaves it and
+/// learns it when Start had none (the crate's `supply::SettingGuard`).
 #[derive(Clone)]
 struct Facts {
     clock: Clock,
@@ -302,7 +315,6 @@ struct Facts {
     /// Its start in ISO 8601, as config.json's `started` says it.
     started: String,
     room_temperature_c: Option<f32>,
-    supply_setting_v: Option<u32>,
     start_mv: Option<u32>,
     strength_limit_rpm: Option<f32>,
     speed_cap_rpm: f32,
@@ -895,6 +907,8 @@ impl Sequencer {
             // silence after's, when it was kept, so that a run found done but for its last writes
             // keeps them and their floor.
             room_noise: members.room_noise,
+            // The setting it ran at: the supply held at rest at another ends it at once.
+            supply_setting_v: members.supply.setting_v,
         };
         let sequence = Box::new(Sequence::new(begin));
         // Where the resumed run begins, asked before its first pass, as config.json's
@@ -918,7 +932,6 @@ impl Sequencer {
             boot_clock: resuming.clock.clone(),
             started: members.started.clone(),
             room_temperature_c: members.room_temperature_c,
-            supply_setting_v: members.supply.setting_v,
             start_mv: members.supply.start_mv,
             strength_limit_rpm: members.strength_limit_rpm,
             speed_cap_rpm: members.speed_cap_rpm,
@@ -1147,16 +1160,15 @@ impl Sequencer {
         }
         let now = lines::now_us();
         let id = files::experiment_id(&files::local_time(&clock, now), &setup.name, setup.dry_run);
-        let (supply_mv, room) = {
+        let (supply_mv, room, supply_second, newest_mv) = {
             let shared = readings::lock();
-            (shared.supply_mv(now), shared.room)
+            (shared.supply_mv(now), shared.room, shared.supply_second(now), shared.newest_supply_mv())
         };
         let facts = Facts {
             clock: clock.clone(),
             boot_clock: clock.clone(),
             started: files::iso_8601(&clock, now),
             room_temperature_c: room.temperature_c,
-            supply_setting_v: context.supply_setting_v,
             start_mv: millivolts(supply_mv),
             strength_limit_rpm: limits.strength_limit_rpm,
             speed_cap_rpm: setup.points.top_rpm * sequence::SPEED_CAP_SHARE,
@@ -1183,6 +1195,11 @@ impl Sequencer {
                 silence_after_dba: [None; 3],
                 floor_dba: [None; 3],
             },
+            // The setting the supply holds steadily now, motor.rs's at rest with the second and
+            // the newest reading agreeing: the run keeps it, and ends when the supply holds
+            // another at rest. A switch turned just before Start gives none, and the run takes
+            // the first setting the supply then holds at rest.
+            supply_setting_v: supply::steady_setting(context.supply_setting_v, supply_second, newest_mv),
         };
         let sequence = Box::new(Sequence::new(begin));
         let device = Device {
@@ -1413,8 +1430,14 @@ impl Sequencer {
             refuse("retry", "busy", "a download from the card runs: retry once it has ended");
             return;
         }
+        // The setting the supply holds steadily now: the job refuses a run kept at another (the
+        // crate's `supply::resume_refusal`), which would not go on there.
+        let supply_now_v = {
+            let shared = readings::lock();
+            supply::steady_setting(context.supply_setting_v, shared.supply_second(lines::now_us()), shared.newest_supply_mv())
+        };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
-        match self.journal.resume(id, inspected, gate.clone(), Some(jobs)) {
+        match self.journal.resume(id, inspected, supply_now_v, gate.clone(), Some(jobs)) {
             Some(answer) => {
                 self.resuming = Some(Resuming {
                     inspected,
@@ -1713,6 +1736,8 @@ impl Run {
             // INA226 results, its speed rule the speed above.
             sound_blocks: Vec::new(),
             room,
+            // The supply's last second: the guard on the experiment's setting reads it.
+            supply: live.supply_second,
         }
     }
 
@@ -2062,8 +2087,9 @@ impl Run {
     }
 
     /// **Whether the run is over**: the step machine done or ended, its last writes ordered --
-    /// config.json, the rows, the marker last -- and the motor disarmed, which after End or a
-    /// card's failure waits for a turning motor to coast to 0. Then its files are closed.
+    /// config.json, the rows, the marker last -- and the motor disarmed, which after End, a card's
+    /// failure or the supply's end waits for a turning motor to coast to 0. Then its files are
+    /// closed.
     fn over(&mut self, now_us: i64, live: &Live, journal: &mut Journal) {
         if self.ended.is_some() {
             return;
@@ -2181,7 +2207,7 @@ fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Opt
         finished,
         clock: Some(facts.clock.clone()),
         resumptions: facts.resumptions.clone(),
-        supply: Supply { setting_v: facts.supply_setting_v, start_mv: facts.start_mv, end_mv },
+        supply: Supply { setting_v: sequence.supply_setting_v(), start_mv: facts.start_mv, end_mv },
         weighed_mass_g: sequence.weighed_mass_g(),
         strength_limit_rpm: facts.strength_limit_rpm,
         speed_cap_rpm: facts.speed_cap_rpm,

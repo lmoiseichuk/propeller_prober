@@ -119,7 +119,7 @@ el("run-confirm-now").fire("click");
 // ---
 expect("end: sent, then the state", conn.sent.slice(-2), ["experiment end", "experiment state"]);
 expect("end: the end's panel", [shownOnes(PANELS), el("run-outcome-title").textContent, el("run-outcome-why").textContent, el("run-to-experiment").hidden, el("run-to-experiment").getAttribute("href"), el("run-to-setup").hidden, el("run-retry").hidden, el("run-end").hidden],
-  [["run-outcome", "run-head", "run-points"], "Ended", "It ended early: by End, or by a card that failed. Its last stop: Stopped by browser1, sweep 1, up leg, point 5.", false, `/experiments?id=${ID}`, false, true, true]);
+  [["run-outcome", "run-head", "run-points"], "Ended", "It ended early: by End, by a card that failed, by the supply leaving its setting, or after its silence, real runs being off. Its last stop: Stopped by browser1, sweep 1, up leg, point 5.", false, `/experiments?id=${ID}`, false, true, true]);
 // Step 6: a restart: interrupted, the board's list begun again, Retry by id with the inspection.
 conn.reset();
 board.state = `ok experiment state id=${ID} state=interrupted kind=propeller name=p08a stop_reason=watch_thrust stop_value=-48.0 text=${BANNER}`;

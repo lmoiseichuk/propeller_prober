@@ -246,10 +246,10 @@ impl MotorState {
 }
 
 /// **The `experiment_state` reading**, the sequencer's (protocol.md, "Parameters", the Readings
-/// row): `idle`, `running`, `waiting` after a stop, `done`; and `ended`, after `experiment end` or
-/// a card failure. protocol.md's list has only the first four, though its config.json `state`
-/// already tells `done` from `ended`: `ended` is proposed for the list, as reading `done` after
-/// an experiment that was cut short would hide that it was.
+/// row): `idle`, `running`, `waiting` after a stop, `done`; and `ended`, after `experiment end`, a
+/// card failure or the supply off its setting, as config.json's `state` tells `done` from `ended`:
+/// reading `done` after an experiment that was cut short would hide that it was. protocol.md's row
+/// lists them, with `interrupted`, which the firmware adds after a boot that recovered one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExperimentState {
     #[default]
@@ -1529,11 +1529,16 @@ pub struct Observed {
     pub sound_blocks: Vec<SoundBlock>,
     /// A new once-a-second read of the room's air.
     pub room: Option<RoomRead>,
+    /// **The supply's last second**, the INA226's bus voltage over the second before, its mean and
+    /// its lowest, `None` while it reads nothing: the guard on the experiment's setting reads it
+    /// ([`SettingGuard`](crate::supply::SettingGuard)).
+    pub supply: Option<crate::supply::Second>,
 }
 
 impl Observed {
     /// **A pass in which nothing new happened** at `now_us`: no record, no stop, the card idle,
-    /// the buffers home, the screen drawn. A test or the firmware fills in what did happen.
+    /// the buffers home, the screen drawn, no supply read. A test or the firmware fills in what
+    /// did happen.
     pub fn at(now_us: i64) -> Observed {
         Observed {
             now_us,
@@ -1547,6 +1552,7 @@ impl Observed {
             screen_drawn: true,
             sound_blocks: Vec::new(),
             room: None,
+            supply: None,
         }
     }
 }

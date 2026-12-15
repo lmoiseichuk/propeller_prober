@@ -625,7 +625,7 @@ impl Stand {
             let shared = readings::lock();
             (shared.cell, shared.cell_count, shared.vibration.lost)
         };
-        let (inputs, room_i2c_error, esc, esc_count, esc_bad) = {
+        let (inputs, supply_second, room_i2c_error, esc, esc_count, esc_bad) = {
             let mut shared = readings::lock();
             let inputs = Inputs {
                 now_us: now,
@@ -637,13 +637,16 @@ impl Stand {
                 propeller_g: propeller_g(&self.cell, &self.parameters),
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
-            (inputs, i2c_error, shared.esc, shared.esc_count, shared.esc_bad)
+            // The supply's last second, its mean and its lowest: the switches' watch and an
+            // experiment's guard read it, a reading under 4 V the supply's going.
+            let supply_second = shared.supply_second(now);
+            (inputs, supply_second, i2c_error, shared.esc, shared.esc_count, shared.esc_bad)
         };
         self.motor.pass(&mut self.parameters, &inputs);
-        // The trigger's switches: the supply's voltage of the last second,
-        // judged only at rest, the motor disarmed (crates/experiment's
-        // supply.rs). What it decides is drawn by `screen` below.
-        self.switch_watch.observe(now, inputs.supply_mv, self.motor.armed());
+        // The trigger's switches: the supply's last second, judged only at
+        // rest, the motor disarmed (crates/experiment's supply.rs). What it
+        // decides is drawn by `screen` below.
+        self.switch_watch.observe(now, supply_second, self.motor.armed());
         // When the frames began: the ESC's packets are not missing before it
         // has had a second of them.
         match (LINE.sending.load(Ordering::Relaxed), self.sending_since_us) {
@@ -792,6 +795,7 @@ impl Stand {
             motor: RunControl::new(&mut self.motor, &mut self.parameters, &inputs),
             config: &self.config,
             supply_mv: inputs.supply_mv,
+            supply_second,
             room,
             setting_v,
         };

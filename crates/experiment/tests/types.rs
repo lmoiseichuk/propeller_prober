@@ -641,6 +641,10 @@ fn the_observation_keeps_its_fields() {
             temperature_c: None,
             humidity_percent: None,
         }),
+        supply: Some(experiment::supply::Second {
+            mean_mv: 9_012f32,
+            lowest_mv: 8_990f32,
+        }),
     };
     let _ = RunStatus {
         experiment: Some("2026-12-06_1510_p08a".to_string()),

@@ -10,6 +10,8 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 
+use experiment::supply::Second;
+
 /// One INA226 result: its two registers as read, and when it was ready.
 #[derive(Clone, Copy)]
 pub struct Ina226Result {
@@ -216,6 +218,36 @@ impl Readings {
         match count {
             0 => None,
             count => Some(sum / count as f32),
+        }
+    }
+
+    /// **The supply's last second**, for the switches' watch and an experiment's guard (the
+    /// experiment crate's `supply::Second`): the mean of the INA226's results of the second before
+    /// `now_us`, as [`Readings::supply_mv`] gives it, and the lowest of them, which under 4 V says
+    /// the supply went in that second; `None` with none in it.
+    pub fn supply_second(&self, now_us: i64) -> Option<Second> {
+        let mut sum = 0.0;
+        let mut count = 0;
+        // Infinity, so that the first result is lower; replaced whenever there is one.
+        let mut lowest_mv = f32::INFINITY;
+        for result in self.ina226_second.iter().filter(|result| now_us - result.time_us <= 1_000_000) {
+            let millivolts = result.bus_mv();
+            sum += millivolts;
+            count += 1;
+            lowest_mv = lowest_mv.min(millivolts);
+        }
+        match count {
+            0 => None,
+            count => Some(Second { mean_mv: sum / count as f32, lowest_mv }),
+        }
+    }
+
+    /// **The newest INA226 result's bus voltage**, in mV: the supply now, unaveraged, as fresh as
+    /// the last result; `None` before any.
+    pub fn newest_supply_mv(&self) -> Option<f32> {
+        match self.ina226 {
+            Some(result) => Some(result.bus_mv()),
+            None => None,
         }
     }
 

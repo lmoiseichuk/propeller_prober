@@ -7,7 +7,8 @@
 //!
 //! **The bench is the firmware's run in miniature.** The ESC is kept as motor.rs keeps it for a
 //! dry run: armed at zero throttle only, its throttle 0 at every pass, a stop counted in any state
-//! (an idle one too: the heartbeat in the silence), the mark gone only at its disarming. Every
+//! (an idle one too: the heartbeat in the silence), the mark gone only at its disarming, and the
+//! arming's `supply_high` limit acting at any throttle. Every
 //! speed the step machine orders goes to the simulated motor (`Plant`), never to the ESC; the
 //! speed the rules read is the plant's at each telemetry record's moment, while frames go to the
 //! ESC; telemetry stays real -- the ESC's own zero speed and its idle draw. The orders of Retry and
@@ -15,6 +16,9 @@
 //! the card stays held from Start to the end, the step machine's release while it waits not
 //! taken; a card writing at 6 MB/s, a display drawing a page in 40 ms, a recorder handing a
 //! window's recordings back 30 ms after its end.
+//!
+//! **The supply reads 9 V throughout**, the run's setting, unless a test turns the switches: a dry
+//! run's ESC is never given a throttle, so the guard on the setting judges it all through.
 //!
 //! **It prints the run's lines** as the firmware prints them -- `event`, `stop`, `dwell`, `saved`,
 //! `warning`, and every 5 s the status line's run of experiment fields -- which `cargo test --test
@@ -35,6 +39,7 @@ mod fixtures;
 use experiment::plan;
 use experiment::plant::Plant;
 use experiment::sequence::{Begin, Sequence};
+use experiment::supply::{self, Second};
 use experiment::{
     ExperimentState, Flag, MotorSeen, MotorState, Observed, Order, Phase, Position, RecordingsBack,
     Refusal, RoomNoiseRecord, RunParameters, RunStatus, Save, Setup, SoundLevel, SpeedSample, Stop,
@@ -85,12 +90,15 @@ const STATUS_EVERY_US: i64 = 5 * SECOND_US;
 const ID: &str = "2026-12-14_1510_dry_p08a";
 
 /// **The ESC as motor.rs holds it for a dry run**: its state, the dry run's mark, the throttle,
-/// the arming's end, and every stop counted with the latest.
+/// the arming's end and its `supply_max_mv`, and every stop counted with the latest.
 struct Esc {
     state: MotorState,
     zero_only: bool,
     throttle: u16,
     arming_until_us: Option<i64>,
+    /// The arming's highest supply, as motor.rs's `arm_as` sets it from the setting the supply
+    /// matched then: the setting × 1.05 + 0.5 V, rounded up to 500 mV.
+    supply_max_mv: Option<f32>,
     stops: u32,
     last_stop: Option<Stop>,
 }
@@ -103,14 +111,21 @@ impl Esc {
             zero_only: false,
             throttle: 0,
             arming_until_us: None,
+            supply_max_mv: None,
             stops: 0,
             last_stop: None,
         }
     }
 
-    /// **`RunControl::arm_zero_only`**: arming, at zero throttle only until a disarming; refused
-    /// while armed, as `arm` is.
-    fn arm_zero_only(&mut self, now_us: i64, arm_ms: u32) -> Result<(), Refusal> {
+    /// **`RunControl::arm_zero_only`**: arming, at zero throttle only until a disarming, its
+    /// `supply_max_mv` from the supply's setting now; refused while armed, or with the supply near
+    /// no setting, as `arm` is.
+    fn arm_zero_only(
+        &mut self,
+        now_us: i64,
+        arm_ms: u32,
+        supply_mv: Option<f32>,
+    ) -> Result<(), Refusal> {
         match self.state {
             MotorState::Arming | MotorState::Armed | MotorState::Run => {
                 return Err(Refusal {
@@ -120,6 +135,21 @@ impl Esc {
             }
             MotorState::Idle | MotorState::Stopped => {}
         }
+        let setting_v = match supply_mv {
+            Some(millivolts) => supply::matching_setting(millivolts),
+            None => None,
+        };
+        let setting_v = match setting_v {
+            Some(setting_v) => setting_v,
+            None => {
+                return Err(Refusal {
+                    code: "supply",
+                    text: "near no setting".to_string(),
+                })
+            }
+        };
+        let highest_mv = setting_v as f32 * 1050.0 + 500.0;
+        self.supply_max_mv = Some((highest_mv / 500.0).ceil() * 500.0);
         self.zero_only = true;
         self.throttle = 0;
         self.state = MotorState::Arming;
@@ -147,6 +177,21 @@ impl Esc {
             "stop time_us={now_us} reason={} value={value}",
             reason.word()
         )
+    }
+
+    /// **motor.rs's `supply_high`**: arming, armed or running, the supply above the arming's
+    /// `supply_max_mv` is a stop, whatever the throttle -- the stop's line, in the pass it comes.
+    fn supply_high(&mut self, supply_mv: Option<f32>, now_us: i64) -> Option<String> {
+        let judged = match self.state {
+            MotorState::Arming | MotorState::Armed | MotorState::Run => true,
+            MotorState::Idle | MotorState::Stopped => false,
+        };
+        match (judged, supply_mv, self.supply_max_mv) {
+            (true, Some(millivolts), Some(highest_mv)) if millivolts > highest_mv => {
+                Some(self.stop(StopReason::SupplyHigh, &format!("{millivolts:.0}"), now_us))
+            }
+            _ => None,
+        }
     }
 
     /// **`Motor::disarm`**: no more frames, and the dry run's mark gone.
@@ -204,6 +249,9 @@ struct Board {
     zero_only_asked: Vec<bool>,
     /// Whether to print the lines as they come.
     loud: bool,
+    /// **The supply's second-long mean**, in mV: the records' 9 V, unless a test moves it -- and
+    /// with it the guard on the experiment's setting, which the run's 9 V setting keeps quiet.
+    supply_mv: Option<f32>,
 }
 
 impl Board {
@@ -212,6 +260,7 @@ impl Board {
         let parameters = RunParameters::default();
         let sequence = Sequence::new(Begin {
             id: ID.to_string(),
+            supply_setting_v: Some(9),
             setup,
             parameters: parameters.clone(),
             vibration: false,
@@ -241,6 +290,7 @@ impl Board {
             orders: Vec::new(),
             zero_only_asked: Vec::new(),
             loud,
+            supply_mv: Some(BUS_RAW_AT_9_V as f32 * 1.25),
         }
     }
 
@@ -284,6 +334,9 @@ impl Board {
     fn pass(&mut self) {
         self.now_us += PASS_US;
         self.esc.pass(self.now_us);
+        if let Some(line) = self.esc.supply_high(self.supply_mv, self.now_us) {
+            self.say(line);
+        }
         let deferred = std::mem::take(&mut self.deferred);
         self.carry_out(deferred);
         let observed = self.observe();
@@ -366,6 +419,11 @@ impl Board {
             screen_drawn: now_us >= self.drawn_at_us,
             sound_blocks: Vec::new(),
             room: None,
+            // Steady through the second: the bench's supply steps at once.
+            supply: match self.supply_mv {
+                Some(millivolts) => Some(Second::steady(millivolts)),
+                None => None,
+            },
         }
     }
 
@@ -457,7 +515,10 @@ impl Board {
             match order {
                 Order::Arm { zero_only, .. } => {
                     self.zero_only_asked.push(zero_only);
-                    if let Err(refusal) = self.esc.arm_zero_only(now_us, self.parameters.arm_ms) {
+                    if let Err(refusal) =
+                        self.esc
+                            .arm_zero_only(now_us, self.parameters.arm_ms, self.supply_mv)
+                    {
                         self.arm_failed = Some(refusal);
                     }
                 }
@@ -948,4 +1009,146 @@ fn end_in_the_silence_after_ends_with_every_sweep_run() {
     }
     assert!(saved);
     assert_eq!(board.ordered(is_marker_removal), 1);
+}
+
+/// **The switches turned down in a dry run's dwell end it there**: the ESC is never given a
+/// throttle, so the supply is judged through the whole run, and no limit acts on a fall at zero
+/// throttle; the new level held a second ends the run, at most two seconds after the switch --
+/// speed 0 to the simulated motor, the dwell kept to its end and flagged `aborted`, its files
+/// saved, the ESC disarmed once the motor has read 0 for 3 s, no stop, and the end's words saying
+/// what the supply did.
+#[test]
+fn a_dry_run_ends_in_a_dwell_when_the_switches_turn_down() {
+    let mut board = Board::new(short_dry_run(), false);
+    // A dwell whose window is ordered: its recording numbered.
+    let in_a_dwell =
+        |board: &Board| board.phase() == Some(Phase::Dwell) && board.sequence.recording().is_some();
+    assert!(board.run_until(10 * 60 * SECOND_US, in_a_dwell));
+    let switched_us = board.now_us;
+    let dwell = match board.sequence.recording() {
+        Some(recording) => recording,
+        None => panic!("no recording in the dwell"),
+    };
+    board.supply_mv = Some(5_020.0);
+    let ended = |board: &Board| board.sequence.state() == ExperimentState::Ended;
+    assert!(board.run_until(3 * SECOND_US, ended));
+    assert!(
+        board.now_us - switched_us <= 2 * SECOND_US + PASS_US,
+        "{}",
+        board.now_us
+    );
+    assert_eq!(board.ordered(is_speed_zero), 1);
+    assert_eq!(board.esc.state, MotorState::Armed);
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Ended);
+    assert_eq!(board.esc.state, MotorState::Idle);
+    assert_eq!(board.ordered(is_disarm), 1);
+    assert_eq!(board.ordered(is_marker_removal), 1);
+    let mut ended_lines = Vec::new();
+    for line in &board.lines {
+        if line.contains("kind=ended") {
+            ended_lines.push(line.clone());
+        }
+    }
+    assert_eq!(ended_lines.len(), 1);
+    assert!(
+        ended_lines[0].ends_with(
+            "text=ended by the supply: its setting moved from 9 V to 5 V, 5020 mV at rest"
+        ),
+        "{}",
+        ended_lines[0]
+    );
+    let mut kept = None;
+    for order in &board.orders {
+        if let Order::PointsRow(row) = order {
+            if row.window.recording == Some(dwell) {
+                kept = Some(*row);
+            }
+        }
+    }
+    match kept {
+        Some(row) => assert!(row.flags.contains(Flag::Aborted), "{:?}", row.flags),
+        None => panic!("the dwell's row was not kept"),
+    }
+    let mut saved = false;
+    for order in &board.orders {
+        if let Order::Save(save) = order {
+            if save.window.recording == Some(dwell) {
+                saved = true;
+            }
+        }
+    }
+    assert!(saved);
+    assert!(board.sequence.stops().is_empty());
+}
+
+/// Whether an order is speed 0.
+fn is_speed_zero(order: &Order) -> bool {
+    match order {
+        Order::Speed(target_rpm) => *target_rpm == 0.0,
+        _ => false,
+    }
+}
+
+/// **The switches turned up in a dry run's dwell are a `supply_high` stop first**: the supply
+/// passes the arming's `supply_max_mv`, 10,000 mV at 9 V, at once, whatever the throttle -- the
+/// stop's line, the run waiting with its banner asking for the inspection, the dwell kept --
+/// and the guard ends the waiting run when the new level has held a second: disarmed at once, no
+/// speed 0, the stop kept, still asking for its inspection.
+#[test]
+fn a_switch_turned_up_in_a_dry_run_is_a_supply_high_stop_then_the_end() {
+    let mut board = Board::new(short_dry_run(), false);
+    // A dwell whose window is ordered: its recording numbered.
+    let in_a_dwell =
+        |board: &Board| board.phase() == Some(Phase::Dwell) && board.sequence.recording().is_some();
+    assert!(board.run_until(10 * 60 * SECOND_US, in_a_dwell));
+    let switched_us = board.now_us;
+    board.supply_mv = Some(15_040.0);
+    board.pass();
+    assert_eq!(board.sequence.state(), ExperimentState::Waiting);
+    assert_eq!(board.esc.state, MotorState::Stopped);
+    let stopped = board
+        .lines
+        .iter()
+        .any(|line| line.contains("reason=supply_high value=15040"));
+    assert!(stopped, "no supply_high stop");
+    let ended = |board: &Board| board.sequence.state() == ExperimentState::Ended;
+    assert!(board.run_until(3 * SECOND_US, ended));
+    let after_us = board.now_us - switched_us;
+    assert!(
+        (SECOND_US..=2 * SECOND_US + PASS_US).contains(&after_us),
+        "{after_us}"
+    );
+    // The dwell kept runs to its end before the last writes.
+    let written = |board: &Board| board.ordered(is_marker_removal) == 1;
+    assert!(board.run_until(30 * SECOND_US, written));
+    assert_eq!(board.esc.state, MotorState::Idle);
+    assert_eq!(board.ordered(is_speed_zero), 0);
+    assert_eq!(board.ordered(is_disarm), 1);
+    let mut words = Vec::new();
+    for line in &board.lines {
+        if line.contains("kind=stopped") || line.contains("kind=ended") {
+            words.push(line.clone());
+        }
+    }
+    assert_eq!(words.len(), 2, "{words:?}");
+    assert!(
+        words[0].contains("text=Stopped: the supply rose to 15,040 mV"),
+        "{}",
+        words[0]
+    );
+    assert!(
+        words[1].ends_with(
+            "text=ended by the supply: its setting moved from 9 V to 15 V, 15040 mV at rest"
+        ),
+        "{}",
+        words[1]
+    );
+    let stops = board.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    match &stops[0].why {
+        WaitReason::Stopped(stop) => assert_eq!(stop.reason, StopReason::SupplyHigh),
+        other => panic!("{other:?}"),
+    }
+    assert!(experiment::sequence::inspection_needed(stops));
 }

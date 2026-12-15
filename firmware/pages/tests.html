@@ -308,9 +308,15 @@ function runTests() {
   check("run: the banner as the board wrote it, else the stop in words",
     [bannerWords(BANNER, "watch_thrust", "-48.0"), bannerWords("-", "client", "browser2"), bannerWords("-", "overspeed", "14420"), bannerWords("-", "-", "-")],
     [BANNER, "Stopped by browser2.", "Stopped by the stand: overspeed, 14420.", "Stopped: the stand gave no reason; the notices may say more."]);
-  check("run: an end in words, with the stand's own; nothing for a run", [outcomeWords("done", "-", "-"), outcomeWords("ended", BANNER, "the card failed"), outcomeWords("running", "-", "-")], [
+  check("run: an end in words, with the stand's own; nothing for a run", [
+    outcomeWords("done", "-", "-"),
+    outcomeWords("ended", BANNER, "the card failed"),
+    outcomeWords("ended", "-", "ended by the supply: its setting moved from 12 V to 9 V, 9012 mV at rest"),
+    outcomeWords("running", "-", "-"),
+  ], [
     "Every sweep ran to its end.",
-    `It ended early: by End, or by a card that failed. The stand said: the card failed. Its last stop: ${BANNER}`,
+    `It ended early: by End, by a card that failed, by the supply leaving its setting, or after its silence, real runs being off. The stand said: the card failed. Its last stop: ${BANNER}`,
+    "It ended early: by End, by a card that failed, by the supply leaving its setting, or after its silence, real runs being off. The stand said: ended by the supply: its setting moved from 12 V to 9 V, 9012 mV at rest.",
     "",
   ]);
   check("run: what a confirmation says", [confirmWords("retry", "waiting", false, false), confirmWords("retry", "interrupted", true, false), confirmWords("retry", "waiting", false, true), confirmWords("retry", "interrupted", false, false), confirmWords("retry", "interrupted", false, true)], [

@@ -203,6 +203,7 @@ impl Bench {
     fn begin(setup: Setup, parameters: RunParameters, resume: Option<Progress>) -> Bench {
         Bench::begun(Begin {
             id: ID.to_string(),
+            supply_setting_v: Some(9),
             setup,
             parameters,
             vibration: true,
@@ -226,6 +227,7 @@ impl Bench {
         }
         Bench::begun(Begin {
             id: ID.to_string(),
+            supply_setting_v: Some(9),
             setup,
             parameters: RunParameters {
                 microphones,
@@ -480,6 +482,11 @@ impl Bench {
             screen_drawn,
             sound_blocks,
             room,
+            // The supply the records read, 9 V, steady: the guard on the run's 9 V setting stays
+            // quiet through every run here, resets and Retry by id among them.
+            supply: Some(experiment::supply::Second::steady(
+                BUS_RAW_AT_9_V as f32 * 0.00125 * 1000.0,
+            )),
         }
     }
 
@@ -2860,6 +2867,7 @@ fn a_resumed_silence_after_is_compared_with_the_silence_read_back() {
     };
     let mut first = Bench::begun(Begin {
         id: ID.to_string(),
+        supply_setting_v: Some(9),
         setup: short_setup(),
         parameters: fixtures::calibrated(),
         vibration: true,

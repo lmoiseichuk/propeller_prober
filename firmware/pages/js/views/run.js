@@ -72,7 +72,7 @@ const OUTCOMES = {
   waiting: "The motor coasts to a stop and the experiment waits, its stopped points kept and flagged aborted: Retry runs the stopped sweep again from its start, End ends the experiment here.",
   interrupted: "A reset cut it short: a watchdog, a brownout, the charger out or tripping, or the USB console attached. Its files end at their last whole line; Retry runs the interrupted sweep again from its start, or, once every sweep was done, records the silence after alone.",
   done: "Every sweep ran to its end.",
-  ended: "It ended early: by End, or by a card that failed.",
+  ended: "It ended early: by End, by a card that failed, by the supply leaving its setting, or after its silence, real runs being off.",
 };
 /** An axis's steps, smallest first: 1, 2 and 5 times a power of ten, written out so that every
  *  browser gets the same doubles. */

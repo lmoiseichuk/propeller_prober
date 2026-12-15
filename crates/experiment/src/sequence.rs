@@ -34,6 +34,15 @@
 //! an arming or a speed that motor.rs refuses inside a run, End while running, the `save` phase
 //! -- each rule here is a proposal, named where it is made.
 //!
+//! **Any step, waiting included: the supply off the experiment's setting ends the run**
+//! (protocol.md, "The supply"). Each pass hands the supply's last second, its mean and its lowest
+//! reading, to the guard on the
+//! setting ([`SettingGuard`](crate::supply::SettingGuard)), the motor's `run` taken for a load: a
+//! level held a second at rest that is not the experiment's setting -- another setting, or near
+//! none, the trigger's switches turned -- ends the run as End does, but with no stop of its own,
+//! `event kind=ended` saying what the supply did. An experiment runs at one setting, so nothing
+//! waits for a Retry.
+//!
 //! **Invariants the tests hold at every step**: no window opens unless the card is idle; no card
 //! order is given while a window is open; no dwell begins before the last save is home; a slow
 //! card stretches a settle (`phase=save`), never a window; config.json is written before every
@@ -71,12 +80,13 @@
 //! config.json written and the journal flushed; once the card is idle again it is released.
 //!
 //! **The card is held** while the run goes: Start held it before making the folder, as Retry by
-//! id does before rewriting config.json, and Retry and End hold it again ([`Order::HoldCard`])
-//! before they write. It is released once the run waits, is done or ended, after its last card
+//! id does before rewriting config.json, and Retry, End and the supply's end hold it again
+//! ([`Order::HoldCard`]) before they write. It is released once the run waits, is done or ended, after its last card
 //! job has finished: web.rs counts its holders, so a hold and a release always pair.
 //!
 //! **The motor is disarmed only once it is still.** A run that ends with the motor turning -- End
-//! while running, a card that fails -- gives zero throttle, lets the motor coast to 0 with its
+//! while running, a card that fails, the supply off its setting in a coast or in a dry run's
+//! ramp, settle or dwell -- gives zero throttle, lets the motor coast to 0 with its
 //! frames still going, and disarms after, so that the ESC has had its zero throttle before the
 //! line goes quiet.
 //!
@@ -89,6 +99,7 @@ use crate::files;
 use crate::plan::{self, Plan};
 use crate::points::{self, Legs};
 use crate::settle::{SettleTest, SettleVerdict};
+use crate::supply::{Moved, SettingGuard};
 use crate::turning::{TurnReason, Turning};
 use crate::types::{
     ConfigState, Direction, DwellLine, EventKind, Excursions, ExperimentState, Fired, Flag, Flags,
@@ -150,8 +161,9 @@ const SECOND_US: i64 = 1_000_000;
 /// when that was kept too.
 ///
 /// **What config.json holds already comes in too**, so that the machine's readers --
-/// [`Sequence::stops`], [`Sequence::weighed_mass_g`], [`Sequence::room_noise`] -- answer for the
-/// whole experiment and a config.json written from them loses nothing. For Retry by id the
+/// [`Sequence::stops`], [`Sequence::weighed_mass_g`], [`Sequence::room_noise`],
+/// [`Sequence::supply_setting_v`] -- answer for the whole experiment and a config.json written
+/// from them loses nothing. For Retry by id the
 /// firmware reads them back with
 /// [`json::read_experiment`](crate::json::read_experiment), and gives `parameters.microphones`
 /// only the positions config.json's `microphones` lists, those still recorded, so that a
@@ -182,6 +194,13 @@ pub struct Begin {
     /// floor is worked from the levels, kept to 0.001 dB, so it may differ from the first boot's
     /// in that last digit.
     pub room_noise: RoomNoiseRecord,
+    /// **The experiment's supply setting**, in volts, config.json's `supply.setting_v`: at Start
+    /// the setting the supply holds steadily ([`steady_setting`](crate::supply::steady_setting):
+    /// motor.rs's setting held at rest, the second's level and the newest reading all agreeing),
+    /// `None` when they do not -- a switch just turned, an outage in the second, or no setting; for
+    /// Retry by id the one read back. The supply held at rest at another level ends the run (protocol.md, "The
+    /// supply"); unknown, the first setting it holds at rest is the experiment's.
+    pub supply_setting_v: Option<u32>,
 }
 
 /// **Whether Retry must first hear `inspected=yes`**: a stop among `stops` that needs an
@@ -422,7 +441,8 @@ enum Step {
     /// The silence after kept, or a resumed run found with nothing left to run: `event
     /// kind=done`, config.json, the flush and the marker ordered at once.
     Done,
-    /// **After `experiment end` or a card failure**: `written` once config.json, the flush and the
+    /// **After `experiment end`, a card failure or the supply off its setting**: `written` once
+    /// config.json, the flush and the
     /// marker are ordered; `coasting` while a motor given zero throttle as the run ended coasts to
     /// a stop, its disarming waiting for 3 s at 0 counted from the moment held, as a turn's are.
     Ended {
@@ -534,6 +554,8 @@ pub struct Sequence {
     card_held: bool,
     /// A card write failed or the card filled: the run ends after the window in progress.
     card_failed: bool,
+    /// **The experiment's setting, and the guard that ends the run when the supply leaves it**.
+    supply: SettingGuard,
     /// Whether the first pass has been made.
     started: bool,
     /// The last dwell's line, for the recording page.
@@ -567,6 +589,7 @@ impl Sequence {
         };
         let turning = Turning::new(&begin.parameters);
         let watch = Watch::new(&begin.parameters, begin.setup.kind);
+        let supply = SettingGuard::new(begin.supply_setting_v);
         let microphones = begin.parameters.positions();
         let sweep_planned = (legs.up.len() + legs.down.len()) as u32;
         // Retry by id: the interrupted sweep from its start as its next attempt, without a second
@@ -656,6 +679,7 @@ impl Sequence {
             closing: None,
             card_held: true,
             card_failed: false,
+            supply,
             started: false,
             last_dwell: None,
             rpm: None,
@@ -674,6 +698,7 @@ impl Sequence {
         self.read_live(observed);
         self.motor_stops(observed, &mut orders);
         self.speed_refused(observed, &mut orders);
+        self.supply_moved(observed, &mut orders);
         if observed.card_failed {
             self.card_failed = true;
         }
@@ -1094,6 +1119,12 @@ impl Sequence {
         self.weighed_mass_g
     }
 
+    /// **The experiment's supply setting**, in volts, config.json's `supply.setting_v`: Start's,
+    /// or, when Start had none, the first the supply held at rest after.
+    pub fn supply_setting_v(&self) -> Option<u32> {
+        self.supply.setting_v()
+    }
+
     /// The setup it runs.
     pub fn setup(&self) -> &Setup {
         &self.begin.setup
@@ -1247,6 +1278,32 @@ impl Sequence {
                 self.step = self.wait(why, None, old.into_window(), orders);
             }
         }
+    }
+
+    /// **The supply off the experiment's setting** (protocol.md, "The supply"): held a second at
+    /// rest at another level -- another setting, or near none: the trigger's switches turned --
+    /// it ends the run at once, in any step, waiting included, the silence after too. At rest is
+    /// the motor not `run`, its throttle zero for two seconds: under load the voltage sags. Done
+    /// or ended, nothing is left to end.
+    fn supply_moved(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
+        // The throttle is above zero only in `run`: armed at zero throttle, as through a whole
+        // dry run, stopped or disarmed, the ESC draws next to nothing.
+        let driven = observed.motor.state == MotorState::Run;
+        let moved = match self
+            .supply
+            .observe(observed.now_us, observed.supply, driven)
+        {
+            Some(moved) => moved,
+            None => return,
+        };
+        let over = match &self.step {
+            Step::Done | Step::Ended { .. } => true,
+            _ => false,
+        };
+        if over {
+            return;
+        }
+        self.step = self.end_for_the_supply(moved, observed.now_us, orders);
     }
 
     /// **The window a stop left open**: fed until it is over and its recordings are back, then
@@ -2071,7 +2128,8 @@ impl Sequence {
         Step::Done
     }
 
-    /// **Ended**, by a client or by the card: `event kind=ended`; config.json, the flush and the
+    /// **Ended**, by a client, by the card or by the supply: `event kind=ended`; config.json, the
+    /// flush and the
     /// marker once no window is left open; disarmed at once, or -- when zero throttle was just
     /// given to a motor that may be turning, `coast_from_us` its moment -- once the motor has
     /// read 0 for 3 s ([`Sequence::ended`]). Disarming in the pass that gives the zero could stop
@@ -2109,6 +2167,44 @@ impl Sequence {
             orders.push(Order::Speed(0.0));
         }
         self.end_now("the card failed".to_string(), coast_from_us, orders)
+    }
+
+    /// **The run ended by the supply leaving its setting** ([`Sequence::supply_moved`]), as End
+    /// ends it but with no stop of its own, a real run's motor having had zero throttle two
+    /// seconds and more: the window in progress kept to its end and flagged `aborted`, as a stop
+    /// keeps it; speed 0 when the motor may be turning -- a dry run's simulated one, or a coast --
+    /// `coast_from_us` then its moment, and the coast and the disarming as
+    /// [`Sequence::end_now`] says. The card, free while the run waited, is held again before the
+    /// last writes. In the silence after, the words say that every sweep ran.
+    fn end_for_the_supply(&mut self, moved: Moved, now_us: i64, orders: &mut Vec<Order>) -> Step {
+        // The words, and whether the motor may turn, taken while the step is still there to tell
+        // them: the step is moved out below.
+        let words = match &self.step {
+            Step::Silence {
+                which: Silence::After,
+                ..
+            } => format!(
+                "ended by the supply in the silence after, every sweep run: {}",
+                moved.words()
+            ),
+            _ => format!("ended by the supply: {}", moved.words()),
+        };
+        let coast_first = self.motor_may_turn();
+        // Waiting, the step holds no window: a stop's is in `closing` already.
+        let old = self.take_step();
+        self.keep_window(old.into_window());
+        if !self.card_held {
+            orders.push(Order::HoldCard);
+            self.card_held = true;
+        }
+        let coast_from_us = match coast_first {
+            true => Some(now_us),
+            false => None,
+        };
+        if coast_from_us.is_some() {
+            orders.push(Order::Speed(0.0));
+        }
+        self.end_now(words, coast_from_us, orders)
     }
 
     /// **The run waits**, after a stop or an order motor.rs refused: the stop recorded where the

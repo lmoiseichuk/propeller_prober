@@ -16,7 +16,7 @@ export const DOWNLOAD_BYTES_PER_S = 900000;
 /** The most experiments the board puts in one pack. */
 export const MOST_IN_A_PACK = 20;
 const MOST_FOLDERS = 10;  // listed in one experiment's at most: it has two, audio/ and vibration/
-const STATES = { waiting: "waiting after a stop", ended: "ended by End", interrupted: "interrupted by a reset" };
+const STATES = { waiting: "waiting after a stop", ended: "ended early", interrupted: "interrupted by a reset" };
 const COLUMNS = ["Pack", "Started", "Name", "Kind", "State", "Propeller", "Base", "Files"];
 
 const element = (id) => document.getElementById(id);

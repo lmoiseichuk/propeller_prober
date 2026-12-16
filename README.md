@@ -54,9 +54,10 @@ level, and compares the experiment with a base, any saved experiment
 2. **Close the cage** over the stand, twist it home and plug each microphone in by its label.
 3. **Plug in the charger**: the voltmeter shows the trigger's voltage, the lamps in the cage light,
    the board boots and the ESC plays its tones; the screen shows the logo, then two codes.
-4. **Join the stand's Wi-Fi** with the screen's join code: its page opens by itself, or with the
-   page's code ([the network](doc/bringup.md#the-web-pages)), and shows the propeller's mass,
-   weighed on the cell. Set up the experiment or keep the last setup.
+4. **Join the stand's Wi-Fi** with the screen's join code, the left one, then open its page with the
+   page's code, the right one ([the network](doc/bringup.md#the-web-pages)): this firmware has no
+   captive portal yet. The page shows the propeller's mass, weighed on the cell. Set up the
+   experiment or keep the last setup.
 5. **Press Start** ([an experiment](doc/protocol.md#an-experiment)).
 
 Nothing starts by itself: only Start, or `experiment start` on the console, starts an experiment.
@@ -66,10 +67,11 @@ off, and the board too unless a computer on its USB keeps it up.
 ## What it produces
 
 Each experiment is one folder on the card: its config.json with the setup, the telemetry, a row per
-dwell, the events, a WAV file per dwell and microphone and one of the vibration, and report.html,
-which opens offline and draws thrust, power and each microphone's level against measured RPM beside
-the base, and the differences ([data files](doc/protocol.md#data-files)). The experiments page packs
-any set into one ZIP for the detailed analysis on the host ([analysis.md](doc/analysis.md)).
+dwell, the events, and a WAV file per dwell and microphone and one of the vibration
+([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
+the host's analyzer turns it into report.html, which opens offline and draws thrust, power and each
+microphone's level against measured RPM beside the base, with the differences, and does the
+detailed analysis ([analysis.md](doc/analysis.md)).
 
 ## Safety
 

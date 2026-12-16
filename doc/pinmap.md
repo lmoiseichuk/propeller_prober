@@ -51,7 +51,7 @@ strapping pins
 tables 3-3 and 3-7), GPIO34 is read only with an eFuse never burnt, so the ESC may hold it at reset;
 GPIO36 is read only with BOOT held, and GPIO38 only with GPIO35 and GPIO36 both low, which the
 board's pull-up on GPIO36 (its R3) rules out while nothing pulls GPIO36 low at reset; GPIO35 is
-BOOT, read for its 5 s hold with its own pull-up on, the board's R24 not fitted: never loaded.
+BOOT, the board's R24 not fitted: never loaded.
 Spare: GPIO48, on the card's IO supply (only a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
 microphone), GPIO6, GPIO14 to GPIO19 and GPIO54 (Wi-Fi), GPIO24 and GPIO25 (USB) and GPIO39 to
 GPIO45 (the card).
@@ -263,8 +263,8 @@ microphones at most can share one. Here each has a bus of its own, so the three 
 5-pin socket on the perfboard (pins 1 to 5: SCK, WS, GND, 3V3, SD) takes its 5-core lead, each core
 to the module's pad of the same name (VCC for 3V3). Each module's L/R pad is tied to its GND pad on
 the module, which puts every microphone in the left slot of its bus and keeps the leads and the
-modules interchangeable; the table gives the default buses, which
-[config.json](protocol.md#configjson) can change. SD needs no resistor: the P4's internal pull-down
+modules interchangeable; the table gives the buses, fixed in this firmware whatever
+[config.json](protocol.md#configjson) says. SD needs no resistor: the P4's internal pull-down
 holds it outside the microphone's slot. Each lead is under 1 m, for the module's weak data output;
 if samples come back corrupted, try a shorter lead or a lower rate first, then 33 Ω in series with
 SCK and WS on the perfboard, where the jumpers from the P4 land.

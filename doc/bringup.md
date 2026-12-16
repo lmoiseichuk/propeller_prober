@@ -9,9 +9,9 @@ After the [first power-on](assembly.md#9-first-power-on) the board serves
 
 | Do | Expect | If not |
 |---|---|---|
-| Join the stand's network with the screen's join code ([below](#the-screen)), or by [its default name and passphrase](protocol.md#transport) | the home page opens by itself in a captive-portal window, a limited browser that may not download, and closing it in an experiment with no other page open stops the motor: work in a browser at [the stand's address](protocol.md#transport), which the screen's status shows | open that address in a browser; a phone that will not load the page needs its mobile data off |
+| Join the stand's network with the screen's join code, the left one ([below](#the-screen)), or by [its default name and passphrase](protocol.md#transport); then open the home page with the page's code, the right one, or at [the stand's address](protocol.md#transport), which the screen's status shows | the home page, in the phone's browser; the phone may say that the network has no internet, as this firmware has no captive portal yet | a phone that will not load the page needs its mobile data off |
 | On the device page, or with `wifi set` over USB ([protocol.md](protocol.md#commands)): a new name and passphrase, since the default one is public, and the channel, the transmit power or the address if needed | the settings kept on the board, never on the card, for its next start ([protocol.md](protocol.md#transport) says where, and that the network reaches nothing beyond the stand); until then the stand stays on the old network | — |
-| Restart the board, with Restart on the device page or by unplugging the charger and plugging it in again; join the new network with the screen's join code | the codes carry the new name and passphrase; the home page, at the address set | `wifi defaults` over USB, or [the BOOT button](protocol.md#transport) held while the board runs, brings the defaults back at the next start; held while it powers up, BOOT starts the chip's download mode instead |
+| Restart the board, with Restart on the device page or by unplugging the charger and plugging it in again; join the new network with the screen's join code | the codes carry the new name and passphrase; the home page, at the address set | `wifi defaults` over USB brings the defaults back at the next start ([protocol.md](protocol.md#transport)); the BOOT button does not, as this firmware does not read it yet: held while the board powers up, it starts the chip's download mode |
 
 ## The screen
 
@@ -29,9 +29,14 @@ The board needs the charger's current and a tested card; the procedures below th
 [config.json](protocol.md#configjson) with the ESC's settings, the calibration, the shunt, the wake
 probe's place, the room's pressure offset, the motor's resistance, the pole pairs, the lowest steady
 speed, the 5 V test, the loop's gains, the microphones' offsets, the vibration sensor's axes, the
-stand's modes, kv and the Wi-Fi heartbeat. **The charger's current** at each voltage it offers goes
-from its label into `charger_current_ma` on the device page: `arm` sets the stand's current and
-power limits from it ([protocol.md](protocol.md#the-supply)).
+stand's modes, kv and the Wi-Fi heartbeat. **By hand, for now:** the device page (Settings) and
+`set` change the parameters only, `save` writing the kept ones into config.json's `parameters`; its
+other members are typed into the file on a computer: Eject on the device page (or `card eject`),
+the file edited in a card reader, the card back in with the board unplugged, so that the next start
+reads it, and later `save`s keep them. **The charger's current** at each voltage it offers goes from
+its label into config.json's `charger_current_ma`, by hand, not into the device page's row of that
+name, which each arming replaces: `arm` sets the stand's current and power limits from it
+([protocol.md](protocol.md#the-supply)).
 
 **The console** is the Python tool on a computer's USB ([protocol.md](protocol.md#transport)), on
 the lead [pinmap.md](pinmap.md#the-host-usb-and-wi-fi) gives for the charger in or out; the same
@@ -67,7 +72,8 @@ which the `no_rotation` stop ([protocol.md](protocol.md#limits)) would take for 
 not turn; the beacon off, to keep the silence recordings silent; telemetry on a timer off, where
 offered, as the board asks for each packet ([pinmap.md](pinmap.md#the-esc-and-the-motor)); a
 current limit near the charger's current at 9 V, if offered. Write them, read them back, then the charger out and the leads back on
-their pins. **Leaves in config.json:** the version and these settings, on the device page.
+their pins. **Leaves in config.json:** the version and these settings, in its `esc` member, by hand
+([above](#before-the-first-run)).
 
 An unarmed AM32 ESC that gets no frame for 2 s restarts and plays its 0.6 s start-up tune at every
 start, so in `idle`, when the board sends no frames, it may chirp about every 2.6 s (computed from
@@ -103,13 +109,14 @@ reading, against which the board weighs the propeller ([protocol.md](protocol.md
 | `counts_per_gram`; `moving_mass_g` | 9,700-16,100, of either sign (computed from the cell's rated output, ±25 %, at the HX711's gain of 128); about 20 g, [stand.md](stand.md#the-motor-on-the-cell)'s estimate | far outside: another gain or channel, or a cell lead on the wrong pad; more than about 3 g off: something touches the free end, or a wire pulls |
 | Each `average` line's `deviation` | about 35 counts, the HX711's own noise ([readme.md](readme.md#what-each-sensor-resolves)) | more: a loose lead, the cell's lead near the phase leads, or the ribbon's traffic, which TOWER_I2C_SOCKET's plug out silences |
 | The pan as the cell weighs it, (P − A) ÷ `counts_per_gram`; the weight off, then on again | within about 0.1 g of its mass on the 0.01 g scale; `counts_per_gram` again within about 0.2 % | far off: a wrong m; a little: the cell still warming, or something touching the free end |
-| The setup page with no propeller on, then with one weighed first on the 0.01 g scale | a propeller of about 0 g, then of the scale's mass, each within the weighing's accuracy ([protocol.md](protocol.md#using-the-stand)) | far off: `empty_counts` not saved, or something touching the free end |
+| `average duration_ms=10000` with no propeller on, then again with one weighed first on the 0.01 g scale, each time reading the setup page's "Last weighed on the stand": the page weighs nothing itself, it shows the last `zero`'s, `average`'s or start's weighing | a propeller of about 0 g, then of the scale's mass, each within the weighing's accuracy ([protocol.md](protocol.md#using-the-stand)) | far off: something touching the free end; "The stand has not weighed yet" after a restart: the calibration not saved |
 
 The weight acts where thrust does, with the wires attached, so `counts_per_gram` takes in their
 share of the load as thrust does; calibrated on the bare cell, thrust would read low by that share.
 Its class matters little: the cell's repeatability and creep, about 0.1 % of 50 g, limit the result.
 Calibrate again after any change to the moving parts or the wires' routes. **Leaves in
-config.json:** the three numbers, the date, the weight's mass and the four averages.
+config.json:** the three numbers, with `save`; by hand ([above](#before-the-first-run)), in its
+`calibration` member, the date, the weight's mass and the four averages.
 
 ## The INA226's shunt
 
@@ -122,7 +129,7 @@ checks it ([First turns and stops](#first-turns-and-stops)). **Leaves in config.
 
 | Do | Expect | If not |
 |---|---|---|
-| The charger out, the board on a computer's USB, the cage off, the probe home in its socket: the mouth's place measured at the P+ barb's end, sleeve or not ([stand.md](stand.md#the-holder-the-cell-and-the-support)); `show telemetry=on`, then a gentle blow at the mouth from a hand's breadth | the place as stand.md gives it, or typed on the device page as `wake_radius_mm` and `wake_height_mm`; `wake_pa` rising with each breath and falling back; a hard blow pins it near +546 Pa, with a `wake_full_scale` warning, harmlessly | negative: the tube on P+, the barb opposite the "1", instead of on P-, at the "1" ([pinmap.md](pinmap.md#the-sdp810)); unchanged: the P- tube kinked or its end closed, so that no air passes the sensor; `-` with a `wake_silent` warning: the SDP810's lead or TOWER_I2C_SOCKET's plug |
+| The charger out, the board on a computer's USB, the cage off, the probe home in its socket: the mouth's place measured at the P+ barb's end, sleeve or not ([stand.md](stand.md#the-holder-the-cell-and-the-support)); `show telemetry=on`, then a gentle blow at the mouth from a hand's breadth | the place as stand.md gives it, or, by hand ([above](#before-the-first-run)), config.json's `stand.wake_radius_mm` and `stand.wake_height_mm` set to the place measured; `wake_pa` rising with each breath and falling back; a hard blow pins it near +546 Pa, with a `wake_full_scale` warning, harmlessly | negative: the tube on P+, the barb opposite the "1", instead of on P-, at the "1" ([pinmap.md](pinmap.md#the-sdp810)); unchanged: the P- tube kinked or its end closed, so that no air passes the sensor; `-` with a `wake_silent` warning: the SDP810's lead or TOWER_I2C_SOCKET's plug |
 
 ## The room's air
 
@@ -131,7 +138,7 @@ corrects the wake's reading ([protocol.md](protocol.md#analysis)) once the BMP28
 
 | Do | Expect | If not |
 |---|---|---|
-| `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly | within about 4 hPa: the station's less the reading, in Pa, typed on the device page as `room_pressure_offset_pa` | `-` with a `room_silent` warning: the SEN0253's lead on column 1; further off: a station's pressure not reduced to sea level, or the bench's height |
+| `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly | within about 4 hPa: the station's less the reading, in Pa, by hand ([above](#before-the-first-run)) as config.json's `calibration.room_pressure_offset_pa`, which the analyzer adds to the BMP280's pressure | `-` with a `room_silent` warning: the SEN0253's lead on column 1; further off: a station's pressure not reduced to sea level, or the bench's height |
 | `get room_temperature_c`, the charger in for 15 minutes, a thermometer in still air beside the cage at the propeller's height, outside the wall | within a few tenths of a degree | `-` with a `room_silent` warning: the SHT45's lead on column 2; further off: the sun or a draught on one of them, or the electronics' warm air reaching the SHT45's slot ([stand.md](stand.md#overview)) |
 | The oscilloscope on SCL at the I2C block, the INA226, the SEN0253 and the SHT45 on it | each rise, from 30 to 70 % of 3.3 V, under 1,000 ns | slower: a lower clock in the firmware, or the SEN0253's level shifter bridged on this 3.3 V-only board ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) |
 
@@ -145,7 +152,7 @@ low by `throttle_manual_max`; `set current_max_ma=1000` after each `arm` stops a
 
 | Do | Expect | If not |
 |---|---|---|
-| The charger out, MOTOR_PLUG latched: a bench supply set to 1 V and 1 A across each pair of the ESC's motor pads, a meter's millivolts on the same two pads | the three alike, about 400 mV (an estimate): their mean, in ohms at 1 A, typed on the device page as `resistance_ohm` | one higher: a poor contact in the plug or a joint |
+| The charger out, MOTOR_PLUG latched: a bench supply set to 1 V and 1 A across each pair of the ESC's motor pads, a meter's millivolts on the same two pads | the three alike, about 400 mV (an estimate): their mean, in ohms at 1 A, by hand ([above](#before-the-first-run)) as config.json's `motor.resistance_ohm` | one higher: a poor contact in the plug or a joint |
 | Plug the charger in ten times, a few seconds apart | each time the voltmeter at 9 V, the ESC's tones once, no second set within about a second (later repeats, about every 2.6 s, are AM32 without frames: [the ESC's settings](#the-escs-settings)), and `supply_setting_v=9` in the `status` line | a second set within a second, a lower voltage or a restart: the trigger does not reach its setting with the ESC's capacitor on the rail ([the fix](pinmap.md#power)) |
 | `status` | `state=idle`; `supply_mv` at the charger's voltage; `current_ma` about 15-40, the ESC's idle current (an estimate) | no voltage: the INA226's wiring; ten times the current: the module's R100 still on; negative: its IN+ and IN- swapped |
 | `arm` | `ok arm`; after `show telemetry=on status=on`, `good_replies` about 50 in each `telemetry` line, `bad_replies` near 0; in each line too, `esc_temperature_c` near the room's temperature and `esc_voltage_mv` within a few hundred millivolts of `supply_mv` | `esc_silent`: the DShot lead, then, if frames leave and no reply decodes, the pull-up of [pinmap.md](pinmap.md#the-esc-and-the-motor); `supply`: no setting matches the voltage; the `esc_` values `-` and an `esc_telemetry_silent` warning: the telemetry lead on row 34, or its return |
@@ -154,7 +161,7 @@ low by `throttle_manual_max`; `set current_max_ma=1000` after each `arm` stops a
 | With the charger out, tape a light thread to the support so that its free end rests on the bell; the cage home, the charger in, the motor at that speed | the thread dragged counter-clockwise seen from above, through the lid, the way a usual propeller turns ([stand.md](stand.md#the-propeller-mount)) | the other way: "Reversed" ticked at [the ESC's settings](#the-escs-settings), then this row again |
 | `stop` | `stop` with `reason=client value=usb`; the motor coasting, `supply_mv` steady; `arm` accepted at once: a client's own stop needs no inspection | it brakes, or the voltage rises: [the ESC's settings](#the-escs-settings) |
 | The big red STOP on a phone's page, then the Escape key on a laptop's | each time a `stop` naming that page's client, the motor coasting | go no further |
-| The Python tool closed | a `heartbeat` stop after `heartbeat_usb_ms` | go no further |
+| The heartbeats stopped with the motor turning: `tools/console.py <port> --seconds 12 --mute-heartbeat-after 8 arm "set current_max_ma=1000" "throttle value=<n>"`, n a throttle that turns the motor (the tool closed with Ctrl-C, or at the end of its commands, sends `stop` and `disarm` first: a `client` stop, not this one) | a `heartbeat` stop just over `heartbeat_usb_ms` after the last heartbeat, before the tool's own closing `stop` | go no further |
 | `disarm` | the ESC's own failsafe stops the motor once the frames stop: note how long it takes | it runs on: the board's last resort cannot work ([protocol.md](protocol.md#a-stop)) |
 | With the charger out, MOTOR_PLUG parted, all three phases open; the charger in, `arm`, `throttle value=40` | a `no_rotation` stop about 0.6 s after the throttle rises, nothing turning; `arm` then answers `inspection_needed` until the charger is unplugged; the charger out, the plug joined again | no stop within a second: go no further |
 | The charger unplugged | the motor coasts and the board restarts; with the charger back, nothing turns until `arm` | go no further |
@@ -162,7 +169,8 @@ low by `throttle_manual_max`; `set current_max_ma=1000` after each `arm` stops a
 | Before a setting above 9 V is first used: the ten plug-ins again at it | as at 9 V, and the alarm: a banner on every page, `above_9v` among the flags | a trip: [the fix](pinmap.md#power); no alarm: go no further |
 | The 5 V setting, below the ESC's rated range: the charger out, the trigger's switches at 5 V, a plain lead, which 5 V allows, the charger in; `arm`, then `throttle value=40` up to `throttle_manual_max`; the plain lead out before 9 V again | the voltmeter near 5 V; the motor turning steadily, or the ESC refusing to arm or cutting out (a `no_rotation` stop follows, as AM32 answers frames before it arms; `esc_silent` if it restarts): note it as `runs_at_5_v` | — |
 
-**Leaves in config.json:** `resistance_ohm` and `runs_at_5_v`.
+**Leaves in config.json**, by hand ([above](#before-the-first-run)): `motor.resistance_ohm` and
+`motor.runs_at_5_v`, yes or no.
 
 ## The pole count
 
@@ -178,8 +186,9 @@ line that moves with the throttle; for two blades, pole pairs = 2 × electrical 
 Expect the same whole number at every throttle within 1 %, most likely 7, half the magnets seen
 through the bell, and the thrust positive. A ratio that drifts: a motor tone taken for the blades';
 twice or half the expected count: another order of the tone; thrust negative: the direction or the
-propeller upside down. `set pole_pairs=<n>` and `save`, again after any change to the motor or the
-ESC. **Leaves in config.json:** `pole_pairs` and its check; the lowest steady speed, now in RPM.
+propeller upside down. `stop` and `disarm`, then `set pole_pairs=<n>` and `save`, again after any
+change to the motor or the ESC. **Leaves in config.json:** `pole_pairs` and its check; the lowest
+steady speed, now in RPM.
 
 ## The speed loop
 
@@ -193,21 +202,22 @@ back down.
 |---|---|---|
 | Each step | settled ([the settle test](protocol.md#steps)) in about 5 s with little overshoot | it swings: halve `kp`; it creeps: raise `ki`; it starts far off: kv is far from the motor's |
 | Every step up to the cap | no `throttle_limited` among the `status` line's flags; no restart | the flag: a low voltage, or kv far above the motor's; a restart: a lower `ramp_up_rpm_per_s` |
-| The ceiling: disarmed, `set throttle_margin=0.8`; `arm`, `speed rpm=<the cap>`; afterwards `throttle_margin` back to its default | the throttle held at `throttle_max`, `throttle_limited` among the flags, the speed near 0.8 times the cap | the speed at the cap: there is no ceiling: go no further |
+| The ceiling: disarmed, `set throttle_margin=0.8`; `arm`, `speed rpm=<the cap>`; afterwards `speed rpm=0` and `disarm`, then `throttle_margin` back to its default | the throttle held at `throttle_max`, `throttle_limited` among the flags, the speed near 0.8 times the cap | the speed at the cap: there is no ceiling: go no further |
 
 `save` keeps the gains. **Leaves in config.json:** `kp` and `ki`.
 
 ## The microphones
 
-That each microphone records cleanly at its [place](stand.md#the-microphones-places), on the bus
-config.json gives it, how the three differ in sensitivity, and that the lamps in the cage light.
+That each microphone records cleanly at its [place](stand.md#the-microphones-places), on its bus,
+fixed in this firmware as [pinmap.md](pinmap.md#the-microphones) wires them, how the three differ in
+sensitivity, and that the lamps in the cage light.
 Recordings land in the card's `manual/`, where the Python tool fetches them with `file get`.
 
 | Do | Expect | If not |
 |---|---|---|
 | The charger in, every plug in | MIC_TOP_LAMP, MIC_PLANE_LAMP, MIC_BOTTOM_LAMP and SDP810_LAMP lit alike, each by the part it shows; with its plug out, each is dark | one dark, or clearly dimmer than the others, with its plug in: a supply core broken on its lead (a microphone's clocks then feed it through the chip), the plug, or the LED the wrong way round |
-| `record id=31 duration_ms=2000` | `recorded` with `dropped=0`, then `saved` with `files=4`: three of 288,512 bytes and the vibration's, about 30 kB | dropped frames: the firmware; a position missing: `microphones` or `microphone_buses` in config.json |
-| Fingers snapped by each microphone in turn, during `record id=32 duration_ms=10000` | a clean signal, loudest in that position's file | silence: that microphone's lead or socket; loudest in another's file: two plugs swapped, or `microphone_buses`; spikes: the lead ([pinmap.md](pinmap.md#the-microphones)) |
+| `record id=31 duration_ms=2000` | `recorded` with `dropped=0`, then `saved` with `files=4`: three of 288,512 bytes and the vibration's, about 30 kB | dropped frames: the firmware; a position missing: `microphones`, or a `microphone` or `audio_overrun` warning naming it (a kept microphone whose bus is not running refuses the whole `record`, and `probe` says why); `files=3`, the three microphones' files whole: the vibration sensor not streaming, which its `vibration_silent` warning, given once, at boot when the sensor is missing, has already told ([the vibration sensor](#the-vibration-sensor)) |
+| Fingers snapped by each microphone in turn, during `record id=32 duration_ms=10000` | a clean signal, loudest in that position's file | silence: that microphone's lead or socket; loudest in another's file: two plugs swapped at the sockets; spikes: the lead ([pinmap.md](pinmap.md#the-microphones)) |
 | `record id=33 duration_ms=10000`, the motor still and the ESC unarmed; the A-weighted levels from the analyzer | between the microphones' own 33 dB(A) ([readme.md](readme.md#what-each-sensor-resolves)) and the room's level, the three within a few dB | far below: the conversion; all about 6 dB off: one bit misaligned; one high: a faulty module |
 | `listen`, the motor still and the ESC unarmed | `ok listen` with a level for each microphone, between the microphones' own 33 dB(A) and the room's | `-` for one: `probe` says why; far from the analyzer's for `record id=33`, the room as it was: the board's own A-weighted levels |
 | The board on a plain lead with `wifi off`, then, after `wifi on`, on the charger with a page open: each time `average duration_ms=10000` and 10 s recorded | the cell's `deviation` about 35 counts both times; no comb of lines 9.77 Hz apart, the access point's beacons | the comb, or more noise with the radio on: a lower `power_dbm`; more noise on the charger: the Mini360 further from the HX711 and the leads |
@@ -220,7 +230,10 @@ socket of its new place, so that each place keeps its bus; record 10 s; swap bac
 in the two places' level difference is the microphones' difference, within
 [±3 dB](readme.md#what-each-sensor-resolves) and within a few tenths of a dB on a repeat; more: a
 faulty module or a blocked port. The third against the first the same way. **Leaves in
-config.json:** the offsets, and `microphone_buses` if changed.
+config.json**, by hand ([above](#before-the-first-run)): the offsets, as
+`calibration.microphone_offsets_db`, `{"top": <dB>, "plane": <dB>, "bottom": <dB>}`. The board's
+own levels do not take them off yet, only the analyzer does, so its check of points.csv's levels
+finds each off by its microphone's offset until the firmware reads them.
 
 ## The vibration sensor
 
@@ -231,9 +244,9 @@ analyzer and the oscilloscope at TOWER_I2C_SOCKET on the perfboard.
 | Do | Expect | If not |
 |---|---|---|
 | The charger in | the QMI8658C among the screen's boot checks; no `vibration_silent` warning after `boot`; telemetry's `vibration_mg` a number, not `-` | the ribbon, TOWER_I2C_SOCKET's plug or the order of its cores ([pinmap.md](pinmap.md#the-qmi8658c)) |
-| The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6A or 0x6B, which ADO's level and the chip's version pick (the firmware tries both) and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under 65 µs ([protocol.md](protocol.md#analysis)) | no bursts: the ribbon's SDA or SCL; longer gaps: the firmware's I2C driver |
+| The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6A or 0x6B, which ADO's level and the chip's version pick (the firmware tries both) and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under about 46 µs at 1,880 samples/s, 62 µs at 1,793.6 and 38 µs at 1,974, with the SDP810's reads (computed; [protocol.md](protocol.md#analysis)), the rate as the vibration file's header gives it | no bursts: the ribbon's SDA or SCL; longer gaps: the firmware's I2C driver |
 | The oscilloscope on SDA and SCL, the SDP810 streaming | each rise, from 30 to 70 % of 3.3 V, under fast mode's 300 ns, near [pinmap.md](pinmap.md#the-qmi8658c)'s estimate; the real SCL frequency, noted | slower: the 2.2 kΩ pull-ups at TOWER_I2C_SOCKET |
-| A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis, more in z, with a peak near the vertical mode, if the bench shakes; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat under the seat ([stand.md](stand.md#the-holder-the-cell-and-the-support)), or `vibration_axes` in config.json not `-x,y,-z`, as mounted |
+| A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis, more in z, with a peak near the vertical mode, if the bench shakes; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat under the seat, or not mounted parts down with its pins towards the holder as [stand.md](stand.md#the-holder-the-cell-and-the-support) has it: the firmware writes the stand's axes as `-x,y,-z`, whatever config.json's `vibration_axes` says |
 
 ## The tap test
 
@@ -250,44 +263,50 @@ pencil three or four times, a second apart, while recording; read the spectrum j
 
 ## The first baseline
 
-The whole chain on the motor alone: it measures kv and becomes the first propeller's base. On the
+The whole chain on the motor alone: its points give kv, which this firmware does not work out yet
+(the kv row below), and it becomes the first propeller's base. On the
 setup page, a new experiment with nothing on the shaft, a baseline, at 9 V: start at 1.2 times the
 lowest steady speed, top as high as the page accepts ([protocol.md](protocol.md#points)), 1,500 RPM
 steps, down leg offset by half a step.
 
 | Check | Expect | If not |
 |---|---|---|
-| The run page through the sweep | every point settled, most in about 5 s; no `zero_drift`; thrust near zero; power rising with speed; `supply_mv` steady, the down legs too | unsettled: [the speed loop](#the-speed-loop); `zero_drift`: the motor's warmth, or a lead moved; thrust rising with speed: the bell's draught on the cell, or a touch; the voltage rising: the ESC brakes, or a slower `ramp_down_rpm_per_s` |
+| The run page through the sweep, and a console with `show status=on`, attached before Start, as opening the USB port can reset the board, or over telnet | every point settled, most in about 5 s; no `event kind=zero_drift`, points.csv's `zero_after` rows unflagged; thrust near zero; power rising with speed; the status lines' `supply_mv`, the home page's Voltage, steady, the down legs too | unsettled: [the speed loop](#the-speed-loop); `zero_drift`: the motor's warmth, or a lead moved; thrust rising with speed: the bell's draught on the cell, or a touch; the voltage rising: the ESC brakes, or a slower `ramp_down_rpm_per_s` |
 | The logic analyzer on the display's CS, DC, SCK and SDI through a dwell | no activity inside the dwell's window; a redraw before it | a redraw inside: the firmware |
 | points.csv's `cell_deviation` | near the motor-still value, about 35 counts | rising with speed: the phase leads near the cell's lead |
-| kv, which the baseline sets | within about 10 % of the motor's rating | 12-17 % off: the pole count |
+| kv, which this firmware does not measure yet: [protocol.md](protocol.md#the-base)'s slope worked out from the baseline's points.csv (`rpm`, `supply_v`) and telemetry.csv (`throttle` over each dwell's window), then `set kv=<value>` and `save` | within about 10 % of the motor's rating | 12-17 % off: the pole count |
 | The files | a WAV file for every dwell and position, a vibration file for every dwell, and both for each silence; no `card_error` | [the card](#before-the-first-run) |
-| The ZIP from the experiments page, timed, with `average duration_ms=10000` and 10 s recorded meanwhile | about 940 KB/s ([protocol.md](protocol.md#download)); the deviation and the spectra as with the radio idle | well under it, about 500 KB/s or less: a weak signal, or take the card to a reader; more noise: a lower `power_dbm` |
+| The ZIP from the experiments page, timed | about 940 KB/s ([protocol.md](protocol.md#download)) | well under it, about 500 KB/s or less: a weak signal, or take the card to a reader |
 | The analyzer on the ZIP | its check of the board's means passes ([analysis.md](analysis.md#the-analyzer)) | the board's numbers are not trusted until they agree |
 | `clients` | each page's `longest_gap_ms` under 1,000 | longer: a busy channel, or a device's power saving |
 | The motor, the charger out | warm, not hot | over about 50 °C: longer pauses between runs |
 
 `set heartbeat_wifi_ms=<three times the longest gap>`, within its [range](protocol.md#parameters),
-then `save`. **Leaves in the device's config.json:** `kv` with `kv_source`, and `heartbeat_wifi_ms`.
+then `save`. **Leaves in the device's config.json:** `kv`, with `kv_source` beside it in
+`parameters` set to the baseline's id by hand ([above](#before-the-first-run)), and
+`heartbeat_wifi_ms`.
 
 ## The watch
 
 The watch's rules, the inspection after its stops and the pages' link-loss stops, tried on the motor
 alone before a propeller turns in an experiment, in short baselines with dwells near 10,000 RPM. The
-console is attached before each that uses `trip` ([protocol.md](protocol.md#transport)).
+console is attached before each that uses `trip` ([protocol.md](protocol.md#transport)). `trip` is
+not in this firmware yet (it answers `unknown_command`): the rows that use it are the plan until it
+is.
 
 | Do | Expect | If not |
 |---|---|---|
-| `trip rule=watch_power` in a dwell ([protocol.md](protocol.md#commands)) | `stop` with `reason=trip value=watch_power`; zero throttle in the next frame; the speed falling with `supply_mv` flat; the recording written as it stands; the run page's red banner | the motor brakes: [the ESC's settings](#the-escs-settings) |
+| `trip rule=watch_power` in a dwell ([protocol.md](protocol.md#commands)), not in this firmware yet (it answers `unknown_command`) | `stop` with `reason=trip value=watch_power`; zero throttle in the next frame; the speed falling with `supply_mv` flat; the recording written as it stands; the run page's red banner | the motor brakes: [the ESC's settings](#the-escs-settings) |
 | `experiment retry` | refused, `inspection_needed`; then `experiment retry inspected=yes` accepted, as is the page's Retry once its confirmation is given | accepted without: go no further |
-| `trip rule=watch_sound`, then `trip rule=watch_speed`, each after a retry | each a stop naming its rule | — |
-| A trip, then the charger unplugged and plugged in again | the board boots with the experiment `interrupted`; Retry on the experiments page asks for the inspection, then continues it from that sweep | Retry without the confirmation: go no further |
+| `trip rule=watch_sound`, then `trip rule=watch_speed`, each after a retry, not in this firmware yet | each a stop naming its rule | — |
+| A trip, not in this firmware yet, then the charger unplugged and plugged in again | the board boots with the experiment `interrupted`; Retry on the run page ("Retry the interrupted experiment ...") asks for the inspection, then continues it from that sweep | Retry without the confirmation: go no further |
 | The console detached and one page open: close it | a `heartbeat` stop at once | it runs on: go no further |
 | Lock the phone, or carry it out of range | a `heartbeat` stop within `heartbeat_wifi_ms` | it runs on: go no further |
 | The page in a background tab | no stop | that browser does not answer the board's pings in the background: use another |
-| The headroom, after [the cage's effect](#the-cages-effect): points.csv over the baseline's and the first propeller's sweeps | each rule's largest excursion at a point under about half its band | find the cause before widening a band, on the setup page or with `set` and `save` |
+| The headroom, after [the cage's effect](#the-cages-effect): points.csv over the baseline's and the first propeller's sweeps | each rule's largest excursion at a point under about half its band | find the cause before widening a band, on the device page (Settings) or with `set` and `save` |
 
-`trip rule=watch_thrust` comes in the cage's effect, the rule being off on the motor alone.
+`trip rule=watch_thrust`, not in this firmware yet either, comes in the cage's effect, the rule
+being off on the motor alone.
 **Leaves in config.json:** any threshold changed. Again after a change to the ESC or the firmware.
 
 ## The cage's effect
@@ -298,9 +317,9 @@ adapter shows a slip; the rules of [readme.md](readme.md#safety) hold throughout
 
 | Experiment | Expect | If not |
 |---|---|---|
-| The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
-| The same with the cage lifted off and set beside the base, its microphones unplugged (a `microphone_silent` warning each, and no sound watch), the first as its base; nobody near, the operator on the pages out of the rotor plane | the report's thrust and power deltas: the cage's effect, the same in every run of one diameter | — |
-| The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the setup page, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,600 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
+| The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry (`trip` not in this firmware yet) | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
+| The same with the cage lifted off and set beside the base, its microphones unplugged (a `microphone_silent` warning each, and no sound watch), the first as its base; nobody near, the operator on the pages out of the rotor plane | the analyzer's thrust and power deltas to the base ([analysis.md](analysis.md#the-analyzer)): the cage's effect, the same in every run of one diameter | — |
+| The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the device page (Settings, its Parameters list, or `set range_percent=30` on a console) before Start, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after, the same way | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,600 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
 | The first experiment's setup again, three sweeps, no trip; in one dwell, a cup set over P-'s hood for a few seconds, `show telemetry=on` | points.csv's `wake_pa` within about ±0.5 Pa at the zeros, positive and rising with speed at every dwell; in the analyzer, its ratio to the average loading ([analysis.md](analysis.md#thrust-and-efficiency)) the same from sweep to sweep within a few percent; telemetry's `wake_pa` with no step under the cup; no `i2c` warning or `i2c_error` flag | a zero off: a draught at P-'s hood; negative: the tube on the wrong barb; near zero throughout: the probe lifted out, the P- tube kinked or its end sealed, or the mouth out of the wake; a drifting ratio: a leak at the P- barb, or the probe not home in its socket; a step under the cup: the cage's outflow reaches P-, so turn the hood's opening away; an `i2c` warning: the SDP810's lead too near the phase leads, or a poor joint on it |
 
 **Leaves in the device's config.json:** nothing; the experiments and their reports stay on the card.

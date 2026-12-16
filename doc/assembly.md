@@ -293,7 +293,11 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
   about 1.00 kΩ across S+ and S-, the cell's bridge through the splice; nothing to the shield.
 - **Check:** the board on a computer's USB, the charger out: a little under 3.3 V across E+ and E-.
 - **Check:** each pin of the tower's I2C plug reads 0 Ω to its pad on the module and on the SDP810,
-  and to no other; plugged in, the board on USB as above: SDP810_LAMP lit, SDA and SCL at 3.2-3.3 V.
+  and to no other; plugged in, the board on USB as above: SDP810_LAMP lit; SDA and SCL at 3.2-3.3 V
+  while no firmware drives the bus, the board not yet flashed or started in its download mode, BOOT
+  held while the USB goes in. With the stand's firmware running, its polls of the vibration sensor
+  keep the bus busy most of the time and a meter reads about 2 V on SDA and SCL: the check is then
+  the console's, no `vibration_silent` or `wake_silent` warning after the `boot` line.
 
 ## 8. The microphones' leads
 
@@ -327,7 +331,9 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 2. Put the perfboard onto its four tall posts, its jumpers already on the IO board's pins.
 3. With the charger out and a computer on the board's USB, flash the firmware.
 4. Unplug the USB and plug the charger into the trigger.
-5. Scan the screen's join code with a phone; the page opens ([protocol.md](protocol.md#the-screen)).
+5. Scan the screen's join code, the left one, with a phone, which joins the stand's Wi-Fi, then the
+   page's code beside it, which opens the home page ([protocol.md](protocol.md#the-screen)); a phone
+   that will not load the page needs its mobile data off ([bring-up](bringup.md#the-web-pages)).
 
 - **Check:** the perfboard set on its posts, 30 mm over the IO board, leaves 25 mm or more of the IO
   board's I2C-block end out: the USB-C sockets, BOOT, the card slot and the power block at hand, the

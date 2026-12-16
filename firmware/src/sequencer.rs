@@ -1,15 +1,15 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **The experiment on the board** (doc/protocol.md, "An experiment", "Commands", the
-//! `experiment` rows, "Points", "Steps", "A stop", "After a stop or a reset"): its setup --
-//! `experiment new`, `set`, `draft`, `check`, `list` -- and its run -- `experiment start`,
-//! `state`, `points`, `retry`, `end` and `note` -- on the rules of the experiment crate
-//! (crates/experiment). The crate holds every rule -- the fields and their ranges (its `draft`),
-//! the findings, the plan and the setup page's limits (its `check`), the run's step machine (its
-//! `sequence`), the simulated motor (its `plant`), the rows, the names and the files (its
-//! `record`, `files` and `json`) -- and this module writes none of them again: it keeps the draft
-//! and the run, hands the crate the board's facts, and carries out what the crate orders with
-//! calls the firmware has. The experiment's folder is the journal's (crate::journal).
+//! `experiment` rows and `trip`'s, "Points", "Steps", "A stop", "After a stop or a reset"): its
+//! setup -- `experiment new`, `set`, `draft`, `check`, `list` -- and its run -- `experiment
+//! start`, `state`, `points`, `retry`, `end` and `note`, and the console's `trip` -- on the rules
+//! of the experiment crate (crates/experiment). The crate holds every rule -- the fields and their
+//! ranges (its `draft`), the findings, the plan and the setup page's limits (its `check`), the
+//! run's step machine (its `sequence`), the simulated motor (its `plant`), the rows, the names and
+//! the files (its `record`, `files` and `json`) -- and this module writes none of them again: it
+//! keeps the draft and the run, hands the crate the board's facts, and carries out what the crate
+//! orders with calls the firmware has. The experiment's folder is the journal's (crate::journal).
 //!
 //! **Why "sequencer"**: a crate and a module of one name hide each other from the crate's root,
 //! so with the crate called `experiment`, this module may not be `experiment.rs`.
@@ -65,9 +65,10 @@
 //! refuses such an arming itself while the switch is off.
 //!
 //! **Stops, waiting, Retry and End**: every stop -- a client's, the heartbeat's, a limit's, a rule
-//! of the watch's -- is the motor's, counted there; the step machine sees the count move and the
-//! run waits, `event kind=stopped` carrying the banner. `experiment retry` and `experiment end`
-//! hand their orders to the next pass, where the motor and the recorder are lent; `experiment
+//! of the watch's, `trip`'s -- is the motor's, counted there; the step machine sees the count move
+//! and the run waits, `event kind=stopped` carrying the banner. `experiment retry`, `experiment
+//! end` and the console's `trip` hand their orders to the next pass, where the motor and the
+//! recorder are lent, so each is answered before its orders are carried out; `experiment
 //! retry id=<id>` reads an interrupted experiment back from the card and resumes it, refused
 //! while the board records with other microphones' buses or offsets, or other vibration axes,
 //! than it ran with (journal.rs; the crate's `members::resume_refusal`). **The card
@@ -104,7 +105,7 @@ use experiment::supply::{self, Second};
 use experiment::{
     draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Listened, Microphone, MotorSeen,
     MotorState, Observed, Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord, RoomRead, RunParameters, RunStatus, Save, Setup,
-    SpeedSample, Telemetry, WaitReason, Window,
+    SpeedSample, Telemetry, WaitReason, WatchRule, Window,
 };
 
 use crate::config::{self, Config};
@@ -393,8 +394,8 @@ struct Run {
     redraw: bool,
     /// The room's reads seen, to tell a new one.
     room_reads: u32,
-    /// **Orders a command gave** -- Retry's, End's -- carried out at the next pass's start, where
-    /// the motor and the recorder are lent: a pass later, about a millisecond.
+    /// **Orders a command gave** -- Retry's, End's, `trip`'s -- carried out at the next pass's
+    /// start, where the motor and the recorder are lent: a pass later, about a millisecond.
     deferred: Vec<Order>,
     /// Retry heard `inspected=yes`: the motor's inspection latch is cleared before its arming.
     confirm_inspection: bool,
@@ -1516,6 +1517,48 @@ impl Sequencer {
         }
         run.deferred = orders;
         answer("end", "");
+    }
+
+    /// **`trip rule=<rule>`** (protocol.md, "Commands"; bringup.md, "The watch"): for bring-up, a
+    /// rule of the watch fired by hand in a dwell, with every consequence of its own firing -- the
+    /// crate's `trip`: the stop `trip` with the rule as its value, the dwell kept to its end and
+    /// flagged `aborted`, `event kind=stopped` with the banner, the run waiting for Retry or End,
+    /// and the propeller's inspection asked, by the run's stops and by the motor's latch alike
+    /// (motor.rs, `Motor::stop`). Its orders are carried out at the next pass, as Retry's and
+    /// End's are: `ok trip` first, the `stop` line a pass later. A console command of its own, not
+    /// an `experiment` sub-command: its replies name `trip`, where [`answer`] and [`refuse`] would
+    /// name `experiment trip`.
+    pub fn trip(&mut self, rule: WatchRule) {
+        if self.starting.is_some() || self.resuming.is_some() {
+            lines::error("trip", "busy", "the experiment's folder is still being made or read: trip in a dwell once it runs");
+            return;
+        }
+        // `let ... else`: the run inside the `Option`, lent mutably by `as_mut`, or the refusal
+        // and out.
+        let Some(run) = self.run.as_mut() else {
+            lines::error("trip", "not_armed", "trip acts in an experiment's dwell, while the watch is armed: no experiment runs or waits");
+            return;
+        };
+        if !run.deferred.is_empty() {
+            lines::error("trip", "busy", "the last command's orders are still being carried out");
+            return;
+        }
+        // A run closing its files is past every dwell, and its passes carry out no more orders
+        // (`Run::pass` closes the files first): refused here, whatever the step machine would
+        // answer.
+        if run.ended.is_some() {
+            lines::error("trip", "not_armed", "trip acts in a dwell, while the watch is armed: the experiment is over");
+            return;
+        }
+        // Anywhere else but a dwell with the watch armed -- the silence, a settle, waiting -- the
+        // crate answers `not_armed` in its own words and changes nothing.
+        match run.sequence.trip(rule, lines::now_us()) {
+            Ok(orders) => {
+                run.deferred = orders;
+                lines::ok("trip", "");
+            }
+            Err(refusal) => lines::error("trip", refusal.code, &refusal.text),
+        }
     }
 
     /// **`experiment note text=<text>`**: an operator's note in the experiment's events.csv. While

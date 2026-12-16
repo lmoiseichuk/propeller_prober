@@ -174,7 +174,7 @@ settled points; this firmware does not work it out yet: the analyzer does
 | the current above `current_max_ma` for 200 ms | `current_high` | mA |
 | the power at the ESC above `power_hard_limit_w` for 200 ms: the hard limit | `power_high` | W |
 | in an experiment, the last live client lost ([Transport](#transport), Liveness), judged while it runs, in its silence too, the ESC still unarmed, but not in the silence after, the ESC disarmed and nothing left to arm, and not while it waits; under manual control, no line from the USB console for `heartbeat_usb_ms` | `heartbeat` | ms since the last sign of life; 0 when the connection closed |
-| a rule of the watch, or `trip` at bring-up, not in this firmware yet ([Commands](#commands)) | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed`; `trip` | the excursion, signed: %, or dB for sound; for `trip`, the rule fired |
+| a rule of the watch, or `trip` at bring-up ([Commands](#commands)) | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed`; `trip` | the excursion, signed: %, or dB for sound; for `trip`, the rule fired |
 | a client's stop: the page's STOP button or the Escape key, or `stop` on the console | `client` | the client: `usb`, `browser1` ... |
 
 AM32 reports zero speed while it is not turning the motor; with a throttle but no back-EMF it steps
@@ -243,7 +243,9 @@ config.json saying every sweep done, Retry by id records the silence after alone
 again and the ESC never armed, or is done at once if that was kept too. Retry by id asks for the
 inspection after a stop that needs one, as Retry does, and always for a run that is not a dry run
 and was in a sweep, not yet in its silence after, as the board cannot know what reset it; a dry
-run turned nothing.
+run turned nothing. A stop reaches config.json, where Retry by id reads it, once the window under
+way at it, if any, has run to its end and been kept: reset before then, a dry run is resumed with
+no inspection asked for that stop.
 
 ## The supply
 
@@ -513,8 +515,8 @@ One reply each, after any `item`, `check` or `file_data` lines: `ok <command> [k
 `error <command> code=<code> text=<words>`, the code from its row, `syntax` or `unknown_command`.
 An `experiment` command's reply and error name its sub-command, `ok experiment check ...` and
 `error experiment check code=no_draft text=...`, as replies carry no request's id.
-**USB**: refused from a browser (`usb_only`) and, except `trip` (not in this firmware yet), in an
-experiment (`experiment_running`). **In an experiment**, from Start until its last file is closed, every
+**USB**: refused from a browser (`usb_only`) and, except `trip`, in an experiment
+(`experiment_running`). **In an experiment**, from Start until its last file is closed, every
 command that would write the card or the flash, read the card, talk on the internal bus, run the
 microphones' buses, change the screen or pause the stand's network answers `experiment_running` as
 well: `set`, `save`, `config set`, `restart`, `probe`, `listen`, `scan`, `screen test`, `file`,
@@ -528,7 +530,7 @@ answers and moves no clock.
 | `throttle value=<n>` **USB** | open-loop throttle, 0 to `throttle_manual_max` DShot steps, for bring-up; the loop is off until the next `speed` | `ok throttle value=<n>`; `bad_argument`, `not_armed`, `stopped` |
 | `zero duration_ms=<ms>`, `average duration_ms=<ms>` **USB** | averages the cell over 100-60,000 ms, the motor still and the ESC disarmed; `zero` keeps the mean as the zero, as the board does at boot | an `average` line, then `ok zero` or `ok average`; `armed`, `bad_argument` (the duration outside 100-60,000 ms), `busy` (a zero or an average runs, a recording runs or its files are being written, a download from the card runs, the card still mounting, config.json being read, or a restart waits), `hx711_late` (no cell sample in the window, its `average` line with `mean=-`: a zero leaves the zero as it was) |
 | `record id=<n> duration_ms=<ms>` **USB** | records the kept microphones and the vibration sensor for 100-30,000 ms into `manual/<id>_<position>.wav` and `manual/<id>_vibration.wav`; the id 1-65,535 | `ok record id=<n>`, then `recorded` and `saved` lines; `exists`, `busy` (a recording runs or its files are being written, a listen runs, a zero or an average runs, config.json is being read or written, which may change the buses and the axes in use, a download from the card runs, the card is still mounting, or a restart waits), `no_card`, `card_full`, `bad_argument` (the id or duration out of range, no microphone kept, a kept microphone's bus not running), `no_memory` (no PSRAM for recordings) |
-| `trip rule=<rule>` **USB** | not in this firmware yet (it answers `unknown_command`); in a dwell, for bring-up: fires a rule of the watch with every consequence ([bringup.md](bringup.md#the-watch)) | a `stop` line, then `ok trip`; `not_armed` |
+| `trip rule=<rule>` **USB** | in a dwell, for bring-up: fires a rule of the watch with every consequence, the inspection it asks for included ([bringup.md](bringup.md#the-watch)), carried out at the next pass | `ok trip`, then the `stop` line at the next pass; `not_armed` (no experiment, or not in a dwell with the watch armed), `busy` (the experiment's folder still being made or read, or the last command's orders still being carried out) |
 | `wifi set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address>`, any of them; `wifi status`; `restart` | keeps the network's settings for the next restart ([Transport](#transport)); the settings in use, and whether a restart is pending; closes the files and restarts the board, once a recording or its files' writing has ended and the card's queued work is done | `ok wifi set name=<name> channel=<n> power_dbm=<n> address=<address>`, the passphrase never shown or logged; `ok wifi status name=<name> channel=<n> power_dbm=<n> address=<address> restart_pending=<yes\|no>`, and while a restart is pending the settings kept for it, `kept_name= kept_channel= kept_power_dbm= kept_address= passphrase_changes=<yes\|no>`; `ok restart`, then a `boot` line; `bad_argument`, `armed`, `experiment_running` |
 | `wifi scan [from=<n>] [to=<n>] [duration_s=<n>]` | listens on channels `from` to `to` (1-11, all by default) for `duration_s` in all (2-60 s, 11 by default), at most 1.5 s on each, back on its own channel between them, and names the quietest: the load is the power of every network heard, weighed by how far its signal reaches into the channel (the OFDM mask: 2, 6, 20 and 28 dB down at 1 to 4 channels). It hears only networks that beacon, never ESP-NOW or Bluetooth: keep a channel they use out of the range. Answered when the scan ends; browsers are not lost for its silence | an `item channel channel=<n> networks=<n> strongest_dbm=<x\|-> load_dbm=<x\|->` line each, then `ok wifi scan quietest=<n> current=<n> networks=<n> duration_ms=<n>`; `armed`, `refused`, `bad_argument` |
 | `wifi defaults` **USB**; `wifi on` **USB**; `wifi off` **USB** | the default settings, for the next restart; the Wi-Fi on, or off, kept across restarts until `wifi on`, the stand then on USB alone | `ok wifi defaults`; `ok wifi on`; `ok wifi off`; `armed`, as each writes the board's flash, which would hold up the frames to the ESC |

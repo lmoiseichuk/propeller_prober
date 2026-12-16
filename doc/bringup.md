@@ -285,6 +285,11 @@ setup page, a new experiment with nothing on the shaft, a baseline, at 9 V: star
 lowest steady speed, top as high as the page accepts ([protocol.md](protocol.md#points)), 1,500 RPM
 steps, down leg offset by half a step.
 
+**Real runs first.** This firmware runs every step in a dry run alone until real runs are switched on
+for the first runs with the motor and the cell (`REAL_RUNS` in firmware/src/sequencer.rs, then a
+flash; [protocol.md](protocol.md#steps)): until then a baseline that is not a dry run records its
+silence and ends. This section, [the watch](#the-watch) and the cage's effect need them on.
+
 | Check | Expect | If not |
 |---|---|---|
 | The run page through the sweep, and a console with `show status=on`, attached before Start, as opening the USB port can reset the board, or over telnet | every point settled, most in about 5 s; no `event kind=zero_drift`, points.csv's `zero_after` rows unflagged; thrust near zero; power rising with speed; the status lines' `supply_mv`, the home page's Voltage, steady, the down legs too | unsettled: [the speed loop](#the-speed-loop); `zero_drift`: the motor's warmth, or a lead moved; thrust rising with speed: the bell's draught on the cell, or a touch; the voltage rising: the ESC brakes, or a slower `ramp_down_rpm_per_s` |
@@ -306,23 +311,23 @@ beside `kv`, the baseline's id as `parameters.kv_source`, on the device page's c
 
 The watch's rules, the inspection after its stops and the pages' link-loss stops, tried on the motor
 alone before a propeller turns in an experiment, in short baselines with dwells near 10,000 RPM. The
-console is attached before each that uses `trip` ([protocol.md](protocol.md#transport)). `trip` is
-not in this firmware yet (it answers `unknown_command`): the rows that use it are the plan until it
-is.
+console is attached before each that uses `trip` ([protocol.md](protocol.md#transport)). The rows
+below need real runs, which this firmware has off until the first runs with the motor and the cell
+([protocol.md](protocol.md#steps)): until then a baseline that is not a dry run ends after its
+silence, and `trip` answers `not_armed`.
 
 | Do | Expect | If not |
 |---|---|---|
-| `trip rule=watch_power` in a dwell ([protocol.md](protocol.md#commands)), not in this firmware yet (it answers `unknown_command`) | `stop` with `reason=trip value=watch_power`; zero throttle in the next frame; the speed falling with `supply_mv` flat; the recording written as it stands; the run page's red banner | the motor brakes: [the ESC's settings](#the-escs-settings) |
+| `trip rule=watch_power` in a dwell ([protocol.md](protocol.md#commands)) | `stop` with `reason=trip value=watch_power`; zero throttle in the next frame; the speed falling with `supply_mv` flat; the recording written as it stands; the run page's red banner | the motor brakes: [the ESC's settings](#the-escs-settings) |
 | `experiment retry` | refused, `inspection_needed`; then `experiment retry inspected=yes` accepted, as is the page's Retry once its confirmation is given | accepted without: go no further |
-| `trip rule=watch_sound`, then `trip rule=watch_speed`, each after a retry, not in this firmware yet | each a stop naming its rule | — |
-| A trip, not in this firmware yet, then the charger unplugged and plugged in again | the board boots with the experiment `interrupted`; Retry on the run page ("Retry the interrupted experiment ...") asks for the inspection, then continues it from that sweep | Retry without the confirmation: go no further |
+| `trip rule=watch_sound`, then `trip rule=watch_speed`, each after a retry | each a stop naming its rule | — |
+| A trip, then the charger unplugged and plugged in again | the board boots with the experiment `interrupted`; Retry on the run page ("Retry the interrupted experiment ...") asks for the inspection, then continues it from that sweep | Retry without the confirmation: go no further |
 | The console detached and one page open: close it | a `heartbeat` stop at once | it runs on: go no further |
 | Lock the phone, or carry it out of range | a `heartbeat` stop within `heartbeat_wifi_ms` | it runs on: go no further |
 | The page in a background tab | no stop | that browser does not answer the board's pings in the background: use another |
 | The headroom, after [the cage's effect](#the-cages-effect): points.csv over the baseline's and the first propeller's sweeps | each rule's largest excursion at a point under about half its band | find the cause before widening a band, on the device page (Settings) or with `set` and `save` |
 
-`trip rule=watch_thrust`, not in this firmware yet either, comes in the cage's effect, the rule
-being off on the motor alone.
+`trip rule=watch_thrust` comes in the cage's effect, the rule being off on the motor alone.
 **Leaves in config.json:** any threshold changed. Again after a change to the ESC or the firmware.
 
 ## The cage's effect
@@ -333,7 +338,7 @@ adapter shows a slip; the rules of [readme.md](readme.md#safety) hold throughout
 
 | Experiment | Expect | If not |
 |---|---|---|
-| The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry (`trip` not in this firmware yet) | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
+| The cage home, 9 V, the first baseline as base, a top low enough that the unloaded speed the throttle ceiling allows stays under the propeller's strength limit, as the setup page shows (for 100 mm, 12,000 RPM at most); `trip rule=watch_thrust` in one dwell, then Retry | thrust positive and within ±50 % of [readme.md](readme.md#ranges-and-expected-numbers)'s numbers; every point settled; in the analyzer, the once-per-revolution tone within 6 dB of the baseline's and the bottom microphone like the others below a few hundred hertz | unsettled: tune `kp` and `ki` again under load; a louder tone: balance the propeller again; broadband noise at the bottom microphone, growing fast with speed: wind on its port, so a thicker foam cap |
 | The same with the cage lifted off and set beside the base, its microphones unplugged (a `microphone_silent` warning each, and no sound watch), the first as its base; nobody near, the operator on the pages out of the rotor plane | the analyzer's thrust and power deltas to the base ([analysis.md](analysis.md#the-analyzer)): the cage's effect, the same in every run of one diameter | — |
 | The cage home, the same top as above (for 100 mm, 12,000 RPM at most), `range_percent` at 30 on the device page (Settings, its Parameters list, or `set range_percent=30` on a console) before Start, if `moving_mass_g` is under about 24 g (a heavier assembly passes 30 % at rest, or turns above this top: then the power rule alone); then again with `power_soft_percent` at 25 instead (about 6.8 W at 9 V with a 3 A charger, near 11,000-11,700 RPM by [readme.md](readme.md#ranges-and-expected-numbers)'s model); each back to its default after, the same way | the up leg turns once the thrust passes the moving mass plus 30 g, near 11,600 RPM (an estimate), then once the power passes the soft limit; the down leg goes on, and the page and the report name the limit | a stop, or a leg that climbs past a point whose thrust in points.csv passed the moving mass plus 30 g, or whose power passed the soft limit: the firmware |
 | The first experiment's setup again, three sweeps, no trip; in one dwell, a cup set over P-'s hood for a few seconds, `show telemetry=on` | points.csv's `wake_pa` within about ±0.5 Pa at the zeros, positive and rising with speed at every dwell; in the analyzer, its ratio to the average loading ([analysis.md](analysis.md#thrust-and-efficiency)) the same from sweep to sweep within a few percent; telemetry's `wake_pa` with no step under the cup; no `i2c` warning or `i2c_error` flag | a zero off: a draught at P-'s hood; negative: the tube on the wrong barb; near zero throughout: the probe lifted out, the P- tube kinked or its end sealed, or the mouth out of the wake; a drifting ratio: a leak at the P- barb, or the probe not home in its socket; a step under the cup: the cage's outflow reaches P-, so turn the hood's opening away; an `i2c` warning: the SDP810's lead too near the phase leads, or a poor joint on it |

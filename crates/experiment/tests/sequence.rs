@@ -1110,6 +1110,79 @@ fn trip_acts_in_a_dwell_only_and_its_stop_counts_once() {
     }
 }
 
+/// Whether the watch is armed, as the status line's `watch_armed` flag says.
+fn watch_armed(driver: &Driver) -> bool {
+    driver
+        .sequence
+        .status(driver.now_us)
+        .flags
+        .contains(Flag::WatchArmed)
+}
+
+/// **A `trip` refused `not_armed`**, in the crate's words, which the firmware's `trip` passes on:
+/// the run's state, phase and stops as they were.
+fn assert_trip_refused(driver: &mut Driver) {
+    let state = driver.sequence.state();
+    let phase = driver.sequence.phase();
+    let stops = driver.sequence.stops().len();
+    match driver.sequence.trip(WatchRule::Power, driver.now_us) {
+        Err(refusal) => {
+            assert_eq!(refusal.code, "not_armed");
+            assert_eq!(
+                refusal.text,
+                "trip acts in a dwell, while the watch is armed"
+            );
+        }
+        Ok(orders) => panic!("tripped at {}: {orders:?}", driver.now_us),
+    }
+    assert_eq!(driver.sequence.state(), state);
+    assert_eq!(driver.sequence.phase(), phase);
+    assert_eq!(driver.sequence.stops().len(), stops);
+}
+
+/// **`trip` in a dwell is refused while its watch is not armed, and once the run has ended**: the
+/// dwell's window ordered but not yet started, the watch only seeding; the window past its end,
+/// the watch disarmed and its row still to come; and after End. Refused, a trip changes nothing:
+/// the dwell starts and arms its watch all the same, and is kept whole, not `aborted`.
+#[test]
+fn trip_is_refused_in_a_dwell_without_its_watch_and_once_ended() {
+    let mut driver = Driver::new();
+    // The first dwell's step: its window ordered, not yet started.
+    driver.until_phase(10 * 60 * SECOND_US, Some(Phase::Dwell));
+    assert!(!watch_armed(&driver));
+    assert_trip_refused(&mut driver);
+    let window = driver.run_into_dwell(1);
+    assert!(watch_armed(&driver));
+    // Past the window's end, in the pass that reaches it: disarmed, the row not yet written.
+    while driver.now_us < window.end_us {
+        driver.pass();
+    }
+    assert_eq!(driver.sequence.phase(), Some(Phase::Dwell));
+    assert!(!watch_armed(&driver));
+    assert_trip_refused(&mut driver);
+    // The dwell's row, once its recordings are back: whole.
+    let until_us = driver.now_us + SECOND_US;
+    let mut kept = None;
+    while kept.is_none() && driver.now_us < until_us {
+        driver.pass();
+        for row in driver.rows() {
+            if row.window == window {
+                kept = Some(row);
+            }
+        }
+    }
+    match kept {
+        Some(row) => assert!(!row.flags.contains(Flag::Aborted), "{:?}", row.flags),
+        None => panic!("the dwell's row was not kept"),
+    }
+    // Ended by End on the way to the next point.
+    for order in driver.sequence.end("usb", driver.now_us) {
+        driver.carry_out(&order);
+    }
+    assert_eq!(driver.sequence.state(), ExperimentState::Ended);
+    assert_trip_refused(&mut driver);
+}
+
 /// **End in the silence**: the client's stop, disarmed, ended at once; the silence's recording
 /// runs to its end, kept `aborted`; then config.json, the flush and the marker; the card
 /// released.

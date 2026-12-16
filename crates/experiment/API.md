@@ -70,9 +70,10 @@ The firmware's sequencer.rs holds a `Sequence` and calls `Sequence::pass` once a
 with an `Observed`, carrying out each `Order` with a call it already has. In a dry run it routes
 `Order::Speed` to a `Plant` instead of the ESC (armed at zero throttle only), stops the plant at
 every stop and at `Order::Disarm` (`Plant::stop`), and reports the plant's speed in
-`Observed::speed` and its target and set point in `MotorSeen`. The orders `retry` and `end` answer
-are carried out at the next pass, where the motor is lent; and the card stays held from Start to
-the run's last file, waiting included, so the firmware takes no `HoldCard` or `ReleaseCard`.
+`Observed::speed` and its target and set point in `MotorSeen`. The orders `retry`, `end` and `trip`
+answer are carried out at the next pass, where the motor is lent, so the console's `ok trip` comes
+before the `stop` line; and the card stays held from Start to the run's last file, waiting
+included, so the firmware takes no `HoldCard` or `ReleaseCard`.
 tests/dry_run.rs drives a dry run wired that way, and prints its lines. journal.rs writes the rows with
 record.rs's printing, names files with files.rs, and writes config.json with json.rs, its
 experiment's members from the sequence's readers (`setup`, `config_state`, `progress`, `stops`,
@@ -512,8 +513,12 @@ kept), Retry by id (the earlier stops kept and their inspection confirmed, the w
 after the last sweep, the silence after alone, or done at once), a reset at ten moments, three of
 them after the last sweep's zero after, resumed from what the card held with no file name written
 and no recording numbered twice, End (the motor disarmed once still, the card held again; in the
-silence after, every sweep run), the heartbeat (not judged in the silence after), a refused speed,
-a coast whose replies stop, the watch's samples at a dwell's two edges, a dwell's microphone of
+silence after, every sweep run), `trip` (only in a dwell whose watch is armed: `not_armed` in the
+silence, a settle, a dwell before its window starts or after it ends, while waiting and once over;
+in a dwell the stop naming the rule, recorded once, the dwell kept `aborted` and the inspection
+asked; in a dry run's dwell carried out a pass later, as the firmware defers it), the heartbeat
+(not judged in the silence after), a refused speed, a coast whose replies stop, the watch's
+samples at a dwell's two edges, a dwell's microphone of
 zeros, a page never drawn with passes off the half second's grid; the supply moved from the
 experiment's voltage: ending the run in the silence (its recording kept, `aborted`; no arming;
 Retry refused), turned down at the arming before any speed or zero, while it waits (3 s after the

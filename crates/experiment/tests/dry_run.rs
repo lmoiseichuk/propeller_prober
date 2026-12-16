@@ -3,7 +3,7 @@
 //! **A dry run as the firmware wires it** (protocol.md, "The dry run"; firmware/src/sequencer.rs
 //! and motor.rs): the step machine driven as the board's sequencer drives it, so that the whole
 //! run -- the silence, the arming, the zeros, the ramps, settles and dwells, the turn, the end --
-//! and its stops, Retry and End are proven on the desktop before the bench.
+//! and its stops, Retry, End and `trip` are proven on the desktop before the bench.
 //!
 //! **The bench is the firmware's run in miniature.** The ESC is kept as motor.rs keeps it for a
 //! dry run: armed at zero throttle only, its throttle 0 at every pass, a stop counted in any state
@@ -14,10 +14,10 @@
 //! Every speed the step machine orders goes to the simulated motor (`Plant`), never to the ESC;
 //! the speed the rules read is the plant's at each telemetry record's moment, while frames go to
 //! the ESC; telemetry stays real -- the ESC's own zero speed and its idle draw. The orders of
-//! Retry and End are carried out at the next pass, as sequencer.rs defers them to where the motor
-//! is lent; the card stays held from Start to the end, the step machine's release while it waits
-//! not taken; a card writing at 6 MB/s, a display drawing a page in 40 ms, a recorder handing a
-//! window's recordings back 30 ms after its end.
+//! Retry, End and `trip` are carried out at the next pass, as sequencer.rs defers them to where
+//! the motor is lent; the card stays held from Start to the end, the step machine's release while
+//! it waits not taken; a card writing at 6 MB/s, a display drawing a page in 40 ms, a recorder
+//! handing a window's recordings back 30 ms after its end.
 //!
 //! **The supply reads 9 V throughout**, the run's voltage, unless a test turns the switches: a dry
 //! run's ESC is never given a throttle, so the guard on the voltage judges it all through.
@@ -45,7 +45,7 @@ use experiment::supply::{self, Second};
 use experiment::{
     ExperimentState, Flag, MotorSeen, MotorState, Observed, Order, Phase, Position, RecordingsBack,
     Refusal, RoomNoiseRecord, RunParameters, RunStatus, Save, Setup, SoundLevel, SpeedSample, Stop,
-    StopReason, Telemetry, WaitReason, Window, WindowKind,
+    StopReason, Telemetry, WaitReason, WatchRule, Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -272,7 +272,7 @@ struct Board {
     parameters: RunParameters,
     plant: Plant,
     esc: Esc,
-    /// Retry's and End's orders, carried out at the next pass.
+    /// Retry's, End's and `trip`'s orders, carried out at the next pass.
     deferred: Vec<Order>,
     /// The ESC's stops as the run last saw them, and an arming refused, for the next pass.
     stops_seen: u32,
@@ -721,6 +721,25 @@ impl Board {
         self.deferred = self.sequence.end(client, self.now_us);
     }
 
+    /// **`trip rule=<rule>`**, its orders deferred to the next pass, as sequencer.rs defers them:
+    /// the board answers `ok trip` at once, and its `stop` line comes a pass later.
+    fn trip(&mut self, rule: WatchRule) -> Result<(), Refusal> {
+        let orders = self.sequence.trip(rule, self.now_us)?;
+        self.deferred = orders;
+        Ok(())
+    }
+
+    /// Every line printed that holds `words`.
+    fn lines_with(&self, words: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for line in &self.lines {
+            if line.contains(words) {
+                found.push(line.clone());
+            }
+        }
+        found
+    }
+
     /// Every dwell line printed.
     fn dwell_lines(&self) -> Vec<&String> {
         let mut found = Vec::new();
@@ -979,6 +998,171 @@ fn a_limit_stop_asks_for_the_inspection() {
     for zero_only in &board.zero_only_asked {
         assert!(*zero_only);
     }
+}
+
+/// **The banner of the trip below**: the rule fired, the point's target and where the run was,
+/// then the inspection asked.
+const TRIP_BANNER: &str = "Stopped by trip: watch_power fired at 4,000 RPM, sweep 1, up leg, \
+                           point 2. Unplug the charger to inspect the propeller.";
+
+/// **A `trip` refused `not_armed`**, in the crate's words, which the firmware passes on: nothing
+/// deferred, the run as it was.
+fn assert_trip_refused(board: &mut Board) {
+    let state = board.sequence.state();
+    let phase = board.phase();
+    match board.trip(WatchRule::Power) {
+        Err(refusal) => {
+            assert_eq!(refusal.code, "not_armed");
+            assert_eq!(
+                refusal.text,
+                "trip acts in a dwell, while the watch is armed"
+            );
+        }
+        Ok(()) => panic!("tripped at {}", board.now_us),
+    }
+    assert!(board.deferred.is_empty());
+    assert_eq!(board.sequence.state(), state);
+    assert_eq!(board.phase(), phase);
+}
+
+/// The points.csv row of the window recorded as `recording`, once kept.
+fn row_of(board: &Board, recording: u32) -> Option<experiment::PointsRow> {
+    for order in &board.orders {
+        if let Order::PointsRow(row) = order {
+            if row.window.recording == Some(recording) {
+                return Some(*row);
+            }
+        }
+    }
+    None
+}
+
+/// **`trip rule=watch_power` in a dry run's dwell, as the firmware carries it out** (protocol.md,
+/// `trip`; bringup.md, "The watch"): `not_armed` in the silence, the ESC still unarmed, and in a
+/// settle; in point 2's dwell, its watch armed, answered at once and carried out at the next pass
+/// -- the `stop` line `reason=trip value=watch_power`, the ESC stopped and the simulated motor
+/// coasting, `event kind=stopped` with the banner asking for the inspection, the run waiting, a
+/// second trip `not_armed`. The dwell runs to its end and is kept, its row and its `dwell` line
+/// `aborted`, its files saved; the stop is recorded once, though the ESC counts it a pass after
+/// the step machine. Retry is refused `inspection_needed`, then taken with `inspected=yes`, and
+/// the run goes on to its end, every arming at zero throttle only.
+#[test]
+fn a_trip_in_a_dry_runs_dwell_stops_it_with_every_consequence() {
+    let mut board = Board::new(short_dry_run(), false);
+    let in_silence = board.run_until(30 * SECOND_US, |board| {
+        board.phase() == Some(Phase::Silence) && board.sequence.recording() == Some(1)
+    });
+    assert!(in_silence);
+    assert_eq!(board.esc.state, MotorState::Idle);
+    assert_trip_refused(&mut board);
+    let settling = board.run_until(5 * 60 * SECOND_US, |board| {
+        board.phase() == Some(Phase::Settle)
+    });
+    assert!(settling);
+    assert_trip_refused(&mut board);
+    // Point 2's dwell, its window started and its watch armed.
+    let armed = board.run_until(5 * 60 * SECOND_US, |board| {
+        let status = board.sequence.status(board.now_us);
+        board.phase() == Some(Phase::Dwell)
+            && status.point == Some(2)
+            && status.flags.contains(Flag::WatchArmed)
+    });
+    assert!(armed);
+    let dwell = match board.sequence.recording() {
+        Some(recording) => recording,
+        None => panic!("no recording in the dwell"),
+    };
+    if let Err(refusal) = board.trip(WatchRule::Power) {
+        panic!("{refusal:?}");
+    }
+    // Answered, nothing carried out yet: the `stop` line follows `ok trip`, a pass later.
+    assert!(board.lines_with("stop time_us=").is_empty());
+    assert_eq!(board.esc.state, MotorState::Armed);
+    board.pass();
+    let stop_lines = board.lines_with("stop time_us=");
+    assert_eq!(stop_lines.len(), 1, "{stop_lines:?}");
+    assert!(
+        stop_lines[0].ends_with("reason=trip value=watch_power"),
+        "{}",
+        stop_lines[0]
+    );
+    assert_eq!(board.esc.state, MotorState::Stopped);
+    assert_eq!(board.plant.target_rpm(), 0.0);
+    let stopped = board.lines_with("kind=stopped");
+    assert_eq!(stopped.len(), 1, "{stopped:?}");
+    assert!(
+        stopped[0].ends_with(&format!("kind=stopped text={TRIP_BANNER}")),
+        "{}",
+        stopped[0]
+    );
+    assert_eq!(board.sequence.state(), ExperimentState::Waiting);
+    match board.sequence.banner() {
+        Some(banner) => assert_eq!(banner, TRIP_BANNER),
+        None => panic!("no banner"),
+    }
+    assert_trip_refused(&mut board);
+    // The dwell runs to its end and is kept, `aborted`, the run waiting all the while.
+    let until_us = board.now_us + 30 * SECOND_US;
+    let mut kept = None;
+    while kept.is_none() && board.now_us < until_us {
+        board.pass();
+        kept = row_of(&board, dwell);
+    }
+    match kept {
+        Some(row) => assert!(row.flags.contains(Flag::Aborted), "{:?}", row.flags),
+        None => panic!("the dwell's row was not kept"),
+    }
+    let mut saved = false;
+    for order in &board.orders {
+        if let Order::Save(save) = order {
+            if save.window.recording == Some(dwell) {
+                saved = true;
+            }
+        }
+    }
+    assert!(saved);
+    assert_eq!(board.sequence.state(), ExperimentState::Waiting);
+    assert!(
+        board.plant.speed_rpm() < 100.0,
+        "{}",
+        board.plant.speed_rpm()
+    );
+    // One stop, the trip's, asking for the inspection.
+    let stops = board.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    match &stops[0].why {
+        WaitReason::Stopped(stop) => {
+            assert_eq!(stop.reason, StopReason::Trip);
+            assert_eq!(stop.value, "watch_power");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(experiment::sequence::inspection_needed(stops));
+    match board.retry_when_kept(false) {
+        Err(refusal) => assert_eq!(refusal.code, "inspection_needed"),
+        Ok(()) => panic!("retried without the inspection"),
+    }
+    if let Err(refusal) = board.retry(true) {
+        panic!("{refusal:?}");
+    }
+    board.pass();
+    assert_eq!(board.lines_with("kind=inspected").len(), 1);
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    for zero_only in &board.zero_only_asked {
+        assert!(*zero_only);
+    }
+    // Two dwells before the trip, point 2's aborted; the sweep's five again after Retry.
+    let dwells = board.dwell_lines();
+    assert_eq!(dwells.len(), 7);
+    let mut aborted = 0;
+    for line in &dwells {
+        if line.contains("aborted") {
+            aborted += 1;
+        }
+    }
+    assert_eq!(aborted, 1);
+    assert_trip_refused(&mut board);
 }
 
 /// Whether the silence after records: every sweep done and a recording under way.

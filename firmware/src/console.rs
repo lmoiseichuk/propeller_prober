@@ -18,7 +18,7 @@
 //! it prints goes to that client alone (lines.rs), the `stop`, `warning`,
 //! `event` and `dwell` lines aside, which go to all; an answer that comes
 //! later, from a pass or a card job, carries its asker with it. Each client
-//! has its own `show`; manual motor control and `record` are the USB
+//! has its own `show`; manual motor control, `record` and `trip` are the USB
 //! console's alone (`usb_only`).
 //!
 //! **The telemetry record, every period**: built whether a client shows the
@@ -38,7 +38,7 @@ use std::time::Instant;
 
 use experiment::members;
 use experiment::supply::{self, matching_setting, SwitchWatch};
-use experiment::{Clock, Direction, Flag, StopReason, Telemetry};
+use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
 use terminal::Command;
 
 use crate::cache_guard;
@@ -77,10 +77,15 @@ static RESTART_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 const CARD_PART: &str = "card";
 
 /// The commands only the USB console may give (protocol.md, "Commands", the
-/// ones marked USB): manual motor control, `record`, and the cell's `zero`
-/// and `average`. A browser's is answered `usb_only`. `wifi defaults`, `on`
-/// and `off` are checked by the `wifi` command itself.
-const USB_ONLY: [&str; 7] = ["arm", "disarm", "speed", "throttle", "record", "zero", "average"];
+/// ones marked USB): manual motor control, `record`, the cell's `zero` and
+/// `average`, and `trip`, which stops an experiment's dwell as a rule of the
+/// watch would. A browser's, or a telnet console's, is answered `usb_only`.
+/// `wifi defaults`, `on` and `off` are checked by the `wifi` command itself.
+const USB_ONLY: [&str; 8] = ["arm", "disarm", "speed", "throttle", "record", "zero", "average", "trip"];
+
+/// **`trip`'s argument**, for `help` and its `syntax` error: one of the
+/// watch's four rules, as the experiment crate's `WatchRule` words them.
+const TRIP_USAGE: &str = "rule=<watch_thrust|watch_power|watch_sound|watch_speed>";
 
 /// How often the browsers' sessions are looked at: their `client` events,
 /// the liveness rule and `link_full`.
@@ -662,8 +667,12 @@ impl Stand {
             lines::ok("help", "");
             return;
         }
-        // Manual motor control and recording: the USB console's alone
-        // (protocol.md, "Clients").
+        // Manual motor control, recording and `trip`: the USB console's alone
+        // (protocol.md, "Clients"). Asked before the experiment's own gate
+        // below, so that a browser's manual control or recording is answered
+        // `usb_only` in an experiment too, never `experiment_running`; `trip`,
+        // which that gate lets through, is `usb_only` from a browser in either
+        // order.
         if matches!(self.asker, Asker::Browser(_)) && USB_ONLY.contains(&word) {
             lines::error(word, "usb_only", "the USB console's alone");
             return;
@@ -1856,7 +1865,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 29] = [
+static COMMANDS: [Command<Stand>; 30] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -1869,6 +1878,12 @@ static COMMANDS: [Command<Stand>; 29] = [
     ),
     command("zero", "duration_ms=<ms>", "the cell's mean over 100-60000 ms, the motor still, kept as its zero (USB)", zero),
     command("average", "duration_ms=<ms>", "the cell's mean over 100-60000 ms, the motor still (USB)", average),
+    command(
+        "trip",
+        TRIP_USAGE,
+        "in an experiment's dwell, for bring-up: fires a rule of the watch with every consequence, its stop at the next pass (USB)",
+        trip,
+    ),
     command("stop", "", "stop the motor: zero throttle, it coasts", stop),
     command("probe", "[part]", "each part's self-test: only the problems are listed", probe),
     command(
@@ -3050,6 +3065,31 @@ fn experiment(stand: &mut Stand, rest: &str) {
     stand.sequencer.command(rest, &context);
 }
 
+/// **`trip rule=<rule>`** (protocol.md, "Commands"; bringup.md, "The watch"):
+/// for bring-up, a rule of the watch fired by hand in an experiment's dwell,
+/// with every consequence of its own firing (sequencer.rs, `trip`), answered
+/// `ok trip` at once and its `stop` line a pass later. The USB console's alone
+/// ([`USB_ONLY`]), and the one such command an experiment lets through
+/// ([`refused_in_an_experiment`]), as it acts only in one.
+fn trip(stand: &mut Stand, rest: &str) {
+    // Exactly one field, `rule=`, naming one of the four rules. `as_slice`
+    // lends the fields as a slice, which a *slice pattern* can match:
+    // `[("rule", word)]` is a list of exactly one pair whose key is `rule`,
+    // `word` bound to its value; any other list falls to `_`.
+    let rule = match lines::fields(rest) {
+        Some(fields) => match fields.as_slice() {
+            [("rule", word)] => WatchRule::from_word(word),
+            _ => None,
+        },
+        None => None,
+    };
+    let Some(rule) = rule else {
+        lines::error("trip", "syntax", &format!("trip {TRIP_USAGE}"));
+        return;
+    };
+    stand.sequencer.trip(rule);
+}
+
 /// **Whether a command waits for the experiment's end** (protocol.md,
 /// "Commands"): the USB console's manual control and recordings, all but
 /// `trip`; and every command that would write the card or the flash, read the
@@ -3067,6 +3107,9 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
     };
     match word {
         "arm" | "disarm" | "speed" | "throttle" | "record" | "zero" | "average" => true,
+        // The one USB console's command an experiment lets through: it acts
+        // only in an experiment's dwell, and the sequencer refuses it elsewhere.
+        "trip" => false,
         "set" | "save" | "restart" | "probe" | "listen" | "scan" | "screen" | "file" => true,
         "card" | "wifi" => second != "status",
         "config" => second == "set",

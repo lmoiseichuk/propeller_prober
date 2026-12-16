@@ -198,6 +198,46 @@ pub struct Switches {
     pub setting_v: Option<u32>,
 }
 
+/// **The BOOT held screen**: while the board's BOOT button is held, the seconds left until the
+/// Wi-Fi defaults come back; at the end of the 5 s, what came of them (pages/boot_held.rs).
+///
+/// An enum, so that the screen is one of the three and never a count with an outcome beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootHeld {
+    /// BOOT held: the seconds left, 5 at the press and 1 in the last second.
+    Counting { seconds_left: u32 },
+    /// The 5 s are done: the defaults are back, for the next restart.
+    Done,
+    /// The 5 s are done, and the defaults did not come back: why.
+    Refused(Refusal),
+}
+
+/// **Why the Wi-Fi defaults did not come back** at the end of a BOOT hold: the refusals of `wifi
+/// defaults`, whose work the hold is, each with its words on the screen
+/// ([`pages::boot_held::reason`]), so that the preview measures every one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// An experiment runs, and owns the flash until its end: `experiment_running`.
+    Experiment,
+    /// The motor is armed, and a write to the flash would hold up its frames: `armed`.
+    Armed,
+    /// A recording runs, or its files are looked for or written, or a zero or an average runs:
+    /// `busy`.
+    Busy,
+    /// The flash did not take them: `nvs`.
+    Flash,
+}
+
+impl Refusal {
+    /// Every refusal, for the tests and the preview.
+    pub const ALL: [Refusal; 4] = [
+        Refusal::Experiment,
+        Refusal::Armed,
+        Refusal::Busy,
+        Refusal::Flash,
+    ];
+}
+
 /// **Which screen**, and what it shows.
 ///
 /// An `enum` whose variants carry data: `Page::Run(run)` is a page that *is* the run screen and
@@ -220,8 +260,9 @@ pub enum Page<'a> {
     Stopped { banner: &'a str },
     /// The PD trigger's switches, from a change of the supply until 30 s after the last.
     Switches(Switches),
-    /// The BOOT button held: the seconds left until the Wi-Fi defaults come back.
-    BootHeld { seconds_left: u32 },
+    /// The BOOT button held: the seconds left until the Wi-Fi defaults come back, then what came
+    /// of them.
+    BootHeld(BootHeld),
 }
 
 /// **What the screen shows**: a page, and whether the supply is above 9 V -- the voltage held at

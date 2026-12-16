@@ -54,10 +54,11 @@ level, and compares the experiment with a base, any saved experiment
 2. **Close the cage** over the stand, twist it home and plug each microphone in by its label.
 3. **Plug in the charger**: the voltmeter shows the trigger's voltage, the lamps in the cage light,
    the board boots and the ESC plays its tones; the screen shows the logo, then two codes.
-4. **Join the stand's Wi-Fi** with the screen's join code, the left one, then open its page with the
-   page's code, the right one ([the network](doc/bringup.md#the-web-pages)): this firmware has no
-   captive portal yet. The page shows the propeller's mass, weighed on the cell. Set up the
-   experiment or keep the last setup.
+4. **Join the stand's Wi-Fi** with the screen's join code, the left one: its page opens by itself in
+   a captive-portal window, a limited browser, so for an experiment open the address the screen then
+   shows, `http://192.168.71.1/` with the defaults, in a browser
+   ([the network](doc/bringup.md#the-web-pages)). The page shows the propeller's mass, weighed on
+   the cell. Set up the experiment or keep the last setup.
 5. **Press Start** ([an experiment](doc/protocol.md#an-experiment)).
 
 Nothing starts by itself: only Start, or `experiment start` on the console, starts an experiment.
@@ -154,12 +155,13 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
 with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
-draws the same on the board and in a desktop preview. Two of the firmware's files that need no
-ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs and
-parameters.rs there as they are, and checks config.json's rules -- the buses, offsets and axes an
-experiment's config.json records, read back as Retry by id reads them, the defaults a `save`
-writes, and `config set`'s writer. The shared pieces come from the `garden` submodule: clone with
-`--recurse-submodules`, or run `git submodule update --init`.
+draws the same on the board and in a desktop preview. Four of the firmware's files that need no
+ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs,
+parameters.rs, captive.rs and boot_button.rs there as they are, and checks config.json's rules --
+the buses, offsets and axes an experiment's config.json records, read back as Retry by id reads
+them, the defaults a `save` writes, and `config set`'s writer -- the captive portal's DNS answer
+and redirect, and the BOOT button's 5 s hold. The shared pieces come from the `garden` submodule:
+clone with `--recurse-submodules`, or run `git submodule update --init`.
 
 ```
 tools/flash.sh <port>                    # build, then write the bootloader, the table and the app
@@ -168,7 +170,7 @@ telnet 192.168.71.1                      # the same console over the stand's Wi-
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
-cd crates/firmware_host && cargo test    # the firmware's config.rs on the desktop: config.json's rules
+cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT
 tools/analyze.py <pack.zip|folder|wav> ... --out analysis   # the host's analysis: report.html, CSV, JSON
 cd tools && python3 -B -m unittest test_analyze             # the analyzer, on fake_experiment.py's runs
 ```

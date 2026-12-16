@@ -44,7 +44,7 @@ use experiment::supply;
 use mipidsi::models::ILI9341Rgb565;
 use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
-use screen::{Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen, Switches, BAND_ROWS, HEIGHT, WIDTH};
+use screen::{BootHeld, Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen, Switches, BAND_ROWS, HEIGHT, WIDTH};
 
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
@@ -177,6 +177,15 @@ pub struct SwitchesShown {
     pub setting_v: Option<u32>,
 }
 
+/// **The BOOT held page's contents** (crates/screen, `BootHeld`): the seconds left of the BOOT
+/// button's 5 s hold, then what came of it (console.rs, boot_button.rs).
+#[derive(Clone, PartialEq)]
+pub struct BootHeldShown {
+    pub held: BootHeld,
+    /// The supply's voltage held at rest, in mV, for the band above 9 V.
+    pub rest_mv: Option<f32>,
+}
+
 /// What the main loop asks the display to show.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
@@ -193,6 +202,9 @@ pub enum Shown {
     /// The PD trigger's switches, while someone sets them, in place of the
     /// codes and the idle screen.
     Switches(SwitchesShown),
+    /// The BOOT button held, and for a moment after its 5 s: in place of
+    /// any page but the recording page, and never while quiet (console.rs).
+    BootHeld(BootHeldShown),
     /// Colour bars, for the first power-on: red, green, blue, white, black.
     Test,
     /// A recording, a zero, an average or a listen runs: nothing is drawn.
@@ -528,6 +540,11 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 None => None,
             };
             let above_9v = supply::above_9v(supply_mv);
+            screen::render_band(&Screen { page, above_9v }, first_row, band);
+        }
+        Shown::BootHeld(boot) => {
+            let page = Page::BootHeld(boot.held);
+            let above_9v = supply::above_9v(boot.rest_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Test => screen::render_colour_bars(first_row, band),

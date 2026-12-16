@@ -106,7 +106,7 @@ CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
 CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 # Sockets: the server's 12 sessions, the 3 it keeps for itself, one for the
-# captive portal's DNS responder to come, and the telnet console's listener
+# captive portal's DNS responder (dns.rs), and the telnet console's listener
 # with room for its clients (telnet.rs).
 CONFIG_LWIP_MAX_SOCKETS=20
 # The system event task runs esp-idf-svc's Wi-Fi event handlers, which are

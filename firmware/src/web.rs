@@ -2,21 +2,38 @@
 //!
 //! **The stand's web server** (doc/protocol.md, "Transport": the Wi-Fi,
 //! Liveness and Lines rows): ESP-IDF's HTTP server on port 80 of the access
-//! point's address ([`crate::wifi`] starts it), with three routes:
+//! point's address ([`crate::wifi`] starts it), with these routes, matched in
+//! this order:
 //!
 //! | Route | What it does |
 //! |---|---|
-//! | `GET /` | the home page; until the stand's pages are written, a small console on the WebSocket, with the STOP button |
 //! | `/ws` | the WebSocket: the console's lines, one per text frame, both ways |
 //! | `GET /files/<path>` | a file from the card, streamed; `?download=1` asks the browser to save it |
+//! | `GET /pack` | a ZIP of experiments or of a folder (pack.rs), streamed |
+//! | `GET /noise` | bytes from RAM, the radio's load test |
+//! | `GET /assets/<path>` | a file of the pages, from the board's flash (pages.rs) |
+//! | `GET /console` | the plain console, for when the pages fail |
+//! | `GET /<view>` | the pages' one document, at each view's address: `/`, `/setup`, `/run`, `/experiments`, `/results/<id>`, `/device`; `/` is the plain console in a firmware built without pages |
 //!
-//! Not here yet: the pages and `/assets/`, `GET /pack` (ZIP packs), and
-//! the captive portal, which needs a DNS responder that answers every name
-//! with the stand's address and a redirect of any other host name to the
-//! home page. garden's portal has both, but for one fixed address and inside
-//! its 60 s window (wifi_integration.md says what it would take). Until then
-//! a phone's captive-portal check finds no internet, and the screen's page
-//! code, `http://192.168.71.1/`, still opens the home page.
+//! ## The captive portal's redirect
+//!
+//! **A page asked for by any other host name goes to the home page** at the
+//! stand's address: a view, `/console`, or a path no route serves. A phone
+//! that joins the stand's network asks for a page of its maker's --
+//! `/generate_204`, `/hotspot-detect.html`, `/connecttest.txt` -- to learn
+//! whether the internet is there, and dns.rs's responder has sent it here,
+//! so its `Host` names that maker's server. That request is answered `302
+//! Found` with the home page's address, which tells the phone the network
+//! has a portal: it opens the home page by itself, in its captive-portal
+//! window. A view goes the same way, as when someone types
+//! `http://example.com/` to bring the portal up: served under that name, its
+//! script would open the WebSocket from it, and the handshake's `Origin`
+//! check, which takes the stand's own pages alone, would refuse it, leaving
+//! a page that never connects. At the stand's own address the pages are
+//! served, and a path no route serves stays `404 Not Found`
+//! ([`captive::redirected`] decides which host is the stand's). `/ws`,
+//! `/files/`, `/pack`, `/noise` and `/assets/` answer whatever the host: the
+//! pages that ask for them are the stand's own, at its address.
 //!
 //! ## The hand-off with the main loop
 //!
@@ -60,6 +77,7 @@
 
 use core::ffi::{c_char, c_void, CStr};
 use std::collections::VecDeque;
+use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::Read;
 use std::net::Ipv4Addr;
@@ -71,6 +89,7 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys::{self, esp};
 
+use crate::captive;
 use crate::files;
 use crate::lines;
 use crate::pack;
@@ -146,7 +165,7 @@ const DELIVERY_PATIENCE: Duration = Duration::from_secs(5);
 /// (CONFIG_LWIP_MAX_SOCKETS, sdkconfig.defaults).
 const SESSIONS: u16 = 12;
 
-/// The routes: six, and room for two more.
+/// The routes: seven, and room for one more.
 const ROUTES: u16 = 8;
 
 /// The server task's stack: the handlers format text and hold a client's
@@ -418,8 +437,9 @@ static NEXT_NUMBER: AtomicU32 = AtomicU32::new(1);
 /// well (garden's portal does the same).
 static SERVER: AtomicUsize = AtomicUsize::new(0);
 
-/// The stand's address, for the Origin check: the board's own page comes
-/// from `http://<address>`.
+/// The stand's address, for the Origin check -- the board's own page comes
+/// from `http://<address>` -- and for the captive portal's redirect, which
+/// sends a phone there.
 static ADDRESS: AtomicU32 = AtomicU32::new(0);
 
 /// The shared state, locked, a poisoned lock taken anyway (readings.rs's
@@ -696,7 +716,7 @@ fn end_download() {
 // --- the server ------------------------------------------------------------------------
 
 /// **Start the server**, once the access point runs: the sender and the
-/// downloader first, then ESP-IDF's server and its three routes. Once a
+/// downloader first, then ESP-IDF's server and its seven routes. Once a
 /// boot: a later call finds it running.
 pub fn start(address: Ipv4Addr) -> Result<(), String> {
     if running() {
@@ -920,8 +940,18 @@ document.getElementById("form").onsubmit = (submitted) => {
 </script></body></html>
 "#;
 
-/// `GET /console`, and `GET /` without pages.
+/// **`GET /console`**: the plain console; asked for by another host name,
+/// the home page at the stand's address instead (the module's notes, "The
+/// captive portal's redirect").
 unsafe extern "C" fn serve_console(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    if for_another_host(request) {
+        return redirect_home(request);
+    }
+    console_page(request)
+}
+
+/// The plain console's page: `GET /console`, and `GET /` without pages.
+unsafe fn console_page(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
     sys::httpd_resp_set_type(request, c"text/html; charset=utf-8".as_ptr());
     sys::httpd_resp_set_hdr(request, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
     sys::httpd_resp_set_hdr(request, c"Connection".as_ptr(), c"close".as_ptr());
@@ -981,15 +1011,54 @@ const PAGES_STACK_BYTES: usize = 6 * 1024;
 
 /// **`GET /<view>`**: each view's address answers the one document
 /// (pages.rs); `/` answers the plain console in a firmware built without
-/// pages; any other address is not found.
+/// pages; any other address is not found. Asked for by another host name,
+/// a phone's captive-portal check among them, any of them is the home page
+/// at the stand's address instead (the module's notes, "The captive
+/// portal's redirect").
 unsafe extern "C" fn serve_view(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    // A guard clause, before the path is looked at: under another name, a
+    // phone's check asks for a path no route serves, and a view would be
+    // served, then refused its WebSocket. Both go to the home page.
+    if for_another_host(request) {
+        return redirect_home(request);
+    }
     // The request's URI, a fixed C array that ESP-IDF ends with a zero.
     let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
     match pages::view(&uri) {
         Some(page) => hand_page(request, page),
-        None if uri == "/" || uri.starts_with("/?") => serve_console(request),
+        None if uri == "/" || uri.starts_with("/?") => console_page(request),
         None => reply(request, c"404 Not Found", "no such page: the stand's are /, /setup, /run, /experiments and /device"),
     }
+}
+
+/// **Whether the request names another host than the stand**
+/// ([`captive::redirected`]): its `Host` neither the stand's address, with
+/// or without `:80`, nor empty.
+unsafe fn for_another_host(request: *mut sys::httpd_req_t) -> bool {
+    let address = Ipv4Addr::from(ADDRESS.load(Ordering::Acquire));
+    // No `Host` header reads as an empty one: neither is redirected.
+    let host = match header(request, c"Host") {
+        Some(host) => host,
+        None => String::new(),
+    };
+    captive::redirected(&host, address)
+}
+
+/// **`302 Found` to the home page** at the stand's address, with a short
+/// text for a client that shows the body.
+unsafe fn redirect_home(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    let address = Ipv4Addr::from(ADDRESS.load(Ordering::Acquire));
+    let location = captive::location(address);
+    // **ESP-IDF keeps the header's pointer, not a copy, until the response
+    // is sent**: the C string lives on this stack until `reply` has sent it.
+    // `CString::new` refuses only a text with a zero byte in it, which an
+    // address's URL never holds.
+    let header_value = match CString::new(location.clone()) {
+        Ok(value) => value,
+        Err(_) => return reply(request, c"404 Not Found", "no such page"),
+    };
+    sys::httpd_resp_set_hdr(request, c"Location".as_ptr(), header_value.as_ptr());
+    reply(request, c"302 Found", &format!("the stand's pages: {location}"))
 }
 
 /// **`GET /assets/<path>`**: one file of the pages.

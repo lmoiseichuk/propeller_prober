@@ -27,6 +27,8 @@
 //! - **the web server's task, and its `ws_out` and `download` threads**
 //!   ([`web`]): browsers' lines queued for the main loop, which runs them
 //!   here, as the USB console's; the lines back out; files from the card;
+//! - **the DNS responder's thread** ([`dns`]), while the access point runs:
+//!   every name answered with the stand's address, the captive portal;
 //! - **the tower's bus's thread** ([`tower`]): the SDP810 and the QMI8658C
 //!   on I2C1, between the DShot line's and the microphones', where it makes
 //!   that bus;
@@ -43,11 +45,14 @@
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
+mod boot_button;
 mod cache_guard;
+mod captive;
 mod cell;
 mod config;
 mod console;
 mod display;
+mod dns;
 mod drivers;
 mod files;
 mod journal;
@@ -72,7 +77,7 @@ use std::time::Duration;
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::gpio::AnyIOPin;
+use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::hal::uart::{config::Config as UartConfig, UartRxDriver};
@@ -262,6 +267,16 @@ fn main() {
     // sender, and a clone is a second sender to the same thread.
     let wifi_card_jobs = card_jobs.clone();
     let mut stand = console::Stand::new(probes, card_jobs, microphones, vibration, (boot_us, boot_line));
+
+    // The BOOT button (pinmap.md): GPIO35, read on every pass for its 5 s
+    // hold, which is `wifi defaults` (console.rs). An input with its own
+    // pull-up on and nothing else, as the board's R24 is not fitted: no
+    // output and no pull-down, which could set its strapping, read at a
+    // reset, to the download mode.
+    match PinDriver::input(pins.gpio35, Pull::Up) {
+        Ok(button) => stand.attach_boot_button(button),
+        Err(error) => lines::warning("boot", &format!("GPIO35, the BOOT button, not read ({error}): wifi defaults over USB alone brings the defaults back")),
+    }
 
     // The Wi-Fi (wifi.rs), after Stand::new: the card's boot job is then
     // first on the card's thread, and the C6's start, which is that thread's

@@ -12,7 +12,7 @@
 //! | [`recording`] | before each window: the point, its target, when the window ends, the last point's result |
 //! | [`stopped`] | the run page's red banner, word for word |
 //! | [`switches`] | the supply's voltage, large, and its setting; the PD trigger's switches, which ask for which voltage, the setting's row marked |
-//! | [`boot_held`] | the seconds left until the Wi-Fi defaults come back |
+//! | [`boot_held`] | the seconds left until the Wi-Fi defaults come back, then that they are back, or why not |
 //! | [`alarm`] | the amber band across the top of every screen above 9 V |
 //! | [`colour_bars`] | not a screen of its own: `screen test`'s colour bars, for bring-up |
 //!
@@ -58,7 +58,7 @@ pub fn scene<'a>(screen: &Screen<'a>) -> Scene<'a> {
         Page::Recording(recording) => recording::scene(&recording, area),
         Page::Stopped { banner } => stopped::scene(banner, area),
         Page::Switches(switches) => switches::scene(&switches, area),
-        Page::BootHeld { seconds_left } => boot_held::scene(seconds_left, area),
+        Page::BootHeld(held) => boot_held::scene(held, area),
     };
     // Drawn last, so it lies over anything under it: on the start screen, the top of the logo.
     if screen.above_9v {

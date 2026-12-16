@@ -50,6 +50,17 @@
 //! `set_configuration`, which prints the configuration, the passphrase in
 //! it, when its debug log is on.
 //!
+//! ## The captive portal
+//!
+//! The access point's DHCP server names the stand as the DNS server, and
+//! [`crate::dns`]'s responder, started with the access point and stopped with
+//! it by `wifi off`, answers every name with the stand's address; web.rs
+//! redirects a request for a page, made to any other host name, to the home
+//! page at the stand's address. A phone's captive-portal check then finds a
+//! portal, and opens the home page by itself. The web server and the telnet
+//! console start once, at the first start, and run on through `wifi off`,
+//! their clients closed.
+//!
 //! ## The settings
 //!
 //! The name, the passphrase, the channel, the power and the address live in
@@ -96,6 +107,7 @@ use esp_idf_svc::sys::{self, esp, EspError};
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi, WifiDeviceId, WifiDriver};
 use screen::QrGrid;
 
+use crate::dns;
 use crate::drivers::card;
 use crate::drivers::dshot::LINE;
 use crate::lines;
@@ -846,6 +858,7 @@ impl Radio {
             match start_and_wait(&mut running.wifi) {
                 Ok(()) => {
                     let power = set_power(self.settings.power_dbm);
+                    start_dns(self.settings.address);
                     publish(|status| {
                         status.state = State::Running;
                         status.power_quarter_dbm = power;
@@ -956,6 +969,7 @@ impl Radio {
         if let Err(why) = telnet::start() {
             lines::warning("wifi", &format!("the telnet console did not start ({why})"));
         }
+        start_dns(self.settings.address);
         let name = running.name.clone();
         publish(|status| {
             status.state = State::Running;
@@ -982,9 +996,10 @@ impl Radio {
         self.on = true;
     }
 
-    /// `wifi off`: every browser closed, then the access point stopped. The
-    /// C6 stays powered and its link up: a C6 held in reset now would look
-    /// to esp_hosted like a broken link, which it answers with a restart.
+    /// `wifi off`: every browser closed, then the access point stopped, and
+    /// the DNS responder with it. The C6 stays powered and its link up: a C6
+    /// held in reset now would look to esp_hosted like a broken link, which
+    /// it answers with a restart.
     fn stop(&mut self) {
         if !self.on {
             return;
@@ -996,6 +1011,9 @@ impl Radio {
         web::close_all();
         match stop_and_wait(&mut running.wifi) {
             Ok(()) => {
+                // Once the access point has stopped: one that did not stop
+                // goes on answering names.
+                dns::stop();
                 publish(|status| status.state = State::Stopped);
                 self.on = false;
                 event("access point stopped: the stand is on USB alone until wifi on");
@@ -1008,6 +1026,19 @@ impl Radio {
 /// An `event` line of kind `wifi`.
 fn event(text: &str) {
     lines::say!("event time_us={} kind=wifi text={text}", lines::now_us());
+}
+
+/// **The captive portal's DNS responder started** on the access point's
+/// address (dns.rs), once the access point runs; a failure is said, and the
+/// access point runs on, its home page opened by the screen's page code or
+/// the address.
+fn start_dns(address: Ipv4Addr) {
+    if let Err(why) = dns::start(address) {
+        lines::warning(
+            "wifi",
+            &format!("the DNS responder did not start ({why}): a phone opens the home page by its code or the address"),
+        );
+    }
 }
 
 // --- the access point ------------------------------------------------------------------
@@ -1083,8 +1114,8 @@ fn start_access_point(
     };
     let passphrase = settings.passphrase_for(&devid);
     // The access point's interface: the stand's address on a /24, its DHCP
-    // server handing out the rest and naming the stand as the DNS server
-    // (the captive portal's DNS responder is for later: web.rs). esp-idf-svc
+    // server handing out the rest and naming the stand as the DNS server,
+    // which the captive portal's responder answers (dns.rs). esp-idf-svc
     // takes the field-by-field defaults of ESP-IDF's own access point
     // interface for everything else (`..`).
     let configuration = NetifConfiguration {

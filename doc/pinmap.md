@@ -51,7 +51,7 @@ strapping pins
 tables 3-3 and 3-7), GPIO34 is read only with an eFuse never burnt, so the ESC may hold it at reset;
 GPIO36 is read only with BOOT held, and GPIO38 only with GPIO35 and GPIO36 both low, which the
 board's pull-up on GPIO36 (its R3) rules out while nothing pulls GPIO36 low at reset; GPIO35 is
-BOOT, the board's R24 not fitted: never loaded.
+BOOT, read for its 5 s hold with its own pull-up on, the board's R24 not fitted: never loaded.
 Spare: GPIO48, on the card's IO supply (only a load that takes it); RST stays empty. The board itself uses GPIO3 (its LED), GPIO9 and GPIO12 (its
 microphone), GPIO6, GPIO14 to GPIO19 and GPIO54 (Wi-Fi), GPIO24 and GPIO25 (USB) and GPIO39 to
 GPIO45 (the card).

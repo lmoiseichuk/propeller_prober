@@ -14,8 +14,8 @@
 //! name every variant of an enum, so one added to [`Page`] is a compile error in `page_name`.
 
 use screen::{
-    join_text, render_band, Check, Codes, Idle, Page, QrGrid, Recording, Rgb565, Run, Screen,
-    Switches, BAND_ROWS, HEIGHT, WIDTH,
+    join_text, render_band, BootHeld, Check, Codes, Idle, Page, QrGrid, Recording, Refusal, Rgb565,
+    Run, Screen, Switches, BAND_ROWS, HEIGHT, WIDTH,
 };
 
 /// **The panel's size and the band's rows**: 320 across, 240 down, 16 rows a band, and 15 bands
@@ -143,7 +143,9 @@ fn every_struct_keeps_its_fields() {
             banner: "Stopped by the watch.",
         },
         Page::Switches(switches),
-        Page::BootHeld { seconds_left: 3u32 },
+        Page::BootHeld(BootHeld::Counting { seconds_left: 3u32 }),
+        Page::BootHeld(BootHeld::Done),
+        Page::BootHeld(BootHeld::Refused(Refusal::Experiment)),
     ];
     let mut names = Vec::new();
     for page in pages {
@@ -164,6 +166,8 @@ fn every_struct_keeps_its_fields() {
             "recording",
             "stopped",
             "switches",
+            "BOOT held",
+            "BOOT held",
             "BOOT held"
         ]
     );
@@ -188,8 +192,16 @@ fn page_name(page: &Page) -> &'static str {
             let _: Option<u32> = switches.setting_v;
             "switches"
         }
-        Page::BootHeld { seconds_left } => {
-            let _: u32 = *seconds_left;
+        Page::BootHeld(held) => {
+            match held {
+                BootHeld::Counting { seconds_left } => {
+                    let _: u32 = *seconds_left;
+                }
+                BootHeld::Done => {}
+                BootHeld::Refused(refusal) => match refusal {
+                    Refusal::Experiment | Refusal::Armed | Refusal::Busy | Refusal::Flash => {}
+                },
+            }
             "BOOT held"
         }
     }

@@ -4,9 +4,11 @@
 //! builds for the ESP32-P4 alone, and its `#[cfg(test)]` modules have nothing to run them there,
 //! so a rule in one of its files that touches no peripheral and no ESP-IDF would go untested --
 //! config.json's, in config.rs, among them: what an experiment's config.json records of the
-//! members the board reads itself, and `config set`'s writer. This crate compiles two such files,
-//! firmware/src/config.rs and firmware/src/parameters.rs, on the desktop, and tests/config.rs runs
-//! config.rs's rules there. Nothing here goes into the board's image.
+//! members the board reads itself, and `config set`'s writer. This crate compiles such files
+//! from firmware/src on the desktop, and its tests run their rules there: tests/config.rs
+//! config.rs's, with parameters.rs, which config.rs uses; tests/captive.rs captive.rs's, the
+//! captive portal's DNS answer and its redirect; tests/boot_button.rs boot_button.rs's, the BOOT
+//! button's 5 s hold. Nothing here goes into the board's image.
 //!
 //! ## `#[path]`: the firmware's own files, not copies
 //!
@@ -16,16 +18,17 @@
 //! could drift from it, and a change there is tested here at the next `cargo test`. The paths are
 //! relative, so they hold in any clone of the repository.
 //!
-//! The two files' own `use crate::...` lines then find what they need in this crate:
+//! config.rs's own `use crate::...` lines then find what they need in this crate:
 //! `crate::parameters` is firmware/src/parameters.rs, included the same way, and
 //! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
-//! else they use comes from crates/experiment, as it does in the firmware.
+//! else it and parameters.rs use comes from crates/experiment, as it does in the firmware.
+//! captive.rs and boot_button.rs use nothing but the standard library.
 
-// **The firmware's style, which Clippy would fold**: config.rs and parameters.rs spell out an
-// `Option`'s and a `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`,
-// `ok()` or `?`, as crates/experiment does (its src/lib.rs says why), and `Parameters::new` builds
-// protocol.md's defaults with no `Default` beside it, which nothing asks for. Here, where Clippy
-// lints the two files, the lints that push the other way are allowed for the whole crate: the
+// **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
+// `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
+// crates/experiment does (its src/lib.rs says why), and `Parameters::new` and `Hold::new` build
+// their values with no `Default` beside them, which nothing asks for. Here, where Clippy lints the
+// firmware's files, the lints that push the other way are allowed for the whole crate: the
 // experiment crate's list, and `new_without_default`.
 #![allow(
     clippy::manual_unwrap_or,
@@ -38,8 +41,9 @@
     clippy::new_without_default
 )]
 
-// `#[rustfmt::skip]` keeps `cargo fmt` here out of the two files: rustfmt follows a `#[path]` into
-// the file it names, and these keep the firmware's own formatting, which is not this crate's.
+// `#[rustfmt::skip]` keeps `cargo fmt` here out of the firmware's files: rustfmt follows a
+// `#[path]` into the file it names, and these keep the firmware's own formatting, which is not
+// this crate's.
 #[rustfmt::skip]
 #[path = "../../../firmware/src/parameters.rs"]
 pub mod parameters;
@@ -47,6 +51,14 @@ pub mod parameters;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/config.rs"]
 pub mod config;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/captive.rs"]
+pub mod captive;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/boot_button.rs"]
+pub mod boot_button;
 
 /// **The firmware's drivers, as far as config.rs reaches into them**: the card's paths alone.
 pub mod drivers {

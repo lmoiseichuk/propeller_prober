@@ -31,6 +31,14 @@
 //! `experiment_running` ([`refused_in_an_experiment`]), and every command a
 //! client sends, with every line the board sends, goes into the experiment's
 //! events.csv too (lines.rs, the tap).
+//!
+//! **The BOOT button** (pinmap.md: GPIO35, read with its own pull-up on) is
+//! looked at on every pass: held for 5 s it is `wifi defaults`, run as the
+//! USB console's own would run, refused where that is and answered in its
+//! words on the USB console ([`Stand::boot_defaults`]; boot_button.rs has
+//! the hold's rule). The screen counts the hold's seconds down and then
+//! shows what came of it, over every page but the recording page, and never
+//! while a recording, a zero, an average or a listen keeps it quiet.
 
 use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -42,12 +50,15 @@ use experiment::axes::FIXED_AXES;
 use experiment::members;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
+use esp_idf_svc::hal::gpio::{Input, PinDriver};
+use screen::{BootHeld, Refusal};
 use terminal::Command;
 
+use crate::boot_button::{Hold, Showing};
 use crate::cache_guard;
 use crate::cell::{self, Cell};
 use crate::config::{self, Config};
-use crate::display::{self, CodesShown, IdleShown, Shown, SwitchesShown};
+use crate::display::{self, BootHeldShown, CodesShown, IdleShown, Shown, SwitchesShown};
 use crate::files;
 use crate::journal;
 use crate::drivers::card::{self, Card};
@@ -89,6 +100,15 @@ const USB_ONLY: [&str; 8] = ["arm", "disarm", "speed", "throttle", "record", "ze
 /// **`trip`'s argument**, for `help` and its `syntax` error: one of the
 /// watch's four rules, as the experiment crate's `WatchRule` words them.
 const TRIP_USAGE: &str = "rule=<watch_thrust|watch_power|watch_sound|watch_speed>";
+
+/// The words of `experiment_running`, the refusal of a command an
+/// experiment's run does not let through: a client's, or BOOT's hold.
+const EXPERIMENT_RUNNING: &str = "an experiment runs, and owns the card, the flash and the screen until its end";
+
+/// **The command BOOT's 5 s hold is**, and who sent it as an experiment's
+/// events.csv names it, beside `usb` and `browser3`.
+const BOOT_COMMAND: &str = "wifi defaults";
+const BOOT_BUTTON: &str = "boot_button";
 
 /// How often the browsers' sessions are looked at: their `client` events,
 /// the liveness rule and `link_full`.
@@ -442,6 +462,15 @@ pub struct Stand {
     /// When the next picture is due, and until when the test bars stay.
     next_screen_us: i64,
     screen_test_until_us: Option<i64>,
+    /// **The BOOT button**, GPIO35 as an input with its own pull-up on,
+    /// once main has made it; `None` when it could not be had.
+    boot_button: Option<PinDriver<'static, Input>>,
+    /// Its hold, as the looks at it have found it (boot_button.rs); what the
+    /// screen last showed of it, which draws again at once when that
+    /// changes; and what came of the last hold that reached its 5 s.
+    boot_hold: Hold,
+    boot_showing: Option<Showing>,
+    boot_outcome: Option<BootHeld>,
     /// **The watch on the PD trigger's switches**: a change of the supply
     /// between two levels at rest puts their map on the screen, until 30 s
     /// after the last (crates/experiment's supply.rs).
@@ -578,6 +607,10 @@ impl Stand {
             restart_at_us: None,
             next_screen_us: 0,
             screen_test_until_us: None,
+            boot_button: None,
+            boot_hold: Hold::new(),
+            boot_showing: None,
+            boot_outcome: None,
             switch_watch: SwitchWatch::new(),
             card_jobs,
             // The count before the status: see watch_card.
@@ -600,6 +633,12 @@ impl Stand {
     /// job (wifi.rs): `wifi on` and `wifi off` go to it.
     pub fn attach_wifi(&mut self, wifi: Wifi) {
         self.wifi = Some(wifi);
+    }
+
+    /// The BOOT button, once main has made GPIO35 an input with its own
+    /// pull-up on: looked at from the next pass on.
+    pub fn attach_boot_button(&mut self, button: PinDriver<'static, Input>) {
+        self.boot_button = Some(button);
     }
 
     /// A line from the USB console.
@@ -681,7 +720,7 @@ impl Stand {
             return;
         }
         if self.sequencer.running() && refused_in_an_experiment(word, line) {
-            lines::error(word, "experiment_running", "an experiment runs, and owns the card, the flash and the screen until its end");
+            lines::error(word, "experiment_running", EXPERIMENT_RUNNING);
             return;
         }
         // garden's dispatch would take `?` for its own help; protocol.md has
@@ -917,6 +956,9 @@ impl Stand {
         self.watch_browsers(now);
         // What the tower's thread had to say, which it never prints itself.
         tower::take_warnings();
+        // BOOT before the screen, so that a press, a second of its count or
+        // what came of it is drawn in this pass.
+        self.watch_boot_button(now);
         self.screen(now, &inputs);
 
         // A restart waiting: once the recorder is idle and no listen runs,
@@ -958,7 +1000,8 @@ impl Stand {
 
     /// What the display shows: the logo for its first seconds, the test bars
     /// while asked for, then the idle screen, refreshed every status period
-    /// (the display's thread sends only the bands that changed).
+    /// (the display's thread sends only the bands that changed); BOOT's hold
+    /// over them all while it shows.
     fn screen(&mut self, now: i64, inputs: &Inputs) {
         if now < self.next_screen_us {
             return;
@@ -966,7 +1009,9 @@ impl Stand {
         let period = self.parameters.status_period_ms.max(100) as i64 * 1000;
         self.next_screen_us = now + period;
         // Nothing drawn while a recording, a zero, an average or a listen
-        // runs (protocol.md, "The screen").
+        // runs (protocol.md, "The screen"), BOOT's hold included: it counts
+        // on, and what came of it is said and shown once they are over, if
+        // it still shows.
         if self.recorder.recording() || self.cell.averaging() || self.listen_waiting.is_some() {
             display::show(Shown::Quiet);
             return;
@@ -975,6 +1020,17 @@ impl Stand {
         // through a zero, the recording page before a window, the run page,
         // the stopped page. The run page's measured part is this interval's.
         if let Some(mut shown) = self.sequencer.shown(now) {
+            // **BOOT's hold covers the run page and the stopped page, never
+            // the recording page or a quiet stretch.** The recording page is
+            // drawn before its window and left on the glass through it, the
+            // window opening once it is there, and nothing is drawn inside a
+            // window or a zero (display.rs): a hold then counts on unseen.
+            if matches!(shown, Shown::Run(_) | Shown::Stopped(_)) {
+                if let Some(boot) = self.boot_page() {
+                    display::show(boot);
+                    return;
+                }
+            }
             if let Shown::Run(run) = &mut shown {
                 let values = self.last_status.unwrap_or_default();
                 run.power_w = match values.power_mw {
@@ -997,6 +1053,12 @@ impl Stand {
                 stopped.rest_mv = self.motor.rest_mv;
             }
             display::show(shown);
+            return;
+        }
+        // BOOT's hold over every other page: the logo, the test bars, the
+        // switches, the codes and the idle screen.
+        if let Some(boot) = self.boot_page() {
+            display::show(boot);
             return;
         }
         if now < display::LOGO_SECONDS as i64 * 1_000_000 {
@@ -1086,6 +1148,66 @@ impl Stand {
             address,
             checks,
         }));
+    }
+
+    /// **The BOOT button, at every pass** (boot_button.rs): GPIO35 read, low
+    /// while BOOT is pressed; its hold's 5 s are `wifi defaults`
+    /// ([`Stand::boot_defaults`]); and the screen drawn at once whenever what
+    /// it shows of the hold changes: the press, each second, the outcome, the
+    /// end.
+    fn watch_boot_button(&mut self, now: i64) {
+        let pressed = match self.boot_button.as_ref() {
+            Some(button) => button.is_low(),
+            None => return,
+        };
+        if self.boot_hold.observe(now, pressed) {
+            self.boot_outcome = Some(self.boot_defaults());
+        }
+        let showing = self.boot_hold.showing(now);
+        if showing != self.boot_showing {
+            self.boot_showing = showing;
+            self.next_screen_us = now;
+        }
+    }
+
+    /// **BOOT's hold as the screen shows it**, while it shows: the seconds
+    /// left, then what came of them; `None` the rest of the time.
+    fn boot_page(&self) -> Option<Shown> {
+        // `BootHeld` and `Showing` are `Copy`: the tuple holds copies, and
+        // the match looks at both at once.
+        let held = match (self.boot_showing, self.boot_outcome) {
+            (None, _) => return None,
+            (Some(Showing::Counting(seconds_left)), _) => BootHeld::Counting { seconds_left },
+            (Some(Showing::Outcome), Some(outcome)) => outcome,
+            // An outcome to show before one was had: not reached, as the
+            // hold's 5 s and their outcome come in the same pass.
+            (Some(Showing::Outcome), None) => return None,
+        };
+        Some(Shown::BootHeld(BootHeldShown { held, rest_mv: self.motor.rest_mv }))
+    }
+
+    /// **BOOT's 5 s hold: `wifi defaults`**, run as the USB console's own
+    /// would run (protocol.md, "Transport": the Wi-Fi settings row): refused
+    /// where it would be -- in an experiment, which owns the flash, as
+    /// [`Stand::run_line`] refuses it; with the motor armed, a recording or
+    /// its files' writing, a zero or an average, as `wifi_switch` does -- and
+    /// answered in its words to the USB console, where its reply would go. In
+    /// an experiment's events.csv the command is `boot_button`'s, before its
+    /// reply. Answers what the screen shows of it.
+    fn boot_defaults(&mut self) -> BootHeld {
+        lines::tap_command(BOOT_BUTTON, BOOT_COMMAND);
+        // The closure borrows the Stand for as long as `to` runs it, and
+        // answers through `to`.
+        lines::to(Recipients::USB, || {
+            if self.sequencer.running() && refused_in_an_experiment("wifi", BOOT_COMMAND) {
+                lines::error("wifi", "experiment_running", EXPERIMENT_RUNNING);
+                return BootHeld::Refused(Refusal::Experiment);
+            }
+            match wifi_switch(self, "defaults") {
+                Ok(()) => BootHeld::Done,
+                Err(code) => BootHeld::Refused(refusal_of(code)),
+            }
+        })
     }
 
     /// The live clients, for the status line and the screen: the USB console
@@ -3296,7 +3418,10 @@ fn wifi_command(stand: &mut Stand, rest: &str) {
     match action {
         "status" => wifi_status(),
         "set" => wifi_set(stand, arguments),
-        "defaults" | "on" | "off" => wifi_switch(stand, action),
+        "defaults" | "on" | "off" => {
+            // Its reply has said how it went: `let _` lets the `Result` go.
+            let _ = wifi_switch(stand, action);
+        }
         "scan" => wifi_scan(stand, arguments),
         _ => lines::error(
             "wifi",
@@ -3406,14 +3531,16 @@ fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
 
 /// `wifi defaults`, `wifi on`, `wifi off`: the USB console's alone. The
 /// defaults wait for the next restart; on and off act now, and are kept.
-fn wifi_switch(stand: &mut Stand, action: &str) {
+/// Answers the code of the refusal it said, if it said one: BOOT's hold,
+/// which is `wifi defaults` too, shows it on the screen.
+fn wifi_switch(stand: &mut Stand, action: &str) -> Result<(), &'static str> {
     if let Asker::Browser(_) = stand.asker {
         lines::error("wifi", "usb_only", "wifi defaults, on and off are the USB console's alone");
-        return;
+        return Err("usb_only");
     }
     if let Some((code, why)) = flash_write_refused(stand) {
         lines::error("wifi", code, why);
-        return;
+        return Err(code);
     }
     let kept = match action {
         "defaults" => wifi::store_defaults(),
@@ -3422,7 +3549,7 @@ fn wifi_switch(stand: &mut Stand, action: &str) {
     };
     if let Err(why) = kept {
         lines::error("wifi", "nvs", &why);
-        return;
+        return Err("nvs");
     }
     // The Wi-Fi's thread does the rest, and says how it went in an `event`
     // or a `wifi` warning: the C6 can take seconds to answer.
@@ -3436,6 +3563,20 @@ fn wifi_switch(stand: &mut Stand, action: &str) {
         lines::warning("wifi", "the Wi-Fi's thread is not running: the setting is kept for the next restart");
     }
     lines::ok("wifi", action);
+    Ok(())
+}
+
+/// **What the BOOT held screen says of a refusal of `wifi defaults`**, by
+/// its reply's code.
+fn refusal_of(code: &str) -> Refusal {
+    match code {
+        "experiment_running" => Refusal::Experiment,
+        "armed" => Refusal::Armed,
+        "busy" => Refusal::Busy,
+        // `nvs`, the flash refusing the write. `usb_only` never comes: the
+        // hold runs as the USB console's own.
+        _ => Refusal::Flash,
+    }
 }
 
 fn restart(stand: &mut Stand, _rest: &str) {

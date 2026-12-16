@@ -20,7 +20,8 @@ use embedded_graphics::primitives::Rectangle;
 use screen::pages::codes::QUIET_ZONE;
 use screen::scene::{Label, Mark, Scene};
 use screen::{
-    join_text, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, Switches, HEIGHT, WIDTH,
+    join_text, BootHeld, Check, Codes, Idle, Page, QrGrid, Recording, Refusal, Run, Screen,
+    Switches, HEIGHT, WIDTH,
 };
 
 /// The boot checks, in the order the firmware lists them (protocol.md, "The screen").
@@ -467,21 +468,35 @@ pub fn pictures(fixtures: &Fixtures) -> Vec<Picture<'_>> {
         );
     }
 
-    // BOOT held: counting, and done.
+    // BOOT held: counting, done, and each refusal, which says why.
     push(
         &mut list,
         texts,
         "boot_held",
-        Page::BootHeld { seconds_left: 3 },
+        Page::BootHeld(BootHeld::Counting { seconds_left: 3 }),
         &[],
     );
     push(
         &mut list,
         texts,
         "boot_held_done",
-        Page::BootHeld { seconds_left: 0 },
+        Page::BootHeld(BootHeld::Done),
         &[],
     );
+    for (file, refusal) in [
+        ("boot_held_refused_experiment", Refusal::Experiment),
+        ("boot_held_refused_armed", Refusal::Armed),
+        ("boot_held_refused_busy", Refusal::Busy),
+        ("boot_held_refused_flash", Refusal::Flash),
+    ] {
+        push(
+            &mut list,
+            texts,
+            file,
+            Page::BootHeld(BootHeld::Refused(refusal)),
+            &[],
+        );
+    }
     list
 }
 

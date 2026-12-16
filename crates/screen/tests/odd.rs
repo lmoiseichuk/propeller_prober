@@ -10,8 +10,8 @@ mod screens;
 
 use embedded_graphics::pixelcolor::Rgb565;
 use screen::{
-    render_band, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, Switches, BAND_PIXELS,
-    BAND_ROWS, HEIGHT, WIDTH,
+    render_band, BootHeld, Check, Codes, Idle, Page, QrGrid, Recording, Run, Screen, Switches,
+    BAND_PIXELS, BAND_ROWS, HEIGHT, WIDTH,
 };
 
 /// Every band of `screen`, laid end to end, and the screen drawn whole: the two must agree.
@@ -101,12 +101,12 @@ fn odd_words_and_readings_draw_without_a_panic() {
     for banner in ["", long.as_str(), spaced.as_str()] {
         check(Page::Stopped { banner }, "stopped, odd");
     }
-    check(
-        Page::BootHeld {
-            seconds_left: u32::MAX,
-        },
-        "BOOT held, odd",
-    );
+    for seconds_left in [0, u32::MAX] {
+        check(
+            Page::BootHeld(BootHeld::Counting { seconds_left }),
+            "BOOT held, odd",
+        );
+    }
     // A voltage past any reading, a setting no trigger has, nothing at all.
     for (supply_mv, setting_v) in [
         (Some(u32::MAX), Some(u32::MAX)),

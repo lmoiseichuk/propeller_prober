@@ -316,6 +316,12 @@ fieldset.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
   .parameter-label, .parameter .restore { grid-column: 1 / -1; justify-self: start; }
 }
 
+/* A member of config.json: its dotted name, longer than a parameter's, on a line of its own over
+   its field and Set, on every screen. */
+.parameter.member { grid-template-columns: minmax(0, 1fr) auto; }
+.parameter.member .parameter-label { grid-column: 1 / -1; }
+.parameter.member select { justify-self: start; }
+
 /* --- Set up and Experiments ------------------------------------------------------------------- */
 
 /* A dry run's mark, the same wherever one shows: dashed, so that it never reads as a state. */

@@ -8,7 +8,7 @@ from pathlib import Path
 
 MODULES = [("lines", "js/lines.js"), ("connection", "js/connection.js"), ("pictures", "js/pictures.js"),
            ("setup", "js/views/setup.js"), ("experiments", "js/views/experiments.js"), ("run", "js/views/run.js"),
-           ("home", "js/views/home.js")]
+           ("home", "js/views/home.js"), ("settings", "js/views/settings.js")]
 
 
 def variable_for(source):

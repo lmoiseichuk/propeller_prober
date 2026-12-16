@@ -263,11 +263,13 @@ microphones at most can share one. Here each has a bus of its own, so the three 
 5-pin socket on the perfboard (pins 1 to 5: SCK, WS, GND, 3V3, SD) takes its 5-core lead, each core
 to the module's pad of the same name (VCC for 3V3). Each module's L/R pad is tied to its GND pad on
 the module, which puts every microphone in the left slot of its bus and keeps the leads and the
-modules interchangeable; the table gives the buses, fixed in this firmware whatever
-[config.json](protocol.md#configjson) says. SD needs no resistor: the P4's internal pull-down
-holds it outside the microphone's slot. Each lead is under 1 m, for the module's weak data output;
-if samples come back corrupted, try a shorter lead or a lower rate first, then 33 Ω in series with
-SCK and WS on the perfboard, where the jumpers from the P4 land.
+modules interchangeable; the table gives each socket's pins, the firmware's I2S bus 1 for the
+top's, 0 for the plane's and 2 for the bottom's, as [config.json](protocol.md#configjson)'s
+`microphone_buses` names them: the firmware records each position on the bus that member gives it,
+so a microphone moved to another socket is named there. SD needs no resistor: the P4's internal
+pull-down holds it outside the microphone's slot. Each lead is under 1 m, for the module's weak
+data output; if samples come back corrupted, try a shorter lead or a lower rate first, then 33 Ω in
+series with SCK and WS on the perfboard, where the jumpers from the P4 land.
 
 The lamps: a green LED in series with 1.5 kΩ across a lead's 3V3 and GND near its far end, on each
 microphone's module and on the SDP810's lead: lit while its plug is in; a supply core broken before

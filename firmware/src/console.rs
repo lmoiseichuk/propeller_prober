@@ -36,6 +36,7 @@ use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
+use experiment::members;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry};
 use terminal::Command;
@@ -239,6 +240,62 @@ struct BootRead {
     recovered: Option<journal::Recovered>,
 }
 
+/// **config.json as a card job wrote it**, a `config set`'s or a `save`'s,
+/// for the main loop to make its copy ([`Stand::take_written`]); and the reply
+/// a `config set` gives once that copy holds the member. A job whose write
+/// failed sends none: it has given its error already.
+struct Written {
+    config: Config,
+    set: Option<SetReply>,
+}
+
+/// **`ok config set`**, given by the main loop once its copy holds the member:
+/// to the client that asked, with the member's name and its value as the file
+/// now holds it, one word for a line.
+struct SetReply {
+    asker: Recipients,
+    name: String,
+    value: String,
+}
+
+/// **Whose fallbacks a change of the board's copy says**, as `config` warnings:
+/// every reader's when the file is read; the one reader a member set belongs to;
+/// none after a `save`, which adds only defaults and changes no member there.
+enum Said {
+    All,
+    Member(String),
+    Nothing,
+}
+
+impl Said {
+    /// Whether the microphones' buses say why they fall back.
+    fn buses(&self) -> bool {
+        match self {
+            Said::All => true,
+            Said::Member(name) => name.starts_with("microphone_buses."),
+            Said::Nothing => false,
+        }
+    }
+
+    /// Whether the microphones' offsets say which they cannot take.
+    fn offsets(&self) -> bool {
+        match self {
+            Said::All => true,
+            Said::Member(name) => name.starts_with("calibration.microphone_offsets_db."),
+            Said::Nothing => false,
+        }
+    }
+
+    /// Whether the vibration sensor's axes say why they fall back.
+    fn axes(&self) -> bool {
+        match self {
+            Said::All => true,
+            Said::Member(name) => name == "stand.vibration_axes",
+            Said::Nothing => false,
+        }
+    }
+}
+
 /// One status interval's means and flags, as its line prints them.
 #[derive(Clone, Copy, Default)]
 struct StatusValues {
@@ -390,8 +447,11 @@ pub struct Stand {
     card_state_said: Option<card::State>,
     /// Whether `card_low` has been said for this stretch under 1 GB free.
     card_low_warned: bool,
-    /// The device's config.json as read at boot, for `kv_source` and the
-    /// charger's currents; empty without one.
+    /// **The board's copy of the device's config.json**: as read at boot or at
+    /// a mount, and as each `config set` and `save` wrote it since, for
+    /// `kv_source`, the charger's currents, the members the board reads itself
+    /// ([`Stand::use_config`]), the `config` list and every experiment's
+    /// config.json; empty without one.
     config: Config,
     /// Whether config.json was read at boot, for the screen's check.
     config_read: bool,
@@ -405,6 +465,11 @@ pub struct Stand {
     /// The kept parameters a client has `set` since boot: config.json read
     /// late does not undo them.
     set_since_boot: Vec<String>,
+    /// **The writes of config.json under way** on the card's thread, a `config
+    /// set`'s or a `save`'s, oldest first: each answers on its own channel
+    /// ([`Stand::take_written`]). Start waits for none to be left, so that an
+    /// experiment's config.json copies the file as the card holds it.
+    config_writes: Vec<Receiver<Written>>,
     /// `restart` answered, waiting for the recorder and the card's jobs.
     restart_pending: bool,
     /// The experiment: its draft and the `experiment` commands (sequencer.rs).
@@ -517,6 +582,7 @@ impl Stand {
             config_waiting,
             config_settled: false,
             set_since_boot: Vec::new(),
+            config_writes: Vec::new(),
             restart_pending: false,
             sequencer: Box::new(Sequencer::new()),
         }
@@ -781,6 +847,9 @@ impl Stand {
         }
 
         self.watch_card();
+        // A write's copy before a mount's read: the card's thread ran the write
+        // first, and a later write waits for the read (`config set`, `save`).
+        self.take_written();
         self.take_config();
         // The experiment (sequencer.rs): a `set ... copy_points=yes` or a
         // Start answered once the card's thread has done its part, the run's
@@ -1553,11 +1622,21 @@ impl Stand {
         match loaded {
             // No card: the `card` line says so, and the defaults stay.
             None => {}
+            // No file, or none that reads: the board's copy is empty, as the
+            // card's is, so that `config` lists nothing a card swapped out
+            // held, and the members the board reads fall back, quietly, as
+            // the warning says the defaults are in use.
             Some(config::Loaded::Missing) => {
                 lines::warning("config", "no config.json on the card: the built-in defaults in use until save writes one");
+                self.config = Config::empty();
+                self.config_read = false;
+                self.use_config(Said::Nothing);
             }
             Some(config::Loaded::Unreadable(why)) => {
                 lines::warning("config", &format!("config.json unreadable, {why}: the built-in defaults in use"));
+                self.config = Config::empty();
+                self.config_read = false;
+                self.use_config(Said::Nothing);
             }
             Some(config::Loaded::Read(read)) => {
                 // Armed already, if a client was that quick: the parameters
@@ -1569,8 +1648,89 @@ impl Stand {
                 }
                 self.config = read;
                 self.config_read = true;
+                self.use_config(Said::All);
             }
         }
+    }
+
+    /// **The writes of config.json that have ended**, oldest first: the file as
+    /// each wrote it becomes the board's copy, so that every reader sees the
+    /// change at once -- the members the board reads among them -- and then a
+    /// `config set` gets its `ok`. A write still under way holds back those
+    /// after it, so that the copies come in the order the card took them. A
+    /// write that failed has said so, and leaves no copy.
+    fn take_written(&mut self) {
+        while let Some(waiting) = self.config_writes.first() {
+            let written = match waiting.try_recv() {
+                Ok(written) => Some(written),
+                Err(TryRecvError::Empty) => return,
+                // The job ended without a word, its error given, or was
+                // dropped unrun: nothing to take.
+                Err(TryRecvError::Disconnected) => None,
+            };
+            self.config_writes.remove(0);
+            let Some(written) = written else {
+                continue;
+            };
+            self.config = written.config;
+            self.config_read = true;
+            match written.set {
+                Some(reply) => {
+                    self.use_config(Said::Member(reply.name.clone()));
+                    lines::to(reply.asker, || {
+                        lines::ok("config", &format!("set name={} value={}", reply.name, reply.value));
+                    });
+                }
+                None => self.use_config(Said::Nothing),
+            }
+        }
+    }
+
+    /// **The members of config.json the board reads itself**, taken from its
+    /// copy: each position's I2S bus, `microphone_buses`, and its offset,
+    /// `calibration.microphone_offsets_db`, for the recordings and the levels
+    /// (recorder.rs); the vibration sensor's axes, `stand.vibration_axes`, for
+    /// its files (tower.rs). One the board cannot take falls back -- the fixed
+    /// buses, 0 dB, the axes as stand.md mounts the sensor ([`Config::taken`],
+    /// the rule an experiment's config.json records them by too) -- with a
+    /// `config` warning naming why when `said` asks for it. They change only
+    /// between recordings and experiments: config.json is never written in an
+    /// experiment, `config set` waits for a recording or a listen to end, and
+    /// `record` for a read or a write of config.json to end. **A listen kept
+    /// for Start is dropped when the buses or the offsets change**: it was
+    /// taken from other sockets, or with other offsets taken off, than the
+    /// experiment's config.json would record beside it.
+    fn use_config(&mut self, said: Said) {
+        let taken = self.config.taken();
+        let microphones_before = recorder::microphones_in_use();
+        if said.buses() {
+            if let Some(why) = &taken.buses_refusal {
+                let fixed = recorder::FIXED_BUSES;
+                lines::warning(
+                    "config",
+                    &format!("{why}: the fixed buses in use, top on bus {}, plane on {}, bottom on {}", fixed[0], fixed[1], fixed[2]),
+                );
+            }
+        }
+        if said.offsets() {
+            // `&taken.offsets_refusals` lends the array, so the loop borrows
+            // each position's `Option` rather than moving it out.
+            for refusal in &taken.offsets_refusals {
+                if let Some(why) = refusal {
+                    lines::warning("config", &format!("{why}: 0 dB in use for that microphone"));
+                }
+            }
+        }
+        recorder::use_microphones(taken.buses, taken.offsets_db);
+        if recorder::microphones_in_use() != microphones_before {
+            self.last_listen = None;
+        }
+        if said.axes() {
+            if let Some(why) = &taken.axes_refusal {
+                lines::warning("config", &format!("{why}: the vibration files written in -x,y,-z, as stand.md mounts the sensor"));
+            }
+        }
+        tower::use_axes(taken.axes);
     }
 
     /// Print a probe's answer once every part asked has answered: the bus's
@@ -1696,7 +1856,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 28] = [
+static COMMANDS: [Command<Stand>; 29] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -1728,6 +1888,12 @@ static COMMANDS: [Command<Stand>; 28] = [
     command("set", "<name>=<value> ...", "set parameters", set),
     command("save", "", "keep the parameters in config.json", save),
     command("parameters", "[name=<name>]", "every parameter: its value, default, range, kept and disarmed-only; with a name, that one and its help", parameters_command),
+    command(
+        "config",
+        "[set name=<name> text=<value>]",
+        "config.json's own members: each with its value, kind, range and help; or one set, kept in the file at once (- clears it)",
+        config_command,
+    ),
     command(
         "card",
         "status | test size_mb=<n> | eject | mount",
@@ -1865,6 +2031,27 @@ fn record(stand: &mut Stand, rest: &str) {
     }
     if stand.cell.averaging() {
         lines::error("record", "busy", "a zero or an average runs");
+        return;
+    }
+    // **One recording at a time, refused before anything is held.** The
+    // recorder would refuse a second one itself, but only after the card's
+    // hold below was taken, and that refusal gives back a hold and clears the
+    // flag that belong to the recording still running: the card would then
+    // stay held against downloads until a restart.
+    if !stand.recorder.idle() {
+        lines::error("record", "busy", "a recording runs, or its files are being written");
+        return;
+    }
+    // **No recording while config.json is being read or written**: a write
+    // that has ended since the last pass is taken first, as Start takes it;
+    // one still under way, or a read at boot or after a mount, would change
+    // the buses and the axes in use while this recording waits for its file
+    // check (recorder.rs fixes each position's bus as it starts; tower.rs
+    // takes the axes when the request reaches it), mixing the old buses with
+    // the new axes. Refused before anything is held.
+    stand.take_written();
+    if !stand.config_writes.is_empty() || stand.config_waiting.is_some() {
+        lines::error("record", "busy", "config.json is being read or written: record once it has ended");
         return;
     }
     // The card held against downloads until the recorder is idle again
@@ -2447,7 +2634,9 @@ fn save(stand: &mut Stand, _rest: &str) {
     // The values in use now, copied: the job writes them on the card's thread.
     let parameters = stand.parameters.clone();
     let kv_source = stand.config.kv_source();
-    send_card_job(stand, "save", "no_card", move |card| {
+    // The file as written comes back on its own channel, for the board's copy.
+    let (written, waiting) = mpsc::channel();
+    let sent = send_card_job(stand, "save", "no_card", move |card| {
         if !card.mounted() {
             lines::error("save", "no_card", "no card mounted: the parameters hold until a restart");
             return;
@@ -2463,11 +2652,135 @@ fn save(stand: &mut Stand, _rest: &str) {
                 if saved.replaced_unreadable {
                     lines::warning("config", "config.json was unreadable: kept as config.json.bad, and a new one written");
                 }
+                // The main loop may have stopped listening: nothing to do then.
+                let _ = written.send(Written { config: saved.config, set: None });
                 lines::ok("save", "");
             }
             Err(problem) => lines::error("save", "card_error", &problem),
         }
     });
+    if sent {
+        stand.config_writes.push(waiting);
+    }
+}
+
+/// **`config`, and `config set name=<name> text=<value>`** (protocol.md,
+/// "Commands"): config.json's own members, crates/experiment's members.rs, for
+/// the device page's config.json panel.
+fn config_command(stand: &mut Stand, rest: &str) {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        list_members(stand);
+        return;
+    }
+    // `set`, then its fields after a space: `settings` is no sub-command.
+    match rest.strip_prefix("set") {
+        Some(arguments) if arguments.is_empty() || arguments.starts_with(' ') => set_member(stand, arguments),
+        _ => lines::error("config", "syntax", "config | config set name=<name> text=<value>"),
+    }
+}
+
+/// **`config`**: an `item member` line for each member, in the table's order,
+/// with its value as the board's copy holds it (`-` for none, a space in a
+/// text as `%20`), its kind, its range and its help, then the count. From the
+/// board's copy, so it answers with no card, and in an experiment too. **The
+/// help goes in the list**, unlike `parameters`': its thirty lines come to
+/// about 4.7 KB with no value set and 5.4 KB with every value at its longest,
+/// under the 8 KB a client's queue holds (web.rs); the device page asks for it
+/// once `parameters` has answered, never beside it.
+fn list_members(stand: &mut Stand) {
+    // A write that has ended since the last pass: the list shows it.
+    stand.take_written();
+    for member in members::MEMBERS.iter() {
+        lines::say!(
+            "item member name={} value={} kind={} range={} text={}",
+            member.name,
+            stand.config.member_text(member.name),
+            member.takes.kind(),
+            member.takes.range(),
+            member.help
+        );
+    }
+    lines::ok("config", &format!("count={}", members::MEMBERS.len()));
+}
+
+/// **`config set name=<name> text=<value>`**: the value is everything after
+/// `text=`, spaces and all, checked by the members' table (`bad_argument` with
+/// its words); then the refusals `save` gives, for the same reasons -- `busy`
+/// while a recording, a zero, an average or a listen holds the card, a restart
+/// waits, the card still mounts or its config.json has not been read since,
+/// `no_card` without one; `experiment_running` came before dispatch
+/// ([`refused_in_an_experiment`]). The write runs on the card's thread
+/// ([`config::write_member`]): the file read again, the member set at its
+/// dotted path, the file written whole; its copy then becomes the board's,
+/// and the main loop answers `ok config set` ([`Stand::take_written`]).
+fn set_member(stand: &mut Stand, arguments: &str) {
+    let usage = "config set name=<name> text=<value>";
+    let Some(fields) = lines::fields(arguments) else {
+        lines::error("config set", "syntax", usage);
+        return;
+    };
+    let mut name = None;
+    let mut text = None;
+    for (key, value) in fields {
+        match key {
+            "name" => name = Some(value),
+            "text" => text = Some(value),
+            _ => {
+                lines::error("config set", "syntax", usage);
+                return;
+            }
+        }
+    }
+    let (Some(name), Some(text)) = (name, text) else {
+        lines::error("config set", "syntax", usage);
+        return;
+    };
+    let value = match members::check(name, text) {
+        Ok(value) => value,
+        Err(why) => {
+            lines::error("config set", "bad_argument", &why);
+            return;
+        }
+    };
+    if let Some(why) = card_busy(stand) {
+        lines::error("config set", "busy", why);
+        return;
+    }
+    if stand.card.mounted && (stand.config_waiting.is_some() || !stand.config_settled) {
+        lines::error("config set", "busy", "config.json not read yet: a set now would write over what it holds");
+        return;
+    }
+    if !stand.card.mounted {
+        lines::error("config set", "no_card", "no card mounted: config.json is on the card");
+        return;
+    }
+    let asker = lines::reply_to();
+    let name = name.to_string();
+    let (written, waiting) = mpsc::channel();
+    let sent = send_card_job(stand, "config set", "no_card", move |card| {
+        if !card.mounted() {
+            lines::error("config set", "no_card", "no card mounted: config.json is on the card");
+            return;
+        }
+        let started = Instant::now();
+        let outcome = config::write_member(&name, &value);
+        let took = started.elapsed();
+        if took > card::SLOW_WRITE {
+            lines::warning("card_slow", &format!("config.json took {} ms to write", took.as_millis()));
+        }
+        match outcome {
+            Ok(config) => {
+                let set = SetReply { asker, name, value: value.line() };
+                // The main loop may have stopped listening: nothing to do then.
+                let _ = written.send(Written { config, set: Some(set) });
+            }
+            Err((code, why)) => lines::error("config set", code, &why),
+        }
+    });
+    if sent {
+        stand.config_writes.push(waiting);
+    }
 }
 
 /// `card status`, `card test size_mb=<n>`, `card eject` and `card mount`
@@ -2710,6 +3023,9 @@ fn file_command(stand: &mut Stand, rest: &str) {
 /// a separate field, so the borrows of them and of `stand.sequencer` do not
 /// overlap.
 fn experiment(stand: &mut Stand, rest: &str) {
+    // A write of config.json that has ended since the last pass: Start copies
+    // the board's copy, so it takes that write first.
+    stand.take_written();
     // The line as the client sent it, for events.csv's first row at Start.
     let line = format!("experiment {}", rest.trim());
     let context = sequencer::Context {
@@ -2718,7 +3034,8 @@ fn experiment(stand: &mut Stand, rest: &str) {
         card: stand.card,
         card_jobs: stand.card_jobs.as_ref(),
         card_busy: card_busy(stand),
-        config_settled: stand.config_settled && stand.config_waiting.is_none(),
+        // Read since its mount, and no write of it under way: Start copies it.
+        config_settled: stand.config_settled && stand.config_waiting.is_none() && stand.config_writes.is_empty(),
         wall: stand.wall,
         clock: stand.clock.clone(),
         supply_rest_mv: stand.motor.rest_mv,
@@ -2737,12 +3054,13 @@ fn experiment(stand: &mut Stand, rest: &str) {
 /// "Commands"): the USB console's manual control and recordings, all but
 /// `trip`; and every command that would write the card or the flash, read the
 /// card, talk on the internal bus, listen with the microphones, change the
-/// screen or pause the stand's network, which the run owns -- `set` too, as an
-/// experiment runs with the values it started with. `card status` and `wifi
-/// status` only read what is published, and answer. The experiment's own
-/// sub-commands are the sequencer's to refuse.
+/// screen or pause the stand's network, which the run owns -- `set` and
+/// `config set` too, as an experiment runs with the values it started with.
+/// `card status`, `wifi status` and `config` alone only read what is
+/// published or held, and answer. The experiment's own sub-commands are the
+/// sequencer's to refuse.
 fn refused_in_an_experiment(word: &str, line: &str) -> bool {
-    // The word after the command's: `card status`, `wifi status`.
+    // The word after the command's: `card status`, `wifi status`, `config set`.
     let second = match line.split_whitespace().nth(1) {
         Some(second) => second,
         None => "",
@@ -2751,6 +3069,7 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         "arm" | "disarm" | "speed" | "throttle" | "record" | "zero" | "average" => true,
         "set" | "save" | "restart" | "probe" | "listen" | "scan" | "screen" | "file" => true,
         "card" | "wifi" => second != "status",
+        "config" => second == "set",
         _ => false,
     }
 }
@@ -2779,8 +3098,9 @@ fn card_busy(stand: &Stand) -> Option<&'static str> {
 
 /// Queue a job on the card's thread, or answer the command's error when that
 /// thread is not running. The job's lines go to the client whose command
-/// sent it: its recipients go with it, and are set around it there.
-fn send_card_job(stand: &Stand, command: &str, code: &str, job: impl FnOnce(&mut Card) + Send + 'static) {
+/// sent it: its recipients go with it, and are set around it there. Answers
+/// whether it was queued.
+fn send_card_job(stand: &Stand, command: &str, code: &str, job: impl FnOnce(&mut Card) + Send + 'static) -> bool {
     let to = lines::reply_to();
     let sent = match stand.card_jobs.as_ref() {
         Some(jobs) => jobs.send(move |card: &mut Card| lines::to_waiting(to, || job(card))),
@@ -2789,6 +3109,7 @@ fn send_card_job(stand: &Stand, command: &str, code: &str, job: impl FnOnce(&mut
     if !sent {
         lines::error(command, code, "the card's thread is not running");
     }
+    sent
 }
 
 /// The boot job, on the card's thread once its mount has ended: the mount's

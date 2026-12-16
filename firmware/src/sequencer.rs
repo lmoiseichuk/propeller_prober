@@ -68,7 +68,9 @@
 //! of the watch's -- is the motor's, counted there; the step machine sees the count move and the
 //! run waits, `event kind=stopped` carrying the banner. `experiment retry` and `experiment end`
 //! hand their orders to the next pass, where the motor and the recorder are lent; `experiment
-//! retry id=<id>` reads an interrupted experiment back from the card and resumes it. **The card
+//! retry id=<id>` reads an interrupted experiment back from the card and resumes it, refused
+//! while the board records with other microphones' buses or offsets, or other vibration axes,
+//! than it ran with (journal.rs; the crate's `members::resume_refusal`). **The card
 //! stays held from Start until the run's last file is closed**, waiting included: one rule, the
 //! experiment owns the card while it runs or waits, and no download beside a stopped run.
 //!
@@ -93,6 +95,8 @@ use std::sync::Arc;
 
 use experiment::check::{self, Board, Conditions};
 use experiment::json::{self, ExperimentMembers, Json, Resumption, Sensors, Supply};
+// The three members the board reads itself, as it records with them: Retry by id's comparison.
+use experiment::members::InUse;
 use experiment::plant::Plant;
 use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
@@ -204,8 +208,9 @@ type Refused = (&'static str, String);
 pub struct Context<'a> {
     /// The parameters in use: a new draft's dwell, and the check's.
     pub parameters: &'a Parameters,
-    /// The device's config.json as read at boot: the motor's lowest steady speed, the stand's
-    /// modes; and the device's keys an experiment's config.json begins with.
+    /// The board's copy of the device's config.json, as read at boot or at a mount, and as
+    /// `config set` and `save` last wrote it: the motor's lowest steady speed, the stand's modes;
+    /// and the device's keys an experiment's config.json begins with.
     pub config: &'a Config,
     /// The card as its thread last published it, and the way to that thread.
     pub card: card::Status,
@@ -213,7 +218,8 @@ pub struct Context<'a> {
     /// Why the card may take no new work now, if it may not: a recording, a zero or an average
     /// holds it, the boot's mount has not ended, or a restart waits (console.rs, `card_busy`).
     pub card_busy: Option<&'static str>,
-    /// Whether the mounted card's config.json has been read since its mount: Start copies it.
+    /// Whether the mounted card's config.json has been read since its mount, and no `config set`
+    /// or `save` is writing it: Start copies it.
     pub config_settled: bool,
     /// The wall clock, once a `time` line has set it: Unix milliseconds at boot, and the minutes
     /// east of UTC; and the same `time` line as config.json's `clock` dates it.
@@ -883,9 +889,10 @@ impl Sequencer {
     /// as its next attempt, or the silence first when none was kept, or the silence after alone
     /// when every sweep was done, or done at once when that was kept too. **It runs with the
     /// values it started with**: its config.json's parameters, put onto those in use, for its
-    /// rules and its config.json, and only the microphones it still recorded. Its folder is opened
-    /// again, the marker written by the job, and config.json gains this boot's `resumptions` entry
-    /// at the first pass.
+    /// rules and its config.json, and only the microphones it still recorded; and its buses,
+    /// offsets and axes, which are those in use, as the job refuses a retry with others. Its
+    /// folder is opened again, the marker written by the job, and config.json gains this boot's
+    /// `resumptions` entry at the first pass.
     fn resume(&mut self, resuming: Resuming, resumed: Resumed, now_us: i64, live: &Live) {
         let Resumed { members, device } = resumed;
         let mut parameters = resuming.parameters.clone();
@@ -893,7 +900,8 @@ impl Sequencer {
         if !problems.is_empty() {
             lines::warning("config", &format!("{}'s config.json: {}; those keep the values in use", members.id, problems.join("; ")));
         }
-        let mut run_parameters = run_parameters(&parameters);
+        // The offsets it started with, its own config.json's, as for every other value.
+        let mut run_parameters = run_parameters(&parameters, &device);
         // `retain` keeps the items for which the closure answers true, in order.
         run_parameters.microphones.retain(|microphone| members.microphones.contains(&microphone.position));
         let begin = Begin {
@@ -1095,7 +1103,7 @@ impl Sequencer {
             refuse("check", "no_draft", NO_DRAFT);
             return;
         };
-        let parameters = run_parameters(context.parameters);
+        let parameters = run_parameters(context.parameters, context.config);
         let board = board(context);
         let checked = check::check(setup, &parameters, &board);
         let limits = check::limits(setup, &parameters, &board);
@@ -1131,12 +1139,13 @@ impl Sequencer {
             refuse("start", "busy", "a recording runs, its files are being written, or a microphone's last recording is not back");
             return;
         }
-        // Its config.json copies the device's: not before the card's own has been read.
+        // Its config.json copies the device's: not before the card's own has been read, nor while
+        // a `config set` or a `save` is still writing it.
         if context.card.mounted && !context.config_settled {
-            refuse("start", "busy", "the card's config.json is still being read");
+            refuse("start", "busy", "the card's config.json is still being read or written");
             return;
         }
-        let parameters = run_parameters(context.parameters);
+        let parameters = run_parameters(context.parameters, context.config);
         let board = board(context);
         let checked = check::check(setup, &parameters, &board);
         let limits = check::limits(setup, &parameters, &board);
@@ -1397,7 +1406,9 @@ impl Sequencer {
     /// once it has come ([`Sequencer::pass`]). Refused while another experiment runs or waits,
     /// with the ESC armed, without a clock -- what the resumed run writes is dated by this boot's
     /// -- and while the card is busy; `inspection_needed` while the motor's latch or one of the
-    /// experiment's stops asks for the inspection and `inspected=yes` was not given.
+    /// experiment's stops asks for the inspection and `inspected=yes` was not given. The job
+    /// refuses it too while the supply is not at the voltage it ran at, or the board records with
+    /// other buses, offsets or axes than it ran with.
     fn retry_by_id(&mut self, id: &str, inspected: bool, context: &Context) {
         if self.running() {
             refuse("retry", "experiment_running", "an experiment runs or waits: retry it without an id, or end it first");
@@ -1420,7 +1431,7 @@ impl Sequencer {
             return;
         }
         if context.card.mounted && !context.config_settled {
-            refuse("retry", "busy", "the card's config.json is still being read");
+            refuse("retry", "busy", "the card's config.json is still being read or written");
             return;
         }
         let Some(clock) = context.clock.clone() else {
@@ -1442,8 +1453,18 @@ impl Sequencer {
             let shared = readings::lock();
             supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv())
         };
+        // **The members the board records with now**: each position's bus and offset
+        // (recorder.rs) and the vibration sensor's axes (tower.rs), as config.json's copy put them
+        // in use. The job refuses an experiment that ran with others (the crate's
+        // `members::resume_refusal`), whose later recordings would be made on other sockets or in
+        // other axes than its earlier ones and its config.json, and whose live levels would take
+        // other offsets off than its points.csv, which keeps the experiment's own.
+        // Nothing changes them meanwhile: `config set`, `save` and `card mount` wait for the
+        // retry's answer, as for a run, and none was under way, as `config_settled` says above.
+        let (buses, offsets_db) = recorder::microphones_in_use();
+        let in_use = InUse { buses, offsets_db, axes: tower::vibration_axes().text() };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
-        match self.journal.resume(id, inspected, supply_now_mv, gate.clone(), Some(jobs)) {
+        match self.journal.resume(id, inspected, supply_now_mv, in_use, gate.clone(), Some(jobs)) {
             Some(answer) => {
                 self.resuming = Some(Resuming {
                     inspected,
@@ -2520,13 +2541,17 @@ fn given(named: &[(String, String)], field: &str) -> String {
 /// **The parameters in use, as the crate takes them** (its `RunParameters`): the same names,
 /// filled one for one, every field written out -- no `..Default::default()` -- so that a field
 /// the crate adds stops the build here rather than arriving as a default. The microphones are the
-/// kept positions, each with its swap-test offset (recorder.rs).
-fn run_parameters(parameters: &Parameters) -> RunParameters {
+/// kept positions, each with its swap-test offset from `config`, `calibration.microphone_offsets_db`
+/// -- the device's at Start, the one the board uses for its levels too (recorder.rs), and for
+/// Retry by id the experiment's own, so that a resumed run takes off what it began with. One that
+/// cannot be taken is 0 dB, as the board says when it reads the file.
+fn run_parameters(parameters: &Parameters, config: &Config) -> RunParameters {
+    let (offsets_db, _refusals) = config.microphone_offsets_db();
     let mut microphones = Vec::new();
     for word in parameters.microphones.split(',') {
         // `set` takes only the three positions, so every word is one.
         if let Some(position) = Position::from_word(word) {
-            microphones.push(Microphone { position, offset_db: recorder::offset_db(word) });
+            microphones.push(Microphone { position, offset_db: offsets_db[position.index()] });
         }
     }
     RunParameters {
@@ -2607,8 +2632,8 @@ fn board(context: &Context) -> Board {
         wake_sensor,
         vibration_sensor,
         room_sensors_missing,
-        // Today's conditions, compared with a base's. The ESC's settings and RPM range are
-        // config.json's `esc` members, which bring-up has not written yet.
+        // Today's conditions, compared with a base's. The ESC's settings are config.json's
+        // `esc.settings`, as bring-up wrote them; its RPM range no member holds yet.
         today: Conditions {
             date_unix_ms,
             room_temperature_c: room.temperature_c,
@@ -2617,7 +2642,7 @@ fn board(context: &Context) -> Board {
             firmware: Some(env!("FIRMWARE_VERSION").to_string()),
             pole_pairs: context.parameters.pole_pairs,
             kv: Some(context.parameters.kv),
-            esc_settings: None,
+            esc_settings: context.config.esc_settings(),
             esc_rpm_range: None,
         },
         // The base's conditions would come from its config.json, which this milestone does not

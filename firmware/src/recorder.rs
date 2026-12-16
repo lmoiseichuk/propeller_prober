@@ -50,12 +50,17 @@
 //! files=3`, with no word more: the tower's thread has said its
 //! `vibration_silent` once already.
 //!
-//! **Assumed from config.json**, which `crate::config` does not offer yet:
-//! [`bus_of`] answers protocol.md's default `microphone_buses` and
-//! [`offset_db`] 0 for every position, each marked `ASSUMPTION` below.
+//! **From config.json** (protocol.md, "config.json"), as the console last
+//! read or set it ([`use_microphones`]): [`bus_of`] answers `microphone_buses`,
+//! each position's I2S bus, and [`offset_db`] each position's offset from the
+//! swap test, `calibration.microphone_offsets_db`, taken off its levels -- the
+//! fixed buses and 0 dB until the card's file is read, and wherever it holds
+//! none the board can take. They change only between recordings: `config set`
+//! is refused while one runs, a listen too, and in an experiment.
 
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Mutex, MutexGuard};
 
 use experiment::{Position, RecordingsBack, SoundLevel, VibrationSummary};
 
@@ -108,15 +113,73 @@ fn warm_start(ready: &[(&'static str, usize)], wanted_us: i64, now_us: i64) -> i
     start_us
 }
 
-/// **The I2S bus of each position**: config.json's `microphone_buses`,
-/// `{"top": 1, "plane": 0, "bottom": 2}` by default (protocol.md).
-// ASSUMPTION: from config.json once crate::config reads `microphone_buses`.
+/// **The fixed buses**, in [`POSITIONS`]' order: the top on bus 1, the plane on
+/// 0, the bottom on 2, as pinmap.md wires the sockets and config.json's
+/// defaults name them. In use until the card's config.json is read, and while
+/// its `microphone_buses` cannot be taken (console.rs says why).
+pub const FIXED_BUSES: [usize; 3] = [1, 0, 2];
+
+/// **Each position's bus and offset in use**, in [`POSITIONS`]' order.
+#[derive(Clone, Copy)]
+struct InUse {
+    buses: [usize; 3],
+    offsets_db: [f32; 3],
+}
+
+/// **The buses and offsets in use**, set by the console from its copy of
+/// config.json ([`use_microphones`]) and read wherever a position meets its bus:
+/// the recordings, the status line's levels, `listen`, the probe. A `Mutex`
+/// around plain numbers, as readings.rs keeps its shared values, so that no
+/// reader ever sees half a change; the main loop alone takes it, and only for
+/// a copy.
+static IN_USE: Mutex<InUse> = Mutex::new(InUse { buses: FIXED_BUSES, offsets_db: [0.0; 3] });
+
+/// The lock, taken even when poisoned: plain numbers, which a panic cannot
+/// leave half written ([`crate::readings::lock`] says why).
+fn in_use() -> InUse {
+    let guard: MutexGuard<'_, InUse> = match IN_USE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    // `*guard` copies the numbers out; the guard unlocks as it goes.
+    *guard
+}
+
+/// **The buses and offsets from now on**, in [`POSITIONS`]' order: config.json's
+/// `microphone_buses` and `calibration.microphone_offsets_db`, as the console
+/// takes them from its copy, or what it falls back to.
+pub fn use_microphones(buses: [usize; 3], offsets_db: [f32; 3]) {
+    let mut guard = match IN_USE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    *guard = InUse { buses, offsets_db };
+}
+
+/// **The buses and offsets in use**, in [`POSITIONS`]' order, as
+/// [`use_microphones`] last set them: Retry by id compares them with those an
+/// interrupted experiment ran with (sequencer.rs).
+pub fn microphones_in_use() -> ([usize; 3], [f32; 3]) {
+    let in_use = in_use();
+    (in_use.buses, in_use.offsets_db)
+}
+
+/// A position's place in [`POSITIONS`]; `None` for a word that is not one.
+fn index_of(position: &str) -> Option<usize> {
+    for (index, known) in POSITIONS.iter().enumerate() {
+        if *known == position {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// **The I2S bus of each position**: config.json's `microphone_buses`, as in
+/// use ([`use_microphones`]).
 pub fn bus_of(position: &str) -> Option<usize> {
-    match position {
-        "top" => Some(1),
-        "plane" => Some(0),
-        "bottom" => Some(2),
-        _ => None,
+    match index_of(position) {
+        Some(index) => Some(in_use().buses[index]),
+        None => None,
     }
 }
 
@@ -131,10 +194,14 @@ fn position_of(bus: usize) -> &'static str {
 }
 
 /// **A position's offset from the swap test**, in dB, taken off its levels
-/// (protocol.md, the Sound row): 0 until the swap test has been done.
-// ASSUMPTION: from config.json's `calibration` once crate::config reads it.
-pub fn offset_db(_position: &str) -> f32 {
-    0.0
+/// (protocol.md, the Sound row): config.json's
+/// `calibration.microphone_offsets_db`, as in use ([`use_microphones`]); 0 until
+/// the swap test has been done.
+pub fn offset_db(position: &str) -> f32 {
+    match index_of(position) {
+        Some(index) => in_use().offsets_db[index],
+        None => 0.0,
+    }
 }
 
 /// Whether the `microphones` parameter keeps a position.

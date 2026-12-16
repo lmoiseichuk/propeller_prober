@@ -1,9 +1,9 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! The device's config.json at the card's root (doc/protocol.md, "config.json"):
-//! read at boot into the kept parameters, written by `save`, and editable on a
-//! computer, so read with care and written so that nothing another tool or a
-//! person put in it is lost.
+//! read at boot into the kept parameters, written by `save` and by `config
+//! set`, and editable on a computer, so read with care and written so that
+//! nothing another tool or a person put in it is lost.
 //!
 //! ## Why a JSON reader of its own
 //!
@@ -23,9 +23,24 @@
 //!
 //! The firmware owns `parameters`: a save writes every kept parameter with the
 //! value in use, and `kv_source` beside `kv`. Everything else in the file
-//! belongs to the device page and the operator: kept as read, with
-//! protocol.md's defaults added only where a member is missing. Unknown
+//! belongs to the device page and the operator: **config.json's own members**,
+//! crates/experiment's members.rs, set one at a time by `config set`
+//! ([`write_member`]), which reads the file again, puts the one value at its
+//! dotted path and keeps the rest; `save` keeps them as read, with
+//! protocol.md's defaults added only where a member is missing. So neither
+//! writes over the other's members. `kv_source` is the one member of
+//! `parameters` that `config set` takes: a `save` keeps it as the file holds
+//! it, and writes the board's own only into a file without one. Unknown
 //! members, inside `parameters` too, are kept.
+//!
+//! **Three members the board reads itself**, through the copy the console
+//! keeps: [`Config::microphone_buses`], [`Config::microphone_offsets_db`] and
+//! [`Config::vibration_axes`], each with the reason it cannot be taken, when it
+//! cannot -- the offsets position by position. [`Config::taken`] puts the
+//! board's fallbacks in their place, so that the console uses them and says
+//! why, **an experiment's config.json records what was used** rather than what
+//! the board refused ([`Config::experiment_base`]), and Retry by id compares
+//! what an experiment ran with against what is in use.
 //!
 //! ## A save that a power cut cannot spoil
 //!
@@ -41,12 +56,20 @@ use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 
+// config.json's own members: their table, the check of a typed value, a value as a line carries
+// it, and the three the board reads itself as it records with them (crates/experiment's
+// members.rs).
+use experiment::members::{self, InUse, Value};
+use experiment::Position;
 // The settings' match within 10 %, the same the screen and the label use (crates/experiment's
 // supply.rs): `charger_current_ma` is a table by setting.
 use experiment::supply::matching_setting;
 
 use crate::drivers::card;
 use crate::parameters::Parameters;
+// The board's fallbacks for the members it reads itself: the fixed buses and stand.md's axes.
+use crate::recorder::FIXED_BUSES;
+use crate::tower::{Axes, FIXED_AXES};
 
 /// The file's name, at the card's root.
 pub const NAME: &str = "config.json";
@@ -146,6 +169,34 @@ pub enum Loaded {
     Unreadable(String),
 }
 
+/// **The three members the board reads itself, as it takes them from a
+/// config.json** ([`Config::taken`]): each value the board records with -- the
+/// file's own, or the fallback in its place -- and, beside each, why the
+/// fallback, `None` where the file's was taken. In [`Position::ALL`]'s order.
+pub struct Taken {
+    /// Each position's I2S bus: `microphone_buses`, or the fixed buses when
+    /// its three cannot be taken -- not set, out of range, or two alike.
+    pub buses: [usize; 3],
+    pub buses_refusal: Option<String>,
+    /// Each position's offset in dB: `calibration.microphone_offsets_db`'s, 0
+    /// dB where none is set, and 0 dB where the one set cannot be taken, with
+    /// why at that position.
+    pub offsets_db: [f32; 3],
+    pub offsets_refusals: [Option<String>; 3],
+    /// The vibration sensor's axes: `stand.vibration_axes`, or stand.md's,
+    /// `-x,y,-z`, when it cannot be taken -- not set, or not a right-handed set.
+    pub axes: Axes,
+    pub axes_refusal: Option<String>,
+}
+
+impl Taken {
+    /// **The values alone, as the crate compares them** (crates/experiment's
+    /// members.rs, `resume_refusal`): the axes in config.json's form.
+    pub fn in_use(&self) -> InUse {
+        InUse { buses: self.buses, offsets_db: self.offsets_db, axes: self.axes.text() }
+    }
+}
+
 /// Read config.json from the card. Runs on the card's thread.
 pub fn load() -> Loaded {
     match read_limited(&path()) {
@@ -235,6 +286,10 @@ impl Config {
             if key == "kv_source" {
                 match value {
                     Json::Text(text) if is_word(text) => {}
+                    // Not set, as `config set` with `-` leaves it: `nominal`
+                    // ([`Config::kv_source`]), as a null kept parameter keeps
+                    // its default, with nothing to say.
+                    Json::Null => {}
                     _ => problems.push(printable(&format!("kv_source={} is not one word: {NOMINAL} in use", compact(value)))),
                 }
                 continue;
@@ -354,6 +409,216 @@ impl Config {
         modes_hz
     }
 
+    /// **The I2S bus of each position**, [`Position::ALL`]'s order, from
+    /// `microphone_buses`: its three members set, each 0 to 2, all different
+    /// (crates/experiment's members.rs). `Err` says why not, for the warning
+    /// that the fixed buses are in use instead.
+    pub fn microphone_buses(&self) -> Result<[usize; 3], String> {
+        let mut stored: [Option<String>; 3] = [None, None, None];
+        for (index, position) in Position::ALL.iter().enumerate() {
+            stored[index] = self.stored_text(&format!("microphone_buses.{}", position.word()));
+        }
+        let lent = [lent(&stored[0]), lent(&stored[1]), lent(&stored[2])];
+        match members::microphone_buses(lent) {
+            // `usize::from` widens a `u8` without a cast, as no value is lost.
+            Ok(buses) => Ok([usize::from(buses[0]), usize::from(buses[1]), usize::from(buses[2])]),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// **Each position's offset from the swap test**, in dB, [`Position::ALL`]'s
+    /// order, from `calibration.microphone_offsets_db`: 0 dB where none is
+    /// set; also 0 dB where the one set cannot be taken, with why at that
+    /// position in the array beside, `None` at every other.
+    pub fn microphone_offsets_db(&self) -> ([f32; 3], [Option<String>; 3]) {
+        let mut offsets_db = [0.0f32; 3];
+        let mut refusals: [Option<String>; 3] = [None, None, None];
+        for (index, position) in Position::ALL.iter().enumerate() {
+            let name = format!("calibration.microphone_offsets_db.{}", position.word());
+            // None set: 0 dB, as before the swap test.
+            let Some(text) = self.stored_text(&name) else {
+                continue;
+            };
+            // The rule `config set` holds a typed offset to, so that a file
+            // edited by hand is held to the same range.
+            match members::check(&name, &text) {
+                Ok(Value::Number(kept)) => match finite_number(&kept) {
+                    Some(offset_db) => offsets_db[index] = offset_db,
+                    None => refusals[index] = Some(format!("{name} is {kept}, not a number the board holds")),
+                },
+                // `-`, cleared: 0 dB.
+                Ok(_) => {}
+                Err(why) => refusals[index] = Some(why),
+            }
+        }
+        (offsets_db, refusals)
+    }
+
+    /// **The vibration sensor's axes in the stand's**, `stand.vibration_axes`,
+    /// checked as `config set` checks them -- each axis once, a right-handed
+    /// set -- and written without spaces, `-x,y,-z`. `Err` says why not, for
+    /// the warning that the files are written in stand.md's axes instead.
+    pub fn vibration_axes(&self) -> Result<String, String> {
+        let name = "stand.vibration_axes";
+        let Some(text) = self.stored_text(name) else {
+            return Err(format!("{name} is not set"));
+        };
+        match members::check(name, &text) {
+            Ok(Value::Text(axes)) => Ok(axes),
+            Ok(_) => Err(format!("{name} is not set")),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// **The three members the board reads itself, as it takes them from
+    /// this file**: the readers above, each fallback put in its place -- the
+    /// fixed buses (recorder.rs), 0 dB, stand.md's axes (tower.rs) -- with the
+    /// words of why beside it. One rule for the console's copy, whose values
+    /// the board records with, and for an experiment's own config.json, whose
+    /// values Retry by id compares with those.
+    pub fn taken(&self) -> Taken {
+        let (buses, buses_refusal) = match self.microphone_buses() {
+            Ok(buses) => (buses, None),
+            Err(why) => (FIXED_BUSES, Some(why)),
+        };
+        let (offsets_db, offsets_refusals) = self.microphone_offsets_db();
+        // The crate's check has held the text to the form `parse` reads, so it
+        // answers; were it ever `None`, the fixed axes would be used, and said.
+        let (axes, axes_refusal) = match self.vibration_axes() {
+            Ok(text) => match Axes::parse(&text) {
+                Some(axes) => (axes, None),
+                None => (FIXED_AXES, Some(format!("stand.vibration_axes is {text}, not axes the board reads"))),
+            },
+            Err(why) => (FIXED_AXES, Some(why)),
+        };
+        Taken { buses, buses_refusal, offsets_db, offsets_refusals, axes, axes_refusal }
+    }
+
+    /// **The ESC's settings**, `esc.settings`, as bring-up wrote them: today's
+    /// conditions for the check, kept for a later comparison with a base's,
+    /// which this firmware does not make yet (sequencer.rs, `board`). `None`
+    /// until the file holds a text.
+    pub fn esc_settings(&self) -> Option<String> {
+        match self.at_path("esc.settings") {
+            Some(Json::Text(text)) if !text.is_empty() => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// **A member's value as the `config` lines give it**, by its dotted name:
+    /// as the file holds it -- a number's own text, a string's words, a list's
+    /// items separated by commas, `[]` for an empty one, any other value as
+    /// JSON on one line -- made one word for a line (crates/experiment's
+    /// `line_value`: a space as `%20`); `-` for a member missing or null.
+    pub fn member_text(&self, name: &str) -> String {
+        let value = match self.at_path(name) {
+            Some(value) => value,
+            None => return members::CLEAR.to_string(),
+        };
+        let text = match value {
+            Json::Null => return members::CLEAR.to_string(),
+            Json::Number(text) | Json::Text(text) => text.clone(),
+            Json::Array(items) if items.is_empty() => "[]".to_string(),
+            Json::Array(items) => {
+                let mut shown = Vec::new();
+                for item in items {
+                    shown.push(compact(item));
+                }
+                shown.join(",")
+            }
+            Json::Bool(_) | Json::Object(_) => compact(value),
+        };
+        members::line_value(&text)
+    }
+
+    /// **Set a member at its dotted path**, `calibration.averages_counts.pan`:
+    /// each object on the way made where it is missing, at the end of the one
+    /// it lies in -- `parameters` first, as `save` puts it -- the member put in
+    /// its place when it is there, else at the end of its object; every other
+    /// member kept, in the file's order. `Err` when something on the way is
+    /// there but is not an object, which only a hand could have made: it is
+    /// left as it is.
+    pub fn set_member(&mut self, name: &str, value: &Value) -> Result<(), String> {
+        let json = match value {
+            Value::Null => Json::Null,
+            Value::Number(text) => Json::Number(text.clone()),
+            Value::Text(text) => Json::Text(text.clone()),
+            Value::List(items) => {
+                let mut array = Vec::new();
+                for item in items {
+                    array.push(Json::Number(item.clone()));
+                }
+                Json::Array(array)
+            }
+        };
+        let parts: Vec<&str> = name.split('.').collect();
+        // `split_last` answers the last part and a slice of the parts before it.
+        let Some((last, path)) = parts.split_last() else {
+            return Err(format!("{name} is no member's name"));
+        };
+        // The object the next part is looked for in: the file's top at first.
+        // Each step borrows the inner object mutably out of the outer one, and
+        // `members` takes that borrow over, so only one hand is ever on it.
+        let mut members: &mut Vec<(String, Json)> = &mut self.top;
+        let mut walked = String::new();
+        for part in path {
+            if !walked.is_empty() {
+                walked.push('.');
+            }
+            walked.push_str(part);
+            let place = match walked.as_str() {
+                "parameters" => Place::First,
+                _ => Place::Last,
+            };
+            members = match object_member(members, part, place) {
+                Some(inner) => inner,
+                None => {
+                    return Err(format!(
+                        "config.json's {walked} is not an object, so {name} cannot go in it: correct the file on a computer"
+                    ));
+                }
+            };
+        }
+        match position(members, last) {
+            Some(index) => members[index].1 = json,
+            None => members.push((last.to_string(), json)),
+        }
+        Ok(())
+    }
+
+    /// **A member, by its dotted name**: each part a member of the object the
+    /// part before it names; `None` when one is missing, or lies in something
+    /// that is not an object.
+    fn at_path(&self, name: &str) -> Option<&Json> {
+        let parts: Vec<&str> = name.split('.').collect();
+        let mut members: &[(String, Json)] = &self.top;
+        for (index, part) in parts.iter().enumerate() {
+            let Some(value) = member(members, part) else {
+                return None;
+            };
+            if index + 1 == parts.len() {
+                return Some(value);
+            }
+            members = match value {
+                Json::Object(inner) => inner,
+                _ => return None,
+            };
+        }
+        None
+    }
+
+    /// **A member's value as a text `config set` would take**, for the readers
+    /// above to hold it to the same rule: a number's own text, a string's;
+    /// any other value as JSON on one line, which the rule then refuses by
+    /// name; `None` for one missing or null.
+    fn stored_text(&self, name: &str) -> Option<String> {
+        match self.at_path(name) {
+            None | Some(Json::Null) => None,
+            Some(Json::Number(text)) | Some(Json::Text(text)) => Some(text.clone()),
+            Some(other) => Some(compact(other)),
+        }
+    }
+
     /// A member of `parameters`.
     fn parameter(&self, name: &str) -> Option<&Json> {
         match member(&self.top, "parameters") {
@@ -385,16 +650,51 @@ impl Config {
 
     /// **The device's keys as an experiment's config.json begins with them**
     /// (protocol.md, "config.json": "the same keys in the same format, with
-    /// the values the experiment ran with"): this file as read at boot, the
-    /// parameters in use put into `parameters` and the defaults added where it
-    /// lacks them, as a `save` would write it, but as text, never on the
-    /// device's file. Run on the card's thread, by the experiment's
-    /// config.json job (crate::journal), which adds the experiment's own
-    /// members to it.
+    /// the values the experiment ran with"): this file -- the board's copy of
+    /// the device's config.json, as read at boot or at a mount, and as `config
+    /// set` and `save` last wrote it; for Retry by id, the experiment's own --
+    /// with the parameters in use put into `parameters` and the defaults added
+    /// where it lacks them, as a `save` would write it, and **the values the
+    /// board used where it could not take the file's** ([`Config::record_taken`]),
+    /// but as text, never on the device's file. Run on the card's thread, by
+    /// the experiment's config.json job (crate::journal), which adds the
+    /// experiment's own members to it.
     pub fn experiment_base(&self, parameters: &Parameters, kv_source: &str) -> String {
+        // What the board takes from this file, asked before the defaults
+        // below fill a member it lacks: a bus missing had the board on its
+        // fixed buses, whatever default the copy then gains.
+        let taken = self.taken();
         let mut copy = self.clone();
         copy.merge(parameters, kv_source);
+        copy.record_taken(&taken);
         copy.render()
+    }
+
+    /// **The values the board used, put where it did not use the file's**
+    /// ([`Config::taken`]), so that an experiment's config.json records what its
+    /// recordings were made with: an offset it refused becomes `null`, the 0 dB
+    /// it took off, which the analyzer reads as none set; buses it could not
+    /// take become the fixed buses it recorded on, all three; axes it could
+    /// not take, stand.md's it wrote in. Every member it took stays as it is.
+    /// A member that lies in something that is not an object, which only a
+    /// hand could have made, cannot be set ([`Config::set_member`]): it stays
+    /// as the file has it, as `merge` leaves it, so `let _` lets that `Err` go.
+    fn record_taken(&mut self, taken: &Taken) {
+        for (index, position) in Position::ALL.iter().enumerate() {
+            if taken.offsets_refusals[index].is_some() {
+                let name = format!("calibration.microphone_offsets_db.{}", position.word());
+                let _ = self.set_member(&name, &Value::Null);
+            }
+        }
+        if taken.buses_refusal.is_some() {
+            for (index, position) in Position::ALL.iter().enumerate() {
+                let name = format!("microphone_buses.{}", position.word());
+                let _ = self.set_member(&name, &Value::Number(taken.buses[index].to_string()));
+            }
+        }
+        if taken.axes_refusal.is_some() {
+            let _ = self.set_member("stand.vibration_axes", &Value::Text(taken.axes.text()));
+        }
     }
 
     /// The file's text: two spaces an indent, LF line ends, plain ASCII, a
@@ -412,13 +712,21 @@ pub struct Saved {
     /// The old file was not JSON: it was renamed config.json.bad, not lost,
     /// and the new file holds the parameters and the defaults alone.
     pub replaced_unreadable: bool,
+    /// **The file as written**, for the board's copy (console.rs): the
+    /// defaults a save adds are then the board's too.
+    pub config: Config,
 }
 
 /// `save`: write the kept parameters in use into config.json, keeping every
 /// other member the file holds. Runs on the card's thread.
 ///
 /// **The file is read again here, not taken from boot**, so that a file edited
-/// on a computer since, the card ejected and mounted again, keeps those edits.
+/// on a computer since, the card ejected and mounted again, keeps those edits,
+/// and so does a `config set` queued before this save: **`kv_source` stays as
+/// the file holds it** when it holds one, `kv_source` here -- the board's
+/// copy's, taken when `save` was sent -- written only where the file has none,
+/// so that a save sent before a `config set` of it had ended never puts the
+/// old one back.
 pub fn save(parameters: &Parameters, kv_source: &str) -> Result<Saved, String> {
     let config_path = path();
     // An earlier save that a power cut interrupted is finished first, so that
@@ -437,11 +745,63 @@ pub fn save(parameters: &Parameters, kv_source: &str) -> Result<Saved, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Config::empty(),
         Err(error) => return Err(format!("{NAME} not read: {error}")),
     };
-    config.merge(parameters, kv_source);
+    let kv_source = match config.parameter("kv_source") {
+        Some(Json::Text(text)) if is_word(text) => text.clone(),
+        _ => kv_source.to_string(),
+    };
+    config.merge(parameters, &kv_source);
     let text = config.render();
     match write_atomically(&config_path, &text) {
-        Ok(()) => Ok(Saved { replaced_unreadable }),
+        Ok(()) => Ok(Saved { replaced_unreadable, config }),
         Err(error) => Err(format!("{NAME} not written: {error}")),
+    }
+}
+
+/// **`config set`'s write**: config.json read again, as [`save`] reads it, so
+/// that a file edited on a computer since keeps those edits; the one member set
+/// at its dotted path ([`Config::set_member`]); the file written whole, the old
+/// one never half overwritten ([`write_atomically`]). Answers the file as
+/// written, for the board's copy. Runs on the card's thread. **A file that is
+/// not JSON is left alone**, refused: `save` is the one that sets an unreadable
+/// file aside and writes a new one. `Err` holds the error's code and words.
+pub fn write_member(name: &str, value: &Value) -> Result<Config, (&'static str, String)> {
+    let config_path = path();
+    // An earlier write that a power cut interrupted is finished first.
+    if let Err(problem) = finish_interrupted_write(&config_path) {
+        return Err(("card_error", problem));
+    }
+    let mut config = match read_limited(&config_path) {
+        Ok(bytes) => match Config::from_bytes(&bytes) {
+            Ok(config) => config,
+            Err(why) => {
+                return Err(("refused", format!("{NAME} is unreadable, {why}: Save writes a new one, this one kept as {NAME}.bad")));
+            }
+        },
+        // No file yet: one is made, holding this member alone.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Config::empty(),
+        Err(error) => return Err(("card_error", format!("{NAME} not read: {error}"))),
+    };
+    if let Err(why) = config.set_member(name, value) {
+        return Err(("refused", why));
+    }
+    let text = config.render();
+    // A file past the bound would be refused at the next boot as no
+    // config.json: never written.
+    if text.len() > LARGEST_FILE {
+        return Err(("refused", format!("{NAME} would pass the {LARGEST_FILE} bytes a config.json may have")));
+    }
+    match write_atomically(&config_path, &text) {
+        Ok(()) => Ok(config),
+        Err(error) => Err(("card_error", format!("{NAME} not written: {error}"))),
+    }
+}
+
+/// A text kept in an `Option`, lent: `Some` of a borrowed `&str` while there
+/// is one, for the crate's rules, which read texts without owning them.
+fn lent(text: &Option<String>) -> Option<&str> {
+    match text {
+        Some(text) => Some(text.as_str()),
+        None => None,
     }
 }
 
@@ -604,8 +964,17 @@ fn fill_defaults(top: &mut Vec<(String, Json)>) {
         ("charger_current_ma", charger),
         // The BMP280's offset, 0 until checked against a weather station.
         ("calibration", vec![("room_pressure_offset_pa", number("0"))]),
-        // The wake probe's mouth from the axis, and the vibration sensor's axes.
-        ("stand", vec![("wake_radius_mm", number("15")), ("vibration_axes", Json::Text("-x,y,-z".to_string()))]),
+        // The wake probe's mouth from the axis and above the base, as stand.md
+        // places it (tools/stand.py prints 102.0 mm), and the vibration
+        // sensor's axes as stand.md mounts it.
+        (
+            "stand",
+            vec![
+                ("wake_radius_mm", number("15")),
+                ("wake_height_mm", number("102")),
+                ("vibration_axes", Json::Text("-x,y,-z".to_string())),
+            ],
+        ),
     ];
     for (key, defaults) in sections {
         let Some(section) = object_member(top, key, Place::Last) else {

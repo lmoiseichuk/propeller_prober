@@ -228,3 +228,127 @@ conn.reset();
 conn.tell("status", parse("status sequence=1 time_us=5 state=run flags=-"));
 expect("an older status line: '-' everywhere, no failure", [el("run-progress").textContent, el("run-rpm").textContent, el("run-watch").textContent, el("run-watch-bar").style.width, el("run-flags").children.length, el("run-heartbeat").textContent],
   ["-", "-", "-", "0%", 0, "The run stops when its last page or console leaves: keep this screen on and this page in front."]);
+// Step 15: Settings' config.json panel: a row for each member the board lists, a Set that sends
+// `config set` and shows the value kept, a refusal shown in its own row, and the panel read-only in
+// an experiment, saying why.
+run.leave();
+conn.reset();
+conn.status = null;
+var settings = module_settings;
+var memberLines = [
+  "item member name=charger_current_ma.9 value=3000 kind=whole range=500-10000 text=The charger's current at the 9 V setting, in mA, from its label.",
+  "item member name=motor.runs_at_5_v value=- kind=yes_no range=yes|no text=Whether the ESC turns the motor at the 5 V setting, as bring-up's test found.",
+  "item member name=esc.firmware value=AM32%202.18 kind=text range=80 text=The ESC's firmware and its version, as its configuration tool reads them.",
+  "item member name=stand.vibration_axes value=-x,y,-z kind=axes range=- text=The vibration sensor's axes in the stand's.",
+];
+var AXES_REFUSED = "stand.vibration_axes takes a right-handed set, and x,y,-z is left-handed, a mirror: turn one axis round, or swap two";
+conn.responder = (line) => {
+  if (line === "parameters") {
+    return { lines: ["item parameter name=kp value=0.05 default=0.05 kept=yes disarmed=no settable=yes range=0-10"], reply: "ok parameters count=1" };
+  }
+  if (line === "config") {
+    return { lines: memberLines, reply: `ok config count=${memberLines.length}` };
+  }
+  if (line === "config set name=esc.firmware text=AM32 2.19") {
+    return { reply: "ok config set name=esc.firmware value=AM32%202.19" };
+  }
+  if (line === "config set name=stand.vibration_axes text=x,y,-z") {
+    return { reply: `error config set code=bad_argument text=${AXES_REFUSED}` };
+  }
+  if (line === "wifi status") {
+    return { reply: "ok wifi status name=stand channel=9 power_dbm=20 address=192.168.71.1 restart_pending=no state=on" };
+  }
+  if (line === "card status") {
+    return { reply: "ok card status mounted=yes total_mb=60000 free_mb=59000" };
+  }
+  if (line.startsWith("get ")) {
+    return { reply: `ok get ${line.slice(4)}=-` };
+  }
+  if (line === "clients") {
+    return { reply: "ok clients" };
+  }
+  return { reply: `error ${line.split(" ")[0]} code=unknown_command text=?` };
+};
+settings.enter({});
+// ---
+var memberRows = el("members-list").children;
+// Each row: its name and "?", its field, Set, the help, the notes, the board's last word.
+var rowShown = (form) => [form.children[0].children[0].textContent, form.children[1].tagName, form.children[1].value, form.children[2].hidden, form.children[4].textContent];
+expect("settings: the parameters asked first, then config.json's members", conn.sent.slice(0, 3), ["parameters", "config", "wifi status"]);
+expect("settings: a row for each member, its value in a field of its kind", memberRows.map(rowShown), [
+  ["charger_current_ma.9", "INPUT", "3000", false, "a whole number, 500-10000; empty clears it"],
+  ["motor.runs_at_5_v", "SELECT", "", false, "yes or no; not set clears it"],
+  ["esc.firmware", "INPUT", "AM32 2.18", false, "text, at most 80 characters; empty clears it"],
+  ["stand.vibration_axes", "INPUT", "-x,y,-z", false, "three axes, such as -x,y,-z; empty clears it"],
+]);
+expect("settings: the help behind each '?', shut", [memberRows[2].children[3].textContent, memberRows[2].children[3].hidden, memberRows[2].children[0].children[1].getAttribute("aria-controls")],
+  ["The ESC's firmware and its version, as its configuration tool reads them.", true, "about-member-esc.firmware"]);
+expect("settings: the members counted, none held with a card mounted", [el("members-note").textContent, el("members-held").hidden], ["4 members, in the board's order.", true]);
+conn.reset();
+memberRows[2].children[1].value = " AM32 2.19 ";
+memberRows[2].fire("submit", { preventDefault() {} });
+memberRows[3].children[1].value = "x,y,-z";
+memberRows[3].fire("submit", { preventDefault() {} });
+memberRows[0].children[1].value = "3000";
+memberRows[0].fire("submit", { preventDefault() {} });
+// ---
+expect("settings: Set sends config set with the text last, and nothing for a value the file holds", conn.sent,
+  ["config set name=esc.firmware text=AM32 2.19", "config set name=stand.vibration_axes text=x,y,-z"]);
+expect("settings: the value kept, in its row", [memberRows[2].children[1].value, memberRows[2].children[5].textContent, memberRows[2].children[5].classList.contains("refused")],
+  ["AM32 2.19", "Kept in config.json: AM32 2.19.", false]);
+expect("settings: the refusal in its own row, the field back to the file's value", [memberRows[3].children[5].textContent, memberRows[3].children[5].classList.contains("refused"), memberRows[3].children[1].value],
+  [`Refused, bad_argument: ${AXES_REFUSED}`, true, "-x,y,-z"]);
+expect("settings: nothing sent for the value the file holds, and said", memberRows[0].children[5].textContent, "config.json holds that already: nothing sent.");
+conn.tell("status", parse("status experiment_state=running flags=-"));
+expect("settings: read-only in an experiment, Set hidden, and why", [el("members-held").hidden, el("members-held").textContent, memberRows.map((form) => [form.children[1].disabled, form.children[2].hidden])],
+  [false, "An experiment runs: config.json stays as it is until it ends.", [[true, true], [true, true], [true, true], [true, true]]]);
+conn.tell("status", parse("status experiment_state=done flags=-"));
+conn.tell("card", parse("card state=none free_mb=-"));
+expect("settings: read-only without a card, and why", [el("members-held").hidden, el("members-held").textContent, memberRows[0].children[1].disabled], [false, "No card mounted: config.json is on the card. Mount one to change it.", true]);
+conn.tell("card", parse("card state=ok free_mb=59000"));
+expect("settings: free again with the card back", [el("members-held").hidden, memberRows[0].children[1].disabled, memberRows[0].children[2].hidden], [true, false, false]);
+settings.leave();
+// ---
+// Step 16: Settings follows the replies the board sends this page, its console's included, as the
+// connection tells each one, "answer": Save's `ok` reads the members again, as a save adds the
+// defaults a file lacks; a mount reads the parameters and the members again a second later, once
+// the board has applied the new card's config.json; an `ok config set` puts its value in its row;
+// and an eject leaves the panel read-only until the next mount.
+conn.reset();
+var settingsResponder = conn.responder;
+var keptKp = "0.05";
+conn.responder = (line) => (line === "parameters"
+  ? { lines: [`item parameter name=kp value=${keptKp} default=0.05 kept=yes disarmed=no settable=yes range=0-10`], reply: "ok parameters count=1" }
+  : settingsResponder(line));
+var heightLine = (value) => `item member name=stand.wake_height_mm value=${value} kind=number range=0-300 text=The wake probe's mouth above the base, in mm, as measured.`;
+var chargerLine = (value) => `item member name=charger_current_ma.9 value=${value} kind=whole range=500-10000 text=The charger's current at the 9 V setting, in mA, from its label.`;
+memberLines = [chargerLine("3000"), heightLine("-")];
+settings.enter({});
+// ---
+var followed = el("members-list").children;
+var memberFields = () => followed.map((form) => form.children[1].value);
+expect("follow: two rows, the height not set", memberFields(), ["3000", ""]);
+conn.reset();
+memberLines = [chargerLine("3000"), heightLine("102")];
+conn.tell("answer", parse("ok save"));
+// ---
+expect("follow: Save's ok reads the members again", conn.sent, ["config"]);
+expect("follow: the height Save added, in its row", memberFields(), ["3000", "102"]);
+conn.reset();
+keptKp = "0.07";
+memberLines = [chargerLine("2000"), heightLine("95.5")];
+conn.tell("answer", parse("ok card mount"));
+expect("follow: a mount reads nothing at once, the board applying the card's file first", conn.sent, []);
+runTimers();
+// ---
+expect("follow: a second after a mount, the parameters, then the members read again", conn.sent, ["parameters", "config"]);
+expect("follow: the new card's values, a parameter's and the members'", [el("parameters-list").children[0].children[1].value, memberFields()], ["0.07", ["2000", "95.5"]]);
+conn.tell("answer", parse("ok config set name=stand.wake_height_mm value=101.5"));
+expect("follow: an ok config set, from the console too, puts the value in its row", memberFields(), ["2000", "101.5"]);
+conn.tell("answer", parse("ok config set name=stand.wake_height_mm value=-"));
+expect("follow: an ok config set that clears a member empties its field", memberFields(), ["2000", ""]);
+conn.tell("answer", parse("ok card eject"));
+expect("follow: an eject makes the panel read-only, and says why", [el("members-held").hidden, el("members-held").textContent, followed.map((form) => [form.children[1].disabled, form.children[2].hidden])],
+  [false, "No card mounted: config.json is on the card. Mount one to change it.", [[true, true], [true, true]]]);
+settings.leave();
+conn.responder = settingsResponder;

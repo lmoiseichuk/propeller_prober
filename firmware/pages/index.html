@@ -342,7 +342,7 @@
   <h1 id="settings-title" tabindex="-1">Settings</h1>
   <p id="settings-held" class="held" hidden>An experiment runs: none of these changes until it ends.</p>
   <p class="contents">
-    <a href="#settings-parameters">Parameters</a> <a href="#settings-network">Network</a>
+    <a href="#settings-parameters">Parameters</a> <a href="#settings-config">config.json</a> <a href="#settings-network">Network</a>
     <a href="#settings-card">Card</a> <a href="#settings-board">Board</a> <a href="#settings-clients">Clients</a>
     <a href="#settings-probe">Probe</a> <a href="#settings-console">Console</a>
   </p>
@@ -357,6 +357,14 @@
     </fieldset>
     <p id="parameters-set-since" class="hint"></p>
     <p id="parameters-saved" role="status"></p>
+  </div>
+
+  <div class="panel" id="settings-config">
+    <h2>config.json</h2>
+    <p class="hint">Kept in config.json on the card at once; refused during an experiment.</p>
+    <p id="members-note">Reading config.json's members ...</p>
+    <p id="members-held" class="held" hidden></p>
+    <div id="members-list"></div>
   </div>
 
   <div class="panel" id="settings-network">

@@ -77,11 +77,11 @@ probe. Two M2 × 5 screws hold it from below in brass inserts, never foam tape, 
 inside its band; so held, it rings first near 5.3 kHz. No metal touches it: the seat's screw heads
 stand 5 mm over its back. Its X points away from its pins, Y along them and Z out of its parts'
 side: in the stand's right-handed axes, x along the cell towards the electronics, z up and y towards
-the probe, these are -x, y and -z (`vibration_axes`). The wake's push on the 250 mm² of the floor
-and the module out of the motor's shadow, crudely 14, 6 and 3 % of the thrust at 50, 75 and 100 mm,
-is read with it, the same in every run of a design. Its ribbon, tied under the floor, leaves in a
-flat 25 mm bow to a clip on the support's side away from the phase leads, then down it and in its
-own groove, 42 mm from theirs, to the plug it shares with the SDP810's wires: cut to 500 mm.
+the probe, these are -x, y and -z (`stand.vibration_axes`). The wake's push on the 250 mm² of the
+floor and the module out of the motor's shadow, crudely 14, 6 and 3 % of the thrust at 50, 75 and
+100 mm, is read with it, the same in every run of a design. Its ribbon, tied under the floor, leaves
+in a flat 25 mm bow to a clip on the support's side away from the phase leads, then down it and in
+its own groove, 42 mm from theirs, to the plug it shares with the SDP810's wires: cut to 500 mm.
 
 ## The motor on the cell
 

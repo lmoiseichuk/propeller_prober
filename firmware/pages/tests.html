@@ -3,7 +3,7 @@
 <!--
   tests.html: checks of the pages' pure parts, run by the browser that opens this page: lines.js;
   connection.js's reply matching, queue, reconnect pause, watchdog and time line; and the plain
-  functions Set up, Run and Experiments export beside enter and leave. No stand is needed, but a browser
+  functions Set up, Run, Experiments and Settings export beside enter and leave. No stand is needed, but a browser
   loads modules over HTTP only: open it where the pages are served (the board's
   /assets/tests.html, or the host tool's), not as a file.
 -->
@@ -33,6 +33,7 @@ import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWor
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
   heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf, niceScale, tickText } from "./js/views/run.js";
+import { memberValueText, memberOf, memberText, memberCommand, memberAnswer, memberNotes, memberInputMode, membersHeldBecause } from "./js/views/settings.js";
 
 let passed = 0;
 let failed = 0;
@@ -340,6 +341,79 @@ function runTests() {
   check("run: a tick's label", [tickText(15000, 5000), tickText(-0.05, 0.05), tickText(0, 0.05), tickText(68, 2)], ["15,000", "-0.05", "0.00", "68"]);
 }
 
+// config.json's members as the board lists them: a value's spaces as %20 and its percents as %25.
+const MEMBERS = [
+  "item member name=charger_current_ma.9 value=3000 kind=whole range=500-10000 text=The charger's current at the 9 V setting, in mA, from its label.",
+  "item member name=esc.settings value=3D%20off,%20brake%20on%20stop,%20100%25%20at%20rest kind=text range=160 text=The ESC's settings as written at bring-up, kept for a later comparison with a base's, not in this firmware yet.",
+  "item member name=calibration.date value=- kind=date range=YYYY-MM-DD text=The day of the load cell's last calibration.",
+  "item member name=stand.modes_hz value=42.5,118,260 kind=list range=1-5000 text=The stand's modes from the tap test, in Hz, up to 8 separated by commas: the setup warns of a point near one.",
+  "item member name=calibration.averages_counts.pan value=-81234.5 kind=number range=- text=The calibration's average P, in counts: the pan in the propeller's place.",
+];
+
+function settingsTests() {
+  check("settings: a member's row from its item line, its value's spaces and percents back, '-' an empty field", MEMBERS.map((text) => memberOf(parseLine(text))), [
+    { name: "charger_current_ma.9", value: "3000", kind: "whole", range: "500-10000", help: "The charger's current at the 9 V setting, in mA, from its label." },
+    { name: "esc.settings", value: "3D off, brake on stop, 100% at rest", kind: "text", range: "160", help: "The ESC's settings as written at bring-up, kept for a later comparison with a base's, not in this firmware yet." },
+    { name: "calibration.date", value: "", kind: "date", range: "YYYY-MM-DD", help: "The day of the load cell's last calibration." },
+    { name: "stand.modes_hz", value: "42.5,118,260", kind: "list", range: "1-5000", help: "The stand's modes from the tap test, in Hz, up to 8 separated by commas: the setup warns of a point near one." },
+    { name: "calibration.averages_counts.pan", value: "-81234.5", kind: "number", range: "-", help: "The calibration's average P, in counts: the pan in the propeller's place." },
+  ]);
+  check("settings: a value from a line, each code once and no other", ["AM32%202.18", "100%2520", "a%2b", "-", null, "-x,y,-z"].map(memberValueText),
+    ["AM32 2.18", "100%20", "a%2b", "", "", "-x,y,-z"]);
+  check("settings: what a field sends: trimmed, '-' for empty, a decimal comma in a number alone",
+    [memberText("text", "  AM32 2.18 "), memberText("number", "49,98"), memberText("whole", "3,000"), memberText("list", "1,5"), memberText("date", "   "), memberText("yes_no", "")],
+    ["AM32 2.18", "49.98", "3,000", "1,5", "-", "-"]);
+  check("settings: Set sends config set, the text last with its spaces; an empty field clears", [
+    memberCommand("esc.settings", "text", " 3D off, brake on stop ").line,
+    memberCommand("calibration.known_mass_g", "number", "49,98").line,
+    memberCommand("stand.modes_hz", "list", "42.5, 118").line,
+    memberCommand("calibration.date", "date", "").line,
+    memberCommand("motor.runs_at_5_v", "yes_no", "yes").line,
+  ], [
+    "config set name=esc.settings text=3D off, brake on stop",
+    "config set name=calibration.known_mass_g text=49.98",
+    "config set name=stand.modes_hz text=42.5, 118",
+    "config set name=calibration.date text=-",
+    "config set name=motor.runs_at_5_v text=yes",
+  ]);
+  check("settings: a Set past a 200-byte line, or not ASCII, never sent", [
+    memberCommand("esc.settings", "text", "x".repeat(170)).line,
+    memberCommand("esc.settings", "text", "x".repeat(170)).refusal,
+    memberCommand("esc.firmware", "text", "caf\u00e9").line,
+  ], [null, "204 bytes, and a line is at most 200", null]);
+  const refusal = "stand.vibration_axes takes a right-handed set, and x,y,-z is left-handed, a mirror: turn one axis round, or swap two";
+  check("settings: the row's answer: the value kept, a clear, the board's refusal, one not sent", [
+    memberAnswer({ ok: true, line: parseLine("ok config set name=esc.firmware value=AM32%202.19"), code: null, text: null }),
+    memberAnswer({ ok: true, line: parseLine("ok config set name=calibration.date value=-"), code: null, text: null }),
+    memberAnswer({ ok: false, line: parseLine(`error config set code=bad_argument text=${refusal}`), code: "bad_argument", text: refusal }),
+    memberAnswer({ ok: false, line: parseLine("error config code=experiment_running text=an experiment runs"), code: "experiment_running", text: "an experiment runs" }),
+    memberAnswer({ ok: false, line: null, code: "not_sent", text: "204 bytes, and a line is at most 200" }),
+  ], [
+    { value: "AM32 2.19", text: "Kept in config.json: AM32 2.19.", refused: false },
+    { value: "", text: "Cleared in config.json.", refused: false },
+    { value: null, text: `Refused, bad_argument: ${refusal}`, refused: true },
+    { value: null, text: "Refused, experiment_running: an experiment runs", refused: true },
+    { value: null, text: "Not sent: 204 bytes, and a line is at most 200.", refused: true },
+  ]);
+  check("settings: a member's kind and range in words", [
+    memberNotes("whole", "0-2"), memberNotes("number", "-20-20"), memberNotes("number", "-"), memberNotes("date", "YYYY-MM-DD"), memberNotes("yes_no", "yes|no"),
+    memberNotes("text", "80"), memberNotes("word", "64"), memberNotes("axes", "-"), memberNotes("list", "1-5000"), memberNotes("colour", "-"),
+  ], [
+    "a whole number, 0-2; empty clears it", "a number, -20-20; empty clears it", "any number; empty clears it", "a date, YYYY-MM-DD; empty clears it", "yes or no; not set clears it",
+    "text, at most 80 characters; empty clears it", "one word, at most 64 characters; empty clears it", "three axes, such as -x,y,-z; empty clears it",
+    "numbers separated by commas, each 1-5000; empty clears it", "colour; empty clears it",
+  ]);
+  check("settings: the keyboard a phone shows: digits, a point, or every key for a number that may be negative",
+    [memberInputMode("whole", "500-10000"), memberInputMode("number", "0.01-10"), memberInputMode("number", "-20-20"), memberInputMode("number", "-"), memberInputMode("list", "1-5000"), memberInputMode("text", "80")],
+    ["numeric", "decimal", "text", "text", "text", "text"]);
+  check("settings: read-only in an experiment, running or waiting, and without a card; free otherwise", [
+    membersHeldBecause("running", true), membersHeldBecause("waiting", null), membersHeldBecause("done", false), membersHeldBecause("idle", true), membersHeldBecause("-", null),
+  ], [
+    "An experiment runs: config.json stays as it is until it ends.", "An experiment runs: config.json stays as it is until it ends.",
+    "No card mounted: config.json is on the card. Mount one to change it.", null, null,
+  ]);
+}
+
 function connectionTests() {
   const route = (text, asked) => routeLine(parseLine(text), asked);
   check("ok or error naming the command in flight: its answer", [route("ok get kv=2900", "get"), route("error card code=busy text=x", "card")], ["answer", "answer"]);
@@ -418,6 +492,7 @@ async function main() {
     setupTests();
     experimentsTests();
     runTests();
+    settingsTests();
     await queueTests();
   } catch (error) {
     check(`the tests ran to their end (${error})`, false, true);

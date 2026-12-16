@@ -1,18 +1,22 @@
 // propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //
 // views/settings.js: Settings, `/device` (doc/protocol.md, "The pages"): the parameters, set,
-// restored and saved; the network for the next restart, and Restart; the card; the board; the
-// clients; the parts' self-test; a console for any line. Its markup is index.html's
-// `view-settings`; the parameters' rows are made here. The board holds every rule: the page checks
-// no range and shows the board's words when it refuses. No confirm() and no modal dialog: either
-// would keep the STOP bar from being pressed, so Restart asks inline.
+// restored and saved; config.json's own members, each set and kept in the file at once; the
+// network for the next restart, and Restart; the card; the board; the clients; the parts'
+// self-test; a console for any line. Its markup is index.html's `view-settings`; the parameters'
+// and the members' rows are made here. The board holds every rule: the page checks no range and
+// shows the board's words when it refuses. No confirm() and no modal dialog: either would keep the
+// STOP bar from being pressed, so Restart asks inline.
 
 import * as connection from "../connection.js";
-import { parseLine, shown, numberOf, lineRefusal, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes, refusalText } from "../lines.js";
+import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes, refusalText } from "../lines.js";
 
 const element = (id) => document.getElementById(id);
 const parameters = new Map();    // by name, in the board's order: each row's values and elements
 const setSinceSave = new Set();  // kept parameters this page's sets changed since its last save
+const members = new Map();       // config.json's own members, by name, in the board's order
+let experimentState = "-";       // the last status line's experiment_state
+let cardMounted = null;          // true or false as the board last said, null before it has
 const networkFilled = new Map(); // each network field as the form was last filled
 let networkInUse = null;         // the last `ok wifi status` line
 let networkKept = null;          // the last `ok wifi set` line, while a restart is pending
@@ -36,18 +40,6 @@ function make(tag, className, text) {
   made.className = className;
   made.textContent = text;
   return made;
-}
-
-/** A reply that was not `ok`, in words. The page's own answers have no line: a command cut off by
- *  a close may have acted, one never sent did not. */
-function refusalText(reply) {
-  if (reply.code === "no_answer") {
-    return "No answer: the connection closed first, and the command may have acted. Read again once the page has joined again.";
-  }
-  if (reply.line === null) {
-    return `Not sent: ${reply.text}.`;
-  }
-  return `Refused, ${reply.code}: ${reply.text}`;
 }
 
 function valueOrEmpty(text) {
@@ -77,6 +69,11 @@ export function enter() {
     }),
     connection.on("stop_answer", (line) => print("broadcast", line.text)),
     connection.on("answer", followAnswers),
+    // The card's state as it changes: config.json is on the card, so its members wait for one.
+    connection.on("card", (line) => {
+      cardMounted = shown(line, "state") === "ok";
+      showMembersHeld();
+    }),
   ];
   waitingTimer = setInterval(showWaiting, 1000);
   showHeld(connection.lastStatus());
@@ -138,6 +135,9 @@ async function refresh(details) {
   }
   element("restart-message").textContent = "";
   await loadParameters();
+  // config.json's members once the parameters have answered: each list with its help is a few KB
+  // in the board's queue for this page, and one at a time they stay well under its 8 KB.
+  await loadMembers();
   await loadNetwork();
   await loadCard();
   await loadBoard();
@@ -147,11 +147,13 @@ async function refresh(details) {
 /** While an experiment runs or waits after a stop, the forms wait for its end: a disabled
  *  fieldset disables every control inside it at once. */
 function showHeld(status) {
-  const held = ["running", "waiting"].includes(shown(status, "experiment_state"));
+  experimentState = shown(status, "experiment_state");
+  const held = ["running", "waiting"].includes(experimentState);
   element("settings-held").hidden = !held;
   for (const fieldset of document.querySelectorAll("#view-settings [data-held-in-run]")) {
     fieldset.disabled = held;
   }
+  showMembersHeld();
 }
 
 // --- the parameters -----------------------------------------------------------------------------
@@ -319,11 +321,24 @@ async function setParameter(row, typed) {
 }
 
 /** Every reply this page gets, its console's too. `ok set`: the echo is the value now, written as
- *  the board writes it, and the rest are read again. `ok save`: nothing waits for Save. `ok card
- *  mount`: the board reads the card's config.json again, which may change kept values. */
+ *  the board writes it, and the rest are read again. `ok save`: nothing waits for Save, and the
+ *  file now holds the defaults Save adds, which the members' rows read again. `ok config set`: the
+ *  echo is the member as the file holds it now. `ok card mount`: the board reads the card's
+ *  config.json again, which may change kept values and members; `ok card eject`: no card for
+ *  config.json until the next mount. */
 function followAnswers(line) {
   if (line.name !== "ok") {
     return;
+  }
+  if (line.words[0] === "config" && line.words[1] === "set") {
+    const row = members.get(shown(line, "name"));
+    if (row !== undefined) {
+      showMemberValue(row, memberValueText(shown(line, "value")));
+    }
+  }
+  if (line.words[0] === "card" && (line.words[1] === "mount" || line.words[1] === "eject")) {
+    cardMounted = line.words[1] === "mount";
+    showMembersHeld();
   }
   if (line.words[0] === "set") {
     for (const [name, value] of line.fields) {
@@ -339,12 +354,16 @@ function followAnswers(line) {
   }
   if (line.words[0] === "save") {
     setSinceSave.clear();
+    readMembersAgain();
   }
   if (line.words[0] === "card" && line.words[1] === "mount") {
     // The card's thread reads config.json after the mount and the main loop applies it a moment
     // later, with no line to say when: read a second after.
     clearTimeout(mountTimer);
-    mountTimer = setTimeout(() => readParametersAgain(false), 1000);
+    mountTimer = setTimeout(async () => {
+      await readParametersAgain(false);
+      await readMembersAgain();
+    }, 1000);
   }
   showSetSince();
 }
@@ -377,6 +396,251 @@ function applyFilter() {
   const wanted = element("parameters-filter").value.trim().toLowerCase();
   for (const row of parameters.values()) {
     row.form.hidden = !row.name.toLowerCase().includes(wanted) && !row.about.toLowerCase().includes(wanted);
+  }
+}
+
+// --- config.json's own members -------------------------------------------------------------------
+
+/** **A value as the board's lines carry it, back to its text** (protocol.md, `config`): one word,
+ *  a space written `%20` and a percent `%25`; `-`, none, an empty field. */
+export function memberValueText(value) {
+  if (value === null || value === undefined || value === "-") {
+    return "";
+  }
+  return String(value).replace(/%2[05]/g, (code) => (code === "%20" ? " " : "%"));
+}
+
+/** **A member from its `item member` line**: its name, its value as text, its kind, its range and
+ *  its help, the words behind its "?". */
+export function memberOf(item) {
+  return {
+    name: shown(item, "name"),
+    value: memberValueText(shown(item, "value")),
+    kind: shown(item, "kind"),
+    range: shown(item, "range"),
+    help: shown(item, "text") === "-" ? "" : shown(item, "text"),
+  };
+}
+
+/** **What a member's field sends**: trimmed, `-` for an empty field, which clears the member; a
+ *  decimal comma made a point in a number, never in a list, whose commas part its numbers. */
+export function memberText(kind, typed) {
+  const text = String(typed).trim();
+  if (text === "") {
+    return "-";
+  }
+  return kind === "whole" || kind === "number" ? withDecimalPoint(text) : text;
+}
+
+/** `config set`'s fields for a member: its name, then everything typed as the last field, `text`,
+ *  which holds spaces. */
+function memberFields(name, kind, typed) {
+  return [["name", name], ["text", memberText(kind, typed)]];
+}
+
+/** **The line a member's Set sends**, `config set name=<name> text=<value>`, or why none can go
+ *  (buildCommand's { line, refusal }): a line past 200 bytes, or not printable ASCII. */
+export function memberCommand(name, kind, typed) {
+  return buildCommand(["config", "set"], memberFields(name, kind, typed));
+}
+
+/** **What a member's row says once its Set is answered**: the value the file holds now, from the
+ *  board's echo, or the board's words for its refusal, with the field put back as it was. */
+export function memberAnswer(reply) {
+  if (!reply.ok) {
+    return { value: null, text: refusalText(reply), refused: true };
+  }
+  const value = memberValueText(shown(reply.line, "value"));
+  return { value, text: value === "" ? "Cleared in config.json." : `Kept in config.json: ${value}.`, refused: false };
+}
+
+/** **A member's kind and range in words**, under its field. */
+export function memberNotes(kind, range) {
+  const words = {
+    whole: `a whole number, ${range}`,
+    number: range === "-" ? "any number" : `a number, ${range}`,
+    date: "a date, YYYY-MM-DD",
+    yes_no: "yes or no",
+    text: `text, at most ${range} characters`,
+    word: `one word, at most ${range} characters`,
+    axes: "three axes, such as -x,y,-z",
+    list: `numbers separated by commas, each ${range}`,
+  };
+  const known = Object.prototype.hasOwnProperty.call(words, kind);
+  const shape = known ? words[kind] : kind;
+  return kind === "yes_no" ? `${shape}; not set clears it` : `${shape}; empty clears it`;
+}
+
+/** **The keyboard a member's field asks a phone for**: digits for a whole number, digits and a
+ *  point for a number that is never below zero; the full keyboard for the rest, a number that may
+ *  be negative among them, as a phone's decimal keypad has no minus. */
+export function memberInputMode(kind, range) {
+  if (kind === "whole") {
+    return "numeric";
+  }
+  if (kind === "number" && range !== "-" && !range.startsWith("-")) {
+    return "decimal";
+  }
+  return "text";
+}
+
+/** **Why the members cannot be set now**, or null: an experiment runs or waits, and config.json is
+ *  never written in one; or no card is mounted, and the file is on the card. */
+export function membersHeldBecause(state, mounted) {
+  if (["running", "waiting"].includes(state)) {
+    return "An experiment runs: config.json stays as it is until it ends.";
+  }
+  if (mounted === false) {
+    return "No card mounted: config.json is on the card. Mount one to change it.";
+  }
+  return null;
+}
+
+async function loadMembers() {
+  if (!visible) {
+    return;
+  }
+  const reply = await connection.ask("config");
+  const note = element("members-note");
+  if (!reply.ok) {
+    note.textContent = reply.code === "unknown_command"
+      ? "This firmware does not list config.json's members: they are edited in the file, on a computer, the card out."
+      : `config.json's members were not read. ${refusalText(reply)}`;
+    return;
+  }
+  members.clear();
+  for (const item of reply.items) {
+    if (item.name === "item" && item.words[0] === "member") {
+      const row = memberRow(memberOf(item));
+      members.set(row.name, row);
+    }
+  }
+  element("members-list").replaceChildren(...[...members.values()].map((row) => row.form));
+  const counted = shown(reply.line, "count");
+  note.textContent = `${members.size} members, in the board's order.`;
+  if (counted !== String(members.size)) {
+    note.textContent = `${members.size} members came, and the board counted ${counted}.`;
+  }
+  showMembersHeld();
+}
+
+/** The members' values read again, the rows kept: after a save, which adds defaults to the file,
+ *  and after a mount, which reads another card's. A field changes only where the file's value did,
+ *  so that one being typed in is left alone. */
+async function readMembersAgain() {
+  if (!visible || members.size === 0) {
+    return;
+  }
+  const reply = await connection.ask("config");
+  if (!reply.ok) {
+    return;
+  }
+  for (const item of reply.items) {
+    const row = members.get(shown(item, "name"));
+    if (item.name !== "item" || item.words[0] !== "member" || row === undefined) {
+      continue;
+    }
+    const value = memberValueText(shown(item, "value"));
+    if (value !== row.value) {
+      showMemberValue(row, value);
+    }
+  }
+}
+
+/** A member's row: its name with its "?" and the help it opens, its value in a field suited to its
+ *  kind -- yes or no chosen, digits typed for a number -- Set, its kind and range in words, and the
+ *  board's last word on it. */
+function memberRow(member) {
+  const row = {
+    name: member.name,
+    kind: member.kind,
+    value: member.value,
+    form: make("form", "parameter member", ""),
+    input: document.createElement(member.kind === "yes_no" ? "select" : "input"),
+    setButton: make("button", "", "Set"),
+    message: make("p", "parameter-message", ""),
+  };
+  const label = make("label", "parameter-name", member.name);
+  label.htmlFor = `member-${member.name}`;
+  // The help came with the list: the "?" only shows it (shell.js toggles it).
+  const about = make("p", "help-text", member.help === "" ? "This firmware has no help for it." : member.help);
+  about.id = `about-member-${member.name}`;
+  about.hidden = true;
+  const help = make("span", "help", "?");
+  help.setAttribute("role", "button");
+  help.tabIndex = 0;
+  help.setAttribute("aria-label", `What ${member.name} holds`);
+  help.setAttribute("aria-expanded", "false");
+  help.setAttribute("aria-controls", about.id);
+  const name = make("span", "parameter-label", "");
+  name.append(label, help);
+  row.input.id = label.htmlFor;
+  if (member.kind === "yes_no") {
+    for (const [value, words] of [["", "not set"], ["yes", "yes"], ["no", "no"]]) {
+      const option = make("option", "", words);
+      option.value = value;
+      row.input.append(option);
+    }
+  } else {
+    row.input.placeholder = member.kind === "date" ? "YYYY-MM-DD" : "not set";
+    row.input.setAttribute("inputmode", memberInputMode(member.kind, member.range));
+    row.input.setAttribute("autocomplete", "off");
+    row.input.setAttribute("autocapitalize", "off");
+    row.input.setAttribute("spellcheck", "false");
+  }
+  row.setButton.type = "submit";
+  row.message.setAttribute("role", "status");
+  row.form.noValidate = true;
+  row.form.append(name, row.input, row.setButton, about, make("p", "parameter-notes", memberNotes(member.kind, member.range)), row.message);
+  row.form.addEventListener("submit", (submit) => {
+    // A form's own submit would load another page: this one stays and sends a line instead.
+    submit.preventDefault();
+    setMember(row);
+  });
+  showMemberValue(row, member.value);
+  return row;
+}
+
+/** A member's value in its field. A select is given the value as an option of its own when the
+ *  file holds one that is not yes or no, as a hand may have written, so that it shows as it is. */
+function showMemberValue(row, value) {
+  row.value = value;
+  const listed = [...row.input.children].some((option) => option.value === value);
+  if (row.kind === "yes_no" && !listed) {
+    const option = make("option", "", value);
+    option.value = value;
+    row.input.append(option);
+  }
+  row.input.value = value;
+}
+
+/** **A member's Set**: `config set`, unless the field holds the value the file has already; the
+ *  answer in the row, the field back to the file's value after a refusal. */
+async function setMember(row) {
+  const typed = row.input.value;
+  row.message.classList.remove("refused");
+  if (sameValue(memberText(row.kind, typed), row.value)) {
+    row.message.textContent = "config.json holds that already: nothing sent.";
+    showMemberValue(row, row.value);
+    return;
+  }
+  row.message.textContent = "Setting ...";
+  const reply = await connection.askCommand(["config", "set"], memberFields(row.name, row.kind, typed));
+  const answer = memberAnswer(reply);
+  row.message.textContent = answer.text;
+  row.message.classList.toggle("refused", answer.refused);
+  showMemberValue(row, answer.value === null ? row.value : answer.value);
+}
+
+/** The members read-only, Set hidden, while an experiment runs or waits or no card is mounted, and
+ *  why said above them. */
+function showMembersHeld() {
+  const why = membersHeldBecause(experimentState, cardMounted);
+  element("members-held").hidden = why === null;
+  element("members-held").textContent = why === null ? "" : why;
+  for (const row of members.values()) {
+    row.input.disabled = why !== null;
+    row.setButton.hidden = why !== null;
   }
 }
 
@@ -572,6 +836,10 @@ async function loadCard() {
     text = `Mounted: ${sizeFromMegabytes(numberOf(reply.line, "free_mb"))} free of ${sizeFromMegabytes(numberOf(reply.line, "total_mb"))}.`;
   }
   element("card-now").textContent = text;
+  if (reply.ok) {
+    cardMounted = shown(reply.line, "mounted") === "yes";
+    showMembersHeld();
+  }
 }
 
 async function cardAction(command, done) {

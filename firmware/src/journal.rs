@@ -58,6 +58,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use experiment::json::{self, ExperimentMembers, Json};
+// The three members the board reads itself, as it records with them: Retry by id compares them
+// (`experiment::members::resume_refusal`, named in full there, beside its local `members`).
+use experiment::members::InUse;
 use experiment::sequence;
 use experiment::supply;
 use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
@@ -105,9 +108,10 @@ pub const GATE_GIVEN_UP: u8 = 2;
 /// The CSV files an experiment's folder holds, each begun with its header at Start.
 const CSV_FILES: [&str; 4] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::INDEX_CSV, files::EVENTS_CSV];
 
-/// **The device's part of an experiment's config.json**, copied at Start: the device's
-/// config.json as read at boot, the parameters in use and `kv_source`. It runs with the values it
-/// started with (protocol.md, "Parameters"), so later changes do not reach it.
+/// **The device's part of an experiment's config.json**, copied at Start: the board's copy of the
+/// device's config.json, as read at boot or at a mount, and as `config set` and `save` last wrote
+/// it; the parameters in use; and `kv_source`. It runs with the values it started with
+/// (protocol.md, "Parameters"), so later changes do not reach it.
 #[derive(Clone)]
 pub struct Device {
     pub config: Config,
@@ -542,17 +546,17 @@ impl Journal {
     }
 
     /// **Retry by id's job: the folder's config.json read back and checked, the supply's voltage
-    /// now among the checks, then the marker**,
+    /// now and the members the board records with now among the checks, then the marker**,
     /// answered on the channel; not begun at all once the main loop has given it up through
     /// `gate`, as Start's job ([`GATE_WAITING`]). Nothing is written unless every check passes.
-    pub fn resume(&mut self, id: &str, inspected: bool, supply_now_mv: Option<f32>, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<Resumed, Refused>>> {
+    pub fn resume(&mut self, id: &str, inspected: bool, supply_now_mv: Option<f32>, in_use: InUse, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<Resumed, Refused>>> {
         let (reply, answer) = mpsc::channel();
         let id = id.to_string();
         let sent = self.send(jobs, move |card: &mut Card| {
             if gate.compare_exchange(GATE_WAITING, GATE_MAKING, Ordering::AcqRel, Ordering::Acquire).is_err() {
                 return;
             }
-            let _ = reply.send(resume_folder(card, &id, inspected, supply_now_mv));
+            let _ = reply.send(resume_folder(card, &id, inspected, supply_now_mv, &in_use));
         });
         match sent {
             true => Some(answer),
@@ -855,9 +859,10 @@ fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
 /// checked -- an experiment of this id, `interrupted`, its inspection confirmed where one of its
 /// stops needs it (protocol.md, "After a stop or a reset": "even after a restart"), the supply
 /// within 10 % of the voltage it ran at (`supply_now_mv`, the one it held steadily when the
-/// command came), no other experiment's marker on the card -- then the running marker written, as
+/// command came), the buses, offsets and axes it ran with those the board records with
+/// (`in_use`), no other experiment's marker on the card -- then the running marker written, as
 /// Start writes it first, so that a reset from now on finds it again.
-fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Option<f32>) -> Result<Resumed, Refused> {
+fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Option<f32>, in_use: &InUse) -> Result<Resumed, Refused> {
     if !card.mounted() {
         return Err(("no_card", "no card mounted".to_string()));
     }
@@ -934,6 +939,17 @@ fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Opti
         Ok(device) => device,
         Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
     };
+    // **The buses, offsets and axes it ran with, those the board records with now** (the crate's
+    // `members::resume_refusal`): read from its own config.json by the board's rule, fallbacks and
+    // all (crate::config, `Config::taken`), as its copy records the values used. Resumed with
+    // others, its later recordings would come from other sockets or in other axes than its earlier
+    // ones and than its config.json says, and the board's own levels, the status line's and
+    // `listen`'s, would take other offsets off than its points.csv, which keeps the experiment's
+    // own; refused, it stays interrupted until the device's config.json is set back, or a new
+    // experiment is begun.
+    if let Some(why) = experiment::members::resume_refusal(&device.taken().in_use(), in_use) {
+        return Err(("refused", format!("{id}: {why}")));
+    }
     if let Err(error) = write_whole(&marker, format!("{id}\n").as_bytes()) {
         let _ = fs::remove_file(&marker);
         return Err(("card_error", format!("{} not written: {error}", files::RUNNING_MARKER)));

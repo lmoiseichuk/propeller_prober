@@ -540,6 +540,24 @@ impl Axes {
         Some(Axes { source, negate })
     }
 
+    /// **The axes in config.json's form**, `-x,y,-z`, as crates/experiment's
+    /// members.rs keeps a typed set, with no spaces: for each of the stand's
+    /// axes, the sensor's axis along it, `-` before one turned round. Retry by
+    /// id compares the axes in use with an experiment's in this form, and
+    /// names both.
+    pub fn text(&self) -> String {
+        let names = ["x", "y", "z"];
+        let mut words = Vec::new();
+        for index in 0..3 {
+            let mark = match self.negate[index] {
+                true => "-",
+                false => "",
+            };
+            words.push(format!("{mark}{}", names[self.source[index]]));
+        }
+        words.join(",")
+    }
+
     /// **A sample in the stand's axes.** −32,768 turned round would not fit
     /// an `i16`: `saturating_neg` makes it 32,767, as full scale it was.
     pub fn stand(&self, sensor: [i16; 3]) -> [i16; 3] {
@@ -555,14 +573,27 @@ impl Axes {
     }
 }
 
-/// **The vibration sensor's axes**, config.json's `stand.vibration_axes`:
-/// `-x,y,-z` as stand.md mounts it.
-// ASSUMPTION: from config.json once crate::config reads `stand.vibration_axes`.
+/// **The vibration sensor's axes as stand.md mounts it**, `-x,y,-z`: its x and
+/// z turned round, its y the stand's. In use until the card's config.json is
+/// read, and while its `stand.vibration_axes` cannot be taken (console.rs says
+/// why).
+pub const FIXED_AXES: Axes = Axes { source: [0, 1, 2], negate: [true, false, true] };
+
+/// **The axes in use**: config.json's `stand.vibration_axes`, set by the console
+/// from its copy ([`use_axes`]), read by the thread as each recording begins.
+static AXES: Mutex<Axes> = Mutex::new(FIXED_AXES);
+
+/// **The axes from now on**: the next recording is written in them. They change
+/// only between recordings: `config set` is refused while one runs, and in an
+/// experiment.
+pub fn use_axes(axes: Axes) {
+    *locked(&AXES) = axes;
+}
+
+/// **The vibration sensor's axes**, config.json's `stand.vibration_axes`, as in
+/// use ([`use_axes`]).
 pub fn vibration_axes() -> Axes {
-    match Axes::parse("-x,y,-z") {
-        Some(axes) => axes,
-        None => Axes { source: [0, 1, 2], negate: [false; 3] },
-    }
+    *locked(&AXES)
 }
 
 // --- what a line carries ------------------------------------------------------------
@@ -955,6 +986,7 @@ pub fn spawn<Controller: I2c>(
     drop(locked(&STATUS));
     drop(locked(&WARNINGS));
     drop(locked(&GRID));
+    drop(locked(&AXES));
 
     let buffer = Block::allocate(file_bytes(CAPACITY_FRAMES));
     // Channels of one: one recording at a time goes out, and one comes back.
@@ -1203,6 +1235,9 @@ impl Tower {
             return;
         };
         let streaming = matches!(&self.qmi, Qmi::Streaming(stream) if stream.phase == Phase::Keeping);
+        // The axes as config.json gives them now, kept for the whole recording:
+        // a file is written in one set of axes from its first sample to its last.
+        self.axes = vibration_axes();
         let recording =
             Recording { request, frames: 0, first: None, last: None, lost_at_start: None, sums: [0; 3], square_sums: [0; 3] };
         match streaming {
@@ -2213,15 +2248,18 @@ mod tests {
     // --- the stand's axes ---
 
     /// **`-x,y,-z`**: the stand's x is the sensor's turned round, y as it is,
-    /// z turned round; −32,768 turned round saturates.
+    /// z turned round; −32,768 turned round saturates; the text back in
+    /// config.json's form, its spaces gone.
     #[test]
     fn the_stands_axes() {
         let axes = Axes::parse("-x,y,-z").expect("valid");
-        assert_eq!(axes, vibration_axes());
+        assert_eq!(axes, FIXED_AXES);
         assert_eq!(axes.stand([100, 200, -2048]), [-100, 200, 2048]);
         assert_eq!(axes.stand([i16::MIN, 0, 0]), [i16::MAX, 0, 0]);
+        assert_eq!(FIXED_AXES.text(), "-x,y,-z");
         let swapped = Axes::parse("y, -x, z").expect("valid");
         assert_eq!(swapped.stand([1, 2, 3]), [2, -1, 3]);
+        assert_eq!(swapped.text(), "y,-x,z");
         assert_eq!(Axes::parse("x,x,z"), None);
         assert_eq!(Axes::parse("x,y"), None);
         assert_eq!(Axes::parse("x,y,w"), None);

@@ -1,0 +1,102 @@
+/* propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License */
+/*
+  report.css: the look of the charts (charts.js), the Run view's and the report's, and of the
+  report report.js draws from results.json (doc/protocol.md, "The report"): on the stand's results
+  page, under stand.css, and in report.html, which carries this file and tokens.css alone, so that
+  nothing here leans on stand.css. Colours are tokens.css's, light or dark as the device prefers;
+  sizes in rem follow the reader's text size, and nothing has a fixed height: the charts follow
+  the width, and a table wider than a phone scrolls sideways within itself, never the page.
+*/
+
+/* --- the charts ------------------------------------------------------------------------------- */
+
+/* Charts side by side where they fit, stacked on a phone; min() keeps a column from outgrowing a
+   narrow screen at a large text size. */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.5rem 1rem; }
+.chart { margin: 0 0 0.5rem; }
+.chart figcaption { font-size: 0.875rem; font-weight: 600; }
+/* A chart's words: in the picture's place when no point has both its numbers, or under it for a
+   reference beyond its axis; as stand.css's .hint, which report.html does not carry. */
+.chart .hint { color: var(--quiet); font-size: 0.875rem; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart-grid { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart-tick { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart-axis { fill: var(--quiet); font-size: 12px; }
+
+/* A sweep's colour, its slot of the palette, set as --series on its marks and its line, which
+   read it; the sweeps past the eighth share the muted grey. Without one, as the Run view's
+   points have none, a mark takes the link's colour. */
+.series-1 { --series: var(--series-1); }
+.series-2 { --series: var(--series-2); }
+.series-3 { --series: var(--series-3); }
+.series-4 { --series: var(--series-4); }
+.series-5 { --series: var(--series-5); }
+.series-6 { --series: var(--series-6); }
+.series-7 { --series: var(--series-7); }
+.series-8 { --series: var(--series-8); }
+.series-later { --series: var(--quiet); }
+
+/* Up legs filled, down legs open, as the analyzer's report draws them; a ring of the panel's
+   colour keeps points that overlap apart. */
+.dot-up { fill: var(--series, var(--link)); stroke: var(--panel); stroke-width: 2; }
+.dot-down { fill: var(--panel); stroke: var(--series, var(--link)); stroke-width: 2; }
+/* A settled point of the deltas, pooled over the sweeps. */
+.dot-point { fill: var(--series, var(--link)); }
+/* An aborted point: an x in the text's colour, which no sweep's ring can be taken for. */
+.chart-cross { fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+/* A leg's line: solid up, dashed down; the base's thin and grey, without markers, beneath. A
+   dashed line's caps are square-cut: SVG puts a cap on every dash, and a round one, half the
+   width at each end, would close a 3-unit gap to 1, which reads as a solid line. */
+.chart-line { fill: none; stroke: var(--series, var(--link)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.chart-line.dashed { stroke-dasharray: 5 3; stroke-linecap: butt; }
+.chart-line.base { stroke: var(--quiet); stroke-width: 1.25; }
+.dot-base { fill: var(--quiet); }
+/* A reference across a chart: the range rule's thrusts, the room's floor, the base's value. */
+.chart-reference { stroke: var(--quiet); stroke-width: 1.5; stroke-dasharray: 1 3; vector-effect: non-scaling-stroke; }
+.chart-reference-label { fill: var(--quiet); font-size: 10px; }
+
+/* The keys in a chart's legend, beside its words. */
+.key { width: 0.8rem; height: 0.8rem; vertical-align: -0.1rem; }
+.key-line { width: 1.6rem; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0.25rem 0 0.5rem; padding: 0; list-style: none; color: var(--quiet); font-size: 0.875rem; }
+
+/* --- the report ------------------------------------------------------------------------------- */
+
+/* Each part on a panel of its own; a long id or text breaks anywhere rather than widen the page. */
+.report-part {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.report-part h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
+.report-part h3 { margin: 0.75rem 0 0.25rem; font-size: 1rem; }
+.report-hint { color: var(--quiet); font-size: 0.875rem; }
+.report-description { white-space: pre-wrap; }
+/* A dry run's mark, dashed as on every page, so that it never reads as a state. */
+.report-mark { display: inline-block; margin: 0 0 0.5rem; padding: 0 0.45rem; border: 0.15rem dashed var(--link); border-radius: 0.4rem; font-weight: 700; }
+/* The facts: the labels' column at most 40 % of the width, so that a long one wraps there. */
+.report-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 0.25rem 1rem; margin: 0; }
+.report-facts dt { color: var(--quiet); }
+.report-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.report-list { margin: 0.25rem 0; padding-left: 1.25rem; }
+/* A warning in a warning's tint and in words, so that its mark does not rest on colour alone. */
+.report-warning { background: var(--warning-tint); }
+
+/* The tables: numbers to the right, in columns of equal digits; words to the left. break-word in
+   place of the part's `anywhere`: both break a word longer than its column, but `anywhere` also
+   lets a table count every letter as a place to break, so that a words column shrinks to one
+   letter beside a dozen of numbers that may not wrap; with break-word, Leg, Flags and Note keep
+   whole words, and the table, wider than the screen, scrolls within its .report-scroll. */
+.report-scroll { overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+.report-table th, .report-table td { padding: 0.25rem 0.5rem; border-top: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+.report-table thead th { color: var(--quiet); font-weight: 600; }
+.report-table .words { text-align: left; white-space: normal; }
+.report-table .group th { background: var(--grey-band); text-align: left; white-space: normal; }
+.report-table .warned th, .report-table .warned td { background: var(--warning-tint); }
+.report-table .aborted td { color: var(--quiet); }
+.report-details summary { padding: 0.5rem 0; font-weight: 600; cursor: pointer; }

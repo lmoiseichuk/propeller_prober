@@ -4,15 +4,17 @@
 // "After a stop or a reset"): what runs, from the status lines; the points so far, from the
 // `dwell` lines, with `experiment points from=<n>` for those this page missed; after a stop, the
 // board's banner, then Retry or End, each confirmed inline; a note; at the end, which end and why,
-// and the way to its files. `experiment state` is read on entering, after a reconnect, and when a
-// status line or an event shows that the experiment or its state changed. The board holds every
-// rule: whether Retry needs the inspection is its answer, `inspection_needed`, never this page's
-// guess, and `inspected=yes` goes only with the operator's tick. No confirm() and no form: a modal
-// would keep STOP from being pressed, and a form's submit would reload the page, which in a run
-// with no other client is a heartbeat stop. Markup: index.html's `view-run`.
+// and the way to its files and to its results. `experiment state` is read on entering, after a
+// reconnect, and when a status line or an event shows that the experiment or its state changed.
+// The board holds every rule: whether Retry needs the inspection is its answer,
+// `inspection_needed`, never this page's guess, and `inspected=yes` goes only with the operator's
+// tick. No confirm() and no form: a modal would keep STOP from being pressed, and a form's submit
+// would reload the page, which in a run with no other client is a heartbeat stop. The charts are
+// charts.js's, which the report draws with too. Markup: index.html's `view-run`.
 
 import * as connection from "../connection.js";
 import { shown, numberOf, buildCommand, groupDigits, durationFromSeconds, refusalText, LONGEST_COMMAND_BYTES } from "../lines.js";
+import { make, chart } from "../charts.js";
 
 /** The states with an experiment to show (protocol.md, the `experiment_state` reading). */
 const RUN_STATES = ["running", "waiting", "done", "ended", "interrupted"];
@@ -74,9 +76,9 @@ const OUTCOMES = {
   done: "Every sweep ran to its end.",
   ended: "It ended early: by End, by a card that failed, by the supply moving from its voltage, or after its silence, real runs being off.",
 };
-/** An axis's steps, smallest first: 1, 2 and 5 times a power of ten, written out so that every
- *  browser gets the same doubles. */
-const STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+/** The states whose experiment may have a report: the ones that are over, and an interrupted
+ *  one, whose report `report id=<id>` can make. */
+const REPORTED = ["done", "ended", "interrupted"];
 
 function wordFor(words, word) {
   return Object.prototype.hasOwnProperty.call(words, word) ? words[word] : word;
@@ -327,54 +329,9 @@ export function rehearsalOf(stateLine, status, id, dwells) {
   return dwells.some((dwell) => dwell.flags.includes("dry_run"));
 }
 
-function decimalsOf(step) {
-  const text = String(step);
-  return text.includes(".") ? text.length - text.indexOf(".") - 1 : 0;
-}
-
-/** An axis from `low` to `high`: the smallest step of STEPS whose round ends are at most `most`
- *  steps apart, { step, ticks, low, high }. A value alone gets room around it. */
-export function niceScale(low, high, most) {
-  let bottom = Math.min(low, high);
-  let top = Math.max(low, high);
-  if (top === bottom) {
-    const room = top === 0 ? 1 : Math.abs(top) / 20;
-    bottom -= room;
-    top += room;
-  }
-  let step = STEPS[STEPS.length - 1];
-  for (const candidate of STEPS) {
-    if (Math.ceil(top / candidate) - Math.floor(bottom / candidate) <= most) {
-      step = candidate;
-      break;
-    }
-  }
-  // Whole multiples of the step, each rounded to its decimals: no 0.30000000000000004.
-  const decimals = decimalsOf(step);
-  const ticks = [];
-  for (let index = Math.floor(bottom / step); index <= Math.ceil(top / step); index += 1) {
-    ticks.push(Number((index * step).toFixed(decimals)));
-  }
-  return { step, ticks, low: ticks[0], high: ticks[ticks.length - 1] };
-}
-
-/** A tick's label: whole numbers grouped, "15,000"; others with the step's decimals. */
-export function tickText(value, step) {
-  const decimals = decimalsOf(step);
-  return decimals === 0 ? groupDigits(String(value)) : value.toFixed(decimals);
-}
-
 // --- the view ---------------------------------------------------------------------------------------
 
 const element = (id) => document.getElementById(id);
-const SVG = "http://www.w3.org/2000/svg";
-/** A chart's box in its own units, and the room its tick labels take on the left and below. */
-const WIDTH = 300;
-const HEIGHT = 160;
-const LEFT = 46;
-const RIGHT = 22;
-const TOP = 8;
-const BOTTOM = 24;
 
 let model = noExperiment();   // from `experiment state`, moved on by the events
 let stateLine = null;         // the last `ok experiment state` line
@@ -400,22 +357,6 @@ let cancels = [];
 
 function noExperiment() {
   return { id: "-", state: "-", kind: "-", name: "-", stopReason: "-", stopValue: "-", text: "-", eventText: "-" };
-}
-
-function make(tag, className, text) {
-  const made = document.createElement(tag);
-  made.className = className;
-  made.textContent = text;
-  return made;
-}
-
-function svgOf(tag, attributes, text) {
-  const made = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    made.setAttribute(name, String(value));
-  }
-  made.textContent = text;
-  return made;
 }
 
 /** A text changed only when it differs: status lines come twice a second, and a screen reader
@@ -756,46 +697,39 @@ function charts(dwells) {
     return [];
   }
   const speeds = drawn.map((dwell) => dwell.rpm);
-  const across = niceScale(Math.min(...speeds), Math.max(...speeds), 5);
-  return [chart("Thrust, g", drawn, "thrust", true, across), chart("Power at the ESC, W", drawn, "power", true, across),
-    chart("The loudest microphone, dBA", drawn, "loudest", false, across)];
+  // One speed axis for the three, from the slowest point to the fastest of all drawn.
+  const across = [Math.min(...speeds), Math.max(...speeds)];
+  return [runChart("Thrust, g", drawn, "thrust", true, across), runChart("Power at the ESC, W", drawn, "power", true, across),
+    runChart("The loudest microphone, dBA", drawn, "loudest", false, across)];
 }
 
-function chart(title, dwells, field, fromZero, across) {
-  const figure = make("figure", "chart", "");
-  figure.append(make("figcaption", "", title));
+/** One of the three, through charts.js: no axis labels, the title naming the unit; the points
+ *  not joined, as the run goes on; "None yet." while no point has the value. */
+function runChart(title, dwells, field, fromZero, across) {
   const points = dwells.filter((dwell) => dwell[field] !== null);
-  if (points.length === 0) {
-    figure.append(make("p", "hint", "None yet."));
-    return figure;
-  }
-  const values = points.map((dwell) => dwell[field]);
-  // Thrust and power from zero, as magnitudes; a level in dB has no zero worth showing.
-  const low = fromZero ? Math.min(0, ...values) : Math.min(...values);
-  const high = fromZero ? Math.max(0, ...values) : Math.max(...values);
-  const up = niceScale(low, high, 5);
-  const x = (rpm) => (LEFT + ((rpm - across.low) / (across.high - across.low)) * (WIDTH - LEFT - RIGHT)).toFixed(1);
-  const y = (value) => (HEIGHT - BOTTOM - ((value - up.low) / (up.high - up.low)) * (HEIGHT - TOP - BOTTOM)).toFixed(1);
-  const plot = svgOf("svg", { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "img", "aria-label": `${title}, against the speed: ${points.length} points, each in the table below` }, "");
-  for (const tick of up.ticks) {
-    plot.append(svgOf("line", { class: "chart-grid", x1: LEFT, x2: WIDTH - RIGHT, y1: y(tick), y2: y(tick) }, ""));
-    plot.append(svgOf("text", { class: "chart-tick", x: LEFT - 6, y: y(tick), "text-anchor": "end", "dominant-baseline": "middle" }, tickText(tick, up.step)));
-  }
-  for (const tick of across.ticks) {
-    plot.append(svgOf("line", { class: "chart-grid", x1: x(tick), x2: x(tick), y1: TOP, y2: HEIGHT - BOTTOM }, ""));
-    plot.append(svgOf("text", { class: "chart-tick", x: x(tick), y: HEIGHT - 6, "text-anchor": "middle" }, tickText(tick, across.step)));
-  }
-  // The up legs first, so that a down leg's open ring stays visible over a filled point.
-  for (const down of [false, true]) {
-    for (const dwell of points.filter((point) => (point.leg === "down") === down)) {
-      const dot = svgOf("circle", { class: down ? "dot-down" : "dot-up", cx: x(dwell.rpm), cy: y(dwell[field]), r: 4 }, "");
-      const where = field === "loudest" ? `, at the ${dwell.loudestAt} microphone` : "";
-      dot.append(svgOf("title", {}, `Sweep ${dwell.sweep}, ${dwell.leg} leg, point ${dwell.point}: ${groupDigits(String(dwell.rpm))} RPM, ${dwell[field]}${where}`));
-      plot.append(dot);
-    }
-  }
-  figure.append(plot);
-  return figure;
+  const pointOf = (dwell) => {
+    const where = field === "loudest" ? `, at the ${dwell.loudestAt} microphone` : "";
+    return {
+      x: dwell.rpm,
+      y: dwell[field],
+      mark: dwell.leg === "down" ? "down" : "up",
+      title: `Sweep ${dwell.sweep}, ${dwell.leg} leg, point ${dwell.point}: ${groupDigits(String(dwell.rpm))} RPM, ${dwell[field]}${where}`,
+    };
+  };
+  return chart({
+    title,
+    label: `${title}, against the speed: ${points.length} points, each in the table below`,
+    x: { label: null, fromZero: false, range: across },
+    // Thrust and power from zero, as magnitudes; a level in dB has no zero worth showing.
+    y: { label: null, fromZero },
+    // The up legs first, so that a down leg's open ring stays visible over a filled point.
+    series: [
+      { points: points.filter((dwell) => dwell.leg !== "down").map(pointOf), style: null, joined: false },
+      { points: points.filter((dwell) => dwell.leg === "down").map(pointOf), style: null, joined: false },
+    ],
+    references: [],
+    empty: "None yet.",
+  });
 }
 
 // --- what is shown ----------------------------------------------------------------------------------
@@ -852,6 +786,14 @@ function renderOutcome(state) {
   link.hidden = stopped || model.id === "-";
   if (link.getAttribute("href") !== address) {
     link.setAttribute("href", address);
+  }
+  // The results view draws the experiment's report, or offers to make one: an interrupted
+  // experiment has none until `report id=<id>` makes it.
+  const results = element("run-to-results");
+  const resultsAddress = `/results/${encodeURIComponent(model.id)}`;
+  results.hidden = !REPORTED.includes(state) || model.id === "-";
+  if (results.getAttribute("href") !== resultsAddress) {
+    results.setAttribute("href", resultsAddress);
   }
   element("run-to-setup").hidden = state !== "done" && state !== "ended";
 }

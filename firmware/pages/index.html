@@ -14,7 +14,11 @@
 <meta name="color-scheme" content="light dark">
 <title>propeller_prober</title>
 <link rel="icon" href="data:,">
+<!-- The colours first, then the views' look, then the charts' and the report's, which
+     report.html will carry with the colours alone. -->
+<link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/stand.css">
+<link rel="stylesheet" href="/assets/report.css">
 <script type="module" src="/assets/js/shell.js"></script>
 </head>
 <body>
@@ -256,6 +260,7 @@
     <p id="run-outcome-why"></p>
     <p class="actions"><button type="button" id="run-retry">Retry ...</button>
       <button type="button" id="run-end" class="danger">End ...</button>
+      <a class="button-link" id="run-to-results" href="/results/" hidden>Results</a>
       <a class="button-link" id="run-to-experiment" href="/experiments">Its files and its pack</a>
       <a class="button-link" id="run-to-setup" href="/setup">Set up the next</a></p>
     <div id="run-confirm" class="confirm" hidden>
@@ -329,7 +334,6 @@
 <!-- Experiments: js/views/experiments.js makes a row and a details row for each experiment. -->
 <section id="view-experiments" class="view" data-view="experiments" aria-labelledby="experiments-title" hidden>
   <h1 id="experiments-title" tabindex="-1">Experiments</h1>
-  <p id="experiments-results" hidden></p>
   <p id="experiments-held" class="held" hidden></p>
   <p id="experiments-card">-</p>
   <p id="experiments-note" role="status">Reading the list ...</p>
@@ -342,10 +346,37 @@
     <p id="experiments-pack-hint" class="hint"></p>
   </div>
   <table id="experiments-table" class="experiments" hidden>
-    <thead><tr><th>Pack</th><th>Started</th><th>Name</th><th>Kind</th><th>State</th><th>Propeller</th><th>Base</th><th>Files</th></tr></thead>
+    <thead><tr><th>Pack</th><th>Started</th><th>Name</th><th>Kind</th><th>State</th><th>Propeller</th><th>Base</th><th>Report</th><th>Files</th></tr></thead>
     <tbody id="experiments-rows"></tbody>
   </table>
   <p><button type="button" id="experiments-refresh">Read the list again</button></p>
+</section>
+
+<!-- Results: js/views/results.js reads the experiment's results.json from the card and
+     js/report.js draws it into results-report; with none yet, Make the report; with one, Again
+     against another base or none, and the file to save. The report reaches the page over HTTP, so
+     it shows with the WebSocket closed; the two commands wait for it. -->
+<section id="view-results" class="view" data-view="results" aria-labelledby="results-title" hidden>
+  <h1 id="results-title" tabindex="-1">Results</h1>
+  <p id="results-note" role="status">Reading the report ...</p>
+  <div class="panel" id="results-controls" hidden>
+    <p class="actions">
+      <button type="button" id="results-make" hidden>Make the report</button>
+      <button type="button" id="results-read" hidden>Read again</button>
+      <button type="button" id="results-again" hidden>Again against</button>
+      <select id="results-base" aria-label="The base to make the report again against" hidden>
+        <option value="">its own base</option>
+        <option value="-">no base</option>
+      </select>
+    </p>
+    <p id="results-held" class="hint" hidden></p>
+    <p id="results-message" role="status"></p>
+    <p id="results-links" class="actions" hidden>
+      <a id="results-json" href="/files/" download>results.json, saved</a>
+      <a id="results-files" href="/experiments">Its files and its pack</a>
+    </p>
+  </div>
+  <div id="results-report"></div>
 </section>
 
 <section id="view-settings" class="view" data-view="settings" aria-labelledby="settings-title" hidden>

@@ -258,19 +258,21 @@ function startBandsAndNotices() {
 
 // --- the views ------------------------------------------------------------------------------------
 
-/** Each view: its title and its module under views/, which exports enter(context) and leave(). */
+/** Each view: its title and its module under views/, which exports enter(context) and leave().
+ *  Results has no link in the navigation: Run and Experiments lead to an experiment's. */
 const VIEWS = {
   home: { title: "Home", module: "./views/home.js" },
   setup: { title: "Set up", module: "./views/setup.js" },
   run: { title: "Run", module: "./views/run.js" },
   experiments: { title: "Experiments", module: "./views/experiments.js" },
+  results: { title: "Results", module: "./views/results.js" },
   settings: { title: "Settings", module: "./views/settings.js" },
 };
 
 /** The view protocol.md's address names, or null for an address that is not a view's. */
 function viewForPath(path) {
   if (path.startsWith("/results/")) {
-    return "experiments";
+    return "results";
   }
   const views = { "/": "home", "/setup": "setup", "/run": "run", "/experiments": "experiments", "/device": "settings" };
   return Object.prototype.hasOwnProperty.call(views, path) ? views[path] : null;

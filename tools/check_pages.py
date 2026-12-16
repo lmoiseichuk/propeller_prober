@@ -37,7 +37,7 @@ GLOBALS = {
     "clearTimeout", "setInterval", "clearInterval", "Promise", "Map", "Set", "Math", "Number",
     "String", "Object", "JSON", "Date", "Error", "URL", "URLSearchParams", "WebSocket",
     "encodeURIComponent", "decodeURIComponent", "Infinity", "NaN", "Array", "navigator", "globalThis",
-    "arguments", "Boolean", "RegExp", "TypeError",
+    "arguments", "Boolean", "RegExp", "TypeError", "fetch", "AbortController",
 }
 
 # After these a `/` starts a regular expression; after anything else it divides.

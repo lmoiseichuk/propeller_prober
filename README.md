@@ -183,8 +183,10 @@ relays the WebSocket to the stand, so that a page can be changed and reloaded wi
 (`tools/pages_selftest.py` checks the proxy, `tools/check_pages.py` the scripts statically);
 `/assets/tests.html` runs the pages' own checks in a browser, and `tools/pages_js/run_tests.py
 firmware/pages` runs them on a computer without one, through WebKitGTK's JavaScriptCore library,
-as `tools/pages_js/run_view.py firmware/pages` drives the Run view through scripted runs, and
-Settings' config.json panel through a scripted list of members.
+as `tools/pages_js/run_view.py firmware/pages` drives the Run view through scripted runs,
+Settings' config.json panel through a scripted list of members, Set up's check, the Results view
+through a scripted board's answers to its fetch of results.json, and the Experiments view through a
+run's end.
 
 The port is the board's `/dev/serial/by-id/` path, and only a board named in `devices.list` at
 the repository's root is opened (garden's `devices.list.example` gives the format).

@@ -1,0 +1,63 @@
+/* propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License */
+/*
+  tokens.css: the pages' colours, each named once as a custom property of :root and named again
+  for dark screens, which the device's own setting chooses. stand.css and report.css use these
+  names alone, so that the stand's pages and the report, which carries this file and report.css
+  alone, look the same. The STOP's red is the same in both.
+
+  The sweeps' colours, --series-1 to --series-8, are the host analyzer's palette
+  (tools/analyze.py, SERIES and SERIES_DARK), in its fixed order: sweep n takes slot n, never a
+  colour cycled round, and the sweeps past the eighth share the muted --quiet, as its report draws
+  them.
+*/
+
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --text: #16181d;
+  --quiet: #545b66;
+  --rule: #c9ced6;
+  --panel: #f3f5f8;
+  --link: #0b57d0;
+  --on-link: #ffffff;
+  --stop: #c40000;
+  --stop-pressed: #8f0000;
+  --stop-unreachable: #4d0000;
+  --on-stop: #ffffff;
+  --amber: #ffb000;
+  --on-amber: #1a1200;
+  --grey-band: #e1e4e8;
+  --warning-tint: #fff3d1;
+  --refused: #b00020;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #121417;
+    --text: #e8eaed;
+    --quiet: #a7adb6;
+    --rule: #3a4049;
+    --panel: #1c2026;
+    --link: #8ab4f8;
+    --on-link: #0d1b33;
+    --grey-band: #2c3138;
+    --warning-tint: #3a2e00;
+    --refused: #ff8a8a;
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
+    --series-4: #c98500;
+    --series-5: #d55181;
+    --series-6: #0ca30c;
+    --series-7: #9085e9;
+    --series-8: #e66767;
+  }
+}

@@ -1,12 +1,14 @@
 // propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //
-// views/experiments.js: Experiments, `/experiments`, and `/results/<id>` (doc/protocol.md, "The
-// pages", "Download"): the experiments on the card, newest first, from `experiment list`; each
-// one's files from `file list`, every file a link to `GET /files/<path>?download=1`; a ticked
-// set, each with its base, as one link to the board's `GET /pack?id=<id>...`, its size and time
-// estimated from the files'; and Delete, the folder with all it holds, confirmed inline with Yes
-// or No. While an experiment runs or waits, the card is the run's: nothing is asked of it from
-// here, and downloads and deletions wait. Markup: index.html's `view-experiments`; rows made here.
+// views/experiments.js: Experiments, `/experiments` (doc/protocol.md, "The pages", "Download"):
+// the experiments on the card, newest first, from `experiment list`; each one's Results, a link to
+// `/results/<id>`, its words from the list's `report=`; each one's files from `file list`, every
+// file a link to `GET /files/<path>?download=1`; a ticked set, each with its base, as one link to
+// the board's `GET /pack?id=<id>...`, its size and time estimated from the files'; and Delete, the
+// folder with all it holds, confirmed inline with Yes or No. While an experiment runs or waits,
+// the card is the run's: nothing is asked of it from here, and downloads, results and deletions
+// wait; at its end the list is asked again each second while the board, still closing the run,
+// refuses it. Markup: index.html's `view-experiments`; rows made here.
 
 import * as connection from "../connection.js";
 import { parseLine, shown, numberOf, sizeFromBytes, sizeFromMegabytes, durationFromSeconds, refusalText, REHEARSAL } from "../lines.js";
@@ -16,8 +18,12 @@ export const DOWNLOAD_BYTES_PER_S = 900000;
 /** The most experiments the board puts in one pack. */
 export const MOST_IN_A_PACK = 20;
 const MOST_FOLDERS = 10;  // listed in one experiment's at most: it has two, audio/ and vibration/
+/** A list the board refuses while it closes a run that is over, asked again this often, and so
+ *  many times at most: the close writes the last rows and the report, then gives the card back. */
+const CLOSING_RETRY_MS = 1000;
+const MOST_CLOSING_TRIES = 30;
 const STATES = { waiting: "waiting after a stop", ended: "ended early", interrupted: "interrupted by a reset" };
-const COLUMNS = ["Pack", "Started", "Name", "Kind", "State", "Propeller", "Base", "Files"];
+const COLUMNS = ["Pack", "Started", "Name", "Kind", "State", "Propeller", "Base", "Report", "Files"];
 
 const element = (id) => document.getElementById(id);
 let experiments = [];         // the `item experiment` lines, newest first
@@ -33,6 +39,8 @@ let generation = 0;           // each refresh and each leaving: an older refresh
 let visible = false;
 let wired = false;
 let cancels = [];
+let closingTries = 0;         // lists refused since a run ended, while the board closed it
+let closingTimer = null;
 
 // --- the pure parts, checked by tests.html -------------------------------------------------------
 
@@ -169,18 +177,20 @@ export function packWords(count, estimate) {
   return `${them}, ${estimate.files} files: about ${sizeFromBytes(estimate.bytes)}, ${time} at about ${DOWNLOAD_BYTES_PER_S / 1000} KB/s.${more}`;
 }
 
-/** The experiment an address names, `/results/<id>` or `?id=<id>`, or null. */
-export function idAsked(pathname, search) {
-  const prefix = "/results/";
-  if (!pathname.startsWith(prefix)) {
-    return new URLSearchParams(search).get("id");
-  }
-  try {
-    return decodeURIComponent(pathname.slice(prefix.length));
-  } catch (error) {
-    // A broken %-escape: the id as typed.
-    return pathname.slice(prefix.length);
-  }
+/** The experiment an address's query names, `?id=<id>`, or null: Run's way to its files. */
+export function idAsked(search) {
+  return new URLSearchParams(search).get("id");
+}
+
+/** An experiment's link to its results, in words from the list's `report=`: whether results.json
+ *  is in its folder; a firmware that does not say leaves the plain word. */
+export function resultsWords(line) {
+  return shown(line, "report") === "no" ? "No report yet" : "Results";
+}
+
+/** The results view's address for an experiment. */
+export function resultsPageAddress(id) {
+  return `/results/${encodeURIComponent(id)}`;
 }
 
 // --- the view ---------------------------------------------------------------------------------------
@@ -210,9 +220,7 @@ export function enter() {
     element("experiments-pack-hint").textContent = `The size and the time are estimates from the files' sizes, at about ${DOWNLOAD_BYTES_PER_S / 1000} KB/s, the stand's rate today, one download at a time: one that fails at once may have met another. For a large pack a card reader is faster still, after Eject on Settings.`;
     wired = true;
   }
-  wanted = idAsked(location.pathname, location.search);
-  element("experiments-results").hidden = !location.pathname.startsWith("/results/");
-  element("experiments-results").textContent = `Results for ${wanted} are made on the host, by its analyzer: download the experiment with its base below.`;
+  wanted = idAsked(location.search);
   element("experiments-message").textContent = "";
   cancels = [
     connection.on("ready", refresh),
@@ -231,6 +239,8 @@ export function leave() {
   for (const cancel of cancels) {
     cancel();
   }
+  clearTimeout(closingTimer);
+  closingTimer = null;
 }
 
 /** A `card` line: the list read again when the card's state changed. */
@@ -260,12 +270,17 @@ function showHeld(status, force) {
   element("experiments-table").classList.toggle("held-list", held);
   showActions();
   showPack();
+  if (ended) {
+    // A new close: its own tries at the list.
+    closingTries = 0;
+  }
   if (ended && visible && connection.isReady()) {
     refresh();
   }
 }
 
-/** The card's state, then the list: on entering, after a reconnect, a change of card, a deletion. */
+/** The card's state, then the list: on entering, after a reconnect, a change of card, a deletion,
+ *  a run's end, and each second while the board, closing that run, refuses the list. */
 async function refresh() {
   generation += 1;
   const mine = generation;
@@ -298,11 +313,27 @@ async function refresh() {
     await listFolders(mine);
     return;
   }
+  if (reply.code === "experiment_running" && !held && closingTries < MOST_CLOSING_TRIES) {
+    // The status says done or ended as soon as a run's end is decided, while the board still
+    // closes it -- the last rows, the report, the card given back -- and refuses the list
+    // meanwhile: asked again in a second, the list shown, if any, kept until then.
+    closingTries += 1;
+    note("An experiment holds the card, or the board is still closing one that ended: the list is read again in a second.");
+    clearTimeout(closingTimer);
+    closingTimer = setTimeout(() => {
+      closingTimer = null;
+      if (mine === generation && visible) {
+        refresh();
+      }
+    }, CLOSING_RETRY_MS);
+    return;
+  }
   if (!reply.ok) {
     // The list shown, if any, stays: it was right a moment ago.
     note(`The experiments were not read. ${refusalText(reply)}`);
     return;
   }
+  closingTries = 0;
   const lines = reply.items.filter((item) => item.name === "item" && item.words[0] === "experiment");
   showList(lines);
   let text = lines.length === 0 ? "No experiment on the card yet: Set up makes the first." : `${lines.length} on the card, newest first.`;
@@ -369,6 +400,10 @@ function makeRow(line) {
   row.tick.type = "checkbox";
   row.tick.setAttribute("aria-label", `In the pack: ${id}`);
   row.tick.addEventListener("change", () => tick(row));
+  // A link to the results view, which draws the report or offers to make it; while an experiment
+  // holds the card it loses its address (showActions), as the board would answer 409 meanwhile.
+  row.resultsLink = make("a", "", resultsWords(line));
+  row.resultsLink.setAttribute("href", resultsPageAddress(id));
   row.filesButton = button("Files", () => toggleFiles(row));
   row.deleteButton = button("Delete ...", () => openDelete(row));
   row.deleteButton.className = "danger";
@@ -379,7 +414,7 @@ function makeRow(line) {
   const state = shown(line, "state");
   const cells = [[row.tick], [whenFromId(id)], [nameOf(line)], kind,
     [Object.prototype.hasOwnProperty.call(STATES, state) ? STATES[state] : state],
-    [shown(line, "propeller")], [shown(line, "base")], [row.filesButton, " ", row.deleteButton]];
+    [shown(line, "propeller")], [shown(line, "base")], [row.resultsLink], [row.filesButton, " ", row.deleteButton]];
   for (let index = 0; index < cells.length; index += 1) {
     const cell = document.createElement("td");
     // Shown before the value where a narrow screen stacks the cells.
@@ -416,6 +451,12 @@ function showActions() {
     row.tick.disabled = held || row.id === "-";
     row.filesButton.disabled = held && !filesById.has(row.id);
     row.deleteButton.disabled = held || row.id === "-" || shown(row.line, "state") === "running";
+    // A link without an address is no link: neither followed nor in the tab order.
+    if (held || row.id === "-") {
+      row.resultsLink.removeAttribute("href");
+    } else {
+      row.resultsLink.setAttribute("href", resultsPageAddress(row.id));
+    }
     if (held && !row.confirm.hidden) {
       openDetails(row, null);
     }

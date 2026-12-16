@@ -75,6 +75,7 @@ expect("stop: the panels after a stop", shownOnes(PANELS), ["run-outcome", "run-
 expect("stop: the banner word for word, Retry and End", [el("run-outcome-title").textContent, el("run-banner").textContent, el("run-banner").hidden, el("run-retry").hidden, el("run-end").hidden, el("run-to-experiment").hidden, el("run-outcome").classList.contains("stopped")],
   ["Stopped", BANNER, false, false, false, true, true]);
 expect("stop: the aborted point greyed in the table, left out of the charts", [el("run-points-rows").children.filter((row) => row.className === "aborted").length, el("run-charts").children[0].children[1].children.filter((child) => child.tagName === "CIRCLE").length], [1, 3]);
+expect("stop: no Results link while it waits", el("run-to-results").hidden, true);
 conn.reset();
 conn.tell("status", statusLine("waiting"));
 // ---
@@ -120,6 +121,7 @@ el("run-confirm-now").fire("click");
 expect("end: sent, then the state", conn.sent.slice(-2), ["experiment end", "experiment state"]);
 expect("end: the end's panel", [shownOnes(PANELS), el("run-outcome-title").textContent, el("run-outcome-why").textContent, el("run-to-experiment").hidden, el("run-to-experiment").getAttribute("href"), el("run-to-setup").hidden, el("run-retry").hidden, el("run-end").hidden],
   [["run-outcome", "run-head", "run-points"], "Ended", "It ended early: by End, by a card that failed, by the supply moving from its voltage, or after its silence, real runs being off. Its last stop: Stopped by browser1, sweep 1, up leg, point 5.", false, `/experiments?id=${ID}`, false, true, true]);
+expect("end: the Results link, to the results view", [el("run-to-results").hidden, el("run-to-results").getAttribute("href")], [false, `/results/${ID}`]);
 // Step 6: a restart: interrupted, the board's list begun again, Retry by id with the inspection.
 conn.reset();
 board.state = `ok experiment state id=${ID} state=interrupted kind=propeller name=p08a stop_reason=watch_thrust stop_value=-48.0 text=${BANNER}`;
@@ -131,6 +133,7 @@ expect("restart: the state, then the points from 0", conn.sent, ["experiment sta
 expect("restart: the table read again from its start", el("run-points-rows").children.length, 2);
 expect("interrupted: Retry by id, the link, no End and no banner", [el("run-outcome-title").textContent, el("run-retry").textContent, el("run-retry").hidden, el("run-end").hidden, el("run-to-experiment").hidden, el("run-banner").hidden, el("run-to-setup").hidden],
   ["Interrupted by a reset", "Retry the interrupted experiment ...", false, true, false, true, true]);
+expect("interrupted: the Results link, where its report can be made", el("run-to-results").hidden, false);
 board.retry.push({ reply: "error experiment retry code=inspection_needed text=unplug the charger, inspect the propeller, then retry with inspected=yes" });
 el("run-retry").fire("click");
 expect("interrupted: the confirmation's words", el("run-confirm-text").textContent, "Retry the interrupted experiment? Its sweep runs again from its start, or only the silence after is recorded once every sweep was done. A simulated run: the motor never turns.");
@@ -162,6 +165,7 @@ board.state = `ok experiment state id=${ID} state=done kind=propeller name=p08a 
 conn.tell("event", parse("event time_us=9 kind=done text=done: 2 sweeps"));
 // ---
 expect("done: the panel", [shownOnes(PANELS), el("run-outcome-title").textContent, el("run-outcome-why").textContent, el("run-to-setup").hidden], [["run-outcome", "run-head", "run-points"], "Done", "Every sweep ran to its end. The stand said: done: 2 sweeps.", false]);
+expect("done: the Results link", [el("run-to-results").hidden, el("run-to-results").getAttribute("href")], [false, `/results/${ID}`]);
 run.leave();
 conn.tell("status", statusLine("running"));
 conn.tell("dwell", parse(dwellText(2, "up", 1, 3000)));
@@ -435,3 +439,449 @@ el("setup-recheck").fire("click");
 expect("refused: the table the last check showed goes", [hiddenBefore, el("setup-conditions").hidden, el("setup-conditions-rows").children.length], [false, true, 0]);
 conn.responder = answering;
 setup.leave();
+// ---
+// Step 18: Results: an experiment's results.json read from the card over HTTP, never to be saved,
+// and drawn: a figure for each chart with a point, a ring for each dwell drawn, an aborted one an x,
+// a missing number left out; the description, which holds a script, as text; the dry run's mark;
+// Again against with the experiments listed, newest first, never the experiment itself.
+conn.reset();
+fakeFetch.reset();
+conn.status = parse("status experiment_state=done flags=-");
+var results = module_results;
+var RESULTS_ID = "2026-12-06_1510_dry_p08a";
+var BASE_ID = "2026-12-05_0930_base1";
+var MISSING_ID = "2026-12-07_0800_p09";
+var REPORT_ADDRESS = `/files/experiments/${RESULTS_ID}/results.json`;
+var DWELL_COLUMNS = ["sweep", "attempt", "leg", "index", "target_rpm", "rpm", "thrust_g", "power_w", "power_less_idle_w", "sound_top_dba", "sound_plane_dba", "sound_bottom_dba", "grams_per_watt", "flags"];
+var SCRIPTED = "Two blades <script>alert(1)</script>";
+var smallReport = {
+  format: "propeller_prober results 1", made: null, made_by: "host",
+  experiment: { id: RESULTS_ID, kind: "propeller", name: "p08a", description: SCRIPTED, dry_run: true, state: "done", direction: "normal", firmware: "0.9.0",
+    started: "2026-12-06T15:10:00+01:00", finished: "2026-12-06T15:14:47+01:00", propeller: { id: "p08a", diameter_mm: 100, blades: 2, material: "PLA", weighed_mass_g: 3.021, strength_limit_rpm: 14853.07 },
+    sweep: { start_rpm: 3000, top_rpm: 4000, step_up_rpm: 1000, step_down_rpm: 1000, down_offset_rpm: 500, dwell_s: 5, sweeps: 2, speed_cap_rpm: 4120 }, stops: [] },
+  head: { supply_voltage_mv: 8986, supply_setting_v: 9, supply_top_rpm: 26059.4, cell_rating_g: 100, throttle_max: 664, charger_current_ma: 3000, soft_limit_w: 20.2185, weighed_mass_g: 3.021,
+    range_thrust_g: 115, force_thrust_g: 135, range_push_g: -61.979, force_push_g: -81.979 },
+  base: { id: BASE_ID, source: "config.json", found: true, kind: "baseline", name: "base1", dry_run: false, conditions: { experiment: null, base: null }, warnings: [],
+    dwells: { columns: DWELL_COLUMNS, rows: [[1, 1, "up", 1, 3500, 3500, 0.07, 0.58, 0.13, 45.9, 48, 49.9, 0.54, ""], [1, 1, "up", 2, 4500, 4500, 0.09, 0.65, 0.2, 45.8, 48.3, 50.4, 0.47, ""]] } },
+  dwells: { columns: DWELL_COLUMNS, rows: [
+    [1, 1, "up", 1, 3000, 3000, 4.5, 1.42, 0.97, 56.7, 58.5, 61.1, 4.64, ""],
+    [1, 1, "up", 2, 4000, 4000, 8, 2.74, 2.3, 61.1, 63.5, 66.1, 3.49, ""],
+    [1, 1, "down", 1, 3500, 3500, null, 1.99, 1.54, 58.4, null, 63.1, null, ""],
+    [2, 1, "up", 1, 3000, 3000, 4.4, 1.45, 1, 56.8, 58.4, 60.4, 4.37, "aborted"],
+  ] },
+  points: { columns: ["target_rpm", "rpm", "value", "low", "high", "sweeps", "dwells"], thrust_g: [[3000, 3000, 4.5, null, null, 1, 1]], power_w: [], power_less_idle_w: [],
+    sound_top_dba: [], sound_plane_dba: [], sound_bottom_dba: [] },
+  deltas: { columns: ["target_rpm", "rpm", "quantity", "value", "base_value", "delta", "delta_percent", "note"], rows: [
+    [3000, 3000, "thrust_g", 4.5, null, null, null, "no_base"],
+    [3500, 3500, "thrust_g", 6, 0.07, 5.93, 8471.4, ""],
+    [3500, 3500, "power_less_idle_w", 1.54, 0.13, 1.41, 1084.6, ""],
+  ] },
+  zeros: [], room: { silences: 1, positions: { top: { before_dba: 36.2, after_dba: null, floor_dba: 36.2, change_db: null, changed: false } }, changed: [] }, flagged: [], notes: [],
+};
+var listed = [
+  `item experiment id=${BASE_ID} kind=baseline state=done name=base1 propeller=- base=- dry_run=no report=yes`,
+  `item experiment id=${RESULTS_ID} kind=propeller state=done name=p08a propeller=p08a base=${BASE_ID} dry_run=yes report=yes`,
+  `item experiment id=${MISSING_ID} kind=propeller state=done name=p09 propeller=p09 base=- dry_run=no report=no`,
+];
+// The board says `event kind=report` to every client as it answers `ok report`; this fake hands a
+// command's `lines` to the listeners before its reply.
+var reportEvent = (reported) => `event time_us=4 kind=report text=${reported}: results.json written, 4 dwells, against no base, in 412 ms`;
+conn.responder = (line) => {
+  if (line === "experiment list") {
+    return { lines: listed, reply: `ok experiment list count=${listed.length}` };
+  }
+  if (line.startsWith("report id=")) {
+    const reported = line.split(" ")[1].slice(3);
+    return { lines: [reportEvent(reported)], reply: `ok report id=${reported} duration_ms=412` };
+  }
+  return { reply: `error ${line.split(" ")[0]} code=unknown_command text=?` };
+};
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+location = { pathname: `/results/${RESULTS_ID}`, search: "" };
+results.enter({});
+// ---
+var descendants = (root) => {
+  const found = [];
+  for (const child of root.children) {
+    if (typeof child !== "string") {
+      found.push(child, ...descendants(child));
+    }
+  }
+  return found;
+};
+var reportFigures = () => descendants(el("results-report")).filter((made) => made.tagName === "FIGURE");
+expect("results: results.json asked where the card has it, to be shown, not saved", fakeFetch.asked, [REPORT_ADDRESS]);
+expect("results: the experiments listed for Again against", conn.sent, ["experiment list"]);
+expect("results: a figure for each chart with a point", reportFigures().length, 13);
+expect("results: each chart's rings, an aborted dwell an x, a missing number left out", reportFigures().map((figure) => figure.children[1].children.filter((child) => child.tagName === "CIRCLE").length),
+  [2, 3, 3, 3, 2, 3, 1, 1, 2, 2, 2, 2, 2]);
+expect("results: the aborted dwell's x on each chart it has both numbers on", reportFigures().map((figure) => figure.children[1].children.filter((child) => child.tagName === "PATH").length),
+  [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1]);
+var madeHere = descendants(el("results-report"));
+expect("results: the description as text, no script made of it", [madeHere.filter((made) => made.className === "report-description").map((made) => made.textContent), madeHere.filter((made) => made.tagName === "SCRIPT").length],
+  [[SCRIPTED], 0]);
+expect("results: the dry run's mark", madeHere.filter((made) => made.className === "report-mark").map((made) => made.textContent), ["A simulated run: the motor never turns"]);
+expect("results: no NaN, undefined or null shown", ["NaN", "undefined", "null"].map((word) => el("results-report").textContent.includes(word)), [false, false, false]);
+var folded = madeHere.filter((made) => made.tagName === "DETAILS");
+expect("results: every dwell, and the base's, folded, their tables not made yet", folded.map((details) => [details.children[0].textContent, details.children.length]),
+  [["Every dwell: 4", 1], ["The base's dwells: 2", 1]]);
+folded[0].open = true;
+folded[0].fire("toggle");
+folded[0].fire("toggle");
+expect("results: opened, a row for every dwell, made once, the aborted one greyed", [folded[0].children.length, folded[0].children[1].children[0].children[1].children.map((row) => row.className)],
+  [2, ["", "", "", "aborted"]]);
+expect("results: the title, the note gone, Again against and its bases, newest first and never itself, the links",
+  [el("results-title").textContent, el("results-note").hidden, el("results-controls").hidden, el("results-again").hidden, el("results-base").hidden, el("results-make").hidden, el("results-read").hidden,
+    el("results-base").children.map((option) => option.value), el("results-links").hidden, el("results-json").getAttribute("href"), el("results-files").getAttribute("href")],
+  [`Results: ${RESULTS_ID}`, true, false, false, false, true, true, ["", "-", MISSING_ID, BASE_ID], false, `${REPORT_ADDRESS}?download=1`, `/experiments?id=${RESULTS_ID}`]);
+expect("results: nothing waits", timers.length, 0);
+// Step 19: Again against: the base chosen, then none; each reply's time said, the report read again.
+conn.reset();
+fakeFetch.reset();
+el("results-base").value = BASE_ID;
+el("results-again").fire("click");
+// ---
+expect("again: report with the base chosen, then the report read again", [conn.sent, fakeFetch.asked, el("results-message").textContent], [[`report id=${RESULTS_ID} base=${BASE_ID}`], [REPORT_ADDRESS], "Made in 412 ms."]);
+conn.reset();
+el("results-base").value = "-";
+el("results-again").fire("click");
+// ---
+expect("again: no base sends base=-", conn.sent, [`report id=${RESULTS_ID} base=-`]);
+conn.reset();
+el("results-base").value = "";
+el("results-again").fire("click");
+// ---
+expect("again: its own base sends no base at all", conn.sent, [`report id=${RESULTS_ID}`]);
+// Step 20: no report yet (404): said, with Make the report, which sends `report id=<id>` and reads
+// the report again; nothing waits.
+results.leave();
+conn.reset();
+fakeFetch.reset();
+location = { pathname: `/results/${MISSING_ID}`, search: "" };
+fakeFetch.responder = () => ({ status: 404, text: "no such file on the card (No such file or directory); is it mounted? `card status` says" });
+results.enter({});
+// ---
+expect("404: no report yet, Make the report, the last report gone", [el("results-note").textContent.startsWith(`No report yet for ${MISSING_ID}: the board writes one at each experiment's end`),
+  el("results-make").hidden, el("results-make").textContent, el("results-again").hidden, el("results-links").hidden, el("results-report").children.length, timers.length],
+  [true, false, "Make the report", true, true, 0, 0]);
+conn.reset();
+fakeFetch.reset();
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+el("results-make").fire("click");
+// ---
+expect("404: Make the report sends report id=<id>, then reads the report again", [conn.sent, fakeFetch.asked], [[`report id=${MISSING_ID}`], [`/files/experiments/${MISSING_ID}/results.json`]]);
+expect("404: the report made, drawn", [reportFigures().length, el("results-make").hidden, el("results-again").hidden], [13, true, false]);
+// Step 21: the card held (409): said, and read again every 2 s; at once when the board says the
+// report is written; given up after 30 s, Read again offered.
+results.leave();
+fakeFetch.reset();
+fakeFetch.responder = () => ({ status: 409, text: "not while a recording or an experiment runs" });
+results.enter({});
+// ---
+expect("409: the words", el("results-note").textContent,
+  "The card is held: an experiment runs, or a recording or a report is being written (the board said: not while a recording or an experiment runs). Reading again every 2 s, for 30 s at most, and as soon as the board says this report is written.");
+expect("409: a timer of 2 s, and nothing to press meanwhile, no empty panel", [timers.map((timer) => timer.ms), el("results-controls").hidden, el("results-make").hidden, el("results-read").hidden], [[2000], true, true, true]);
+runTimers();
+// ---
+expect("409: read again when it fires", [fakeFetch.asked.length, timers.length], [2, 1]);
+conn.tell("event", parse(`event time_us=5 kind=report text=${MISSING_ID}: results.json written, 4 dwells, against no base, in 312 ms; the card's thread kept 9000 bytes of its stack`));
+conn.tell("event", parse(`event time_us=6 kind=report text=${RESULTS_ID}: results.json written, 4 dwells, against no base, in 312 ms`));
+// ---
+expect("409: read at once when the board says this report is written, another's ignored, the timer replaced", [fakeFetch.asked.length, timers.map((timer) => timer.ms)], [3, [2000]]);
+var clock = performance.now;
+performance.now = () => Date.now() + 31000;
+runTimers();
+// ---
+performance.now = clock;
+expect("409: given up after 30 s, no timer left, Read again offered", [fakeFetch.asked.length, timers.length, el("results-read").hidden, el("results-note").textContent.includes("Still so after 30 s: Read again later")],
+  [4, 0, false, true]);
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+el("results-read").fire("click");
+// ---
+expect("409: Read again reads it, and draws it", [fakeFetch.asked.length, reportFigures().length, el("results-read").hidden], [5, 13, true]);
+// Step 22: a download in the way (503): said, a timer; leaving stops it, and nothing is asked after.
+results.leave();
+fakeFetch.reset();
+fakeFetch.responder = () => ({ status: 503, text: "one download at a time: try again when it ends" });
+results.enter({});
+// ---
+expect("503: the words, a timer", [el("results-note").textContent.startsWith("The board is busy: another download from the card runs"), timers.length], [true, 1]);
+results.leave();
+expect("left: the timer stopped", timers.length, 0);
+conn.tell("event", parse(`event time_us=7 kind=report text=${MISSING_ID}: results.json written, 4 dwells, against no base, in 312 ms`));
+runTimers();
+// ---
+expect("left: nothing asked after leaving", fakeFetch.asked.length, 1);
+// Step 23: another firmware's format: said, with Make it again; then the WebSocket closed: the report
+// drawn all the same, its commands off, and why.
+conn.reset();
+fakeFetch.reset();
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify({ format: "propeller_prober results 2" }) });
+results.enter({});
+// ---
+expect("another format: said, Make it again offered", [el("results-note").textContent.includes("another firmware made it"), el("results-make").hidden, el("results-make").textContent, el("results-read").hidden],
+  [true, false, "Make it again", false]);
+results.leave();
+conn.reset();
+conn.open = false;
+conn.ready = false;
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+results.enter({});
+// ---
+expect("closed: the report drawn all the same, nothing sent, Again against off, and why",
+  [reportFigures().length, conn.sent, el("results-again").disabled, el("results-held").hidden, el("results-held").textContent],
+  [13, [], true, false, "The stand's connection is closed: the report shows all the same, and the commands wait for it."]);
+conn.open = true;
+conn.ready = true;
+conn.tell("status", parse("status experiment_state=running flags=-"));
+expect("an experiment runs: Again against off, and why, the file's link gone", [el("results-again").disabled, el("results-held").textContent, el("results-links").hidden],
+  [true, "An experiment runs or waits after a stop: Make the report and Again against wait for its end.", true]);
+results.leave();
+// Step 24: an address that names no experiment, or not an id: said, nothing fetched.
+fakeFetch.reset();
+location = { pathname: "/results/..%2Fconfig.json", search: "" };
+results.enter({});
+// ---
+expect("not an id: said, nothing fetched, no controls", [el("results-note").textContent.startsWith("../config.json is not an experiment's id"), fakeFetch.asked, el("results-controls").hidden], [true, [], true]);
+results.leave();
+// Step 25: a read still out (fakeFetch.hold): leaving ends it, and its failure is dropped, neither
+// said nor waited on; a visit begun at once after reads its own, once; an event during a read reads
+// once more after it, not twice.
+var resultsBoard = conn.responder;
+conn.reset();
+fakeFetch.reset();
+conn.status = parse("status experiment_state=done flags=-");
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+fakeFetch.hold = true;
+location = { pathname: `/results/${RESULTS_ID}`, search: "" };
+results.enter({});
+// ---
+expect("held: the GET out, said, its 15 s timeout set", [fakeFetch.asked, fakeFetch.waiting(), el("results-note").textContent, timers.map((timer) => timer.ms)],
+  [[REPORT_ADDRESS], 1, `Reading experiments/${RESULTS_ID}/results.json ...`, [15000]]);
+results.leave();
+// ---
+expect("held: leaving ends the GET, its failure dropped: no words, no wait, nothing drawn",
+  [fakeFetch.waiting(), el("results-note").textContent, timers.length, el("results-report").children.length], [0, `Reading experiments/${RESULTS_ID}/results.json ...`, 0, 0]);
+conn.reset();
+fakeFetch.reset();
+fakeFetch.hold = true;
+results.enter({});
+results.leave();
+location = { pathname: `/results/${MISSING_ID}`, search: "" };
+results.enter({});
+// ---
+expect("held: a visit begun while the last one's GET ends reads its own, once", [fakeFetch.asked, fakeFetch.waiting(), conn.sent],
+  [[REPORT_ADDRESS, `/files/experiments/${MISSING_ID}/results.json`], 1, ["experiment list"]]);
+fakeFetch.release(1);
+// ---
+expect("held: its answer drawn under its own title", [el("results-title").textContent, reportFigures().length, fakeFetch.asked.length], [`Results: ${MISSING_ID}`, 13, 2]);
+fakeFetch.reset();
+fakeFetch.hold = true;
+conn.tell("event", parse(reportEvent(MISSING_ID)));
+conn.tell("event", parse(reportEvent(MISSING_ID)));
+// ---
+expect("held: two events: one read now, one more after it", [fakeFetch.asked.length, fakeFetch.waiting()], [1, 1]);
+fakeFetch.release(0);
+// ---
+expect("held: the one more once the first is in", [fakeFetch.asked.length, fakeFetch.waiting()], [2, 1]);
+fakeFetch.release(1);
+// ---
+expect("held: then nothing more", [fakeFetch.asked.length, fakeFetch.waiting(), timers.length], [2, 0, 0]);
+// Again against in the board's own order: `ok report` to the client that asked, then the event to
+// every client a frame later. One read, on the event; a 2 s timer reads should no event come.
+conn.reset();
+fakeFetch.reset();
+fakeFetch.hold = true;
+conn.responder = (line) => (line.startsWith("report id=") ? { reply: `ok report id=${MISSING_ID} duration_ms=300` } : resultsBoard(line));
+el("results-base").value = "-";
+el("results-again").fire("click");
+// ---
+expect("made, the board's order: answered, nothing read yet, a 2 s timer in case no event comes", [conn.sent, fakeFetch.asked.length, timers.map((timer) => timer.ms), el("results-message").textContent],
+  [[`report id=${MISSING_ID} base=-`], 0, [2000], "Made in 300 ms."]);
+conn.tell("event", parse(reportEvent(MISSING_ID)));
+// ---
+expect("made, the board's order: the event reads it, the timer gone", [fakeFetch.asked.length, fakeFetch.waiting(), timers.map((timer) => timer.ms)], [1, 1, [15000]]);
+fakeFetch.release(0);
+// ---
+expect("made, the board's order: read once, drawn", [fakeFetch.asked.length, fakeFetch.waiting(), timers.length, reportFigures().length], [1, 0, 0, 13]);
+conn.reset();
+fakeFetch.reset();
+el("results-again").fire("click");
+// ---
+expect("made, no event: nothing read until the timer", [conn.sent, fakeFetch.asked.length, timers.map((timer) => timer.ms)], [[`report id=${MISSING_ID} base=-`], 0, [2000]]);
+runTimersOf(2000);
+// ---
+expect("made, no event: the timer reads it", [fakeFetch.asked.length, reportFigures().length], [1, 13]);
+conn.responder = resultsBoard;
+results.leave();
+// Step 26: a GET with no answer: given up after 15 s, said, and asked again as one that failed.
+conn.reset();
+fakeFetch.reset();
+fakeFetch.hold = true;
+location = { pathname: `/results/${RESULTS_ID}`, search: "" };
+results.enter({});
+// ---
+runTimersOf(15000);
+// ---
+expect("hung: given up after 15 s, said, asked again in 2 s", [fakeFetch.waiting(), el("results-note").textContent.startsWith("The board did not answer (none came in 15 s)."), timers.map((timer) => timer.ms)],
+  [0, true, [2000]]);
+fakeFetch.hold = false;
+runTimersOf(2000);
+// ---
+expect("hung: the next read draws it", [fakeFetch.asked.length, reportFigures().length, el("results-note").hidden], [2, 13, true]);
+results.leave();
+// Step 27: the report drawn, then gone from the card, its experiment deleted or the card ejected:
+// kept while it is read again, then gone with the file, never left under "No report yet".
+fakeFetch.reset();
+fakeFetch.hold = true;
+fakeFetch.responder = () => ({ status: 404, text: "no such file on the card (No such file or directory); is it mounted? `card status` says" });
+results.enter({});
+// ---
+var keptWhileReading = el("results-report").children.length;
+fakeFetch.release(0);
+// ---
+expect("gone: the drawing kept while read again, then gone with the file, Make the report offered",
+  [keptWhileReading, el("results-report").children.length, el("results-note").textContent.startsWith(`No report yet for ${RESULTS_ID}`), el("results-make").hidden, el("results-again").hidden],
+  [6, 0, true, false, true]);
+results.leave();
+// Step 28: Results opened as a run ends, while the board still closes it: the list refused, the
+// card held (409); once the card is given back, the report drawn and the list asked again, so that
+// Again against offers every experiment, the one just closed among them.
+var closing = true;
+var CLOSED_ID = "2026-12-08_0900_p10";
+listed.push(`item experiment id=${CLOSED_ID} kind=propeller state=done name=p10 propeller=p10 base=- dry_run=no report=yes`);
+conn.responder = (line) => (line === "experiment list" && closing ? { reply: "error experiment code=experiment_running text=an experiment runs or waits: this waits for its end" } : resultsBoard(line));
+fakeFetch.responder = () => (closing ? { status: 409, text: "not while a recording or an experiment runs" } : { status: 200, text: JSON.stringify(smallReport) });
+conn.reset();
+fakeFetch.reset();
+results.enter({});
+// ---
+expect("closing: the list refused, the card held, a wait", [conn.sent, fakeFetch.asked.length, el("results-note").textContent.startsWith("The card is held"), timers.map((timer) => timer.ms)],
+  [["experiment list"], 1, true, [1000, 2000]]);
+closing = false;
+runTimersOf(2000);
+// ---
+expect("closing: the card given back, the report drawn, the list asked again, the run just closed offered",
+  [fakeFetch.asked.length, reportFigures().length, conn.sent, el("results-base").children.map((option) => option.value)],
+  [2, 13, ["experiment list", "experiment list"], ["", "-", CLOSED_ID, MISSING_ID, BASE_ID]]);
+results.leave();
+// Then this report while another experiment runs: given up after 30 s; the run's end reads it and
+// the list again, as no event comes for another experiment's report than the run's.
+closing = true;
+conn.reset();
+fakeFetch.reset();
+conn.status = parse(`status experiment_state=running experiment=${CLOSED_ID} flags=-`);
+results.enter({});
+// ---
+performance.now = () => Date.now() + 31000;
+runTimersOf(2000);
+// ---
+performance.now = clock;
+expect("another runs: given up after 30 s, Read again offered", [fakeFetch.asked.length, timers.length, el("results-read").hidden], [2, 0, false]);
+closing = false;
+conn.reset();
+fakeFetch.reset();
+conn.tell("status", parse(`status experiment_state=done experiment=${CLOSED_ID} flags=-`));
+// ---
+expect("another runs: its end reads the report and the list again", [conn.sent, fakeFetch.asked.length, el("results-read").hidden, el("results-again").hidden], [["experiment list"], 1, true, false]);
+conn.reset();
+fakeFetch.reset();
+conn.tell("status", parse(`status experiment_state=done experiment=${CLOSED_ID} flags=-`));
+conn.tell("status", parse("status experiment_state=idle flags=-"));
+// ---
+expect("another runs: the status lines after its end ask nothing more", [conn.sent, fakeFetch.asked.length], [[], 0]);
+// A run's end under a report drawn: the board, still closing the run, refuses the list its end
+// asks for, which is asked again in a second, so that Again against offers the run just closed.
+closing = true;
+conn.tell("status", parse(`status experiment_state=running experiment=${CLOSED_ID} flags=-`));
+conn.tell("status", parse(`status experiment_state=done experiment=${CLOSED_ID} flags=-`));
+// ---
+expect("a run ends under a drawn report: the list refused, asked again in a second", [conn.sent, fakeFetch.asked.length, timers.map((timer) => timer.ms)], [["experiment list"], 0, [1000]]);
+closing = false;
+runTimersOf(1000);
+// ---
+expect("a run ends under a drawn report: the list asked again and read", [conn.sent, timers.length], [["experiment list", "experiment list"], 0]);
+results.leave();
+listed.pop();
+conn.responder = resultsBoard;
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+// Step 29: the bases made for the experiment entered: a base chosen on one page, another's page,
+// entered with the connection closed, offers neither itself nor that choice, its own base chosen.
+conn.reset();
+fakeFetch.reset();
+results.enter({});
+// ---
+el("results-base").value = MISSING_ID;
+results.leave();
+conn.open = false;
+conn.ready = false;
+location = { pathname: `/results/${MISSING_ID}`, search: "" };
+results.enter({});
+// ---
+expect("bases: made for this experiment, never itself, its own base chosen, before the list",
+  [el("results-base").children.map((option) => option.value), el("results-base").value, conn.sent], [["", "-", RESULTS_ID, BASE_ID], "", ["experiment list"]]);
+conn.open = true;
+conn.tell("opened");
+el("results-again").fire("click");
+// ---
+expect("bases: opened before the list came, Again against sends its own base", conn.sent, ["experiment list", `report id=${MISSING_ID}`]);
+conn.ready = true;
+results.leave();
+// Step 30: Make the report cut off by a close: said so; the report read once the page has joined
+// again, as the board may have written it.
+conn.reset();
+fakeFetch.reset();
+fakeFetch.responder = () => ({ status: 404, text: "no such file on the card (No such file or directory); is it mounted? `card status` says" });
+conn.responder = (line) => (line.startsWith("report id=") ? { cut: true } : resultsBoard(line));
+results.enter({});
+// ---
+el("results-make").fire("click");
+// ---
+expect("cut off: said, nothing read meanwhile", [conn.sent, el("results-message").textContent, el("results-read").hidden, fakeFetch.asked.length],
+  [["experiment list", `report id=${MISSING_ID}`], "No answer: the connection closed first, and the report may have been made: it is read again once the page has joined again.", true, 1]);
+conn.reset();
+fakeFetch.responder = () => ({ status: 200, text: JSON.stringify(smallReport) });
+conn.tell("closed");
+conn.tell("opened");
+conn.tell("ready", { protocol: "-", restarted: false, protocolAgrees: true, refused: [] });
+// ---
+expect("cut off: joined again, the list and the report read, and drawn", [conn.sent, fakeFetch.asked.length, reportFigures().length, el("results-make").hidden], [["experiment list"], 2, 13, true]);
+conn.responder = resultsBoard;
+results.leave();
+// Step 31: Experiments at a run's end: the status says done at once, while the board still closes
+// the run and refuses the list; asked again each second until it answers, the run's row then done
+// with its Results.
+var experimentsView = module_experiments;
+var runListing = (state, report) => [...listed, `item experiment id=${CLOSED_ID} kind=propeller state=${state} name=p10 propeller=p10 base=- dry_run=no report=${report}`];
+var listing = runListing("running", "no");
+closing = false;
+conn.reset();
+conn.status = parse("status experiment_state=idle flags=-");
+conn.responder = (line) => {
+  if (line === "card status") {
+    return { reply: "ok card status mounted=yes free_mb=100 total_mb=1000" };
+  }
+  if (line === "experiment list") {
+    return closing ? { reply: "error experiment code=experiment_running text=an experiment runs or waits: this waits for its end" } : { lines: listing, reply: `ok experiment list count=${listing.length}` };
+  }
+  return { reply: `error ${line.split(" ")[0]} code=unknown_command text=?` };
+};
+location = { pathname: "/experiments", search: "" };
+experimentsView.enter({});
+// ---
+var experimentRows = () => el("experiments-rows").children.filter((row) => row.className !== "details");
+conn.tell("status", parse(`status experiment_state=running experiment=${CLOSED_ID} flags=-`));
+closing = true;
+conn.reset();
+conn.tell("status", parse(`status experiment_state=done experiment=${CLOSED_ID} flags=-`));
+// ---
+expect("experiments closing: the list refused, said, asked again in a second",
+  [conn.sent, el("experiments-note").textContent, timers.map((timer) => timer.ms), experimentRows()[0].children[4].textContent],
+  [["card status", "experiment list"], "An experiment holds the card, or the board is still closing one that ended: the list is read again in a second.", [1000], "running"]);
+closing = false;
+listing = runListing("done", "yes");
+runTimersOf(1000);
+// ---
+expect("experiments closing: closed, the list read, the run's row done, with its Results",
+  [conn.sent.slice(2), experimentRows()[0].children[4].textContent, experimentRows()[0].children[7].children[0].textContent, timers.length], [["card status", "experiment list"], "done", "Results", 0]);
+experimentsView.leave();

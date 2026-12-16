@@ -2,44 +2,9 @@
 /*
   stand.css: the look of the stand's pages, on a phone or a laptop, light or dark as the device
   prefers, and readable with large text: sizes in rem follow the reader's text size, and nothing
-  has a fixed height that text could overflow. Colours are named once, as custom properties, and
-  named again for dark screens; the STOP's red is the same in both.
+  has a fixed height that text could overflow. The colours are tokens.css's custom properties,
+  named again there for dark screens; the charts and the report are report.css's.
 */
-
-:root {
-  color-scheme: light dark;
-  --page: #ffffff;
-  --text: #16181d;
-  --quiet: #545b66;
-  --rule: #c9ced6;
-  --panel: #f3f5f8;
-  --link: #0b57d0;
-  --on-link: #ffffff;
-  --stop: #c40000;
-  --stop-pressed: #8f0000;
-  --stop-unreachable: #4d0000;
-  --on-stop: #ffffff;
-  --amber: #ffb000;
-  --on-amber: #1a1200;
-  --grey-band: #e1e4e8;
-  --warning-tint: #fff3d1;
-  --refused: #b00020;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #121417;
-    --text: #e8eaed;
-    --quiet: #a7adb6;
-    --rule: #3a4049;
-    --panel: #1c2026;
-    --link: #8ab4f8;
-    --on-link: #0d1b33;
-    --grey-band: #2c3138;
-    --warning-tint: #3a2e00;
-    --refused: #ff8a8a;
-  }
-}
 
 * { box-sizing: border-box; }
 
@@ -372,20 +337,8 @@ p.rehearsal { margin: 0 0 0.5rem; }
 .flags, .checklist { margin: 0.5rem 0; padding-left: 1.25rem; }
 .note-row { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
 .note-row input { flex: 1; min-width: 0; }
-/* Three small charts side by side where they fit, stacked on a phone; min() keeps a column from
-   outgrowing a narrow screen at a large text size. */
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.5rem 1rem; }
-.chart { margin: 0 0 0.5rem; }
-.chart figcaption { font-size: 0.875rem; font-weight: 600; }
-.chart svg { display: block; width: 100%; height: auto; }
-.chart-grid { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-tick { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* Up legs filled, down legs open, as the report draws them; a ring of the panel's colour keeps
-   points that overlap apart. */
-.dot-up { fill: var(--link); stroke: var(--panel); stroke-width: 2; }
-.dot-down { fill: var(--panel); stroke: var(--link); stroke-width: 2; }
-.key { width: 0.8rem; height: 0.8rem; vertical-align: -0.1rem; }
-/* The table scrolls sideways within itself, never the page. */
+/* The charts are report.css's, as the report draws them too. The table scrolls sideways within
+   itself, never the page. */
 .table-scroll { overflow-x: auto; }
 .points { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .points th, .points td { padding: 0.25rem 0.5rem; border-top: 1px solid var(--rule); text-align: right; white-space: nowrap; }

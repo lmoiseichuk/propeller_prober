@@ -8,6 +8,28 @@ function setInterval() { return 0; }
 function clearInterval() {}
 function runTimers() { while (timers.length > 0) { const timer = timers.shift(); timer.action(); } }
 const performance = { now: () => Date.now() };
+// The timers of one delay alone, in the order they were set, others left: a step that keeps a
+// fetch out (fakeFetch.hold) fires a view's 2 s retry without its 15 s read timeout.
+function runTimersOf(ms) {
+  for (const timer of timers.filter((one) => one.ms === ms)) {
+    clearTimeout(timer.id);
+    timer.action();
+  }
+}
+// An AbortController as a browser's: abort() marks its signal aborted and tells the signal's
+// "abort" listeners, once.
+class AbortController {
+  constructor() {
+    const listeners = [];
+    this.signal = { aborted: false, addEventListener(type, action) { if (type === "abort") { listeners.push(action); } } };
+    this.listeners = listeners;
+  }
+  abort() {
+    if (this.signal.aborted) { return; }
+    this.signal.aborted = true;
+    for (const action of this.listeners) { action(); }
+  }
+}
 class URLSearchParams {
   constructor(search) {
     this.values = new Map();
@@ -59,6 +81,9 @@ const document = {
   querySelectorAll: () => [],
 };
 const window = { addEventListener() {} };
+// The page's address, which a step sets to the one a view reads: a `var`, so that a step may also
+// give it anew with a `var` of its own.
+var location = { pathname: "/", search: "" };
 function makeElements(list) {
   for (const [tag, id, hidden] of list) { const made = new FakeElement(tag, id); made.hidden = hidden; elementsById.set(id, made); }
 }

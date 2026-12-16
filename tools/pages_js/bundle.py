@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 """The pages' ES modules as one classic script: each module in its own function scope, its
-imports read from the modules before it, its exports returned. Enough for lines.js, connection.js
-and the views, which import only by name or as a namespace."""
+imports read from the modules before it, its exports returned. Enough for lines.js, connection.js,
+charts.js, report.js and the views, which import only by name or as a namespace. MODULES is in the
+order they depend on one another: a module comes after every module it imports."""
 import re
 from pathlib import Path
 
 MODULES = [("lines", "js/lines.js"), ("connection", "js/connection.js"), ("pictures", "js/pictures.js"),
+           ("charts", "js/charts.js"), ("report", "js/report.js"),
            ("setup", "js/views/setup.js"), ("experiments", "js/views/experiments.js"), ("run", "js/views/run.js"),
-           ("home", "js/views/home.js"), ("settings", "js/views/settings.js")]
+           ("results", "js/views/results.js"), ("home", "js/views/home.js"), ("settings", "js/views/settings.js")]
 
 
 def variable_for(source):

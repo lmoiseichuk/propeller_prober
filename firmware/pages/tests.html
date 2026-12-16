@@ -2,10 +2,11 @@
 <!doctype html>
 <!--
   tests.html: checks of the pages' pure parts, run by the browser that opens this page: lines.js;
-  connection.js's reply matching, queue, reconnect pause, watchdog and time line; and the plain
-  functions Set up, Run, Experiments and Settings export beside enter and leave. No stand is needed, but a browser
-  loads modules over HTTP only: open it where the pages are served (the board's
-  /assets/tests.html, or the host tool's), not as a file.
+  connection.js's reply matching, queue, reconnect pause, watchdog and time line; charts.js's
+  scales and charts; report.js's helpers on a small results.json, and reports drawn from it; and
+  the plain functions Set up, Run, Experiments, Results and Settings export beside enter and
+  leave. No stand is needed, but a browser loads modules over HTTP only: open it where the pages
+  are served (the board's /assets/tests.html, or the host tool's), not as a file.
 -->
 <html lang="en">
 <head>
@@ -30,9 +31,12 @@ import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
 import { keptBox, rgbOf, darkPixels } from "./js/pictures.js";
 import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, conditionRows, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
-import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
+import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked, resultsWords, resultsPageAddress } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
-  heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf, niceScale, tickText } from "./js/views/run.js";
+  heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf } from "./js/views/run.js";
+import { niceScale, tickText, isPlaceable, styleClass, chart } from "./js/charts.js";
+import { RESULTS_FORMAT, QUANTITIES, readResults, rowsOf, pointRows, numberText, textOf, flagsOf, dayOf, baseConditionRows, warningsOf, baseWords, seriesOf, drawReport } from "./js/report.js";
+import { resultsId, isExperimentId, resultsFileAddress, answerOf, waits, baseChoices, reportFields, RETRY_MS, RETRY_FOR_MS, READ_TIMEOUT_MS } from "./js/views/results.js";
 import { memberValueText, memberOf, memberText, memberCommand, memberAnswer, memberNotes, memberInputMode, membersHeldBecause } from "./js/views/settings.js";
 
 let passed = 0;
@@ -270,8 +274,11 @@ function experimentsTests() {
     "21 experiments ticked, and a pack holds at most 20.",
     "2 experiments ticked: listing their files for the size ...",
   ]);
-  check("experiments: the id an address names", [idAsked("/results/2026-12-06_1510_p08a", ""), idAsked("/results/a%20b", ""), idAsked("/results/%E0", ""), idAsked("/experiments", "?id=x"), idAsked("/experiments", "")],
-    ["2026-12-06_1510_p08a", "a b", "%E0", "x", null]);
+  check("experiments: the id an address's query names, Run's way to its files", [idAsked("?id=x"), idAsked("?id=2026-12-06_1510_p08a&x=1"), idAsked("")],
+    ["x", "2026-12-06_1510_p08a", null]);
+  check("experiments: each row's Results, in words from report=, to the results view", [resultsWords(listed[0]), resultsWords(parseLine("item experiment id=x report=no")),
+    resultsWords(parseLine("item experiment id=x report=yes")), resultsPageAddress("2026-12-06_1510_p08a"), resultsPageAddress("a b")],
+    ["Results", "No report yet", "Results", "/results/2026-12-06_1510_p08a", "/results/a%20b"]);
 }
 
 // A dwell line as the firmware's crate writes it: the speed whole, thrust and power to six
@@ -353,10 +360,296 @@ function runTests() {
     rehearsalOf(null, null, "x", [dwellOf(parseLine("dwell sweep=1 leg=up point=1 flags=unsettled,dry_run"))]),
     rehearsalOf(parseLine("ok experiment state id=2026-12-06_1510_dry_p08a state=running"), parseLine(STATUS), "2026-12-06_1510_dry_p08a", [dwell]),
   ], [true, false, true, true, false]);
-  check("run: an axis's ticks, 1, 2 or 5 times a power of ten, at most 5 steps apart",
+}
+
+/** Every element under a node, depth first: a browser's children are elements alone, the page
+ *  harness's include the texts appended, which are left out here. */
+function descendants(root) {
+  const found = [];
+  for (const child of Array.from(root.children)) {
+    if (typeof child !== "string") {
+      found.push(child, ...descendants(child));
+    }
+  }
+  return found;
+}
+
+/** An element's tag as HTML and SVG alike: a browser writes an SVG element's in lower case. */
+const tagOf = (made) => made.tagName.toLowerCase();
+const POSITIONS = ["cx", "cy", "x", "y", "x1", "x2", "y1", "y2", "points", "d"];
+
+function chartsTests() {
+  check("charts: an axis's ticks, 1, 2 or 5 times a power of ten, at most 5 steps apart",
     [niceScale(3000, 14000, 5).ticks, niceScale(0, 90, 5).ticks, niceScale(-0.05, 0.08, 5).ticks, niceScale(45.2, 78.9, 5).ticks, niceScale(68.5, 68.5, 5).ticks],
     [[0, 5000, 10000, 15000], [0, 20, 40, 60, 80, 100], [-0.05, 0, 0.05, 0.1], [40, 50, 60, 70, 80], [64, 66, 68, 70, 72]]);
-  check("run: a tick's label", [tickText(15000, 5000), tickText(-0.05, 0.05), tickText(0, 0.05), tickText(68, 2)], ["15,000", "-0.05", "0.00", "68"]);
+  check("charts: a tick's label", [tickText(15000, 5000), tickText(-0.05, 0.05), tickText(0, 0.05), tickText(68, 2)], ["15,000", "-0.05", "0.00", "68"]);
+  // A damaged results.json may hold any finite number: past STEPS' largest, the step grows by
+  // powers of ten, never a tick a step of 100,000 up to 1e300.
+  const huge = [niceScale(0, 1e9, 5), niceScale(0, 1e12, 5), niceScale(0, 1e300, 5), niceScale(-4.2e9, 4.2e9, 5)];
+  check("charts: an axis of huge values keeps at most 5 steps, a power of ten each",
+    [huge.map((scale) => scale.ticks.length), huge.map((scale) => scale.step), tickText(1e9, 1e9), tickText(1e300, 1e300)],
+    [[2, 2, 2, 3], [1e9, 1e12, 1e300, 1e10], "1,000,000,000", "1e+300"]);
+  check("charts: a finite number alone is placed; null, undefined, NaN, a text and infinity never",
+    [isPlaceable(3), isPlaceable(-0.5), isPlaceable(null), isPlaceable(undefined), isPlaceable(NaN), isPlaceable("3"), isPlaceable(Infinity)], [true, true, false, false, false, false, false]);
+  check("charts: a series' class, by its sweep's slot, the later sweeps and the base", [1, 8, 9, "later", "base", null].map(styleClass), ["series-1", "series-8", "", "series-later", "base", ""]);
+  const figure = chart({
+    title: "Thrust against the speed",
+    label: "the test's chart",
+    x: { label: "Speed, RPM", fromZero: false, range: null },
+    y: { label: "Thrust, g", fromZero: true },
+    series: [
+      { points: [{ x: 3000, y: 2, title: "an up point", mark: "up" }, { x: 4000, y: null, title: "", mark: "up" }, { x: 5000, y: 6, title: "", mark: "up" }, { x: 6000, y: 7, title: "", mark: "aborted" }], style: 2, joined: true },
+      { points: [{ x: 4500, y: 5, title: "", mark: "down" }, { x: 3500, y: 3, title: "", mark: "down" }], style: 2, joined: true },
+      { points: [{ x: 3000, y: 1 }, { x: 6000, y: 4 }], style: "base", joined: true },
+    ],
+    references: [{ value: 9, label: "a limit" }, { value: null, label: "none" }],
+    empty: "",
+  });
+  const marks = descendants(figure);
+  const svg = Array.from(figure.children)[1];
+  const lines = marks.filter((made) => tagOf(made) === "polyline");
+  check("charts: a figure, its caption first and its svg second, the svg's words for a screen reader",
+    [tagOf(Array.from(figure.children)[0]), tagOf(svg), svg.getAttribute("aria-label"), svg.getAttribute("viewBox")], ["figcaption", "svg", "the test's chart", "0 0 300 176"]);
+  check("charts: a ring for each point with both numbers, an x for the aborted one, null left out",
+    [marks.filter((made) => tagOf(made) === "circle").map((made) => made.getAttribute("class")), marks.filter((made) => tagOf(made) === "path").length],
+    [["dot-up series-2", "dot-up series-2", "dot-down series-2", "dot-down series-2"], 1]);
+  check("charts: the lines, the base's first and thin, the down leg dashed, the aborted point left out of its line",
+    lines.map((made) => [made.getAttribute("class"), made.getAttribute("points").split(" ").length]),
+    [["chart-line base", 2], ["chart-line series-2", 2], ["chart-line series-2 dashed", 2]]);
+  check("charts: a reference with a value drawn and labelled, one without none",
+    [marks.filter((made) => made.getAttribute("class") === "chart-reference").length, marks.filter((made) => made.getAttribute("class") === "chart-reference-label").map((made) => made.textContent)], [1, ["a limit"]]);
+  check("charts: no position is NaN", marks.filter((made) => POSITIONS.some((name) => String(made.getAttribute(name)).includes("NaN"))).length, 0);
+  const empty = chart({ title: "None", label: "none", x: {}, y: {}, series: [{ points: [{ x: null, y: 1 }], style: 1, joined: true }], references: [], empty: "None yet." });
+  check("charts: no point placed, the words in the picture's place", [Array.from(empty.children).map(tagOf), empty.textContent], [["figcaption", "p"], "NoneNone yet."]);
+  // The Run view's three charts have no axis labels: their box and every position as before the
+  // report's charts shared this code.
+  const runLike = chart({ title: "Thrust, g", label: "l", x: { label: null, fromZero: false, range: [3000, 4000] }, y: { label: null, fromZero: true },
+    series: [{ points: [{ x: 3000, y: 5, title: "t", mark: "up" }, { x: 4000, y: 6.67, title: "t", mark: "down" }], style: null, joined: false }], references: [], empty: "None yet." });
+  const runSvg = Array.from(runLike.children)[1];
+  const runMarks = descendants(runSvg);
+  check("charts: a chart without axis labels keeps the Run view's box and positions",
+    [runSvg.getAttribute("viewBox"), [runMarks[0].getAttribute("x1"), runMarks[0].getAttribute("x2")], runMarks.filter((made) => made.getAttribute("text-anchor") === "middle")[0].getAttribute("y"),
+      runMarks.filter((made) => tagOf(made) === "circle").map((made) => [made.getAttribute("class"), made.getAttribute("cx"), made.getAttribute("cy")])],
+    ["0 0 300 160", ["46", "278"], "154", [["dot-up", "46.0", "56.0"], ["dot-down", "278.0", "29.3"]]]);
+  // A small propeller's thrusts against the range rule's 115 g: a reference that does not stretch
+  // the axis leaves it to the points, and lying beyond them is named under the picture.
+  const thrusts = (references) => chart({ title: "Thrust", label: "t", x: { label: null, fromZero: false, range: null }, y: { label: null, fromZero: true },
+    series: [{ points: [{ x: 3000, y: 4.4, title: "", mark: "up" }, { x: 7000, y: 24.8, title: "", mark: "up" }], style: 1, joined: true }], references, empty: "" });
+  const topTick = (figure) => descendants(figure).filter((made) => made.getAttribute("class") === "chart-tick" && made.getAttribute("text-anchor") === "end").map((made) => made.textContent).pop();
+  const referenceLines = (figure) => descendants(figure).filter((made) => made.getAttribute("class") === "chart-reference").length;
+  const kept = thrusts([{ value: 115, label: "the rule, at 115.00 g", stretches: false }]);
+  const stretched = thrusts([{ value: 115, label: "the rule, at 115.00 g" }]);
+  check("charts: a reference that does not stretch the axis: the points' axis, no line, its words under the picture; one that does: the axis to it, its line",
+    [topTick(kept), referenceLines(kept), Array.from(kept.children).map(tagOf), Array.from(kept.children).slice(2).map((made) => made.textContent), topTick(stretched), referenceLines(stretched),
+      Array.from(stretched.children).length],
+    ["25", 0, ["figcaption", "svg", "p"], ["Above the chart, so not drawn: the rule, at 115.00 g."], "150", 1, 2]);
+  // Deltas all below 0: the zero line is the plot's top, and its words go under it, which the
+  // svg's box would cut above it; a line lower down keeps its words above.
+  const deltas = (values) => chart({ title: "Deltas", label: "d", x: { label: null, fromZero: false, range: null }, y: { label: null, fromZero: false },
+    series: [{ points: values.map((value, index) => ({ x: 3000 + 1000 * index, y: value, title: "", mark: "point" })), style: 1, joined: true }],
+    references: [{ value: 0, label: "the base's value" }], empty: "" });
+  const lineAndWords = (figure) => {
+    const marks = descendants(figure);
+    return [marks.filter((made) => made.getAttribute("class") === "chart-reference")[0].getAttribute("y1"), marks.filter((made) => made.getAttribute("class") === "chart-reference-label")[0].getAttribute("y")];
+  };
+  check("charts: a reference's words under its line at the plot's top, above it elsewhere", [lineAndWords(deltas([-5, -2])), lineAndWords(deltas([-5, 5]))], [["8.0", "19.0"], ["72.0", "69.0"]]);
+}
+
+// A small results.json, format 1: two sweeps of a dry run against a baseline, a thrust and a speed
+// missing, an unsettled and an aborted dwell, a zero that drifted, a room that changed, a stop, a
+// flagged row, two of the base's conditions warned, a delta outside the base's speeds, a note, and
+// a description that holds a script, which must stay text. Its `<\/script>` is written with `\/`,
+// which JavaScript reads as `/`: the HTML around this script would end it at a plain one.
+const DWELL_COLUMNS = ["sweep", "attempt", "leg", "index", "target_rpm", "rpm", "thrust_g", "power_w", "power_less_idle_w", "sound_top_dba", "sound_plane_dba", "sound_bottom_dba", "grams_per_watt", "flags"];
+const DESCRIPTION = "Two blades <\/script><script>alert(1)<\/script>";
+const SMALL = {
+  format: "propeller_prober results 1", made: "2026-12-06T15:52:10+01:00", made_by: "0.9.0",
+  experiment: { id: "2026-12-06_1510_dry_p08a", kind: "propeller", name: "p08a", description: DESCRIPTION, dry_run: true, state: "done", direction: "normal", firmware: "0.9.0",
+    started: "2026-12-06T15:10:00+01:00", finished: "2026-12-06T15:14:47+01:00",
+    propeller: { id: "p08a", diameter_mm: 100, blades: 2, material: "PLA", weighed_mass_g: 3.021, strength_limit_rpm: 14853.07 },
+    sweep: { start_rpm: 3000, top_rpm: 4000, step_up_rpm: 1000, step_down_rpm: 1000, down_offset_rpm: 500, dwell_s: 5, sweeps: 2, speed_cap_rpm: 4120 },
+    stops: [{ time_us: 9, reason: "watch_thrust", value: "-48", sweep: 2, attempt: 1, leg: "up", point: 2, inspected_us: 12 }] },
+  head: { supply_voltage_mv: 8986, supply_setting_v: 9, supply_top_rpm: 26059.4, cell_rating_g: 100, throttle_max: 664, charger_current_ma: 3000, soft_limit_w: 20.2185,
+    weighed_mass_g: 3.021, range_thrust_g: 115, force_thrust_g: 135, range_push_g: -61.979, force_push_g: -81.979 },
+  base: { id: "2026-12-05_0930_base1", source: "config.json", found: true, kind: "baseline", name: "base1", dry_run: false,
+    conditions: {
+      experiment: { date_unix_ms: 1796566200000, room_temperature_c: 21.5, supply_rest_mv: 8986, firmware: "0.9.0", pole_pairs: 7, kv: 2900, esc_settings: null, esc_rpm_range: null },
+      base: { date_unix_ms: 1793000000000, room_temperature_c: 21.5, supply_rest_mv: 8986, firmware: "0.8.0", pole_pairs: 7, kv: 2900, esc_settings: null, esc_rpm_range: null },
+    },
+    warnings: ["base_date", "base_firmware"],
+    dwells: { columns: DWELL_COLUMNS, rows: [[1, 1, "up", 1, 3500, 3500, 0.07, 0.58, 0.13, 45.9, 48, 49.9, 0.54, ""], [1, 1, "up", 2, 4500, 4500, 0.09, 0.65, 0.2, 45.8, 48.3, 50.4, 0.47, ""]] } },
+  dwells: { columns: DWELL_COLUMNS, rows: [
+    [1, 1, "up", 1, 3000, 3000, 4.5, 1.42, 0.97, 56.7, 58.5, 61.1, 4.64, ""],
+    [1, 1, "up", 2, 4000, 4000, 8, 2.74, 2.3, 61.1, 63.5, 66.1, 3.49, "unsettled;in_range"],
+    [1, 1, "down", 1, 3500, 3500, null, 1.99, 1.54, 58.4, 61.3, 63.1, null, ""],
+    [2, 1, "up", 1, 3000, 3000, 4.4, 1.45, 1, 56.8, 58.4, 60.4, 4.37, ""],
+    [2, 1, "up", 2, 4000, null, 7.8, 2.81, 2.36, 61.1, 63.2, 65.5, 3.28, "aborted"],
+  ] },
+  points: { columns: ["target_rpm", "rpm", "value", "low", "high", "sweeps", "dwells"], thrust_g: [[3000, 3000, 4.45, 4.4, 4.5, 2, 2]], power_w: [[3000, 3000, 1.435, 1.42, 1.45, 2, 2]],
+    power_less_idle_w: [], sound_top_dba: [], sound_plane_dba: [], sound_bottom_dba: [] },
+  deltas: { columns: ["target_rpm", "rpm", "quantity", "value", "base_value", "delta", "delta_percent", "note"], rows: [
+    [3000, 3000, "thrust_g", 4.45, null, null, null, "no_base"],
+    [4000, 4000, "thrust_g", 8, 0.08, 7.92, 9900, ""],
+  ] },
+  zeros: [{ sweep: 1, attempt: 1, spread_g: 0.0218, drift: false }, { sweep: 2, attempt: 1, spread_g: 0.131, drift: true }],
+  room: { silences: 2, positions: { top: { before_dba: 36.2, after_dba: 40.2, floor_dba: 38.7, change_db: 4, changed: true } }, changed: ["top"] },
+  flagged: [{ flag: "in_range", kind: "dwell", sweep: 1, attempt: 1, leg: "up", index: 2, target_rpm: 4000 }],
+  notes: ["a note of the board's"],
+};
+
+function reportTests() {
+  const text = JSON.stringify(SMALL);
+  check("report: results.json read, its format checked", [readResults(text).experiment.id, RESULTS_FORMAT], ["2026-12-06_1510_dry_p08a", "propeller_prober results 1"]);
+  const refused = (given) => {
+    try {
+      readResults(given);
+      return "read";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  check("report: not JSON, no object, another format: refused in words", [refused("{\"format\":").startsWith("results.json is not JSON"), refused("[1]"),
+    refused(JSON.stringify({ format: "propeller_prober results 2" }))],
+    [true, "results.json holds no object: make it again.", "results.json is in the format \"propeller_prober results 2\", and this page reads \"propeller_prober results 1\": another firmware made it. Make it again to write it with this one."]);
+  const rows = rowsOf(SMALL.dwells);
+  check("report: a table's rows by their columns' names, a null kept null", [rows.length, rows[2].leg, rows[2].thrust_g, rows[4].rpm, rows[4].flags], [5, "down", null, null, "aborted"]);
+  check("report: a row shorter than its columns, and no table, give nulls and no rows",
+    [JSON.stringify(rowsOf({ columns: ["a", "b"], rows: [[1]] })), rowsOf(null).length, rowsOf({ columns: ["a"], rows: "x" }).length], ["[{\"a\":1,\"b\":null}]", 0, 0]);
+  check("report: one quantity's settled points", [pointRows(SMALL, "thrust_g").map((point) => [point.target_rpm, point.value, point.low, point.high]), pointRows(SMALL, "sound_top_dba").length, pointRows(SMALL, "nothing").length],
+    [[[3000, 4.45, 4.4, 4.5]], 0, 0]);
+  check("report: a number for a table, a dash for null, a missing member, NaN or a text",
+    [numberText(3000, 0), numberText(4.5012, 2), numberText(null, 2), numberText(undefined, 1), numberText(NaN, 1), numberText("3", 0), numberText(-61.979, 2)],
+    ["3,000", "4.50", "-", "-", "-", "-", "-61.98"]);
+  check("report: a text member, a dash for null or none", [textOf("p08a"), textOf(null), textOf(""), textOf(3)], ["p08a", "-", "-", "-"]);
+  check("report: flags split at points.csv's semicolons", [flagsOf("unsettled;in_range"), flagsOf(""), flagsOf(null), flagsOf("a, b")], [["unsettled", "in_range"], [], [], ["a", "b"]]);
+  check("report: a day at the experiment's offset, a dash for none", [dayOf(1796566200000, 60), dayOf(1796566200000, -900), dayOf(null, 0), dayOf(1e20, 0)], ["2026-12-06", "2026-12-05", "-", "-"]);
+  check("report: the base's conditions beside the experiment's, the warned ones marked, those neither side knows left out", baseConditionRows(SMALL), [
+    { words: "The date", experiment: "2026-12-06", base: "2026-10-26", warned: true },
+    { words: "The room, \xb0C", experiment: "21.5", base: "21.5", warned: false },
+    { words: "The supply at rest, mV", experiment: "8986", base: "8986", warned: false },
+    { words: "The firmware", experiment: "0.9.0", base: "0.8.0", warned: true },
+    { words: "pole_pairs", experiment: "7", base: "7", warned: false },
+    { words: "kv, RPM per volt", experiment: "2900", base: "2900", warned: false },
+  ]);
+  check("report: no conditions when the base's were not read", baseConditionRows({ ...SMALL, base: { ...SMALL.base, conditions: { experiment: {}, base: null } } }), []);
+  check("report: the warnings in words: the drift, the room, the stop, the flagged row, the base's conditions with both values", warningsOf(SMALL), [
+    "The zero drifted in sweep 2: its zeros spread 0.131 g, more than 0.1 g, and its thrusts are the less sure.",
+    "The room changed by +4.0 dB at the top microphone between the silences, 36.2 dB(A) before the sweeps and 40.2 dB(A) after: its floor held at neither end.",
+    "A stop: watch_thrust, -48, in sweep 2, up leg, point 2; the propeller's inspection was confirmed before Retry.",
+    "In sweep 1, up leg, point 2, at 4,000 RPM, the propeller ran out of the cell's range: a larger cell would be needed.",
+    "The two dates are more than 30 days apart: 2026-12-06 in this experiment, 2026-10-26 in the base.",
+    "The firmware differs: 0.9.0 in this experiment, 0.8.0 in the base.",
+  ]);
+  check("report: no warning from a report of nulls", warningsOf({ zeros: [{ spread_g: null, drift: false }], room: null, experiment: null, flagged: null, base: null }), []);
+  check("report: the base in words when there are no deltas: none, none named, not on the card, not read", [
+    baseWords(SMALL),
+    baseWords({ base: { id: null, source: "config.json", found: false } }),
+    baseWords({ base: { id: null, source: "command", found: false } }),
+    baseWords({ base: { id: "2026-12-05_0930_gone", found: false }, notes: ["the base 2026-12-05_0930_gone is not on the card: no deltas"] }),
+    baseWords({ base: { id: "2026-12-05_0930_x", found: false }, notes: [] }),
+  ], [null, "No base: the experiment's config.json names none.", "No base: this report was made against none.", "The base, 2026-12-05_0930_gone, is not on the card: no deltas.",
+    "The base, 2026-12-05_0930_x, was not read: no deltas. The notes above say why."]);
+  const series = seriesOf(rows, { name: "rpm", unit: "RPM", decimals: 0 }, QUANTITIES[0], false);
+  check("report: a chart's series, a leg of each sweep's attempt, the up legs first, coloured by the sweep",
+    series.map((one) => [one.leg, one.style, one.joined, one.points.map((point) => point.mark)]),
+    [["up", 1, true, ["up", "up"]], ["up", 2, true, ["up", "aborted"]], ["down", 1, true, ["down"]]]);
+  check("report: a point's title, the flags in words; a null kept for charts.js to leave out", [series[0].points[1].title, series[2].points[0].y],
+    ["Sweep 1, up leg, point 2: 4,000 RPM, 8.00 g (unsettled, in_range)", null]);
+  check("report: the base's series grey, untitled", seriesOf(rowsOf(SMALL.base.dwells), { name: "rpm", unit: "RPM", decimals: 0 }, QUANTITIES[0], true).map((one) => [one.style, one.points[0].title]),
+    [["base", ""]]);
+  const container = document.createElement("div");
+  drawReport(container, SMALL);
+  const made = descendants(container);
+  const figures = made.filter((element) => tagOf(element) === "figure");
+  const circlesOf = (figure) => descendants(figure).filter((element) => tagOf(element) === "circle").length;
+  check("report: the parts in order", made.filter((element) => tagOf(element) === "h2").map((heading) => heading.textContent),
+    ["p08a", "Facts and warnings", "Against the speed", "Deltas to the base", "Against the thrust", "The numbers"]);
+  check("report: a chart for each quantity with a point, each with a ring for each dwell drawn", [figures.length, figures.map(circlesOf)],
+    [12, [3, 4, 4, 4, 4, 4, 1, 3, 3, 3, 3, 3]]);
+  const description = made.filter((element) => element.className === "report-description");
+  check("report: the description as text, no script made of it", [description.length, description[0].textContent, made.filter((element) => tagOf(element) === "script").length],
+    [1, DESCRIPTION, 0]);
+  check("report: the dry run's mark, in lines.js's words", made.filter((element) => element.className === "report-mark").map((element) => element.textContent), ["A simulated run: the motor never turns"]);
+  check("report: no NaN, undefined or null shown", [container.textContent.includes("NaN"), container.textContent.includes("undefined"), container.textContent.includes("null"),
+    made.filter((element) => POSITIONS.some((name) => String(element.getAttribute(name)).includes("NaN"))).length], [false, false, false, 0]);
+  const bare = document.createElement("div");
+  drawReport(bare, { format: RESULTS_FORMAT });
+  check("report: a document of nothing but its format drawn without a failure, every number a dash", [descendants(bare).filter((element) => tagOf(element) === "figure").length,
+    bare.textContent.includes("NaN"), bare.textContent.includes("undefined"), bare.textContent.includes("null")], [0, false, false, false]);
+  // The thrust chart, the report's first: the range rule's lifting line always, here far above
+  // the thrusts and so named under the chart; pushing on the experiment's own thrusts below 0
+  // alone, never on a base's, whose noise about 0 says nothing of this propeller.
+  const firstFigureText = (results) => {
+    const box = document.createElement("div");
+    drawReport(box, results);
+    return descendants(box).filter((element) => tagOf(element) === "figure")[0].textContent;
+  };
+  const baseBelow = { ...SMALL, base: { ...SMALL.base, dwells: { columns: DWELL_COLUMNS, rows: [[1, 1, "up", 1, 3500, 3500, -0.02, 0.58, 0.13, 45.9, 48, 49.9, null, ""], SMALL.base.dwells.rows[1]] } } };
+  const ownBelow = { ...SMALL, dwells: { columns: DWELL_COLUMNS, rows: [[1, 1, "up", 1, 3000, 3000, -1.5, 1.42, 0.97, 56.7, 58.5, 61.1, null, ""], ...SMALL.dwells.rows.slice(1)] } };
+  check("report: the range rule lifting always, beyond the thrusts named under the chart; pushing on the experiment's own thrust below 0 alone",
+    [firstFigureText(SMALL).includes("Above the chart, so not drawn: the range rule, lifting, at 115.00 g."), firstFigureText(baseBelow).includes("pushing"),
+      firstFigureText(ownBelow).includes("Below the chart, so not drawn: the range rule, pushing, at -61.98 g.")], [true, false, true]);
+  // What is absent said as absent: one silence or no zero is no room that held or zero that did
+  // not drift; a chart left out for want of the experiment's values, whatever the base's.
+  const noThrust = { ...SMALL, dwells: { columns: DWELL_COLUMNS, rows: SMALL.dwells.rows.map((row) => [...row.slice(0, 6), null, ...row.slice(7, 12), null, row[13]]) } };
+  const noThrustBox = document.createElement("div");
+  drawReport(noThrustBox, noThrust);
+  check("report: no warning said as what is absent; a chart left out for want of this experiment's values or of deltas",
+    [bare.textContent.includes("None of these: a zero's drift, a change of the room between the two silences, a stop, a flagged row, a condition in which the base differs."),
+      noThrustBox.textContent.includes("Not drawn, as no dwell of this experiment has the value: thrust."),
+      container.textContent.includes("Not drawn, as no settled point has a delta: power less the ESC's idle draw, less the base's; ")], [true, true, true]);
+  // The legend names a dotted line only where a chart of the part draws one: with no microphone's
+  // level, no floor is drawn, and the range rule's lifting line lies above the thrusts, said in
+  // words under its chart instead.
+  const speedPartText = (results) => {
+    const box = document.createElement("div");
+    drawReport(box, results);
+    const parts = descendants(box).filter((element) => tagOf(element) === "section" && Array.from(element.children)[0].textContent === "Against the speed");
+    return parts.length === 1 ? parts[0].textContent : "";
+  };
+  const noLevels = { ...SMALL, dwells: { columns: DWELL_COLUMNS, rows: SMALL.dwells.rows.map((row) => [...row.slice(0, 9), null, null, null, ...row.slice(12)]) } };
+  check("report: the legend names the dotted line only where a chart draws one",
+    [speedPartText(SMALL).includes("a dotted line"), speedPartText(noLevels).includes("a dotted line"), speedPartText(noLevels).includes("Above the chart, so not drawn: the range rule, lifting")],
+    [true, false, true]);
+  // A value past 1e15, as only a hand-edited file holds, is left off its chart: the scale's steps
+  // would overflow to Infinity there, and every coordinate become NaN.
+  const vast = chart({ title: "Vast", label: "v", x: { label: null, fromZero: false, range: [3000, 4000] }, y: { label: null, fromZero: true },
+    series: [{ points: [{ x: 3000, y: 2, title: "", mark: "up" }, { x: 4000, y: 1.5e308, title: "", mark: "up" }], style: 1, joined: true }],
+    references: [{ value: -1.5e308, label: "a vast rule" }], empty: "" });
+  const vastMarks = descendants(vast);
+  check("report: a value past 1e15 left off its chart, no position NaN or Infinity",
+    [vastMarks.filter((made) => tagOf(made) === "circle").length, vastMarks.filter((made) => POSITIONS.some((name) => /NaN|Infinity/.test(String(made.getAttribute(name))))).length,
+      vastMarks.filter((made) => /Infinity/.test(made.textContent)).length], [1, 0, 0]);
+  check("report: a day past the last a date holds, or past the year 9999, a dash, never a failure",
+    [dayOf(8.64e15, 60), dayOf(-8.64e15, -60), dayOf(8.64e15 - 1, 0), dayOf(253402300799999, 0), dayOf(253402300800000, 0)], ["-", "-", "-", "9999-12-31", "-"]);
+}
+
+function resultsTests() {
+  check("results: the id an address names, decoded, a broken escape as typed, none when empty",
+    [resultsId("/results/2026-12-06_1510_p08a"), resultsId("/results/a%20b"), resultsId("/results/%E0"), resultsId("/results/"), resultsId("/experiments")],
+    ["2026-12-06_1510_p08a", "a b", "%E0", null, null]);
+  check("results: an experiment's id, and no path", ["2026-12-06_1510_p08a", "2026-12-06_1510_dry_p08a", "a b", "2026-12-06_1510_../x", "2026-12-06_1510_a/b", "%E0", null].map(isExperimentId),
+    [true, true, false, false, false, false, false]);
+  check("results: read where the card's file is, never to be saved", resultsFileAddress("2026-12-06_1510_p08a"), "/files/experiments/2026-12-06_1510_p08a/results.json");
+  const states = [[200, JSON.stringify(SMALL)], [200, JSON.stringify({ format: "x" })], [404, "no such file"], [409, "not while a recording or an experiment runs"],
+    [503, "one download at a time"], [null, "Load failed"], [400, "bad"]].map(([status, body]) => answerOf(status, body, "x").state);
+  check("results: each answer's state, and which are asked again", [states, states.map(waits)],
+    [["drawn", "unreadable", "missing", "held", "busy", "unreachable", "refused"], [false, false, false, true, true, true, false]]);
+  check("results: 409 in words, the board's own after them", answerOf(409, "not while a recording or an experiment runs\n", "x").words,
+    "The card is held: an experiment runs, or a recording or a report is being written (the board said: not while a recording or an experiment runs).");
+  check("results: asked again every 2 s for 30 s, a read with no answer given up after 15 s", [RETRY_MS, RETRY_FOR_MS, READ_TIMEOUT_MS], [2000, 30000, 15000]);
+  const items = [
+    "item experiment id=2026-12-05_0930_base1 kind=baseline state=done dry_run=no report=yes",
+    "item experiment id=2026-12-06_1510_p08a kind=propeller state=done dry_run=no report=yes",
+    "item experiment id=2026-12-07_0800_dry_p09 kind=propeller state=done dry_run=yes report=no",
+    "ok experiment list count=3",
+  ].map(parseLine);
+  check("results: the bases: its own, none, then the others newest first, never itself", baseChoices(items, "2026-12-06_1510_p08a"), [
+    { value: "", text: "its own base" }, { value: "-", text: "no base" },
+    { value: "2026-12-07_0800_dry_p09", text: "2026-12-07_0800_dry_p09, propeller, a simulated run" }, { value: "2026-12-05_0930_base1", text: "2026-12-05_0930_base1, baseline" },
+  ]);
+  check("results: report's fields: its own base sends none, no base -, another its id", [reportFields("x", ""), reportFields("x", "-"), reportFields("x", "y")],
+    [[["id", "x"]], [["id", "x"], ["base", "-"]], [["id", "x"], ["base", "y"]]]);
 }
 
 // config.json's members as the board lists them: a value's spaces as %20 and its percents as %25.
@@ -510,6 +803,9 @@ async function main() {
     setupTests();
     experimentsTests();
     runTests();
+    chartsTests();
+    reportTests();
+    resultsTests();
     settingsTests();
     await queueTests();
   } catch (error) {

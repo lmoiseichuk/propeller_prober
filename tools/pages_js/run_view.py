@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
-"""The Run view, and Settings' config.json panel, driven in JavaScriptCore: fake elements for
-index.html's ids, a scripted stand. python3 -B run_view.py <pages>"""
+"""The Run view, Settings' config.json panel, Set up's check, the Results view and the Experiments
+view at a run's end, driven in JavaScriptCore: fake elements for index.html's ids, a scripted stand,
+and a scripted `fetch` for the files the Results view reads, which can hold an answer back.
+python3 -B run_view.py <pages>"""
 import json
 import re
 import sys

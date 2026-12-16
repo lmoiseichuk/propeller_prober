@@ -903,9 +903,10 @@ impl Stand {
         self.take_written();
         self.take_config();
         // The experiment (sequencer.rs): a `set ... copy_points=yes` or a
-        // Start answered once the card's thread has done its part, the run's
-        // step, its rows to the card. It is lent what it drives and reads,
-        // each a field of its own, so that the borrows do not overlap.
+        // Start answered once the card's thread has done its part, a base's
+        // conditions taken once read there, the run's step, its rows to the
+        // card. It is lent what it drives and reads, each a field of its own,
+        // so that the borrows do not overlap.
         let room = readings::lock().room;
         let rest_mv = self.motor.rest_mv;
         let mut live = sequencer::Live {

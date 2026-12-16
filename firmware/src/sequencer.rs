@@ -18,6 +18,17 @@
 //! none, and every client sees the same one, so that a page reloaded mid-setup, or a second
 //! browser, reads it back with `experiment draft`. It is kept in RAM: a restart forgets it.
 //!
+//! **The base's conditions** (protocol.md, "The base") are read from its config.json on the
+//! card's thread whenever a `set` names a base -- in the same read as its five numbers when
+//! `copy_points=yes` copies them -- and kept with the base's id (the crate's
+//! `check::base_conditions`). While that id is the draft's base, the check compares them with
+//! today's, notes them while they are read, and warns why when they could not be; and Start
+//! waits for the read, `busy`. A read the card's thread has not answered in 10 s is given up, as
+//! `copy_points=yes` gives up waiting for the base's numbers, and warned of, naming that thread. A
+//! set naming a base is refused while the card cannot take the read, as one with `copy_points=yes`
+//! is; `base=-` drops them. Only a set reads them: a new draft names no base here, the last setup
+//! not being read back, and no draft outlives a restart.
+//!
 //! **The card is its own thread's** (drivers/card.rs), and the main loop never waits on it:
 //! `experiment list` is a card job that prints its own lines there, to the client that asked, as
 //! `file list` does; `set ... copy_points=yes` asks the card's thread for the base's numbers,
@@ -34,10 +45,11 @@
 //! **`experiment start`** checks the draft again, as `experiment check` does, and prints the same
 //! `check` lines; refused, it answers the first refusal (`no_clock`, `no_card`, `card_full`, else
 //! `refused`); a refusal of the board's own -- the ESC armed, a recording or a download holding
-//! the card -- comes first. Then the card is held against downloads (web.rs), the folder's rows
-//! are taken from that moment (the journal: the command itself is events.csv's first row), and a
-//! card job writes the running marker, then the folder, README.txt, config.json and the CSV files'
-//! headers; once it answers, `ok experiment start id=<id>`, or the job's error.
+//! the card, the base's conditions still being read -- comes first. Then the card is held against
+//! downloads (web.rs), the folder's rows are taken from that moment (the journal: the command
+//! itself is events.csv's first row), and a card job writes the running marker, then the folder,
+//! README.txt, config.json and the CSV files' headers; once it answers, `ok experiment start
+//! id=<id>`, or the job's error.
 //!
 //! ## The run: every step, in a dry run
 //!
@@ -94,7 +106,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
-use experiment::check::{self, Board, Conditions};
+use experiment::check::{self, BaseConditions, Board, Conditions};
 use experiment::json::{self, ExperimentMembers, Json, Resumption, Sensors, Supply};
 // The three members the board reads itself, as it records with them: Retry by id's comparison.
 use experiment::members::InUse;
@@ -140,7 +152,9 @@ const NO_DRAFT: &str = "no draft: experiment new kind=propeller|baseline makes o
 
 /// **How long a `set ... copy_points=yes` waits for the card's thread** to read the base: past
 /// this, something long runs there (a `card test`, a large `file delete`), and the set is
-/// refused `busy`, the draft as it was.
+/// refused `busy`, the draft as it was. A base named without it, its set answered at once, has
+/// its conditions' read given up as long after, the check then warning that thread did not read
+/// them.
 const BASE_PATIENCE_US: i64 = 10_000_000;
 
 /// **What `copy_points=yes` brings into the draft** (the crate's `draft::copy_points`): the base's
@@ -277,6 +291,8 @@ pub struct Sequencer {
     draft: Option<Setup>,
     /// A `set ... copy_points=yes` waiting for the card's thread to read the base.
     base_read: Option<BaseRead>,
+    /// The base's conditions, read when a `set` last named a base; `None` without one.
+    base: Option<BaseKept>,
     /// `experiment start`, waiting for its folder.
     starting: Option<Starting>,
     /// `experiment retry id=<id>`, waiting for the interrupted experiment's config.json.
@@ -305,10 +321,32 @@ struct BaseRead {
     base_id: String,
     /// The fields the set named, each with the text it was given, in order: for the reply.
     named: Vec<(String, String)>,
-    /// The card's thread's answer: the base's five numbers, or why not.
-    numbers: Receiver<Result<PointNumbers, Refused>>,
+    /// The card's thread's answer: the base's five numbers and its conditions, or why not.
+    numbers: Receiver<Result<FromBase, Refused>>,
     /// Who asked: the reply goes to that client alone, from a pass.
     reply_to: Recipients,
+    asked_us: i64,
+}
+
+/// **What `copy_points=yes` reads of the base**, on the card's thread, in one read of its
+/// config.json: its five numbers, which the set waits for, and its conditions for the check, or
+/// why they could not be read, which does not hold the set up.
+struct FromBase {
+    numbers: PointNumbers,
+    conditions: Result<Conditions, String>,
+}
+
+/// **The base's conditions, kept with its id** (the crate's `check::BaseConditions`): read on the
+/// card's thread when a `set` named the base, and handed to the check while that id is the draft's
+/// base.
+struct BaseKept {
+    /// The base's id, as the set named it.
+    id: String,
+    /// Being read, read, or not read and why: what the check is handed.
+    conditions: BaseConditions,
+    /// The card job's answer, while it reads: the conditions, or why not.
+    answer: Option<Receiver<Result<Conditions, String>>>,
+    /// When the read was asked: one not answered within [`BASE_PATIENCE_US`] is given up.
     asked_us: i64,
 }
 
@@ -515,6 +553,7 @@ impl Sequencer {
         Sequencer {
             draft: None,
             base_read: None,
+            base: None,
             starting: None,
             resuming: None,
             run: None,
@@ -556,11 +595,13 @@ impl Sequencer {
         }
     }
 
-    /// **Once a pass**: a waiting `set` answered once the card's thread has read its base; Start
-    /// answered once its folder is made, Retry by id once its config.json is read; the run moved
-    /// on one step; the journal's rows written when they may be.
+    /// **Once a pass**: a waiting `set` answered once the card's thread has read its base, and the
+    /// base's conditions taken once read, or given up; Start answered once its folder is made,
+    /// Retry by id once its config.json is read; the run moved on one step; the journal's rows
+    /// written when they may be.
     pub fn pass(&mut self, now_us: i64, live: &mut Live) {
         self.answer_base_read(now_us);
+        self.take_base_conditions(now_us);
         self.answer_start(now_us, live);
         self.answer_resume(now_us, live);
         let record = self.record.take();
@@ -781,16 +822,52 @@ impl Sequencer {
             return;
         };
         match read {
-            Ok(numbers) => {
+            Ok(from_base) => {
                 // The base's numbers into the draft the set left, which then becomes the draft.
                 let mut changed = waiting.draft;
-                draft::copy_points(&mut changed, &waiting.base_id, &numbers);
+                draft::copy_points(&mut changed, &waiting.base_id, &from_base.numbers);
                 let fields = set_reply(&changed, &waiting.named, true);
                 lines::to(waiting.reply_to, || answer("set", &fields));
                 self.draft = Some(changed);
+                // Its conditions, from the same read: the check's from now on.
+                self.base = Some(BaseKept {
+                    id: waiting.base_id,
+                    conditions: conditions_of(from_base.conditions),
+                    answer: None,
+                    asked_us: waiting.asked_us,
+                });
             }
             Err((code, text)) => lines::to(waiting.reply_to, || refuse("set", code, &text)),
         }
+    }
+
+    /// **The base's conditions taken** once the card's thread has read them: compared by the
+    /// check from then on, or the reason they could not be read warned of. A read not answered in
+    /// [`BASE_PATIENCE_US`] is given up, as `copy_points=yes` gives up waiting for the numbers,
+    /// so that neither the check's note nor Start's `busy` lasts while something long holds that
+    /// thread: the check then warns it did not read them, and Start may go.
+    fn take_base_conditions(&mut self, now_us: i64) {
+        let Some(kept) = self.base.as_mut() else {
+            return;
+        };
+        let Some(answer) = kept.answer.as_ref() else {
+            return;
+        };
+        let conditions = match answer.try_recv() {
+            Ok(read) => conditions_of(read),
+            // Not answered yet, and within its patience: asked again at the next pass.
+            Err(TryRecvError::Empty) if now_us - kept.asked_us < BASE_PATIENCE_US => return,
+            Err(TryRecvError::Empty) => BaseConditions::Unread(format!(
+                "the card's thread did not read its config.json in {} s: something long runs there; name the base again to read it",
+                BASE_PATIENCE_US / 1_000_000
+            )),
+            // The job dropped unanswered: the card's thread is gone.
+            Err(TryRecvError::Disconnected) => BaseConditions::Unread("the card's thread went without reading its config.json".to_string()),
+        };
+        // `answer` is no longer used here, so its borrow of `kept` has ended and `kept` may change.
+        // Dropping the channel's receiving end lets a job still queued there answer no one.
+        kept.conditions = conditions;
+        kept.answer = None;
     }
 
     /// **Start answered** once its folder is made: `ok experiment start id=<id>` and the run
@@ -1009,13 +1086,17 @@ impl Sequencer {
         // config.json; reading it back is the base's milestone's, so every field starts at its
         // default here (`None`).
         self.draft = Some(draft::new(kind, context.parameters.dwell_s, None));
+        // Such a draft names no base, so the conditions kept for the last one's go: a read still
+        // under way answers no one, its channel dropped with them.
+        self.base = None;
         answer("new", "");
     }
 
     /// **`experiment set <field>=<value> ...`**: the crate's `draft::set`, all or none, and a
     /// reply naming each field as the draft now holds it. With `copy_points=yes` the base's five
-    /// numbers are read from its config.json first, on the card's thread, and the set is
-    /// answered once they have come ([`Sequencer::pass`]).
+    /// numbers are read from its config.json first, on the card's thread, its conditions in the
+    /// same read, and the set is answered once they have come ([`Sequencer::pass`]); a base named
+    /// without it has its conditions read there after the reply.
     fn set(&mut self, arguments: &str, context: &Context) {
         if self.base_read.is_some() {
             refuse("set", "busy", "a set waits for its base's numbers from the card");
@@ -1049,6 +1130,27 @@ impl Sequencer {
             named.push((field.to_string(), text.to_string()));
         }
         if !outcome.copy_points {
+            // **A base named** -- `base=<id>`, the same one again included -- has its conditions
+            // read afresh on the card's thread, for the check: the set is answered now and the
+            // read comes later ([`Sequencer::pass`]), or the set is refused, the draft as it was,
+            // when the card cannot take the read now, as with `copy_points=yes`. `base=-` drops
+            // the kept ones; a set that names no base leaves them as they are.
+            let base_named = named.iter().any(|(field, _)| field == "base");
+            match (&changed.base, base_named) {
+                (Some(base_id), true) => {
+                    let Some(reading) = ask_conditions(base_id, context) else {
+                        return;
+                    };
+                    self.base = Some(BaseKept {
+                        id: base_id.clone(),
+                        conditions: BaseConditions::Reading,
+                        answer: Some(reading),
+                        asked_us: lines::now_us(),
+                    });
+                }
+                (None, _) => self.base = None,
+                (Some(_), false) => {}
+            }
             answer("set", &set_reply(&changed, &named, false));
             self.draft = Some(changed);
             return;
@@ -1070,7 +1172,7 @@ impl Sequencer {
         // thread, long after this function has returned.
         let sent = jobs.send(move |card: &mut Card| {
             // The main loop may have stopped waiting: nothing to do then.
-            let _ = reply.send(base_points(card, &wanted));
+            let _ = reply.send(read_base(card, &wanted));
         });
         if !sent {
             refuse("set", "no_card", "the card's thread is not running");
@@ -1096,7 +1198,8 @@ impl Sequencer {
     }
 
     /// **`experiment check`**: the crate's findings on the draft as `check` lines, refusals
-    /// first, then the reply with their counts, the plan's figures and the setup page's limits.
+    /// first, then with a base whose conditions are read an `item condition` line for each, beside
+    /// today's, and the reply with their counts, the plan's figures and the setup page's limits.
     /// The crate decides everything; this hands it the parameters and the board as they are, and
     /// adds a note of its own for a run that is not a dry run while real runs are off.
     fn check(&self, context: &Context) {
@@ -1105,13 +1208,30 @@ impl Sequencer {
             return;
         };
         let parameters = run_parameters(context.parameters, context.config);
-        let board = board(context);
+        let board = board(context, self.base_for(setup));
         let checked = check::check(setup, &parameters, &board);
         let limits = check::limits(setup, &parameters, &board);
         for line in check_lines(setup, &checked) {
             lines::say!("{line}");
         }
+        // The dates as days at the offset of the `time` line in force, UTC's before one.
+        let utc_offset_min = match context.wall {
+            Some((_, utc_offset_min)) => utc_offset_min,
+            None => 0,
+        };
+        for line in check::condition_lines(setup, &board, utc_offset_min) {
+            lines::say!("{line}");
+        }
         answer("check", &format!("{} {}", checked.reply_fields(), limits.reply_fields()));
+    }
+
+    /// **The base's conditions for the check**: the kept ones while they are the draft's base's --
+    /// being read, read, or not read and why; `None` without a base.
+    fn base_for(&self, setup: &Setup) -> Option<BaseConditions> {
+        match (&setup.base, &self.base) {
+            (Some(id), Some(kept)) if *id == kept.id => Some(kept.conditions.clone()),
+            _ => None,
+        }
     }
 
     /// **`experiment start`**: the board's own refusals first, then the check's, its `check`
@@ -1146,8 +1266,14 @@ impl Sequencer {
             refuse("start", "busy", "the card's config.json is still being read or written");
             return;
         }
+        // Nor before the base's has been read, which the check compares today's conditions with.
+        let base = self.base_for(setup);
+        if let Some(BaseConditions::Reading) = base {
+            refuse("start", "busy", "the base's conditions are still being read from its config.json: start once they have come");
+            return;
+        }
         let parameters = run_parameters(context.parameters, context.config);
-        let board = board(context);
+        let board = board(context, base);
         let checked = check::check(setup, &parameters, &board);
         let limits = check::limits(setup, &parameters, &board);
         let check_lines = check_lines(setup, &checked);
@@ -2627,8 +2753,9 @@ fn run_parameters(parameters: &Parameters, config: &Config) -> RunParameters {
 
 /// **What the check needs from the board**, as it is now: the clock, the card's free space, the
 /// supply, the motor's lowest steady speed and the stand's modes from config.json, the weighed
-/// mass, and which sensors answer.
-fn board(context: &Context) -> Board {
+/// mass, which sensors answer, today's conditions, and the base's as [`Sequencer::base_for`]
+/// hands them.
+fn board(context: &Context, base: Option<BaseConditions>) -> Board {
     let now_us = lines::now_us();
     // The readings' lock, held only to copy two values out: the supply over the last second, and
     // the room's air. The braces end the guard's life, which unlocks it.
@@ -2664,6 +2791,16 @@ fn board(context: &Context) -> Board {
         Some((unix_ms_at_boot, _)) => Some(unix_ms_at_boot + now_us / 1000),
         None => None,
     };
+    // kv as an experiment's config.json keeps it, to 0.1 (parameters.rs, `get`): the base's is
+    // read back from such a file, and a kv typed to more decimals would otherwise differ from
+    // itself.
+    let kv = match context.parameters.get("kv") {
+        Some(text) => match text.parse::<f32>() {
+            Ok(kv) => Some(kv),
+            Err(_) => None,
+        },
+        None => None,
+    };
     Board {
         clock_set: context.wall.is_some(),
         card_free_bytes: free_bytes(&context.card),
@@ -2684,14 +2821,11 @@ fn board(context: &Context) -> Board {
             supply_rest_mv: context.supply_rest_mv,
             firmware: Some(env!("FIRMWARE_VERSION").to_string()),
             pole_pairs: context.parameters.pole_pairs,
-            kv: Some(context.parameters.kv),
+            kv,
             esc_settings: context.config.esc_settings(),
             esc_rpm_range: None,
         },
-        // The base's conditions would come from its config.json, which this milestone does not
-        // read for the check: without them the check gives no base's warning, and the base's id
-        // stays in the draft all the same.
-        base: None,
+        base,
     }
 }
 
@@ -2866,16 +3000,18 @@ fn text_member<'a>(members: &'a [(String, Json)], key: &str) -> Option<&'a str> 
     }
 }
 
-/// **The base's five numbers**, for `copy_points=yes`, on the card's thread: its config.json's
-/// `sweep` object (protocol.md, "config.json"), the four numbers and the down offset, a number or
-/// `null` for the down step.
+/// **The base's five numbers and its conditions**, for `copy_points=yes`, on the card's thread,
+/// from one read of its config.json: its `sweep` object's four numbers and down offset, a number or
+/// `null` for the down step (protocol.md, "config.json"), and the conditions the check compares
+/// with today's (the crate's `check::base_conditions`), or why they could not be read, which
+/// does not refuse the set.
 ///
 /// **Those five members alone**, not the whole file through the crate's `read_experiment`, which
 /// refuses a file for any member missing: protocol.md lets any saved experiment be a base and
 /// refuses none ("The base"), so an experiment written before a member was added still lends its
 /// points. Their ranges are not judged here: `experiment check` holds every field of the draft
 /// to draft.rs's, a copied number among them.
-fn base_points(card: &mut Card, id: &str) -> Result<PointNumbers, Refused> {
+fn read_base(card: &mut Card, id: &str) -> Result<FromBase, Refused> {
     if !card.mounted() {
         return Err(("no_card", "no card mounted".to_string()));
     }
@@ -2910,13 +3046,56 @@ fn base_points(card: &mut Card, id: &str) -> Result<PointNumbers, Refused> {
             }
         },
     };
-    Ok(PointNumbers {
+    let numbers = PointNumbers {
         start_rpm: numbers[0],
         top_rpm: numbers[1],
         step_up_rpm: numbers[2],
         step_down_rpm: numbers[3],
         down_offset_rpm,
-    })
+    };
+    Ok(FromBase { numbers, conditions: check::base_conditions(&top) })
+}
+
+/// **A card job that reads a base's conditions**, for a `set` that names the base without
+/// copying its points: the channel its answer comes on, or `None` with the set's error said when
+/// the card cannot take the job now -- busy, not mounted, its thread not running.
+fn ask_conditions(id: &str, context: &Context) -> Option<Receiver<Result<Conditions, String>>> {
+    let Some(jobs) = card_ready(context, "set") else {
+        return None;
+    };
+    let (reply, answer) = mpsc::channel();
+    let wanted = id.to_string();
+    // `move` gives the closure its own `reply` and `wanted`: it runs later, on the card's thread.
+    let sent = jobs.send(move |card: &mut Card| {
+        // The main loop may no longer wait -- another base named, a new draft: nothing to do then.
+        let _ = reply.send(read_conditions(card, &wanted));
+    });
+    if !sent {
+        refuse("set", "no_card", "the card's thread is not running");
+        return None;
+    }
+    Some(answer)
+}
+
+/// **A base's conditions**, on the card's thread: its config.json read and handed to the crate's
+/// `check::base_conditions`; why not, in words for the check's `base_unread` warning, which needs
+/// no code.
+fn read_conditions(card: &mut Card, id: &str) -> Result<Conditions, String> {
+    if !card.mounted() {
+        return Err("no card mounted".to_string());
+    }
+    match config_members(id) {
+        Ok(top) => check::base_conditions(&top),
+        Err((_, text)) => Err(text),
+    }
+}
+
+/// **A read's answer as the check takes it**: the conditions, or why there are none.
+fn conditions_of(read: Result<Conditions, String>) -> BaseConditions {
+    match read {
+        Ok(conditions) => BaseConditions::Read(conditions),
+        Err(why) => BaseConditions::Unread(why),
+    }
 }
 
 /// **A member's number**, when the member is a JSON number that an `f32` holds: `parse` reads
@@ -2941,8 +3120,17 @@ fn config_members(id: &str) -> Result<Vec<(String, Json)>, Refused> {
     // experiment's: a file that large is refused, and never fills the memory.
     let bytes = match config::read_limited(&path) {
         Ok(bytes) => bytes,
+        // The folder missing, or only its config.json, said apart: a wrong id or another card, or
+        // a folder left without its file.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(("bad_argument", format!("{id} has no {name} on the card")));
+            let folder_there = match fs::metadata(card::path(&files::folder(id))) {
+                Ok(metadata) => metadata.is_dir(),
+                Err(_) => false,
+            };
+            return match folder_there {
+                true => Err(("bad_argument", format!("{id} has no {name} on the card"))),
+                false => Err(("bad_argument", format!("the card has no experiment {id}"))),
+            };
         }
         Err(error) => return Err(("card_error", format!("{id}'s {name} not read: {error}"))),
     };

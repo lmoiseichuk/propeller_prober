@@ -267,7 +267,7 @@ pub const MEMBERS: [Member; 30] = [
     Member {
         name: "esc.settings",
         takes: Takes::Text { longest: 160 },
-        help: "The ESC's settings as written at bring-up, kept for a later comparison with a base's, not in this firmware yet.",
+        help: "The ESC's settings as written at bring-up, kept with each experiment: the setup's check warns when a base's differ.",
     },
     Member {
         name: "stand.wake_radius_mm",

@@ -111,6 +111,17 @@ that was kept too.
 recording's `Save`, once a pass, so a reset leaves it naming every attempt and recording whose
 files may be on the card, and Retry by id names and numbers its own past them.
 
+**The base's conditions**: whenever a `set` names a base, the firmware reads the base's config.json
+on the card's thread -- in the same read as its five numbers for `copy_points=yes` -- and hands its
+top-level members to `check::base_conditions`, keeping the answer with the base's id. While that id
+is the draft's base, the check is given `Board::base`: `BaseConditions::Reading` until the read
+answers, for at most 10 s, and Start answers `busy` meanwhile; then `Read`, or `Unread` with the
+reason, a read the card's thread has not answered in those 10 s among them. Today's conditions are
+the board's: the wall clock, the room's SHT45, motor.rs's voltage at rest, the firmware's version,
+`pole_pairs`, kv as config.json keeps it (to 0.1, as parameters.rs prints it) and the device's
+`esc.settings`. `experiment check` prints `check::condition_lines` after the `check` lines, its
+dates at the offset of the `time` line in force.
+
 ## src/types.rs: the shared types
 
 Re-exported at the crate root: `experiment::Telemetry` is `experiment::types::Telemetry`.
@@ -347,7 +358,10 @@ value shown taken back unchanged.
 | `enum Level { Refusal, Warning, Note }`, `word()` | a finding's rating |
 | `struct Finding { level, code: &'static str, text }`, `line()` | `check level= code= text=` |
 | `struct Conditions { date_unix_ms: Option<i64>, room_temperature_c, supply_rest_mv: Option<f32>, firmware, pole_pairs, kv, esc_settings, esc_rpm_range }` (all `Option`) | today's and the base's, compared; `supply_rest_mv` today's voltage held at rest (motor.rs's), the base's its kept voltage (`supply::kept_voltage_mv`), warned as `base_supply` when more than 10 % apart (`supply::moved`) |
-| `struct Board { clock_set, card_free_bytes: Option<u64>, supply_top_rpm, lowest_steady_rpm, modes_hz: Vec<f32>, weighed_mass_g, silent_microphones: Vec<Position>, wake_sensor, vibration_sensor, room_sensors_missing: Vec<String>, today: Conditions, base: Option<Conditions> }` | what the check needs from the board |
+| `enum BaseConditions { Reading, Read(Conditions), Unread(String) }` | the base's conditions as the board holds them: its config.json still being read, noted `base_reading`; read, compared; not read, warned `base_unread` with the words, the rest of the check as without a base |
+| `struct Board { clock_set, card_free_bytes: Option<u64>, supply_top_rpm, lowest_steady_rpm, modes_hz: Vec<f32>, weighed_mass_g, silent_microphones: Vec<Position>, wake_sensor, vibration_sensor, room_sensors_missing: Vec<String>, today: Conditions, base: Option<BaseConditions> }` | what the check needs from the board; `base` `None` without a base |
+| `fn base_conditions(&[(String, Json)]) -> Result<Conditions, String>` | a base's conditions from its config.json's top-level members: `started` (ISO 8601 with its offset, `files::unix_ms_from_iso_8601`), `room_temperature_c`, `supply::kept_voltage_mv` of `supply.voltage_mv` and `setting_v`, `firmware` (trimmed, 1 to 160 printable characters, `-` none, as a line's "no value"), `parameters.pole_pairs`, `parameters.kv`, `esc.settings` (by `config set`'s rule, `members::check`, as the board reads today's); the RPM range none. A member missing or unreadable is none, so that no line quotes a text a line cannot carry; only a file without a `kind` of `propeller` or `baseline`, not an experiment's, is an `Err` |
+| `fn condition_lines(&Setup, &Board, utc_offset_min: i32) -> Vec<String>` | with a base whose conditions are read, an `item condition code=<code> today=<value> base=<value>` line for each condition either side knows, `code` its warning's: the dates as days at the offset, the room as its warning words it, the supply in whole mV, a text one word (`members::line_value`) |
 | `struct Checked { findings, plan: Option<Plan>, weighed_mass_g: Option<f32> }` | the answer |
 | `Checked::refusals`, `warnings`, `lines`, `reply_fields`, `start_refusal` | the counts, the `check` lines, the `ok experiment check` fields, and Start's refusal (`no_clock`, `no_card`, `card_full`, else `refused`) |
 | `fn check(&Setup, &RunParameters, &Board) -> Checked` | the check |
@@ -357,7 +371,11 @@ value shown taken back unchanged.
 Tests: each refusal and each warning from a minimal case, a field just outside its range
 included; the counts in the reply; a dry run's two waived refusals (calibration, `pole_pairs`) as
 notes, every other refusal standing; the example's limits (26,059, 14,853 and 17,304 RPM, 135 and
-155 g), each following the top and the parameters, and `-` for one that cannot be known.
+155 g), each following the top and the parameters, and `-` for one that cannot be known; a base's
+conditions from a full config.json, an older one with `setting_v`, members missing or unreadable,
+texts no line could carry, a file that is not an experiment's, dates with offsets east and west and
+across midnight, damaged dates; each base warning at its edge from such a file; `base_reading` and
+`base_unread`; and the `item condition` lines.
 
 ## B, the run's rules
 
@@ -567,6 +585,7 @@ after's points.csv and index.csv rows, their place cells empty and `room_changed
 | `FOLDER`, `RUNNING_MARKER` (`experiments/running.txt`), `README_TXT`, `INDEX_CSV`, `CONFIG_JSON`, `TELEMETRY_CSV`, `POINTS_CSV`, `EVENTS_CSV`, `AUDIO_FOLDER`, `VIBRATION_FOLDER`, `NEW_SUFFIX`, `DRY_RUN_FIRST_LINE`, `HIDDEN` (`&str`); `FORMAT_VERSION: u32 = 1` | names |
 | `struct LocalTime { year: i32, month, day, hour, minute, second: u32 }` | a local wall-clock moment |
 | `fn local_time(&Clock, now_us) -> LocalTime`, `iso_8601(&Clock, now_us) -> String` | dating a moment |
+| `fn unix_ms_from_iso_8601(&str) -> Option<i64>` | a moment as `iso_8601` writes it, or with `Z`, back to Unix milliseconds, the offset taken off; `None` for any other text or a date not in the calendar, which `days_from_civil` dated back by `civil_from_days` tells |
 | `fn experiment_id(&LocalTime, name, dry_run) -> String`, `folder(id) -> String` | `2026-12-06_1510_p08a`, `..._dry_p08a` |
 | `fn audio_path(&WindowKind, Position) -> Option<String>`, `vibration_path(&WindowKind) -> Option<String>` | the files' paths in the folder; `_retry<k>` from the first retry; the silence after's `audio/silence_after_<position>.wav` and `vibration/silence_after.wav`, never the silence's names, as the journal removes a file of the name it writes before the rename; `None` for a zero |
 | `fn readme(id, dry_run) -> String` | README.txt from record.rs's tables |
@@ -574,7 +593,9 @@ after's points.csv and index.csv rows, their place cells empty and `room_changed
 
 Tests: `sweep2_down_07_plane.wav`, `silence_bottom.wav`, `silence_after_bottom.wav`, the id from a
 local time and a name, a retry's names with `_retry<k>`; README.txt, with the silence after's names
-and its place in the dating rule; CSV quoting; `redact`; cutting back to the last LF.
+and its place in the dating rule; CSV quoting; `redact`; cutting back to the last LF; every moment
+`iso_8601` writes read back, at eight offsets from 1999 to 2103, and the texts it could not have
+written refused.
 
 ### src/json.rs (protocol.md, "config.json")
 
@@ -678,7 +699,7 @@ speed refused inside a run say what motor.rs answered and ask for no inspection.
 | Caller | Calls |
 |---|---|
 | plan | points (`legs`) |
-| check | points, plan, strength, draft (`material`, `is_name`), sequence (`SPEED_CAP_SHARE`), supply (`moved`, `MOVED_PERCENT`, for the base's voltage) |
+| check | points, plan, strength, draft (`material`, `is_name`), sequence (`SPEED_CAP_SHARE`), supply (`moved`, `MOVED_PERCENT`, `kept_voltage_mv`, for the base's voltage), json (`member`) and files (`unix_ms_from_iso_8601`, `local_time`), for the base's config.json and its dates, members (`check` for the base's `esc.settings`, `line_value` for the condition lines) |
 | draft | strength (`Material`) |
 | record | window (`six_significant_digits`), files (`csv_field`, `redact`) |
 | files | record (the column tables, for README.txt) |

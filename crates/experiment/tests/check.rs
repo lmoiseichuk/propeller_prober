@@ -3,11 +3,15 @@
 //! **`experiment check`** (protocol.md, "Points", the findings table): the example on a good
 //! bench has no finding; each refusal and each warning then comes from one change to it, and
 //! nothing else does; the counts in the reply; the `check` lines, refusals first; Start's
-//! refusal; and the dry run's two waived refusals as notes, every other refusal standing.
+//! refusal; and the dry run's two waived refusals as notes, every other refusal standing. The
+//! base's conditions read from its config.json, each warning at its edge from such a file, the
+//! note while they are read and the warning when they could not be, and their lines beside
+//! today's.
 
 mod fixtures;
 
-use experiment::check::{self, Board, Checked, Conditions, Level};
+use experiment::check::{self, BaseConditions, Board, Checked, Conditions, Level};
+use experiment::json::{self, Json};
 use experiment::{draft, plan, Kind, Position, RunParameters, Setup};
 
 /// A day, in milliseconds.
@@ -453,7 +457,7 @@ fn a_point_near_a_mode_of_the_stand_is_warned() {
 fn a_base_whose_conditions_differ_is_warned_for_each() {
     let with_base = the_example_with(&[("base", BASE_ID)]);
     let same = Board {
-        base: Some(today()),
+        base: Some(BaseConditions::Read(today())),
         ..a_good_bench()
     };
     assert_eq!(found(&check_on(&with_base, &same)), vec![]);
@@ -469,7 +473,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
         esc_rpm_range: Some("0-20000".to_string()),
     };
     let board = Board {
-        base: Some(differing),
+        base: Some(BaseConditions::Read(differing)),
         ..a_good_bench()
     };
     let checked = check_on(&with_base, &board);
@@ -499,7 +503,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
         ..today()
     };
     let board = Board {
-        base: Some(at_the_edges),
+        base: Some(BaseConditions::Read(at_the_edges)),
         ..a_good_bench()
     };
     assert_eq!(found(&check_on(&with_base, &board)), vec![]);
@@ -510,7 +514,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
         ..today()
     };
     let board = Board {
-        base: Some(drifted),
+        base: Some(BaseConditions::Read(drifted)),
         ..a_good_bench()
     };
     assert_eq!(found(&check_on(&with_base, &board)), vec![]);
@@ -524,7 +528,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
             supply_rest_mv: Some(9_449.0),
             ..today()
         },
-        base: Some(just_over),
+        base: Some(BaseConditions::Read(just_over)),
         ..a_good_bench()
     };
     let checked = check_on(&with_base, &board);
@@ -537,7 +541,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
     // Not known on one side: never a difference.
     let unknown = Conditions::default();
     let board = Board {
-        base: Some(unknown),
+        base: Some(BaseConditions::Read(unknown)),
         ..a_good_bench()
     };
     assert_eq!(found(&check_on(&with_base, &board)), vec![]);
@@ -549,7 +553,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
             room_temperature_c: None,
             ..today()
         },
-        base: Some(today()),
+        base: Some(BaseConditions::Read(today())),
         ..a_good_bench()
     };
     assert_eq!(
@@ -570,11 +574,571 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
 /// A board holding a month-old base's conditions.
 fn board_with_old_base() -> Board {
     Board {
-        base: Some(Conditions {
+        base: Some(BaseConditions::Read(Conditions {
             date_unix_ms: Some(TODAY_MS - 60 * DAY_MS),
             ..today()
-        }),
+        })),
         ..a_good_bench()
+    }
+}
+
+// --- the base's conditions from its config.json -------------------------------------------------
+
+/// **A base's config.json as the board writes one** (protocol.md, "config.json"): the device's
+/// keys, then the experiment's members, a placeholder in capitals where each condition goes.
+const BASE_FILE: &str = r#"{
+  "parameters": {"pole_pairs": POLE_PAIRS, "shunt_milliohm": 10, "kv": KV, "kv_source": "nominal",
+                 "dwell_s": 10, "microphones": "top,plane,bottom"},
+  "microphone_buses": {"top": 1, "plane": 0, "bottom": 2},
+  "motor": {"lowest_steady_rpm": 2000, "runs_at_5_v": "yes"},
+  "esc": {"firmware": "AM32 2.18", "settings": ESC_SETTINGS},
+  "kind": "baseline", "direction": "normal", "id": "2026-12-06_1510_motor", "name": "motor",
+  "state": "done", "dry_run": "no", "firmware": FIRMWARE, "description": "",
+  "room_temperature_c": ROOM, "started": STARTED, "finished": "2026-12-06T15:18:00+01:00",
+  "clock": {"set_time_us": 2000000, "unix_ms": 1796566056500, "utc_offset_min": 60, "by": "usb"},
+  "supply": SUPPLY,
+  "base": null
+}"#;
+
+/// **The base file's conditions on today's bench**, each placeholder's JSON: started a week
+/// before today, at 21 °C, 9 V, the same firmware, pole pairs, kv and ESC settings.
+const SAME_BENCH: [(&str, &str); 7] = [
+    ("STARTED", r#""2026-12-06T15:10:00+01:00""#),
+    ("ROOM", "21"),
+    (
+        "SUPPLY",
+        r#"{"voltage_mv": 9000, "setting_v": 9, "start_mv": 8986, "end_mv": 8990}"#,
+    ),
+    ("FIRMWARE", r#""0.5.0""#),
+    ("POLE_PAIRS", "7"),
+    ("KV", "2900"),
+    ("ESC_SETTINGS", r#""coast,no_sine_start""#),
+];
+
+/// **A base's config.json's top-level members**, read as the board reads the file: [`BASE_FILE`]
+/// with `changes` in their placeholders, each a placeholder and the JSON that takes its place,
+/// and today's bench's in the rest.
+fn base_file(changes: &[(&str, &str)]) -> Vec<(String, Json)> {
+    let mut text = BASE_FILE.to_string();
+    // `chain` runs the changes first, so that a placeholder they fill is gone before
+    // SAME_BENCH's value for it comes.
+    for (placeholder, value) in changes.iter().chain(SAME_BENCH.iter()) {
+        text = text.replace(placeholder, value);
+    }
+    top_of(&text)
+}
+
+/// A JSON text's top-level members.
+fn top_of(text: &str) -> Vec<(String, Json)> {
+    match json::parse(text) {
+        Ok(Json::Object(top)) => top,
+        other => panic!("not a JSON object: {other:?}"),
+    }
+}
+
+/// The base's conditions from a file with `changes`, which must read.
+fn base_with(changes: &[(&str, &str)]) -> Conditions {
+    check::base_conditions(&base_file(changes)).unwrap()
+}
+
+/// **The example with the base, on a good bench**, its base's conditions read from a config.json
+/// with `changes`: the check's findings.
+fn found_with_base_file(changes: &[(&str, &str)]) -> Vec<(Level, &'static str)> {
+    let with_base = the_example_with(&[("base", BASE_ID)]);
+    let board = Board {
+        base: Some(BaseConditions::Read(base_with(changes))),
+        ..a_good_bench()
+    };
+    found(&check_on(&with_base, &board))
+}
+
+/// **A base's config.json gives each condition**: the date its `started` names, in Unix
+/// milliseconds, the room's temperature, the voltage the supply kept, the firmware, `pole_pairs`,
+/// kv and the ESC's settings; the ESC's RPM range, which no member holds, none. On today's bench,
+/// a week later, none differs.
+#[test]
+fn a_bases_config_json_gives_its_conditions() {
+    assert_eq!(
+        base_with(&[]),
+        Conditions {
+            // 2026-12-06 14:10 UTC.
+            date_unix_ms: Some(1_796_566_200_000),
+            room_temperature_c: Some(21.0),
+            supply_rest_mv: Some(9_000.0),
+            firmware: Some("0.5.0".to_string()),
+            pole_pairs: Some(7),
+            kv: Some(2900.0),
+            esc_settings: Some("coast,no_sine_start".to_string()),
+            esc_rpm_range: None,
+        }
+    );
+    assert_eq!(found_with_base_file(&[]), vec![]);
+}
+
+/// **An older config.json, without `supply.voltage_mv`**, gives its setting × 1000 as the voltage
+/// it kept (`supply::kept_voltage_mv`), as Retry by id takes it.
+#[test]
+fn an_older_file_gives_its_setting_as_the_voltage() {
+    let older = base_with(&[(
+        "SUPPLY",
+        r#"{"setting_v": 12, "start_mv": 11990, "end_mv": null}"#,
+    )]);
+    assert_eq!(older.supply_rest_mv, Some(12_000.0));
+    // A setting of none, near no setting, kept no voltage that a file without one could tell.
+    let neither = base_with(&[("SUPPLY", r#"{"setting_v": null}"#)]);
+    assert_eq!(neither.supply_rest_mv, None);
+}
+
+/// **A member missing, or not the value it should be, is no condition, never an error**: the
+/// check compares it with nothing, and every other condition still reads. A voltage that does not
+/// read leaves its setting to stand in for it, as in an older file.
+#[test]
+fn a_member_missing_or_unreadable_gives_no_condition() {
+    // Nothing but the kind: an experiment's, every condition unknown.
+    let bare = check::base_conditions(&top_of(r#"{"kind": "propeller"}"#)).unwrap();
+    assert_eq!(bare, Conditions::default());
+
+    let unreadable = check::base_conditions(&top_of(
+        r#"{"kind": "propeller", "started": 20261206, "room_temperature_c": "warm",
+            "supply": {"voltage_mv": -9000, "setting_v": 9.5}, "firmware": null,
+            "parameters": {"pole_pairs": 7.5, "kv": "2900"}, "esc": {"settings": ""}}"#,
+    ))
+    .unwrap();
+    assert_eq!(unreadable, Conditions::default());
+
+    let objects_not_objects = check::base_conditions(&top_of(
+        r#"{"kind": "baseline", "supply": 9000, "parameters": [7, 2900], "esc": "coast",
+            "room_temperature_c": 1e99, "firmware": ""}"#,
+    ))
+    .unwrap();
+    assert_eq!(objects_not_objects, Conditions::default());
+
+    // One member wrong, the rest read. A voltage written as a text is no voltage, so its
+    // setting stands in for it: 9,000 mV, not the text's 9,100.
+    let one_wrong = base_with(&[
+        ("KV", r#""fast""#),
+        ("SUPPLY", r#"{"voltage_mv": "9100", "setting_v": 9}"#),
+    ]);
+    assert_eq!(one_wrong.kv, None);
+    assert_eq!(one_wrong.supply_rest_mv, Some(9_000.0));
+    assert_eq!(one_wrong.pole_pairs, Some(7));
+    assert_eq!(one_wrong.firmware, Some("0.5.0".to_string()));
+    // Nor is a whole number written as a text a number.
+    assert_eq!(base_with(&[("POLE_PAIRS", r#""7""#)]).pole_pairs, None);
+}
+
+/// **A text no line could carry is no condition**: the ESC's settings held to the rule `config
+/// set` holds the device's to -- 1 to 160 characters of printable ASCII, no `"` or `\`, trimmed --
+/// and the firmware to 1 to 160 printable characters, trimmed, as the check's lines quote both,
+/// and a line is one line of at most 4,200 bytes; `-`, a line's "no value", is none for both.
+#[test]
+fn a_text_no_line_could_carry_is_no_condition() {
+    let esc_settings = |json: &str| base_with(&[("ESC_SETTINGS", json)]).esc_settings;
+    let longest = "x".repeat(160);
+    assert_eq!(
+        esc_settings(&format!("\"{longest}\"")),
+        Some(longest.clone())
+    );
+    assert_eq!(esc_settings(r#"" brake ""#), Some("brake".to_string()));
+    for refused in [
+        format!("\"{longest}x\""),
+        r#""say \"hi\"""#.to_string(),
+        r#""two\nlines""#.to_string(),
+        r#""-""#.to_string(),
+        r#""""#.to_string(),
+        "5".to_string(),
+    ] {
+        assert_eq!(esc_settings(&refused), None, "{refused}");
+    }
+
+    let firmware = |json: &str| base_with(&[("FIRMWARE", json)]).firmware;
+    assert_eq!(firmware(&format!("\"{longest}\"")), Some(longest.clone()));
+    assert_eq!(
+        firmware(r#""0.5.0 dirty""#),
+        Some("0.5.0 dirty".to_string())
+    );
+    assert_eq!(firmware(r#"" 0.5.0 ""#), Some("0.5.0".to_string()));
+    for refused in [
+        format!("\"{longest}x\""),
+        r#""0.5\n0""#.to_string(),
+        r#""0.5.0\u00e9""#.to_string(),
+        r#""-""#.to_string(),
+        r#""""#.to_string(),
+        "5".to_string(),
+    ] {
+        assert_eq!(firmware(&refused), None, "{refused}");
+    }
+}
+
+/// **A file that is not an experiment's config.json** -- the device's, with no `kind`, or a kind
+/// of no experiment -- is an error, in the words the check's `base_unread` warning gives.
+#[test]
+fn a_file_that_is_not_an_experiments_is_an_error() {
+    let device =
+        top_of(r#"{"parameters": {"pole_pairs": 7, "kv": 2900}, "esc": {"settings": "x"}}"#);
+    assert_eq!(
+        check::base_conditions(&device),
+        Err("its config.json has no kind, so it is not an experiment's".to_string())
+    );
+    for kind in [r#""propellor""#, "7", "null", r#"["baseline"]"#] {
+        let text = format!(r#"{{"kind": {kind}, "firmware": "0.5.0"}}"#);
+        assert_eq!(
+            check::base_conditions(&top_of(&text)),
+            Err(
+                "its config.json's kind is neither propeller nor baseline, so it is not an \
+                 experiment's"
+                    .to_string()
+            ),
+            "{kind}"
+        );
+    }
+}
+
+/// **The date reads its offset**: a moment written west of UTC, and one whose local day is not
+/// UTC's, east and west, are the moments they name; `Z` is UTC; a leap day in a leap year reads.
+#[test]
+fn the_bases_date_reads_its_offset() {
+    let date_of = |started: &str| base_with(&[("STARTED", started)]).date_unix_ms;
+    // Five hours west: 07:00 there is 12:00 UTC, 30 days before today.
+    assert_eq!(
+        date_of(r#""2026-11-13T07:00:00-05:00""#),
+        Some(TODAY_MS - 30 * DAY_MS)
+    );
+    // Half past midnight on the 14th an hour east is 23:30 UTC on the 13th.
+    assert_eq!(
+        date_of(r#""2026-11-14T00:30:00+01:00""#),
+        Some(1_794_612_600_000)
+    );
+    // Half past ten on the 12th five hours west is 03:30 UTC on the 13th.
+    assert_eq!(
+        date_of(r#""2026-11-12T22:30:00-05:00""#),
+        Some(1_794_540_600_000)
+    );
+    assert_eq!(
+        date_of(r#""2026-11-13T12:00:00Z""#),
+        Some(TODAY_MS - 30 * DAY_MS)
+    );
+    assert_eq!(
+        date_of(r#""2028-02-29T23:30:00+00:00""#),
+        Some(1_835_479_800_000)
+    );
+}
+
+/// **A damaged date is no date**: a day or an hour the calendar and the clock do not have, a leap
+/// day in a year without one, a separator, a zone or a digit missing or out of place, a fraction of
+/// a second, a space after it. The rest of the file still reads.
+#[test]
+fn a_damaged_date_is_none() {
+    for started in [
+        "2026-11-31T12:00:00+00:00",
+        "2026-02-29T12:00:00+00:00",
+        "2026-13-01T12:00:00+00:00",
+        "2026-11-00T12:00:00+00:00",
+        "2026-11-13T24:00:00+00:00",
+        "2026-11-13T12:60:00+00:00",
+        "2026-11-13T12:00:60+00:00",
+        "2026-11-13 12:00:00+00:00",
+        "2026-11-13T12:00:00",
+        "2026-11-13T12:00:00+0100",
+        "2026-11-13T12:00:00+01:60",
+        "2026-11-13T12:00:00.5+01:00",
+        "2026-11-13T12:00:00+01:00 ",
+        "+026-11-13T12:00:00+00:00",
+        "2026-11-13T12:00:00z",
+        "",
+        "yesterday",
+    ] {
+        let text = format!("\"{started}\"");
+        let read = base_with(&[("STARTED", text.as_str())]);
+        assert_eq!(read.date_unix_ms, None, "{started}");
+        assert_eq!(read.room_temperature_c, Some(21.0), "{started}");
+    }
+}
+
+/// **Each warning at its edge, from a base's config.json** as the board reads it: a date 30 days
+/// from today's, before it or after it, a room 5 °C from today's and a supply 10 % of the base's
+/// voltage from today's are not over, and a second, a hundredth of a degree and a millivolt past
+/// them are, either way, the second past the 30 days said as a 31st day; the firmware,
+/// `pole_pairs`, kv and the ESC's settings are warned when they differ at all; and the ESC's RPM
+/// range, which no file holds, never is.
+#[test]
+fn each_warning_at_its_edge_from_a_bases_config_json() {
+    // Today is 2026-12-13 12:00 UTC: an hour east, 13:00 on 2026-11-13 is 30 days before, and
+    // 13:00 on 2027-01-12 30 days after.
+    assert_eq!(
+        found_with_base_file(&[("STARTED", r#""2026-11-13T13:00:00+01:00""#)]),
+        vec![]
+    );
+    assert_eq!(
+        found_with_base_file(&[("STARTED", r#""2026-11-13T12:59:59+01:00""#)]),
+        vec![(Level::Warning, "base_date")]
+    );
+    // A base dated after today -- its clock set ahead then, or today's behind -- is as far away.
+    assert_eq!(
+        found_with_base_file(&[("STARTED", r#""2027-01-12T13:00:00+01:00""#)]),
+        vec![]
+    );
+    assert_eq!(
+        found_with_base_file(&[("STARTED", r#""2027-01-12T13:00:01+01:00""#)]),
+        vec![(Level::Warning, "base_date")]
+    );
+    // A second past the 30 days begins a 31st: the warning never says "30 days, over 30".
+    let with_base = the_example_with(&[("base", BASE_ID)]);
+    let a_second_over = Board {
+        base: Some(BaseConditions::Read(base_with(&[(
+            "STARTED",
+            r#""2026-11-13T12:59:59+01:00""#,
+        )]))),
+        ..a_good_bench()
+    };
+    assert_eq!(
+        text_of(&check_on(&with_base, &a_second_over), "base_date"),
+        "the base is 31 days from today, over 30"
+    );
+    // Today's room is 21 °C. A hundredth of a degree over is over: a tenth alone would let a
+    // threshold of 5.1 °C pass, as 26.1 - 21 is a little over 5.1 in an `f32`.
+    for (room, expected) in [
+        ("26", vec![]),
+        ("26.01", vec![(Level::Warning, "base_room")]),
+        ("26.1", vec![(Level::Warning, "base_room")]),
+        ("16", vec![]),
+        ("15.99", vec![(Level::Warning, "base_room")]),
+        ("15.9", vec![(Level::Warning, "base_room")]),
+    ] {
+        assert_eq!(found_with_base_file(&[("ROOM", room)]), expected, "{room}");
+    }
+    // Today's supply is at 9,000 mV: within 10 % of 10,000 and of 8,182 mV, not of 10,001 or
+    // 8,181.
+    for (voltage_mv, expected) in [
+        ("10000", vec![]),
+        ("10001", vec![(Level::Warning, "base_supply")]),
+        ("8182", vec![]),
+        ("8181", vec![(Level::Warning, "base_supply")]),
+    ] {
+        let supply = format!(r#"{{"voltage_mv": {voltage_mv}, "setting_v": null}}"#);
+        assert_eq!(
+            found_with_base_file(&[("SUPPLY", supply.as_str())]),
+            expected,
+            "{voltage_mv}"
+        );
+    }
+    assert_eq!(
+        found_with_base_file(&[("FIRMWARE", r#""0.5.1""#)]),
+        vec![(Level::Warning, "base_firmware")]
+    );
+    assert_eq!(
+        found_with_base_file(&[("POLE_PAIRS", "14")]),
+        vec![(Level::Warning, "base_pole_pairs")]
+    );
+    assert_eq!(
+        found_with_base_file(&[("KV", "2900.1")]),
+        vec![(Level::Warning, "base_kv")]
+    );
+    assert_eq!(
+        found_with_base_file(&[("ESC_SETTINGS", r#""brake""#)]),
+        vec![(Level::Warning, "base_esc_settings")]
+    );
+    // Each condition with its own verb: "settings" is a plural.
+    let differing = Board {
+        base: Some(BaseConditions::Read(base_with(&[
+            ("FIRMWARE", r#""0.5.1""#),
+            ("ESC_SETTINGS", r#""brake""#),
+        ]))),
+        ..a_good_bench()
+    };
+    let checked = check_on(&with_base, &differing);
+    assert_eq!(
+        text_of(&checked, "base_firmware"),
+        "the firmware differs from the base's: 0.5.0 today, 0.5.1 then"
+    );
+    assert_eq!(
+        text_of(&checked, "base_esc_settings"),
+        "the ESC's settings differ from the base's: coast,no_sine_start today, brake then"
+    );
+    // Every one at once, in the check's order; never the RPM range, which no file holds.
+    assert_eq!(
+        found_with_base_file(&[
+            ("STARTED", r#""2026-10-01T09:00:00+02:00""#),
+            ("ROOM", "28.5"),
+            ("SUPPLY", r#"{"voltage_mv": 12010, "setting_v": 12}"#),
+            ("FIRMWARE", r#""0.4.0""#),
+            ("POLE_PAIRS", "6"),
+            ("KV", "2850"),
+            ("ESC_SETTINGS", r#""brake""#),
+        ]),
+        vec![
+            (Level::Warning, "base_date"),
+            (Level::Warning, "base_room"),
+            (Level::Warning, "base_supply"),
+            (Level::Warning, "base_firmware"),
+            (Level::Warning, "base_pole_pairs"),
+            (Level::Warning, "base_kv"),
+            (Level::Warning, "base_esc_settings"),
+        ]
+    );
+}
+
+/// **While the board reads the base's config.json** the check notes it and compares nothing; **a
+/// read that failed** is a warning that says why, counted with the others, and the check goes on
+/// as without a base. Neither without a base in the draft.
+#[test]
+fn a_base_being_read_is_noted_and_one_not_read_is_warned() {
+    let with_base = the_example_with(&[("base", BASE_ID)]);
+    let reading = Board {
+        base: Some(BaseConditions::Reading),
+        ..a_good_bench()
+    };
+    let checked = check_on(&with_base, &reading);
+    assert_eq!(found(&checked), vec![(Level::Note, "base_reading")]);
+    assert_eq!(
+        text_of(&checked, "base_reading"),
+        "the base's conditions are still being read from its config.json: check again in a \
+         moment; Start waits for them"
+    );
+    assert_eq!(checked.start_refusal(), None);
+
+    let why = "the card has no experiment 2026-12-06_1510_motor";
+    let unread = Board {
+        base: Some(BaseConditions::Unread(why.to_string())),
+        ..a_good_bench()
+    };
+    let checked = check_on(&with_base, &unread);
+    assert_eq!(found(&checked), vec![(Level::Warning, "base_unread")]);
+    assert_eq!(
+        text_of(&checked, "base_unread"),
+        format!("the base's conditions were not read, so none is compared with today's: {why}")
+    );
+    assert!(checked.reply_fields().starts_with("refusals=0 warnings=1 "));
+    assert_eq!(checked.start_refusal(), None);
+
+    assert_eq!(
+        found(&check_on(&fixtures::the_100_mm_example(), &reading)),
+        vec![]
+    );
+    assert_eq!(
+        found(&check_on(&fixtures::the_100_mm_example(), &unread)),
+        vec![]
+    );
+}
+
+/// **The conditions side by side**: an `item condition` line for each one either side knows, in
+/// order, the dates as days at the clock's offset, the room as its warning words it and a text's
+/// spaces as `%20`, `-` for a side not known; each base warning's code is a line's, as the page
+/// marks the line by it. None without a base, nor while its conditions are read, nor when they
+/// could not be.
+#[test]
+fn the_conditions_are_set_side_by_side() {
+    let with_base = the_example_with(&[("base", BASE_ID)]);
+    let base = base_with(&[
+        ("STARTED", r#""2026-11-12T22:30:00-05:00""#),
+        ("ROOM", "26.1"),
+        ("ESC_SETTINGS", r#""coast, 30% start""#),
+    ]);
+    let board = Board {
+        base: Some(BaseConditions::Read(base)),
+        ..a_good_bench()
+    };
+    // 03:30 UTC on 2026-11-13: that day an hour east, the 12th five hours west.
+    let lines = check::condition_lines(&with_base, &board, 60);
+    assert_eq!(
+        lines,
+        vec![
+            "item condition code=base_date today=2026-12-13 base=2026-11-13",
+            "item condition code=base_room today=21 base=26.1",
+            "item condition code=base_supply today=9000 base=9000",
+            "item condition code=base_firmware today=0.5.0 base=0.5.0",
+            "item condition code=base_pole_pairs today=7 base=7",
+            "item condition code=base_kv today=2900 base=2900",
+            "item condition code=base_esc_settings today=coast,no_sine_start \
+             base=coast,%2030%25%20start",
+            "item condition code=base_esc_rpm_range today=0-30000 base=-",
+        ]
+    );
+    assert_eq!(
+        check::condition_lines(&with_base, &board, -300)[0],
+        "item condition code=base_date today=2026-12-13 base=2026-11-12"
+    );
+    // Every base warning names a line, by its code: the date, 30 days and 8.5 hours before today,
+    // the room and the ESC's settings.
+    let checked = check_on(&with_base, &board);
+    assert_eq!(
+        found(&checked),
+        vec![
+            (Level::Warning, "base_date"),
+            (Level::Warning, "base_room"),
+            (Level::Warning, "base_esc_settings")
+        ]
+    );
+    for finding in &checked.findings {
+        let named = format!("item condition code={} ", finding.code);
+        assert!(lines.iter().any(|line| line.starts_with(&named)), "{named}");
+    }
+
+    // A supply with a fraction of a millivolt is shown in whole mV, and kv to the decimal it
+    // has, so that 2900.1 does not read as the 2900 beside it; today's date is at the clock's
+    // offset too: twelve hours east, today's noon in UTC is the next day's midnight.
+    let fractional = Board {
+        today: Conditions {
+            supply_rest_mv: Some(8_986.4),
+            ..today()
+        },
+        base: Some(BaseConditions::Read(base_with(&[("KV", "2900.1")]))),
+        ..a_good_bench()
+    };
+    let fractional_lines = check::condition_lines(&with_base, &fractional, 60);
+    assert_eq!(
+        fractional_lines[2],
+        "item condition code=base_supply today=8986 base=9000"
+    );
+    assert_eq!(
+        fractional_lines[5],
+        "item condition code=base_kv today=2900 base=2900.1"
+    );
+    assert_eq!(
+        check::condition_lines(&with_base, &fractional, 720)[0],
+        "item condition code=base_date today=2026-12-14 base=2026-12-07"
+    );
+
+    // Neither side knows the RPM range on the board, nor today's room without an SHT45 or a
+    // typed one: those are left out; a typed room stands in for the SHT45.
+    let board_as_it_is = Board {
+        today: Conditions {
+            room_temperature_c: None,
+            esc_rpm_range: None,
+            ..today()
+        },
+        ..board.clone()
+    };
+    let lines = check::condition_lines(&with_base, &board_as_it_is, 60);
+    assert_eq!(lines.len(), 7);
+    assert_eq!(lines[1], "item condition code=base_room today=- base=26.1");
+    let typed = the_example_with(&[("base", BASE_ID), ("room_temperature_c", "19.5")]);
+    assert_eq!(
+        check::condition_lines(&typed, &board_as_it_is, 60)[1],
+        "item condition code=base_room today=19.5 base=26.1"
+    );
+    let no_room = Board {
+        base: Some(BaseConditions::Read(Conditions {
+            room_temperature_c: None,
+            ..base_with(&[])
+        })),
+        ..board_as_it_is.clone()
+    };
+    let lines = check::condition_lines(&with_base, &no_room, 60);
+    assert_eq!(lines.len(), 6);
+    assert!(lines[1].starts_with("item condition code=base_supply "));
+
+    // No base, a base still read, or one not read: no line.
+    assert!(check::condition_lines(&fixtures::the_100_mm_example(), &board, 60).is_empty());
+    for read in [
+        BaseConditions::Reading,
+        BaseConditions::Unread("its config.json has no kind".to_string()),
+    ] {
+        let board = Board {
+            base: Some(read),
+            ..a_good_bench()
+        };
+        assert!(check::condition_lines(&with_base, &board, 60).is_empty());
     }
 }
 
@@ -947,10 +1511,15 @@ fn the_limits_not_known_are_dashes() {
 }
 
 /// **check.rs's interface, held still** (tests/types.rs says how): the findings, and the board's
-/// facts the firmware hands the check.
+/// facts the firmware hands the check. Clippy would have the base's reader's long type named with
+/// a `type` alias, but here it is spelled out whole on purpose, as the signature it holds still.
 #[test]
+#[allow(clippy::type_complexity)]
 fn check_keeps_its_signatures() {
-    use experiment::check::{self, Board, Checked, Conditions, Finding, Level, Limits};
+    use experiment::check::{
+        self, BaseConditions, Board, Checked, Conditions, Finding, Level, Limits,
+    };
+    use experiment::json::Json;
     use experiment::{Position, Refusal, RunParameters, Setup};
     let _: [f32; 4] = [
         check::BASELINE_TOP_RPM,
@@ -977,6 +1546,8 @@ fn check_keeps_its_signatures() {
     let _: fn(&Checked) -> Option<Refusal> = Checked::start_refusal;
     let _: fn(&Setup, &RunParameters, &Board) -> Limits = check::limits;
     let _: fn(&Limits) -> String = Limits::reply_fields;
+    let _: fn(&[(String, Json)]) -> Result<Conditions, String> = check::base_conditions;
+    let _: fn(&Setup, &Board, i32) -> Vec<String> = check::condition_lines;
     let _ = Limits {
         supply_top_rpm: Some(26_059f32),
         strength_limit_rpm: None,
@@ -1013,7 +1584,7 @@ fn check_keeps_its_signatures() {
         vibration_sensor: false,
         room_sensors_missing: Vec::<String>::new(),
         today: conditions.clone(),
-        base: Some(conditions),
+        base: Some(BaseConditions::Read(conditions)),
     };
     let _ = Checked {
         findings: vec![finding],
@@ -1022,6 +1593,11 @@ fn check_keeps_its_signatures() {
     };
     match Level::Note {
         Level::Refusal | Level::Warning | Level::Note => {}
+    }
+    match BaseConditions::Reading {
+        BaseConditions::Reading => {}
+        BaseConditions::Read(_) => {}
+        BaseConditions::Unread(_) => {}
     }
 }
 

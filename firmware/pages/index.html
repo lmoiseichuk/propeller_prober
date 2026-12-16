@@ -116,7 +116,7 @@
         <label for="setup-base-pick">Base</label>
         <span class="help" role="button" tabindex="0" aria-controls="help-base" aria-expanded="false" aria-label="What the base is">?</span>
         <select id="setup-base-pick"><option value="">None</option></select>
-        <p id="help-base" class="help-text" hidden>Any saved experiment can be the base, the motor alone or another propeller. Its start, top, steps and down offset come into the sweep, so that the two measure at the same speeds; the report draws both on the same charts, with the differences at each point. None: no base, the points as they are.</p>
+        <p id="help-base" class="help-text" hidden>Any saved experiment can be the base, the motor alone or another propeller. Its start, top, steps and down offset come into the sweep, so that the two measure at the same speeds; the report draws both on the same charts, with the differences at each point. The board's check sets its conditions beside today's -- the date, the room, the supply, the firmware, pole_pairs, kv and the ESC's settings -- and warns of each that differs. None: no base, the points as they are.</p>
       </div>
       <p id="setup-base-about" class="hint"></p>
       <p id="setup-copy-message" role="status"></p>
@@ -208,6 +208,16 @@
       <p class="hint">The supply's voltage sets its top speed above: set it now, before Start, with the PD trigger's three switches, as its guide shows: a switch turned once the experiment runs ends it. The stand's screen shows the same table while the voltage changes.</p>
       <img src="/assets/usb_pd.png" width="624" height="561" loading="lazy" data-dark-keep="99,100,486,252" alt="The PD trigger: the charger's USB-C in on the left, its three switches in the middle, the supply out on the right; and its guide's table of the switches CFG1, CFG2 and CFG3: 0 0 0 asks for 5 V, 1 1 1 for 9 V, 1 1 0 for 12 V, 1 0 0 for 15 V and 1 0 1 for 20 V.">
     </details>
+    <div id="setup-conditions" hidden>
+      <h3>The base's conditions beside today's</h3>
+      <div class="table-scroll">
+        <table class="conditions">
+          <thead><tr><th scope="col">Condition</th><th scope="col">Today</th><th scope="col">The base</th><th scope="col">Check</th></tr></thead>
+          <tbody id="setup-conditions-rows"></tbody>
+        </table>
+      </div>
+      <p class="hint">Read from the base's config.json when it was picked. A row the check warns of is marked, and its warning below says by how much: a date over 30 days apart, a room over 5 &deg;C, a supply over 10 %, or any other difference at all.</p>
+    </div>
     <div id="setup-findings"></div>
     <p><button type="button" id="setup-recheck">Check again</button></p>
   </div>

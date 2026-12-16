@@ -53,6 +53,13 @@ export function shown(line, name) {
   return value === null || value === undefined ? "-" : value;
 }
 
+/** **A text the board sent as one word, back to its text**: a space written `%20` and a percent
+ *  `%25` (crates/experiment's `line_value`), as a value in the middle of a line must be one word;
+ *  `-` stays `-`. */
+export function wordText(value) {
+  return String(value).replace(/%2[05]/g, (code) => (code === "%20" ? " " : "%"));
+}
+
 /** A field as a number, or null. */
 export function numberOf(line, name) {
   const text = shown(line, name);

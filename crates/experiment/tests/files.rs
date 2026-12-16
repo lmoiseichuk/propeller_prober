@@ -3,8 +3,8 @@
 //! **An experiment's folder and the rules every file follows** (src/files.rs; protocol.md, "Data
 //! files", "Audio", "Vibration"): the recordings' names as protocol.md writes them and a retry's
 //! with its `_retry<k>`, the id from a local time and a name, a dry run's id, the dates from the
-//! board's clock, README.txt, CSV quoting, the passphrase hidden, and the length a file cut by a
-//! reset goes back to.
+//! board's clock and read back, README.txt, CSV quoting, the passphrase hidden, and the length a
+//! file cut by a reset goes back to.
 
 use experiment::files::{self, LocalTime};
 use experiment::{
@@ -267,6 +267,70 @@ fn a_moment_before_the_clock_was_set_counts_back() {
     assert_eq!(files::iso_8601(&clock, 0), "2026-12-06T14:12:21+00:00");
 }
 
+/// **A moment `iso_8601` wrote reads back to the moment**, to the second it wrote, at offsets east
+/// and west and by halves of an hour: every 37 hours, 13 minutes and a second from 1999-12-30 to
+/// 2103, across midnights, the turns of months and years, the leap days and 2100, which has none.
+#[test]
+fn a_moment_written_reads_back() {
+    for utc_offset_min in [0, 60, 120, -300, 330, -570, 840, -720] {
+        // 1999-12-30 00:00:00.250 UTC, a quarter of a second past, which the text leaves out.
+        let mut unix_ms: i64 = 946_512_000_250;
+        while unix_ms < 4_200_000_000_000 {
+            let clock = Clock {
+                set_time_us: 0,
+                unix_ms,
+                utc_offset_min,
+                by: "usb".to_string(),
+            };
+            let written = files::iso_8601(&clock, 0);
+            assert_eq!(
+                files::unix_ms_from_iso_8601(&written),
+                Some(unix_ms - unix_ms.rem_euclid(1000)),
+                "{written}"
+            );
+            unix_ms += 133_981_000;
+        }
+    }
+}
+
+/// **The dates `iso_8601` could not have written, or that are not in the calendar**: none. `Z`, as
+/// another tool writes UTC, is read; 2000 has its leap day, 2100 none.
+#[test]
+fn a_moment_is_read_strictly() {
+    assert_eq!(
+        files::unix_ms_from_iso_8601("2026-12-06T15:12:31+01:00"),
+        Some(1_796_566_351_000)
+    );
+    assert_eq!(
+        files::unix_ms_from_iso_8601("2026-12-06T14:12:31Z"),
+        Some(1_796_566_351_000)
+    );
+    assert_eq!(
+        files::unix_ms_from_iso_8601("2000-02-29T00:00:00+00:00"),
+        Some(951_782_400_000)
+    );
+    for text in [
+        "2100-02-29T00:00:00+00:00",
+        "2026-04-31T00:00:00+00:00",
+        "2026-12-06T15:12:31",
+        "2026-12-06T15:12:31+1:00",
+        "2026-12-06T15:12:31 01:00",
+        "2026-12-06T15:12:31+01:00Z",
+        "2026-12-06t15:12:31+01:00",
+        "2026-12-6T15:12:31+01:00",
+        "2026-12-06T15:12:31+01:00\u{e9}",
+        // Each separator in its place, the zone's colon too: another byte there is no date.
+        "2026x12-06T15:12:31+01:00",
+        "2026-12x06T15:12:31+01:00",
+        "2026-12-06T15x12:31+01:00",
+        "2026-12-06T15:12x31+01:00",
+        "2026-12-06T15:12:31+01x00",
+        "",
+    ] {
+        assert_eq!(files::unix_ms_from_iso_8601(text), None, "{text}");
+    }
+}
+
 // --- README.txt ---------------------------------------------------------------------------------
 
 /// The names in the column table that follows the line starting with `heading`, in order: each a
@@ -487,6 +551,7 @@ fn files_keep_their_signatures() {
     let _: u32 = files::FORMAT_VERSION;
     let _: fn(&Clock, i64) -> LocalTime = files::local_time;
     let _: fn(&Clock, i64) -> String = files::iso_8601;
+    let _: fn(&str) -> Option<i64> = files::unix_ms_from_iso_8601;
     let _: fn(&LocalTime, &str, bool) -> String = files::experiment_id;
     let _: fn(&str) -> String = files::folder;
     let _: fn(&WindowKind, Position) -> Option<String> = files::audio_path;

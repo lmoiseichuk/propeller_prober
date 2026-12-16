@@ -7,13 +7,14 @@
 // copied in; then what is on the shaft, `kind`, a propeller or nothing; every field has a "?" with
 // its help; and what the load cell weighs and the room's sensors read are asked every few
 // seconds, and Listen asks the board for the room's noise now (`listen`), each microphone's level
-// over 2 s. The board keeps the one draft and every rule: the page checks no range and shows the
-// board's words. Nothing here moves the motor but Start, confirmed inline (a confirm() would
-// block the STOP bar), and a run counts as begun only on `ok experiment start id=<id>`. While an
+// over 2 s. The check sets the base's conditions beside today's, marking those it warns of. The
+// board keeps the one draft and every rule: the page checks no range and shows the board's
+// words. Nothing here moves the motor but Start, confirmed inline (a confirm() would block the
+// STOP bar), and a run counts as begun only on `ok experiment start id=<id>`. While an
 // experiment runs or waits, the form is read-only. Markup: index.html's `view-setup`.
 
 import * as connection from "../connection.js";
-import { shown, numberOf, buildCommand, withDecimalPoint, sameValue, groupDigits, sizeFromMegabytes, refusalText, LONGEST_COMMAND_BYTES, REHEARSAL } from "../lines.js";
+import { shown, numberOf, buildCommand, withDecimalPoint, sameValue, groupDigits, sizeFromMegabytes, refusalText, wordText, LONGEST_COMMAND_BYTES, REHEARSAL } from "../lines.js";
 
 /** The fields that take a number: a decimal comma goes as a point, for the board's C locale. */
 const NUMBERS = ["diameter_mm", "blades", "mass_g", "layer_strength_mpa", "density_g_cm3", "start_rpm", "top_rpm",
@@ -21,6 +22,7 @@ const NUMBERS = ["diameter_mm", "blades", "mass_g", "layer_strength_mpa", "densi
 /** The longest description: what a line leaves after its command. */
 export const DESCRIPTION_LONGEST = LONGEST_COMMAND_BYTES - "experiment set description=".length;
 const CHECK_AFTER_MS = 300;  // one check for a burst of changes, this long after the last
+const BASE_READING_AGAIN_MS = 1000;  // the check again while the board reads the base's conditions
 const READINGS_EVERY_MS = 5000;  // the load cell's and the room's readings, asked again
 /** Each field's help, behind its "?": what it does, and whether it may stay empty. */
 const FIELD_HELP = {
@@ -53,6 +55,18 @@ const CHECK_NUMBERS = [["setup-weighed", "weighed_mass_g", "g"], ["setup-strengt
 /** The two rules' thrusts, lifting and pushing: the element, and the reply's two fields. */
 const CHECK_BOTH_WAYS = [["setup-range-thrust", "range_thrust_g", "range_push_g"], ["setup-force-thrust", "force_thrust_g", "force_push_g"]];
 const LEVELS = [["refusal", "Refused: Start waits until each is put right"], ["warning", "Warnings: Start may go, once each is read"], ["note", "Notes"]];
+/** **The base's conditions, by the code of the warning each gives when it differs**: their words in
+ *  the table that sets them beside today's. */
+const CONDITIONS = {
+  base_date: "The date",
+  base_room: "The room, \u00b0C",
+  base_supply: "The supply at rest, mV",
+  base_firmware: "The firmware",
+  base_pole_pairs: "pole_pairs",
+  base_kv: "kv, RPM per volt",
+  base_esc_settings: "The ESC's settings",
+  base_esc_rpm_range: "The ESC's RPM range",
+};
 const NO_ENGINE = "This firmware does not set up experiments yet: experiment new, draft, set, check and start come with the experiment engine.";
 const NO_LISTEN = "This firmware has no listen yet: the silence at Start measures the room.";
 
@@ -179,6 +193,27 @@ export function findingsByLevel(items) {
     group.push({ level, code: shown(item, "code"), text: shown(item, "text") });
   }
   return groups;
+}
+
+/** **The base's conditions beside today's**, from the check's `item condition` lines, in the
+ *  board's order: each one's words, today's value and the base's as text, `-` for one not known,
+ *  and whether the check warned of it, the line's code being its warning's. */
+export function conditionRows(items, warnings) {
+  const warned = new Set(warnings.map((finding) => finding.code));
+  const rows = [];
+  for (const item of items) {
+    if (item.name !== "item" || item.words[0] !== "condition") {
+      continue;
+    }
+    const code = shown(item, "code");
+    rows.push({
+      words: Object.prototype.hasOwnProperty.call(CONDITIONS, code) ? CONDITIONS[code] : code,
+      today: wordText(shown(item, "today")),
+      base: wordText(shown(item, "base")),
+      warned: warned.has(code),
+    });
+  }
+  return rows;
 }
 
 /** The refusals the board counted, or the refusal lines when it counted none. */
@@ -794,10 +829,18 @@ function showCheck(reply) {
   if (!reply.ok) {
     element("setup-plan").textContent = reply.code === "unknown_command" ? NO_ENGINE : `The draft was not checked. ${refusalText(reply)}`;
     element("setup-findings").replaceChildren();
+    showConditions([]);
     return;
   }
   const groups = findingsByLevel(reply.items);
   element("setup-plan").textContent = planWords(reply.line, shown(draft, "sweeps"), isRehearsal());
+  showConditions(conditionRows(reply.items, groups.warning));
+  // The base's conditions still being read: the check again in a moment, as the read ends on the
+  // board by itself and nothing on this page would ask.
+  if (groups.note.some((finding) => finding.code === "base_reading")) {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(runCheck, BASE_READING_AGAIN_MS);
+  }
   const parts = findingLists(groups);
   // The board's counts beside the lines that came: a difference is worth seeing.
   for (const [level, field] of [["refusal", "refusals"], ["warning", "warnings"]]) {
@@ -807,6 +850,21 @@ function showCheck(reply) {
     }
   }
   element("setup-findings").replaceChildren(...parts);
+}
+
+/** **The base's conditions beside today's**, a row each, the ones the check warned of marked in
+ *  colour and in words; the table hidden without them: no base, or its conditions not read. */
+function showConditions(rows) {
+  element("setup-conditions").hidden = rows.length === 0;
+  const lines = [];
+  for (const row of rows) {
+    const line = make("tr", row.warned ? "warned" : "", "");
+    const name = make("th", "", row.words);
+    name.setAttribute("scope", "row");
+    line.append(name, make("td", "", row.today), make("td", "", row.base), make("td", "", row.warned ? "warned" : ""));
+    lines.push(line);
+  }
+  element("setup-conditions-rows").replaceChildren(...lines);
 }
 
 /** The findings, refusals first, each with its code. */

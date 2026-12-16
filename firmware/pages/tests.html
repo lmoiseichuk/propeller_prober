@@ -26,10 +26,10 @@
 <p id="summary">The tests did not run: a module failed to load or to parse; the browser's console says which.</p>
 <ol id="results"></ol>
 <script type="module">
-import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText } from "./js/lines.js";
+import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText, wordText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
 import { keptBox, rgbOf, darkPixels } from "./js/pictures.js";
-import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
+import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, conditionRows, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
   heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf, niceScale, tickText } from "./js/views/run.js";
@@ -72,6 +72,8 @@ function linesTests() {
   const today = parseLine(TODAY);
   check("'-': kept as null, shown as '-', no number", [today.fields.get("supply_mv"), shown(today, "supply_mv"), numberOf(today, "supply_mv")], [null, "-", null]);
   check("'-': a field the line lacks, or no line", [shown(today, "thrust_per_watt"), shown(null, "state")], ["-", "-"]);
+  check("a text sent as one word, back to its text; '-' stays", [wordText("coast,%2030%25%20start"), wordText("0.5.0"), wordText("-"), wordText("%2520")],
+    ["coast, 30% start", "0.5.0", "-", "%20"]);
   const warning = parseLine("warning time_us=5 code=card_low text=812 MB free on the card, under 1 GB");
   check("text: the rest of the line, spaces and all", [shown(warning, "code"), shown(warning, "text")], ["card_low", "812 MB free on the card, under 1 GB"]);
   const refusal = parseLine("error set code=bad_argument text=kp is not a number: kp=x y");
@@ -160,6 +162,22 @@ function setupTests() {
     [findings.refusal.map((finding) => finding.code), findings.warning.map((finding) => finding.code), findings.note.map((finding) => finding.code), findings.refusal[0].text],
     [["no_clock"], ["top_above_supply"], ["no_down_points", "other"], "the stand's clock is not set"]);
   check("setup: the refusals, the board's count, else the lines'", [refusalsOf(parseLine(CHECK), findings), refusalsOf(parseLine("ok experiment check"), findings)], [0, 1]);
+  const conditionLines = [
+    "check level=warning code=base_date text=the base is 36 days from today, over 30",
+    "item condition code=base_date today=2026-12-16 base=2026-11-10",
+    "item condition code=base_room today=- base=21.5",
+    "item condition code=base_esc_settings today=coast,%20no%20sine base=coast,%20no%20sine",
+    "item experiment id=2026-11-10_0900_motor",
+    "item condition code=base_rpm_window today=1 base=2",
+  ].map(parseLine);
+  check("setup: the base's conditions beside today's, in order, the warned one marked, a code this page does not know shown as it is",
+    conditionRows(conditionLines, findingsByLevel(conditionLines).warning), [
+      { words: "The date", today: "2026-12-16", base: "2026-11-10", warned: true },
+      { words: "The room, \u00b0C", today: "-", base: "21.5", warned: false },
+      { words: "The ESC's settings", today: "coast, no sine", base: "coast, no sine", warned: false },
+      { words: "base_rpm_window", today: "1", base: "2", warned: false },
+    ]);
+  check("setup: no condition line, no row", conditionRows([parseLine("check level=note code=base_reading text=still being read")], []), []);
   check("setup: the plan in words, a missing value left out", [
     planWords(parseLine(CHECK), "1", false),
     planWords(parseLine(CHECK), "2", true),
@@ -344,7 +362,7 @@ function runTests() {
 // config.json's members as the board lists them: a value's spaces as %20 and its percents as %25.
 const MEMBERS = [
   "item member name=charger_current_ma.9 value=3000 kind=whole range=500-10000 text=The charger's current at the 9 V setting, in mA, from its label.",
-  "item member name=esc.settings value=3D%20off,%20brake%20on%20stop,%20100%25%20at%20rest kind=text range=160 text=The ESC's settings as written at bring-up, kept for a later comparison with a base's, not in this firmware yet.",
+  "item member name=esc.settings value=3D%20off,%20brake%20on%20stop,%20100%25%20at%20rest kind=text range=160 text=The ESC's settings as written at bring-up, kept with each experiment: the setup's check warns when a base's differ.",
   "item member name=calibration.date value=- kind=date range=YYYY-MM-DD text=The day of the load cell's last calibration.",
   "item member name=stand.modes_hz value=42.5,118,260 kind=list range=1-5000 text=The stand's modes from the tap test, in Hz, up to 8 separated by commas: the setup warns of a point near one.",
   "item member name=calibration.averages_counts.pan value=-81234.5 kind=number range=- text=The calibration's average P, in counts: the pan in the propeller's place.",
@@ -353,7 +371,7 @@ const MEMBERS = [
 function settingsTests() {
   check("settings: a member's row from its item line, its value's spaces and percents back, '-' an empty field", MEMBERS.map((text) => memberOf(parseLine(text))), [
     { name: "charger_current_ma.9", value: "3000", kind: "whole", range: "500-10000", help: "The charger's current at the 9 V setting, in mA, from its label." },
-    { name: "esc.settings", value: "3D off, brake on stop, 100% at rest", kind: "text", range: "160", help: "The ESC's settings as written at bring-up, kept for a later comparison with a base's, not in this firmware yet." },
+    { name: "esc.settings", value: "3D off, brake on stop, 100% at rest", kind: "text", range: "160", help: "The ESC's settings as written at bring-up, kept with each experiment: the setup's check warns when a base's differ." },
     { name: "calibration.date", value: "", kind: "date", range: "YYYY-MM-DD", help: "The day of the load cell's last calibration." },
     { name: "stand.modes_hz", value: "42.5,118,260", kind: "list", range: "1-5000", help: "The stand's modes from the tap test, in Hz, up to 8 separated by commas: the setup warns of a point near one." },
     { name: "calibration.averages_counts.pan", value: "-81234.5", kind: "number", range: "-", help: "The calibration's average P, in counts: the pan in the propeller's place." },

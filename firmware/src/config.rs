@@ -498,12 +498,20 @@ impl Config {
     }
 
     /// **The ESC's settings**, `esc.settings`, as bring-up wrote them: today's
-    /// conditions for the check, kept for a later comparison with a base's,
-    /// which this firmware does not make yet (sequencer.rs, `board`). `None`
-    /// until the file holds a text.
+    /// conditions for the check, compared with those a base's config.json kept
+    /// (sequencer.rs, `board`). Held to the rule `config set` holds a typed
+    /// one to, as the crate's `check::base_conditions` holds a base's, so that
+    /// a file edited by hand is read the same way on both sides, and no text a
+    /// line cannot carry reaches the check's lines. `None` until the file
+    /// holds such a text.
     pub fn esc_settings(&self) -> Option<String> {
-        match self.at_path("esc.settings") {
-            Some(Json::Text(text)) if !text.is_empty() => Some(text.clone()),
+        let name = "esc.settings";
+        match self.at_path(name) {
+            Some(Json::Text(text)) => match members::check(name, text) {
+                Ok(Value::Text(settings)) => Some(settings),
+                // `-`, cleared, or a text the rule refuses: none.
+                _ => None,
+            },
             _ => None,
         }
     }

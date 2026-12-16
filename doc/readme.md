@@ -191,9 +191,10 @@ layer strength over density, both typed at setup. What fails first:
     board can open, a relay or a load switch, is the option, not built.
 12. **New firmware**: card writes are kept out of every measurement window, and the host's analyzer
     checks the board's means against the raw files ([analysis.md](analysis.md#the-analyzer)).
-13. **A base from another day** carries that day's air and motor temperature: the setup is to warn
-    of it, not in this firmware yet; the coefficients take each dwell's measured air density, and
-    nothing corrects the motor's temperature ([the base](protocol.md#the-base)).
+13. **A base from another day** carries that day's air and motor temperature: the setup's check
+    warns of a base over 30 days old or a room over 5 °C apart, read from the base's config.json,
+    and sets its conditions beside today's; the coefficients take each dwell's measured air
+    density, and nothing corrects the motor's temperature ([the base](protocol.md#the-base)).
 14. **Aliasing in the vibration sensor**, whose filter is specified only to its band: lines above
     940 Hz fold in, the motor's too; the analyzer marks them ([analysis.md](analysis.md#vibration)).
 

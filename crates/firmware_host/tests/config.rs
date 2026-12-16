@@ -12,7 +12,8 @@
 //! way, replaces a value in its place, keeps every other member in the file's order, refuses a
 //! path through something that is not an object and a file past its bound, and reads the file
 //! again before each whole write, which replaces the file rather than writing into it, so that a
-//! second write keeps the first and a power cut leaves one of the two whole.
+//! second write keeps the first and a power cut leaves one of the two whole. `esc.settings` is
+//! read by `config set`'s rule, as the check reads a base's.
 
 // **The crates' own style, as crates/experiment's src/lib.rs explains it**: an `Option`'s two
 // outcomes spelled out in a `match`, rather than folded into `?`. A test file is a crate of its
@@ -490,6 +491,35 @@ fn a_kv_source_of_null_is_none_set_with_nothing_to_say() {
         wrong.apply(&mut Parameters::new(), false, &[]),
         vec!["kv_source=\"my base\" is not one word: nominal in use".to_string()]
     );
+}
+
+/// **The ESC's settings as the check reads today's**: held to the rule `config set` holds a typed
+/// one to -- 1 to 160 characters of printable ASCII, no `"` or `\`, trimmed -- as the experiment
+/// crate's `check::base_conditions` holds a base's, so that a file edited by hand reads the same on
+/// both sides; any other value, `-` included, is none.
+#[test]
+fn the_escs_settings_are_read_by_config_sets_rule() {
+    let settings =
+        |value: &str| device(&format!(r#"{{"esc": {{"settings": {value}}}}}"#)).esc_settings();
+    let longest = "x".repeat(160);
+    assert_eq!(
+        settings(r#""coast, 30% start""#),
+        Some("coast, 30% start".to_string())
+    );
+    assert_eq!(settings(r#"" brake ""#), Some("brake".to_string()));
+    assert_eq!(settings(&format!("\"{longest}\"")), Some(longest.clone()));
+    for refused in [
+        format!("\"{longest}x\""),
+        r#""say \"hi\"""#.to_string(),
+        r#""two\nlines""#.to_string(),
+        r#""-""#.to_string(),
+        r#""""#.to_string(),
+        "5".to_string(),
+        "null".to_string(),
+    ] {
+        assert_eq!(settings(&refused), None, "{refused}");
+    }
+    assert_eq!(device("{}").esc_settings(), None);
 }
 
 // --- config set's writer ------------------------------------------------------------------------

@@ -9,7 +9,7 @@
 // STOP bar from being pressed, so Restart asks inline.
 
 import * as connection from "../connection.js";
-import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes, refusalText } from "../lines.js";
+import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, durationFromSeconds, sizeFromMegabytes, refusalText, wordText } from "../lines.js";
 
 const element = (id) => document.getElementById(id);
 const parameters = new Map();    // by name, in the board's order: each row's values and elements
@@ -402,12 +402,12 @@ function applyFilter() {
 // --- config.json's own members -------------------------------------------------------------------
 
 /** **A value as the board's lines carry it, back to its text** (protocol.md, `config`): one word,
- *  a space written `%20` and a percent `%25`; `-`, none, an empty field. */
+ *  a space written `%20` and a percent `%25` (lines.js, `wordText`); `-`, none, an empty field. */
 export function memberValueText(value) {
   if (value === null || value === undefined || value === "-") {
     return "";
   }
-  return String(value).replace(/%2[05]/g, (code) => (code === "%20" ? " " : "%"));
+  return wordText(value);
 }
 
 /** **A member from its `item member` line**: its name, its value as text, its kind, its range and

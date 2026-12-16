@@ -352,3 +352,86 @@ expect("follow: an eject makes the panel read-only, and says why", [el("members-
   [false, "No card mounted: config.json is on the card. Mount one to change it.", [[true, true], [true, true]]]);
 settings.leave();
 conn.responder = settingsResponder;
+// ---
+// Step 17: Set up's check with a base: the base's conditions beside today's, a row each in the
+// board's order, the ones the check warns of marked in colour and in words; while the board still
+// reads them, no table and the check asked again a second later; with no condition line, no table;
+// and a check the board refuses takes the last one's table away.
+conn.reset();
+conn.status = null;
+var location = { search: "" };
+var history = { replaceState() {} };
+var setup = module_setup;
+var BASE_ID = "2026-11-10_0900_motor";
+var CHECK_FIELDS = "refusals=0 warnings=2 up_points=12 down_points=11 minutes=7 card_mb=113 weighed_mass_g=3.00 supply_top_rpm=26059 strength_limit_rpm=14853 ceiling_rpm=17304 range_thrust_g=135.00 force_thrust_g=155.00 range_push_g=-42.00 force_push_g=-62.00";
+var DATE_WARNING = "check level=warning code=base_date text=the base is 36 days from today, over 30";
+var DATE_LINE = "item condition code=base_date today=2026-12-16 base=2026-11-10";
+var checkLines = [
+  DATE_WARNING,
+  "check level=warning code=base_esc_settings text=the ESC's settings differ from the base's: coast on today, brake then",
+  DATE_LINE,
+  "item condition code=base_room today=21.5 base=20",
+  "item condition code=base_supply today=9010 base=8990",
+  "item condition code=base_firmware today=0.2.0abc base=0.2.0abc",
+  "item condition code=base_esc_settings today=coast%20on base=brake",
+];
+conn.responder = (line) => {
+  if (line === "experiment draft") {
+    return { reply: `ok experiment draft kind=propeller direction=normal start_rpm=3000 top_rpm=14000 step_up_rpm=1000 step_down_rpm=1000 down_offset_rpm=- dwell_s=10 sweeps=1 base=${BASE_ID} name=p08a room_temperature_c=- propeller=p08a diameter_mm=100 blades=2 mass_g=- material=PLA layer_strength_mpa=- density_g_cm3=- dry_run=no points_from=${BASE_ID} description=-` };
+  }
+  if (line === "experiment check") {
+    return { lines: checkLines, reply: `ok experiment check ${CHECK_FIELDS}` };
+  }
+  if (line === "experiment list") {
+    return { lines: [`item experiment id=${BASE_ID} kind=baseline state=done name=motor propeller=- base=- dry_run=no`], reply: "ok experiment list count=1" };
+  }
+  if (line.startsWith("get ")) {
+    return { reply: `ok get ${line.slice(4)}=-` };
+  }
+  return { reply: `error ${line.split(" ")[0]} code=unknown_command text=?` };
+};
+setup.enter();
+// ---
+var conditionCells = () => el("setup-conditions-rows").children.map((row) => [row.className, ...row.children.map((cell) => cell.textContent)]);
+expect("setup: the draft, its check and the saved experiments asked", conn.sent.slice(0, 3), ["experiment draft", "experiment check", "experiment list"]);
+expect("setup: the base's conditions beside today's, a row each, the warned ones marked in colour and in words", [el("setup-conditions").hidden, conditionCells()], [false, [
+  ["warned", "The date", "2026-12-16", "2026-11-10", "warned"],
+  ["", "The room, °C", "21.5", "20", ""],
+  ["", "The supply at rest, mV", "9010", "8990", ""],
+  ["", "The firmware", "0.2.0abc", "0.2.0abc", ""],
+  ["warned", "The ESC's settings", "coast on", "brake", "warned"],
+]]);
+expect("setup: each row named by a row header", el("setup-conditions-rows").children.map((row) => `${row.children[0].tagName}:${row.children[0].getAttribute("scope")}`), ["TH:row", "TH:row", "TH:row", "TH:row", "TH:row"]);
+expect("setup: the warnings listed below the table too", el("setup-findings").children[1].children.map((item) => item.className), ["finding-warning", "finding-warning"]);
+// The base named again from a console: its conditions not read yet.
+conn.reset();
+checkLines = ["check level=note code=base_reading text=the base's conditions are still being read from its config.json: check again in a moment; Start waits for them"];
+el("setup-recheck").fire("click");
+// ---
+expect("reading: the note, and no table", [conn.sent, el("setup-conditions").hidden, el("setup-conditions-rows").children.length], [["experiment check"], true, 0]);
+expect("reading: the check asked again a second later", timers.map((timer) => timer.ms), [1000]);
+checkLines = [DATE_WARNING, DATE_LINE];
+runTimers();
+// ---
+expect("reading: read by then, the table back and nothing asked again", [conn.sent, el("setup-conditions").hidden, conditionCells(), timers.length],
+  [["experiment check", "experiment check"], false, [["warned", "The date", "2026-12-16", "2026-11-10", "warned"]], 0]);
+// No condition line: no base, or a base whose conditions could not be read.
+conn.reset();
+checkLines = ["check level=warning code=base_unread text=the base's conditions were not read, so none is compared with today's: the card has no experiment 2026-11-10_0900_motor"];
+el("setup-recheck").fire("click");
+// ---
+expect("unread: the warning alone, no table", [el("setup-conditions").hidden, el("setup-conditions-rows").children.length, el("setup-findings").children[1].children.map((item) => item.className)], [true, 0, ["finding-warning"]]);
+// A check the board refuses -- it restarted, and its draft went with it -- after one that showed
+// the table: the table goes, as it no longer belongs to any check.
+conn.reset();
+checkLines = [DATE_WARNING, DATE_LINE];
+el("setup-recheck").fire("click");
+// ---
+var hiddenBefore = el("setup-conditions").hidden;
+var answering = conn.responder;
+conn.responder = (line) => (line === "experiment check" ? { reply: "error experiment check code=no_draft text=no draft: experiment new kind=propeller|baseline makes one" } : answering(line));
+el("setup-recheck").fire("click");
+// ---
+expect("refused: the table the last check showed goes", [hiddenBefore, el("setup-conditions").hidden, el("setup-conditions-rows").children.length], [false, true, 0]);
+conn.responder = answering;
+setup.leave();

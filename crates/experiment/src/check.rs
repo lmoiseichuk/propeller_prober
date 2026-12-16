@@ -13,9 +13,10 @@
 //! speed; a point whose rotation frequency, or one of its first three blade-passing harmonics, is
 //! within 5 % of a mode of the stand; a base whose conditions differ -- the date by over 30 days,
 //! the room temperature by over 5 °C when both were measured or typed, the supply's voltage at rest
-//! by over 10 %, the firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a microphone
-//! reading only zeros; the SDP810, the vibration sensor or a room sensor not answering; a weighed
-//! mass under −0.5 g or over 20 g, over 0.5 g in a baseline or under 0.3 g with a propeller.
+//! by over 10 %, the firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a base whose
+//! conditions could not be read; a microphone reading only zeros; the SDP810, the vibration sensor
+//! or a room sensor not answering; a weighed mass under −0.5 g or over 20 g, over 0.5 g in a
+//! baseline or under 0.3 g with a propeller.
 //!
 //! **A dry run** -- a rehearsal in which the motor never turns, proposed beside protocol.md --
 //! **waives two refusals, each then a note**: the calibration and `pole_pairs`, which bring-up
@@ -38,17 +39,27 @@
 //! "The pages", `/setup`). They are worked here so that the page holds none of the rules behind
 //! them: the speed cap's 1.03, the throttle's margin, the two percentages of the cell's rating.
 //!
+//! **The base's conditions** (protocol.md, "The base") come from its config.json
+//! ([`base_conditions`]), which the firmware reads on the card's thread whenever a `set` names the
+//! base. While that read is under way the check notes it (`base_reading`); a read that failed is
+//! warned, saying why (`base_unread`), and the rest of the check goes on as without a base. Read,
+//! they are compared with today's, a warning for each that differs, and set beside today's in an
+//! `item condition` line each ([`condition_lines`]), for the setup page's table.
+//!
 //! The texts are plain ASCII, as every line is: "C" for °C, "g/cm3" for g/cm³.
 
 use std::fmt::Display;
 
 use crate::draft;
+use crate::files;
+use crate::json::{self, Json};
+use crate::members;
 use crate::plan::{self, Plan};
 use crate::points::{self, Legs};
 use crate::sequence::SPEED_CAP_SHARE;
 use crate::strength;
 use crate::supply;
-use crate::types::{Kind, Position, Refusal, RunParameters, Setup};
+use crate::types::{Clock, Kind, Position, Refusal, RunParameters, Setup};
 
 /// The highest top a baseline may climb to: the highest a planned propeller uses.
 pub const BASELINE_TOP_RPM: f32 = 23_000.0;
@@ -80,6 +91,10 @@ pub const PROPELLER_MASS_LOWEST_G: f32 = 0.3;
 
 /// Milliseconds in a day, for the base's age.
 const MILLISECONDS_PER_DAY: i64 = 86_400_000;
+
+/// **The longest firmware a base's config.json is read with**, in characters: as long as
+/// config.json's longest text, `esc.settings`' 160 (members.rs), and far longer than a version.
+const FIRMWARE_LONGEST: usize = 160;
 
 /// Seconds in a minute: a speed in RPM over this is turns a second, in Hz.
 const SECONDS_PER_MINUTE: f32 = 60.0;
@@ -143,6 +158,20 @@ pub struct Conditions {
     pub esc_rpm_range: Option<String>,
 }
 
+/// **The base's conditions as the board holds them**, for the draft's base: read from its
+/// config.json on the card's thread whenever a `set` names it (the firmware's sequencer.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BaseConditions {
+    /// The read is under way: noted (`base_reading`), and Start waits for it.
+    Reading,
+    /// Read, and compared with today's: a warning for each condition that differs.
+    Read(Conditions),
+    /// Not read, and why, in words -- no such folder, no config.json, a file that is not an
+    /// experiment's, the card's thread too busy to read it in time: warned (`base_unread`), the
+    /// rest of the check as without a base.
+    Unread(String),
+}
+
 /// **What the check needs from the board**, gathered by sequencer.rs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board {
@@ -168,8 +197,9 @@ pub struct Board {
     pub room_sensors_missing: Vec<String>,
     /// Today's conditions; the room's temperature measured, else the draft's typed one is used.
     pub today: Conditions,
-    /// The base's, from its config.json; `None` without a base.
-    pub base: Option<Conditions>,
+    /// The base's, from its config.json: being read, read, or not read and why; `None` without a
+    /// base.
+    pub base: Option<BaseConditions>,
 }
 
 /// **The check's answer**: every finding, the plan when the points make one, and the weighed mass.
@@ -746,12 +776,34 @@ fn down_leg_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
 }
 
 /// **A base whose conditions differ from today's**: each condition a warning of its own, so that
-/// the page marks it; compared only where both are known.
+/// the page marks it; compared only where both are known. While the board still reads them, a
+/// note says so; when it could not read them, a warning says why, and nothing is compared.
 fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
-    // The draft names a base and the board has read its conditions: both, or nothing to compare.
-    let base = match (&setup.base, &board.base) {
-        (Some(_), Some(base)) => base,
+    // The draft names a base and the board holds its read: both, or nothing to say.
+    let read = match (&setup.base, &board.base) {
+        (Some(_), Some(read)) => read,
         _ => return,
+    };
+    let base = match read {
+        BaseConditions::Read(base) => base,
+        BaseConditions::Reading => {
+            findings.push(note(
+                "base_reading",
+                "the base's conditions are still being read from its config.json: check again \
+                 in a moment; Start waits for them"
+                    .to_string(),
+            ));
+            return;
+        }
+        BaseConditions::Unread(why) => {
+            findings.push(warning(
+                "base_unread",
+                format!(
+                    "the base's conditions were not read, so none is compared with today's: {why}"
+                ),
+            ));
+            return;
+        }
     };
     let today = &board.today;
 
@@ -761,22 +813,19 @@ fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
         let apart_milliseconds = today_ms.abs_diff(base_ms);
         let over_milliseconds = (BASE_DAYS * MILLISECONDS_PER_DAY) as u64;
         if apart_milliseconds > over_milliseconds {
+            // `div_ceil` divides rounding up: a part of a day counts as a day, so that a base a
+            // second past the 30 days is said to be 31 days away, never "30 days, over 30".
             findings.push(warning(
                 "base_date",
                 format!(
                     "the base is {} days from today, over {BASE_DAYS}",
-                    apart_milliseconds / MILLISECONDS_PER_DAY as u64
+                    apart_milliseconds.div_ceil(MILLISECONDS_PER_DAY as u64)
                 ),
             ));
         }
     }
 
-    // Today's room: the SHT45's, else the draft's typed temperature, used only without it.
-    let today_room_c = match today.room_temperature_c {
-        Some(measured) => Some(measured),
-        None => setup.room_temperature_c,
-    };
-    if let (Some(today_c), Some(base_c)) = (today_room_c, base.room_temperature_c) {
+    if let (Some(today_c), Some(base_c)) = (today_room_c(setup, board), base.room_temperature_c) {
         if (today_c - base_c).abs() > BASE_ROOM_C {
             findings.push(warning(
                 "base_room",
@@ -809,43 +858,45 @@ fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
     }
     differs(
         "base_firmware",
-        "the firmware",
+        "the firmware differs",
         &today.firmware,
         &base.firmware,
         findings,
     );
     differs(
         "base_pole_pairs",
-        "pole_pairs",
+        "pole_pairs differs",
         &today.pole_pairs,
         &base.pole_pairs,
         findings,
     );
-    differs("base_kv", "kv", &today.kv, &base.kv, findings);
+    differs("base_kv", "kv differs", &today.kv, &base.kv, findings);
     differs(
         "base_esc_settings",
-        "the ESC's settings",
+        "the ESC's settings differ",
         &today.esc_settings,
         &base.esc_settings,
         findings,
     );
     differs(
         "base_esc_rpm_range",
-        "the ESC's RPM range",
+        "the ESC's RPM range differs",
         &today.esc_rpm_range,
         &base.esc_rpm_range,
         findings,
     );
 }
 
-/// **A condition that differs from the base's**, warned when both are known.
+/// **A condition that differs from the base's**, warned when both are known. `what_differs` is
+/// the condition with its verb, "the firmware differs", "the ESC's settings differ", so that a
+/// plural takes its own.
 ///
 /// `<T: PartialEq + Display>` makes this one function serve every condition's type -- a `u32`, an
 /// `f32`, a `String` -- as long as two values of it can be compared (`PartialEq`) and printed
 /// (`Display`). The compiler writes a copy for each type it is called with.
 fn differs<T: PartialEq + Display>(
     code: &'static str,
-    what: &str,
+    what_differs: &str,
     today: &Option<T>,
     base: &Option<T>,
     findings: &mut Vec<Finding>,
@@ -854,9 +905,270 @@ fn differs<T: PartialEq + Display>(
         if today != base {
             findings.push(warning(
                 code,
-                format!("{what} differs from the base's: {today} today, {base} then"),
+                format!("{what_differs} from the base's: {today} today, {base} then"),
             ));
         }
+    }
+}
+
+/// **Today's room, as the base's is compared with it**: the SHT45's, else the draft's typed
+/// temperature, which is used only without it.
+fn today_room_c(setup: &Setup, board: &Board) -> Option<f32> {
+    match board.today.room_temperature_c {
+        Some(measured) => Some(measured),
+        None => setup.room_temperature_c,
+    }
+}
+
+// --- the base's conditions from its config.json ---------------------------------------------------
+
+/// **A base's conditions from its config.json's top-level members** (protocol.md, "The base",
+/// "config.json"), for the check to compare with today's: the date it started, from `started`; the
+/// room's temperature, `room_temperature_c`; the supply's voltage at rest, the voltage it kept
+/// (`supply.voltage_mv`, or an older file's `setting_v` × 1000: [`supply::kept_voltage_mv`]); the
+/// firmware; `parameters.pole_pairs` and `parameters.kv`; and `esc.settings`. No member holds the
+/// ESC's RPM range, which stays `None`.
+///
+/// **Member by member, and forgiving**, as `copy_points` reads a base's points: protocol.md lets
+/// any saved experiment be a base, so a member missing, or not the value it should be, gives
+/// `None` for its condition, which is then compared with nothing; a voltage that does not read
+/// leaves the setting to stand in for it, as in an older file. Only a file that is not an
+/// experiment's config.json -- without a `kind` of `propeller` or `baseline`, the first member an
+/// experiment adds to the device's keys, which the device's own file lacks -- is an `Err`, its
+/// words for the check's `base_unread` warning.
+pub fn base_conditions(top: &[(String, Json)]) -> Result<Conditions, String> {
+    // A guard on the arm: a text that is one of `Kind`'s words. The value itself is never quoted
+    // back, as a file a person edited may hold a text too long for a line.
+    match json::member(top, "kind") {
+        Some(Json::Text(word)) if Kind::from_word(word).is_some() => {}
+        Some(_) => {
+            return Err(
+                "its config.json's kind is neither propeller nor baseline, so it is not an \
+                 experiment's"
+                    .to_string(),
+            )
+        }
+        None => return Err("its config.json has no kind, so it is not an experiment's".to_string()),
+    }
+    let date_unix_ms = match json::member(top, "started") {
+        Some(Json::Text(started)) => files::unix_ms_from_iso_8601(started),
+        _ => None,
+    };
+    let supply_rest_mv = match json::member(top, "supply") {
+        Some(Json::Object(supply)) => supply::kept_voltage_mv(
+            whole_number(json::member(supply, "voltage_mv")),
+            whole_number(json::member(supply, "setting_v")),
+        ),
+        _ => None,
+    };
+    // `parameters` holds the device's parameters as the experiment ran with them.
+    let (pole_pairs, kv) = match json::member(top, "parameters") {
+        Some(Json::Object(parameters)) => (
+            whole_number(json::member(parameters, "pole_pairs")),
+            finite_number(json::member(parameters, "kv")),
+        ),
+        _ => (None, None),
+    };
+    let esc_settings = match json::member(top, "esc") {
+        Some(Json::Object(esc)) => esc_settings_value(json::member(esc, "settings")),
+        _ => None,
+    };
+    Ok(Conditions {
+        date_unix_ms,
+        room_temperature_c: finite_number(json::member(top, "room_temperature_c")),
+        supply_rest_mv,
+        firmware: firmware_value(json::member(top, "firmware")),
+        pole_pairs,
+        kv,
+        esc_settings,
+        esc_rpm_range: None,
+    })
+}
+
+/// **A member's number as an `f32`**, when it is one: `None` for no member, `null`, any other
+/// value, and a number too large for an `f32`, such as `1e99`, which `parse` reads as infinity.
+fn finite_number(value: Option<&Json>) -> Option<f32> {
+    let text = match value {
+        Some(Json::Number(text)) => text,
+        _ => return None,
+    };
+    match text.parse::<f32>() {
+        Ok(number) if number.is_finite() => Some(number),
+        _ => None,
+    }
+}
+
+/// **A member's whole number from 0**: `None` for a fraction, a number below 0, or anything that
+/// is not a number, which `parse::<u32>` refuses.
+fn whole_number(value: Option<&Json>) -> Option<u32> {
+    let text = match value {
+        Some(Json::Number(text)) => text,
+        _ => return None,
+    };
+    match text.parse::<u32>() {
+        Ok(number) => Some(number),
+        Err(_) => None,
+    }
+}
+
+/// **The firmware a base ran**: a text of 1 to [`FIRMWARE_LONGEST`] characters of printable ASCII,
+/// trimmed, as `config set` trims the ESC's settings. `-` is none: on a line it means "no value",
+/// so the base's side would read as unknown beside a warning that it differs. A longer one, or one
+/// holding a character beyond printable ASCII -- a line's end among them -- which only a hand
+/// could have written, is no condition: the check's lines quote it, and a line from the board is
+/// one line of at most 4,200 bytes (protocol.md, "Transport", Lines).
+fn firmware_value(value: Option<&Json>) -> Option<String> {
+    // `trim` lends the text without the white space at either end: a `&str` into the member's own
+    // `String`, copied only once it is known to be kept.
+    let text = match value {
+        Some(Json::Text(text)) => text.trim(),
+        _ => return None,
+    };
+    if text.is_empty() || text == "-" || text.chars().count() > FIRMWARE_LONGEST {
+        return None;
+    }
+    for character in text.chars() {
+        // `' '..='~'` is printable ASCII, the space to the tilde.
+        if !(' '..='~').contains(&character) {
+            return None;
+        }
+    }
+    Some(text.to_string())
+}
+
+/// **The ESC's settings a base kept, held to the rule `config set` holds the device's to**
+/// (members.rs: 1 to 160 characters of printable ASCII, no `"` or `\`), as the board reads today's
+/// (firmware/src/config.rs): one rule for both sides, and none that a line cannot carry.
+fn esc_settings_value(value: Option<&Json>) -> Option<String> {
+    let text = match value {
+        Some(Json::Text(text)) => text,
+        _ => return None,
+    };
+    // `-` clears the member, `Value::Null`: no settings, as an empty text.
+    match members::check("esc.settings", text) {
+        Ok(members::Value::Text(settings)) => Some(settings),
+        _ => None,
+    }
+}
+
+/// **The base's conditions beside today's**, for the setup page's table (protocol.md, "The
+/// base"): an `item condition code=<code> today=<value> base=<value>` line for each condition
+/// either side knows, in [`Conditions`]' order, `code` the warning the check gives when the two
+/// differ and `-` for a side not known; none unless the draft names a base whose conditions are
+/// read. Each value is the one compared: the dates as days at `utc_offset_min` east of UTC,
+/// `YYYY-MM-DD`; today's room measured, else typed; the room as the warning words it, the supply
+/// in whole mV; a text one word, its spaces as `%20` ([`members::line_value`]).
+pub fn condition_lines(setup: &Setup, board: &Board, utc_offset_min: i32) -> Vec<String> {
+    let base = match (&setup.base, &board.base) {
+        (Some(_), Some(BaseConditions::Read(base))) => base,
+        _ => return Vec::new(),
+    };
+    let today = &board.today;
+    // Each condition's code and its two sides, each a text or `None` where it is not known.
+    let sides = [
+        (
+            "base_date",
+            day(today.date_unix_ms, utc_offset_min),
+            day(base.date_unix_ms, utc_offset_min),
+        ),
+        (
+            "base_room",
+            shown(today_room_c(setup, board), short),
+            shown(base.room_temperature_c, short),
+        ),
+        (
+            "base_supply",
+            shown(today.supply_rest_mv, whole),
+            shown(base.supply_rest_mv, whole),
+        ),
+        (
+            "base_firmware",
+            one_word(&today.firmware),
+            one_word(&base.firmware),
+        ),
+        (
+            "base_pole_pairs",
+            printed(today.pole_pairs),
+            printed(base.pole_pairs),
+        ),
+        ("base_kv", printed(today.kv), printed(base.kv)),
+        (
+            "base_esc_settings",
+            one_word(&today.esc_settings),
+            one_word(&base.esc_settings),
+        ),
+        (
+            "base_esc_rpm_range",
+            one_word(&today.esc_rpm_range),
+            one_word(&base.esc_rpm_range),
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (code, today_side, base_side) in sides {
+        // Neither side knows it -- the ESC's RPM range, which no member holds: nothing to show.
+        if today_side.is_none() && base_side.is_none() {
+            continue;
+        }
+        lines.push(format!(
+            "item condition code={code} today={} base={}",
+            dash_for_none(today_side),
+            dash_for_none(base_side)
+        ));
+    }
+    lines
+}
+
+/// **A moment's day**, `YYYY-MM-DD`, at `utc_offset_min` east of UTC; `None` for none.
+fn day(unix_ms: Option<i64>, utc_offset_min: i32) -> Option<String> {
+    let unix_ms = match unix_ms {
+        Some(unix_ms) => unix_ms,
+        None => return None,
+    };
+    // A clock set to that moment at the board's microsecond 0 dates it as files.rs dates any.
+    let clock = Clock {
+        set_time_us: 0,
+        unix_ms,
+        utc_offset_min,
+        by: String::new(),
+    };
+    let local = files::local_time(&clock, 0);
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        local.year, local.month, local.day
+    ))
+}
+
+/// **A number as `show` words it**, or `None` for none. `show: fn(f32) -> String` is a plain
+/// function passed in as a value: [`short`] or [`whole`].
+fn shown(value: Option<f32>, show: fn(f32) -> String) -> Option<String> {
+    match value {
+        Some(value) => Some(show(value)),
+        None => None,
+    }
+}
+
+/// **A value as Rust prints it**, or `None` for none: a count, or kv as the shortest text that
+/// reads back as the same `f32`.
+fn printed<T: Display>(value: Option<T>) -> Option<String> {
+    match value {
+        Some(value) => Some(format!("{value}")),
+        None => None,
+    }
+}
+
+/// **A text as one word of a line**, its spaces as `%20`, or `None` for none.
+fn one_word(text: &Option<String>) -> Option<String> {
+    match text {
+        Some(text) => Some(members::line_value(text)),
+        None => None,
+    }
+}
+
+/// A side's text, or `-`, a line's "no value".
+fn dash_for_none(side: Option<String>) -> String {
+    match side {
+        Some(text) => text,
+        None => "-".to_string(),
     }
 }
 

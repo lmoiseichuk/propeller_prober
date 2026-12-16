@@ -24,9 +24,10 @@
 //!
 //! **Dates come from the board's clock** (protocol.md, "config.json", `clock`): the first `time`
 //! line said that the board's microsecond `set_time_us` was the wall time `unix_ms`, so any
-//! moment since boot is dated by adding the microseconds between. The calendar arithmetic is
-//! Howard Hinnant's, which he gave to the public domain, written here again so that the crate
-//! needs nothing beyond std.
+//! moment since boot is dated by adding the microseconds between; a moment so written is read back
+//! to Unix milliseconds ([`unix_ms_from_iso_8601`]), as the check dates a base by its `started`.
+//! The calendar arithmetic is Howard Hinnant's, both ways, which he gave to the public domain,
+//! written here again so that the crate needs nothing beyond std.
 
 use crate::plan::{AUDIO_BYTES_PER_SECOND, WAV_HEADER_BYTES};
 use crate::types::{
@@ -82,6 +83,9 @@ pub struct LocalTime {
 /// Seconds in a day.
 const SECONDS_PER_DAY: i64 = 86_400;
 
+/// The bytes of an ISO 8601 moment's date and time, `YYYY-MM-DDTHH:MM:SS`, before its zone.
+const MOMENT_BYTES: usize = 19;
+
 /// **The local time at `now_us`**, from the board's dated clock.
 ///
 /// The wall time is the clock's `unix_ms` moved on by the microseconds since `set_time_us`; a
@@ -131,6 +135,99 @@ pub fn iso_8601(clock: &Clock, now_us: i64) -> String {
     )
 }
 
+/// **A moment in ISO 8601 with its offset, back to Unix milliseconds**: what [`iso_8601`] writes,
+/// `2026-12-06T15:12:31+01:00`, or with `Z` for UTC, as another tool may write it; `None` for any
+/// other text, and for a date or a time the calendar and the clock do not have, as a damaged file
+/// may hold. The offset is taken off, so that two moments compare whatever zone each was written
+/// in: `2026-12-06T15:12:31+01:00` and `2026-12-06T09:12:31-05:00` are one moment.
+pub fn unix_ms_from_iso_8601(text: &str) -> Option<i64> {
+    // **Bytes, not characters**: every byte of the form is ASCII, and a character beyond ASCII,
+    // never one of them, then fails the test of the byte it stands on rather than being misread.
+    let bytes = text.as_bytes();
+    if bytes.len() < MOMENT_BYTES {
+        return None;
+    }
+    // `split_at` cuts the slice in two at a place: the date and time, then the zone after them.
+    let (moment, zone) = bytes.split_at(MOMENT_BYTES);
+    let offset_min = match zone_offset_min(zone) {
+        Some(offset_min) => offset_min,
+        None => return None,
+    };
+    // `YYYY-MM-DDTHH:MM:SS`: each separator at its place, then digits between them.
+    for (place, separator) in [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')] {
+        if moment[place] != separator {
+            return None;
+        }
+    }
+    let mut numbers = [0i64; 6];
+    let places = [(0, 4), (5, 7), (8, 10), (11, 13), (14, 16), (17, 19)];
+    // `enumerate` hands out each place with its index, which is the number's in `numbers`.
+    for (index, (start, end)) in places.into_iter().enumerate() {
+        numbers[index] = match digits(&moment[start..end]) {
+            Some(number) => number,
+            None => return None,
+        };
+    }
+    // An array pattern takes the six numbers apart into names, in order.
+    let [year, month, day, hour, minute, second] = numbers;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    // **A date the calendar does not have** -- month 13, day 0, 31 November, 29 February in a
+    // year that is not a leap year -- counts on into another one: dated back, the days give that
+    // other date, which is how it is told apart, with no table of the months' lengths.
+    let days = days_from_civil(year, month, day);
+    if civil_from_days(days) != (year as i32, month as u32, day as u32) {
+        return None;
+    }
+    let local_s = days * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second;
+    // The offset is how far east of UTC the local time runs: taken off, the moment is UTC's.
+    let unix_s = local_s - offset_min * 60;
+    Some(unix_s * 1000)
+}
+
+/// **The zone after an ISO 8601 moment, in minutes east of UTC**: `Z` is 0, `+01:00` 60,
+/// `-05:00` −300; `None` for anything else.
+fn zone_offset_min(zone: &[u8]) -> Option<i64> {
+    // **Slice patterns** take a slice apart by its places: `[b'Z']` is exactly one byte, a `Z`;
+    // the second names each of six bytes, the colon's place written as the byte it must be.
+    let (sign, hours, minutes) = match zone {
+        [b'Z'] => return Some(0),
+        [sign, hour_tens, hour_ones, b':', minute_tens, minute_ones] => (
+            *sign,
+            digits(&[*hour_tens, *hour_ones]),
+            digits(&[*minute_tens, *minute_ones]),
+        ),
+        _ => return None,
+    };
+    let offset_min = match (hours, minutes) {
+        (Some(hours), Some(minutes)) if minutes <= 59 => hours * 60 + minutes,
+        _ => return None,
+    };
+    match sign {
+        b'+' => Some(offset_min),
+        b'-' => Some(-offset_min),
+        _ => None,
+    }
+}
+
+/// **ASCII digits as a whole number**; `None` for no digit or any other byte, a sign included,
+/// which `str::parse` would take.
+fn digits(bytes: &[u8]) -> Option<i64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut number: i64 = 0;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        // `byte - b'0'` is the digit's value: the ASCII digits are ten bytes in a row.
+        number = number * 10 + i64::from(byte - b'0');
+    }
+    Some(number)
+}
+
 /// **Days since 1970-01-01 to a civil date**, (year, month, day): Howard Hinnant's
 /// `civil_from_days` ("chrono-Compatible Low-Level Date Algorithms", public domain). It counts
 /// each year from March, so that the leap day is the last day of the year and no month needs a
@@ -160,6 +257,31 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
             false => 0,
         };
     (year as i32, month as u32, day as u32)
+}
+
+/// **A civil date to days since 1970-01-01**: Howard Hinnant's `days_from_civil`, the inverse of
+/// [`civil_from_days`], from the same paper. The year is counted from March here too, so that
+/// February's leap day falls at its end, and the days before an era's year are its years' 365
+/// each, with a leap day every 4 years but not every 100.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    // January and February belong to the year that began the March before.
+    let year = match month <= 2 {
+        true => year - 1,
+        false => year,
+    };
+    // `div_euclid` and `rem_euclid` round towards the past, so a year before 0 is in the era
+    // before, as in `civil_from_days`.
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    // Months from March, 0 to 11: 153 days make five months of 31, 30, 31, 30, 31.
+    let month_from_march = match month > 2 {
+        true => month - 3,
+        false => month + 9,
+    };
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    // Days from 0000-03-01, the start of an era, to 1970-01-01, taken off.
+    era * 146_097 + day_of_era - 719_468
 }
 
 // --- names ----------------------------------------------------------------------------------------

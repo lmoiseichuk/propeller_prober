@@ -62,6 +62,10 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Mutex, MutexGuard};
 
+// The fixed buses, in `POSITIONS`' order: the top on bus 1, the plane on 0, the
+// bottom on 2, as pinmap.md wires the sockets. Beside the members they stand in
+// for (crates/experiment's members.rs), where config.json's are read too.
+use experiment::members::FIXED_BUSES;
 use experiment::{Position, RecordingsBack, SoundLevel, VibrationSummary};
 
 use crate::display::{self, Shown};
@@ -113,12 +117,6 @@ fn warm_start(ready: &[(&'static str, usize)], wanted_us: i64, now_us: i64) -> i
     start_us
 }
 
-/// **The fixed buses**, in [`POSITIONS`]' order: the top on bus 1, the plane on
-/// 0, the bottom on 2, as pinmap.md wires the sockets and config.json's
-/// defaults name them. In use until the card's config.json is read, and while
-/// its `microphone_buses` cannot be taken (console.rs says why).
-pub const FIXED_BUSES: [usize; 3] = [1, 0, 2];
-
 /// **Each position's bus and offset in use**, in [`POSITIONS`]' order.
 #[derive(Clone, Copy)]
 struct InUse {
@@ -128,10 +126,10 @@ struct InUse {
 
 /// **The buses and offsets in use**, set by the console from its copy of
 /// config.json ([`use_microphones`]) and read wherever a position meets its bus:
-/// the recordings, the status line's levels, `listen`, the probe. A `Mutex`
-/// around plain numbers, as readings.rs keeps its shared values, so that no
-/// reader ever sees half a change; the main loop alone takes it, and only for
-/// a copy.
+/// the recordings, the status line's levels, `listen`, the probe; the fixed
+/// buses and 0 dB until then. A `Mutex` around plain numbers, as readings.rs
+/// keeps its shared values, so that no reader ever sees half a change; the
+/// main loop alone takes it, and only for a copy.
 static IN_USE: Mutex<InUse> = Mutex::new(InUse { buses: FIXED_BUSES, offsets_db: [0.0; 3] });
 
 /// The lock, taken even when poisoned: plain numbers, which a panic cannot

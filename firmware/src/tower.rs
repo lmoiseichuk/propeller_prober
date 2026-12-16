@@ -75,6 +75,10 @@ use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::sys::EspError;
 
+// The sensor's axes in the stand's, the rule config.json's text is read by, and stand.md's set:
+// crates/experiment's axes.rs, where `cargo test` runs them on the desktop.
+use experiment::axes::{Axes, FIXED_AXES};
+
 use crate::drivers::bus::{self, Owner};
 use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
@@ -500,87 +504,12 @@ pub fn next_read_due(grid: Grid, after_us: i64) -> i64 {
 
 // --- the stand's axes -------------------------------------------------------------
 
-/// **The sensor's axes in the stand's**: for each of the stand's x, y and z,
-/// the sensor's axis and whether it is turned round.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Axes {
-    source: [usize; 3],
-    negate: [bool; 3],
-}
-
-impl Axes {
-    /// From config.json's form, `-x,y,-z`: three words, each a sensor axis
-    /// once, a `-` before one turned round. `None` for anything else.
-    pub fn parse(text: &str) -> Option<Axes> {
-        let words: Vec<&str> = text.split(',').map(str::trim).collect();
-        if words.len() != 3 {
-            return None;
-        }
-        let mut source = [0usize; 3];
-        let mut negate = [false; 3];
-        let mut used = [false; 3];
-        for (index, word) in words.iter().enumerate() {
-            let (turned, axis) = match word.strip_prefix('-') {
-                Some(axis) => (true, axis),
-                None => (false, *word),
-            };
-            let sensor = match axis {
-                "x" => 0,
-                "y" => 1,
-                "z" => 2,
-                _ => return None,
-            };
-            if used[sensor] {
-                return None;
-            }
-            used[sensor] = true;
-            source[index] = sensor;
-            negate[index] = turned;
-        }
-        Some(Axes { source, negate })
-    }
-
-    /// **The axes in config.json's form**, `-x,y,-z`, as crates/experiment's
-    /// members.rs keeps a typed set, with no spaces: for each of the stand's
-    /// axes, the sensor's axis along it, `-` before one turned round. Retry by
-    /// id compares the axes in use with an experiment's in this form, and
-    /// names both.
-    pub fn text(&self) -> String {
-        let names = ["x", "y", "z"];
-        let mut words = Vec::new();
-        for index in 0..3 {
-            let mark = match self.negate[index] {
-                true => "-",
-                false => "",
-            };
-            words.push(format!("{mark}{}", names[self.source[index]]));
-        }
-        words.join(",")
-    }
-
-    /// **A sample in the stand's axes.** −32,768 turned round would not fit
-    /// an `i16`: `saturating_neg` makes it 32,767, as full scale it was.
-    pub fn stand(&self, sensor: [i16; 3]) -> [i16; 3] {
-        let mut stand = [0i16; 3];
-        for index in 0..3 {
-            let value = sensor[self.source[index]];
-            stand[index] = match self.negate[index] {
-                true => value.saturating_neg(),
-                false => value,
-            };
-        }
-        stand
-    }
-}
-
-/// **The vibration sensor's axes as stand.md mounts it**, `-x,y,-z`: its x and
-/// z turned round, its y the stand's. In use until the card's config.json is
-/// read, and while its `stand.vibration_axes` cannot be taken (console.rs says
-/// why).
-pub const FIXED_AXES: Axes = Axes { source: [0, 1, 2], negate: [true, false, true] };
-
 /// **The axes in use**: config.json's `stand.vibration_axes`, set by the console
-/// from its copy ([`use_axes`]), read by the thread as each recording begins.
+/// from its copy ([`use_axes`]), read by the thread as each recording begins;
+/// stand.md's, [`FIXED_AXES`], until the card's config.json is read, and while
+/// that member cannot be taken (console.rs says why). The type, its rule and
+/// [`Axes::stand`], which turns each sample into the stand's axes, are
+/// crates/experiment's.
 static AXES: Mutex<Axes> = Mutex::new(FIXED_AXES);
 
 /// **The axes from now on**: the next recording is written in them. They change
@@ -2243,26 +2172,6 @@ mod tests {
         let first = lines.take(sums, VibrationSums::new());
         assert!(first.wake_pa.is_some());
         assert!(lines.take(sums, VibrationSums::new()).wake_pa.is_none());
-    }
-
-    // --- the stand's axes ---
-
-    /// **`-x,y,-z`**: the stand's x is the sensor's turned round, y as it is,
-    /// z turned round; −32,768 turned round saturates; the text back in
-    /// config.json's form, its spaces gone.
-    #[test]
-    fn the_stands_axes() {
-        let axes = Axes::parse("-x,y,-z").expect("valid");
-        assert_eq!(axes, FIXED_AXES);
-        assert_eq!(axes.stand([100, 200, -2048]), [-100, 200, 2048]);
-        assert_eq!(axes.stand([i16::MIN, 0, 0]), [i16::MAX, 0, 0]);
-        assert_eq!(FIXED_AXES.text(), "-x,y,-z");
-        let swapped = Axes::parse("y, -x, z").expect("valid");
-        assert_eq!(swapped.stand([1, 2, 3]), [2, -1, 3]);
-        assert_eq!(swapped.text(), "y,-x,z");
-        assert_eq!(Axes::parse("x,x,z"), None);
-        assert_eq!(Axes::parse("x,y"), None);
-        assert_eq!(Axes::parse("x,y,w"), None);
     }
 
     /// **The file's size**: 512 + 8 a frame; protocol.md's 150,912 bytes for

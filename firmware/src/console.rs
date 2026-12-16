@@ -36,6 +36,9 @@ use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
+// stand.md's axes, which the vibration files are written in while config.json's cannot be taken
+// (crates/experiment's axes.rs), named by the `config` warning that says so.
+use experiment::axes::FIXED_AXES;
 use experiment::members;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
@@ -1714,7 +1717,7 @@ impl Stand {
         let microphones_before = recorder::microphones_in_use();
         if said.buses() {
             if let Some(why) = &taken.buses_refusal {
-                let fixed = recorder::FIXED_BUSES;
+                let fixed = members::FIXED_BUSES;
                 lines::warning(
                     "config",
                     &format!("{why}: the fixed buses in use, top on bus {}, plane on {}, bottom on {}", fixed[0], fixed[1], fixed[2]),
@@ -1736,7 +1739,8 @@ impl Stand {
         }
         if said.axes() {
             if let Some(why) = &taken.axes_refusal {
-                lines::warning("config", &format!("{why}: the vibration files written in -x,y,-z, as stand.md mounts the sensor"));
+                let fixed = FIXED_AXES.text();
+                lines::warning("config", &format!("{why}: the vibration files written in {fixed}, as stand.md mounts the sensor"));
             }
         }
         tower::use_axes(taken.axes);

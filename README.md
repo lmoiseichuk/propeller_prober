@@ -154,8 +154,12 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
 with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
-draws the same on the board and in a desktop preview. The shared pieces come from the `garden`
-submodule: clone with `--recurse-submodules`, or run `git submodule update --init`.
+draws the same on the board and in a desktop preview. Two of the firmware's files that need no
+ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs and
+parameters.rs there as they are, and checks config.json's rules -- the buses, offsets and axes an
+experiment's config.json records, read back as Retry by id reads them, the defaults a `save`
+writes, and `config set`'s writer. The shared pieces come from the `garden` submodule: clone with
+`--recurse-submodules`, or run `git submodule update --init`.
 
 ```
 tools/flash.sh <port>                    # build, then write the bootloader, the table and the app
@@ -164,6 +168,7 @@ telnet 192.168.71.1                      # the same console over the stand's Wi-
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
+cd crates/firmware_host && cargo test    # the firmware's config.rs on the desktop: config.json's rules
 tools/analyze.py <pack.zip|folder|wav> ... --out analysis   # the host's analysis: report.html, CSV, JSON
 cd tools && python3 -B -m unittest test_analyze             # the analyzer, on fake_experiment.py's runs
 ```

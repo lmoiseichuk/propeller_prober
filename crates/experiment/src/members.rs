@@ -21,15 +21,18 @@
 //! no leading zero but the one before a point, no point without a digit after it.
 //!
 //! **Three members the board reads itself**: `microphone_buses`, which puts each position's
-//! microphone on its I2S bus ([`microphone_buses`] holds the three to the rule that they differ);
+//! microphone on its I2S bus ([`microphone_buses`] holds the three to the rule that they differ,
+//! and [`FIXED_BUSES`] stand in for them where they cannot be taken);
 //! `calibration.microphone_offsets_db`, taken off each microphone's levels; and
-//! `stand.vibration_axes`, the axes the vibration files are written in. The others are kept for
-//! the analyzer and the setup's check, or for the record. **An interrupted experiment resumes only
-//! with the three it ran with** ([`InUse`], [`resume_refusal`]): Retry by id compares them.
+//! `stand.vibration_axes`, the axes the vibration files are written in, read by axes.rs's rule
+//! ([`crate::axes`]). The others are kept for the analyzer and the setup's check, or for the
+//! record. **An interrupted experiment resumes only with the three it ran with** ([`InUse`],
+//! [`resume_refusal`]): Retry by id compares them.
 //!
 //! **A value as the lines carry it** ([`line_value`]): one word, as a field in the middle of a
 //! line must be, so a text's spaces go as `%20`; the device page puts them back.
 
+use crate::axes::{Axes, Refused};
 use crate::types::Position;
 
 /// The text that clears a member, and the value a line shows for none.
@@ -365,11 +368,20 @@ pub fn check(name: &str, text: &str) -> Result<Value, String> {
     }
 }
 
+/// **The fixed buses**, in [`Position::ALL`]'s order: the top microphone on bus 1, the plane on 0,
+/// the bottom on 2, as pinmap.md wires the sockets and config.json's defaults name them. The board
+/// records on them until the card's config.json is read, and whenever its `microphone_buses`
+/// cannot be taken ([`microphone_buses`] says why, for the board's `config` warning). A bus is a
+/// `usize`, as the firmware indexes its buses with it.
+///
+/// [`Position::ALL`]: crate::types::Position::ALL
+pub const FIXED_BUSES: [usize; 3] = [1, 0, 2];
+
 /// **The three microphones' buses as the board takes them**, in [`Position::ALL`]'s order: each
 /// position's value as config.json holds it -- its text, `None` for a member missing or null --
 /// checked as `config set` checks it, and the three all different, as two microphones cannot
 /// share a bus here: each is wired to the left slot of its own. `Err` says why not, for the
-/// `config` warning that the board then records on its fixed buses.
+/// `config` warning that the board then records on its fixed buses ([`FIXED_BUSES`]).
 ///
 /// [`Position::ALL`]: crate::types::Position::ALL
 pub fn microphone_buses(stored: [Option<&str>; 3]) -> Result<[u8; 3], String> {
@@ -408,9 +420,10 @@ pub fn microphone_buses(stored: [Option<&str>; 3]) -> Result<[u8; 3], String> {
 
 /// **The three members the board reads itself, as it records with them**: each position's I2S bus
 /// and its offset from the swap test, in dB, both in [`Position::ALL`]'s order, and the vibration
-/// sensor's axes in the form [`check`] keeps them, `-x,y,-z` -- each after the board's own
-/// fallback where config.json's cannot be taken: the fixed buses, 0 dB, the axes as stand.md
-/// mounts the sensor. A bus is a `usize`, as the firmware indexes its buses with it.
+/// sensor's axes in the form [`check`] keeps them, `-x,y,-z` ([`Axes::text`]) -- each after the
+/// board's own fallback where config.json's cannot be taken: the fixed buses ([`FIXED_BUSES`]),
+/// 0 dB, the axes as stand.md mounts the sensor ([`crate::axes::FIXED_AXES`]). A bus is a
+/// `usize`, as the firmware indexes its buses with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InUse {
     pub buses: [usize; 3],
@@ -776,64 +789,21 @@ fn check_word(name: &str, text: &str, longest: usize) -> Result<Value, String> {
     Ok(Value::Text(text.to_string()))
 }
 
-/// **The vibration sensor's axes in the stand's** (stand.md, "The holder, the cell and the
-/// support"): for the
-/// stand's x, y and z in turn, the sensor's axis that lies along it, `-` before one that points
-/// the other way. Each sensor axis once, and **a right-handed set**: the sensor's axes are
-/// right-handed, and so are the stand's, so the turn between them is a rotation, whose matrix has
-/// a determinant of +1 -- here the sign of the axes' order (+1 for an even number of swaps from
-/// `x,y,z`) times one −1 for each axis turned round. `-x,y,-z` is +1; `x,y,-z` is −1, a mirror,
-/// which no mounting gives, so a typing mistake. Kept with no spaces: `-x,y,-z`.
+/// **The vibration sensor's axes in the stand's**, by axes.rs's rule ([`Axes::read`]), the one
+/// the board reads them by too: x, y and z each once, a `-` before one turned round, and a
+/// right-handed set. Kept as [`Axes::text`] writes them, with no spaces: `-x,y,-z`. The refusal
+/// says which was missed, the form or the hand, as the operator mends them differently.
 fn check_axes(name: &str, text: &str) -> Result<Value, String> {
-    let form = format!("{name} takes x, y and z each once, separated by commas, a - before one turned round, or - to clear it");
-    let parts: Vec<&str> = text.split(',').collect();
-    if parts.len() != 3 {
-        return Err(format!("{form}, not {}", typed(text)));
-    }
-    let mut used = [false; 3];
-    let mut order = [0usize; 3];
-    let mut sign = 1i32;
-    let mut kept = Vec::new();
-    for (index, part) in parts.iter().enumerate() {
-        let part = part.trim();
-        let (turned, axis) = match part.strip_prefix('-') {
-            Some(axis) => (true, axis),
-            None => (false, part),
-        };
-        let sensor = match axis {
-            "x" => 0,
-            "y" => 1,
-            "z" => 2,
-            _ => return Err(format!("{form}, not {}", typed(text))),
-        };
-        if used[sensor] {
-            return Err(format!("{form}, not {}", typed(text)));
-        }
-        used[sensor] = true;
-        order[index] = sensor;
-        if turned {
-            sign = -sign;
-        }
-        let mark = match turned {
-            true => "-",
-            false => "",
-        };
-        kept.push(format!("{mark}{axis}"));
-    }
-    // The order's sign: each pair out of order is one swap.
-    for first in 0..3 {
-        for second in first + 1..3 {
-            if order[first] > order[second] {
-                sign = -sign;
-            }
-        }
-    }
-    if sign != 1 {
-        return Err(format!(
+    match Axes::read(text) {
+        Ok(axes) => Ok(Value::Text(axes.text())),
+        Err(Refused::NotTheForm) => Err(format!(
+            "{name} takes x, y and z each once, separated by commas, a - before one turned round, or - to clear it, not {}",
+            typed(text)
+        )),
+        Err(Refused::LeftHanded) => Err(format!(
             "{name} takes a right-handed set, and {text} is left-handed, a mirror: turn one axis round, or swap two"
-        ));
+        )),
     }
-    Ok(Value::Text(kept.join(",")))
 }
 
 /// **1 to `most` numbers from `lowest` to `highest`, separated by commas**, each in JSON's form

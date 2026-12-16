@@ -1,0 +1,5 @@
+# The firmware's modules build and test on the desktop with the stable toolchain, as
+# crates/experiment does. The firmware's own pin, a nightly in firmware/rust-toolchain.toml, applies
+# to builds started in firmware/ and never to `cargo test` run here.
+[toolchain]
+channel = "stable"

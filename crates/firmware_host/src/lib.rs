@@ -1,0 +1,131 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **The firmware's modules that need no ESP-IDF, built and tested on the host.** The firmware
+//! builds for the ESP32-P4 alone, and its `#[cfg(test)]` modules have nothing to run them there,
+//! so a rule in one of its files that touches no peripheral and no ESP-IDF would go untested --
+//! config.json's, in config.rs, among them: what an experiment's config.json records of the
+//! members the board reads itself, and `config set`'s writer. This crate compiles two such files,
+//! firmware/src/config.rs and firmware/src/parameters.rs, on the desktop, and tests/config.rs runs
+//! config.rs's rules there. Nothing here goes into the board's image.
+//!
+//! ## `#[path]`: the firmware's own files, not copies
+//!
+//! `mod config;` makes rustc read src/config.rs; `#[path = "..."]` names another file instead,
+//! relative to the folder of the file that declares the module, here src/. So `crate::config` in
+//! this crate *is* firmware/src/config.rs, compiled a second time, for the host: no copy that
+//! could drift from it, and a change there is tested here at the next `cargo test`. The paths are
+//! relative, so they hold in any clone of the repository.
+//!
+//! The two files' own `use crate::...` lines then find what they need in this crate:
+//! `crate::parameters` is firmware/src/parameters.rs, included the same way, and
+//! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
+//! else they use comes from crates/experiment, as it does in the firmware.
+
+// **The firmware's style, which Clippy would fold**: config.rs and parameters.rs spell out an
+// `Option`'s and a `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`,
+// `ok()` or `?`, as crates/experiment does (its src/lib.rs says why), and `Parameters::new` builds
+// protocol.md's defaults with no `Default` beside it, which nothing asks for. Here, where Clippy
+// lints the two files, the lints that push the other way are allowed for the whole crate: the
+// experiment crate's list, and `new_without_default`.
+#![allow(
+    clippy::manual_unwrap_or,
+    clippy::manual_unwrap_or_default,
+    clippy::manual_map,
+    clippy::manual_ok_err,
+    clippy::question_mark,
+    clippy::match_like_matches_macro,
+    clippy::manual_find,
+    clippy::new_without_default
+)]
+
+// `#[rustfmt::skip]` keeps `cargo fmt` here out of the two files: rustfmt follows a `#[path]` into
+// the file it names, and these keep the firmware's own formatting, which is not this crate's.
+#[rustfmt::skip]
+#[path = "../../../firmware/src/parameters.rs"]
+pub mod parameters;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/config.rs"]
+pub mod config;
+
+/// **The firmware's drivers, as far as config.rs reaches into them**: the card's paths alone.
+pub mod drivers {
+    /// **The card, stood in for by a folder**: where the firmware's card.rs answers a file's path
+    /// on the microSD card, mounted at `/card`, [`path`](card::path) answers it in a folder of the
+    /// test's own under the system's temporary folder, which
+    /// [`TestCard::new`](card::TestCard::new) makes. A test that reads or writes the card holds a
+    /// `TestCard` while it runs.
+    pub mod card {
+        use std::cell::RefCell;
+        use std::fs;
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // `thread_local!` gives each thread its own `FOLDER`. The test harness runs each test on
+        // a thread of its own, so each test's card is its own while tests run side by side, and
+        // config.rs, which calls `path` on the test's thread, never sees another's. `RefCell`
+        // lets the one thread change the value through a shared reference, its borrows checked
+        // as it runs; `const { ... }` builds the first value at compile time.
+        thread_local! {
+            static FOLDER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        }
+
+        /// How many cards this run has made: each folder's name carries the next, so that no two
+        /// tests share one, whatever names they give.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+
+        /// **A card of the test's own**: an empty folder, the card of every path this thread asks
+        /// for while it is held, removed when it is dropped -- at the test's end, a failing one's
+        /// too, as a panic unwinds through it.
+        pub struct TestCard {
+            folder: PathBuf,
+        }
+
+        impl TestCard {
+            /// An empty folder under the system's temporary folder, named after this run, the
+            /// card's number and the test, made this thread's card.
+            pub fn new(test: &str) -> TestCard {
+                // `fetch_add` answers the count before its addition, in one step no other thread
+                // can split.
+                let number = MADE.fetch_add(1, Ordering::Relaxed);
+                let name = format!("firmware_host_{}_{number}_{test}", std::process::id());
+                let folder = std::env::temp_dir().join(name);
+                // A folder left by an earlier run of the same process number goes first; none
+                // there is no error, so the answer is let go.
+                let _ = fs::remove_dir_all(&folder);
+                if let Err(error) = fs::create_dir_all(&folder) {
+                    panic!("{} not made: {error}", folder.display());
+                }
+                FOLDER.with(|current| *current.borrow_mut() = Some(folder.clone()));
+                TestCard { folder }
+            }
+
+            /// A file's path on this card, for a test to put a file there or read one back.
+            pub fn file(&self, relative: &str) -> PathBuf {
+                self.folder.join(relative)
+            }
+        }
+
+        // `Drop` runs when the value goes out of scope, a panic's unwinding included: the card
+        // is let go and its folder removed, whatever the test ended with.
+        impl Drop for TestCard {
+            fn drop(&mut self) {
+                FOLDER.with(|current| *current.borrow_mut() = None);
+                let _ = fs::remove_dir_all(&self.folder);
+            }
+        }
+
+        /// **A file's path on the card**, as the firmware's `card::path` answers
+        /// `/card/<relative>`: here in the folder of the [`TestCard`] this thread holds. A path
+        /// asked for with none held is a test's mistake, and panics, rather than reach a folder
+        /// some other test may be writing.
+        pub fn path(relative: &str) -> String {
+            // `borrow` answers a guard that reads the `Option` inside the `RefCell`; `&*` makes
+            // it a plain reference to it, for `match` to look into.
+            FOLDER.with(|current| match &*current.borrow() {
+                Some(folder) => format!("{}/{relative}", folder.display()),
+                None => panic!("no TestCard held: card::path({relative}) has no card to answer on"),
+            })
+        }
+    }
+}

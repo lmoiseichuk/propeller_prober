@@ -1,0 +1,16 @@
+[package]
+name = "firmware_host"
+version = "0.1.0"
+authors = ["Leonid Moiseichuk"]
+edition = "2021"
+license = "MIT"
+description = "propeller_prober's firmware modules that need no ESP-IDF, built and tested on the host: firmware/src/config.rs and parameters.rs as they are, a folder standing in for the card"
+
+# **A test crate, and nothing else.** src/lib.rs compiles the firmware's config.rs and
+# parameters.rs from firmware/src by relative `#[path]`, and tests/config.rs runs config.rs's rules
+# on the desktop. The firmware never depends on it: the board's image is built in firmware/, for
+# the ESP32-P4 alone, as its .cargo/config.toml says, and this crate lives outside that folder and
+# builds for the host.
+[dependencies]
+# The experiment's rules, which config.rs and parameters.rs use as they do in the firmware.
+experiment = { path = "../experiment" }

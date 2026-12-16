@@ -18,7 +18,7 @@ and `cargo fmt --check` pass with the stable toolchain.
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
 | B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs, tests/supply.rs |
 | C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
-| D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/banner.rs |
+| D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/axes.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/axes.rs, tests/banner.rs |
 | shared | Cargo.toml, rust-toolchain.toml, src/lib.rs, src/types.rs, API.md | tests/types.rs, tests/fixtures/mod.rs |
 
 **The interface is held still by the tests.** The shared types, the module list and the
@@ -95,7 +95,8 @@ or one more than 10 % from the one config.json kept (`supply::kept_voltage_mv`: 
 `supply.voltage_mv`, or an older file's `setting_v` × 1000), and while `members::resume_refusal`
 says the buses, offsets or axes the board records with differ from those its config.json says it ran
 with (each a `members::InUse`: the firmware's recorder.rs and tower.rs give the ones in use, and
-config.rs reads the experiment's by the board's own rule, fallbacks and all), and begins a
+config.rs reads the experiment's by the board's own rule, fallbacks and all --
+`members::FIXED_BUSES`, 0 dB, `axes::FIXED_AXES`), and begins a
 `Sequence` with `resume` (its `progress`), its `stops`, its `weighed_mass_g`, that voltage and its
 whole `room_noise`, its parameters' `microphones` cut to the positions config.json's `microphones`
 lists, so that one left out at the silence for reading only zeros stays out. It adds a
@@ -620,8 +621,9 @@ compares, as an experiment ran with them, with those in use.
 | `MEMBERS: [Member; 30]` | every member, in the board's order: `charger_current_ma.5`, `charger_current_ma.9`, `charger_current_ma.12`, `charger_current_ma.15`, `charger_current_ma.20`; `microphone_buses.top`, `microphone_buses.plane`, `microphone_buses.bottom`; `calibration.date`, `calibration.known_mass_g`, `calibration.averages_counts.empty`, `calibration.averages_counts.assembly`, `calibration.averages_counts.pan`, `calibration.averages_counts.weight`, `calibration.room_pressure_offset_pa`, `calibration.microphone_offsets_db.top`, `calibration.microphone_offsets_db.plane`, `calibration.microphone_offsets_db.bottom`; `motor.resistance_ohm`, `motor.runs_at_5_v`, `motor.lowest_steady_rpm`, `motor.pole_pairs_check`; `esc.firmware`, `esc.settings`; `stand.wake_radius_mm`, `stand.wake_height_mm`, `stand.vibration_axes`, `stand.modes_hz`, `stand.modes_date`; `parameters.kv_source` |
 | `enum Value { Null, Number(String), Text(String), List(Vec<String>) }`; `line(&self) -> String` | a value as config.json keeps it, which config.rs's writer renders: `null`; a number's text as typed, in JSON's form; a text; a list of numbers' texts; and the value as a line shows it, `line_value`'s |
 | `fn member(&str) -> Option<&'static Member>` | a member by its dotted name |
-| `fn check(name: &str, text: &str) -> Result<Value, String>` | `config set`'s check: the text trimmed, `-` clearing the member, else the member's form and range -- a number put into JSON's form (no `+`, no leading zero but the one before a point, `0.5` for `.5`, `5` for `5.`), a date the calendar has, the axes a right-handed set, a text printable ASCII without `"` or `\` -- or the refusal's words, which give the form and the range, for its `bad_argument` |
+| `fn check(name: &str, text: &str) -> Result<Value, String>` | `config set`'s check: the text trimmed, `-` clearing the member, else the member's form and range -- a number put into JSON's form (no `+`, no leading zero but the one before a point, `0.5` for `.5`, `5` for `5.`), a date the calendar has, the axes a right-handed set by axes.rs's rule (`Axes::read`), kept as `Axes::text` writes them, a text printable ASCII without `"` or `\` -- or the refusal's words, which give the form and the range, for its `bad_argument` |
 | `fn microphone_buses([Option<&str>; 3]) -> Result<[u8; 3], String>` | the three buses as the board takes them, from the values the file holds in `Position::ALL`'s order: each set, 0 to 2, all different; else why not, for the `config` warning that the board then records on its fixed buses |
+| `FIXED_BUSES: [usize; 3] = [1, 0, 2]` | the fixed buses, in `Position::ALL`'s order, as pinmap.md wires the sockets and config.json's defaults name them: the buses the board records on until config.json's `microphone_buses` is read, and whenever it cannot be taken |
 | `struct InUse { buses: [usize; 3], offsets_db: [f32; 3], axes: String }` | the three members the board reads itself as it records with them, after its fallbacks: each position's bus and offset in `Position::ALL`'s order, and the axes in the form `check` keeps, `-x,y,-z` |
 | `fn resume_refusal(ran_with: &InUse, in_use: &InUse) -> Option<String>` | Retry by id's refusal while the board records with other buses, offsets or axes than the experiment's config.json says it ran with: each one that differs named with both values, the buses first, then each offset by position, then the axes, and what to do; none when all three agree, an offset compared exactly |
 | `fn line_value(&str) -> String` | a value as a line carries it: one word, each space as `%20` and each `%` as `%25`, a character outside printable ASCII as `?`, an empty text `-` |
@@ -633,8 +635,32 @@ clearing every kind; numbers kept as typed, in JSON's form; each refusal's words
 `-x,y,-z` and `x,y,z` taken, `x,x,z` and `x,y` refused, the left-handed `x,y,-z` refused as a
 mirror; dates the calendar has, 2026-02-30 refused, the leap years; a text's characters and length;
 a list of one to eight numbers; an unknown name refused with the table's first names; the buses all
-different; Retry by id refused with other buses, offsets or axes, each named, and taken with the
-same; a value as a line carries it.
+different; the fixed buses pinmap.md's, and three the rule takes; Retry by id refused with other
+buses, offsets or axes, each named, and taken with the same; a value as a line carries it.
+
+### src/axes.rs (protocol.md, "config.json", "Vibration")
+
+The vibration sensor's axes in the stand's: for each of the stand's x, y and z, the sensor's axis
+along it and whether it is turned round. One rule reads config.json's text, `-x,y,-z`, for
+`config set`'s check (members.rs), and for the firmware's config.rs as it reads the device's
+config.json and an experiment's for Retry by id; the firmware's tower.rs keeps the axes in use and
+writes each vibration sample with `stand`.
+
+| Item | Meaning |
+|---|---|
+| `struct Axes` (private fields), `Clone`, `Copy`, `Debug`, `PartialEq` | a set of axes, right-handed whatever made it: only `read` and `FIXED_AXES` make one |
+| `enum Refused { NotTheForm, LeftHanded }` | why a text is not axes: not three words of x, y and z each once with an optional `-`, or a left-handed set, a mirror |
+| `Axes::read(&str) -> Result<Axes, Refused>` | the rule: three words separated by commas, each of x, y and z once, a `-` before one turned round, spaces around each word allowed, and a right-handed set -- the sign of the axes' order times −1 for each axis turned round is +1 |
+| `Axes::parse(&str) -> Option<Axes>` | the same rule, the axes alone: `None` for any text `read` refuses |
+| `text(&self) -> String` | the axes in config.json's form with no spaces, `-x,y,-z`, as `check` keeps a typed set and `InUse` compares them |
+| `stand(&self, [i16; 3]) -> [i16; 3]` | a sample in the stand's axes, −32,768 turned round saturating to 32,767 |
+| `FIXED_AXES: Axes` | `-x,y,-z`, as stand.md mounts the sensor: the axes the board writes in until config.json's `stand.vibration_axes` is read, and whenever it cannot be taken |
+
+Tests: stand.md's `-x,y,-z` read, written back and applied to a sample; spaces around each word
+taken, and gone from the text; a repeated axis, two words, four, an unknown letter, a capital, a
+`+`, nothing at all refused as not the form; a left-handed set refused as a mirror; `stand` on each
+axis, −32,768 saturating; and all 48 signed orders of x, y and z, each taken exactly when its
+matrix's determinant, worked by the rule of Sarrus, is +1, `config set`'s check agreeing on each.
 
 ### src/banner.rs (protocol.md, "A stop")
 
@@ -657,6 +683,7 @@ speed refused inside a run say what motor.rs answered and ask for no inspection.
 | record | window (`six_significant_digits`), files (`csv_field`, `redact`) |
 | files | record (the column tables, for README.txt) |
 | json | may take draft's field names and ranges to check a setup it reads back |
+| members | axes (`Axes::read`, `Axes::text`), for `stand.vibration_axes` |
 | sequence | points, plan (`remaining_s`), settle, turning, watch, window, record (`DwellLine::from_row`), files (`audio_path`, `vibration_path`), banner, supply (`VoltageGuard`, `Moved`) |
 | banner | supply (`STAND_MAX_MV`), for an arming refused for the supply |
 | tests/whole_run.rs | sequence, plant, and anything it checks a run against |

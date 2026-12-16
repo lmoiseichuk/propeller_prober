@@ -5,10 +5,11 @@
 //! gives them, every member taking a value at each end of its range and refusing one just
 //! outside, `-` clearing every kind, numbers kept as typed in JSON's form, the axes a right-handed
 //! set, dates the calendar has, an unknown name refused with the table's first names, the
-//! microphones' buses all different, Retry by id refused with other buses, offsets or axes than
-//! the experiment ran with, and a value as a line carries it.
+//! microphones' buses all different, the fixed buses pinmap.md's and taken by that rule, Retry by
+//! id refused with other buses, offsets or axes than the experiment ran with, and a value as a
+//! line carries it.
 
-use experiment::members::{self, InUse, Member, Takes, Value, CLEAR, MEMBERS};
+use experiment::members::{self, InUse, Member, Takes, Value, CLEAR, FIXED_BUSES, MEMBERS};
 
 /// `config set` of one member, as its value or its refusal's words.
 fn set(name: &str, text: &str) -> Result<Value, String> {
@@ -575,6 +576,21 @@ fn the_buses_are_three_and_all_different() {
     );
 }
 
+/// **The fixed buses**, which the board records on where `microphone_buses` cannot be taken: the top
+/// on bus 1, the plane on 0, the bottom on 2, as pinmap.md wires the sockets -- three buses the
+/// rule above takes, written as config.json's defaults write them.
+#[test]
+fn the_fixed_buses_are_pinmaps_and_the_rule_takes_them() {
+    assert_eq!(FIXED_BUSES, [1, 0, 2]);
+    let texts = [
+        FIXED_BUSES[0].to_string(),
+        FIXED_BUSES[1].to_string(),
+        FIXED_BUSES[2].to_string(),
+    ];
+    let taken = members::microphone_buses([Some(&texts[0]), Some(&texts[1]), Some(&texts[2])]);
+    assert_eq!(taken, Ok([1, 0, 2]));
+}
+
 /// **Retry by id with the members it ran with, and only with them**: the buses, the offsets and
 /// the axes the board records with now, against those the experiment's config.json says it ran
 /// with -- each after the board's fallbacks, which the firmware applies before asking. Each one
@@ -682,6 +698,7 @@ fn members_keeps_its_signatures() {
     let _: for<'a> fn([Option<&'a str>; 3]) -> Result<[u8; 3], String> = members::microphone_buses;
     let _: fn(&str) -> String = members::line_value;
     let _: fn(&InUse, &InUse) -> Option<String> = members::resume_refusal;
+    let _: [usize; 3] = FIXED_BUSES;
     let in_use = InUse {
         buses: [1, 0, 2],
         offsets_db: [0.0; 3],

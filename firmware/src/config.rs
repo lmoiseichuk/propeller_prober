@@ -56,20 +56,22 @@ use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 
+// The vibration sensor's axes in the stand's, the rule their text is read by, and stand.md's set,
+// the board's fallback for them (crates/experiment's axes.rs).
+use experiment::axes::{Axes, FIXED_AXES};
 // config.json's own members: their table, the check of a typed value, a value as a line carries
-// it, and the three the board reads itself as it records with them (crates/experiment's
-// members.rs).
-use experiment::members::{self, InUse, Value};
+// it, and the three the board reads itself as it records with them, with the fixed buses, the
+// board's fallback for the microphones' (crates/experiment's members.rs).
+use experiment::members::{self, InUse, Value, FIXED_BUSES};
 use experiment::Position;
 // The settings' match within 10 %, the same the screen and the label use (crates/experiment's
 // supply.rs): `charger_current_ma` is a table by setting.
 use experiment::supply::matching_setting;
 
+// The firmware's own, and nothing more, so that crates/firmware_host builds this file on the
+// desktop with a folder standing in for the card.
 use crate::drivers::card;
 use crate::parameters::Parameters;
-// The board's fallbacks for the members it reads itself: the fixed buses and stand.md's axes.
-use crate::recorder::FIXED_BUSES;
-use crate::tower::{Axes, FIXED_AXES};
 
 /// The file's name, at the card's root.
 pub const NAME: &str = "config.json";
@@ -472,18 +474,19 @@ impl Config {
 
     /// **The three members the board reads itself, as it takes them from
     /// this file**: the readers above, each fallback put in its place -- the
-    /// fixed buses (recorder.rs), 0 dB, stand.md's axes (tower.rs) -- with the
-    /// words of why beside it. One rule for the console's copy, whose values
-    /// the board records with, and for an experiment's own config.json, whose
-    /// values Retry by id compares with those.
+    /// fixed buses, 0 dB, stand.md's axes (crates/experiment's members.rs and
+    /// axes.rs) -- with the words of why beside it. One rule for the console's
+    /// copy, whose values the board records with, and for an experiment's own
+    /// config.json, whose values Retry by id compares with those.
     pub fn taken(&self) -> Taken {
         let (buses, buses_refusal) = match self.microphone_buses() {
             Ok(buses) => (buses, None),
             Err(why) => (FIXED_BUSES, Some(why)),
         };
         let (offsets_db, offsets_refusals) = self.microphone_offsets_db();
-        // The crate's check has held the text to the form `parse` reads, so it
-        // answers; were it ever `None`, the fixed axes would be used, and said.
+        // The crate's check has held the text to the rule `parse` reads by,
+        // axes.rs's one rule, so it answers; were it ever `None`, the fixed axes
+        // would be used, and said.
         let (axes, axes_refusal) = match self.vibration_axes() {
             Ok(text) => match Axes::parse(&text) {
                 Some(axes) => (axes, None),
@@ -952,27 +955,40 @@ fn upsert(members: &mut Vec<(String, Json)>, key: &str, value: Json, after: Opti
 
 /// protocol.md's defaults for the sections it gives them, added only where a
 /// member is missing: a value that is there, whatever it is, stays.
+///
+/// **The buses and the axes are the board's fallbacks**, [`FIXED_BUSES`] and
+/// [`FIXED_AXES`], built from them rather than typed a second time: the file
+/// a first `save` writes names the very buses and axes the board recorded
+/// with while there was none, so it moves no microphone and turns no axis.
 fn fill_defaults(top: &mut Vec<(String, Json)>) {
+    // Each position's fixed bus under its name, `Position::ALL`'s order being
+    // the fixed buses' own; `to_string` gives the bus's digits, which the
+    // number keeps as its text.
+    let mut buses = Vec::new();
+    for (index, position) in Position::ALL.iter().enumerate() {
+        buses.push((position.word(), number(&FIXED_BUSES[index].to_string())));
+    }
     let mut charger = Vec::new();
     for setting in SETTINGS_V {
         charger.push((setting, number(CHARGER_CURRENT_MA)));
     }
     let sections = [
-        // The I2S bus of each microphone's position (pinmap.md).
-        ("microphone_buses", vec![("top", number("1")), ("plane", number("0")), ("bottom", number("2"))]),
+        // The I2S bus of each microphone's position: the fixed buses, as
+        // pinmap.md wires the sockets.
+        ("microphone_buses", buses),
         // The charger's current at each supply setting, in mA.
         ("charger_current_ma", charger),
         // The BMP280's offset, 0 until checked against a weather station.
         ("calibration", vec![("room_pressure_offset_pa", number("0"))]),
         // The wake probe's mouth from the axis and above the base, as stand.md
         // places it (tools/stand.py prints 102.0 mm), and the vibration
-        // sensor's axes as stand.md mounts it.
+        // sensor's axes as stand.md mounts it, `-x,y,-z`.
         (
             "stand",
             vec![
                 ("wake_radius_mm", number("15")),
                 ("wake_height_mm", number("102")),
-                ("vibration_axes", Json::Text("-x,y,-z".to_string())),
+                ("vibration_axes", Json::Text(FIXED_AXES.text())),
             ],
         ),
     ];

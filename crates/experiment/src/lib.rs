@@ -36,7 +36,8 @@
 //! | [`record`] | the telemetry line and its CSV row, the points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment fields | Telemetry and status lines; The CSV files; Other lines |
 //! | [`files`] | folder and file names, README.txt, CSV quoting, the passphrase's redaction, cutting a file back to its last line | Data files; Audio; Vibration |
 //! | [`json`] | the JSON reader and writer, and an experiment's own config.json members | config.json |
-//! | [`members`] | the device's config.json members the device page edits: their table, each one's form, range and help, the check of a typed value, the microphones' buses as the board takes them, and Retry by id's refusal of other buses, offsets or axes than an experiment ran with | config.json; Commands, `config`; After a stop or a reset |
+//! | [`members`] | the device's config.json members the device page edits: their table, each one's form, range and help, the check of a typed value, the microphones' buses as the board takes them and the fixed buses in their place, and Retry by id's refusal of other buses, offsets or axes than an experiment ran with | config.json; Commands, `config`; After a stop or a reset |
+//! | [`axes`] | the vibration sensor's axes in the stand's: config.json's text read by the one rule, a right-handed set only, written back without spaces, a sample turned into the stand's axes, and stand.md's axes, the board's fallback | config.json; Vibration |
 //! | [`banner`] | the stopped page's sentence | A stop |
 //!
 //! ## Conventions
@@ -65,6 +66,7 @@
     clippy::manual_find
 )]
 
+pub mod axes;
 pub mod banner;
 pub mod check;
 pub mod draft;

@@ -402,6 +402,7 @@ fn readme_says_the_id_the_format_version_and_the_layout() {
         files::EVENTS_CSV,
         audio.as_str(),
         vibration.as_str(),
+        files::RESULTS_JSON,
     ] {
         assert!(
             readme.contains(&format!("\n  {name} ")),
@@ -436,6 +437,9 @@ fn readme_says_the_id_the_format_version_and_the_layout() {
          config.json's resumptions dates the same way",
         "the silence counting as sweep 0, attempt 0, and the silence after as the sweep after \
          the last, attempt 0",
+        // When the report's numbers are written: by the board at the end, and by the command.
+        "results.json the report's numbers: written when the experiment ends, and again by the \
+         console's report id=<id>",
     ] {
         assert!(joined.contains(sentence), "{sentence} missing:\n{readme}");
     }

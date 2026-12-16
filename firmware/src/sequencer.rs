@@ -132,6 +132,7 @@ use crate::parameters::Parameters;
 use crate::psram::Block;
 use crate::readings::{self, Room};
 use crate::recorder::{self, Recorder, Recordings};
+use crate::report;
 use crate::tower;
 use crate::web::{self, Recipients};
 
@@ -466,13 +467,15 @@ enum RunPage {
 }
 
 /// **A run that is over**, its last files being written: its state in config.json, its words,
-/// when it ended and the supply then, and whether the marker is removed.
+/// when it ended and the supply then, whether the marker is removed, and whether the report has
+/// been asked for, or passed over ([`Run::close`]).
 struct Ended {
     state: ConfigState,
     text: String,
     at_us: i64,
     end_mv: Option<u32>,
     marker_removed: bool,
+    reported: bool,
 }
 
 /// **The last experiment, once over**: what `experiment state` and the readings say of it.
@@ -2265,7 +2268,7 @@ impl Run {
 
     /// **The end of a run that is not a dry run, after its silence, real runs off**: `event
     /// kind=ended`, config.json `ended`, the rows written; then the run closes its files
-    /// ([`Run::close`]), the marker last. The ESC was never armed: nothing to disarm.
+    /// ([`Run::close`]), the marker, then the report. The ESC was never armed: nothing to disarm.
     fn end_after_the_silence(&mut self, now_us: i64, live: &Live, journal: &mut Journal) {
         self.ended = Some(Ended {
             state: ConfigState::Ended,
@@ -2273,6 +2276,7 @@ impl Run {
             at_us: now_us,
             end_mv: millivolts(live.supply_mv),
             marker_removed: false,
+            reported: false,
         });
         self.page = None;
         self.redraw = true;
@@ -2284,9 +2288,9 @@ impl Run {
     }
 
     /// **Whether the run is over**: the step machine done or ended, its last writes ordered --
-    /// config.json, the rows, the marker last -- and the motor disarmed, which after End, a card's
-    /// failure or the supply's end waits for a turning motor to coast to 0. Then its files are
-    /// closed.
+    /// config.json, the rows, the marker, the report after it in [`Run::close`] -- and the motor
+    /// disarmed, which after End, a card's failure or the supply's end waits for a turning motor
+    /// to coast to 0. Then its files are closed.
     fn over(&mut self, now_us: i64, live: &Live, journal: &mut Journal) {
         if self.ended.is_some() {
             return;
@@ -2308,6 +2312,7 @@ impl Run {
             at_us: now_us,
             end_mv: millivolts(live.supply_mv),
             marker_removed: true,
+            reported: false,
         });
         self.page = None;
         self.redraw = true;
@@ -2316,9 +2321,23 @@ impl Run {
 
     /// **A run's last files**, a step a pass once the card is idle and the run's own recordings
     /// are home: the rows still waiting written, then the marker removed, if the step machine did
-    /// not; then the folder closed, the card given back, and the last experiment answered. A card
-    /// that failed is asked for no more rows, so that its warnings, rows themselves, cannot keep
-    /// it writing.
+    /// not; then the report; then the folder closed, the card given back, and the last experiment
+    /// answered. A card that failed is asked for no more rows, so that its warnings, rows
+    /// themselves, cannot keep it writing, and for no report.
+    ///
+    /// **The report is the run's last file** (protocol.md, "The report"), once the marker is
+    /// removed and before the card is given back: no window can open, the step machine being over
+    /// and the motor idle; a reset from here on finds no marker, so it cannot mark the experiment
+    /// interrupted; no download reads a half-written file, the card still the run's; and the
+    /// folder is still open, so that the report's `event kind=report`, said on the card's thread
+    /// into the tap's channel, is events.csv's last row. It is begun only with
+    /// `report::LEAST_FREE_HEAP_BYTES` of internal RAM free; with less, its event says so, and
+    /// `report id=<id>` writes it later.
+    ///
+    /// **The tap is drained before the rows are asked about**: the report's event comes on the
+    /// tap's channel, and [`Journal::pass`], which takes it in every pass, runs after this; a close
+    /// that found the card idle and no row waiting would close the tap with the event still in its
+    /// channel, and drop it.
     ///
     /// **Only the run's own recordings are waited for**, those of its save and any collected and
     /// never saved, which go home here: a microphone whose bus stopped keeps the buffer of a
@@ -2333,6 +2352,7 @@ impl Run {
         if !journal.card_idle() || self.saving.is_some() {
             return None;
         }
+        journal.drain();
         if journal.rows_wait() && !journal.card_failed() && journal.write_rows(now_us, live.card_jobs) {
             return None;
         }
@@ -2343,6 +2363,26 @@ impl Run {
             ended.marker_removed = true;
             journal.remove_marker(live.card_jobs);
             return None;
+        }
+        // The report, asked for once, and only of a card that has not failed: a run that ended on
+        // a failed card gets none.
+        if !ended.reported {
+            ended.reported = true;
+            if !journal.card_failed() {
+                let id = self.sequence.id().to_string();
+                let free_bytes = journal::internal_free_bytes();
+                if free_bytes < report::LEAST_FREE_HEAP_BYTES {
+                    // Said here, on the main loop, into the tap's channel: one pass more takes it
+                    // in, and the next writes its row before the folder closes.
+                    lines::say!("event time_us={now_us} kind=report text={}", report::short_of_memory_text(&id, free_bytes));
+                    return None;
+                }
+                let made = files::iso_8601(&self.facts.boot_clock, now_us);
+                if journal.report(&id, Some(made), live.card_jobs) {
+                    return None;
+                }
+                // No card thread to send it to: nothing more can be written, and the run closes.
+            }
         }
         journal.close();
         web::release_card();
@@ -2892,9 +2932,21 @@ fn list_on_card(card: &mut Card) {
         }
     };
     for id in &ids {
-        lines::say!("item experiment id={id} {}", listed_fields(id));
+        lines::say!("item experiment id={id} {} report={}", listed_fields(id), report_word(id));
     }
     answer("list", &format!("count={}", ids.len()));
+}
+
+/// **Whether an experiment's report is on the card**, the `item experiment` line's `report`:
+/// `yes` when results.json is a file in its folder. One `stat`, which walks the path as the open
+/// of its config.json just did -- `experiments/` to the folder's entry, the folder to the file's --
+/// and reads no file.
+fn report_word(id: &str) -> &'static str {
+    let path = card::path(&format!("{}/{}", files::folder(id), files::RESULTS_JSON));
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => "yes",
+        _ => "no",
+    }
 }
 
 /// **The folders in `experiments/`**, sorted: an id begins with its date and time, so the order

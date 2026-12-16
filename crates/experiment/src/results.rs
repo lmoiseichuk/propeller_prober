@@ -544,7 +544,9 @@ pub enum Base {
 
 /// **The id of the base to read**, if any: the one config.json names, or the one named, only when
 /// it is an experiment's id (`files::is_experiment_id`) -- a text that is not one is never opened
-/// as a path -- and never the experiment's own id, as an experiment is not its own base.
+/// as a path -- and never the experiment's own id, as an experiment is not its own base. Its own
+/// id in any case of its letters, too: the card's FAT tells no case apart, so that
+/// `..._P08A` opens the folder `..._p08a`.
 pub fn base_id(base: &Base, facts: &Facts) -> Option<String> {
     let id = match base {
         Base::Recorded => match &facts.base {
@@ -557,9 +559,11 @@ pub fn base_id(base: &Base, facts: &Facts) -> Option<String> {
     if !files::is_experiment_id(id) {
         return None;
     }
-    // `as_deref` lends the `Option<String>`'s text as an `Option<&str>`, to compare with `id`.
-    if facts.id.as_deref() == Some(id.as_str()) {
-        return None;
+    // `eq_ignore_ascii_case` compares two texts with A to Z taken as a to z, as FAT does; an
+    // experiment's id is ASCII alone.
+    match &facts.id {
+        Some(own) if own.eq_ignore_ascii_case(id) => return None,
+        _ => {}
     }
     Some(id.clone())
 }
@@ -1623,6 +1627,10 @@ pub struct Written {
     /// The base the deltas are against, when it was found; and the one named that was not.
     pub base: Option<String>,
     pub base_missing: Option<String>,
+    /// **The base named that was not read**, the notes saying why: one on the card whose
+    /// points.csv has no header the report can read, or a recorded text that is not an
+    /// experiment's id, never opened, as it is.
+    pub base_unread: Option<String>,
     /// results.json's length.
     pub bytes: u64,
 }
@@ -1639,8 +1647,9 @@ pub struct Written {
 ///
 /// Refused before a byte is written when the experiment's points.csv has no header the report can
 /// read ([`Problem::Header`]); a base whose header cannot be read is not found instead, with a
-/// note. `W: Write` is any writer of bytes: the board's file behind a `BufWriter`, a `Vec<u8>` in
-/// a test, `std::io::sink()` that keeps nothing.
+/// note, and named in [`Written::base_unread`], as a text that is not an id is. `W: Write` is any
+/// writer of bytes: the board's file behind a `BufWriter`, a `Vec<u8>` in a test,
+/// `std::io::sink()` that keeps nothing.
 pub fn write<W: Write, R: BufRead, S: BufRead>(
     out: W,
     experiment: Source<R>,
@@ -1700,6 +1709,9 @@ pub fn write<W: Write, R: BufRead, S: BufRead>(
         Base::Named(id) if *id != own_id => (Some(id.clone()), "command"),
         Base::Named(_) | Base::None => (None, "command"),
     };
+    // A base named but not read, for the event's words: a text that is not an id, here, or a
+    // points.csv whose header cannot be read, below.
+    let mut base_unread = None;
     let wanted_id = match &named {
         Some(id) if files::is_experiment_id(id) => Some(id.clone()),
         Some(id) => {
@@ -1708,6 +1720,7 @@ pub fn write<W: Write, R: BufRead, S: BufRead>(
                  deltas",
                 json::quoted(id)
             ));
+            base_unread = Some(id.clone());
             None
         }
         None => None,
@@ -1740,11 +1753,17 @@ pub fn write<W: Write, R: BufRead, S: BufRead>(
                     };
                     base_read = Some((base_facts, base_config_read, header, lines));
                 }
-                Some(Err(why)) => notes.add(format!("the base's {why}: no deltas")),
-                None => notes.add(
-                    "the base's points.csv has no whole line, not even its header: no deltas"
-                        .to_string(),
-                ),
+                Some(Err(why)) => {
+                    notes.add(format!("the base's {why}: no deltas"));
+                    base_unread = Some(id.clone());
+                }
+                None => {
+                    notes.add(
+                        "the base's points.csv has no whole line, not even its header: no deltas"
+                            .to_string(),
+                    );
+                    base_unread = Some(id.clone());
+                }
             }
         }
         (Some(id), _) => {
@@ -2032,6 +2051,7 @@ pub fn write<W: Write, R: BufRead, S: BufRead>(
         notes: notes.count(),
         base: base_found,
         base_missing,
+        base_unread,
         bytes: out.bytes,
     })
 }

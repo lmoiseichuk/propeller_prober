@@ -8,7 +8,9 @@
 //! from firmware/src on the desktop, and its tests run their rules there: tests/config.rs
 //! config.rs's, with parameters.rs, which config.rs uses; tests/captive.rs captive.rs's, the
 //! captive portal's DNS answer and its redirect; tests/boot_button.rs boot_button.rs's, the BOOT
-//! button's 5 s hold. Nothing here goes into the board's image.
+//! button's 5 s hold; tests/report.rs report.rs's, the board's results.json written on the card.
+//! examples/report.rs runs report.rs on a card's folder, for tools/test_results.py. Nothing here
+//! goes into the board's image.
 //!
 //! ## `#[path]`: the firmware's own files, not copies
 //!
@@ -22,7 +24,8 @@
 //! `crate::parameters` is firmware/src/parameters.rs, included the same way, and
 //! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
 //! else it and parameters.rs use comes from crates/experiment, as it does in the firmware.
-//! captive.rs and boot_button.rs use nothing but the standard library.
+//! report.rs uses config.rs's bounded read and the same card; captive.rs and boot_button.rs use
+//! nothing but the standard library.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
 // `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
@@ -60,17 +63,22 @@ pub mod captive;
 #[path = "../../../firmware/src/boot_button.rs"]
 pub mod boot_button;
 
+#[rustfmt::skip]
+#[path = "../../../firmware/src/report.rs"]
+pub mod report;
+
 /// **The firmware's drivers, as far as config.rs reaches into them**: the card's paths alone.
 pub mod drivers {
     /// **The card, stood in for by a folder**: where the firmware's card.rs answers a file's path
     /// on the microSD card, mounted at `/card`, [`path`](card::path) answers it in a folder of the
     /// test's own under the system's temporary folder, which
     /// [`TestCard::new`](card::TestCard::new) makes. A test that reads or writes the card holds a
-    /// `TestCard` while it runs.
+    /// `TestCard` while it runs. An example works on a folder of the caller's instead, which
+    /// [`use_folder`](card::use_folder) makes the card and keeps.
     pub mod card {
         use std::cell::RefCell;
         use std::fs;
-        use std::path::PathBuf;
+        use std::path::{Path, PathBuf};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         // `thread_local!` gives each thread its own `FOLDER`. The test harness runs each test on
@@ -88,9 +96,12 @@ pub mod drivers {
 
         /// **A card of the test's own**: an empty folder, the card of every path this thread asks
         /// for while it is held, removed when it is dropped -- at the test's end, a failing one's
-        /// too, as a panic unwinds through it.
+        /// too, as a panic unwinds through it -- unless [`use_folder`] made it of a folder that
+        /// is the caller's, which stays.
         pub struct TestCard {
             folder: PathBuf,
+            /// The folder stays when the card is let go: it was the caller's before.
+            kept: bool,
         }
 
         impl TestCard {
@@ -109,7 +120,10 @@ pub mod drivers {
                     panic!("{} not made: {error}", folder.display());
                 }
                 FOLDER.with(|current| *current.borrow_mut() = Some(folder.clone()));
-                TestCard { folder }
+                TestCard {
+                    folder,
+                    kept: false,
+                }
             }
 
             /// A file's path on this card, for a test to put a file there or read one back.
@@ -118,12 +132,26 @@ pub mod drivers {
             }
         }
 
+        /// **A folder of the caller's own as this thread's card**, as it is, kept when the card
+        /// is dropped: examples/report.rs writes a report into a card that tools/test_results.py
+        /// made, `experiments/` in it, and the script reads it back.
+        pub fn use_folder(folder: &Path) -> TestCard {
+            FOLDER.with(|current| *current.borrow_mut() = Some(folder.to_path_buf()));
+            TestCard {
+                folder: folder.to_path_buf(),
+                kept: true,
+            }
+        }
+
         // `Drop` runs when the value goes out of scope, a panic's unwinding included: the card
-        // is let go and its folder removed, whatever the test ended with.
+        // is let go and its folder removed, whatever the test ended with, but for a folder that
+        // was the caller's.
         impl Drop for TestCard {
             fn drop(&mut self) {
                 FOLDER.with(|current| *current.borrow_mut() = None);
-                let _ = fs::remove_dir_all(&self.folder);
+                if !self.kept {
+                    let _ = fs::remove_dir_all(&self.folder);
+                }
             }
         }
 

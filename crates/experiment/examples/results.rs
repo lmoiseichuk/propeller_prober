@@ -27,7 +27,7 @@
 
 use std::env;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -37,6 +37,11 @@ use experiment::results::{self, Base, Facts, Source, Written};
 
 /// The buffers' size, the board's: 4 KB to read each points.csv, 4 KB to write results.json.
 const BUFFER_BYTES: usize = 4096;
+
+/// **The largest config.json the board reads**, the firmware's config.rs `LARGEST_FILE`: a larger
+/// one is unreadable there, its members `null` in results.json, and so it is here, so that the two
+/// writers note the same.
+const LARGEST_CONFIG_BYTES: usize = 16 * 1024;
 
 /// What the command line asks for.
 struct Asked {
@@ -118,6 +123,10 @@ fn report(asked: &Asked) -> Result<String, String> {
         None => {
             // Beside the experiment's folder, as experiments/ holds every folder on the card.
             let folder = match results::base_id(&Base::Recorded, &known) {
+                // Never the experiment's own folder, in any case of its letters: a config.json
+                // without its id cannot tell results::base_id so, and the board's FAT tells no
+                // case apart. The board notes it as not on the card, and so does this.
+                Some(base_id) if base_id.eq_ignore_ascii_case(&id) => None,
                 Some(base_id) => match asked.folder.parent() {
                     Some(parent) => Some(parent.join(base_id)),
                     None => None,
@@ -130,7 +139,9 @@ fn report(asked: &Asked) -> Result<String, String> {
         Some(Some(folder)) => {
             let base_id = folder_name(folder)?;
             let named = Base::Named(base_id.clone());
-            if results::base_id(&named, &known).is_none() {
+            // Never the experiment itself, by its folder's name as by config.json's id, in any
+            // case of its letters: the board refuses it so, whatever its config.json holds.
+            if base_id.eq_ignore_ascii_case(&id) || results::base_id(&named, &known).is_none() {
                 return Err(format!(
                     "{base_id} is not an experiment's id, or is the experiment itself"
                 ));
@@ -223,13 +234,32 @@ fn write_new(
     Ok(written)
 }
 
-/// **A folder's config.json, its facts**: or why not, the words results.json's `notes` gives.
+/// **A folder's config.json, its facts**: or why not, the words results.json's `notes` gives --
+/// the board's own words, as the firmware's report.rs reads the file: at most one byte more than
+/// [`LARGEST_CONFIG_BYTES`], a larger file unreadable, and bytes that are not UTF-8 not text.
 fn read_facts(folder: &Path) -> Result<Facts, String> {
-    let text = match fs::read_to_string(folder.join(files::CONFIG_JSON)) {
-        Ok(text) => text,
+    let file = match File::open(folder.join(files::CONFIG_JSON)) {
+        Ok(file) => file,
         Err(error) => return Err(format!("config.json unreadable: {error}")),
     };
-    match json::parse(&text) {
+    // `take` wraps the file in a reader that ends after that many bytes.
+    let mut bytes = Vec::new();
+    if let Err(error) = file
+        .take(LARGEST_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+    {
+        return Err(format!("config.json unreadable: {error}"));
+    }
+    if bytes.len() > LARGEST_CONFIG_BYTES {
+        return Err(format!(
+            "config.json unreadable: larger than the {LARGEST_CONFIG_BYTES} bytes one may have"
+        ));
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Err("config.json unreadable: it is not text".to_string()),
+    };
+    match json::parse(text) {
         Ok(Json::Object(top)) => Ok(results::facts(&top)),
         Ok(_) => Err("config.json unreadable: not a JSON object".to_string()),
         Err(why) => Err(format!("config.json unreadable: {why}")),
@@ -255,13 +285,17 @@ fn folder_name(folder: &Path) -> Result<String, String> {
 /// **The counts in words**: `<path>: 29 dwells, 54 settled points, 54 deltas against the base
 /// <id>, its 4 dwells; 0 notes; 21480 bytes`.
 fn counts(path: &Path, written: &Written) -> String {
-    let base = match (&written.base, &written.base_missing) {
-        (Some(id), _) => format!(
+    let base = match (&written.base, &written.base_missing, &written.base_unread) {
+        (Some(id), _, _) => format!(
             "{} deltas against the base {id}, its {} dwells",
             written.deltas, written.base_dwells
         ),
-        (None, Some(id)) => format!("no deltas: the base {id} is not beside it"),
-        (None, None) => "no base".to_string(),
+        (None, Some(id), _) => format!("no deltas: the base {id} is not beside it"),
+        // The notes say why: its points.csv's header, or a text that is not an id.
+        (None, None, Some(named)) => {
+            format!("no deltas: the base {} not read", json::quoted(named))
+        }
+        (None, None, None) => "no base".to_string(),
     };
     format!(
         "{}: {} dwells, {} settled points, {base}; {} notes; {} bytes",

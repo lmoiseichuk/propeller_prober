@@ -7,8 +7,8 @@ crate proposes one, each listed below under "What the crate proposes beside prot
 page lists every public item, the group of modules it belongs to, and the conventions they
 share.
 
-**State: written and integrated**, but for the report's modules (E), which the firmware does not
-call yet. Every module is written, with no `todo!()` left; `cargo build`, `cargo test` (every test
+**State: written and integrated**, the report's modules (E) too, which the firmware's report.rs
+calls. Every module is written, with no `todo!()` left; `cargo build`, `cargo test` (every test
 file, tests/whole_run.rs included), `cargo clippy --all-targets` and `cargo fmt --check` pass with
 the stable toolchain.
 
@@ -126,6 +126,12 @@ the board's: the wall clock, the room's SHT45, motor.rs's voltage at rest, the f
 `pole_pairs`, kv as config.json keeps it (to 0.1, as parameters.rs prints it) and the device's
 `esc.settings`. `experiment check` prints `check::condition_lines` after the `check` lines, its
 dates at the offset of the `time` line in force.
+
+**The report**: at a run's end, once its marker is removed and before the card is given back, and
+on `report id=<id> [base=<id>|-]`, the firmware's report.rs reads the experiment's config.json into
+`results::facts`, takes the base `results::base_id` names when the card holds its folder with a
+points.csv, and hands `results::write` each points.csv behind a 4 KB reader and results.json.new
+behind a 4 KB writer, then renames it; `files::is_experiment_id` checks every id first.
 
 ## src/types.rs: the shared types
 
@@ -722,11 +728,13 @@ speed refused inside a run say what motor.rs answered and ask for no inspection.
 
 The board's own report (protocol.md, "The report"), made from an experiment's points.csv and
 config.json and its base's, and from nothing else: the board keeps no row in memory once it is
-written, and a report made again later can only come from the card. The firmware's report, which
-writes results.json at an experiment's end and on `report id=`, is not in this firmware yet;
-examples/results.rs runs the same `results::write` on the desktop, and tools/test_results.py holds
-what it writes to the host's analyzer, whose own functions work the whole document out again
-(tools/analyze.py, `expected_results`) and compare every number with it.
+written, and a report made again later can only come from the card. The firmware's report.rs
+writes results.json with `results::write` at an experiment's end and on `report id=`, its file work
+around it; examples/results.rs runs the same `results::write` on the desktop, and
+tools/test_results.py holds what it writes to the host's analyzer, whose own functions work the
+whole document out again (tools/analyze.py, `expected_results`) and compare every number with it,
+and to the firmware's report.rs itself, run on the same card by crates/firmware_host's example,
+which must write the same bytes.
 
 ### src/points_csv.rs (protocol.md, "The CSV files")
 
@@ -762,7 +770,7 @@ points, never a whole file. Each rule names the analyzer's function it agrees wi
 | `struct Facts { id, kind, name, description, dry_run: Option<bool>, state, direction, firmware, started, finished, propeller: PropellerFacts, sweep: SweepFacts, stops: Option<Json>, base, supply_voltage_mv, supply_setting_v: Option<u32>, kv, throttle_margin, cell_rating_g, counts_per_gram, moving_mass_g, range_percent, force_limit_percent, power_soft_percent, power_hard_limit_w: Option<f64>, charger_current_ma: Option<u32>, conditions: Result<Conditions, String> }`; `PropellerFacts`, `SweepFacts` | what the report takes from a config.json: texts, `dry_run` (`"yes"`, `"no"` or a JSON boolean, else none), every number from its JSON text as an `f64`, whole numbers as `parse::<u32>` reads them, the charger's current at the setting (`supply::charger_current_ma`), the conditions (`check::base_conditions`) |
 | `fn facts(&[(String, Json)]) -> Facts` | each member read on its own, missing or of another type none, never an error; `facts(&[])` nothing known |
 | `struct Head { supply_voltage_mv: Option<u64>, supply_setting_v: Option<u32>, supply_top_rpm, cell_rating_g: Option<f64>, throttle_max: Option<u32>, charger_current_ma: u32, soft_limit_w, weighed_mass_g, range_thrust_g, force_thrust_g, range_push_g, force_push_g: Option<f64> }`; `fn head(&Facts) -> Head` | the head at the experiment's kept voltage V (`supply.voltage_mv`, else `setting_v` × 1000): kv × V, the throttle ceiling at V (`supply::throttle_ceiling` in `f32` with the cap `supply::rounded_speed_cap_rpm` of the top × 1.03; 1999 without a top, none without V, kv or the margin or with kv not above 0), the charger's current (else 3,000 mA), the soft limit (`turning::soft_limit_w_f64`), the thrusts (`check::thrust_limits_f64`) -- the analyzer's `head_numbers` |
-| `enum Base { Recorded, Named(String), None }`; `fn base_id(&Base, &Facts) -> Option<String>` | which base: config.json's, one named for this report, or none; the id to read, only an experiment's id (`files::is_experiment_id`), never the experiment's own |
+| `enum Base { Recorded, Named(String), None }`; `fn base_id(&Base, &Facts) -> Option<String>` | which base: config.json's, one named for this report, or none; the id to read, only an experiment's id (`files::is_experiment_id`), never the experiment's own, in any case of its letters, as the card's FAT tells none apart |
 | `struct Dwell { sweep, attempt: Option<u32>, leg: Option<Leg>, index: Option<u32>, target_rpm, rpm, thrust_g, power_w, power_less_idle_w: Option<f64>, sound_dba: [Option<f64>; 3], grams_per_watt: Option<f64>, flags: Flags, flags_text: String }`; `value(Quantity) -> Option<f64>`, `is_settled() -> bool` | a dwell as results.json writes it; settled on a leg, with a target, neither `unsettled` nor `aborted` (`is_settled`) |
 | `ZeroLine::new(counts_per_gram: Option<f64>)`, `push(&mut self, &Row, &mut Vec<Dwell>)`, `finish(&mut self, &mut Vec<Dwell>)` | the zero line (`zero_line`): zeros paired with each dwell in file order, its zero before the last zero row with a window above it, its zero after the first below it when of its sweep and attempt, interpolated at the windows' middles, `first + (second − first) × share`; thrust (zero − cell mean) ÷ `counts_per_gram`, the power less idle `power_w` − `supply_v` × the line's idle current, else points.csv's own; g/W the line's thrust over the line's power less idle where that is above 0. It holds the dwells since the last zero, once, room for a leg set aside, at most 122 |
 | `struct SettledPoint { target_rpm, rpm, value: f64 }`; `struct Range { low, high: Option<f64>, sweeps: Option<u32>, dwells: u32 }` | a settled point (`settled_points`) and its range across the sweeps (`settled_ranges`): low and high with two sweeps or more, the sweeps with a value and the dwells pooled; low, high and sweeps none when the sweeps came out of order |
@@ -772,7 +780,7 @@ points, never a whole file. Each rule names the analyzer's function it agrees wi
 | `struct RoomPosition { position, before_dba, after_dba: Option<f64>, floor_dba: f64, change_db: Option<f64>, changed: Option<bool> }`, `struct Room { silences: u32, positions, changed: Vec<Position> }`; `fn room(before, after: Option<&[Option<f64>; 3]>) -> Room` | the room (`room_floor`) from the first silence and the last silence after with a window: the floor their energy mean, or one level alone; after less before, signed, a change strictly over 3.0 dB |
 | `struct ZeroSpread { sweep, attempt: Option<u32>, spread_g: Option<f64>, drift: bool }`; `ZeroSpreads::new(counts_per_gram)`, `push(&Row)`, `spreads() -> &[ZeroSpread]`, `left_out() -> u32`; `fn zero_spreads(&[Row], counts_per_gram: Option<f64>) -> Vec<ZeroSpread>` | the zeros' spreads (`zero_spreads`): at each zero after with a window, the greatest less the least zero cell mean of its sweep ÷ \|`counts_per_gram`\|, the list begun at a zero before or at the last zero after; none without a usable calibration, `null` and no drift with no zero mean; drift strictly over 0.1 g; the first 64 kept, the rest counted |
 | `struct Flagged { flag: Flag, kind: RowKind, sweep, attempt, leg, index, target_rpm }`; `fn flagged(&Row, &mut Vec<Flagged>)` | a row a leg turned at (`results_flagged`): an entry for each `in_range` or `near_power` it prints, in that order |
-| `struct Source<R> { id: String, facts: Result<Facts, String>, points: R, base: Base }`; `enum Side { Experiment, Base }`; `enum Problem { Read(Side, io::Error), Header(String), Write(io::Error) }`, `words()`; `struct Written { dwells, base_dwells, points, deltas, notes: u32, base, base_missing: Option<String>, bytes: u64 }` | an experiment's files as the report reads them, whose points.csv a problem was in, why nothing could be written, and the counts |
+| `struct Source<R> { id: String, facts: Result<Facts, String>, points: R, base: Base }`; `enum Side { Experiment, Base }`; `enum Problem { Read(Side, io::Error), Header(String), Write(io::Error) }`, `words()`; `struct Written { dwells, base_dwells, points, deltas, notes: u32, base, base_missing, base_unread: Option<String>, bytes: u64 }` | an experiment's files as the report reads them, whose points.csv a problem was in, why nothing could be written, and the counts, with the base found, the one named that the card lacks, and the one named that was not read (its points.csv's header, or a text that is not an id) |
 | `fn write<W: Write, R: BufRead, S: BufRead>(out: W, experiment: Source<R>, base: Option<Source<S>>, made: Option<&str>, made_by: &str) -> Result<Written, Problem>` | results.json, streamed in the format's order -- `format`, `made`, `made_by`, `experiment`, `head`, `base`, `dwells`, `points`, `deltas`, `zeros`, `room`, `flagged`, `notes` -- each table row on a line of its own, every text through `json::quoted`, a number to six significant digits, a whole one an integer, one copied from config.json the shortest text that reads back as it, none `null`; a last line without its line end left out, blank lines skipped, a line over 4,096 bytes passed over; refused before a byte is written when the experiment's points.csv has no header the report can read; a recorded base not on the card, or whose header cannot be read, or not an id, not found, with a note |
 
 Tests (tests/results.rs): the zero line between two zeros worked by hand, after the last zero, a
@@ -796,19 +804,21 @@ printing 22497.3 and a thrust over 412.0703 counts a gram 44.7628; `facts` forgi
 yes, no or none; the document's member order, the notes last, a row a line, and every member of
 the experiment, the head, the base, its conditions, the room, a flagged entry and the zeros in its
 place by name and value, a dwell's three levels each in its column; the base's conditions and
-warnings, and its dwells reckoned with its own calibration; the base recorded, named, `-`, itself,
-missing and not an id, and the experiment its own base by config.json's id in a folder of another
-name; the operator's text with a quote, a backslash, `<`, `</script>` and characters beyond ASCII
-read back the same; no NaN or infinity; the notes: config.json unreadable, conditions not read,
-the experiment's and the base's, a base's config.json unreadable, blank lines passed over without
-one, a row whose quote runs past the line's end, one past each bound -- 65 flagged rows, 65 zeros
-after, 161 targets -- and a line of 4,097 bytes passed over where one of 4,096 is read, through a
-4,096-byte reader; a write that fails. tests/results_memory.rs, with an allocator that counts: the
-largest experiment against a base of its shape under 72 KB, the example under 40 KB, ten sweeps
-turned at ten points, past `TARGETS_MOST`, under 92 KB, and the largest damaged, against a base
-damaged alike -- no zero with a window, a row of 100,000 bytes, 200 rows flagged `in_range`, a
-header padded to 4,096 bytes -- under 98 KB, with its notes; the last two each with 32 KB more
-within the firmware's guard on the free heap, 128 KB, which the greatest of these peaks sets.
+warnings, and its dwells reckoned with its own calibration; the base recorded, named, `-`, itself
+-- in other letters too, as `base_id` takes them --, missing and not an id, and the experiment its
+own base by config.json's id in a folder of another name; a base whose points.csv has no header the
+report can read, or no line at all, named as the base not read; the operator's text with a quote, a
+backslash, `<`, `</script>` and characters beyond ASCII read back the same; no NaN or infinity; the
+notes: config.json unreadable, conditions not read, the experiment's and the base's, a base's
+config.json unreadable, blank lines passed over without one, a row whose quote runs past the line's
+end, one past each bound -- 65 flagged rows, 65 zeros after, 161 targets -- and a line of 4,097
+bytes passed over where one of 4,096 is read, through a 4,096-byte reader; a write that fails.
+tests/results_memory.rs, with an allocator that counts: the largest experiment against a base of
+its shape under 72 KB, the example under 40 KB, ten sweeps turned at ten points, past
+`TARGETS_MOST`, under 92 KB, and the largest damaged, against a base damaged alike -- no zero
+with a window, a row of 100,000 bytes, 200 rows flagged `in_range`, a header padded to 4,096 bytes
+-- under 98 KB, with its notes; the last two each with 32 KB more within the firmware's guard on
+the free heap, 128 KB, which the greatest of these peaks sets.
 tests/whole_run.rs: the bench's two-sweep run with the range turn, a stop and Retry, its rows
 through `write`.
 
@@ -855,7 +865,7 @@ is made, with its reason.
 | **`watch_speed` at an unsettled point** against the settle's last 2 s median, as at the throttle ceiling the speed never reaches its set point | `Watch::arm(.., settled)` |
 | **The watch takes each sample by its own time**: before a dwell's window it seeds, inside it is judged, after it is no part of the dwell | `Sequence`'s dwell step |
 | **A leg turned by a rule still coasts and zeros**, as the zero line needs that zero | `Sequence` |
-| **The running marker**, experiments/running.txt, written at Start and removed last at the end, by which the boot finds an interrupted experiment without reading every folder | `files::RUNNING_MARKER`, `Order::RemoveMarker` |
+| **The running marker**, experiments/running.txt, written at Start and removed at the end, before the firmware's report, by which the boot finds an interrupted experiment without reading every folder | `files::RUNNING_MARKER`, `Order::RemoveMarker` |
 | **`experiment show`** and its `item draft` lines, the board's draft the one copy, each value shown exactly as it reads back | `draft::show`, `draft::value` |
 | **The setup page's limits** in `ok experiment check`, after the counts: `supply_top_rpm`, `strength_limit_rpm`, `ceiling_rpm`, `range_thrust_g`, `force_thrust_g`, `range_push_g`, `force_push_g`, so that the page holds none of the rules behind them | `check::Limits`, `check::limits` |
 | **An order motor.rs refuses inside a run** -- an arming, a speed -- makes the run wait with no inspection asked, and after a refused speed the frames are stopped | `MotorSeen::arm_failed`, `MotorSeen::speed_failed`, `WaitReason::NotArmed`, `WaitReason::SpeedRefused` |

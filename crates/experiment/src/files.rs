@@ -476,6 +476,11 @@ pub fn readme(id: &str, dry_run: bool) -> String {
             vibration.as_str(),
             "one WAV file per dwell, and each silence's; none without the vibration sensor",
         ),
+        (
+            RESULTS_JSON,
+            "the report's numbers: written when the experiment ends, and again by the console's \
+             report id=<id>",
+        ),
     ];
     table(&mut out, &files);
 

@@ -80,7 +80,8 @@ use crate::types::{
 /// The most values a file may hold, a bound on what a parse allocates whatever the bytes are.
 pub const MOST_VALUES: usize = 4096;
 
-/// The deepest nesting read: each level costs two calls on the card thread's 12 KB stack.
+/// The deepest nesting read: each level costs two calls on the stack of the board's card thread
+/// (the firmware's drivers/card.rs, `STACK_BYTES`).
 pub const DEEPEST: usize = 16;
 
 /// How wide a line may be before an object or a list is written one member to a line.

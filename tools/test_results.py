@@ -12,11 +12,16 @@ test here makes fake experiments (tools/fake_experiment.py) on a card in a tempo
 `<card>/experiments/<id>/`, as the board lays them out -- runs the example on the experiment's
 folder, which finds its base beside it as the board does, and then the analyzer, whose check of
 results.json works the whole document out again from its own functions (analyze.py's
-`expected_results`) and compares every number. Each shape must pass with nothing left unchecked:
+`expected_results`) and compares every number. **The firmware's own file work writes it too**:
+crates/firmware_host's example, `cargo run --example report -- <card folder> <id>`, runs the
+firmware's report.rs on the same card, and its results.json must be the crate example's byte for
+byte, `made` null and `made_by` `host` in both. Each shape must pass with nothing left unchecked:
 
 1. three sweeps and three microphones, one dwell `unsettled`, one `aborted` and one `in_range`,
    against a baseline of other points, 3,500 to 6,500 RPM in steps of 1,500, so that the deltas are
-   interpolated and the experiment's 3,000 and 7,000 RPM have no base at either end;
+   interpolated and the experiment's 3,000 and 7,000 RPM have no base at either end; then against
+   the same base named for the report (`--base`, the firmware's `base=<id>`), and against none
+   (`--no-base`, `base=-`), `command` the source of both;
 2. a reset in the zero at the turn, and one in the first sweep's down leg, where boot 1's last zero
    and boot 2's first differ, so that a zero line drawn across the reset would show; then Retry by
    id in a second boot, the `attempt` column written, once with boot 2's clock going back from boot
@@ -34,9 +39,16 @@ results.json works the whole document out again from its own functions (analyze.
     deltas, the base's interpolated between its kept points alone, are held to the analyzer's at
     the same bound.
 
-Then one delta changed in the crate's results.json is named by the analyzer. The example is built
-once, with `cargo build --example results`, wherever CARGO_TARGET_DIR puts it: cargo's own report
-of what it built names the executable. Each class's folders are removed afterwards.
+Two folders whose config.json the board cannot read -- a byte that is not UTF-8, and a file past
+the 16 KB a config.json may have -- are written the same by both writers, the board's note in both;
+the analyzer, which reads such a file another way, does not check them. Nor does it check a folder
+whose config.json, without its id, names the experiment's own folder in capitals as its base, a
+link in its place as the board's FAT, which tells no case apart, would open it: neither writer reads
+it, both note it as not on the card, the same bytes, where the analyzer would follow the link. Then
+one delta changed in the crate's results.json is named by the analyzer. Each example is built
+once, with `cargo build --example results` and `cargo build --example report`, wherever
+CARGO_TARGET_DIR puts it: cargo's own report of what it built names the executable. Each class's
+folders are removed afterwards.
 """
 import dataclasses
 import json
@@ -51,24 +63,44 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analyze  # noqa: E402  (this folder's, loaded after the path is set)
 import fake_experiment  # noqa: E402
 
-#: The crate whose example writes results.json.
-CRATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crates", "experiment")
+#: The repository's crates: the one whose example writes results.json, and the one whose example
+#: runs the firmware's own report.rs on a card's folder.
+CRATES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crates")
+CRATE = os.path.join(CRATES, "experiment")
+FIRMWARE_HOST = os.path.join(CRATES, "firmware_host")
 
 
-def build_example():
-    """**The example built**, once: its executable's path, from the `compiler-artifact` message
+def build_example(crate=CRATE, name="results"):
+    """**An example built**, once: its executable's path, from the `compiler-artifact` message
     `cargo build --message-format=json` prints for it, so that any CARGO_TARGET_DIR is found."""
-    completed = subprocess.run(["cargo", "build", "--example", "results", "--message-format=json"], cwd=CRATE,
+    completed = subprocess.run(["cargo", "build", "--example", name, "--message-format=json"], cwd=crate,
                                capture_output=True, text=True)
     if completed.returncode != 0:
-        raise RuntimeError(f"cargo build --example results failed:\n{completed.stderr}")
+        raise RuntimeError(f"cargo build --example {name} failed:\n{completed.stderr}")
     for line in completed.stdout.splitlines():
         message = json.loads(line)
         target = message.get("target", {})
-        if (message.get("reason") == "compiler-artifact" and target.get("name") == "results"
+        if (message.get("reason") == "compiler-artifact" and target.get("name") == name
                 and "example" in target.get("kind", [])):
             return message["executable"]
-    raise RuntimeError("cargo built no results example")
+    raise RuntimeError(f"cargo built no {name} example")
+
+
+def firmware_arguments(folder, options):
+    """**The firmware example's arguments** for an experiment's folder and the crate example's
+    options: the card's folder, which holds `experiments/`, the experiment's id, and the base as the
+    console's `report` takes it, `base=<id>` or `base=-`."""
+    arguments = [os.path.dirname(os.path.dirname(folder)), os.path.basename(folder)]
+    words = list(options)
+    while words:
+        word = words.pop(0)
+        if word == "--no-base":
+            arguments.append("base=-")
+        elif word == "--base" and words:
+            arguments.append("base=" + os.path.basename(words.pop(0)))
+        else:
+            raise ValueError(f"{word}: the firmware's report takes no such option")
+    return arguments
 
 
 def baseline_of_other_points(setup, **changes):
@@ -84,6 +116,7 @@ class Shapes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.example = build_example()
+        cls.firmware_example = build_example(FIRMWARE_HOST, "report")
         cls.folder = tempfile.mkdtemp(prefix="results_test_")
 
     @classmethod
@@ -95,9 +128,21 @@ class Shapes(unittest.TestCase):
         return os.path.join(self.folder, name, "experiments")
 
     def write_results(self, folder, *options):
-        """**The example run on a folder**: what it printed; a failure stops the test with its words."""
+        """**Both examples run on a folder**: the crate's, then the firmware's report.rs through
+        crates/firmware_host's, on the same card, which must write the same results.json byte for
+        byte -- the crate's taken away first, so that the firmware's is its own. What the crate's
+        printed; a failure stops the test with its words."""
         completed = subprocess.run([self.example, folder, *options], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
+        path = os.path.join(folder, "results.json")
+        with open(path, "rb") as file:
+            crates = file.read()
+        os.remove(path)
+        arguments = firmware_arguments(folder, options)
+        firmware = subprocess.run([self.firmware_example, *arguments], capture_output=True, text=True)
+        self.assertEqual(firmware.returncode, 0, firmware.stderr)
+        with open(path, "rb") as file:
+            self.assertTrue(file.read() == crates, f"{path}: the firmware's results.json is not the crate's")
         return completed.stdout
 
     def checked(self, made, *others):
@@ -140,6 +185,17 @@ class Shapes(unittest.TestCase):
         self.assertEqual(targets, {3000, 7000})
         self.assertEqual([entry["flag"] for entry in document["flagged"]], ["in_range"])
         self.assertEqual(document["notes"], [])
+        # The same base named for the report, as `report id=<id> base=<id>` names one, `command` its
+        # source; then none, as `base=-`: both writers again, byte for byte, and the analyzer's check.
+        self.write_results(made.folder, "--base", base.folder)
+        named = self.document(made)["base"]
+        self.assertEqual((named["id"], named["source"], named["found"]), (base.id, "command", True))
+        self.assert_passed(self.checked(made, base))
+        self.write_results(made.folder, "--no-base")
+        document = self.document(made)
+        self.assertEqual((document["base"]["id"], document["base"]["source"]), (None, "command"))
+        self.assertEqual(document["deltas"]["rows"], [])
+        self.assert_passed(self.checked(made, base))
 
     def test_a_reset_and_retry_by_id(self):
         # Boot 1 runs the silence, the zero before and the five up points, and resets in the zero at
@@ -257,6 +313,58 @@ class Shapes(unittest.TestCase):
         words = "settled dwells at more than 160 distinct targets: the 11 past them are left out"
         self.assertEqual([note.startswith(words) for note in document["notes"]], [False, True])
         self.assertTrue(document["notes"][0].startswith("the base's " + words))
+
+    def test_a_config_json_the_board_cannot_read(self):
+        # A byte that is not UTF-8 inside a key, and a file past the 16 KB a config.json may have:
+        # both writers read config.json as the board does, so that they note the same and write the
+        # same bytes, every member of config.json `null`. The analyzer reads such a file another way,
+        # the byte replaced and no bound, so its check is left out here.
+        card = self.card("config_unreadable")
+        for name, note in (("not_text", "config.json unreadable: it is not text"),
+                           ("too_large", "config.json unreadable: larger than the 16384 bytes one may have")):
+            with self.subTest(name=name):
+                made = fake_experiment.make_experiment(card, fake_experiment.Setup(name=name,
+                                                                                   microphones=("bottom",)))
+                path = os.path.join(made.folder, "config.json")
+                with open(path, "rb") as file:
+                    raw = file.read()
+                if name == "not_text":
+                    # Just after the first key's opening quote.
+                    at = raw.index(b'"') + 1
+                    raw = raw[:at] + b"\xff" + raw[at:]
+                else:
+                    config = json.loads(raw)
+                    config["padding"] = "x" * (16 * 1024)
+                    raw = json.dumps(config, indent=2).encode("ascii")
+                with open(path, "wb") as file:
+                    file.write(raw)
+                self.write_results(made.folder)
+                document = self.document(made)
+                self.assertEqual(document["notes"], [note])
+                self.assertIsNone(document["experiment"]["id"])
+
+    def test_its_own_folder_in_capitals_is_never_its_base(self):
+        # config.json without its id, so that nothing in it says the base is the experiment itself,
+        # and its base the folder's own name in capitals, linked to the folder as FAT finds it: both
+        # writers leave it unread, `found` false, the same note, the same bytes.
+        card = self.card("own_folder_base")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
+        path = os.path.join(made.folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        shouted = made.id.upper()
+        self.assertNotEqual(shouted, made.id)
+        del config["id"]
+        config["base"] = shouted
+        with open(path, "w") as file:
+            json.dump(config, file, indent=2)
+        os.symlink(made.id, os.path.join(card, shouted))
+        self.write_results(made.folder)
+        document = self.document(made)
+        base = document["base"]
+        self.assertEqual((base["id"], base["source"], base["found"]), (shouted, "config.json", False))
+        self.assertEqual(document["deltas"]["rows"], [])
+        self.assertEqual(document["notes"], [f"the base {shouted} is not on the card: no deltas"])
 
     def test_a_delta_changed_is_named(self):
         card = self.card("changed_delta")

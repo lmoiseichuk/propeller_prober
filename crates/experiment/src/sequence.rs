@@ -3061,8 +3061,9 @@ fn write_config(orders: &mut Vec<Order>) {
 }
 
 /// **The last writes of a run**: config.json in its final state, the journal's rows, then the
-/// running marker removed, last, so that a reset before it leaves the experiment found by the
-/// boot, which looks for that one file rather than read every folder's config.json.
+/// running marker removed, the last of the step machine's, so that a reset before it leaves the
+/// experiment found by the boot, which looks for that one file rather than read every folder's
+/// config.json. The firmware's report, results.json, follows it as the run closes.
 fn finishing_writes(orders: &mut Vec<Order>) {
     write_config(orders);
     orders.push(Order::Flush);

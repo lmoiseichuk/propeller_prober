@@ -2053,13 +2053,18 @@ fn the_base_recorded_named_none_itself_and_missing() {
     );
     assert_eq!(found(&text), (Json::Null, command, Json::Bool(false), 0));
 
-    // A recorded text that is not an experiment's id: named as it is, never opened, a note.
+    // A recorded text that is not an experiment's id: named as it is, never opened, a note, and
+    // named as the base not read.
     let odd = a_config_with(&format!(r#""base": "{BASE_ID}""#), r#""base": "../config""#);
-    let (_, text) = report(
+    let (written, text) = report(
         &csv(&one_sweep()),
         &odd,
         Some((&base_csv, &base_config)),
         Base::Recorded,
+    );
+    assert_eq!(
+        (written.base, written.base_missing, written.base_unread),
+        (None, None, Some("../config".to_string()))
     );
     assert_eq!(
         found(&text),
@@ -2086,6 +2091,56 @@ fn the_base_recorded_named_none_itself_and_missing() {
         None
     );
     assert_eq!(results::base_id(&Base::Recorded, &facts_of(&odd)), None);
+    // Its own id in other letters is its own folder on the card's FAT, named or recorded.
+    assert_eq!(
+        results::base_id(&Base::Named(ID.to_uppercase()), &facts),
+        None
+    );
+    let shouted = a_config_with(
+        &format!(r#""base": "{BASE_ID}""#),
+        &format!(r#""base": "{}""#, ID.to_uppercase()),
+    );
+    assert_eq!(results::base_id(&Base::Recorded, &facts_of(&shouted)), None);
+    // Another experiment's id in other letters is still that one's.
+    assert_eq!(
+        results::base_id(&Base::Named(BASE_ID.to_uppercase()), &facts),
+        Some(BASE_ID.to_uppercase())
+    );
+}
+
+/// **A base whose points.csv the report cannot read** is not found, its deltas none, a note
+/// saying why, and named as the base not read, for the event: a header without a column the
+/// report reads, and a file without a whole line.
+#[test]
+fn a_base_whose_points_csv_cannot_be_read_is_named_unread() {
+    let without = csv(&one_sweep()).replacen("cell_mean,", "", 1);
+    for (base_points, note) in [
+        (
+            without.as_str(),
+            "the base's points.csv lacks the column cell_mean: no deltas",
+        ),
+        (
+            "",
+            "the base's points.csv has no whole line, not even its header: no deltas",
+        ),
+    ] {
+        let (written, text) = report(
+            &csv(&one_sweep()),
+            &a_config(),
+            Some((base_points, &a_base_config())),
+            Base::Recorded,
+        );
+        assert_eq!(notes_of(&text), [note]);
+        assert_eq!(
+            (written.base, written.base_missing, written.base_unread),
+            (None, None, Some(BASE_ID.to_string()))
+        );
+        assert_eq!(
+            member(&parsed(&text), &["base", "found"]),
+            &Json::Bool(false)
+        );
+        assert_eq!(written.deltas, 0);
+    }
 }
 
 /// **The operator's text read back as it was typed**: a quote, a backslash, `<`, `</script>` and
@@ -2607,6 +2662,7 @@ fn results_keeps_its_signatures() {
         notes: 0u32,
         base: None::<String>,
         base_missing: None::<String>,
+        base_unread: None::<String>,
         bytes: 1u64,
     };
     match Base::None {

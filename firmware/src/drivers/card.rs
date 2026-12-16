@@ -249,8 +249,17 @@ const PROBE_FILE: &str = "card_probe.tmp";
 
 /// The card thread's stack: FatFs, the SD driver and the jobs' own work,
 /// the Wi-Fi's start among them (crate::wifi), whose `event` line says how
-/// much of this it left free.
-const STACK_BYTES: usize = 16 * 1024;
+/// much of this it left free, and the report (crate::report), the deepest
+/// of them: about 14 KB at its worst, summed from the stack frames this
+/// image's functions set up -- the experiment crate's `results::write`
+/// 6.6 KB of it, a float printed to six exact digits 2.9 KB more, under a
+/// dwell's row -- where 16 KB left too little for an interrupt's saved
+/// registers and what the code may still grow by. 24 KB, internal RAM.
+/// The sum leaves out FatFs's and the SD driver's own frames below a
+/// report's reads and writes: each report's `event` says the least of this
+/// the thread has had free since the boot, which bring-up checks
+/// (bringup.md, "The first baseline").
+const STACK_BYTES: usize = 24 * 1024;
 
 // --- what the card is ------------------------------------------------------------
 

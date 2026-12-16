@@ -282,7 +282,7 @@ rules and A-weighting filter, and trusts the board's numbers when every mean agr
 or 0.001 of its unit near zero, and every level within 0.01 dB, a failure naming the dwell and the
 quantity. It runs on [the first baseline](bringup.md#the-first-baseline) and after every firmware
 change; the filter is checked once against IEC 61672-1's tolerances. **The board's report**,
-results.json ([the report](protocol.md#the-report), not written by this firmware yet), is checked
+results.json ([the report](protocol.md#the-report), which the board writes), is checked
 whenever a folder holds one. The analyzer works the whole document out again from its **board
 view** of the experiment and of its base: every row's numbers as points.csv printed them, the zero
 line drawn again through them, each window's boot as telemetry.csv's clock placed it, and nothing

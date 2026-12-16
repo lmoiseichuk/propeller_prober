@@ -48,6 +48,8 @@ use std::time::Instant;
 // (crates/experiment's axes.rs), named by the `config` warning that says so.
 use experiment::axes::FIXED_AXES;
 use experiment::members;
+// Which base `report` writes against: config.json's, one named, or none.
+use experiment::results::Base;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
@@ -70,6 +72,7 @@ use crate::motor::{Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
 use crate::readings::{self, CellSample, EscPacket, Ina226Result};
 use crate::recorder::{self, Recorder};
+use crate::report;
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
 use crate::sequencer::{self, Sequencer};
 use crate::tower::{self, LineSums};
@@ -87,6 +90,17 @@ const ESC_PARTS: [&str; 3] = ["esc", "esc_telemetry", "display"];
 /// stops for it, and no new card work starts.
 static RESTART_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// **A `report` is being written** ([`report_command`]): set when its job
+/// is sent, cleared when that job ends, after its last line, or with the job
+/// if the card's thread drops it unrun ([`Reporting`]). While it is set,
+/// [`card_busy`] answers `busy` -- Start and Retry by id, the file and card
+/// commands, a second `report` -- so that no experiment opens its events.csv
+/// while the report still has lines to say: they would become its rows. A
+/// zero's or an average's window ([`window_refused`]), the boot's own zero
+/// among them, a `listen` and a `record` answer `busy` too, as no card write
+/// may fall inside them (protocol.md, "Audio").
+static REPORTING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// The card's name for `probe`, beside the bus's parts and the ESC's.
 const CARD_PART: &str = "card";
 
@@ -100,6 +114,11 @@ const USB_ONLY: [&str; 8] = ["arm", "disarm", "speed", "throttle", "record", "ze
 /// **`trip`'s argument**, for `help` and its `syntax` error: one of the
 /// watch's four rules, as the experiment crate's `WatchRule` words them.
 const TRIP_USAGE: &str = "rule=<watch_thrust|watch_power|watch_sound|watch_speed>";
+
+/// **`report`'s arguments**, for `help` and its `syntax` error: the
+/// experiment, and the base when not the one its config.json names, `-` for
+/// none.
+const REPORT_USAGE: &str = "id=<id> [base=<id>|-]";
 
 /// The words of `experiment_running`, the refusal of a command an
 /// experiment's run does not let through: a client's, or BOOT's hold.
@@ -1992,7 +2011,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 30] = [
+static COMMANDS: [Command<Stand>; 31] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
@@ -2053,6 +2072,12 @@ static COMMANDS: [Command<Stand>; 30] = [
         sequencer::USAGE,
         "the experiment: a new draft; its fields, all or none; the draft; its findings and plan; the experiments on the card; start it; its state",
         experiment,
+    ),
+    command(
+        "report",
+        REPORT_USAGE,
+        "an experiment's results.json written again from its points.csv and config.json, against the base its config.json names, another, or none",
+        report_command,
     ),
     command("clients", "", "the live clients", clients),
     command(
@@ -2173,6 +2198,13 @@ fn record(stand: &mut Stand, rest: &str) {
     }
     if stand.cell.averaging() {
         lines::error("record", "busy", "a zero or an average runs");
+        return;
+    }
+    // A `report` keeps the card's thread for up to seconds: the recording's
+    // look for its files would wait behind it, and could give up after 2 s
+    // with words that blame a card test. Said now, in its own words.
+    if REPORTING.load(Ordering::Acquire) {
+        lines::error("record", "busy", "a report is being written");
         return;
     }
     // **One recording at a time, refused before anything is held.** The
@@ -2305,10 +2337,10 @@ fn cell_window(stand: &mut Stand, rest: &str, kind: cell::Kind, word: &str) {
 /// **Why a zero's or an average's window may not start now**, if it may
 /// not: protocol.md wants the motor still and the ESC disarmed, and no card
 /// write and no screen update inside the window ("Audio"), whose current
-/// pulses would disturb the cell. A restart waits, a recording runs or
-/// writes its files, the card still mounts or its config.json is being read:
-/// all of them `busy`. (A window already open is the cell's own refusal,
-/// [`Cell::refusal`].)
+/// pulses would disturb the cell. A restart waits, a report is being
+/// written, a recording runs or writes its files, the card still mounts or
+/// its config.json is being read: all of them `busy`. (A window already open
+/// is the cell's own refusal, [`Cell::refusal`].)
 fn window_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     if stand.motor.armed() {
         return Some(("armed", "the motor must be still and the ESC disarmed: disarm first"));
@@ -2320,6 +2352,12 @@ fn window_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     }
     if stand.restart_pending {
         return Some(("busy", "a restart is waiting"));
+    }
+    // A `report` writes the card for up to seconds, results.json.new synced
+    // and renamed: no window opens beside it. The boot's own zero, asked
+    // again every pass, waits for it.
+    if REPORTING.load(Ordering::Acquire) {
+        return Some(("busy", "a report is being written"));
     }
     if !stand.recorder.idle() {
         return Some(("busy", "a recording runs, or its files are being written"));
@@ -2511,7 +2549,8 @@ fn probe(stand: &mut Stand, rest: &str) {
 /// A-weighted level over the newest 2 s. Refused, in this order: an argument
 /// given; no microphone kept; a listen or a probe running; the ESC armed, as
 /// the silences hear the room with the motor still and the ESC disarmed; a
-/// recording, a restart or a download. Any client may ask.
+/// recording, a restart, a report being written or a download. Any client
+/// may ask.
 fn listen(stand: &mut Stand, rest: &str) {
     if !rest.trim().is_empty() {
         lines::error("listen", "syntax", "listen takes no argument");
@@ -2543,6 +2582,12 @@ fn listen(stand: &mut Stand, rest: &str) {
     }
     if stand.restart_pending {
         lines::error("listen", "busy", "a restart is waiting");
+        return;
+    }
+    // A `report` writes the card on its thread, which no hold below would
+    // wait for: no card work beside a listen.
+    if REPORTING.load(Ordering::Acquire) {
+        lines::error("listen", "busy", "a report is being written");
         return;
     }
     // The last check takes the card's hold, given back with the answer: no
@@ -3217,6 +3262,152 @@ fn trip(stand: &mut Stand, rest: &str) {
     stand.sequencer.trip(rule);
 }
 
+/// **`report id=<id> [base=<id>|-]`** (protocol.md, "Commands", "The
+/// report"): an experiment's results.json written again, on the card's
+/// thread, from its points.csv and config.json (crate::report), against the
+/// base its config.json names, the one named, or none for `-`. Outside an
+/// experiment only ([`refused_in_an_experiment`]). Refused in this order:
+/// anything but `id=` and an optional `base=`, `syntax`; an id that is not an
+/// experiment's, or a base that is neither one nor `-`, or the experiment
+/// itself in any case of its letters, `bad_argument`; the card busy, a
+/// download from it, or less internal RAM free than a report may take,
+/// `busy`; no card mounted, `no_card`. Then the job is sent, and answers when
+/// it has written the file, or why not.
+fn report_command(stand: &mut Stand, rest: &str) {
+    // Exactly `id=`, and `base=` once if at all, in either order: a slice
+    // pattern names each list it takes, `[("id", id)]` one pair whose key is
+    // `id`, and `|` joins the patterns of one arm, which bind the same names.
+    let asked = match lines::fields(rest) {
+        Some(fields) => match fields.as_slice() {
+            [("id", id)] => Some((*id, None)),
+            [("id", id), ("base", base)] | [("base", base), ("id", id)] => Some((*id, Some(*base))),
+            _ => None,
+        },
+        None => None,
+    };
+    let Some((id, base_word)) = asked else {
+        lines::error("report", "syntax", &format!("report {REPORT_USAGE}"));
+        return;
+    };
+    // An id names one folder of experiments/, never a path that leads
+    // elsewhere: the crate's rule (files.rs, `is_experiment_id`).
+    if !experiment::files::is_experiment_id(id) {
+        lines::error("report", "bad_argument", &format!("{id} is not an experiment's id: <YYYY-MM-DD>_<HHMM>_<name>"));
+        return;
+    }
+    let base = match base_word {
+        None => Base::Recorded,
+        Some("-") => Base::None,
+        // Its own id in other letters too: the card's FAT tells no case apart,
+        // so `..._P08A` would open the experiment's own folder.
+        Some(base) if base.eq_ignore_ascii_case(id) => {
+            lines::error("report", "bad_argument", "an experiment is not its own base: base=- reports against none");
+            return;
+        }
+        Some(base) if experiment::files::is_experiment_id(base) => Base::Named(base.to_string()),
+        Some(base) => {
+            lines::error("report", "bad_argument", &format!("{base} is not an experiment's id, nor - for no base"));
+            return;
+        }
+    };
+    if let Some(why) = card_busy(stand) {
+        lines::error("report", "busy", why);
+        return;
+    }
+    // A download reads the card on its own thread (web.rs); the job takes
+    // the card against one begun since, too.
+    if web::downloading() {
+        lines::error("report", "busy", "not while a download from the card runs");
+        return;
+    }
+    // The report's RAM is internal RAM, which the Wi-Fi shares (report.rs,
+    // `LEAST_FREE_HEAP_BYTES`).
+    let free_bytes = journal::internal_free_bytes();
+    if free_bytes < report::LEAST_FREE_HEAP_BYTES {
+        lines::error(
+            "report",
+            "busy",
+            &format!("{} KB of internal RAM free, and a report needs {} KB: try again later", free_bytes / 1024, report::LEAST_FREE_HEAP_BYTES / 1024),
+        );
+        return;
+    }
+    if !stand.card.mounted {
+        lines::error("report", "no_card", "no card mounted");
+        return;
+    }
+    // When it is made, by the `time` line in force; `null` in results.json
+    // without one.
+    let made = match &stand.clock {
+        Some(clock) => Some(experiment::files::iso_8601(clock, lines::now_us())),
+        None => None,
+    };
+    let id = id.to_string();
+    REPORTING.store(true, Ordering::Release);
+    // The guard goes into the job: dropped at its end, or with the job when
+    // the card's thread never runs it, so that the flag cannot stay up.
+    let reporting = Reporting;
+    send_card_job(stand, "report", "no_card", move |card| {
+        report_on_card(card, &id, &base, made);
+        // Down only now, after the job's last line: an experiment started
+        // from here on opens a tap that no line of this report reaches.
+        drop(reporting);
+    });
+}
+
+/// **What lowers [`REPORTING`]**: a value with no fields, whose `Drop` --
+/// the code Rust runs when a value goes, at the end of its scope or when
+/// whatever owns it is dropped -- clears the flag.
+struct Reporting;
+
+impl Drop for Reporting {
+    fn drop(&mut self) {
+        REPORTING.store(false, Ordering::Release);
+    }
+}
+
+/// **`report`'s job, on the card's thread**: the card held against downloads
+/// while results.json is written, and given back on every path; then the
+/// reply, `ok report id=<id> duration_ms=<n>` or the refusal's code and words,
+/// and the same `event kind=report` the run's end says, the card thread's
+/// stack kept in its words, to every client. The
+/// event reaches no events.csv: `report` runs outside an experiment, so no
+/// folder is open, and a rebuilt report's times belong to no run of the
+/// experiment's.
+fn report_on_card(card: &mut Card, id: &str, base: &Base, made: Option<String>) {
+    // An eject queued before this job may have unmounted the card since the
+    // command was answered.
+    if !card.mounted() {
+        lines::error("report", "no_card", "no card mounted");
+        return;
+    }
+    // A download begun since the command arrived would read the file being
+    // written: refused then, nothing held.
+    if !web::hold_card() {
+        lines::error("report", "busy", "a download from the card runs: report once it has ended");
+        return;
+    }
+    let started = Instant::now();
+    let outcome = report::write(id, base, made, env!("FIRMWARE_VERSION"));
+    let duration_ms = started.elapsed().as_millis();
+    web::release_card();
+    // The least the card's thread has had free of its stack, the report's
+    // deepest path now among what it has run (bringup.md, "The first
+    // baseline"): said in the event, as the run's end says it.
+    let stack_kept = journal::stack_kept_bytes();
+    match outcome {
+        Ok(written) => {
+            lines::ok("report", &format!("id={id} duration_ms={duration_ms}"));
+            let words = report::written_text(id, &written, duration_ms);
+            lines::say!("event time_us={} kind=report text={}", lines::now_us(), report::with_stack_kept(&words, stack_kept));
+        }
+        Err(refused) => {
+            lines::error("report", refused.code, &refused.text);
+            let words = report::not_written_text(id, &refused);
+            lines::say!("event time_us={} kind=report text={}", lines::now_us(), report::with_stack_kept(&words, stack_kept));
+        }
+    }
+}
+
 /// **Whether a command waits for the experiment's end** (protocol.md,
 /// "Commands"): the USB console's manual control and recordings, all but
 /// `trip`; and every command that would write the card or the flash, read the
@@ -3238,6 +3429,8 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         // only in an experiment's dwell, and the sequencer refuses it elsewhere.
         "trip" => false,
         "set" | "save" | "restart" | "probe" | "listen" | "scan" | "screen" | "file" => true,
+        // An experiment's own report is its last file, written as it closes.
+        "report" => true,
         "card" | "wifi" => second != "status",
         "config" => second == "set",
         _ => false,
@@ -3245,8 +3438,9 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
 }
 
 /// Why the card must not take new work now, if it must not: a recording, a
-/// zero, an average or a listen holds it, or a restart waits. Start, the
-/// file and card commands and `save` answer `busy` with it.
+/// zero, an average or a listen holds it, a report is being written, or a
+/// restart waits. Start, Retry by id, the file and card commands, `save` and
+/// `report` answer `busy` with it.
 fn card_busy(stand: &Stand) -> Option<&'static str> {
     if stand.restart_pending {
         return Some("a restart is waiting for the card's work to end");
@@ -3259,6 +3453,9 @@ fn card_busy(stand: &Stand) -> Option<&'static str> {
     }
     if stand.listen_waiting.is_some() {
         return Some("not while a listen runs");
+    }
+    if REPORTING.load(Ordering::Acquire) {
+        return Some("a report is being written");
     }
     if stand.card.attempts == 0 {
         return Some("the card is still mounting");

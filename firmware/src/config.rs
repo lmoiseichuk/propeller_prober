@@ -142,7 +142,7 @@ const MOST_VALUES: usize = 4096;
 
 /// The deepest nesting read. config.json is four levels deep at most; a file
 /// nested further is not one, and each level costs two calls on the card
-/// thread's 12 KB stack.
+/// thread's stack (drivers/card.rs, `STACK_BYTES`).
 const DEEPEST: usize = 16;
 
 /// How wide a line may be before an object or a list is written one member

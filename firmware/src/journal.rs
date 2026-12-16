@@ -41,13 +41,18 @@
 //! that the boot's recovery removes, never a file cut short under its own name.
 //!
 //! **The running marker**, `experiments/running.txt`, holding the experiment's id, is written at
-//! Start before anything of the folder, and removed last at its end. At boot the card's boot job
+//! Start before anything of the folder, and removed at its end, before the report
+//! ([`Journal::report`]), the run's last file. At boot the card's boot job
 //! looks for that one file ([`recover`]) and recovers that one folder: one folder's bounded work,
 //! never a look into every experiment.
 //!
 //! **Retry by id** (`experiment retry id=<id>`) reads an interrupted experiment's config.json back
 //! on the card's thread ([`Journal::resume`]), checks it, and writes the marker again before the
 //! run goes on in the same folder, its files appended to as a run's are.
+//!
+//! **The report is the run's last file** ([`Journal::report`]; protocol.md, "The report"):
+//! results.json, written on the card's thread once the marker is removed, while the folder is
+//! still open, so that its `event kind=report` is events.csv's last row.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -57,10 +62,13 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 
+use esp_idf_svc::sys;
 use experiment::json::{self, ExperimentMembers, Json};
 // The three members the board reads itself, as it records with them: Retry by id compares them
 // (`experiment::members::resume_refusal`, named in full there, beside its local `members`).
 use experiment::members::InUse;
+// Which base a report is against: the run's end takes the one its config.json names.
+use experiment::results::Base;
 use experiment::sequence;
 use experiment::supply;
 use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
@@ -71,6 +79,7 @@ use crate::lines;
 use crate::parameters::Parameters;
 use crate::psram::Block;
 use crate::recorder::Recordings;
+use crate::report::{self, Refused as ReportRefused};
 
 /// **Each telemetry block's size**: protocol.md's 256 KB ("Audio"), two of them.
 const TELEMETRY_BLOCK_BYTES: usize = 256 * 1024;
@@ -512,7 +521,8 @@ impl Journal {
         }
     }
 
-    /// **The running marker removed**, the experiment's last write.
+    /// **The running marker removed**, the last write of the step machine's; the report alone
+    /// follows it ([`Journal::report`]).
     pub fn remove_marker(&mut self, jobs: Option<&card::Jobs>) -> bool {
         let failed = self.failed.clone();
         self.send(jobs, move |card: &mut Card| {
@@ -525,6 +535,35 @@ impl Journal {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => fail(&failed, &format!("experiments/running.txt not removed: {error}")),
             }
+        })
+    }
+
+    /// **The report, the run's last file** (protocol.md, "The report"; crate::report): results.json
+    /// written on the card's thread against the base the experiment's config.json names, dated
+    /// `made`, then `event kind=report` said there, with the words of what came of it and the
+    /// least of its stack the card's thread has had free ([`stack_kept_bytes`]). Sent through
+    /// [`Journal::send`], counted, so that [`Journal::card_idle`] waits for it: the folder stays
+    /// open meanwhile, and the event, said into the tap's channel, becomes events.csv's last row
+    /// (sequencer.rs, `Run::close`). Never said through `to_waiting`: a slow browser must not hold
+    /// the card's thread while the run closes. A failure is said in the event, and is no failure
+    /// of the run's (`warning card`), which would keep its last row from the card.
+    pub fn report(&mut self, id: &str, made: Option<String>, jobs: Option<&card::Jobs>) -> bool {
+        let id = id.to_string();
+        self.send(jobs, move |card: &mut Card| {
+            let words = match card.mounted() {
+                false => report::not_written_text(&id, &ReportRefused { code: "no_card", text: "no card mounted".to_string() }),
+                true => {
+                    let started = Instant::now();
+                    match report::write(&id, &Base::Recorded, made, env!("FIRMWARE_VERSION")) {
+                        Ok(written) => report::written_text(&id, &written, started.elapsed().as_millis()),
+                        Err(refused) => report::not_written_text(&id, &refused),
+                    }
+                }
+            };
+            // The least the card's thread has had free of its stack, the report's deepest path
+            // now among what it has run (bringup.md, "The first baseline").
+            let text = report::with_stack_kept(&words, stack_kept_bytes());
+            lines::say!("event time_us={} kind=report text={text}", lines::now_us());
         })
     }
 
@@ -579,6 +618,25 @@ impl Journal {
         }
         sent
     }
+}
+
+/// **The internal RAM free now**, in bytes, as wifi.rs's start event reads it: what a report may
+/// take (crate::report, `LEAST_FREE_HEAP_BYTES`), as the report allocates internal RAM alone, which
+/// the Wi-Fi's buffers, lwIP's and the server's come from too. Asked on the main loop, before the
+/// report's job is sent: at a run's end (sequencer.rs) and for `report` (console.rs).
+pub fn internal_free_bytes() -> usize {
+    // SAFETY: a plain query of ESP-IDF's heap.
+    unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) }
+}
+
+/// **The least of its stack the calling thread has had free since it started**, in bytes:
+/// FreeRTOS's high-water mark. Asked on the card's thread once a report is written, the deepest
+/// work that thread does (drivers/card.rs, `STACK_BYTES`), and said in the report's event, as the
+/// Wi-Fi's start event says it after its own: by the run's end ([`Journal::report`]) and by
+/// `report` (console.rs).
+pub fn stack_kept_bytes() -> u32 {
+    // SAFETY: a FreeRTOS query about the calling task (null).
+    unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }
 }
 
 /// A row and its line end.

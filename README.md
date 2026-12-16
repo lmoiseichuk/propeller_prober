@@ -155,12 +155,13 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
 with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
-draws the same on the board and in a desktop preview. Four of the firmware's files that need no
+draws the same on the board and in a desktop preview. Five of the firmware's files that need no
 ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs,
-parameters.rs, captive.rs and boot_button.rs there as they are, and checks config.json's rules --
-the buses, offsets and axes an experiment's config.json records, read back as Retry by id reads
-them, the defaults a `save` writes, and `config set`'s writer -- the captive portal's DNS answer
-and redirect, and the BOOT button's 5 s hold. The shared pieces come from the `garden` submodule:
+parameters.rs, captive.rs, boot_button.rs and report.rs there as they are, and checks config.json's
+rules -- the buses, offsets and axes an experiment's config.json records, read back as Retry by id
+reads them, the defaults a `save` writes, and `config set`'s writer -- the captive portal's DNS
+answer and redirect, the BOOT button's 5 s hold, and the board's report, results.json, written
+into a folder standing in for the card. The shared pieces come from the `garden` submodule:
 clone with `--recurse-submodules`, or run `git submodule update --init`.
 
 ```
@@ -170,9 +171,10 @@ telnet 192.168.71.1                      # the same console over the stand's Wi-
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
-cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT
+cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report
 tools/analyze.py <pack.zip|folder|wav> ... --out analysis   # the host's analysis: report.html, CSV, JSON
 cd tools && python3 -B -m unittest test_analyze             # the analyzer, on fake_experiment.py's runs
+cd tools && python3 -B -m unittest test_results             # the board's results.json, checked by the analyzer
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the

@@ -17,8 +17,8 @@
 //!   asked for, band by band;
 //! - **the card's thread** ([`drivers::card`]): the microSD card's mount,
 //!   config.json, `save`, the `card` commands, `record`'s files
-//!   ([`recorder`]) and an experiment's folder ([`journal`]), one job at a
-//!   time;
+//!   ([`recorder`]), an experiment's folder ([`journal`]) and its report,
+//!   results.json ([`report`]), one job at a time;
 //! - **a thread for each microphone's I2S bus** ([`drivers::microphone`]),
 //!   below the DShot line's and the tower's;
 //! - **the Wi-Fi's thread** ([`wifi`]): the access point on the board's
@@ -64,6 +64,7 @@ mod parameters;
 mod psram;
 mod readings;
 mod recorder;
+mod report;
 mod sensors;
 mod sequencer;
 mod telnet;

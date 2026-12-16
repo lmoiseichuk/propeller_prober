@@ -42,11 +42,12 @@ experiments.csv is its output, and is left out. For each experiment it:
    else from telemetry.csv or the WAV files -- and from config.json's head numbers, and every member
    compared: a number within half a unit in the sixth significant digit results.json printed, a
    whole number, a word or a boolean equal, the throttle ceiling within one step, each table's rows
-   matched by their keys and held to the format's shape and order. A dwell that cannot be placed in
-   a boot, or whose zero cannot, is not checked for its zero-line numbers, nor are the settled
-   points and deltas that pool it; a base not among the inputs leaves its parts not checked. The
-   file gets a verdict of its own; a results.json.new or report.html.new, a report a reset cut,
-   is a note.
+   matched by their keys and held to the format's shape and order, the settled points and the
+   deltas at the first 160 distinct targets alone, as the board keeps no more. A dwell that cannot
+   be placed in a boot, or whose zero cannot, is not checked for its zero-line numbers, nor are the
+   settled points and deltas that pool it; a base not among the inputs leaves its parts not
+   checked. The file gets a verdict of its own; a results.json.new or report.html.new, a report a
+   reset cut, is a note.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
 holding it): report.html, self-contained, its charts inline SVG; points.csv, one row per window of
@@ -237,7 +238,7 @@ FOURTH_POLE_HZ = 12194.217
 QUANTITIES = {
     "samples": ("samples", "count", 0),
     "thrust_g": ("g", "mean", None),
-    "cell_mean": ("counts", "mean", None),
+    "cell_mean": ("counts", "mean", 1),
     "cell_deviation": ("counts", "mean", None),
     "rpm": ("RPM", "mean", None),
     "supply_v": ("V", "mean", None),
@@ -378,6 +379,11 @@ WHOLE_MEMBERS = ("sweep", "attempt", "index", "target_rpm", "sweeps", "dwells", 
 THROTTLE_STEPS_APART = 1
 #: The half unit of a printed 0: six significant digits print it as 0.00000.
 PRINTED_ZERO_HALF_UNIT = 5e-6
+#: **The most distinct settled targets results.json keeps** (crates/experiment, `results::TARGETS_MOST`):
+#: the board keeps the sums of the first this many, in points.csv's order, and leaves the further
+#: targets' points, ranges and deltas out, with a note, so that a leg turned early at many points,
+#: its down step off the up leg's grid, cannot fill its memory.
+RESULTS_TARGETS_MOST = 160
 #: The flags results.json's `flagged` lists, a leg turned by the range rule or the power rule.
 TURN_FLAGS = ("in_range", "near_power")
 
@@ -3225,17 +3231,19 @@ def base_of(experiment, by_id):
     return None
 
 
-def base_deltas(experiment, base_experiment):
+def base_deltas(experiment, base_experiment, kept=None, base_kept=None):
     """**Each settled point against the base** (protocol.md, "The base"): the base's value at the point's
     mean speed, interpolated, and the difference in g, W and dB, with a percentage for thrust and power;
     `no_base` where the point's speed is outside the base's settled range. One dict per point and
-    quantity, the experiment's points in speed order; empty without a base."""
+    quantity, the experiment's points in speed order; empty without a base. `kept` and `base_kept`
+    are the targets each side's points are taken at, as results.json keeps them ([`kept_targets`]);
+    None, every target, as the analyzer's own report takes them."""
     if base_experiment is None:
         return []
     rows = []
     for quantity, unit in DELTA_QUANTITIES:
-        base_points = settled_points(base_experiment, quantity)
-        for target, speed, value in settled_points(experiment, quantity):
+        base_points = kept_points(settled_points(base_experiment, quantity), base_kept)
+        for target, speed, value in kept_points(settled_points(experiment, quantity), kept):
             base_value = interpolated(base_points, speed)
             entry = {"experiment": experiment.id, "base": base_experiment.id, "target_rpm": target, "rpm": speed,
                      "quantity": quantity, "unit": unit, "value": value, "base_value": base_value, "delta": None,
@@ -3484,14 +3492,40 @@ def results_dwell_rows(view):
     return rows
 
 
+def kept_targets(view):
+    """**The settled targets results.json keeps**: the first [`RESULTS_TARGETS_MOST`] distinct targets
+    of the settled dwells ([`is_settled`]), in points.csv's order, as the board's report keeps the
+    sums of no more; a set, for the look-ups. A settled dwell without a speed or a value still
+    claims its target's place, as the board's does."""
+    kept = set()
+    for row in view.rows:
+        if len(kept) >= RESULTS_TARGETS_MOST:
+            break
+        if is_settled(row):
+            kept.add(row.target_rpm)
+    return kept
+
+
+def kept_points(points, kept):
+    """**Settled points at kept targets only** ([`kept_targets`]), in their order; all of them when
+    `kept` is None, as the analyzer's own report keeps every target."""
+    if kept is None:
+        return points
+    return [point for point in points if point[0] in kept]
+
+
 def results_points(view):
     """**results.json's `points`**: each quantity's settled points with their ranges
-    ([`settled_table`]); a point pooling a doubtful dwell has its mean, low and high unknown."""
+    ([`settled_table`]), at the targets the board keeps ([`kept_targets`]); a point pooling a
+    doubtful dwell has its mean, low and high unknown."""
     doubtful = doubtful_targets(view)
+    kept = kept_targets(view)
     points = {"columns": list(POINT_COLUMNS)}
     for quantity, _ in DELTA_QUANTITIES:
         rows = []
         for target, speed, value, low, high, sweeps, dwells in settled_table(view, quantity):
+            if target not in kept:
+                continue
             reason = doubtful.get(quantity, {}).get(target)
             if reason is not None:
                 value = low = high = NotChecked(reason)
@@ -3501,18 +3535,22 @@ def results_points(view):
 
 
 def results_deltas(view, base_view):
-    """**results.json's deltas**: [`base_deltas`]'s rows, none without a base. A point pooling a
-    doubtful dwell has its value unknown, and a delta whose base value is interpolated from such a
-    point of the base's ([`interpolation_targets`]) its base value; either leaves the delta and its
-    percentage unknown."""
+    """**results.json's deltas**: [`base_deltas`]'s rows, none without a base, each side's points at
+    the targets the board keeps ([`kept_targets`]), so that a base past the bound is interpolated
+    between its kept points alone. A point pooling a doubtful dwell has its value unknown, and a
+    delta whose base value is interpolated from such a point of the base's
+    ([`interpolation_targets`]) its base value; either leaves the delta and its percentage unknown."""
     if base_view is None:
         return []
     doubtful = doubtful_targets(view)
     base_doubtful = doubtful_targets(base_view)
-    base_points = {quantity: settled_points(base_view, quantity) for quantity, _ in DELTA_QUANTITIES}
+    kept = kept_targets(view)
+    base_kept = kept_targets(base_view)
+    base_points = {quantity: kept_points(settled_points(base_view, quantity), base_kept)
+                   for quantity, _ in DELTA_QUANTITIES}
     units = dict(DELTA_QUANTITIES)
     rows = []
-    for entry in base_deltas(view, base_view):
+    for entry in base_deltas(view, base_view, kept, base_kept):
         quantity = entry["quantity"]
         value, base_value = entry["value"], entry["base_value"]
         delta, percent = entry["delta"], entry["delta_percent"]

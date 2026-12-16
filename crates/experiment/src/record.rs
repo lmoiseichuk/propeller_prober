@@ -24,9 +24,10 @@
 //! with `impl` blocks, which Rust allows in any module of the crate that defines the type.
 //!
 //! Precision (protocol.md, "The CSV files"): means to six significant digits
-//! ([`window::six_significant_digits`](crate::window::six_significant_digits)); sound levels,
-//! the wake and vibration to 0.001; the room's pressure to 0.1 Pa, its temperature and humidity
-//! to 0.01; the ESC's temperature to 0.1 °C; the watch's shares of their bands to 0.001. The
+//! ([`window::six_significant_digits`](crate::window::six_significant_digits)), but the cell's
+//! mean count to 0.1 count; sound levels, the wake and vibration to 0.001; the room's pressure to
+//! 0.1 Pa, its temperature and humidity to 0.01; the ESC's temperature to 0.1 °C; the watch's
+//! shares of their bands to 0.001. The
 //! `dwell` line prints what its points.csv row holds, the same text, but its speed, which
 //! protocol.md gives as a whole number.
 
@@ -47,7 +48,7 @@ const NO_VALUE: &str = "-";
 const THOUSANDTHS: usize = 3;
 
 /// The telemetry line's `vibration_mg`, in mg to 0.1, and points.csv's room pressure, in Pa to
-/// 0.1, and ESC temperature, in °C to 0.1.
+/// 0.1, ESC temperature, in °C to 0.1, and the cell's mean count, to 0.1 count.
 const TENTHS: usize = 1;
 
 /// points.csv's room temperature and humidity, to 0.01.
@@ -319,7 +320,10 @@ impl PointsRow {
             Some(means.samples.to_string()),
             flag_words(self.flags, ";"),
             significant(means.thrust_g),
-            significant(means.cell_mean),
+            // The cell's mean count to 0.1 count, never six significant digits: a count of a
+            // million or more would lose its units digit, and the report's zero line is a
+            // difference of these means, so each must keep the count itself.
+            decimals(means.cell_mean, TENTHS),
             significant(means.cell_deviation),
             significant(means.rpm),
             significant(means.supply_v),

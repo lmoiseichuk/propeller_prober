@@ -10,7 +10,7 @@
 
 mod fixtures;
 
-use experiment::check::{self, BaseConditions, Board, Checked, Conditions, Level};
+use experiment::check::{self, BaseConditions, Board, Checked, Conditions, Level, ThrustLimits};
 use experiment::json::{self, Json};
 use experiment::{draft, plan, Kind, Position, RunParameters, Setup};
 
@@ -1510,6 +1510,169 @@ fn the_limits_not_known_are_dashes() {
     assert!(limits.reply_fields().contains(" strength_limit_rpm=- "));
 }
 
+/// **The four thrusts on their own**, as the setup page's limits and the report's head both take
+/// them: the example's 135 and 155 g lifting, −42 and −62 g pushing with a 3 g propeller; a
+/// propeller weighed at 0 or less counted as none, and one of half a gram counted; none without
+/// the moving mass.
+#[test]
+fn the_thrust_limits() {
+    let thrusts = check::thrust_limits(&fixtures::calibrated(), Some(3.0));
+    assert_eq!(
+        thrusts,
+        ThrustLimits {
+            range_thrust_g: Some(135.0),
+            force_thrust_g: Some(155.0),
+            range_push_g: Some(-42.0),
+            force_push_g: Some(-62.0),
+        }
+    );
+    let unweighed = check::thrust_limits(&fixtures::calibrated(), Some(-0.4));
+    assert_eq!(unweighed.range_push_g, Some(-45.0));
+    assert_eq!(
+        unweighed,
+        check::thrust_limits(&fixtures::calibrated(), None)
+    );
+    let uncalibrated = check::thrust_limits(&RunParameters::default(), Some(3.0));
+    assert_eq!(
+        (
+            uncalibrated.range_thrust_g,
+            uncalibrated.force_thrust_g,
+            uncalibrated.range_push_g,
+            uncalibrated.force_push_g
+        ),
+        (None, None, None, None)
+    );
+    // The `f64` form, each rule apart: without its percentage, one rule has neither thrust.
+    let report = check::thrust_limits_f64(None, Some(110.0), Some(100.0), Some(45.0), Some(3.021));
+    assert_eq!((report.range_thrust_g, report.range_push_g), (None, None));
+    assert_eq!(report.force_thrust_g, Some(155.0));
+    assert_eq!(report.force_push_g, Some(-(110.0 - 45.0 - 3.021)));
+    let no_rating = check::thrust_limits_f64(Some(90.0), Some(110.0), None, Some(45.0), None);
+    assert_eq!(
+        (no_rating.range_thrust_g, no_rating.force_thrust_g),
+        (None, None)
+    );
+    // A propeller weighed at half a gram is above 0, and counts pushing.
+    let light =
+        check::thrust_limits_f64(Some(90.0), Some(110.0), Some(100.0), Some(45.0), Some(0.5));
+    assert_eq!(light.range_push_g, Some(-(90.0 - 45.0 - 0.5)));
+    assert_eq!(light.force_push_g, Some(-(110.0 - 45.0 - 0.5)));
+}
+
+/// **The thrusts' two forms agree within `f32` precision**: the setup's, from the firmware's `f32`
+/// parameters, and the report's, from config.json's text read as `f64`s, over a sweep of typed
+/// values -- each read from the same text both ways.
+#[test]
+fn the_thrusts_two_forms_agree() {
+    let mut compared = 0;
+    for rating in ["100", "50", "750", "99.9"] {
+        for (range, force) in [("90", "110"), ("80.5", "120.25"), ("95", "105")] {
+            for moving in ["45", "38.217", "12.5"] {
+                for weighed in ["3.021", "0.457", "-0.2", "11.75"] {
+                    let parameters = RunParameters {
+                        cell_rating_g: rating.parse().expect("a number"),
+                        range_percent: range.parse().expect("a number"),
+                        force_limit_percent: force.parse().expect("a number"),
+                        moving_mass_g: Some(moving.parse().expect("a number")),
+                        ..fixtures::calibrated()
+                    };
+                    let as_f32 =
+                        check::thrust_limits(&parameters, Some(weighed.parse().expect("a number")));
+                    let as_f64 = check::thrust_limits_f64(
+                        Some(range.parse().expect("a number")),
+                        Some(force.parse().expect("a number")),
+                        Some(rating.parse().expect("a number")),
+                        Some(moving.parse().expect("a number")),
+                        Some(weighed.parse().expect("a number")),
+                    );
+                    let pairs = [
+                        (as_f32.range_thrust_g, as_f64.range_thrust_g),
+                        (as_f32.force_thrust_g, as_f64.force_thrust_g),
+                        (as_f32.range_push_g, as_f64.range_push_g),
+                        (as_f32.force_push_g, as_f64.force_push_g),
+                    ];
+                    for (single, double) in pairs {
+                        match (single, double) {
+                            // Each input's `f32` rounding moves a thrust by at most its share of
+                            // the largest of them, the rating's share.
+                            (Some(single), Some(double)) => assert!(
+                                (single - double).abs() <= 1000.0 * 4.0 * f32::EPSILON as f64,
+                                "{rating} {range} {force} {moving} {weighed}: {single} {double}"
+                            ),
+                            other => panic!("{other:?}"),
+                        }
+                    }
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared, 4 * 3 * 3 * 4);
+    // Inputs an `f32` holds exactly give the very same numbers: one formula.
+    assert_eq!(
+        check::thrust_limits(&fixtures::calibrated(), Some(3.0)),
+        check::thrust_limits_f64(Some(90.0), Some(110.0), Some(100.0), Some(45.0), Some(3.0))
+    );
+}
+
+/// **The conditions in which two experiments differ**, as codes: the one rule of the setup's
+/// check and the board's report. Each condition at its edge, a condition either side does not
+/// know never a difference, and the codes in the conditions' order.
+#[test]
+fn the_differing_conditions_are_codes() {
+    assert_eq!(
+        check::differing_conditions(&today(), &today()),
+        Vec::<&str>::new()
+    );
+    let differing = Conditions {
+        date_unix_ms: Some(TODAY_MS - 31 * DAY_MS),
+        room_temperature_c: Some(27.0),
+        supply_rest_mv: Some(12_000.0),
+        firmware: Some("0.4.0".to_string()),
+        pole_pairs: Some(14),
+        kv: Some(2850.0),
+        esc_settings: Some("brake".to_string()),
+        esc_rpm_range: Some("0-20000".to_string()),
+    };
+    assert_eq!(
+        check::differing_conditions(&today(), &differing),
+        [
+            "base_date",
+            "base_room",
+            "base_supply",
+            "base_firmware",
+            "base_pole_pairs",
+            "base_kv",
+            "base_esc_settings",
+            "base_esc_rpm_range"
+        ]
+    );
+    let at_the_edges = Conditions {
+        date_unix_ms: Some(TODAY_MS + 30 * DAY_MS),
+        room_temperature_c: Some(16.0),
+        supply_rest_mv: Some(10_000.0),
+        ..today()
+    };
+    assert_eq!(
+        check::differing_conditions(&today(), &at_the_edges),
+        Vec::<&str>::new()
+    );
+    let past_them = Conditions {
+        date_unix_ms: Some(TODAY_MS + 30 * DAY_MS + 1),
+        room_temperature_c: Some(15.9),
+        supply_rest_mv: Some(8_181.0),
+        ..today()
+    };
+    assert_eq!(
+        check::differing_conditions(&today(), &past_them),
+        ["base_date", "base_room", "base_supply"]
+    );
+    assert_eq!(
+        check::differing_conditions(&Conditions::default(), &differing),
+        Vec::<&str>::new()
+    );
+}
+
 /// **check.rs's interface, held still** (tests/types.rs says how): the findings, and the board's
 /// facts the firmware hands the check. Clippy would have the base's reader's long type named with
 /// a `type` alias, but here it is spelled out whole on purpose, as the signature it holds still.
@@ -1517,7 +1680,7 @@ fn the_limits_not_known_are_dashes() {
 #[allow(clippy::type_complexity)]
 fn check_keeps_its_signatures() {
     use experiment::check::{
-        self, BaseConditions, Board, Checked, Conditions, Finding, Level, Limits,
+        self, BaseConditions, Board, Checked, Conditions, Finding, Level, Limits, ThrustLimits,
     };
     use experiment::json::Json;
     use experiment::{Position, Refusal, RunParameters, Setup};
@@ -1548,6 +1711,16 @@ fn check_keeps_its_signatures() {
     let _: fn(&Limits) -> String = Limits::reply_fields;
     let _: fn(&[(String, Json)]) -> Result<Conditions, String> = check::base_conditions;
     let _: fn(&Setup, &Board, i32) -> Vec<String> = check::condition_lines;
+    let _: fn(&Conditions, &Conditions) -> Vec<&'static str> = check::differing_conditions;
+    let _: fn(&RunParameters, Option<f32>) -> ThrustLimits = check::thrust_limits;
+    let _: fn(Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>) -> ThrustLimits =
+        check::thrust_limits_f64;
+    let _ = ThrustLimits {
+        range_thrust_g: Some(135f64),
+        force_thrust_g: None::<f64>,
+        range_push_g: Some(-42f64),
+        force_push_g: None::<f64>,
+    };
     let _ = Limits {
         supply_top_rpm: Some(26_059f32),
         strength_limit_rpm: None,

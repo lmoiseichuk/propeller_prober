@@ -28,6 +28,7 @@
 // `map`, `?` or `matches!`. A test file is a crate of its own, so it allows the same lints again.
 #![allow(
     clippy::manual_map,
+    clippy::manual_ok_err,
     clippy::match_like_matches_macro,
     clippy::question_mark
 )]
@@ -2296,6 +2297,235 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
             }
         }
     }
+}
+
+/// **Half a unit in the sixth significant digit of a printed number**, as results.json prints
+/// its numbers: 23.9042 is good to 0.00005, 104.125 to 0.0005; a printed 0 to 0.000005.
+fn printed_half_unit(printed: f64) -> f64 {
+    match printed == 0.0 {
+        true => 0.000_005,
+        false => 0.5 * 10f64.powi(printed.abs().log10().floor() as i32 - 5),
+    }
+}
+
+/// **The zero line from the bench's own rows**, unrounded: each dwell's thrust from the last zero
+/// with a window above it and the first below it of its own sweep and attempt, interpolated at
+/// the windows' middles (protocol.md, "Steps"), in file order; `None` without a zero before.
+fn zero_line_thrusts(rows: &[PointsRow], counts_per_gram: f64) -> Vec<Option<f64>> {
+    let middle = |row: &PointsRow| (row.window.start_us + row.window.end_us) as f64 / 2.0;
+    let is_zero = |row: &PointsRow| match row.window.kind {
+        WindowKind::ZeroBefore { .. }
+        | WindowKind::ZeroTurn { .. }
+        | WindowKind::ZeroAfter { .. } => true,
+        _ => false,
+    };
+    let mut thrusts = Vec::new();
+    for (place, row) in rows.iter().enumerate() {
+        let point = match row.window.kind {
+            WindowKind::Dwell(point) => point,
+            _ => continue,
+        };
+        let mut before = None;
+        for earlier in rows[..place].iter().rev() {
+            if is_zero(earlier) {
+                before = Some(earlier);
+                break;
+            }
+        }
+        let mut after = None;
+        for later in &rows[place + 1..] {
+            if is_zero(later) {
+                if later.window.kind.sweep() == Some(point.sweep)
+                    && later.window.kind.attempt() == Some(point.attempt)
+                {
+                    after = Some(later);
+                }
+                break;
+            }
+        }
+        let zero = match (before, after) {
+            (None, _) => None,
+            (Some(before), None) => before.means.cell_mean,
+            (Some(before), Some(after)) => match (before.means.cell_mean, after.means.cell_mean) {
+                (Some(first), Some(second)) => {
+                    let share = (middle(row) - middle(before)) / (middle(after) - middle(before));
+                    Some(first + (second - first) * share)
+                }
+                (first, _) => first,
+            },
+        };
+        thrusts.push(match (zero, row.means.cell_mean) {
+            (Some(zero), Some(cell_mean)) => Some((zero - cell_mean) / counts_per_gram),
+            _ => None,
+        });
+    }
+    thrusts
+}
+
+/// **The board's report from the run's own rows** (protocol.md, "The report"; src/results.rs):
+/// two sweeps, the range rule turning each up leg on the ramp to 11,000 RPM, the watch stopping
+/// sweep 1 in point 6's dwell and Retry running it again as attempt 2. The rows are printed as
+/// points.csv holds them and read back by the report's own code, as the board reads its card at
+/// the run's end. Every dwell is in results.json, in file order; the aborted one is out of the
+/// settled points; the turned legs are flagged at their zeros; and each thrust is within the
+/// printing of the zero line worked from the bench's unrounded means -- the cell's means printed
+/// to 0.1 count move it by up to 0.1 ÷ `counts_per_gram` g -- plus the printed thrust's half unit.
+#[test]
+fn the_report_from_the_runs_rows() {
+    use experiment::json::{self, Json};
+    use experiment::results::{self, Base, Source};
+
+    let mut setup = fixtures::the_100_mm_example();
+    setup.sweeps = 2;
+    let mut bench = Bench::new(setup, fixtures::calibrated());
+    bench.thrust_per_rpm_squared = STRONG_THRUST_PER_RPM_SQUARED;
+    bench.run_into_dwell(Leg::Up, 6);
+    bench.run_for(3 * SECOND_US);
+    // The thrust falls 48 % three seconds into point 6's dwell, at 8,000 RPM, as a lost blade's.
+    bench.thrust_offset_g = -0.48 * STRONG_THRUST_PER_RPM_SQUARED * 8000.0 * 8000.0;
+    let stopped = bench.run_until(2 * SECOND_US, |bench| {
+        bench.sequence.state() == ExperimentState::Waiting
+    });
+    assert!(stopped, "the watch did not fire");
+    bench.thrust_offset_g = 0.0;
+    bench.run_for(12 * SECOND_US);
+    let orders = match bench.sequence.retry(true, bench.now_us) {
+        Ok(orders) => orders,
+        Err(refusal) => panic!("{refusal:?}"),
+    };
+    for order in orders {
+        bench.carry_out(order);
+    }
+    bench.run_to_the_end();
+
+    // The rows as the journal writes points.csv, and config.json's calibration.
+    let rows = bench.rows();
+    let mut points = PointsRow::csv_header();
+    points.push('\n');
+    for row in &rows {
+        points.push_str(&row.csv_row());
+        points.push('\n');
+    }
+    let counts_per_gram = fixtures::COUNTS_PER_GRAM as f64;
+    let config = format!(
+        r#"{{"kind": "propeller", "id": "{ID}", "parameters": {{"counts_per_gram": {counts_per_gram}}}}}"#
+    );
+    let facts = match json::parse(&config) {
+        Ok(Json::Object(top)) => results::facts(&top),
+        other => panic!("{other:?}"),
+    };
+    let experiment = Source {
+        id: ID.to_string(),
+        facts: Ok(facts),
+        points: points.as_bytes(),
+        base: Base::None,
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let written = match results::write(&mut out, experiment, None::<Source<&[u8]>>, None, "test") {
+        Ok(written) => written,
+        Err(problem) => panic!("{}", problem.words()),
+    };
+    let text = String::from_utf8(out).expect("results.json is ASCII");
+    let document = match json::parse(&text) {
+        Ok(Json::Object(members)) => members,
+        other => panic!("{other:?}"),
+    };
+    let table = |name: &str, inner: &str| -> Vec<Json> {
+        match json::member(&document, name) {
+            Some(Json::Object(members)) => match json::member(members, inner) {
+                Some(Json::Array(items)) => items.clone(),
+                other => panic!("{name}.{inner}: {other:?}"),
+            },
+            other => panic!("{name}: {other:?}"),
+        }
+    };
+    let cells = |row: &Json| -> Vec<Json> {
+        match row {
+            Json::Array(cells) => cells.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let number = |cell: &Json| -> Option<f64> {
+        match cell {
+            Json::Number(text) => match text.parse::<f64>() {
+                Ok(number) => Some(number),
+                Err(_) => None,
+            },
+            _ => None,
+        }
+    };
+
+    // Every dwell, in file order: sweep 1's six of attempt 1, the last aborted; attempt 2's eight
+    // up and seven down; sweep 2's the same.
+    let mut dwell_points = Vec::new();
+    for row in &rows {
+        if let WindowKind::Dwell(point) = row.window.kind {
+            dwell_points.push(point);
+        }
+    }
+    assert_eq!(dwell_points.len(), 6 + 15 + 15);
+    let dwells = table("dwells", "rows");
+    assert_eq!(dwells.len(), dwell_points.len());
+    assert_eq!(written.dwells as usize, dwells.len());
+    for (dwell, point) in dwells.iter().zip(&dwell_points) {
+        let dwell = cells(dwell);
+        assert_eq!(
+            (
+                number(&dwell[0]),
+                number(&dwell[1]),
+                &dwell[2],
+                number(&dwell[3])
+            ),
+            (
+                Some(point.sweep as f64),
+                Some(point.attempt as f64),
+                &Json::Text(point.leg.word().to_string()),
+                Some(point.index as f64)
+            )
+        );
+        assert_eq!(number(&dwell[4]), Some(point.target_rpm as f64));
+    }
+    let aborted = cells(&dwells[5]);
+    assert_eq!(aborted[13], Json::Text("aborted".to_string()));
+
+    // The aborted dwell is out of the settled points: 8,000 RPM pools attempt 2's and sweep 2's.
+    let mut found = false;
+    for row in table("points", "thrust_g") {
+        let row = cells(&row);
+        if number(&row[0]) == Some(8000.0) {
+            assert_eq!((number(&row[5]), number(&row[6])), (Some(2.0), Some(2.0)));
+            found = true;
+        }
+    }
+    assert!(found, "no settled point at 8,000 RPM");
+
+    // The turned legs, flagged at each attempt's zero at the turn.
+    let flagged = match json::member(&document, "flagged") {
+        Some(Json::Array(items)) => items.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(flagged.len(), 2);
+
+    // Each thrust against the zero line of the bench's unrounded means.
+    let expected = zero_line_thrusts(&rows, counts_per_gram);
+    let mut compared = 0;
+    for (dwell, expected) in dwells.iter().zip(&expected) {
+        let printed = match number(&cells(dwell)[6]) {
+            Some(printed) => printed,
+            None => panic!("no thrust: {dwell:?}"),
+        };
+        let expected = match expected {
+            Some(expected) => *expected,
+            None => panic!("no zero line for {dwell:?}"),
+        };
+        let allowed = 0.1 / counts_per_gram.abs() + printed_half_unit(printed);
+        assert!(
+            (printed - expected).abs() <= allowed,
+            "{dwell:?}: {printed} against {expected}, allowed {allowed}"
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, dwells.len());
 }
 
 /// **A wait after a stop is not time a point took** (protocol.md, "Telemetry and status lines":

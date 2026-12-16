@@ -8,8 +8,8 @@
 //!
 //! **Means printed by window.rs's rule**: a mean prints to six significant digits by
 //! `window::six_significant_digits`, so the tests of a row or a line holding such a mean call it
-//! for their expected text, and the two modules cannot disagree. Every other test here stands
-//! alone.
+//! for their expected text, and the two modules cannot disagree; the cell's mean count, to 0.1
+//! count, is written out. Every other test here stands alone.
 
 use experiment::window::six_significant_digits;
 use experiment::{
@@ -465,7 +465,7 @@ fn a_dwells_row() -> PointsRow {
         means: Means {
             samples: 99,
             thrust_g: Some(23.904_17),
-            cell_mean: Some(104_096.6),
+            cell_mean: Some(1_234_567.8),
             cell_deviation: Some(41.373_2),
             rpm: Some(8502.4),
             supply_v: Some(8.986_25),
@@ -497,13 +497,13 @@ fn a_dwells_row() -> PointsRow {
 }
 
 /// **A dwell's row, every column**: the means to six significant digits by window.rs's rule
-/// (this test waits on window.rs), the rest exact.
+/// (this test waits on window.rs), the rest exact -- the cell's mean count to 0.1 count, every
+/// digit of a count past a million kept, where six significant digits would print `1234570`.
 #[test]
 fn a_dwells_row_every_column() {
     let printed = a_dwells_row().csv_row();
     let six = [
         ("thrust_g", 23.904_17),
-        ("cell_mean", 104_096.6),
         ("cell_deviation", 41.373_2),
         ("rpm", 8502.4),
         ("supply_v", 8.986_25),
@@ -529,6 +529,7 @@ fn a_dwells_row_every_column() {
         ("end_us", "306050000"),
         ("samples", "99"),
         ("flags", "unsettled;dry_run"),
+        ("cell_mean", "1234567.8"),
         ("sound_top_dba", "68.500"),
         ("sound_plane_dba", "71.200"),
         ("sound_bottom_dba", "66.900"),

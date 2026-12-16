@@ -1579,7 +1579,7 @@ def points_row(setup, window, means, window_number):
     row += [window.leg or "", window.index if window.index is not None else "", window.kind,
             target_text(window.target_rpm), window.start_us, window.end_us, means["samples"],
             ";".join(means["flags"]),
-            six_significant_digits(means["thrust_g"]), six_significant_digits(means["cell_mean"]),
+            six_significant_digits(means["thrust_g"]), decimals(means["cell_mean"], 1),
             six_significant_digits(means["cell_deviation"]), six_significant_digits(means["rpm"]),
             six_significant_digits(means["supply_v"]), six_significant_digits(means["current_a"]),
             six_significant_digits(means["power_w"]), six_significant_digits(means["power_less_idle_w"])]

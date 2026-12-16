@@ -562,6 +562,57 @@ impl EventsRowKind {
     }
 }
 
+/// **points.csv's `kind` column** (protocol.md, "The CSV files"): what a row's window was for, as
+/// [`WindowKind::word`] prints it, without the sweep, attempt and point the row's own columns
+/// hold. points_csv.rs reads a row's kind back with it, so the words the board prints and the
+/// words its report reads are one table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Silence,
+    ZeroBefore,
+    ZeroTurn,
+    ZeroAfter,
+    Dwell,
+    SilenceAfter,
+}
+
+impl RowKind {
+    /// Every kind, in the order a run first writes each.
+    pub const ALL: [RowKind; 6] = [
+        RowKind::Silence,
+        RowKind::ZeroBefore,
+        RowKind::Dwell,
+        RowKind::ZeroTurn,
+        RowKind::ZeroAfter,
+        RowKind::SilenceAfter,
+    ];
+
+    /// `silence`, `zero_before`, `zero_turn`, `zero_after`, `dwell` or `silence_after`.
+    pub fn word(self) -> &'static str {
+        match self {
+            RowKind::Silence => "silence",
+            RowKind::ZeroBefore => "zero_before",
+            RowKind::ZeroTurn => "zero_turn",
+            RowKind::ZeroAfter => "zero_after",
+            RowKind::Dwell => "dwell",
+            RowKind::SilenceAfter => "silence_after",
+        }
+    }
+
+    /// From that word; `None` for any other.
+    pub fn from_word(word: &str) -> Option<RowKind> {
+        find(&RowKind::ALL, word, RowKind::word)
+    }
+
+    /// **Whether it is one of the three zeros**, which the zero line runs between.
+    pub fn is_zero(self) -> bool {
+        match self {
+            RowKind::ZeroBefore | RowKind::ZeroTurn | RowKind::ZeroAfter => true,
+            RowKind::Silence | RowKind::Dwell | RowKind::SilenceAfter => false,
+        }
+    }
+}
+
 /// **What made a recorded file**: a microphone at its position, or the vibration sensor
 /// (protocol.md, "Vibration": index.csv lists its files with `vibration` as the microphone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1188,15 +1239,21 @@ pub enum WindowKind {
 
 impl WindowKind {
     /// points.csv's `kind`: `silence`, `zero_before`, `zero_turn`, `zero_after`, `dwell` or
-    /// `silence_after`.
+    /// `silence_after`, [`RowKind`]'s words.
     pub fn word(&self) -> &'static str {
+        self.row_kind().word()
+    }
+
+    /// **The row's kind**, without what the variant carries: `{ .. }` in a pattern matches a
+    /// variant whatever its fields hold, and `(_)` whatever its one value is.
+    pub fn row_kind(&self) -> RowKind {
         match self {
-            WindowKind::Silence => "silence",
-            WindowKind::ZeroBefore { .. } => "zero_before",
-            WindowKind::ZeroTurn { .. } => "zero_turn",
-            WindowKind::ZeroAfter { .. } => "zero_after",
-            WindowKind::Dwell(_) => "dwell",
-            WindowKind::SilenceAfter => "silence_after",
+            WindowKind::Silence => RowKind::Silence,
+            WindowKind::ZeroBefore { .. } => RowKind::ZeroBefore,
+            WindowKind::ZeroTurn { .. } => RowKind::ZeroTurn,
+            WindowKind::ZeroAfter { .. } => RowKind::ZeroAfter,
+            WindowKind::Dwell(_) => RowKind::Dwell,
+            WindowKind::SilenceAfter => RowKind::SilenceAfter,
         }
     }
 
@@ -1266,8 +1323,8 @@ impl Window {
 
 /// **A window's means**: points.csv's values (protocol.md, "The CSV files"; "Analysis" for the
 /// rules), in its column order, each `None` where it has no value -- no sample in the window, or
-/// no sensor. window.rs makes them; record.rs prints them to six significant digits, the levels
-/// and the vibration to 0.001.
+/// no sensor. window.rs makes them; record.rs prints them to six significant digits, the cell's
+/// mean count to 0.1 count, the levels and the vibration to 0.001.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Means {
     /// The cell samples counted.

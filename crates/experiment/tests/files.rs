@@ -527,13 +527,65 @@ fn a_file_is_cut_back_to_its_last_line_end() {
     assert_eq!(files::whole_lines(b"a\r\nb\r"), 3);
 }
 
+/// **An experiment's id**, as `experiment_id` makes it and `set base=` and the report take one:
+/// its date, its time and its name, or a dry run's `dry_` and name; nothing else, so that a folder
+/// named by one is always one of `experiments/`'s own.
+#[test]
+fn an_experiment_id_is_a_date_a_time_and_a_name() {
+    let local = LocalTime {
+        year: 2026,
+        month: 12,
+        day: 6,
+        hour: 15,
+        minute: 10,
+        second: 2,
+    };
+    assert!(files::is_experiment_id(&files::experiment_id(
+        &local, "p08a", false
+    )));
+    assert!(files::is_experiment_id(&files::experiment_id(
+        &local, "p08a", true
+    )));
+    assert!(files::is_experiment_id("2026-12-06_1420_base01"));
+    // A name of 40 characters, and a dry run's 40 after its `dry_`.
+    let longest = "n".repeat(40);
+    assert!(files::is_experiment_id(&format!(
+        "2026-12-06_1510_{longest}"
+    )));
+    assert!(files::is_experiment_id(&format!(
+        "2026-12-06_1510_dry_{longest}"
+    )));
+    for refused in [
+        "",
+        "2026-12-06_1510_",
+        "2026-12-06_1510_-",
+        "2026-12-6_1510_p08a",
+        "2026-12-06-1510_p08a",
+        "2026-12-06_151_p08a",
+        "x026-12-06_1510_p08a",
+        "2026-12-06_1510_p08a/../x",
+        "2026-12-06_1510_p08a.json",
+        "2026-12-06_1510_p 08a",
+        "2026-12-06_1510_p08ä",
+        "../2026-12-06_1510_p08a",
+    ] {
+        assert!(!files::is_experiment_id(refused), "{refused}");
+    }
+    assert!(!files::is_experiment_id(&format!(
+        "2026-12-06_1510_{longest}n"
+    )));
+    // The report's two files.
+    assert_eq!(files::RESULTS_JSON, "results.json");
+    assert_eq!(files::REPORT_HTML, "report.html");
+}
+
 /// **files.rs's interface, held still** (tests/types.rs says how): names, README.txt, the rules
 /// every file follows.
 #[test]
 fn files_keep_their_signatures() {
     use experiment::files::{self, LocalTime};
     use experiment::{Clock, Position, WindowKind};
-    let _: [&str; 13] = [
+    let _: [&str; 15] = [
         files::FOLDER,
         files::RUNNING_MARKER,
         files::README_TXT,
@@ -542,6 +594,8 @@ fn files_keep_their_signatures() {
         files::TELEMETRY_CSV,
         files::POINTS_CSV,
         files::EVENTS_CSV,
+        files::RESULTS_JSON,
+        files::REPORT_HTML,
         files::AUDIO_FOLDER,
         files::VIBRATION_FOLDER,
         files::NEW_SUFFIX,
@@ -554,6 +608,7 @@ fn files_keep_their_signatures() {
     let _: fn(&str) -> Option<i64> = files::unix_ms_from_iso_8601;
     let _: fn(&LocalTime, &str, bool) -> String = files::experiment_id;
     let _: fn(&str) -> String = files::folder;
+    let _: fn(&str) -> bool = files::is_experiment_id;
     let _: fn(&WindowKind, Position) -> Option<String> = files::audio_path;
     let _: fn(&WindowKind) -> Option<String> = files::vibration_path;
     let _: fn(&str, bool) -> String = files::readme;

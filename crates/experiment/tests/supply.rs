@@ -1194,3 +1194,115 @@ fn the_second_keeps_its_signatures() {
         lowest_mv: 8_990f32,
     };
 }
+
+// --- the speed cap, the throttle ceiling and the charger's current -------------------------------
+
+/// **The speed cap an arming sets**: the ordered cap rounded up to a whole RPM, never down, never
+/// below 0: protocol.md's 7,000 RPM top × 1.03 is 7,210; a top of 7,001 gives 7,211.03, so 7,212.
+#[test]
+fn the_speed_cap_is_rounded_up() {
+    assert_eq!(supply::rounded_speed_cap_rpm(7000.0 * 1.03), 7210);
+    assert_eq!(supply::rounded_speed_cap_rpm(7001.0 * 1.03), 7212);
+    assert_eq!(supply::rounded_speed_cap_rpm(14_000.0 * 1.03), 14_420);
+    assert_eq!(supply::rounded_speed_cap_rpm(7210.0), 7210);
+    assert_eq!(supply::rounded_speed_cap_rpm(7210.001), 7211);
+    assert_eq!(supply::rounded_speed_cap_rpm(0.0), 0);
+    assert_eq!(supply::rounded_speed_cap_rpm(-5.0), 0);
+    assert_eq!(supply::rounded_speed_cap_rpm(f32::NAN), 0);
+    assert_eq!(supply::rounded_speed_cap_rpm(1e20), u32::MAX);
+}
+
+/// **The throttle ceiling**, motor.rs's: protocol.md's example, 1999 × 7,210 × 1.2 ÷ (2,900 ×
+/// 8.986) = 663.69, so 664; 1999 without a cap or at no voltage, 0 V included, even where the
+/// margin 0 would make 0 ÷ 0; held within 1 and 1999; a volt is a voltage, 1999 × 10 × 1.2 ÷
+/// (2,900 × 1) = 8.27, so 8; half a step rounded away from zero, 2.5 to 3.
+#[test]
+fn the_throttle_ceiling() {
+    assert_eq!(supply::throttle_ceiling(7210.0, 1.2, 2900.0, 8.986), 664);
+    assert_eq!(supply::throttle_ceiling(0.0, 1.2, 2900.0, 8.986), 1999);
+    assert_eq!(supply::throttle_ceiling(7210.0, 1.2, 2900.0, 0.0), 1999);
+    assert_eq!(supply::throttle_ceiling(7210.0, 0.0, 2900.0, 0.0), 1999);
+    assert_eq!(supply::throttle_ceiling(7210.0, 1.2, 2900.0, -1.0), 1999);
+    assert_eq!(supply::throttle_ceiling(10.0, 1.2, 2900.0, 1.0), 8);
+    assert_eq!(supply::throttle_ceiling(1.0, 0.001, 2900.0, 20.0), 1);
+    assert_eq!(supply::throttle_ceiling(100_000.0, 1.2, 2900.0, 5.0), 1999);
+    // 1999 × 5 × 1 ÷ (1999 × 2) = 2.5 exactly, which `round` takes away from zero.
+    assert_eq!(supply::throttle_ceiling(5.0, 1.0, 1999.0, 2.0), 3);
+    // kv 0 divides by 0: an infinite ceiling, held at 1999; a negative one at 1.
+    assert_eq!(supply::throttle_ceiling(7210.0, 1.2, 0.0, 9.0), 1999);
+    assert_eq!(supply::throttle_ceiling(7210.0, 1.2, -2900.0, 9.0), 1);
+}
+
+/// **Exactly as motor.rs wrote it**, operation for operation in `f32`: over a sweep of caps,
+/// margins, kv and voltages, the rule gives what motor.rs's own expression, written out here,
+/// gave, to the step.
+#[test]
+fn the_throttle_ceiling_is_motor_rs_s_to_the_step() {
+    let mut compared = 0;
+    for cap in [1u32, 999, 3_090, 7_210, 14_420, 23_690] {
+        for margin in [0.5f32, 1.0, 1.15, 1.2, 1.5] {
+            for kv in [800.0f32, 2_503.6, 2_900.0, 3_100.7] {
+                for millivolts in [4_000u32, 5_001, 8_986, 9_000, 12_030, 15_000, 20_950] {
+                    let volts = millivolts as f32 / 1000.0;
+                    let written = ((1999.0 * cap as f32 * margin / (kv * volts)).round() as u32)
+                        .clamp(1, 1999);
+                    assert_eq!(
+                        supply::throttle_ceiling(cap as f32, margin, kv, volts),
+                        written,
+                        "{cap} {margin} {kv} {millivolts}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared, 6 * 5 * 4 * 7);
+}
+
+/// A config.json's top-level object's member, for the charger's table.
+fn table(text: &str) -> Vec<(String, experiment::json::Json)> {
+    match experiment::json::parse(text) {
+        Ok(experiment::json::Json::Object(members)) => members,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// **The charger's current**, config.rs's rule: the setting's whole entry; else the table's
+/// smallest whole entry, a voltage near no setting a charger the label does not describe; none for
+/// a table without one. A number that is not whole, or a text, is no entry.
+#[test]
+fn the_chargers_current_by_setting_else_the_smallest() {
+    let label = table(r#"{"5": 3000, "9": 2000, "12": 1500, "15": 3000, "20": 2250}"#);
+    assert_eq!(supply::charger_current_ma(&label, Some(9)), Some(2000));
+    assert_eq!(supply::charger_current_ma(&label, Some(20)), Some(2250));
+    assert_eq!(supply::charger_current_ma(&label, None), Some(1500));
+    assert_eq!(supply::charger_current_ma(&label, Some(7)), Some(1500));
+    let odd = table(r#"{"5": 3000.0, "9": "2000", "12": -1, "15": null, "20": 2800}"#);
+    assert_eq!(supply::charger_current_ma(&odd, Some(9)), Some(2800));
+    assert_eq!(supply::charger_current_ma(&odd, Some(20)), Some(2800));
+    assert_eq!(
+        supply::charger_current_ma(&table(r#"{"9": 2.5e3}"#), Some(9)),
+        None
+    );
+    assert_eq!(supply::charger_current_ma(&[], Some(9)), None);
+    // At a voltage at rest, as config.rs asks it: the setting matched within 10 %.
+    assert_eq!(
+        supply::charger_current_ma(&label, supply::matching_setting(9_012.0)),
+        Some(2000)
+    );
+    assert_eq!(
+        supply::charger_current_ma(&label, supply::matching_setting(10_500.0)),
+        Some(1500)
+    );
+}
+
+/// The moved rules keep their signatures, the table's type spelled out whole on purpose, as the
+/// signature it holds still.
+#[test]
+#[allow(clippy::type_complexity)]
+fn the_moved_rules_keep_their_signatures() {
+    let _: fn(f32) -> u32 = supply::rounded_speed_cap_rpm;
+    let _: fn(f32, f32, f32, f32) -> u32 = supply::throttle_ceiling;
+    let _: fn(&[(String, experiment::json::Json)], Option<u32>) -> Option<u32> =
+        supply::charger_current_ma;
+}

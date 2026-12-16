@@ -64,6 +64,10 @@
 //! judges nothing for [`REST_US`] after its last driven pass, a stop's included, and a voltage then
 //! holds its second.
 
+// config.json's `charger_current_ma` table is read here as the JSON reader keeps it: `json` for
+// its `member`, and `Json`, the value, by its own name.
+use crate::json::{self, Json};
+
 /// The settings a PD trigger can ask for, in volts: its guide, and a voltage's label.
 pub const SETTINGS_V: [u32; 5] = [5, 9, 12, 15, 20];
 
@@ -397,6 +401,88 @@ pub fn rest_moved_words(from_mv: f32, to_mv: f32) -> String {
         "the supply at rest moved from {from_mv:.0} mV to {to_mv:.0} mV, {}",
         setting_words(to_mv)
     )
+}
+
+// --- an arming's speed cap and throttle ceiling, and the charger's current -----------------------
+
+/// **The throttle's full scale**: DShot's throttle runs from 0 to 1999.
+const THROTTLE_FULL_SCALE: u32 = 1999;
+
+/// **The speed cap an arming sets**, `speed_cap_rpm`, from the one the sequence orders -- the
+/// experiment's top × 1.03 (sequence.rs, `SPEED_CAP_SHARE`): rounded up to a whole RPM, never down,
+/// or the top's own target would be refused as above the cap, and never below 0. motor.rs sets the
+/// cap so at each arming, and the report's head works the throttle ceiling from it.
+///
+/// `max(0.0)` answers 0 for a negative cap, and for one that is not a number, as `max` takes the
+/// number when one of the two is not; `as u32` turns the float into a whole number, saturating, so
+/// that a cap past `u32`'s range becomes its largest rather than wrapping round.
+pub fn rounded_speed_cap_rpm(speed_cap_rpm: f32) -> u32 {
+    speed_cap_rpm.max(0.0).ceil() as u32
+}
+
+/// **The throttle ceiling** (protocol.md, "The supply"), motor.rs's at an arming and at each INA226
+/// result while armed: 1999 × `speed_cap_rpm` × `throttle_margin` ÷ (kv × the voltage), rounded,
+/// held within 1 and 1999 -- the throttle at which the motor, unloaded, would turn at the speed cap
+/// times the margin, which leaves room for the drop a load makes. 1999 without a speed cap, when
+/// only `throttle` turns the motor, and at no voltage.
+///
+/// **In `f32`, exactly as motor.rs works it**, operation for operation: the full scale times the
+/// cap, times the margin, over kv × V, so the board's own number comes out to the last bit.
+/// `round` takes half away from zero, and `as u32` saturates -- a negative ceiling, or one that is
+/// not a number, becomes 0, an infinite one `u32`'s largest -- which the clamp then holds.
+pub fn throttle_ceiling(speed_cap_rpm: f32, throttle_margin: f32, kv: f32, volts: f32) -> u32 {
+    if speed_cap_rpm == 0.0 || volts <= 0.0 {
+        return THROTTLE_FULL_SCALE;
+    }
+    let ceiling = THROTTLE_FULL_SCALE as f32 * speed_cap_rpm * throttle_margin / (kv * volts);
+    // At least 1: the speed loop holds the throttle between 1 and the ceiling.
+    (ceiling.round() as u32).clamp(1, THROTTLE_FULL_SCALE)
+}
+
+/// **The charger's current**, in mA, from config.json's `charger_current_ma` table, whose members
+/// are named by the setting in volts, `"9": 3000`, as the charger's label gives them (protocol.md,
+/// "The supply"): the entry of `setting_v` when the table holds a whole number for it; else the
+/// table's smallest whole number, the safe one for a voltage near no setting, a charger the label
+/// does not describe; `None` when it holds none, and the parameter keeps its own, 3,000 mA by
+/// default. The firmware's config.rs asks it at the setting the voltage at rest is near
+/// ([`matching_setting`]), and the report at the experiment's `supply.setting_v`.
+///
+/// A whole number is a JSON number whose text `parse::<u32>` reads: `3000`, never `3000.0` or
+/// `-1`.
+pub fn charger_current_ma(table: &[(String, Json)], setting_v: Option<u32>) -> Option<u32> {
+    // `if let` takes the arm it names and passes over everything else: here a setting, then its
+    // entry, each only when it is there.
+    if let Some(setting_v) = setting_v {
+        if let Some(current_ma) = whole_entry(json::member(table, &setting_v.to_string())) {
+            return Some(current_ma);
+        }
+    }
+    // A search kept as a running least: each whole entry compared with the least so far.
+    let mut smallest: Option<u32> = None;
+    for (_setting, value) in table {
+        let current_ma = match whole_entry(Some(value)) {
+            Some(current_ma) => current_ma,
+            None => continue,
+        };
+        smallest = match smallest {
+            Some(least) if least <= current_ma => Some(least),
+            _ => Some(current_ma),
+        };
+    }
+    smallest
+}
+
+/// **An entry of the table as a whole number of mA**: `None` for anything that is not a JSON
+/// number `parse::<u32>` reads.
+fn whole_entry(value: Option<&Json>) -> Option<u32> {
+    let text = match value {
+        Some(Json::Number(text)) => text,
+        _ => return None,
+    };
+    match text.parse::<u32>() {
+        Ok(current_ma) => Some(current_ma),
+        Err(_) => None,
+    }
 }
 
 // --- what the supply holds at rest, for its two readers ------------------------------------------

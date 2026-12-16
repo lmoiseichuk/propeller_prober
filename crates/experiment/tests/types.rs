@@ -7,9 +7,9 @@
 mod fixtures;
 
 use experiment::{
-    ConfigState, Direction, EventKind, EventsRowKind, ExperimentState, Flag, Flags, Kind, Leg, Means,
-    MotorState, Observed, Phase, Point, Position, RunParameters, Source, Stop, StopReason,
-    Telemetry, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
+    ConfigState, Direction, EventKind, EventsRowKind, ExperimentState, Flag, Flags, Kind, Leg,
+    Means, MotorState, Observed, Phase, Point, Position, RowKind, RunParameters, Source, Stop,
+    StopReason, Telemetry, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
 };
 
 /// **Each word is protocol.md's**, in its order, and reads back as the value it came from.
@@ -88,6 +88,17 @@ fn the_words_are_protocols_and_read_back() {
             "card"
         ]
     );
+    assert_eq!(
+        RowKind::ALL.map(RowKind::word),
+        [
+            "silence",
+            "zero_before",
+            "dwell",
+            "zero_turn",
+            "zero_after",
+            "silence_after"
+        ]
+    );
 
     // And back: a `for` over each list, the word turned into the value again.
     for leg in Leg::ALL {
@@ -122,6 +133,9 @@ fn the_words_are_protocols_and_read_back() {
     }
     for kind in EventsRowKind::ALL {
         assert_eq!(EventsRowKind::from_word(kind.word()), Some(kind));
+    }
+    for kind in RowKind::ALL {
+        assert_eq!(RowKind::from_word(kind.word()), Some(kind));
     }
     for flag in Flag::ALL {
         assert_eq!(Flag::from_word(flag.word()), Some(flag));
@@ -348,6 +362,27 @@ fn a_windows_kind_knows_its_place() {
     assert_eq!(kinds[1].point(), None);
     assert_eq!(kinds[5].point(), None);
     assert!(!WindowKind::SilenceAfter.word().starts_with("zero"));
+    // The row's kind: its word the window's, read back by points.csv's reader; the three zeros
+    // the zero line's.
+    assert_eq!(
+        kinds.map(|kind| kind.row_kind()),
+        [
+            RowKind::Silence,
+            RowKind::ZeroBefore,
+            RowKind::ZeroTurn,
+            RowKind::ZeroAfter,
+            RowKind::Dwell,
+            RowKind::SilenceAfter
+        ]
+    );
+    for kind in kinds {
+        assert_eq!(RowKind::from_word(kind.word()), Some(kind.row_kind()));
+    }
+    assert_eq!(
+        kinds.map(|kind| kind.row_kind().is_zero()),
+        [false, true, true, true, false, false]
+    );
+    assert_eq!(RowKind::from_word("zero"), None);
 
     let window = Window {
         kind: WindowKind::Dwell(point),
@@ -570,6 +605,16 @@ fn the_orders_and_pages_keep_their_variants() {
         | WindowKind::ZeroAfter { .. }
         | WindowKind::Dwell(_)
         | WindowKind::SilenceAfter => {}
+    }
+    let _: fn(&WindowKind) -> RowKind = WindowKind::row_kind;
+    let _: fn(RowKind) -> bool = RowKind::is_zero;
+    match RowKind::Dwell {
+        RowKind::Silence
+        | RowKind::ZeroBefore
+        | RowKind::ZeroTurn
+        | RowKind::ZeroAfter
+        | RowKind::Dwell
+        | RowKind::SilenceAfter => {}
     }
     let reasons = [
         WaitReason::NotArmed {

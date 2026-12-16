@@ -184,6 +184,49 @@ fn each_reason_s_flag_and_event() {
     assert_eq!(TurnReason::Unsettled.event_kind(), None);
 }
 
+/// **The soft limit's two forms agree within `f32` precision**: the run's, from the firmware's
+/// `f32` parameters, and the report's, from config.json's text read as `f64`s, over a sweep of
+/// typed values and voltages -- each input read from the same text both ways, as the board keeps
+/// one and the report the other.
+#[test]
+fn the_soft_limits_two_forms_agree() {
+    let mut compared = 0;
+    for current in ["3000", "2250", "1500", "4999"] {
+        for soft in ["75", "62.5", "80.3", "100"] {
+            for hard in ["40", "35.7", "12.1"] {
+                for volts in [5.012, 8.986, 12.03, 20.95] {
+                    let parameters = RunParameters {
+                        charger_current_ma: current.parse().expect("whole"),
+                        power_soft_percent: soft.parse().expect("a number"),
+                        power_hard_limit_w: hard.parse().expect("a number"),
+                        ..RunParameters::default()
+                    };
+                    let as_f32 = turning::soft_limit_w(&parameters, volts);
+                    let as_f64 = turning::soft_limit_w_f64(
+                        current.parse().expect("a number"),
+                        soft.parse().expect("a number"),
+                        hard.parse().expect("a number"),
+                        volts,
+                    );
+                    // Each input rounded to an `f32` moves the answer by at most its own share.
+                    assert!(
+                        (as_f32 - as_f64).abs() <= as_f64.abs() * 3.0 * f32::EPSILON as f64,
+                        "{current} {soft} {hard} {volts}: {as_f32} {as_f64}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared, 4 * 4 * 3 * 4);
+    // Inputs an `f32` holds exactly give the very same number: one formula.
+    let parameters = RunParameters::default();
+    assert_eq!(
+        turning::soft_limit_w(&parameters, 8.986),
+        turning::soft_limit_w_f64(3000.0, 75.0, 40.0, 8.986)
+    );
+}
+
 /// **turning.rs's interface, held still** (tests/types.rs says how): the three rules that turn
 /// an up leg.
 #[test]
@@ -194,6 +237,7 @@ fn turning_keeps_its_signatures() {
     let _: f64 = turning::SOFT_CAP_SHARE;
     let _: u32 = turning::UNSETTLED_IN_A_ROW;
     let _: fn(&RunParameters, f64) -> f64 = turning::soft_limit_w;
+    let _: fn(f64, f64, f64, f64) -> f64 = turning::soft_limit_w_f64;
     let _: fn(TurnReason) -> Flag = TurnReason::flag;
     let _: fn(TurnReason) -> Option<EventKind> = TurnReason::event_kind;
     let _: fn(&RunParameters) -> Turning = Turning::new;

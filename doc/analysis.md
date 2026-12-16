@@ -290,10 +290,12 @@ else of telemetry.csv or the WAV files. It compares every member: a number withi
 the sixth significant digit results.json printed, whatever its JSON token; a whole number, a word or
 a boolean equal; the throttle ceiling within a step; rows matched by their keys, each in the
 format's shape and order, two settled points or deltas at one mean speed in either order, a row on
-one side only named. A dwell that no boot can be named for, or whose zero none can, is not checked
-for its zero-line numbers, nor are the settled points and deltas that pool it; a base the card held
-that is not among the inputs leaves its parts not checked; the base's conditions and warnings are
-the board's own, never compared. The file gets a verdict of its own, in experiments.csv
+one side only named; the settled points and the deltas at the first 160 distinct targets of the
+settled dwells alone, on either side, as the board keeps no more. A dwell that no boot can be named
+for, or whose zero none can, is not checked for its zero-line numbers, nor are the settled points
+and deltas that pool it; a base the card held that is not among the inputs leaves its parts not
+checked; the base's conditions and warnings are the board's own, never compared. The file gets a
+verdict of its own, in experiments.csv
 (`results_json`), analysis.json (`results_check`), check.csv (a row per comparison, its `where`
 beginning `results.json:`, its `points_csv` column results.json's value) and the report, and a
 disagreement makes the exit status 1. A results.json.new or report.html.new, a report a reset cut,

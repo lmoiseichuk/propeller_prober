@@ -153,10 +153,18 @@ fn kind_switches_the_draft_between_a_propeller_and_the_motor_alone() {
     assert_eq!(set_one("kind", "propeller").unwrap(), example);
     // In one set, the kind first, then the fields it allows.
     let mut baseline = a_baseline();
-    draft::set(&mut baseline, &[("kind", "propeller"), ("diameter_mm", "120")]).unwrap();
+    draft::set(
+        &mut baseline,
+        &[("kind", "propeller"), ("diameter_mm", "120")],
+    )
+    .unwrap();
     assert_eq!(baseline.propeller.diameter_mm, Some(120.0));
     for word in ["", "Baseline", "motor", "-"] {
-        assert_eq!(set_one("kind", word).unwrap_err().code, "bad_argument", "{word}");
+        assert_eq!(
+            set_one("kind", word).unwrap_err().code,
+            "bad_argument",
+            "{word}"
+        );
     }
 }
 
@@ -164,15 +172,25 @@ fn kind_switches_the_draft_between_a_propeller_and_the_motor_alone() {
 /// baseline's, and a new draft keeps the last setup's; any other word is refused.
 #[test]
 fn direction_is_normal_or_reversed() {
-    assert_eq!(draft::new(Kind::Propeller, 10, None).direction, Direction::Normal);
+    assert_eq!(
+        draft::new(Kind::Propeller, 10, None).direction,
+        Direction::Normal
+    );
     let reversed = set_one("direction", "reversed").unwrap();
     assert_eq!(reversed.direction, Direction::Reversed);
     let mut baseline = a_baseline();
     draft::set(&mut baseline, &[("direction", "reversed")]).unwrap();
     assert_eq!(baseline.direction, Direction::Reversed);
-    assert_eq!(draft::new(Kind::Propeller, 10, Some(&reversed)).direction, Direction::Reversed);
+    assert_eq!(
+        draft::new(Kind::Propeller, 10, Some(&reversed)).direction,
+        Direction::Reversed
+    );
     for word in ["", "Reversed", "clockwise", "-"] {
-        assert_eq!(set_one("direction", word).unwrap_err().code, "bad_argument", "{word}");
+        assert_eq!(
+            set_one("direction", word).unwrap_err().code,
+            "bad_argument",
+            "{word}"
+        );
     }
 }
 

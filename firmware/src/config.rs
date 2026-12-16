@@ -64,9 +64,11 @@ use experiment::axes::{Axes, FIXED_AXES};
 // board's fallback for the microphones' (crates/experiment's members.rs).
 use experiment::members::{self, InUse, Value, FIXED_BUSES};
 use experiment::Position;
-// The settings' match within 10 %, the same the screen and the label use (crates/experiment's
-// supply.rs): `charger_current_ma` is a table by setting.
-use experiment::supply::matching_setting;
+// The settings' match within 10 %, the same the screen and the label use, and the charger's
+// current read from its table by setting (crates/experiment's supply.rs), which takes the table
+// as the crate's JSON reader keeps it.
+use experiment::json;
+use experiment::supply::{self, matching_setting};
 
 // The firmware's own, and nothing more, so that crates/firmware_host builds this file on the
 // desktop with a folder standing in for the card.
@@ -312,64 +314,32 @@ impl Config {
         }
     }
 
-    /// The charger's current at a supply setting, from `charger_current_ma`;
-    /// `None` when the file has no whole number for that setting.
-    pub fn charger_current_ma(&self, setting_v: u32) -> Option<u32> {
-        let section = match member(&self.top, "charger_current_ma") {
-            Some(Json::Object(section)) => section,
-            _ => return None,
-        };
-        match member(section, &setting_v.to_string()) {
-            Some(Json::Number(text)) => match text.parse::<u32>() {
-                Ok(current_ma) => Some(current_ma),
-                Err(_) => None,
-            },
-            _ => None,
-        }
-    }
-
     /// **The charger's current at the supply's voltage at rest**
     /// (protocol.md, "The supply"), from `charger_current_ma`, which stays a
     /// table by setting, as a charger's label gives it: the entry of the
     /// setting the voltage is within 10 % of, if the file has one; else the
     /// smallest entry of the table -- a voltage near no setting is a charger
     /// the label does not describe, and the smallest current is the safe one
-    /// -- else `None`, and the parameter keeps its value, as before.
+    /// -- else `None`, and the parameter keeps its value, as before. The rule
+    /// is crates/experiment's supply.rs (`charger_current_ma`), which the
+    /// report's head shares.
     pub fn charger_current_ma_at_rest(&self, rest_mv: f32) -> Option<u32> {
-        let matched = match matching_setting(rest_mv) {
-            Some(setting_v) => self.charger_current_ma(setting_v),
-            None => None,
-        };
-        match matched {
-            Some(current_ma) => Some(current_ma),
-            None => self.smallest_charger_current_ma(),
-        }
-    }
-
-    /// **The smallest whole number in `charger_current_ma`**, whatever its
-    /// setting; `None` when the file has none. A search kept as a running
-    /// least: each entry that parses as a whole number is compared with the
-    /// least so far.
-    fn smallest_charger_current_ma(&self) -> Option<u32> {
         let section = match member(&self.top, "charger_current_ma") {
             Some(Json::Object(section)) => section,
             _ => return None,
         };
-        let mut smallest: Option<u32> = None;
-        for (_setting, value) in section {
-            let current_ma = match value {
-                Json::Number(text) => match text.parse::<u32>() {
-                    Ok(current_ma) => current_ma,
-                    Err(_) => continue,
-                },
-                _ => continue,
+        // The table as the crate's JSON reader keeps one -- its `json::Json`, a type of its own
+        // beside this file's `Json` -- each entry's number by its text, as it was written, and
+        // anything else as no number, which the rule passes over as it always did.
+        let mut table = Vec::with_capacity(section.len());
+        for (setting, value) in section {
+            let entry = match value {
+                Json::Number(text) => json::Json::Number(text.clone()),
+                _ => json::Json::Null,
             };
-            smallest = match smallest {
-                Some(least) if least <= current_ma => Some(least),
-                _ => Some(current_ma),
-            };
+            table.push((setting.clone(), entry));
         }
-        smallest
+        supply::charger_current_ma(&table, matching_setting(rest_mv))
     }
 
     /// **The motor's lowest steady speed**, config.json's

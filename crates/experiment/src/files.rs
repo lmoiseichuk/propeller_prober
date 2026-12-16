@@ -29,6 +29,7 @@
 //! The calendar arithmetic is Howard Hinnant's, both ways, which he gave to the public domain,
 //! written here again so that the crate needs nothing beyond std.
 
+use crate::draft::is_name;
 use crate::plan::{AUDIO_BYTES_PER_SECOND, WAV_HEADER_BYTES};
 use crate::types::{
     Clock, EventsRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
@@ -49,6 +50,11 @@ pub const CONFIG_JSON: &str = "config.json";
 pub const TELEMETRY_CSV: &str = "telemetry.csv";
 pub const POINTS_CSV: &str = "points.csv";
 pub const EVENTS_CSV: &str = "events.csv";
+
+/// **The board's report** (protocol.md, "The report"): its numbers, made from points.csv and
+/// config.json by results.rs, and the page that draws them.
+pub const RESULTS_JSON: &str = "results.json";
+pub const REPORT_HTML: &str = "report.html";
 
 /// Its two folders of recordings.
 pub const AUDIO_FOLDER: &str = "audio";
@@ -306,6 +312,42 @@ pub fn experiment_id(local: &LocalTime, name: &str, dry_run: bool) -> String {
 /// An experiment's folder: `experiments/<id>`.
 pub fn folder(id: &str) -> String {
     format!("{FOLDER}/{id}")
+}
+
+/// **Whether `text` has the shape of an experiment's id**: its date and time, then its name --
+/// `<YYYY-MM-DD>_<HHMM>_<name>`, or `<YYYY-MM-DD>_<HHMM>_dry_<name>` for a dry run, the name by
+/// draft.rs's rule ([`is_name`]). The one test of an id the board is
+/// given: a base `set` names, and one its report is asked against. Such a text holds no `/`, no
+/// `.` and nothing outside ASCII, so a folder named by it is always one of `experiments/`'s own,
+/// never a path that leads elsewhere.
+pub fn is_experiment_id(text: &str) -> bool {
+    // `b"..."` is a byte string, the same characters as bytes; `d` stands for any digit.
+    const DATE_AND_TIME: &[u8] = b"dddd-dd-dd_dddd_";
+    let bytes = text.as_bytes();
+    if bytes.len() <= DATE_AND_TIME.len() {
+        return false;
+    }
+    // `zip` walks the two sequences side by side, a pair at a time, and stops at the shorter:
+    // the pattern's sixteen bytes.
+    for (&byte, &expected) in bytes.iter().zip(DATE_AND_TIME.iter()) {
+        let fits = match expected {
+            b'd' => byte.is_ascii_digit(),
+            other => byte == other,
+        };
+        if !fits {
+            return false;
+        }
+    }
+    // The first sixteen bytes are ASCII, so the name starts on a character's boundary.
+    let name = &text[DATE_AND_TIME.len()..];
+    if is_name(name) {
+        return true;
+    }
+    // A dry run's name may reach 40 characters after its `dry_`.
+    match name.strip_prefix("dry_") {
+        Some(dry_name) => is_name(dry_name),
+        None => false,
+    }
 }
 
 /// **A dwell's name before its position**: `sweep2_down_07`, and from the sweep's first retry
@@ -679,7 +721,7 @@ fn points_column(name: &str) -> Option<&'static str> {
              run"
         }
         "thrust_g" => "thrust from the last zero, in g, to six significant digits",
-        "cell_mean" => "the HX711's mean count, to six significant digits",
+        "cell_mean" => "the HX711's mean count, to 0.1 count",
         "cell_deviation" => "its standard deviation, in counts",
         "rpm" => {
             "the mean speed, weighted by the ESC's good replies, in RPM; the simulated motor's in \

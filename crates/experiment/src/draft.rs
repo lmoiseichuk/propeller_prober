@@ -37,6 +37,7 @@
 
 use std::ops::RangeInclusive;
 
+use crate::files;
 use crate::strength::{Material, PLA};
 use crate::types::{Direction, Kind, PointNumbers, Propeller, Refusal, Setup};
 
@@ -340,7 +341,11 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
     if field == "direction" {
         draft.direction = match Direction::from_word(text) {
             Some(direction) => direction,
-            None => return Err(bad_argument(format!("direction is normal or reversed, not {text}"))),
+            None => {
+                return Err(bad_argument(format!(
+                    "direction is normal or reversed, not {text}"
+                )))
+            }
         };
         return Ok(());
     }
@@ -459,7 +464,11 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
 fn set_kind(draft: &mut Setup, text: &str) -> Result<(), Refusal> {
     let kind = match Kind::from_word(text) {
         Some(kind) => kind,
-        None => return Err(bad_argument(format!("kind is propeller or baseline, not {text}"))),
+        None => {
+            return Err(bad_argument(format!(
+                "kind is propeller or baseline, not {text}"
+            )))
+        }
     };
     // A guard clause: nothing changes for the kind the draft has.
     if kind == draft.kind {
@@ -604,42 +613,11 @@ fn experiment_id(field: &str, text: &str) -> Result<Option<String>, Refusal> {
     if text == NONE {
         return Ok(None);
     }
-    match is_experiment_id(text) {
+    match files::is_experiment_id(text) {
         true => Ok(Some(text.to_string())),
         false => Err(bad_argument(format!(
             "{field} takes an experiment's id, <YYYY-MM-DD>_<HHMM>_<name>, or -, not {text}"
         ))),
-    }
-}
-
-/// Whether `text` has the shape of an experiment's id: its date and time, then its name.
-fn is_experiment_id(text: &str) -> bool {
-    // `b"..."` is a byte string, the same characters as bytes; `d` stands for any digit.
-    const DATE_AND_TIME: &[u8] = b"dddd-dd-dd_dddd_";
-    let bytes = text.as_bytes();
-    if bytes.len() <= DATE_AND_TIME.len() {
-        return false;
-    }
-    // `zip` walks the two sequences side by side, a pair at a time, and stops at the shorter:
-    // the pattern's sixteen bytes.
-    for (&byte, &expected) in bytes.iter().zip(DATE_AND_TIME.iter()) {
-        let fits = match expected {
-            b'd' => byte.is_ascii_digit(),
-            other => byte == other,
-        };
-        if !fits {
-            return false;
-        }
-    }
-    // The first sixteen bytes are ASCII, so the name starts on a character's boundary.
-    let name = &text[DATE_AND_TIME.len()..];
-    if is_name(name) {
-        return true;
-    }
-    // A dry run's name may reach 40 characters after its `dry_`.
-    match name.strip_prefix("dry_") {
-        Some(dry_name) => is_name(dry_name),
-        None => false,
     }
 }
 

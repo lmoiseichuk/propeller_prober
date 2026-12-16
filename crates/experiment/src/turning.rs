@@ -71,9 +71,29 @@ impl TurnReason {
 /// keeps the soft limit under the hard one, so that the climb turns before `power_high` would
 /// stop the motor.
 pub fn soft_limit_w(parameters: &RunParameters, voltage_v: f64) -> f64 {
-    let charger_power_w = parameters.charger_current_ma as f64 * voltage_v / 1000.0;
-    let soft_w = parameters.power_soft_percent as f64 * charger_power_w / 100.0;
-    let cap_w = SOFT_CAP_SHARE * parameters.power_hard_limit_w as f64;
+    // The parameters are `f32`s, each widened to `f64` exactly: the rule itself is the one below.
+    soft_limit_w_f64(
+        parameters.charger_current_ma as f64,
+        parameters.power_soft_percent as f64,
+        parameters.power_hard_limit_w as f64,
+        voltage_v,
+    )
+}
+
+/// **The soft limit, in W, from `f64` numbers**: the rule of [`soft_limit_w`] for the board's
+/// report, which reads each parameter from config.json's text as an `f64` (results.rs), where the
+/// run's rule takes the firmware's `f32` parameters. One formula: the charger's power at the
+/// voltage, `power_soft_percent` of it, capped at [`SOFT_CAP_SHARE`] of `power_hard_limit_w`, in
+/// that order, so that the two forms differ only by the `f32` rounding of their inputs.
+pub fn soft_limit_w_f64(
+    charger_current_ma: f64,
+    power_soft_percent: f64,
+    power_hard_limit_w: f64,
+    voltage_v: f64,
+) -> f64 {
+    let charger_power_w = charger_current_ma * voltage_v / 1000.0;
+    let soft_w = power_soft_percent * charger_power_w / 100.0;
+    let cap_w = SOFT_CAP_SHARE * power_hard_limit_w;
     if soft_w > cap_w {
         cap_w
     } else {

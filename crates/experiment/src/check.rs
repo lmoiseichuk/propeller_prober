@@ -384,33 +384,86 @@ pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limit
     // ceiling allows for the load's I × R drop (protocol.md, "The supply").
     let speed_cap_rpm = setup.points.top_rpm * SPEED_CAP_SHARE;
     let ceiling_rpm = speed_cap_rpm * parameters.throttle_margin;
-    // The lifting thrusts are a share of the cell's rating plus the moving mass, which the
-    // calibration gives: without it, neither rule can act (turning.rs; motor.rs's force stop),
-    // and no thrust is known. The pushing ones are that share less the moving mass and the
-    // propeller's weight, negated (turning.rs, `net_load_g`).
-    let propeller_g = match board.weighed_mass_g {
-        Some(mass_g) if mass_g > 0.0 => mass_g as f64,
-        _ => 0.0,
-    };
-    let (range_thrust_g, force_thrust_g, range_push_g, force_push_g) =
-        match parameters.moving_mass_g {
-            Some(moving_mass_g) => {
-                let moving_mass_g = moving_mass_g as f64;
-                let range_g = share_of_rating_g(parameters.range_percent, parameters);
-                let force_g = share_of_rating_g(parameters.force_limit_percent, parameters);
-                (
-                    Some(range_g + moving_mass_g),
-                    Some(force_g + moving_mass_g),
-                    Some(-(range_g - moving_mass_g - propeller_g)),
-                    Some(-(force_g - moving_mass_g - propeller_g)),
-                )
-            }
-            None => (None, None, None, None),
-        };
+    // The thrusts at which the range rule and the force stop act, with the propeller as the cell
+    // weighs it.
+    let thrusts = thrust_limits(parameters, board.weighed_mass_g);
     Limits {
         supply_top_rpm: board.supply_top_rpm,
         strength_limit_rpm,
         ceiling_rpm,
+        range_thrust_g: thrusts.range_thrust_g,
+        force_thrust_g: thrusts.force_thrust_g,
+        range_push_g: thrusts.range_push_g,
+        force_push_g: thrusts.force_push_g,
+    }
+}
+
+/// **The thrusts at which the range rule turns an up leg and the force stop stops the motor**,
+/// lifting and pushing, each `None` where it cannot be known: [`Limits`]' four, which the setup
+/// page shows and the report's head gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThrustLimits {
+    pub range_thrust_g: Option<f64>,
+    pub force_thrust_g: Option<f64>,
+    pub range_push_g: Option<f64>,
+    pub force_push_g: Option<f64>,
+}
+
+/// **The four thrusts from the firmware's parameters** and the propeller as the cell weighs it
+/// (protocol.md, "The range rule", "Limits"). Lifting, the thrust at which the cell's net load
+/// passes `range_percent`, or `force_limit_percent`, of `cell_rating_g` is that share plus
+/// `moving_mass_g`; pushing, the share less the moving mass and the propeller's weight, negated
+/// (turning.rs, `net_load_g`), the weight counted only once it is above 0 -- the safe side. No
+/// thrust is known without the calibration, which gives the moving mass: neither rule can then act
+/// (turning.rs; motor.rs's force stop).
+///
+/// The parameters are `f32`s, each widened to `f64` exactly, and the rule is
+/// [`thrust_limits_f64`]'s: one formula for both.
+pub fn thrust_limits(parameters: &RunParameters, weighed_mass_g: Option<f32>) -> ThrustLimits {
+    let moving_mass_g = match parameters.moving_mass_g {
+        Some(mass_g) => Some(mass_g as f64),
+        None => None,
+    };
+    let weighed_mass_g = match weighed_mass_g {
+        Some(mass_g) => Some(mass_g as f64),
+        None => None,
+    };
+    thrust_limits_f64(
+        Some(parameters.range_percent as f64),
+        Some(parameters.force_limit_percent as f64),
+        Some(parameters.cell_rating_g as f64),
+        moving_mass_g,
+        weighed_mass_g,
+    )
+}
+
+/// **The four thrusts from `f64` numbers**, for the board's report, which reads each parameter
+/// from config.json's text as an `f64` (results.rs), any of them possibly missing: a rule without
+/// its percentage, the rating or the moving mass has neither of its thrusts. The share of the
+/// rating is multiplied before it is divided, as turning.rs works the range rule's load, so that
+/// the defaults' 90 % of 100 g is exactly 90 g; the two forms differ only by the `f32` rounding of
+/// their inputs.
+pub fn thrust_limits_f64(
+    range_percent: Option<f64>,
+    force_limit_percent: Option<f64>,
+    cell_rating_g: Option<f64>,
+    moving_mass_g: Option<f64>,
+    weighed_mass_g: Option<f64>,
+) -> ThrustLimits {
+    // The propeller's weight counts when pushing once it is weighed above 0, the safe side.
+    let propeller_g = match weighed_mass_g {
+        Some(mass_g) if mass_g > 0.0 => mass_g,
+        _ => 0.0,
+    };
+    let (range_thrust_g, range_push_g) =
+        thrusts_at(range_percent, cell_rating_g, moving_mass_g, propeller_g);
+    let (force_thrust_g, force_push_g) = thrusts_at(
+        force_limit_percent,
+        cell_rating_g,
+        moving_mass_g,
+        propeller_g,
+    );
+    ThrustLimits {
         range_thrust_g,
         force_thrust_g,
         range_push_g,
@@ -418,10 +471,24 @@ pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limit
     }
 }
 
-/// `percent` of `cell_rating_g`, in g, multiplied before it is divided, as turning.rs works the
-/// range rule's load, so that the defaults' 90 % of 100 g is exactly 90 g.
-fn share_of_rating_g(percent: f32, parameters: &RunParameters) -> f64 {
-    percent as f64 * parameters.cell_rating_g as f64 / 100.0
+/// **One rule's two thrusts**, lifting and pushing, at `percent` of the rating; neither without
+/// all three numbers.
+fn thrusts_at(
+    percent: Option<f64>,
+    cell_rating_g: Option<f64>,
+    moving_mass_g: Option<f64>,
+    propeller_g: f64,
+) -> (Option<f64>, Option<f64>) {
+    match (percent, cell_rating_g, moving_mass_g) {
+        (Some(percent), Some(cell_rating_g), Some(moving_mass_g)) => {
+            let share_g = percent * cell_rating_g / 100.0;
+            (
+                Some(share_g + moving_mass_g),
+                Some(-(share_g - moving_mass_g - propeller_g)),
+            )
+        }
+        _ => (None, None),
+    }
 }
 
 /// A thrust to 0.01 g, or `-`.
@@ -776,8 +843,9 @@ fn down_leg_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
 }
 
 /// **A base whose conditions differ from today's**: each condition a warning of its own, so that
-/// the page marks it; compared only where both are known. While the board still reads them, a
-/// note says so; when it could not read them, a warning says why, and nothing is compared.
+/// the page marks it; compared only where both are known, by [`differing_conditions`], the rule
+/// the board's report shares. While the board still reads them, a note says so; when it could not
+/// read them, a warning says why, and nothing is compared.
 fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
     // The draft names a base and the board holds its read: both, or nothing to say.
     let read = match (&setup.base, &board.base) {
@@ -805,110 +873,133 @@ fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
             return;
         }
     };
-    let today = &board.today;
-
-    if let (Some(today_ms), Some(base_ms)) = (today.date_unix_ms, base.date_unix_ms) {
-        // `abs_diff` gives the distance between the two as a `u64`, which cannot overflow as a
-        // subtraction of two far-apart `i64`s could: a damaged config.json must not stop the board.
-        let apart_milliseconds = today_ms.abs_diff(base_ms);
-        let over_milliseconds = (BASE_DAYS * MILLISECONDS_PER_DAY) as u64;
-        if apart_milliseconds > over_milliseconds {
-            // `div_ceil` divides rounding up: a part of a day counts as a day, so that a base a
-            // second past the 30 days is said to be 31 days away, never "30 days, over 30".
-            findings.push(warning(
-                "base_date",
-                format!(
-                    "the base is {} days from today, over {BASE_DAYS}",
-                    apart_milliseconds.div_ceil(MILLISECONDS_PER_DAY as u64)
-                ),
-            ));
-        }
+    // Today's conditions as the base's are compared with them: the room measured, else typed.
+    // `clone` makes a copy to change; the board's own stay as they were.
+    let mut today = board.today.clone();
+    today.room_temperature_c = today_room_c(setup, board);
+    for code in differing_conditions(&today, base) {
+        findings.push(warning(code, base_warning_words(code, &today, base)));
     }
-
-    if let (Some(today_c), Some(base_c)) = (today_room_c(setup, board), base.room_temperature_c) {
-        if (today_c - base_c).abs() > BASE_ROOM_C {
-            findings.push(warning(
-                "base_room",
-                format!(
-                    "the room is {} C today and was {} C at the base, over {} C apart",
-                    short(today_c),
-                    short(base_c),
-                    short(BASE_ROOM_C)
-                ),
-            ));
-        }
-    }
-
-    // The supply's voltage at rest, over 10 % from the base's: another setting of the trigger's,
-    // or a charger that gives another voltage. A charger's drift, well under 1 %, is no
-    // difference, so the two are compared as an experiment's guard compares them, not for
-    // equality.
-    if let (Some(today_mv), Some(base_mv)) = (today.supply_rest_mv, base.supply_rest_mv) {
-        if supply::moved(base_mv, today_mv) {
-            findings.push(warning(
-                "base_supply",
-                format!(
-                    "the supply is at {} mV today and was {} mV at the base, over {} % apart",
-                    whole(today_mv),
-                    whole(base_mv),
-                    whole(supply::MOVED_PERCENT)
-                ),
-            ));
-        }
-    }
-    differs(
-        "base_firmware",
-        "the firmware differs",
-        &today.firmware,
-        &base.firmware,
-        findings,
-    );
-    differs(
-        "base_pole_pairs",
-        "pole_pairs differs",
-        &today.pole_pairs,
-        &base.pole_pairs,
-        findings,
-    );
-    differs("base_kv", "kv differs", &today.kv, &base.kv, findings);
-    differs(
-        "base_esc_settings",
-        "the ESC's settings differ",
-        &today.esc_settings,
-        &base.esc_settings,
-        findings,
-    );
-    differs(
-        "base_esc_rpm_range",
-        "the ESC's RPM range differs",
-        &today.esc_rpm_range,
-        &base.esc_rpm_range,
-        findings,
-    );
 }
 
-/// **A condition that differs from the base's**, warned when both are known. `what_differs` is
-/// the condition with its verb, "the firmware differs", "the ESC's settings differ", so that a
-/// plural takes its own.
+/// **The conditions in which an experiment differs from its base** (protocol.md, "The base"), as
+/// their warnings' codes, in [`Conditions`]' order: `base_date` over [`BASE_DAYS`] apart,
+/// `base_room` over [`BASE_ROOM_C`], `base_supply` the voltage at rest over 10 % from the base's
+/// ([`supply::moved`], as an experiment's guard compares them, not for equality: a charger's drift,
+/// well under 1 %, is no difference), and the firmware, `pole_pairs`, kv, the ESC's settings and
+/// its RPM range when they are not the same. A condition either side does not know is never a
+/// difference.
 ///
-/// `<T: PartialEq + Display>` makes this one function serve every condition's type -- a `u32`, an
-/// `f32`, a `String` -- as long as two values of it can be compared (`PartialEq`) and printed
-/// (`Display`). The compiler writes a copy for each type it is called with.
-fn differs<T: PartialEq + Display>(
-    code: &'static str,
-    what_differs: &str,
-    today: &Option<T>,
-    base: &Option<T>,
-    findings: &mut Vec<Finding>,
-) {
-    if let (Some(today), Some(base)) = (today, base) {
-        if today != base {
-            findings.push(warning(
-                code,
-                format!("{what_differs} from the base's: {today} today, {base} then"),
-            ));
+/// **One rule for the setup's check and the board's report**: the check sets today's conditions
+/// against the base's and words each code, saying "today"; the report sets a past experiment's
+/// against its base's and keeps the codes alone, which its page words with the two values.
+pub fn differing_conditions(experiment: &Conditions, base: &Conditions) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    if let (Some(experiment_ms), Some(base_ms)) = (experiment.date_unix_ms, base.date_unix_ms) {
+        // `abs_diff` gives the distance between the two as a `u64`, which cannot overflow as a
+        // subtraction of two far-apart `i64`s could: a damaged config.json must not stop the board.
+        if experiment_ms.abs_diff(base_ms) > (BASE_DAYS * MILLISECONDS_PER_DAY) as u64 {
+            codes.push("base_date");
         }
     }
+    if let (Some(experiment_c), Some(base_c)) =
+        (experiment.room_temperature_c, base.room_temperature_c)
+    {
+        if (experiment_c - base_c).abs() > BASE_ROOM_C {
+            codes.push("base_room");
+        }
+    }
+    if let (Some(experiment_mv), Some(base_mv)) = (experiment.supply_rest_mv, base.supply_rest_mv) {
+        if supply::moved(base_mv, experiment_mv) {
+            codes.push("base_supply");
+        }
+    }
+    if differ(&experiment.firmware, &base.firmware) {
+        codes.push("base_firmware");
+    }
+    if differ(&experiment.pole_pairs, &base.pole_pairs) {
+        codes.push("base_pole_pairs");
+    }
+    if differ(&experiment.kv, &base.kv) {
+        codes.push("base_kv");
+    }
+    if differ(&experiment.esc_settings, &base.esc_settings) {
+        codes.push("base_esc_settings");
+    }
+    if differ(&experiment.esc_rpm_range, &base.esc_rpm_range) {
+        codes.push("base_esc_rpm_range");
+    }
+    codes
+}
+
+/// **Whether two conditions are both known and not the same.**
+///
+/// `<T: PartialEq>` makes this one function serve every condition's type -- a `u32`, an `f32`, a
+/// `String` -- as long as two values of it can be compared. The compiler writes a copy for each
+/// type it is called with.
+fn differ<T: PartialEq>(experiment: &Option<T>, base: &Option<T>) -> bool {
+    match (experiment, base) {
+        (Some(experiment), Some(base)) => experiment != base,
+        _ => false,
+    }
+}
+
+/// **A base warning's words**, the check's, for a code [`differing_conditions`] gave: each with
+/// today's value and the base's.
+fn base_warning_words(code: &str, today: &Conditions, base: &Conditions) -> String {
+    match code {
+        "base_date" => {
+            let apart_milliseconds = match (today.date_unix_ms, base.date_unix_ms) {
+                (Some(today_ms), Some(base_ms)) => today_ms.abs_diff(base_ms),
+                _ => 0,
+            };
+            // `div_ceil` divides rounding up: a part of a day counts as a day, so that a base a
+            // second past the 30 days is said to be 31 days away, never "30 days, over 30".
+            format!(
+                "the base is {} days from today, over {BASE_DAYS}",
+                apart_milliseconds.div_ceil(MILLISECONDS_PER_DAY as u64)
+            )
+        }
+        "base_room" => format!(
+            "the room is {} C today and was {} C at the base, over {} C apart",
+            dash_for_none(shown(today.room_temperature_c, short)),
+            dash_for_none(shown(base.room_temperature_c, short)),
+            short(BASE_ROOM_C)
+        ),
+        "base_supply" => format!(
+            "the supply is at {} mV today and was {} mV at the base, over {} % apart",
+            dash_for_none(shown(today.supply_rest_mv, whole)),
+            dash_for_none(shown(base.supply_rest_mv, whole)),
+            whole(supply::MOVED_PERCENT)
+        ),
+        "base_firmware" => differs("the firmware differs", &today.firmware, &base.firmware),
+        "base_pole_pairs" => differs("pole_pairs differs", &today.pole_pairs, &base.pole_pairs),
+        "base_kv" => differs("kv differs", &today.kv, &base.kv),
+        "base_esc_settings" => differs(
+            "the ESC's settings differ",
+            &today.esc_settings,
+            &base.esc_settings,
+        ),
+        "base_esc_rpm_range" => differs(
+            "the ESC's RPM range differs",
+            &today.esc_rpm_range,
+            &base.esc_rpm_range,
+        ),
+        _ => String::new(),
+    }
+}
+
+/// **A condition that differs from the base's, in words**: `what_differs` is the condition with
+/// its verb, "the firmware differs", "the ESC's settings differ", so that a plural takes its own.
+///
+/// `<T: Display>` makes this one function serve every condition's type, as long as a value of it
+/// can be printed.
+fn differs<T: Display>(what_differs: &str, today: &Option<T>, base: &Option<T>) -> String {
+    format!(
+        "{what_differs} from the base's: {} today, {} then",
+        dash_for_none(printed(today.as_ref())),
+        dash_for_none(printed(base.as_ref()))
+    )
 }
 
 /// **Today's room, as the base's is compared with it**: the SHT45's, else the draft's typed

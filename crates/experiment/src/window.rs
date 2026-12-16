@@ -17,7 +17,8 @@
 //! | Vibration | the vibration recording's summary | the recording is the window |
 //!
 //! **Means from integers are exact**: the cell's and the INA226's raw counts are summed as
-//! integers, as cell.rs's `Moments` does, and every mean is printed to six significant digits.
+//! integers, as cell.rs's `Moments` does, and every mean is printed to six significant digits but
+//! the cell's mean count, to 0.1 count (record.rs).
 //! V = `ina226_bus_raw` × 1.25 mV; I = `ina226_shunt_raw` × 2.5 µV ÷ `shunt_milliohm`; power is
 //! the mean of V × I, and power less idle the mean of V × I less V × the last zero's idle current.
 //!

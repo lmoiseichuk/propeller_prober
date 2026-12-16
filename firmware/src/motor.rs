@@ -1087,8 +1087,9 @@ impl<'a> RunControl<'a> {
         if first {
             self.motor.speed_cap_before = Some(self.parameters.speed_cap_rpm);
         }
-        // A cap below the top would refuse the top's own target: rounded up, never down.
-        self.parameters.speed_cap_rpm = speed_cap_rpm.max(0.0).ceil() as u32;
+        // A cap below the top would refuse the top's own target: rounded up, never down
+        // (crates/experiment's supply.rs, the rule the report's head shares).
+        self.parameters.speed_cap_rpm = supply::rounded_speed_cap_rpm(speed_cap_rpm);
         let armed = self.motor.arm_as(self.parameters, self.inputs, by, false, direction);
         if armed.is_err() && first {
             self.put_back_speed_cap();
@@ -1178,14 +1179,11 @@ impl<'a> RunControl<'a> {
 }
 
 /// The throttle ceiling: 1999 × cap × margin ÷ (kv × V), at most 1999; 1999
-/// without a speed cap, when only `throttle` turns the motor.
+/// without a speed cap, when only `throttle` turns the motor. The rule is
+/// crates/experiment's supply.rs, in `f32` as it always was here, shared with
+/// the report's head and tested on the desktop.
 fn ceiling(parameters: &Parameters, volts: f32) -> u32 {
-    if parameters.speed_cap_rpm == 0 || volts <= 0.0 {
-        return 1999;
-    }
-    let ceiling = 1999.0 * parameters.speed_cap_rpm as f32 * parameters.throttle_margin / (parameters.kv * volts);
-    // At least 1: the loop clamps between 1 and the ceiling.
-    (ceiling.round() as u32).clamp(1, 1999)
+    supply::throttle_ceiling(parameters.speed_cap_rpm as f32, parameters.throttle_margin, parameters.kv, volts)
 }
 
 /// Whether a condition has held for `limit_us`, keeping when it began.

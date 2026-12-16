@@ -747,7 +747,7 @@ class MissingParts(Temporary):
         analysis = analyze.analyze([made.folder])
         experiment, outcome = analysis.experiments[0]
         written = analyze.write_outputs(analysis, os.path.join(self.folder, name))
-        self.assertEqual(len(written), 6)
+        self.assertEqual(len(written), 7)
         return experiment, outcome
 
     def test_no_cell_wake_vibration_or_esc_telemetry(self):
@@ -795,10 +795,44 @@ class ReportFolder(Temporary):
         cls.out = os.path.join(cls.folder, "report")
         cls.status, cls.printed = run_main([cls.made.folder, cls.base.folder, "--out", cls.out])
 
+    def test_the_deltas_against_the_base(self):
+        # A propeller against its baseline: each settled point's thrust and power less the base's at
+        # its speed, in deltas.csv, analysis.json and the report.
+        with open(os.path.join(self.out, "deltas.csv"), newline="") as file:
+            rows = list(csv.DictReader(file))
+        self.assertTrue(rows)
+        self.assertTrue(all(row["experiment"] == self.made.id and row["base"] == self.base.id for row in rows))
+        compared = [row for row in rows if row["note"] != "no_base"]
+        self.assertTrue(compared)
+        for row in compared:
+            self.assertAlmostEqual(float(row["delta"]), float(row["value"]) - float(row["base_value"]), delta=1e-6)
+        for row in rows:
+            if row["note"] == "no_base":
+                self.assertEqual(row["delta"], "")
+        thrust = [row for row in compared if row["quantity"] == "thrust_g"]
+        self.assertTrue(thrust and all(row["delta_percent"] != "" for row in thrust))
+        sound = [row for row in compared if row["quantity"].startswith("sound_")]
+        self.assertTrue(all(row["delta_percent"] == "" for row in sound))
+        with open(os.path.join(self.out, "analysis.json")) as file:
+            document = json.load(file)
+        made = [entry for entry in document["experiments"] if entry["summary"]["experiment"] == self.made.id][0]
+        self.assertEqual(len(made["deltas"]), len(rows))
+        with open(os.path.join(self.out, "report.html")) as file:
+            self.assertIn("Against the base", file.read())
+
+    def test_an_experiment_against_itself_has_no_delta(self):
+        analysis = analyze.analyze([self.made.folder])
+        experiment = analysis.experiments[0][0]
+        deltas = analyze.base_deltas(experiment, experiment)
+        self.assertTrue(deltas)
+        for entry in deltas:
+            self.assertEqual(entry["note"], "")
+            self.assertAlmostEqual(entry["delta"], 0.0, delta=1e-9)
+
     def test_the_folder_s_files(self):
         self.assertEqual(self.status, 0)
         self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.html", "points.csv", "experiments.csv", "check.csv",
-                                                              "recordings.csv", "analysis.json"]))
+                                                              "recordings.csv", "deltas.csv", "analysis.json"]))
         with open(os.path.join(self.out, "analysis.json")) as file:
             document = json.load(file)
         self.assertEqual(document["analyzer"]["version"], analyze.VERSION)
@@ -1794,6 +1828,59 @@ class RoomFloor(Temporary):
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertIn("config.json's room_noise is not an object", experiment.problems)
         self.assertIsNone(analyze.listen_before_start(experiment))
+
+
+class BaseInterpolation(unittest.TestCase):
+    """**The base's value at a point's speed** (protocol.md, "The base"): linear between its two nearest
+    settled points, nothing outside its range, each point the mean of its legs and sweeps."""
+
+    @staticmethod
+    def row(target, rpm, thrust, leg="up", flags=()):
+        # A points.csv row as chart_value reads it: points.csv's own values, no file recomputed.
+        from types import SimpleNamespace
+        return SimpleNamespace(kind="dwell", leg=leg, target_rpm=target, flags=list(flags), derived={}, recomputed={},
+                               board={"rpm": rpm, "thrust_g": thrust})
+
+    def experiment(self, rows, identifier="x"):
+        from types import SimpleNamespace
+        return SimpleNamespace(id=identifier, rows=rows, dry_run=False)
+
+    def test_linear_between_the_nearest_two(self):
+        points = [(3000, 3000.0, 2.0), (4500, 4500.0, 5.0), (6000, 6000.0, 11.0)]
+        self.assertAlmostEqual(analyze.interpolated(points, 3750.0), 3.5)
+        self.assertAlmostEqual(analyze.interpolated(points, 5250.0), 8.0)
+        self.assertAlmostEqual(analyze.interpolated(points, 4500.0), 5.0)
+        self.assertAlmostEqual(analyze.interpolated(points, 3000.0), 2.0)
+        self.assertAlmostEqual(analyze.interpolated(points, 6000.0), 11.0)
+
+    def test_nothing_outside_the_range(self):
+        points = [(3000, 3000.0, 2.0), (6000, 6000.0, 11.0)]
+        self.assertIsNone(analyze.interpolated(points, 2999.0))
+        self.assertIsNone(analyze.interpolated(points, 6000.5))
+        self.assertIsNone(analyze.interpolated([], 3000.0))
+
+    def test_each_point_the_mean_of_its_legs_and_sweeps(self):
+        base = self.experiment([
+            self.row(3000, 2990.0, 2.0), self.row(3000, 3010.0, 4.0, leg="down"),
+            self.row(6000, 6000.0, 10.0), self.row(6000, 6000.0, 12.0),
+            # Left out: unsettled or aborted, and a zero row.
+            self.row(4500, 4500.0, 99.0, flags=("unsettled",)), self.row(4500, 4500.0, 99.0, flags=("aborted",)),
+        ], "base")
+        points = analyze.settled_points(base, "thrust_g")
+        self.assertEqual([(target, speed, value) for target, speed, value in points],
+                         [(3000, 3000.0, 3.0), (6000, 6000.0, 11.0)])
+        made = self.experiment([self.row(4500, 4500.0, 9.0), self.row(7000, 7000.0, 20.0)], "made")
+        deltas = [entry for entry in analyze.base_deltas(made, base) if entry["quantity"] == "thrust_g"]
+        self.assertEqual(len(deltas), 2)
+        self.assertAlmostEqual(deltas[0]["base_value"], 7.0)
+        self.assertAlmostEqual(deltas[0]["delta"], 2.0)
+        self.assertAlmostEqual(deltas[0]["delta_percent"], 100.0 * 2.0 / 7.0)
+        self.assertEqual(deltas[1]["note"], "no_base")
+        self.assertIsNone(deltas[1]["delta"])
+
+    def test_no_base_no_delta(self):
+        made = self.experiment([self.row(3000, 3000.0, 2.0)])
+        self.assertEqual(analyze.base_deltas(made, None), [])
 
 
 if __name__ == "__main__":

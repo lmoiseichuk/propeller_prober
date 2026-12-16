@@ -249,7 +249,11 @@ in mg and the samples lost; it finds each experiment
 by its config.json and its base by the pack's index (a missing base is named and its deltas left
 out), and writes into one folder an HTML report, self-contained, with every chart above; CSV tables
 per dwell and microphone, per point, per experiment, per comparison and per target; and a JSON file
-of every number with the analyzer's version and settings. **The check of the board's numbers** comes
+of every number with the analyzer's version and settings. **The deltas against the base**, so far
+at equal speed only ([the base](protocol.md#the-base)), come in deltas.csv, analysis.json and a
+table under each experiment's charts: each settled point, the mean of its legs and sweeps, set
+against the base's value at its speed, interpolated between the base's two nearest settled points,
+in g and %, W and %, and dB for each microphone, `no_base` outside the base's range. **The check of the board's numbers** comes
 first: it recomputes the means and levels in points.csv from telemetry.csv and the WAV files, by the
 board's own window rules and A-weighting filter, and trusts the board's numbers when every mean
 agrees within 0.01 %, or 0.001 of its unit near zero, and every level within 0.01 dB, a failure

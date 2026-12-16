@@ -118,7 +118,7 @@ from matplotlib import pyplot  # noqa: E402  (pyplot after the backend is chosen
 from matplotlib.lines import Line2D  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -2640,6 +2640,124 @@ def chart_groups(experiment, quantity, base_experiment=None):
     return groups
 
 
+# The quantities set against the base, each with its unit; thrust and power get a percentage too.
+DELTA_QUANTITIES = (("thrust_g", "g"), ("power_w", "W")) + tuple((f"sound_{position}_dba", "dB")
+                                                                    for position in POSITIONS)
+
+
+def settled_points(experiment, quantity):
+    """**An experiment's settled points for one quantity** (protocol.md, "The base"): each target speed
+    the mean of its dwells over its legs and sweeps, a dwell flagged `unsettled` or `aborted` left out;
+    a list of (target, mean speed, mean value), sorted by the mean speed. Points share a target across
+    legs and sweeps; a down leg offset by half a step has targets of its own."""
+    by_target = {}
+    for row in experiment.rows:
+        if row.kind != "dwell" or row.leg not in ("up", "down") or row.target_rpm is None:
+            continue
+        if "unsettled" in row.flags or "aborted" in row.flags:
+            continue
+        speed = chart_value(row, "rpm", experiment)
+        value = chart_value(row, quantity, experiment)
+        if speed is None or value is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((speed, value))
+    points = []
+    for target, pairs in by_target.items():
+        speeds = [speed for speed, _ in pairs]
+        values = [value for _, value in pairs]
+        points.append((target, sum(speeds) / len(speeds), sum(values) / len(values)))
+    return sorted(points, key=lambda point: point[1])
+
+
+def interpolated(points, speed):
+    """**The base's value at a speed**: linear between its two nearest settled points either side, or
+    its own at one of them; None outside its range, as nothing is extrapolated (protocol.md, "The base")."""
+    if not points or speed < points[0][1] or speed > points[-1][1]:
+        return None
+    for (_, below_speed, below_value), (_, above_speed, above_value) in zip(points, points[1:]):
+        if below_speed <= speed <= above_speed:
+            if above_speed == below_speed:
+                return below_value
+            share = (speed - below_speed) / (above_speed - below_speed)
+            return below_value + share * (above_value - below_value)
+    # A base of one point: the speed can only be that point's.
+    return points[0][2]
+
+
+def base_of(experiment, by_id):
+    """**An experiment's base among those analysed**, as the report draws it: None when it names none,
+    names itself, or its base was not among the inputs."""
+    if experiment.base and experiment.base != experiment.id:
+        return by_id.get(experiment.base)
+    return None
+
+
+def base_deltas(experiment, base_experiment):
+    """**Each settled point against the base** (protocol.md, "The base"): the base's value at the point's
+    mean speed, interpolated, and the difference in g, W and dB, with a percentage for thrust and power;
+    `no_base` where the point's speed is outside the base's settled range. One dict per point and
+    quantity, the experiment's points in speed order; empty without a base."""
+    if base_experiment is None:
+        return []
+    rows = []
+    for quantity, unit in DELTA_QUANTITIES:
+        base_points = settled_points(base_experiment, quantity)
+        for target, speed, value in settled_points(experiment, quantity):
+            base_value = interpolated(base_points, speed)
+            entry = {"experiment": experiment.id, "base": base_experiment.id, "target_rpm": target, "rpm": speed,
+                     "quantity": quantity, "unit": unit, "value": value, "base_value": base_value, "delta": None,
+                     "delta_percent": None, "note": ""}
+            if base_value is None:
+                entry["note"] = "no_base"
+            else:
+                entry["delta"] = value - base_value
+                if unit in ("g", "W") and base_value != 0:
+                    entry["delta_percent"] = 100.0 * (value - base_value) / abs(base_value)
+            rows.append(entry)
+    rows.sort(key=lambda entry: (entry["rpm"], [name for name, _ in DELTA_QUANTITIES].index(entry["quantity"])))
+    return rows
+
+
+def deltas_html(experiment, base_experiment):
+    """**The table of deltas** under an experiment's charts: one row per settled point, thrust and power
+    with their percentages, each microphone's level in dB; empty without a base or a point."""
+    deltas = base_deltas(experiment, base_experiment)
+    if not deltas:
+        return ""
+    by_target = {}
+    for entry in deltas:
+        by_target.setdefault((entry["rpm"], entry["target_rpm"]), {})[entry["quantity"]] = entry
+    rows = []
+    for (speed, target), entries in sorted(by_target.items(), key=lambda item: item[0][0]):
+        row = [shown(target), shown(speed, 0)]
+        for quantity, places in (("thrust_g", 2), ("power_w", 2)):
+            entry = entries.get(quantity)
+            if entry is None:
+                row += ["", "", "", ""]
+            elif entry["note"] == "no_base":
+                row += [shown(entry["value"], places), "no base", "", ""]
+            else:
+                row += [shown(entry["value"], places), shown(entry["base_value"], places),
+                        shown(entry["delta"], places), shown(entry["delta_percent"], 1)]
+        for position in POSITIONS:
+            entry = entries.get(f"sound_{position}_dba")
+            if entry is None:
+                row.append("")
+            elif entry["note"] == "no_base":
+                row.append("no base")
+            else:
+                row.append(shown(entry["delta"], 2))
+        rows.append(row)
+    simulated = " Its speeds, or the base's, are a dry run's, simulated." if experiment.dry_run or base_experiment.dry_run else ""
+    header = ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Base (g)", "Δ thrust (g)", "Δ thrust (%)", "Power (W)",
+              "Base (W)", "Δ power (W)", "Δ power (%)"] + [f"Δ {position} (dB)" for position in POSITIONS]
+    return ("<h3>Against the base</h3>"
+            f"<p class=\"small\">The base, {escape(base_experiment.id)}, at each settled point's mean speed, interpolated "
+            "between its own two nearest settled points; \"no base\" outside its range, as nothing is extrapolated. "
+            f"Each point is the mean of its legs and sweeps.{escape(simulated)}</p>"
+            + table_html(header, rows, numeric=tuple(range(0, len(header)))))
+
+
 def room_reference(room, position, caption):
     """**A microphone's dotted line, and its chart's caption ended to say what it is**: the room's
     floor, the energy mean of the silences before and after the sweeps, when both have the
@@ -2872,17 +2990,31 @@ def write_outputs(analysis, folder):
         # A loose file belongs to no experiment, dry or not.
         recording_rows.append(recording_row(record, None))
     write_csv(os.path.join(folder, "recordings.csv"), recording_header, recording_rows)
+    # The deltas against each experiment's base (protocol.md, "The base"), a row per point and quantity.
+    by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+    delta_header = ["experiment", "base", "dry_run", "base_dry_run", "target_rpm", "rpm", "quantity", "unit", "value",
+                    "base_value", "delta", "delta_percent", "note"]
+    delta_rows = []
+    for experiment, _ in analysis.experiments:
+        base_experiment = base_of(experiment, by_id)
+        for entry in base_deltas(experiment, base_experiment):
+            delta_rows.append([entry["experiment"], entry["base"], cell(experiment.dry_run), cell(base_experiment.dry_run),
+                               cell(entry["target_rpm"]), cell(entry["rpm"]), entry["quantity"], entry["unit"],
+                               cell(entry["value"]), cell(entry["base_value"]), cell(entry["delta"]),
+                               cell(entry["delta_percent"]), entry["note"]])
+    write_csv(os.path.join(folder, "deltas.csv"), delta_header, delta_rows)
     with open(os.path.join(folder, "analysis.json"), "w") as file:
         json.dump(json_value(analysis_document(analysis, summaries)), file, indent=1)
         file.write("\n")
     with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
         file.write(report_html(analysis, summaries))
-    return ["report.html", "points.csv", "experiments.csv", "check.csv", "recordings.csv", "analysis.json"]
+    return ["report.html", "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "analysis.json"]
 
 
 def analysis_document(analysis, summaries):
     """**analysis.json**: every number, with the analyzer's version and settings."""
     experiments = []
+    by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
     for (experiment, outcome), summary in zip(analysis.experiments, summaries):
         windows = []
         for row in experiment.rows:
@@ -2911,6 +3043,7 @@ def analysis_document(analysis, summaries):
                       "comparisons": outcome.get("comparisons", [])},
             "files": {"problems": experiment.problems, "notes": experiment.notes, "count": len(experiment.names)},
             "room": outcome.get("room"),
+            "deltas": base_deltas(experiment, base_of(experiment, by_id)),
             "windows": windows,
             "recordings": outcome.get("recordings", []),
             "events": experiment.events,
@@ -3126,6 +3259,8 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
             parts.append(figure_html(title, caption, svg))
     else:
         parts.append("<p class=\"small\">No dwell with a speed: nothing to draw.</p>")
+    # The deltas against the base, under the charts that draw it in grey.
+    parts.append(deltas_html(experiment, base_experiment))
 
     # The dwells' table: the analyzer's values.
     positions = [position for position in POSITIONS
@@ -3366,8 +3501,7 @@ def report_html(analysis, summaries):
                                  "Base"], rows))
         parts.append("</section>")
     for (experiment, outcome), summary in zip(analysis.experiments, summaries):
-        base_experiment = by_id.get(experiment.base) if experiment.base and experiment.base != experiment.id else None
-        parts.append(experiment_html(experiment, outcome, summary, base_experiment, counter))
+        parts.append(experiment_html(experiment, outcome, summary, base_of(experiment, by_id), counter))
     parts.append(loose_html(analysis, counter))
     zero_words = {"last": "against the last zero before each window (the engine's decision D2)",
                   "line": "against the zero line, straight between the zeros either side (protocol.md, Steps)"}
@@ -3377,8 +3511,9 @@ def report_html(analysis, summaries):
                  "draw the zero line. Levels through the board's A-weighting, its filter given the file's first half second, "
                  "turned about a quadratic fitted to its first millisecond, as the history no file holds. A window is "
                  "worked out only from its own boot's lines, all of them there; one that cannot be is named as not "
-                 "checked, and leaves the check partly done, never trusted. This first cut leaves out spectra and bands "
-                 "of the dwells, the comparisons, the targets (--thrust, --power) and the psychoacoustics of "
+                 "checked, and leaves the check partly done, never trusted. This first cut sets each settled point "
+                 "against its base at equal speed, and leaves out spectra and bands of the dwells, the comparisons at "
+                 "equal thrust and power, the targets (--thrust, --power) and the psychoacoustics of "
                  "doc/analysis.md.</p></footer>")
     parts.append("</main></body></html>\n")
     return "".join(parts)

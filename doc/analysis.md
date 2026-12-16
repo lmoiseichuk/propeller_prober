@@ -252,8 +252,26 @@ experiment, per comparison and per target; and a JSON file of every number with 
 version and settings. **The deltas against the base**, so far at equal speed only ([the
 base](protocol.md#the-base)), come in deltas.csv, analysis.json and a table under each experiment's
 charts: each settled point, the mean of its legs and sweeps, set against the base's value at its
-speed, interpolated between the base's two nearest settled points, in g and %, W and %, and dB for
-each microphone, `no_base` outside the base's range. **kv from a baseline**, [the
+speed, interpolated between the base's two nearest settled points, in g and %, in W and % for the
+electrical power and for the power less the ESC's idle draw, and in dB for each microphone,
+`no_base` outside the base's range; each percentage is 100 × the delta ÷ the base value's size,
+so that a pushing propeller's takes its delta's sign as a lifting one's does. analysis.json's
+`settled` gives each settled point its **range across the sweeps**: each sweep's value there is the
+mean of its settled dwells, legs and attempts pooled, and the range the least and the greatest of
+those, with two sweeps or more. **Thrust per watt** (g/W), in the report's table of the dwells and
+the analyzer's own points.csv, is the zero line's thrust over the zero line's power less the ESC's
+idle draw, where that power is above zero ([readme.md](readme.md#comparing-propellers)). **The
+head's numbers**, as the board's report is designed to carry them, come from config.json alone,
+in the report's facts ("Supply" and "Limits at the experiment's voltage") and analysis.json's
+`head`: the experiment's voltage V, `supply.voltage_mv`, or `setting_v` × 1000 in an older file;
+the motor's unloaded top speed, kv × V; the charger's current, the table's entry at the setting,
+else its smallest entry, else 3,000 mA, and the soft limit it gives
+([the range rule](protocol.md#the-range-rule)); the throttle ceiling at V, 1999 × the speed cap
+(the top × 1.03, rounded up to a whole RPM) × `throttle_margin` ÷ (kv × V), within 1 to 1999
+([the supply](protocol.md#the-supply)), which the board, while armed, works out again at each
+INA226 result from the loaded voltage, so that under load it was higher by the supply's sag; and
+the thrusts at which the range rule and the force stop act, lifting and pushing. **kv from a
+baseline**, [the
 base](protocol.md#the-base)'s slope through the origin of RPM against throttle ÷ 1999 × the measured
 voltage over its upper half's settled points, each dwell's throttle the mean of its telemetry lines,
 comes in experiments.csv (`kv_rpm_per_v`, `kv_points`), analysis.json's `kv` and the report's facts,
@@ -263,7 +281,23 @@ the means and levels in points.csv from telemetry.csv and the WAV files, by the 
 rules and A-weighting filter, and trusts the board's numbers when every mean agrees within 0.01 %,
 or 0.001 of its unit near zero, and every level within 0.01 dB, a failure naming the dwell and the
 quantity. It runs on [the first baseline](bringup.md#the-first-baseline) and after every firmware
-change; the filter is checked once against IEC 61672-1's tolerances. **The room** comes from
+change; the filter is checked once against IEC 61672-1's tolerances. **The board's report**,
+results.json ([the report](protocol.md#the-report), not written by this firmware yet), is checked
+whenever a folder holds one. The analyzer works the whole document out again from its **board
+view** of the experiment and of its base: every row's numbers as points.csv printed them, the zero
+line drawn again through them, each window's boot as telemetry.csv's clock placed it, and nothing
+else of telemetry.csv or the WAV files. It compares every member: a number within half a unit in
+the sixth significant digit results.json printed, whatever its JSON token; a whole number, a word or
+a boolean equal; the throttle ceiling within a step; rows matched by their keys, each in the
+format's shape and order, two settled points or deltas at one mean speed in either order, a row on
+one side only named. A dwell that no boot can be named for, or whose zero none can, is not checked
+for its zero-line numbers, nor are the settled points and deltas that pool it; a base the card held
+that is not among the inputs leaves its parts not checked; the base's conditions and warnings are
+the board's own, never compared. The file gets a verdict of its own, in experiments.csv
+(`results_json`), analysis.json (`results_check`), check.csv (a row per comparison, its `where`
+beginning `results.json:`, its `points_csv` column results.json's value) and the report, and a
+disagreement makes the exit status 1. A results.json.new or report.html.new, a report a reset cut,
+is a note, not a problem with the folder: `report id=<id>` makes it again. **The room** comes from
 points.csv's two silence rows: each microphone's floor and its change between the silences, from the
 analyzer's own levels, drawn on the sound charts as a dotted line and listed in a table, with a
 banner when the two are more than 3 dB apart. It checks the board's `room_changed` flag against

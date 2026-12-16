@@ -56,6 +56,13 @@ runs the interrupted sweep again from its own zero before as its next attempt (t
 sequence.rs), its files named `_retry1` (files.rs). Boot 2's times are its own uptime, as the
 format has no boot column: its clock may go back from boot 1's or run on past it.
 
+**Flags the files cannot bear out**: `Setup.flags` names dwells by (sweep, leg, index) and gives
+their points.csv rows extra words, `unsettled`, `aborted`, `in_range` or `near_power`, in the
+crate's order among the rest. Only the row changes: its window, means, recordings and telemetry
+stay a settled dwell's, as the analyzer checks none of the four against them, while it leaves an
+unsettled or aborted dwell out of the settled points and lists the other two among results.json's
+flagged rows.
+
 **What it leaves out**: the room's air is not in telemetry.csv, so its columns hold plain numbers;
 the watch's columns too; no stop. A dry run is marked as the engine's design marks one: the id's
 `_dry_`, config.json's `"dry_run": "yes"`, README.txt's first line and every points.csv row's
@@ -130,6 +137,13 @@ SHUNT_VOLTS_PER_STEP = 0.000_002_5
 
 #: The positions, in points.csv's order.
 POSITIONS = ("top", "plane", "bottom")
+
+#: **points.csv's flags in the order the crate prints them** (types.rs, `Flag::ALL`): a row's flags
+#: are sorted by it, whichever way they were added.
+FLAG_ORDER = ("unsettled", "aborted", "throttle_limited", "in_range", "near_power", "zero_drift", "card_error",
+              "room_changed", "dry_run")
+#: The flags `Setup.flags` may add to a dwell's row: the ones the files cannot bear out or deny.
+EXTRA_FLAGS = ("unsettled", "aborted", "in_range", "near_power")
 
 #: The firmware's version the fake claims.
 FIRMWARE = "0.9.0-fake"
@@ -250,6 +264,12 @@ class Setup:
     #: **How much louder the room is in the silence after**, in dB by position, a missing one 0:
     #: the silence's own sound scaled, so the change is exactly this.
     room_change_db: dict = dataclasses.field(default_factory=dict)
+    #: **Extra flags for chosen dwells' points.csv rows**: (sweep, leg, index) to a word or a tuple of
+    #: words among `unsettled`, `aborted`, `in_range` and `near_power`, put among the row's flags in
+    #: the crate's order. Every attempt of that sweep gets them. Only the row says so: its window,
+    #: means, files and telemetry are a settled dwell's, as the analyzer checks none of the four
+    #: against the files.
+    flags: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -1321,9 +1341,13 @@ def make_experiment(parent, setup=None, room=None):
             changes = room_changes(setup, room, levels)
             if any(abs(after - before) > ROOM_CHANGE_DB for _, before, after in changes):
                 flags.append("room_changed")
-        # The flags in the crate's order: room_changed before dry_run.
+        if window.kind == "dwell":
+            flags += extra_flags(setup, window)
         if setup.dry_run:
             flags.append("dry_run")
+        # The flags in the crate's order: unsettled first, room_changed before dry_run. The key is
+        # each word's place in FLAG_ORDER, a word not in it last; sort keeps equal keys as they came.
+        flags.sort(key=lambda word: FLAG_ORDER.index(word) if word in FLAG_ORDER else len(FLAG_ORDER))
         means["levels"] = levels
         means["vibration"] = vibration
         means["flags"] = flags
@@ -1352,6 +1376,18 @@ def make_experiment(parent, setup=None, room=None):
     files += ["README.txt", "config.json", "events.csv", "index.csv", "points.csv", "telemetry.csv"]
     return Made(id=identifier, folder=folder, setup=setup, windows=windows, means=expected_means,
                 levels=expected_levels, files=sorted(files), boots=[0] * len(windows), room=room)
+
+
+def extra_flags(setup, window):
+    """**The words `Setup.flags` gives a dwell's row**: none for a dwell it does not name; a word
+    outside `EXTRA_FLAGS` is a mistake in the test, said at once."""
+    words = setup.flags.get((window.sweep, window.leg, window.index), ())
+    if isinstance(words, str):
+        words = (words,)
+    for word in words:
+        if word not in EXTRA_FLAGS:
+            raise ValueError(f"Setup.flags gives {word!r}, which is not one of {', '.join(EXTRA_FLAGS)}")
+    return list(words)
 
 
 def read_rows(path):

@@ -18,11 +18,16 @@ each file's header and format; the verdict, never "trusted" when a number could 
 dry run marked in every output, and a name holding `dry_` not taken for one; missing parts giving
 empty columns and no error; the room, compared between the silence and the silence after, its
 floor drawn and a change past 3 dB flagged, said and checked; the report folder's files, and an
-output folder that would overwrite an input refused. Each class makes its folders in a temporary
-folder of its own and removes it afterwards.
+output folder that would overwrite an input refused; the board's report, results.json, worked out
+from the board's view of an experiment and its base and held to the half unit of each number it
+printed, g/W over the power less the idle draw, the settled points' ranges across the sweeps and
+the head's limits at the experiment's voltage. Each class makes its folders in a temporary folder
+of its own and removes it afterwards.
 """
+import copy
 import csv
 import dataclasses
+import decimal
 import io
 import json
 import math
@@ -92,6 +97,78 @@ def tone(frequency_hz, amplitude, seconds=1.0, rate_hz=48_000):
     """A sine of `amplitude` counts, rounded to whole counts as a file holds it."""
     times = numpy.arange(int(seconds * rate_hz)) / rate_hz
     return numpy.round(amplitude * numpy.sin(2.0 * math.pi * frequency_hz * times)).astype(numpy.int64)
+
+
+def results_json_text(document, unknown=None):
+    """**A results.json as the board prints one**: numbers to six significant digits, as
+    points.csv's means are, whole ones as integers, a `Decimal` exactly as it is written, words as JSON
+    in plain ASCII, each table row on a line of its own. A `NotChecked` of the analyzer's reference,
+    a number it cannot vouch for, is printed as `unknown`, which the check must not judge."""
+
+    def printed(value):
+        if isinstance(value, analyze.NotChecked):
+            value = unknown
+        if value is None:
+            return "null"
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, decimal.Decimal):
+            return str(value)
+        if isinstance(value, float):
+            return fake_experiment.six_significant_digits(value)
+        if isinstance(value, str):
+            return json.dumps(value)
+        if isinstance(value, list):
+            # A table's rows, each a list, one to a line.
+            joiner = ",\n" if value and all(isinstance(item, list) for item in value) else ", "
+            return "[" + joiner.join(printed(item) for item in value) + "]"
+        return "{" + ", ".join(f"{json.dumps(name)}: {printed(item)}" for name, item in value.items()) + "}"
+
+    return printed(document) + "\n"
+
+
+def write_results(folder, document, unknown=None):
+    """results.json written into an experiment's folder from a document of the reference's shape."""
+    with open(os.path.join(folder, "results.json"), "w") as file:
+        file.write(results_json_text(document, unknown))
+
+
+def unplaced(experiment, chosen, placement):
+    """**A light copy of an analysed experiment, the rows `chosen(row)` picks placed in no boot**,
+    as when its boots cannot be told apart. The copy's rows are new objects, so the experiment's own
+    placement is left as it was; their numbers are shared, and only read, as `board_view` copies them
+    before drawing the zero line."""
+    copied = copy.copy(experiment)
+    copied.rows = []
+    for row in experiment.rows:
+        row_copy = copy.copy(row)
+        if chosen(row):
+            row_copy.segment, row_copy.placement = None, placement
+        copied.rows.append(row_copy)
+    return copied
+
+
+def members_compared(document):
+    """**How many members the check compares** in a document of the reference's shape, the base
+    recorded: every member but a table's keys, a flagged row once, the base's id, kind, name and dry
+    run, and the board's own members, which the reference lacks."""
+
+    def leaves(value):
+        if isinstance(value, dict):
+            return sum(leaves(item) for item in value.values())
+        return 1
+
+    count = leaves(document["experiment"]) + len(document["head"]) + 4
+    for rows in (document["base"]["dwells"]["rows"], document["dwells"]["rows"]):
+        count += len(rows) * (len(analyze.DWELL_COLUMNS) - 4)
+    for quantity, _ in analyze.DELTA_QUANTITIES:
+        count += len(document["points"][quantity]) * (len(analyze.POINT_COLUMNS) - 1)
+    count += len(document["deltas"]["rows"]) * (len(analyze.DELTA_COLUMNS) - 2)
+    count += 2 * len(document["zeros"]) + len(document["flagged"])
+    count += 2 + 5 * len(document["room"]["positions"])
+    return count
 
 
 def run_main(arguments):
@@ -898,6 +975,11 @@ class ReportFolder(Temporary):
                 self.assertEqual(row["delta"], "")
         thrust = [row for row in compared if row["quantity"] == "thrust_g"]
         self.assertTrue(thrust and all(row["delta_percent"] != "" for row in thrust))
+        # The power less the ESC's idle draw beside the power, each in W with its percentage.
+        for quantity in ("power_w", "power_less_idle_w"):
+            power = [row for row in compared if row["quantity"] == quantity]
+            self.assertEqual(len(power), len(thrust), quantity)
+            self.assertTrue(all(row["unit"] == "W" and row["delta_percent"] != "" for row in power), quantity)
         sound = [row for row in compared if row["quantity"].startswith("sound_")]
         self.assertTrue(all(row["delta_percent"] == "" for row in sound))
         with open(os.path.join(self.out, "analysis.json")) as file:
@@ -2005,6 +2087,1094 @@ class BaseInterpolation(unittest.TestCase):
     def test_no_base_no_delta(self):
         made = self.experiment([self.row(3000, 3000.0, 2.0)])
         self.assertEqual(analyze.base_deltas(made, None), [])
+
+    def test_a_pushing_base_s_percentage(self):
+        # A pushing propeller's base thrusts below zero: the percentage is of the base's size, so
+        # an experiment pushing less than its base, -1 g against -3 g, is +66.7 %, not -66.7 %.
+        base = self.experiment([self.row(3000, 3000.0, -2.0), self.row(6000, 6000.0, -4.0)], "base")
+        made = self.experiment([self.row(4500, 4500.0, -1.0)], "made")
+        deltas = [entry for entry in analyze.base_deltas(made, base) if entry["quantity"] == "thrust_g"]
+        self.assertAlmostEqual(deltas[0]["base_value"], -3.0)
+        self.assertAlmostEqual(deltas[0]["delta"], 2.0)
+        self.assertAlmostEqual(deltas[0]["delta_percent"], 100.0 * 2.0 / 3.0)
+        # A base value of exactly 0 has no percentage.
+        level = self.experiment([self.row(3000, 3000.0, 0.0), self.row(6000, 6000.0, 0.0)], "level")
+        flat = [entry for entry in analyze.base_deltas(made, level) if entry["quantity"] == "thrust_g"]
+        self.assertEqual((flat[0]["delta"], flat[0]["delta_percent"]), (-1.0, None))
+
+
+class BoardResults(Temporary):
+    """**The board's report, results.json, held to the analyzer's reference** (protocol.md, "The
+    report"): `expected_results` works the whole document out from the board views of an
+    experiment and its base -- points.csv's numbers, the zero line through them, the boot placement
+    and nothing else of telemetry.csv or the WAV files -- and `check_results` compares a folder's
+    results.json with it. The analyzer's own new numbers are here too: g/W over the power less the
+    idle draw, the ranges across the sweeps, the deltas of the power less idle, the zeros' spreads
+    and the head's limits at the experiment's voltage."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        card = os.path.join(cls.folder, "card")
+        # Two sweeps and three microphones, the top dwell of sweep 1 turned by the range rule and
+        # sweep 2's first down dwell unsettled; the base a baseline of other points, 3,500 to 6,500
+        # RPM in steps of 1,500, so that the experiment's 3,000 and 7,000 RPM have no base at either
+        # end and its 6,500 meets the base's top exactly.
+        setup = fake_experiment.Setup(sweeps=2, flags={(1, "up", 5): "in_range", (2, "down", 1): "unsettled"})
+        base_setup = dataclasses.replace(fake_experiment.baseline_setup(setup), sweeps=1, flags={}, start_rpm=3500,
+                                         top_rpm=6500, step_up_rpm=1500, step_down_rpm=1500, down_offset_rpm=750)
+        cls.base = fake_experiment.make_experiment(card, base_setup)
+        cls.made = fake_experiment.make_experiment(card, dataclasses.replace(setup, base=cls.base.id))
+        analysis = analyze.analyze([cls.made.folder, cls.base.folder])
+        by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+        cls.experiment = by_id[cls.made.id]
+        cls.base_experiment = by_id[cls.base.id]
+        cls.reference = analyze.expected_results(cls.experiment, cls.base_experiment)
+        # A copy of the experiment's folder, analysed once, for the results.json the tests write:
+        # each is checked in place, without the folder analysed again.
+        cls.checks = os.path.join(cls.folder, "checks", cls.made.id)
+        shutil.copytree(cls.made.folder, cls.checks)
+        analysis = analyze.analyze([cls.checks, cls.base.folder])
+        cls.check_by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+        cls.check_experiment = cls.check_by_id[cls.made.id]
+        cls.check_experiment.names.add("results.json")
+        # Three sweeps without drift, so that each sweep's thrust is the fake's formula to a count:
+        # sweep 2's 4,000 RPM unsettled, sweep 3's 4,500 aborted, two top dwells turned.
+        cls.three = fake_experiment.make_experiment(os.path.join(cls.folder, "three"), quiet_setup(
+            sweeps=3, zero_drift_counts=(0, 0),
+            flags={(2, "up", 2): "unsettled", (3, "down", 3): "aborted", (1, "up", 5): "in_range",
+                   (2, "up", 5): ("near_power", "in_range")}))
+        # Two sweeps, one microphone, the zeros moving 4 counts at each turn and 9 after; and the
+        # same cut by a reset in sweep 1's up leg, its third dwell, and resumed by Retry by id 30 s
+        # into boot 2 as sweep 1's attempt 2, then sweep 2. Each test analyses them again, as it
+        # changes their numbers.
+        cls.two = fake_experiment.make_experiment(os.path.join(cls.folder, "two"), quiet_setup(sweeps=2))
+        cls.retried = fake_experiment.make_reset_experiment(os.path.join(cls.folder, "retried"), quiet_setup(sweeps=2),
+                                                            4, 30_000_000)
+
+    def checked(self, document=None, unknown=None, with_base=True):
+        """**results.json written from `document` (the reference by default) and checked**, the base
+        among the inputs or not: (the experiment, its results.json check)."""
+        write_results(self.checks, self.reference if document is None else document, unknown)
+        by_id = dict(self.check_by_id) if with_base else {self.made.id: self.check_experiment}
+        return self.check_experiment, analyze.check_results(self.check_experiment, by_id)
+
+    def dwell_row(self, document, sweep, leg, index):
+        """A dwell's row of a document's `dwells`, by its keys."""
+        return [row for row in document["dwells"]["rows"] if row[:4] == [sweep, 1, leg, index]][0]
+
+    # --- the analyzer's own numbers ---------------------------------------------------------------
+
+    def test_grams_per_watt_by_hand(self):
+        # Sweep 1's second up point, between the zero before and the zero at the turn: thrust and the
+        # idle current each interpolated at the window's middle, from the fake's own window values;
+        # g/W is that thrust over the power less V × that current, never over the power itself.
+        windows = {window.label(): window for window in self.made.windows}
+        dwell = windows[SECOND_POINT]
+        before = windows["sweep 1, the zero before"]
+        after = windows["sweep 1, the zero at the turn"]
+
+        def middle(window):
+            return (window.start_us + window.end_us) / 2.0
+
+        share = (middle(dwell) - middle(before)) / (middle(after) - middle(before))
+        thrust_g = (before.cell + (after.cell - before.cell) * share - dwell.cell) / 412.5
+        idle_a = (before.shunt + (after.shunt - before.shunt) * share) * 0.00025
+        power_w = self.made.means[SECOND_POINT]["power_w"]
+        less_idle_w = power_w - dwell.bus * 0.00125 * idle_a
+        row = [row for row in self.experiment.rows if row.label == SECOND_POINT][0]
+        self.assertAlmostEqual(row.derived["thrust_zero_line_g"], thrust_g, delta=1e-9)
+        self.assertAlmostEqual(row.derived["power_less_idle_zero_line_w"], less_idle_w, delta=1e-9)
+        self.assertAlmostEqual(row.derived["grams_per_watt"], thrust_g / less_idle_w, delta=1e-9)
+        self.assertGreater(abs(row.derived["grams_per_watt"] - thrust_g / power_w), 0.1)
+        # None at a power of 0 or below, the first unknown when either is unknown.
+        unknown = analyze.NotChecked("unknown")
+        self.assertIsNone(analyze.grams_per_watt(2.0, 0.0))
+        self.assertIsNone(analyze.grams_per_watt(2.0, -0.1))
+        self.assertIsNone(analyze.grams_per_watt(None, unknown))
+        self.assertIs(analyze.grams_per_watt(unknown, 1.0), unknown)
+        self.assertIs(analyze.grams_per_watt(2.0, unknown), unknown)
+
+    def test_chart_value_prefers_the_zero_line_for_power_less_idle(self):
+        from types import SimpleNamespace
+        row = SimpleNamespace(derived={"power_less_idle_zero_line_w": 1.5}, recomputed={"power_less_idle_w": 1.2},
+                              board={"power_less_idle_w": 1.1})
+        self.assertEqual(analyze.chart_value(row, "power_less_idle_w", None), 1.5)
+        row.derived["power_less_idle_zero_line_w"] = analyze.NotChecked("the zero before it could not be worked out")
+        self.assertEqual(analyze.chart_value(row, "power_less_idle_w", None), 1.2)
+        row.recomputed["power_less_idle_w"] = analyze.NotChecked("no zero yet")
+        self.assertEqual(analyze.chart_value(row, "power_less_idle_w", None), 1.1)
+        row.board["power_less_idle_w"] = None
+        self.assertIsNone(analyze.chart_value(row, "power_less_idle_w", None))
+
+    def test_the_dwell_table_s_less_idle_is_a_dwell_s_alone(self):
+        # The column comes from the zero line, which runs through dwells only: a silence shows none,
+        # though points.csv prints the silence after's power less the armed ESC's idle draw.
+        experiment, outcome = analyze.analyze([self.two.folder]).experiments[0]
+        summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
+        page = analyze.experiment_html(experiment, outcome, summary, None, [0])
+        # The table's rows as written, its header first: each cell's HTML after its opening tag.
+        table = page.split("<h3>The dwells and the silences</h3>", 1)[1].split("</table>", 1)[0]
+        rows = table.split("<tr>")[1:]
+        header = [cell.split(">", 1)[1] for cell in rows[0].split("</th>")[:-1]]
+        column = header.index("Less idle (W)")
+        less_idle = {}
+        for row in rows[1:]:
+            cells = [cell.split(">", 1)[1] for cell in row.split("</td>")[:-1]]
+            less_idle[cells[0]] = cells[column]
+        silence_after = [row for row in experiment.rows if row.kind == "silence_after"][0]
+        self.assertIsNotNone(silence_after.board["power_less_idle_w"])
+        for label in ("the silence", "the silence after"):
+            self.assertEqual(less_idle[label], "<span class=\"none\">–</span>", label)
+        dwell = [row for row in experiment.rows if row.label == SECOND_POINT][0]
+        self.assertEqual(less_idle[SECOND_POINT], f"{analyze.chart_value(dwell, 'power_less_idle_w', experiment):.3f}")
+
+    def test_the_ranges_across_three_sweeps(self):
+        # Each later sweep's thrust 3 % under the one before (fake_experiment.py, choose_values),
+        # the cell rounding it to a count: each target's low is sweep 3's, its high sweep 1's, the
+        # point their mean; a target with a dwell left out has two sweeps and two dwells.
+        experiment = analyze.analyze([self.three.folder]).experiments[0][0]
+        ranges = analyze.settled_ranges(experiment, "thrust_g")
+
+        def thrust(target, sweep):
+            return round(0.5 * (target / 1000.0) ** 2 / (1.0 + 0.03 * (sweep - 1)) * 412.5) / 412.5
+
+        for target in (3000, 3500, 5000, 5500, 6000, 6500, 7000):
+            span = ranges[target]
+            self.assertEqual((span["sweeps"], span["dwells"]), (3, 3), target)
+            self.assertAlmostEqual(span["low"], thrust(target, 3), delta=1e-12, msg=target)
+            self.assertAlmostEqual(span["high"], thrust(target, 1), delta=1e-12, msg=target)
+            self.assertAlmostEqual(span["high"] / span["low"], 1.06, delta=0.003, msg=target)
+        points = {target: value for target, _, value in analyze.settled_points(experiment, "thrust_g")}
+        self.assertAlmostEqual(points[5000], sum(thrust(5000, sweep) for sweep in (1, 2, 3)) / 3.0, delta=1e-12)
+        # Sweep 2's 4,000 RPM unsettled and sweep 3's 4,500 aborted: left out of the points and ranges.
+        self.assertEqual((ranges[4000]["sweeps"], ranges[4000]["dwells"]), (2, 2))
+        self.assertAlmostEqual(ranges[4000]["low"], thrust(4000, 3), delta=1e-12)
+        self.assertAlmostEqual(ranges[4500]["high"], thrust(4500, 1), delta=1e-12)
+        self.assertAlmostEqual(ranges[4500]["low"], thrust(4500, 2), delta=1e-12)
+        self.assertAlmostEqual(points[4000], (thrust(4000, 1) + thrust(4000, 3)) / 2.0, delta=1e-12)
+        # analysis.json's settled points: the same, with their ranges.
+        table = {row[0]: row for row in analyze.settled_table(experiment, "thrust_g")}
+        self.assertEqual(table[4500][3:], [ranges[4500]["low"], ranges[4500]["high"], 2, 2])
+        # One sweep: no range, only the counts.
+        base_ranges = analyze.settled_ranges(self.base_experiment, "thrust_g")
+        self.assertTrue(base_ranges)
+        self.assertTrue(all((span["low"], span["high"], span["sweeps"]) == (None, None, 1)
+                            for span in base_ranges.values()))
+
+    def test_a_sweep_s_value_pools_its_legs(self):
+        # No down offset: both legs dwell at every target, a little apart as the zeros drift, so
+        # each sweep's value is the mean of its two dwells there, and the range runs between the
+        # sweeps' means, never between single dwells.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "shared_targets"),
+                                               quiet_setup(sweeps=2, down_offset_rpm=0))
+        experiment = analyze.analyze([made.folder]).experiments[0][0]
+        by_sweep = {}
+        for row in experiment.rows:
+            if analyze.is_settled(row) and row.target_rpm == 5000:
+                by_sweep.setdefault(row.sweep, []).append(analyze.chart_value(row, "thrust_g", experiment))
+        self.assertEqual([len(values) for values in by_sweep.values()], [2, 2])
+        self.assertNotEqual(*by_sweep[1])
+        means = [sum(values) / 2.0 for values in by_sweep.values()]
+        span = analyze.settled_ranges(experiment, "thrust_g")[5000]
+        self.assertEqual((span["sweeps"], span["dwells"]), (2, 4))
+        self.assertAlmostEqual(span["low"], min(means), delta=1e-12)
+        self.assertAlmostEqual(span["high"], max(means), delta=1e-12)
+        self.assertGreater(span["low"], min(min(values) for values in by_sweep.values()))
+
+    def test_a_sweep_s_value_pools_its_attempts(self):
+        # Sweep 1 cut by a reset after its 3,000 RPM dwell and run again as its attempt 2: 3,000 RPM
+        # is dwelt in both attempts and in sweep 2. Sweep 1's value is the mean of its two attempts'
+        # dwells, so the range runs between two sweeps' values over three dwells.
+        experiment = analyze.analyze([self.retried.folder]).experiments[0][0]
+        by_sweep = {}
+        dwelt = []
+        for row in experiment.rows:
+            if analyze.is_settled(row) and row.target_rpm == 3000:
+                dwelt.append((row.sweep, row.attempt))
+                by_sweep.setdefault(row.sweep, []).append(analyze.chart_value(row, "thrust_g", experiment))
+        self.assertEqual(dwelt, [(1, 1), (1, 2), (2, 1)])
+        means = [sum(values) / len(values) for values in by_sweep.values()]
+        span = analyze.settled_ranges(experiment, "thrust_g")[3000]
+        self.assertEqual((span["sweeps"], span["dwells"]), (2, 3))
+        self.assertAlmostEqual(span["low"], min(means), delta=1e-12)
+        self.assertAlmostEqual(span["high"], max(means), delta=1e-12)
+
+    def test_unsettled_and_aborted_dwells_are_still_drawn(self):
+        experiment = analyze.analyze([self.three.folder]).experiments[0][0]
+        rows = {(row.sweep, row.leg, row.index): row for row in experiment.rows if row.kind == "dwell"}
+        self.assertEqual(rows[(2, "up", 2)].flags, ["unsettled"])
+        self.assertEqual(rows[(3, "down", 3)].flags, ["aborted"])
+        # The crate's order, whichever way the fake was given them: in_range before near_power, and
+        # throttle_limited, which the lines around the first top dwell bear, before in_range.
+        self.assertEqual(rows[(2, "up", 5)].flags, ["in_range", "near_power"])
+        self.assertEqual(rows[(1, "up", 5)].flags, ["throttle_limited", "in_range"])
+        groups = analyze.chart_groups(experiment, "thrust_g")
+        drawn = [point for group in groups for point in group["points"]]
+        self.assertEqual(len(drawn), sum(1 for row in experiment.rows if row.kind == "dwell"))
+        crosses = [point for point in drawn if point[3]]
+        # The speed, the mean weighted by good replies, to a whisker of the target.
+        self.assertEqual([(round(point[0]), point[2]) for point in crosses], [(4500, 3)])
+        # The flagged rows in results.json, in file order, a flag an entry.
+        flagged = analyze.expected_results(experiment)["flagged"]
+        self.assertEqual([(entry["flag"], entry["sweep"], entry["index"], entry["target_rpm"]) for entry in flagged],
+                         [("in_range", 1, 5, 7000), ("in_range", 2, 5, 7000), ("near_power", 2, 5, 7000)])
+
+    def test_the_deltas_carry_the_power_less_idle(self):
+        deltas = [entry for entry in analyze.base_deltas(self.experiment, self.base_experiment)
+                  if entry["quantity"] == "power_less_idle_w"]
+        compared = [entry for entry in deltas if entry["note"] != "no_base"]
+        self.assertTrue(compared)
+        for entry in compared:
+            self.assertEqual(entry["unit"], "W")
+            self.assertAlmostEqual(entry["delta"], entry["value"] - entry["base_value"], delta=1e-12)
+            self.assertAlmostEqual(entry["delta_percent"], 100.0 * entry["delta"] / abs(entry["base_value"]), delta=1e-9)
+        # 3,000 and 7,000 RPM lie outside the base's 3,500 to 6,500: no base at both ends.
+        self.assertEqual(sorted(entry["target_rpm"] for entry in deltas if entry["note"] == "no_base"), [3000, 7000])
+        page = analyze.deltas_html(self.experiment, self.base_experiment)
+        self.assertIn("Δ less idle (W)", page)
+        self.assertIn("Δ less idle (%)", page)
+
+    def test_the_zeros_spread(self):
+        # The fake's zeros move 4 counts at the turn and 9 after: sweep 1's spread is 9 counts,
+        # sweep 2's, begun at sweep 1's zero after, 5, at 412.5 counts per gram.
+        spreads = analyze.zero_spreads(self.experiment)
+        self.assertEqual([(row.label, round(spread * 412.5, 9)) for row, spread in spreads],
+                         [("sweep 1, the zero after", 9.0), ("sweep 2, the zero after", 5.0)])
+        zeros = self.reference["zeros"]
+        self.assertEqual([(entry["sweep"], entry["attempt"], entry["drift"]) for entry in zeros],
+                         [(1, 1, False), (2, 1, False)])
+        self.assertAlmostEqual(zeros[0]["spread_g"], 9.0 / 412.5, delta=1e-12)
+
+    def test_no_zeros_without_a_calibration(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "uncalibrated"), quiet_setup(calibrated=False))
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(analyze.zero_spreads(experiment), [])
+        self.assertEqual(analyze.expected_results(experiment)["zeros"], [])
+        self.assertFalse(any(entry["quantity"] == "flags (zero_drift)" for entry in outcome["comparisons"]))
+
+    def test_a_calibration_and_no_zero_with_a_cell_mean(self):
+        # counts_per_gram set and the cell's columns empty: a spread of none and no drift, on both
+        # the check's side and the board's.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "no_cell"), quiet_setup(cell=False))
+        path = os.path.join(made.folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config["parameters"]["counts_per_gram"] = 412.5
+        with open(path, "w") as file:
+            json.dump(config, file)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual([(row.kind, spread) for row, spread in analyze.zero_spreads(experiment)], [("zero_after", None)])
+        entries = [entry for entry in outcome["comparisons"] if entry["quantity"] == "flags (zero_drift)"]
+        self.assertEqual([(entry["points_csv"], entry["recomputed"], entry["verdict"]) for entry in entries],
+                         [(False, False, "agrees")])
+        self.assertEqual(outcome["verdict"], "passed")
+        self.assertEqual(analyze.expected_results(experiment)["zeros"],
+                         [{"sweep": 1, "attempt": 1, "spread_g": None, "drift": False}])
+
+    def test_zeros_exactly_a_tenth_of_a_gram_apart_have_not_drifted(self):
+        # The zeros 111,559 and 111,600 counts, 41 apart: at 410 counts per gram exactly 0.1 g, which
+        # is not past it. The fake board judged them at its own 412.5 and left the zero after
+        # unflagged, rightly: the check agrees, and results.json's zeros say no drift.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "a_tenth"),
+                                               quiet_setup(zero_drift_counts=(0, 41)))
+        path = os.path.join(made.folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config["parameters"]["counts_per_gram"] = 410
+        with open(path, "w") as file:
+            json.dump(config, file)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual([row.board["cell_mean"] for row in experiment.rows if row.kind.startswith("zero")],
+                         [111559.0, 111559.0, 111600.0])
+        entries = [entry for entry in outcome["comparisons"] if entry["quantity"] == "flags (zero_drift)"]
+        self.assertEqual([(entry["points_csv"], entry["recomputed"], entry["verdict"]) for entry in entries],
+                         [(False, False, "agrees")])
+        zeros = analyze.expected_results(experiment)["zeros"]
+        self.assertEqual([(entry["spread_g"], entry["drift"]) for entry in zeros], [(0.1, False)])
+
+    def test_the_zeros_begin_again_at_a_retry_s_zero_before(self):
+        # Attempt 2's zeros are a list of their own: attempt 1's zero before, moved 100 counts above
+        # them in points.csv, is not among them, and sweep 1's spread is attempt 2's own 9 counts.
+        experiment = analyze.analyze([self.retried.folder]).experiments[0][0]
+        zeros = [row for row in experiment.rows if row.kind.startswith("zero") and row.has_window()]
+        self.assertEqual([(row.sweep, row.attempt, row.kind) for row in zeros[:4]],
+                         [(1, 1, "zero_before"), (1, 2, "zero_before"), (1, 2, "zero_turn"), (1, 2, "zero_after")])
+        zeros[0].board["cell_mean"] = zeros[1].board["cell_mean"] + 100.0
+        entry = analyze.expected_results(experiment)["zeros"][0]
+        self.assertEqual((entry["sweep"], entry["attempt"], entry["drift"]), (1, 2, False))
+        own = [row.board["cell_mean"] for row in zeros[1:4]]
+        self.assertEqual(max(own) - min(own), 9.0)
+        self.assertAlmostEqual(entry["spread_g"] * 412.5, 9.0, delta=1e-9)
+
+    def test_the_zero_after_begins_the_next_sweep_s_zeros(self):
+        # Sweep 1's zero after, moved 60 counts above the zero before in points.csv, is sweep 2's
+        # first zero too: sweep 2's zeros are +60, +4 and +9 counts, 56 apart, past 0.1 g.
+        experiment = analyze.analyze([self.two.folder]).experiments[0][0]
+        zeros = [row for row in experiment.rows if row.kind.startswith("zero") and row.has_window()]
+        self.assertEqual([(row.sweep, row.kind) for row in zeros],
+                         [(1, "zero_before"), (1, "zero_turn"), (1, "zero_after"), (2, "zero_turn"), (2, "zero_after")])
+        zeros[2].board["cell_mean"] = zeros[0].board["cell_mean"] + 60.0
+        entry = analyze.expected_results(experiment)["zeros"][1]
+        self.assertEqual((entry["sweep"], entry["attempt"]), (2, 1))
+        self.assertAlmostEqual(entry["spread_g"] * 412.5, 56.0, delta=1e-9)
+        self.assertIs(entry["drift"], True)
+
+    def test_a_negative_calibration_s_spread(self):
+        # Bring-up allows a calibration of either sign (the crate's window.rs): a spread is over its
+        # size, so that a drift is past 0.1 g whichever the sign.
+        experiment = analyze.analyze([self.two.folder]).experiments[0][0]
+        experiment.config["parameters"]["counts_per_gram"] = -412.5
+        self.assertAlmostEqual(analyze.expected_results(experiment)["zeros"][0]["spread_g"], 9.0 / 412.5, delta=1e-12)
+
+    def head(self, change=None):
+        """head_numbers for the experiment's config.json, changed first by `change(config)`."""
+        from types import SimpleNamespace
+        config = copy.deepcopy(self.experiment.config)
+        if change is not None:
+            change(config)
+        return analyze.head_numbers(SimpleNamespace(config=config))
+
+    def test_the_head_s_formulas(self):
+        head = self.head()
+        volts = 8.986
+        self.assertEqual((head["supply_voltage_mv"], head["supply_setting_v"]), (8986, 9))
+        self.assertAlmostEqual(head["supply_top_rpm"], 2900 * volts, delta=1e-9)
+        # 1999 × the cap, 7,000 × 1.03 = 7,210, × 1.2 ÷ (2,900 × 8.986 V) = 663.7: 664 steps.
+        self.assertEqual(head["throttle_max"], 664)
+        self.assertEqual(head["charger_current_ma"], 3000)
+        # 75 % of 3,000 mA × 8.986 V: 20.2185 W, under 90 % of 40 W.
+        self.assertAlmostEqual(head["soft_limit_w"], 20.2185, delta=1e-12)
+        self.assertEqual((head["cell_rating_g"], head["weighed_mass_g"]), (100, 3.021))
+        # 90 % and 110 % of 100 g, each plus the moving mass, 25 g, lifting; pushing, that share less
+        # the moving mass and the propeller's 3.021 g, negated.
+        self.assertAlmostEqual(head["range_thrust_g"], 115.0, delta=1e-12)
+        self.assertAlmostEqual(head["force_thrust_g"], 135.0, delta=1e-12)
+        self.assertAlmostEqual(head["range_push_g"], -61.979, delta=1e-12)
+        self.assertAlmostEqual(head["force_push_g"], -81.979, delta=1e-12)
+        self.assertEqual(list(head), ["supply_voltage_mv", "supply_setting_v", "supply_top_rpm", "cell_rating_g",
+                                      "throttle_max", "charger_current_ma", "soft_limit_w", "weighed_mass_g",
+                                      "range_thrust_g", "force_thrust_g", "range_push_g", "force_push_g"])
+
+    def test_the_charger_s_three_cases(self):
+        def table(entries, setting_v=9):
+            def change(config):
+                config["charger_current_ma"] = entries
+                config["supply"]["setting_v"] = setting_v
+            return self.head(change)["charger_current_ma"]
+
+        self.assertEqual(table({"5": 2000, "9": 2500, "12": 3000}), 2500)
+        # No entry for the setting: the table's smallest whole entry, the safe one.
+        self.assertEqual(table({"5": 2000, "9": 2500, "12": 3000}, setting_v=15), 2000)
+        self.assertEqual(table({"5": 2000, "9": "2500", "12": 1500.5}), 2000)
+        # The entry at the setting must be whole too: 2500.0 is a decimal token, which config.rs's
+        # reading refuses, so the smallest whole entry stands.
+        self.assertEqual(table({"9": 2500.0, "12": 2000}), 2000)
+        # No whole entry at all, or no table: 3,000 mA.
+        self.assertEqual(table({"9": "2500", "12": 2500.0}), 3000)
+        self.assertEqual(table(None), 3000)
+        # The soft limit follows the charger: 75 % of 2,500 mA × 8.986 V.
+        def smaller(config):
+            config["charger_current_ma"] = {"9": 2500}
+        self.assertAlmostEqual(self.head(smaller)["soft_limit_w"], 0.75 * 2.5 * 8.986, delta=1e-12)
+
+        # Capped at 90 % of the hard limit: 18 W under a 20 W hard limit, where 75 % of the
+        # charger's 26.958 W is 20.2185 W.
+        def low_hard_limit(config):
+            config["parameters"]["power_hard_limit_w"] = 20
+        self.assertAlmostEqual(self.head(low_hard_limit)["soft_limit_w"], 18.0, delta=1e-12)
+
+    def test_the_head_without_a_moving_mass_or_a_voltage(self):
+        def no_moving_mass(config):
+            config["parameters"]["moving_mass_g"] = None
+
+        head = self.head(no_moving_mass)
+        self.assertEqual([head[name] for name in ("range_thrust_g", "force_thrust_g", "range_push_g", "force_push_g")],
+                         [None] * 4)
+
+        # An older file with the setting alone: its voltage the setting × 1000.
+        def setting_only(config):
+            del config["supply"]["voltage_mv"]
+
+        head = self.head(setting_only)
+        self.assertEqual(head["supply_voltage_mv"], 9000)
+        self.assertAlmostEqual(head["supply_top_rpm"], 2900 * 9.0, delta=1e-9)
+
+        # A voltage written as a decimal token is none, as Rust's parse::<u32> refuses "8986.0": the
+        # setting's 9,000 mV stands. A kv of true is no number, so no unloaded top.
+        def decimal_voltage(config):
+            config["supply"]["voltage_mv"] = 8986.0
+
+        self.assertEqual(self.head(decimal_voltage)["supply_voltage_mv"], 9000)
+
+        def boolean_kv(config):
+            config["parameters"]["kv"] = True
+
+        self.assertIsNone(self.head(boolean_kv)["supply_top_rpm"])
+
+        def no_supply(config):
+            del config["supply"]
+
+        head = self.head(no_supply)
+        self.assertEqual([head[name] for name in ("supply_voltage_mv", "supply_top_rpm", "throttle_max", "soft_limit_w")],
+                         [None] * 4)
+
+        # A propeller weighed at 0 g, or below it as a drifting cell may weigh it, counts nothing
+        # when pushing: -(90 - 25) g, never -(90 - 25 + 0.5).
+        for weighed_g in (0, -0.5):
+            def weighed(config, weighed_g=weighed_g):
+                config["propeller"]["weighed_mass_g"] = weighed_g
+
+            self.assertAlmostEqual(self.head(weighed)["range_push_g"], -65.0, delta=1e-12, msg=weighed_g)
+
+    def test_the_throttle_ceiling_and_the_speed_cap_rounded_up(self):
+        # With kv × V = 1999 × the margin, the ceiling is the speed cap itself: the top × 1.03
+        # rounded up to a whole RPM, as motor.rs rounds it at the arming.
+        def cap_of(top_rpm):
+            def change(config):
+                config["parameters"].update(kv=1999, throttle_margin=1.0)
+                config["supply"]["voltage_mv"] = 1000
+                config["sweep"]["top_rpm"] = top_rpm
+            return self.head(change)["throttle_max"]
+
+        self.assertEqual(cap_of(101), 105)
+        self.assertEqual(cap_of(100), 103)
+        # No top, no speed cap: the full scale.
+        self.assertEqual(cap_of(None), 1999)
+        self.assertEqual(analyze.throttle_ceiling(0, 1.2, 2900.0, 9.0), 1999)
+        self.assertEqual(analyze.throttle_ceiling(7210, 1.2, 2900.0, 0.0), 1999)
+        self.assertEqual(analyze.throttle_ceiling(7210, 1.2, 2900.0, None), None)
+        # Held within 1 to 1999, and halves rounded away from zero, as Rust's round.
+        self.assertEqual(analyze.throttle_ceiling(500_000, 1.2, 2900.0, 9.0), 1999)
+        self.assertEqual(analyze.throttle_ceiling(1, 0.001, 2900.0, 9.0), 1)
+        self.assertEqual(analyze.throttle_ceiling(1, 2.5, 1999.0, 1.0), 3)
+
+    def test_absurd_numbers_in_config_json_are_never_an_error(self):
+        # Numbers the firmware never writes, a hand-edited or corrupt config.json's: the head is none
+        # or held where motor.rs holds it, never an exception, which would end the whole run. An
+        # integer past a double's range is no number; a ceiling past it is 1999, and one that is no
+        # number (∞ ÷ ∞) 1, as Rust's saturating `as u32` and the clamp hold them; a top past a u32's
+        # range caps the speed at a u32's largest, as motor.rs's `ceil() as u32` does.
+        huge = 10 ** 400
+        cases = ((("parameters", "throttle_margin", 1e308),), (("parameters", "kv", 1e-310),),
+                 (("sweep", "top_rpm", 1e306),), (("sweep", "top_rpm", 1.79e308),),
+                 (("parameters", "throttle_margin", 1e308), ("parameters", "kv", 1e308)),
+                 (("parameters", "kv", 5e-324), ("supply", "voltage_mv", 1)),
+                 (("parameters", "kv", huge),), (("parameters", "cell_rating_g", huge),))
+        expected = (1999, 1999, 1999, 1999, 1, 1999, None, 664)
+        for members, throttle_max in zip(cases, expected):
+            def change(config, members=members):
+                for outer, name, value in members:
+                    config[outer][name] = value
+
+            head = self.head(change)
+            self.assertEqual(head["throttle_max"], throttle_max, members)
+            # The report's two facts take the head as it is.
+            analyze.supply_words(head)
+            analyze.limits_words(head)
+        self.assertIsNone(self.head(lambda config: config["parameters"].update(kv=huge))["supply_top_rpm"])
+        self.assertIsNone(self.head(lambda config: config["parameters"].update(cell_rating_g=huge))["cell_rating_g"])
+        self.assertIsNone(analyze.json_number(huge))
+        self.assertEqual(analyze.throttle_ceiling(7210, 1e308, 1e-310, 8.986), 1999)
+        # And the whole run: every output written, the check unharmed.
+        folder = self.copy_of(self.three, "absurd")
+        path = os.path.join(folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config["sweep"]["top_rpm"] = 1e306
+        config["parameters"].update(kv=huge, cell_rating_g=huge, throttle_margin=1e308)
+        with open(path, "w") as file:
+            json.dump(config, file)
+        status, printed = run_main([folder, "--out", os.path.join(self.folder, "absurd_report")])
+        self.assertEqual(status, analyze.EXIT_PASSED, printed)
+        self.assertIn("wrote report.html", printed)
+
+    def test_the_f32_rounding_a_board_must_not_print(self):
+        # counts_per_gram 412.0703 and kv 2503.6 at 8,986 mV, each from its JSON text as a double:
+        # a board working them through single precision prints 44.7627 g and 22497.4 RPM, each
+        # past half a unit in the sixth digit; the doubles print 44.7628 and 22497.3.
+        folder = self.copy_of(self.made, "f32")
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        experiment.config["parameters"].update(counts_per_gram=412.0703, kv=2503.6)
+        for row in experiment.rows:
+            if row.kind.startswith("zero"):
+                row.board["cell_mean"] = 153152.5
+            elif row.label == SECOND_POINT:
+                row.board["cell_mean"] = 134707.1
+        reference = analyze.expected_results(experiment)
+        self.assertAlmostEqual(reference["head"]["supply_top_rpm"], 22497.3496, delta=1e-9)
+        thrust = self.dwell_row(reference, 1, "up", 2)[analyze.DWELL_COLUMNS.index("thrust_g")]
+        self.assertAlmostEqual(thrust, 18445.4 / 412.0703, delta=1e-12)
+        experiment.names.add("results.json")
+        cases = (("44.7628", "22497.3", "passed"), ("44.7627", "22497.3", "failed"), ("44.7628", "22497.4", "failed"))
+        for printed_thrust, printed_top, verdict in cases:
+            document = copy.deepcopy(reference)
+            thrust_column = analyze.DWELL_COLUMNS.index("thrust_g")
+            self.dwell_row(document, 1, "up", 2)[thrust_column] = decimal.Decimal(printed_thrust)
+            document["head"]["supply_top_rpm"] = decimal.Decimal(printed_top)
+            write_results(folder, document)
+            results = analyze.check_results(experiment, {})
+            self.assertEqual(results["verdict"], verdict, (printed_thrust, printed_top))
+
+    def test_dry_run_is_config_json_s_member_alone(self):
+        self.assertIs(analyze.dry_run_member("yes"), True)
+        self.assertIs(analyze.dry_run_member("no"), False)
+        self.assertIs(analyze.dry_run_member(True), True)
+        self.assertIs(analyze.dry_run_member(False), False)
+        for other in (None, "", "Yes", 1, "maybe"):
+            self.assertIsNone(analyze.dry_run_member(other), other)
+        self.assertIs(self.reference["experiment"]["dry_run"], False)
+        self.assertIs(self.reference["base"]["dry_run"], False)
+        # Without the member, null: README.txt and the flags, which find_dry_run falls back on, are
+        # not results.json's to read.
+        folder = self.copy_of(self.made, "no_dry_run_member")
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        del experiment.config["dry_run"]
+        self.assertIsNone(analyze.expected_results(experiment)["experiment"]["dry_run"])
+        dry = fake_experiment.make_experiment(os.path.join(self.folder, "dry"), quiet_setup(dry_run=True, cell=False))
+        self.assertIs(analyze.expected_results(analyze.analyze([dry.folder]).experiments[0][0])["experiment"]["dry_run"],
+                      True)
+
+    def test_a_room_four_db_quieter(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "quieter"),
+                                               quiet_setup(room_change_db={"bottom": -4.0}))
+        room = analyze.expected_results(analyze.analyze([made.folder]).experiments[0][0])["room"]
+        self.assertEqual((room["silences"], room["changed"]), (2, ["bottom"]))
+        self.assertIs(room["positions"]["bottom"]["changed"], True)
+        self.assertAlmostEqual(room["positions"]["bottom"]["change_db"], -4.0, delta=0.002)
+
+    def test_exactly_three_db_is_no_change(self):
+        # points.csv's silence at 40.000 dB(A) and silence after at 43.000 at the bottom microphone:
+        # a change of exactly 3.0 dB, which is not past 3 dB.
+        experiment = analyze.analyze([self.two.folder]).experiments[0][0]
+        for row in experiment.rows:
+            if row.kind == "silence":
+                row.board["sound_bottom_dba"] = 40.0
+            elif row.kind == "silence_after":
+                row.board["sound_bottom_dba"] = 43.0
+        room = analyze.expected_results(experiment)["room"]
+        self.assertEqual(room["positions"]["bottom"]["change_db"], 3.0)
+        self.assertIs(room["positions"]["bottom"]["changed"], False)
+        self.assertEqual(room["changed"], [])
+
+    # --- the board view and the reference -------------------------------------------------------
+
+    def test_the_board_view_holds_points_csv_s_numbers_alone(self):
+        view = analyze.board_view(self.experiment)
+        self.assertEqual(view.telemetry.count, 0)
+        with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
+            printed = list(csv.DictReader(file))
+        self.assertEqual(len(view.rows), len(printed))
+        for row, own, text in zip(view.rows, self.experiment.rows, printed):
+            self.assertEqual(row.recomputed, own.board, row.label)
+            for quantity in analyze.QUANTITIES:
+                self.assertEqual(row.recomputed[quantity], analyze.whole_number(text[quantity])
+                                 if analyze.QUANTITIES[quantity][1] == "count" else analyze.number(text[quantity]),
+                                 f"{row.label} {quantity}")
+            self.assertEqual((row.segment, row.candidates, row.placement), (own.segment, own.candidates, own.placement))
+            self.assertFalse(row.worked_out)
+            self.assertFalse(any(name.endswith("_unweighted_db") for name in row.derived), row.label)
+            self.assertNotIn("throttle", row.recomputed)
+        # The experiment's own rows keep the analyzer's numbers from the files.
+        dwell = [row for row in self.experiment.rows if row.label == SECOND_POINT][0]
+        self.assertIn("throttle", dwell.recomputed)
+        self.assertIn("sound_top_unweighted_db", dwell.derived)
+        # results.json's dwells: the speed, power and levels as printed, thrust from the zero line.
+        columns = analyze.DWELL_COLUMNS
+        row = self.dwell_row(self.reference, 1, "up", 2)
+        text = [line for line in printed if line["kind"] == "dwell" and line["leg"] == "up" and line["index"] == "2"
+                and line["sweep"] == "1"][0]
+        for name in ("rpm", "power_w", "sound_top_dba", "sound_plane_dba", "sound_bottom_dba"):
+            self.assertEqual(row[columns.index(name)], float(text[name]), name)
+        self.assertEqual(row[columns.index("flags")], text["flags"])
+
+    def test_the_reference_s_shape(self):
+        reference = self.reference
+        self.assertEqual(list(reference), ["format", "experiment", "head", "base", "dwells", "points", "deltas", "zeros",
+                                           "room", "flagged"])
+        self.assertEqual(reference["format"], "propeller_prober results 1")
+        dwells = sum(1 for window in self.made.windows if window.kind == "dwell")
+        self.assertEqual(len(reference["dwells"]["rows"]), dwells)
+        self.assertEqual(len(reference["base"]["dwells"]["rows"]),
+                         sum(1 for window in self.base.windows if window.kind == "dwell"))
+        self.assertEqual((reference["base"]["id"], reference["base"]["source"], reference["base"]["found"]),
+                         (self.base.id, "config.json", True))
+        # Six quantities, each with its settled points: sweep 2's unsettled 6,500 RPM leaves one.
+        self.assertEqual([name for name in reference["points"] if name != "columns"],
+                         [quantity for quantity, _ in analyze.DELTA_QUANTITIES])
+        thrust = {row[0]: row for row in reference["points"]["thrust_g"]}
+        self.assertEqual(thrust[6500][5:], [1, 1])
+        self.assertEqual(thrust[3000][5:], [2, 2])
+        self.assertIsNotNone(thrust[3000][3])
+        self.assertEqual([(entry["flag"], entry["sweep"], entry["target_rpm"]) for entry in reference["flagged"]],
+                         [("in_range", 1, 7000)])
+        # The board's own members are not the reference's.
+        for name in ("made", "made_by", "notes"):
+            self.assertNotIn(name, reference)
+        for name in ("conditions", "warnings"):
+            self.assertNotIn(name, reference["base"])
+        # Every value is JSON's, the reference vouching for each.
+        json.dumps(reference)
+
+    # --- check_results --------------------------------------------------------------------------
+
+    def test_the_reference_written_as_results_json_passes(self):
+        experiment, results = self.checked()
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(results["disagreements"], [])
+        self.assertEqual(results["unchecked"], 0)
+        self.assertEqual(results["verdict"], "passed")
+        self.assertEqual(results["compared"], members_compared(self.reference))
+        self.assertEqual(results["base"], self.base.id)
+
+    def test_the_verdict_in_every_output(self):
+        folder = self.copy_of(self.made, "outputs")
+        write_results(folder, self.reference)
+        out = os.path.join(self.folder, "outputs_report")
+        status, printed = run_main([folder, self.base.folder, "--out", out])
+        self.assertEqual(status, 0)
+        self.assertIn("  results.json: agrees with the analyzer's reference", printed)
+        with open(os.path.join(out, "experiments.csv"), newline="") as file:
+            rows = {row["experiment"]: row for row in csv.DictReader(file)}
+        self.assertEqual((rows[self.made.id]["results_json"], rows[self.base.id]["results_json"]), ("passed", ""))
+        with open(os.path.join(out, "analysis.json")) as file:
+            document = json.load(file)
+        by_id = {entry["summary"]["experiment"]: entry for entry in document["experiments"]}
+        self.assertEqual(by_id[self.made.id]["results_check"]["verdict"], "passed")
+        self.assertIsNone(by_id[self.base.id]["results_check"])
+        settled = by_id[self.made.id]["settled"]["thrust_g"]
+        self.assertEqual(list(settled[0]), list(analyze.POINT_COLUMNS))
+        with open(os.path.join(out, "check.csv"), newline="") as file:
+            results_rows = [row for row in csv.DictReader(file) if row["where"].startswith("results.json:")]
+        self.assertEqual(len(results_rows), members_compared(self.reference))
+        self.assertEqual({row["verdict"] for row in results_rows}, {"agrees"})
+        with open(os.path.join(out, "report.html")) as file:
+            page = file.read()
+        self.assertIn("<h3>The board's report</h3>", page)
+        self.assertIn("results.json agrees.</strong>", page)
+        self.assertIn("<th class=\"number\">g/W less idle</th>", page)
+        self.assertIn("<dt>Limits at the experiment&#x27;s voltage</dt>", page)
+        self.assertIn("so under load it was higher by the supply&#x27;s sag", page)
+
+    def test_a_number_a_ten_thousandth_off_is_named(self):
+        document = copy.deepcopy(self.reference)
+        row = self.dwell_row(document, 1, "up", 2)
+        row[analyze.DWELL_COLUMNS.index("thrust_g")] *= 1.0 + 1e-4
+        _, results = self.checked(document)
+        self.assertEqual(results["verdict"], "failed")
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                         [(f"results.json: dwells, {SECOND_POINT}", "thrust_g")])
+        words = analyze.results_words(results["disagreements"][0])
+        self.assertIn(SECOND_POINT, words)
+        self.assertIn("thrust_g", words)
+        # A failure is the exit status 1.
+        folder = self.copy_of(self.made, "ten_thousandth_exit")
+        write_results(folder, document)
+        status, printed = run_main([folder, self.base.folder, "--out", os.path.join(self.folder, "failed_report")])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        self.assertIn(f"results.json: dwells, {SECOND_POINT}: thrust_g", printed)
+
+    def test_a_change_within_the_printing_passes(self):
+        # Written in full, 2e-7 of the value off: inside half a unit in the sixth significant digit.
+        document = copy.deepcopy(self.reference)
+        row = self.dwell_row(document, 1, "up", 2)
+        column = analyze.DWELL_COLUMNS.index("thrust_g")
+        row[column] = decimal.Decimal(repr(row[column] * (1.0 + 2e-7)))
+        document["head"]["soft_limit_w"] = decimal.Decimal("20.21851")
+        _, results = self.checked(document)
+        self.assertEqual(results["verdict"], "passed",
+                         [analyze.results_words(entry) for entry in results["disagreements"]])
+
+    def test_whole_numbers_equal_and_the_ceiling_within_a_step(self):
+        for change, verdict in (({"throttle_max": 665}, "passed"), ({"throttle_max": 663}, "passed"),
+                                ({"throttle_max": 666}, "failed"), ({"charger_current_ma": 3001}, "failed"),
+                                ({"supply_voltage_mv": 8987}, "failed")):
+            document = copy.deepcopy(self.reference)
+            document["head"].update(change)
+            _, results = self.checked(document)
+            self.assertEqual(results["verdict"], verdict, change)
+        # A count of 100,000 or more prints without a point, and is still held to its half unit.
+        self.assertEqual(analyze.results_agree("rpm", 104125, 104125.4)[0], "agrees")
+        self.assertEqual(analyze.results_agree("rpm", 104125, 104125.6)[0], "disagrees")
+        self.assertEqual(analyze.results_agree("sweeps", 3, 3.0)[0], "agrees")
+        self.assertEqual(analyze.results_agree("sweeps", decimal.Decimal("3.00000"), 3)[0], "agrees")
+        # A whole-number member is equal or not, where half a unit in its sixth digit would let a
+        # fraction or, past a million, a whole step through.
+        self.assertEqual(analyze.results_agree("sweeps", decimal.Decimal("1.000004"), 1)[0], "disagrees")
+        self.assertEqual(analyze.results_agree("target_rpm", 1_000_001, 1_000_000)[0], "disagrees")
+        self.assertEqual(analyze.results_agree("rpm", 1_000_001, 1_000_000.0)[0], "agrees")
+        self.assertEqual(analyze.results_agree("change_db", decimal.Decimal("0.00000"), 4e-6)[0], "agrees")
+        self.assertEqual(analyze.results_agree("change_db", decimal.Decimal("0.00000"), 6e-6)[0], "disagrees")
+        self.assertEqual(analyze.results_agree("thrust_g", True, 1.0)[0], "disagrees")
+        self.assertEqual(analyze.results_agree("changed", 1, True)[0], "disagrees")
+
+    def test_a_missing_row_and_an_extra_row_are_named(self):
+        document = copy.deepcopy(self.reference)
+        document["points"]["thrust_g"] = [row for row in document["points"]["thrust_g"] if row[0] != 3000]
+        extra = list(self.dwell_row(document, 1, "up", 1))
+        extra[3] = 9
+        document["dwells"]["rows"].append(extra)
+        _, results = self.checked(document)
+        self.assertEqual(sorted((entry["where"], entry["reason"]) for entry in results["disagreements"]),
+                         [("results.json: dwells, sweep 1, up leg, point 9 (3000 RPM)",
+                           "in results.json, not in the analyzer's reference"),
+                          ("results.json: points, thrust_g at 3000 RPM",
+                           "in the analyzer's reference, not in results.json")])
+
+    def test_rows_are_matched_by_occurrence_and_by_what_their_keys_are(self):
+        keys = ("sweep", "attempt", "leg", "index")
+        # A base written before the attempt column, its sweep retried, has two rows with the same
+        # keys: each is matched by its occurrence, the first with the first.
+        rows = [{"sweep": 1, "attempt": 1, "leg": "up", "index": 1, "thrust_g": 1.0},
+                {"sweep": 1, "attempt": 1, "leg": "up", "index": 1, "thrust_g": 2.0}]
+        self.assertEqual([row["thrust_g"] for row in analyze.keyed_rows(rows, keys).values()], [1.0, 2.0])
+        # 1 and a printed 1.00000 are one key; true is none of them, though Python counts it equal to
+        # 1; a list keys nothing of the reference's, and is never an error.
+        self.assertEqual(list(analyze.keyed_rows([{"sweep": decimal.Decimal("1.00000")}], ("sweep",))), [(1, 1)])
+        self.assertNotIn((1, 1), analyze.keyed_rows([{"sweep": True}], ("sweep",)))
+        self.assertNotIn((1, 1), analyze.keyed_rows([{"sweep": [1]}], ("sweep",)))
+        # A dwell whose sweep and attempt are printed true: in results.json alone, and the
+        # reference's row missing from it.
+        document = copy.deepcopy(self.reference)
+        row = self.dwell_row(document, 1, "up", 2)
+        row[0] = row[1] = True
+        _, results = self.checked(document)
+        self.assertEqual(sorted((entry["where"], entry["reason"]) for entry in results["disagreements"]),
+                         [(f"results.json: dwells, {SECOND_POINT}", "in the analyzer's reference, not in results.json"),
+                          ("results.json: dwells, sweep True, up leg, point 2 (4000 RPM)",
+                           "in results.json, not in the analyzer's reference")])
+
+    def test_each_table_s_rows_in_the_format_s_shape(self):
+        # The dwells' rows are arrays of the table's columns, the zeros and the flagged rows objects:
+        # a row of the other shape is named, whatever it holds.
+        changes = {
+            "dwells": lambda document: document["dwells"].update(
+                rows=[dict(zip(analyze.DWELL_COLUMNS, row)) for row in document["dwells"]["rows"]]),
+            "zeros": lambda document: document.update(
+                zeros=[[entry[name] for name in ("sweep", "attempt", "spread_g", "drift")]
+                       for entry in document["zeros"]]),
+            "flagged": lambda document: document.update(
+                flagged=[list(entry.values()) for entry in document["flagged"]]),
+        }
+        reasons = {"dwells": f"a row that is not {len(analyze.DWELL_COLUMNS)} cells, as the table's columns are",
+                   "zeros": "an entry that is not an object, as the format's are",
+                   "flagged": "an entry that is not an object, as the format's are"}
+        for part, change in changes.items():
+            document = copy.deepcopy(self.reference)
+            change(document)
+            _, results = self.checked(document)
+            self.assertEqual(results["verdict"], "failed", part)
+            shape = [entry["where"] for entry in results["disagreements"]
+                     if entry["quantity"] == "row" and entry["reason"] == reasons[part]]
+            rows = self.reference["dwells"]["rows"] if part == "dwells" else self.reference[part]
+            self.assertEqual(shape, [f"results.json: {part}"] * len(rows), part)
+
+    def test_rows_out_of_the_format_s_order_are_named(self):
+        # Each table in the reference's order, which is the format's: the same rows reversed are
+        # named once a table, at the first pair out of it.
+        document = copy.deepcopy(self.reference)
+        document["points"]["thrust_g"].reverse()
+        document["dwells"]["rows"].reverse()
+        document["deltas"]["rows"].reverse()
+        document["zeros"].reverse()
+        _, results = self.checked(document)
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                         [("results.json: dwells", "rows"), ("results.json: points", "thrust_g"),
+                          ("results.json: deltas", "rows"), ("results.json: zeros", "zeros")])
+        self.assertTrue(all(entry["reason"].startswith("its rows are not in the format's order: ")
+                            for entry in results["disagreements"]))
+        self.assertTrue(results["disagreements"][1]["reason"].endswith(
+            "thrust_g at 7000 RPM comes before thrust_g at 6500 RPM"))
+        # Two deltas at one speed, thrust's and power's at 4,000 RPM over the same dwells: tied, as
+        # two speeds a board's sums may round a bit apart from the analyzer's are, so either order.
+        document = copy.deepcopy(self.reference)
+        rows = document["deltas"]["rows"]
+        thrust = [position for position, row in enumerate(rows) if row[0] == 4000 and row[2] == "thrust_g"][0]
+        self.assertEqual(rows[thrust + 1][:3], [4000, rows[thrust][1], "power_w"])
+        rows[thrust], rows[thrust + 1] = rows[thrust + 1], rows[thrust]
+        _, results = self.checked(document)
+        self.assertEqual(results["verdict"], "passed")
+        self.assertTrue(analyze.speeds_tied(3000.11, 3000.11 + 4.6e-13))
+        self.assertFalse(analyze.speeds_tied(3000.11, 3000.12))
+        # A table in file order keeps it at one speed too: only one sorted by speed takes a tie
+        # either way.
+        from types import SimpleNamespace
+
+        def disagreements(**options):
+            check = analyze.ResultsComparison(SimpleNamespace(id="tied"))
+            check.rows("dwells", ["sweep", "rpm"], [[2, 3000], [1, 3000]], [[1, 3000.0], [2, 3000.0]],
+                       ("sweep", "rpm"), ("sweep",), lambda row: f"sweep {row['sweep']}", **options)
+            return [entry["reason"] for entry in check.entries if entry["verdict"] == "disagrees"]
+
+        self.assertEqual(disagreements(), ["its rows are not in the format's order: sweep 2 comes before sweep 1"])
+        self.assertEqual(disagreements(by_speed=True), [])
+
+    def test_config_json_s_whole_numbers_copied_whole(self):
+        # A stop's ten-digit times, copied from config.json: printed to six significant digits, or
+        # 4 ms off, they are not config.json's.
+        folder = self.copy_of(self.made, "stops")
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        experiment.names.add("results.json")
+        experiment.config["stops"] = [{"time_us": 1800001234, "reason": "watch_thrust", "value": "-48", "sweep": 1,
+                                       "attempt": 1, "leg": "up", "point": 3, "inspected_us": 1830004321}]
+        reference = analyze.expected_results(experiment)
+        for printed, verdict in ((1800001234, "passed"), (decimal.Decimal("1.80000e9"), "failed"),
+                                 (1800005234, "failed")):
+            document = copy.deepcopy(reference)
+            document["experiment"]["stops"][0]["time_us"] = printed
+            write_results(folder, document)
+            results = analyze.check_results(experiment, {})
+            self.assertEqual(results["verdict"], verdict, printed)
+            if verdict == "failed":
+                self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                                 [("results.json: experiment", "stops")])
+
+    def test_numbers_past_a_double_s_range_are_named(self):
+        # A number of results.json past a double's range, as a decimal or as an integer token, and a
+        # key or a column name that is a list: each a disagreement named, never an error.
+        document = copy.deepcopy(self.reference)
+        document["head"]["soft_limit_w"] = decimal.Decimal("1e400")
+        document["head"]["force_thrust_g"] = 10 ** 400
+        self.dwell_row(document, 1, "up", 2)[0] = [1]
+        self.dwell_row(document, 1, "down", 1)[3] = 10 ** 400
+        document["base"]["dwells"]["columns"] = [["sweep"]] + list(analyze.DWELL_COLUMNS[1:])
+        _, results = self.checked(document)
+        self.assertEqual(results["verdict"], "failed")
+        named = [(entry["where"], entry["quantity"], entry["reason"]) for entry in results["disagreements"]]
+        for member in ("soft_limit_w", "force_thrust_g"):
+            self.assertIn(("results.json: head", member, "results.json's number is beyond a double's range"), named)
+        for label in ("sweep [1], up leg, point 2 (4000 RPM)", f"sweep 1, down leg, point {10 ** 400} (6500 RPM)"):
+            self.assertIn((f"results.json: dwells, {label}", "row", "in results.json, not in the analyzer's reference"),
+                          named)
+        self.assertIn(("results.json: base.dwells", "columns", "results.json's columns are not the format's"), named)
+        entry = [entry for entry in results["disagreements"] if entry["quantity"] == "soft_limit_w"][0]
+        self.assertIn("soft_limit_w: results.json 1E+400, the analyzer 20.2185", analyze.results_words(entry))
+        self.assertEqual(analyze.number_agrees(decimal.Decimal("1e400"), 1.0), (False, None))
+        self.assertFalse(analyze.same_json(10 ** 400, 1.0))
+
+    def test_a_baseline_s_propeller_printed_whole_or_null(self):
+        # A baseline has no propeller: config.json's member is null, and results.json's copy has
+        # each member null, whether the board prints the object with null members or null itself.
+        folder = os.path.join(self.folder, "baseline_null", self.base.id)
+        shutil.copytree(self.base.folder, folder)
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        experiment.names.add("results.json")
+        reference = analyze.expected_results(experiment)
+        self.assertEqual(set(reference["experiment"]["propeller"].values()), {None})
+        for propeller in (reference["experiment"]["propeller"], None):
+            document = copy.deepcopy(reference)
+            document["experiment"]["propeller"] = propeller
+            write_results(folder, document)
+            results = analyze.check_results(experiment, {})
+            self.assertEqual(results["verdict"], "passed", propeller)
+        # A propeller's results.json with no propeller member at all lacks it.
+        document = copy.deepcopy(self.reference)
+        del document["experiment"]["propeller"]
+        _, results = self.checked(document)
+        self.assertEqual([(entry["quantity"], entry["reason"]) for entry in results["disagreements"]],
+                         [("propeller", "results.json lacks this member")])
+
+    def test_another_format_is_refused(self):
+        document = dict(self.reference, format="propeller_prober results 2")
+        experiment, results = self.checked(document)
+        self.assertEqual(results["verdict"], "not run")
+        self.assertEqual(results["comparisons"], [])
+        self.assertIn("results.json's format is \"propeller_prober results 2\", not \"propeller_prober results 1\"",
+                      results["refused"])
+        self.assertEqual(experiment.problems, [])
+        self.assertIn("Not compared:", analyze.results_html(results))
+        # A file that is not JSON at all, or holds NaN, is a problem with the folder.
+        for name, text in (("not_json", "{\"format\": "), ("nan", "{\"format\": NaN}\n")):
+            folder = self.copy_of(self.made, name)
+            with open(os.path.join(folder, "results.json"), "w") as file:
+                file.write(text)
+            experiment, outcome = analyze.analyze([folder]).experiments[0]
+            self.assertEqual(outcome["results"]["verdict"], "not run", name)
+            self.assertTrue(any(problem.startswith("results.json could not be read as JSON")
+                                for problem in experiment.problems), name)
+
+    def test_a_base_not_among_the_inputs_is_not_checked(self):
+        experiment, results = self.checked(with_base=False)
+        reason = f"the base {self.base.id} is not among the inputs"
+        self.assertEqual(results["disagreements"], [])
+        self.assertEqual(results["verdict"], "partly checked")
+        unchecked = [entry for entry in results["comparisons"] if entry["verdict"] == "not checked"]
+        self.assertEqual(sorted(entry["where"] for entry in unchecked),
+                         sorted(["results.json: base"] * 3 + ["results.json: base.dwells", "results.json: deltas"]))
+        self.assertTrue(all(entry["reason"] == reason for entry in unchecked))
+        self.assertIn(reason, analyze.results_html(results))
+        # On the command line: said, and the exit status of a check partly done.
+        folder = self.copy_of(self.made, "base_absent")
+        write_results(folder, self.reference)
+        status, printed = run_main([folder, "--out", os.path.join(self.folder, "base_absent_report")])
+        self.assertEqual(status, analyze.EXIT_PARTLY_CHECKED)
+        self.assertIn(reason, printed)
+
+    def test_a_base_compared_against_is_the_one_named(self):
+        # Compared against no base: one not among the inputs, or one results.json did not find,
+        # where its config.json names one all the same. The page says so, never naming that base.
+        _, results = self.checked(with_base=False)
+        self.assertIsNone(results["base"])
+        unfound = analyze.expected_results(self.experiment)
+        self.assertEqual((unfound["base"]["id"], unfound["base"]["found"]), (self.base.id, False))
+        _, results = self.checked(unfound, with_base=False)
+        self.assertEqual(results["verdict"], "passed")
+        self.assertIsNone(results["base"])
+        page = analyze.results_html(results)
+        self.assertIn("with no base", page)
+        self.assertNotIn(self.base.id, page)
+
+    def test_the_base_s_identity(self):
+        # With its source config.json, base.id must be the base config.json names: another id is
+        # named, though that base, not among the inputs, leaves the rest of the base not checked.
+        document = copy.deepcopy(self.reference)
+        document["base"]["id"] = "2026-12-06_1400_other"
+        _, results = self.checked(document)
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                         [("results.json: base", "id")])
+        # The source is config.json or command, nothing else.
+        document["base"]["id"] = self.reference["base"]["id"]
+        document["base"]["source"] = "card"
+        _, results = self.checked(document)
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                         [("results.json: base", "source")])
+
+    def test_a_report_not_compared_in_check_csv_and_on_the_console(self):
+        # Another format: a row of check.csv of its own, `where` beginning "results.json:". A file
+        # that is not JSON: a problem with the folder, its row and its line once each.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "refused"), quiet_setup())
+        out = os.path.join(self.folder, "refused_report")
+        for text, expected in (("{\"format\": \"propeller_prober results 2\"}\n",
+                                [["results.json: format", "format", "not run"]]),
+                               ("{\"format\": NaN}\n", [["files", "file", "problem"]])):
+            with open(os.path.join(made.folder, "results.json"), "w") as file:
+                file.write(text)
+            status, printed = run_main([made.folder, "--out", out])
+            with open(os.path.join(out, "check.csv"), newline="") as file:
+                rows = [[row["where"], row["quantity"], row["verdict"]] for row in csv.DictReader(file)
+                        if "results.json" in row["where"] + row["reason"]]
+            self.assertEqual(rows, expected, text)
+            self.assertEqual(len([line for line in printed.splitlines() if "results.json" in line]), 1, printed)
+        self.assertEqual(status, analyze.EXIT_FAILED)
+
+    def test_a_report_a_reset_cut_is_a_note(self):
+        folder = self.copy_of(self.made, "cut_report")
+        for name in ("results.json.new", "report.html.new"):
+            with open(os.path.join(folder, name), "w") as file:
+                file.write("{\"format\": \"propel")
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertEqual(experiment.problems, [])
+        for name in ("results.json.new", "report.html.new"):
+            self.assertIn(f"{name}: the board's report was cut by a reset; report id={self.made.id} makes it again",
+                          experiment.notes)
+        self.assertIsNone(outcome["results"])
+        # Any other .new is still a file a reset cut.
+        with open(os.path.join(folder, "events.csv.new"), "w") as file:
+            file.write("time_us")
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        self.assertEqual(experiment.problems, ["events.csv.new: a file a reset cut while it was written"])
+
+    def test_a_dwell_placed_in_no_boot_is_not_checked(self):
+        # A dwell, and a base's, that no boot can be named for: its own zero-line numbers, and every
+        # point and delta that pools it, are not checked; what does not pool it is. A board that
+        # wrote anything there still passes the rest.
+        folder = self.copy_of(self.made, "unplaced")
+        analysis = analyze.analyze([folder, self.base.folder])
+        by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+        experiment, base = by_id[self.made.id], by_id[self.base.id]
+        placement = "the boots cannot be told apart: made so for this test"
+        for row in experiment.rows + base.rows:
+            if row.kind == "dwell" and row.leg == "up" and row.index == 2 and row.sweep == 1:
+                row.segment, row.placement = None, placement
+        reference = analyze.expected_results(experiment, base)
+        columns = analyze.DWELL_COLUMNS
+        row = self.dwell_row(reference, 1, "up", 2)
+        for name in ("thrust_g", "power_less_idle_w", "grams_per_watt"):
+            self.assertIsInstance(row[columns.index(name)], analyze.NotChecked, name)
+            self.assertEqual(row[columns.index(name)].reason, placement)
+        for name in ("rpm", "power_w", "sound_bottom_dba"):
+            self.assertIsInstance(row[columns.index(name)], float, name)
+        points = {row[0]: row for row in reference["points"]["thrust_g"]}
+        self.assertTrue(all(isinstance(value, analyze.NotChecked) for value in points[4000][2:5]))
+        self.assertEqual(points[4000][5:], [2, 2])
+        self.assertTrue(all(isinstance(value, float) for value in points[3000][2:5]))
+        self.assertIsInstance({row[0]: row for row in reference["points"]["power_w"]}[4000][2], float)
+        # The deltas: the experiment's 4,000 RPM pools it, its base value from the base's 3,500 and
+        # 4,250; 4,500, 5,000 and 5,500 take the base's 5,000, which pools the base's own; 3,500 and
+        # 6,000 neither. Columns: target, speed, quantity, value, base value, delta, %, note.
+        deltas = {(row[0], row[2]): row for row in reference["deltas"]["rows"]}
+        for quantity in ("thrust_g", "power_less_idle_w"):
+            own = deltas[(4000, quantity)]
+            self.assertEqual([isinstance(value, analyze.NotChecked) for value in own[3:7]], [True, False, True, True])
+            for target in (4500, 5000, 5500):
+                taken = deltas[(target, quantity)]
+                self.assertEqual([isinstance(value, analyze.NotChecked) for value in taken[3:7]],
+                                 [False, True, True, True], (quantity, target))
+            for target in (3500, 6000):
+                self.assertTrue(all(isinstance(value, float) for value in deltas[(target, quantity)][3:7]), target)
+        self.assertTrue(all(isinstance(value, float) for value in deltas[(4500, "power_w")][3:7]))
+        # Written with nonsense where the analyzer cannot vouch: nothing disagrees.
+        write_results(folder, reference, unknown=-12345.0)
+        experiment.names.add("results.json")
+        results = analyze.check_results(experiment, by_id)
+        self.assertEqual(results["disagreements"], [])
+        self.assertEqual(results["verdict"], "partly checked")
+        self.assertTrue(any(placement in reason for reason in results["not_checked"]))
+
+        # How far the doubt reaches. An unsettled dwell is pooled nowhere: placed nowhere, it leaves
+        # the 6,500 RPM point, whose one settled dwell is sweep 1's, checked.
+        view = unplaced(self.experiment,
+                        lambda row: (row.kind, row.sweep, row.leg, row.index) == ("dwell", 2, "down", 1), placement)
+        unsettled = analyze.expected_results(view)
+        self.assertIsInstance(self.dwell_row(unsettled, 2, "down", 1)[columns.index("thrust_g")], analyze.NotChecked)
+        points = {row[0]: row for row in unsettled["points"]["thrust_g"]}
+        self.assertIsInstance(points[6500][2], float)
+        self.assertEqual(points[6500][5:], [1, 1])
+        # A point outside the base's range whose dwells are placed nowhere: its value not checked, and
+        # no base value, delta or percentage, which a board must leave null.
+        view = unplaced(self.experiment, lambda row: row.kind == "dwell" and row.target_rpm == 3000, placement)
+        rows = analyze.expected_results(view, self.base_experiment)["deltas"]["rows"]
+        deltas = {(row[0], row[2]): row for row in rows}
+        self.assertIsInstance(deltas[(3000, "thrust_g")][3], analyze.NotChecked)
+        self.assertEqual(deltas[(3000, "thrust_g")][4:8], [None, None, None, "no_base"])
+        # A zero after placed nowhere: the line through it is unknown, though its numbers are known.
+        view = unplaced(self.experiment, lambda row: (row.kind, row.sweep) == ("zero_turn", 1), placement)
+        thrust = self.dwell_row(analyze.expected_results(view), 1, "up", 2)[columns.index("thrust_g")]
+        self.assertIsInstance(thrust, analyze.NotChecked)
+        self.assertIn("the zero after it could not be placed in a boot", thrust.reason)
+        # Without a cell, a dwell placed nowhere has no thrust and so no g/W to doubt: none, as the
+        # board prints none; its power less idle is still not checked.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "unplaced_no_cell"), quiet_setup(cell=False))
+        experiment = analyze.analyze([made.folder]).experiments[0][0]
+        view = unplaced(experiment, lambda row: row.label == SECOND_POINT, placement)
+        row = self.dwell_row(analyze.expected_results(view), 1, "up", 2)
+        self.assertEqual((row[columns.index("thrust_g")], row[columns.index("grams_per_watt")]), (None, None))
+        self.assertIsInstance(row[columns.index("power_less_idle_w")], analyze.NotChecked)
+
+    def test_a_reset_whose_boots_cannot_all_be_placed(self):
+        # Retry 47.5 s into boot 2 (as in Boots): placed by its retry, every number checks. Without
+        # the boot and retry rows in events.csv, attempt 2's zero before is one two boots' lines
+        # could hold: the zero line of every dwell reckoned from it is not checked, nor the points
+        # pooling those dwells, and a board's correct file still has nothing that disagrees.
+        made = fake_experiment.make_reset_experiment(os.path.join(self.folder, "reset"), quiet_setup(), 4, 47_500_000)
+        experiment, _ = analyze.analyze([made.folder]).experiments[0]
+        write_results(made.folder, analyze.expected_results(experiment))
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(outcome["results"]["verdict"], "passed")
+        rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        zero = [row for row in experiment.rows if row.label == "sweep 1, attempt 2, the zero before"][0]
+        self.assertIsNone(zero.segment)
+        results = outcome["results"]
+        self.assertEqual(results["disagreements"], [])
+        self.assertEqual(results["verdict"], "partly checked")
+        unchecked = [entry for entry in results["comparisons"] if entry["verdict"] == "not checked"]
+        self.assertTrue(any(entry["where"] == "results.json: dwells, sweep 1, attempt 2, up leg, point 1 (3000 RPM)"
+                            and entry["quantity"] == "thrust_g" for entry in unchecked))
+        self.assertTrue(all("could not be placed in a boot" in entry["reason"] for entry in unchecked))
+        # The dwells of attempt 1, in boot 1, are checked still.
+        self.assertTrue(any(entry["where"] == f"results.json: dwells, {SECOND_POINT}" and entry["quantity"] == "thrust_g"
+                            and entry["verdict"] == "agrees" for entry in results["comparisons"]))
 
 
 if __name__ == "__main__":

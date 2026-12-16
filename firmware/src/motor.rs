@@ -1,9 +1,22 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! The motor: the states of doc/protocol.md ("States"), the supply's setting
-//! ("The supply"), the limits and the stops ("Limits, the watch and stops"),
-//! and the speed loop. Run by the main loop, about once a millisecond; the
-//! frames themselves are [`crate::drivers::dshot`]'s.
+//! The motor: the states of doc/protocol.md ("States"), the supply's voltage
+//! held at rest and the limits an arming takes from it ("The supply"), the
+//! limits and the stops ("Limits, the watch and stops"), and the speed loop.
+//! Run by the main loop, about once a millisecond; the frames themselves are
+//! [`crate::drivers::dshot`]'s.
+//!
+//! ## The supply, from the voltage the INA226 measures
+//!
+//! **Nothing here assumes the supply is at one of the PD trigger's five
+//! settings**: a charger need not offer every one. The voltage at rest is
+//! held from the second's mean ([`Motor::rest_mv`]), and an arming takes any
+//! voltage from 4 V to 21 V, its limits from the voltage then -- the upper
+//! stop 5 % above it, at least 0.5 V; the lower stop, while the throttle is
+//! up, under it by 0.5 V and 0.54 Ω × the INA226's own current, so that a
+//! 15 V setting turned to 12 V stops the motor at once at any load. The
+//! rules and their numbers are crates/experiment's supply.rs, tested on the
+//! desktop; the settings stay a label ([`Motor::supply_setting_v`]).
 //!
 //! ## Who may turn the motor
 //!
@@ -26,9 +39,11 @@
 
 use core::sync::atomic::Ordering;
 
-// The settings and the match within 10 % come from crates/experiment's supply.rs, shared with
-// the switches' watch (console.rs) and tested on the desktop.
-use experiment::supply::matching_setting;
+// The supply's rules -- the stand's range, the limits from the voltage at rest, steadiness, a
+// move, a voltage's label -- come from crates/experiment's supply.rs, shared with the switches'
+// watch (console.rs) and an experiment's guard, and tested on the desktop. `self` in the braces
+// brings in the module's own name too, so that its items read `supply::floor_mv` here.
+use experiment::supply::{self, matching_setting};
 use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
@@ -46,9 +61,6 @@ use crate::web::Recipients;
 fn arm_reply(say: impl FnOnce()) {
     lines::to(Recipients::USB, say);
 }
-
-/// The leads' resistance in the supply's lower limit, in Ω (an estimate).
-const LEADS_OHM: f32 = 0.27;
 
 /// Arming ends after `arm_ms` once this many replies in a row have been
 /// good: 0.2 s at 1,000 frames a second, after AM32's armed tune.
@@ -75,9 +87,6 @@ const FRESH_REPLY_MS: u32 = 100;
 
 /// An INA226 result this old no longer says the supply is there.
 const FRESH_RESULT_US: i64 = 300_000;
-
-/// A new supply setting is announced once it has held this long.
-const SETTING_HOLD_US: i64 = 1_000_000;
 
 /// How long ago `then_ms` was, never negative: a stamp another thread took
 /// just after this one read the clock is "now", not 49 days ago.
@@ -159,6 +168,16 @@ pub enum Heartbeat {
     Experiment { lost: Option<i64> },
 }
 
+/// **A voltage at rest being held** ([`Motor::rest_mv`]): the second's mean
+/// that began it, since when, and whether it has held -- a second within 2 %
+/// of that mean. `Copy`: three plain values, replaced whole.
+#[derive(Clone, Copy)]
+struct RestCandidate {
+    began_mv: f32,
+    since_us: i64,
+    held: bool,
+}
+
 /// What a pass of the main loop gives the motor to act on.
 pub struct Inputs {
     pub now_us: i64,
@@ -191,7 +210,17 @@ pub struct Motor {
     pub target_rpm: f32,
     pub set_point_rpm: f32,
     integral: f32,
-    /// The setting the supply matched at rest, in volts.
+    /// **The supply's voltage held at rest**, in mV: at zero throttle, the
+    /// second's mean once the means have stayed within 2 % of the one that
+    /// began them for a second, kept while they stay so. `None` before the
+    /// first, from a mean under 4 V -- the supply gone -- until one holds
+    /// again, and once the INA226 has been silent a second at rest. Start's
+    /// steady voltage, the check, the charger's current at an arming and the
+    /// `above_9v` alarm read it.
+    pub rest_mv: Option<f32>,
+    /// **Its label**: the setting the voltage held at rest is within 10 % of,
+    /// in volts, `None` near none or with none held -- for the status line,
+    /// `get` and the screen. No rule reads it.
     pub supply_setting_v: Option<u32>,
     /// After any stop but a client's or a link's: `arm` refused until a
     /// Retry confirms the inspection, or a restart.
@@ -227,10 +256,22 @@ pub struct Motor {
     /// there had been then: no_rotation looks for one more since.
     throttle_rose_ms: Option<u32>,
     turning_at_rise: u32,
-    /// The setting the supply matches at rest, and since when: announced
-    /// once it has held for a second, the first one after boot silently.
-    setting_candidate: Option<(Option<u32>, i64)>,
-    setting_known: bool,
+    /// **The voltage at rest being held**; `None` under load, while the
+    /// INA226 is silent and from the supply's going, so that a voltage starts
+    /// its second afresh.
+    rest_candidate: Option<RestCandidate>,
+    /// **The voltage last held at rest, for the `supply` warning**: kept
+    /// through the INA226's silence, so that a voltage held after it is
+    /// compared with the one before; `None` before the first and from the
+    /// supply's going, whose next voltage is never warned of.
+    last_held_mv: Option<f32>,
+    /// When the INA226's silence at rest began, and whether it was said.
+    silent_since_us: Option<i64>,
+    silence_said: bool,
+    /// **The supply's voltage at rest when the ESC was last armed**, which
+    /// the lower stop is worked from at each result's current; `None` before
+    /// the first arming.
+    armed_rest_mv: Option<f32>,
     current_high_since_us: Option<i64>,
     power_high_since_us: Option<i64>,
     overspeed_since_us: Option<i64>,
@@ -256,6 +297,7 @@ impl Motor {
             target_rpm: 0.0,
             set_point_rpm: 0.0,
             integral: 0.0,
+            rest_mv: None,
             supply_setting_v: None,
             inspection_needed: false,
             armed_by: ArmedBy::Nobody,
@@ -273,8 +315,11 @@ impl Motor {
             runaway_checked: false,
             throttle_rose_ms: None,
             turning_at_rise: 0,
-            setting_candidate: None,
-            setting_known: false,
+            rest_candidate: None,
+            last_held_mv: None,
+            silent_since_us: None,
+            silence_said: false,
+            armed_rest_mv: None,
             current_high_since_us: None,
             power_high_since_us: None,
             overspeed_since_us: None,
@@ -358,17 +403,33 @@ impl Motor {
         let Some(supply_mv) = inputs.supply_mv else {
             return Err(("supply", "no INA226 reading: the supply is unknown".to_string()));
         };
-        let Some(setting) = matching_setting(supply_mv) else {
-            return Err(("supply", format!("{supply_mv:.0} mV is near no setting")));
+        // **Any voltage the stand takes arms**, near a setting or not: only no
+        // supply, under 4 V, or one above the stand's 21 V is refused.
+        if let Some(why) = supply::arming_refusal(supply_mv) {
+            return Err(("supply", why));
+        }
+        // **Only a settled supply arms**: the second's mean may still hold a
+        // load that just ended or a charger just plugged in, and limits taken
+        // from it would stop the motor at the next reading. The newest result
+        // must agree with the mean within 2 % (crates/experiment's
+        // `settling_refusal`). `match &...` borrows the result where it lies,
+        // as `inputs` is only borrowed here.
+        let newest_mv = match &inputs.ina226 {
+            Some(result) => Some(result.bus_mv()),
+            None => None,
         };
-        self.supply_setting_v = Some(setting);
-        self.setting_known = true;
-        // The limits from the setting (protocol.md, "The supply").
+        if let Some(why) = supply::settling_refusal(supply_mv, newest_mv) {
+            return Err(("supply", why));
+        }
+        // **The limits from the voltage at rest now**, the second's mean
+        // (protocol.md, "The supply"): kept for the lower stop, which `limits`
+        // and the frames judge at each result's own current; `supply_max_mv`
+        // and `supply_min_mv`, the floor at no current, for `get` and the
+        // pages, `supply_max_mv` judged as it is.
+        self.armed_rest_mv = Some(supply_mv);
         parameters.current_max_ma = parameters.charger_current_ma.saturating_sub(200);
-        let setting_mv = setting as f32 * 1000.0;
-        parameters.supply_max_mv = round_up_500(setting_mv * 1.05 + 500.0);
-        parameters.supply_min_mv =
-            round_down_500(setting_mv * 0.95 - 500.0 - parameters.current_max_ma as f32 * LEADS_OHM);
+        parameters.supply_max_mv = supply::high_limit_mv(supply_mv);
+        parameters.supply_min_mv = supply::low_limit_mv(supply_mv);
         let volts = supply_mv / 1000.0;
         parameters.feed_forward = 1999.0 / (parameters.kv * volts);
         parameters.throttle_max = ceiling(parameters, volts);
@@ -581,36 +642,9 @@ impl Motor {
                 }
             }
         }
-        // The supply's setting, matched at rest, once a match has held for a
-        // second; a change is said once (protocol.md's `supply` warning).
-        if self.throttle == 0 {
-            let matched = inputs.supply_mv.and_then(matching_setting);
-            match self.setting_candidate {
-                Some((candidate, since)) if candidate == matched => {
-                    let settled = now - since >= SETTING_HOLD_US;
-                    let changed = matched != self.supply_setting_v;
-                    // The first settle after boot is said only when it matches
-                    // no setting; later, every change is said.
-                    let first_unmatched = !self.setting_known && matched.is_none() && settled;
-                    if settled && (changed || first_unmatched) {
-                        self.supply_setting_v = matched;
-                        if self.setting_known || matched.is_none() {
-                            let text = match (matched, inputs.supply_mv) {
-                                (Some(volts), Some(millivolts)) => format!("the supply reads {millivolts:.0} mV: the {volts} V setting"),
-                                (None, Some(millivolts)) => format!("the supply reads {millivolts:.0} mV, near no setting"),
-                                (_, None) => "the supply is not read: the INA226 is silent".to_string(),
-                            };
-                            lines::warning("supply", &text);
-                        }
-                        self.setting_known = true;
-                    }
-                }
-                _ => self.setting_candidate = Some((matched, now)),
-            }
-        } else {
-            // Under load the voltage sags: a setting holds only at rest.
-            self.setting_candidate = None;
-        }
+        // The supply's voltage, held at rest; a move said once (protocol.md's
+        // `supply` warning).
+        self.hold_rest(inputs, now);
 
         // Arming ends after arm_ms of zero throttle, once the ESC answers
         // steadily: AM32 arms about a second into the frames and is silent
@@ -712,7 +746,8 @@ impl Motor {
         }
 
         // The line's orders: frames while armed, unless the supply is below its
-        // lowest (the ESC unpowered) or a runaway stopped them.
+        // floor at the result's own current (the ESC unpowered, or a switch
+        // turned down) or a runaway stopped them.
         //
         // Without a fresh INA226 result nothing says the ESC still has its
         // supply: frames stop, except after a stop until its coast is checked,
@@ -724,7 +759,7 @@ impl Motor {
         // compares with, and a dropped line would zero it first.
         let fresh = inputs.ina226.filter(|_| now - self.last_ina226_us <= FRESH_RESULT_US);
         let supply_up = match (fresh, self.state) {
-            (Some(result), _) => result.bus_mv() >= parameters.supply_min_mv as f32,
+            (Some(result), _) => result.bus_mv() >= self.floor_mv(result.current_ma(parameters.shunt_milliohm)),
             (None, State::Stopped { .. }) => !self.runaway_checked,
             (None, _) => false,
         };
@@ -735,6 +770,114 @@ impl Motor {
         let counting = sending && !matches!(self.state, State::Arming { .. });
         LINE.counting.store(counting, Ordering::Relaxed);
         LINE.lease_until_ms.store(now_ms.wrapping_add(LEASE_MS), Ordering::Relaxed);
+    }
+
+    /// **The voltage at rest, held** (protocol.md, "The supply"): at zero
+    /// throttle, the second's mean at 4 V or above begins a candidate, which
+    /// holds once the means have stayed within 2 % of it for a second (the
+    /// crate's `supply::STEADY_PERCENT` and `HOLD_US`): the mean then is the
+    /// voltage held, kept while the means stay in that band -- so a few
+    /// millivolts of noise neither change it nor redraw the screen -- and a
+    /// mean outside it begins a candidate of its own. A mean under 4 V is the
+    /// supply gone, at once, with no hold. Under load the voltage sags:
+    /// nothing is taken while the throttle is up.
+    ///
+    /// **The `supply` warning** is said once when a newly held voltage has
+    /// moved more than 10 % from the one held before it -- never for the
+    /// first after boot or after the supply was gone, so that a board started
+    /// on USB alone, the charger out, says nothing -- and once when the INA226
+    /// has been silent a second at rest.
+    fn hold_rest(&mut self, inputs: &Inputs, now: i64) {
+        // Under load the voltage sags: a voltage holds only at rest.
+        if self.throttle != 0 {
+            self.rest_candidate = None;
+            self.silent_since_us = None;
+            return;
+        }
+        let mean_mv = match inputs.supply_mv {
+            Some(mean_mv) => mean_mv,
+            None => {
+                self.silent_at_rest(now);
+                return;
+            }
+        };
+        // A reading again: a silence, if there was one, is over.
+        self.silent_since_us = None;
+        self.silence_said = false;
+        // Gone at once: the charger out, or its voltage dying away. The next
+        // voltage held comes from nothing, and is said nothing of.
+        if mean_mv < supply::PRESENT_MV {
+            self.rest_candidate = None;
+            self.last_held_mv = None;
+            self.set_rest(None);
+            return;
+        }
+        // A `match` with a guard after `if`: the first arm is taken only while
+        // the mean stays within 2 % of the one that began the candidate.
+        match self.rest_candidate {
+            Some(candidate) if supply::within_steady(candidate.began_mv, mean_mv) => {
+                if !candidate.held && now - candidate.since_us >= supply::HOLD_US {
+                    // *Struct update syntax*: `..candidate` copies the fields
+                    // not named.
+                    self.rest_candidate = Some(RestCandidate { held: true, ..candidate });
+                    self.held_at_rest(mean_mv);
+                }
+            }
+            // The first mean, or one outside the band: a candidate of its own.
+            _ => self.rest_candidate = Some(RestCandidate { began_mv: mean_mv, since_us: now, held: false }),
+        }
+    }
+
+    /// **A voltage newly held at rest in this pass**: said when it has moved
+    /// more than 10 % from the one held before it, then kept, with its label.
+    fn held_at_rest(&mut self, mean_mv: f32) {
+        if let Some(before_mv) = self.last_held_mv {
+            if supply::moved(before_mv, mean_mv) {
+                lines::warning("supply", &supply::rest_moved_words(before_mv, mean_mv));
+            }
+        }
+        self.last_held_mv = Some(mean_mv);
+        self.set_rest(Some(mean_mv));
+    }
+
+    /// **The voltage held at rest and its label, set together**, so that the
+    /// label never describes another voltage.
+    fn set_rest(&mut self, rest_mv: Option<f32>) {
+        self.rest_mv = rest_mv;
+        self.supply_setting_v = match rest_mv {
+            Some(rest_mv) => matching_setting(rest_mv),
+            None => None,
+        };
+    }
+
+    /// **The INA226 silent at rest**: no voltage holds across the gap; once
+    /// the silence has lasted a second the supply is unknown, nothing held,
+    /// and it is said, once a silence.
+    fn silent_at_rest(&mut self, now: i64) {
+        self.rest_candidate = None;
+        let since_us = match self.silent_since_us {
+            Some(since_us) => since_us,
+            None => {
+                self.silent_since_us = Some(now);
+                now
+            }
+        };
+        if now - since_us >= supply::HOLD_US && !self.silence_said {
+            self.silence_said = true;
+            self.set_rest(None);
+            lines::warning("supply", "the supply is not read: the INA226 is silent");
+        }
+    }
+
+    /// **The lower stop at a current** (the crate's `supply::floor_mv`): the
+    /// voltage at rest when the ESC was last armed, less 0.54 Ω × the current
+    /// and 0.5 V. Before the first arming no frames go and no limit is judged,
+    /// and the floor is 0.
+    fn floor_mv(&self, current_ma: f32) -> f32 {
+        match self.armed_rest_mv {
+            Some(rest_mv) => supply::floor_mv(rest_mv, current_ma),
+            None => 0.0,
+        }
     }
 
     /// The limits, each a stop.
@@ -765,15 +908,20 @@ impl Motor {
         }
         if let Some(result) = inputs.ina226 {
             let voltage_mv = result.bus_mv();
+            // The current first: the lower stop is judged at the result's own.
+            let current_ma = result.current_ma(parameters.shunt_milliohm);
             if voltage_mv > parameters.supply_max_mv as f32 {
                 self.stop(StopReason::SupplyHigh, &format!("{voltage_mv:.0}"), now);
                 return;
             }
-            if running && voltage_mv < parameters.supply_min_mv as f32 {
+            // While the throttle is up, under the voltage at rest at arming
+            // less 0.5 V and 0.54 Ω × this current: the supply fell more than
+            // the leads and the charger's droop explain -- a switch turned
+            // down, at any load.
+            if running && voltage_mv < self.floor_mv(current_ma) {
                 self.stop(StopReason::SupplyLow, &format!("{voltage_mv:.0}"), now);
                 return;
             }
-            let current_ma = result.current_ma(parameters.shunt_milliohm);
             match held(&mut self.current_high_since_us, current_ma > parameters.current_max_ma as f32, now, 200_000) {
                 true => {
                     self.stop(StopReason::CurrentHigh, &format!("{current_ma:.0}"), now);
@@ -925,8 +1073,8 @@ impl<'a> RunControl<'a> {
         self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma, direction)
     }
 
-    /// **An experiment's arming**: the charger's current at the setting, as `arm` takes it from
-    /// config.json; the speed cap the experiment's, the one before it kept for its disarming
+    /// **An experiment's arming**: the charger's current at the voltage at rest, as `arm` takes it
+    /// from config.json; the speed cap the experiment's, the one before it kept for its disarming
     /// (only the first arming's: a Retry arms again over the experiment's own); then the arming,
     /// which answers no command. An arming refused at once puts the cap back at once.
     fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
@@ -1053,12 +1201,4 @@ fn held(since: &mut Option<i64>, condition: bool, now: i64, limit_us: i64) -> bo
         }
         (true, Some(began)) => now - began >= limit_us,
     }
-}
-
-fn round_up_500(millivolts: f32) -> u32 {
-    ((millivolts / 500.0).ceil() * 500.0) as u32
-}
-
-fn round_down_500(millivolts: f32) -> u32 {
-    ((millivolts.max(0.0) / 500.0).floor() * 500.0) as u32
 }

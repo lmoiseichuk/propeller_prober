@@ -7,18 +7,20 @@
 //!
 //! **The bench is the firmware's run in miniature.** The ESC is kept as motor.rs keeps it for a
 //! dry run: armed at zero throttle only, its throttle 0 at every pass, a stop counted in any state
-//! (an idle one too: the heartbeat in the silence), the mark gone only at its disarming, and the
-//! arming's `supply_high` limit acting at any throttle. Every
-//! speed the step machine orders goes to the simulated motor (`Plant`), never to the ESC; the
-//! speed the rules read is the plant's at each telemetry record's moment, while frames go to the
-//! ESC; telemetry stays real -- the ESC's own zero speed and its idle draw. The orders of Retry and
-//! End are carried out at the next pass, as sequencer.rs defers them to where the motor is lent;
-//! the card stays held from Start to the end, the step machine's release while it waits not
-//! taken; a card writing at 6 MB/s, a display drawing a page in 40 ms, a recorder handing a
+//! (an idle one too: the heartbeat in the silence), the mark gone only at its disarming; armed at
+//! any voltage from 4 to 21 V, near a setting or not, its limits from the voltage at rest then --
+//! `supply_high` above 5 % over it, at least 0.5 V, acting at any throttle, and `supply_low` under
+//! the floor at the INA226's current, which only a throttle above zero meets, never a dry run's.
+//! Every speed the step machine orders goes to the simulated motor (`Plant`), never to the ESC;
+//! the speed the rules read is the plant's at each telemetry record's moment, while frames go to
+//! the ESC; telemetry stays real -- the ESC's own zero speed and its idle draw. The orders of
+//! Retry and End are carried out at the next pass, as sequencer.rs defers them to where the motor
+//! is lent; the card stays held from Start to the end, the step machine's release while it waits
+//! not taken; a card writing at 6 MB/s, a display drawing a page in 40 ms, a recorder handing a
 //! window's recordings back 30 ms after its end.
 //!
-//! **The supply reads 9 V throughout**, the run's setting, unless a test turns the switches: a dry
-//! run's ESC is never given a throttle, so the guard on the setting judges it all through.
+//! **The supply reads 9 V throughout**, the run's voltage, unless a test turns the switches: a dry
+//! run's ESC is never given a throttle, so the guard on the voltage judges it all through.
 //!
 //! **It prints the run's lines** as the firmware prints them -- `event`, `stop`, `dwell`, `saved`,
 //! `warning`, and every 5 s the status line's run of experiment fields -- which `cargo test --test
@@ -90,14 +92,17 @@ const STATUS_EVERY_US: i64 = 5 * SECOND_US;
 const ID: &str = "2026-12-14_1510_dry_p08a";
 
 /// **The ESC as motor.rs holds it for a dry run**: its state, the dry run's mark, the throttle,
-/// the arming's end and its `supply_max_mv`, and every stop counted with the latest.
+/// the arming's end, its voltage at rest and its `supply_max_mv`, and every stop counted with the
+/// latest.
 struct Esc {
     state: MotorState,
     zero_only: bool,
     throttle: u16,
     arming_until_us: Option<i64>,
-    /// The arming's highest supply, as motor.rs's `arm_as` sets it from the setting the supply
-    /// matched then: the setting × 1.05 + 0.5 V, rounded up to 500 mV.
+    /// The supply's voltage at rest when it was armed, which the floor is worked from.
+    armed_rest_mv: Option<f32>,
+    /// The arming's highest supply, as motor.rs's `arm_as` sets it from the voltage at rest then
+    /// (the crate's `supply::high_limit_mv`): 5 % above it, at least 0.5 V, rounded up to 100 mV.
     supply_max_mv: Option<f32>,
     stops: u32,
     last_stop: Option<Stop>,
@@ -111,6 +116,7 @@ impl Esc {
             zero_only: false,
             throttle: 0,
             arming_until_us: None,
+            armed_rest_mv: None,
             supply_max_mv: None,
             stops: 0,
             last_stop: None,
@@ -118,13 +124,16 @@ impl Esc {
     }
 
     /// **`RunControl::arm_zero_only`**: arming, at zero throttle only until a disarming, its
-    /// `supply_max_mv` from the supply's setting now; refused while armed, or with the supply near
-    /// no setting, as `arm` is.
+    /// limits from the supply's voltage now; refused while armed, without a reading, or with the
+    /// supply under 4 V or above 21 V (the crate's `supply::arming_refusal`), or still settling,
+    /// the newest reading more than 2 % from the second's mean (`supply::settling_refusal`), as
+    /// `arm` is.
     fn arm_zero_only(
         &mut self,
         now_us: i64,
         arm_ms: u32,
         supply_mv: Option<f32>,
+        newest_mv: Option<f32>,
     ) -> Result<(), Refusal> {
         match self.state {
             MotorState::Arming | MotorState::Armed | MotorState::Run => {
@@ -135,21 +144,29 @@ impl Esc {
             }
             MotorState::Idle | MotorState::Stopped => {}
         }
-        let setting_v = match supply_mv {
-            Some(millivolts) => supply::matching_setting(millivolts),
-            None => None,
-        };
-        let setting_v = match setting_v {
-            Some(setting_v) => setting_v,
+        let rest_mv = match supply_mv {
+            Some(millivolts) => millivolts,
             None => {
                 return Err(Refusal {
                     code: "supply",
-                    text: "near no setting".to_string(),
+                    text: "no INA226 reading: the supply is unknown".to_string(),
                 })
             }
         };
-        let highest_mv = setting_v as f32 * 1050.0 + 500.0;
-        self.supply_max_mv = Some((highest_mv / 500.0).ceil() * 500.0);
+        if let Some(why) = supply::arming_refusal(rest_mv) {
+            return Err(Refusal {
+                code: "supply",
+                text: why,
+            });
+        }
+        if let Some(why) = supply::settling_refusal(rest_mv, newest_mv) {
+            return Err(Refusal {
+                code: "supply",
+                text: why,
+            });
+        }
+        self.armed_rest_mv = Some(rest_mv);
+        self.supply_max_mv = Some(supply::high_limit_mv(rest_mv) as f32);
         self.zero_only = true;
         self.throttle = 0;
         self.state = MotorState::Arming;
@@ -189,6 +206,32 @@ impl Esc {
         match (judged, supply_mv, self.supply_max_mv) {
             (true, Some(millivolts), Some(highest_mv)) if millivolts > highest_mv => {
                 Some(self.stop(StopReason::SupplyHigh, &format!("{millivolts:.0}"), now_us))
+            }
+            _ => None,
+        }
+    }
+
+    /// **motor.rs's `supply_low`**: while the motor is driven, its throttle above zero, the supply
+    /// under the floor at the INA226's current -- the voltage at rest when armed, less 0.54 Ω × the
+    /// current and 0.5 V -- is a stop. A dry run's throttle is always 0, so here it never acts:
+    /// kept to show that the bench judges what motor.rs judges.
+    fn supply_low(
+        &mut self,
+        supply_mv: Option<f32>,
+        current_ma: f32,
+        now_us: i64,
+    ) -> Option<String> {
+        let driven = match self.state {
+            MotorState::Run => self.throttle > 0,
+            MotorState::Idle | MotorState::Arming | MotorState::Armed | MotorState::Stopped => {
+                false
+            }
+        };
+        match (driven, supply_mv, self.armed_rest_mv) {
+            (true, Some(millivolts), Some(rest_mv))
+                if millivolts < supply::floor_mv(rest_mv, current_ma) =>
+            {
+                Some(self.stop(StopReason::SupplyLow, &format!("{millivolts:.0}"), now_us))
             }
             _ => None,
         }
@@ -250,17 +293,27 @@ struct Board {
     /// Whether to print the lines as they come.
     loud: bool,
     /// **The supply's second-long mean**, in mV: the records' 9 V, unless a test moves it -- and
-    /// with it the guard on the experiment's setting, which the run's 9 V setting keeps quiet.
+    /// with it the guard on the experiment's voltage, which the run's own 9 V keeps quiet.
     supply_mv: Option<f32>,
+    /// **The newest INA226 reading**, in mV, when a test sets it apart from the second's mean,
+    /// a charger just plugged in; `None` reads as the mean itself, a supply settled.
+    newest_mv: Option<f32>,
 }
 
 impl Board {
-    /// **A dry run of `setup` begun**, its folder made: the board at 0, the ESC idle.
+    /// **A dry run of `setup` begun**, its folder made: the board at 0, the ESC idle, the supply
+    /// at 9 V.
     fn new(setup: Setup, loud: bool) -> Board {
+        Board::at(setup, loud, BUS_RAW_AT_9_V as f32 * 1.25)
+    }
+
+    /// **A dry run of `setup` begun with the supply at `supply_mv`**, the experiment's voltage:
+    /// Start found it held steadily.
+    fn at(setup: Setup, loud: bool, supply_mv: f32) -> Board {
         let parameters = RunParameters::default();
         let sequence = Sequence::new(Begin {
             id: ID.to_string(),
-            supply_setting_v: Some(9),
+            supply_voltage_mv: Some(supply_mv),
             setup,
             parameters: parameters.clone(),
             vibration: false,
@@ -290,7 +343,8 @@ impl Board {
             orders: Vec::new(),
             zero_only_asked: Vec::new(),
             loud,
-            supply_mv: Some(BUS_RAW_AT_9_V as f32 * 1.25),
+            supply_mv: Some(supply_mv),
+            newest_mv: None,
         }
     }
 
@@ -337,6 +391,10 @@ impl Board {
         if let Some(line) = self.esc.supply_high(self.supply_mv, self.now_us) {
             self.say(line);
         }
+        let current_ma = self.current_ma();
+        if let Some(line) = self.esc.supply_low(self.supply_mv, current_ma, self.now_us) {
+            self.say(line);
+        }
         let deferred = std::mem::take(&mut self.deferred);
         self.carry_out(deferred);
         let observed = self.observe();
@@ -368,6 +426,15 @@ impl Board {
             self.next_status_us = self.now_us + STATUS_EVERY_US;
             let line = self.status_line();
             self.say(line);
+        }
+    }
+
+    /// **The INA226's current now**, in mA: the armed ESC's idle draw while frames go, else none --
+    /// the records' shunt steps of 2.5 µV over the shunt.
+    fn current_ma(&self) -> f32 {
+        match self.esc.frames() {
+            true => IDLE_SHUNT_RAW as f32 * 2.5 / self.parameters.shunt_milliohm,
+            false => 0.0,
         }
     }
 
@@ -515,10 +582,17 @@ impl Board {
             match order {
                 Order::Arm { zero_only, .. } => {
                     self.zero_only_asked.push(zero_only);
-                    if let Err(refusal) =
-                        self.esc
-                            .arm_zero_only(now_us, self.parameters.arm_ms, self.supply_mv)
-                    {
+                    // The newest reading: a test's own, else the mean's, a settled supply.
+                    let newest_mv = match self.newest_mv {
+                        Some(millivolts) => Some(millivolts),
+                        None => self.supply_mv,
+                    };
+                    if let Err(refusal) = self.esc.arm_zero_only(
+                        now_us,
+                        self.parameters.arm_ms,
+                        self.supply_mv,
+                        newest_mv,
+                    ) {
                         self.arm_failed = Some(refusal);
                     }
                 }
@@ -1011,9 +1085,38 @@ fn end_in_the_silence_after_ends_with_every_sweep_run() {
     assert_eq!(board.ordered(is_marker_removal), 1);
 }
 
+/// **A dry run arms only on a settled supply**: its arming comes while the second's mean still
+/// holds 9 V and the newest reading already 12 V, as after a charger plugged back in at another
+/// voltage, and is refused `supply`, the run waiting with no inspection asked; once the newest
+/// reading agrees with the mean, Retry arms it, its upper stop from the settled voltage, and the
+/// run goes on to its end.
+#[test]
+fn a_dry_run_arms_only_on_a_settled_supply() {
+    let mut board = Board::new(short_dry_run(), false);
+    board.newest_mv = Some(12_000.0);
+    let waiting = |board: &Board| board.sequence.state() == ExperimentState::Waiting;
+    assert!(board.run_until(10 * 60 * SECOND_US, waiting));
+    match board.sequence.stops().last() {
+        Some(record) => match &record.why {
+            WaitReason::NotArmed { code, .. } => assert_eq!(code, "supply"),
+            other => panic!("{other:?}"),
+        },
+        None => panic!("no wait recorded"),
+    }
+    assert_eq!(board.esc.state, MotorState::Idle);
+    board.newest_mv = None;
+    assert!(board.retry_when_kept(false).is_ok());
+    let armed = |board: &Board| board.esc.state == MotorState::Armed;
+    assert!(board.run_until(30 * SECOND_US, armed));
+    assert_eq!(board.esc.supply_max_mv, Some(9_500.0));
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+}
+
 /// **The switches turned down in a dry run's dwell end it there**: the ESC is never given a
 /// throttle, so the supply is judged through the whole run, and no limit acts on a fall at zero
-/// throttle; the new level held a second ends the run, at most two seconds after the switch --
+/// throttle -- the floor is judged only while driven; the new voltage held a second ends the run,
+/// at most two seconds after the switch --
 /// speed 0 to the simulated motor, the dwell kept to its end and flagged `aborted`, its files
 /// saved, the ESC disarmed once the motor has read 0 for 3 s, no stop, and the end's words saying
 /// what the supply did.
@@ -1053,7 +1156,7 @@ fn a_dry_run_ends_in_a_dwell_when_the_switches_turn_down() {
     assert_eq!(ended_lines.len(), 1);
     assert!(
         ended_lines[0].ends_with(
-            "text=ended by the supply: its setting moved from 9 V to 5 V, 5020 mV at rest"
+            "text=ended by the supply: it moved from 9000 mV to 5020 mV at rest, the 5 V setting"
         ),
         "{}",
         ended_lines[0]
@@ -1091,9 +1194,9 @@ fn is_speed_zero(order: &Order) -> bool {
 }
 
 /// **The switches turned up in a dry run's dwell are a `supply_high` stop first**: the supply
-/// passes the arming's `supply_max_mv`, 10,000 mV at 9 V, at once, whatever the throttle -- the
-/// stop's line, the run waiting with its banner asking for the inspection, the dwell kept --
-/// and the guard ends the waiting run when the new level has held a second: disarmed at once, no
+/// passes the arming's `supply_max_mv`, 9,500 mV armed at 9 V, at once, whatever the throttle --
+/// the stop's line, the run waiting with its banner asking for the inspection, the dwell kept --
+/// and the guard ends the waiting run when the new voltage has held a second: disarmed at once, no
 /// speed 0, the stop kept, still asking for its inspection.
 #[test]
 fn a_switch_turned_up_in_a_dry_run_is_a_supply_high_stop_then_the_end() {
@@ -1102,6 +1205,8 @@ fn a_switch_turned_up_in_a_dry_run_is_a_supply_high_stop_then_the_end() {
     let in_a_dwell =
         |board: &Board| board.phase() == Some(Phase::Dwell) && board.sequence.recording().is_some();
     assert!(board.run_until(10 * 60 * SECOND_US, in_a_dwell));
+    // Armed at 9 V: 5 % above it is under the 500 mV least, so the stop is at 9,500 mV.
+    assert_eq!(board.esc.supply_max_mv, Some(9_500.0));
     let switched_us = board.now_us;
     board.supply_mv = Some(15_040.0);
     board.pass();
@@ -1139,7 +1244,8 @@ fn a_switch_turned_up_in_a_dry_run_is_a_supply_high_stop_then_the_end() {
     );
     assert!(
         words[1].ends_with(
-            "text=ended by the supply: its setting moved from 9 V to 15 V, 15040 mV at rest"
+            "text=ended by the supply: it moved from 9000 mV to 15040 mV at rest, the 15 V \
+             setting"
         ),
         "{}",
         words[1]
@@ -1151,4 +1257,23 @@ fn a_switch_turned_up_in_a_dry_run_is_a_supply_high_stop_then_the_end() {
         other => panic!("{other:?}"),
     }
     assert!(experiment::sequence::inspection_needed(stops));
+}
+
+/// **A dry run at 10.5 V, near no setting, arms and runs to its end**: a charger that gives no
+/// listed voltage is no refusal -- the arming takes any voltage from 4 to 21 V -- and its limits
+/// come from the voltage itself, the upper stop at 11,100 mV; the guard, judging the whole run at
+/// rest, keeps quiet at the experiment's own voltage.
+#[test]
+fn a_dry_run_near_no_setting_arms_and_runs_to_its_end() {
+    let mut board = Board::at(short_dry_run(), false, 10_500.0);
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    assert!(!board.zero_only_asked.is_empty());
+    assert_eq!(board.esc.supply_max_mv, Some(11_100.0));
+    assert!(board.sequence.stops().is_empty());
+    assert_eq!(board.ordered(is_disarm), 1);
+    for line in &board.lines {
+        assert!(!line.starts_with("stop "), "{line}");
+        assert!(!line.contains("kind=ended"), "{line}");
+    }
 }

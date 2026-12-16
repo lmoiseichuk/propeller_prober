@@ -40,7 +40,7 @@
 //! "started": "2026-12-06T15:10:00+01:00", "finished": null,
 //! "clock": {"set_time_us": ..., "unix_ms": ..., "utc_offset_min": 60, "by": "browser1"},
 //! "resumptions": [{"time_us": 5000, "sweep": 2, "attempt": 2, "stops": 1, "clock": {...}}],
-//! "supply": {"setting_v": 9, "start_mv": 8986, "end_mv": null},
+//! "supply": {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": null},
 //! "propeller": {"id": "p08a", "diameter_mm": 100, "blades": 2, "mass_g": null,
 //!               "material": "PLA", "layer_strength_mpa": null, "density_g_cm3": null,
 //!               "weighed_mass_g": 3.021, "strength_limit_rpm": 14853.07},
@@ -736,10 +736,18 @@ fn indent(out: &mut String, depth: usize) {
 
 // --- an experiment's own members ----------------------------------------------------------------
 
-/// **The supply in an experiment's config.json**: the setting, with the voltage at rest at the
-/// start and at the end.
+/// **The supply in an experiment's config.json**: `voltage_mv`, the experiment's voltage -- the
+/// one the supply held steadily at rest at Start, or the first it held at rest after -- which the
+/// guard keeps it at; `setting_v`, its label in volts, the setting it is within 10 % of, `null`
+/// near none; and the supply's voltage at the start and at the end, each in whole mV or `null`. A
+/// config.json written before `voltage_mv` was kept reads it as `None`, and `setting_v` × 1000
+/// then stands in for it ([`kept_voltage_mv`](crate::supply::kept_voltage_mv)).
+///
+/// Whole millivolts, kept as `u32`, so the struct stays `Eq` and `Copy`: the guard's own
+/// voltage, an `f32`, is rounded once when config.json is written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Supply {
+    pub voltage_mv: Option<u32>,
     pub setting_v: Option<u32>,
     pub start_mv: Option<u32>,
     pub end_mv: Option<u32>,
@@ -1018,6 +1026,7 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
         entry(
             "supply",
             object(vec![
+                entry("voltage_mv", optional_integer(members.supply.voltage_mv)),
                 entry("setting_v", optional_integer(members.supply.setting_v)),
                 entry("start_mv", optional_integer(members.supply.start_mv)),
                 entry("end_mv", optional_integer(members.supply.end_mv)),
@@ -1308,7 +1317,13 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
     // the ESC's own way, so it reads as `normal`.
     let direction = match member(top, "direction") {
         None => Direction::Normal,
-        Some(_) => read_word(top, "", "direction", Direction::from_word, "normal or reversed")?,
+        Some(_) => read_word(
+            top,
+            "",
+            "direction",
+            Direction::from_word,
+            "normal or reversed",
+        )?,
     };
     let id = read_text(top, "", "id")?;
     let name = read_text(top, "", "name")?;
@@ -1347,7 +1362,14 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
     }
 
     let supply_members = read_object(top, "", "supply")?;
+    // A file written before the experiment's voltage was kept has no `voltage_mv`: none, and the
+    // setting stands in for it where it is read (`supply::kept_voltage_mv`).
+    let voltage_mv = match member(supply_members, "voltage_mv") {
+        None => None,
+        Some(_) => read_optional_number(supply_members, "supply", "voltage_mv", WHOLE)?,
+    };
     let supply = Supply {
+        voltage_mv,
         setting_v: read_optional_number(supply_members, "supply", "setting_v", WHOLE)?,
         start_mv: read_optional_number(supply_members, "supply", "start_mv", WHOLE)?,
         end_mv: read_optional_number(supply_members, "supply", "end_mv", WHOLE)?,

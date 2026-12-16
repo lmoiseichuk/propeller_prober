@@ -10,8 +10,9 @@
 //! waits for the last save, an unsettled point is sent its target again, the watch takes each
 //! sample by its own time, a stop waits, a refused speed stops the frames, a coast ends without
 //! speed readings too, Retry, End and `trip` answer as protocol.md says, and the supply held at
-//! rest off the experiment's setting ends the run, in the silence, at the arming, while it waits
-//! and in the silence after, never for its sag while the motor is driven.
+//! rest more than 10 % from the experiment's voltage ends the run, in the silence, at the arming,
+//! while it waits and in the silence after, near a setting or not, never for its sag while the
+//! motor is driven.
 //!
 //! **The driver's motor reaches a target at once**, set point and speed alike, unless a test
 //! holds it; it arms in the pass after the order, or fails as the test says; a window's
@@ -33,7 +34,7 @@ use experiment::sequence::{
     inspection_needed, Begin, Sequence, AFTER_COAST_US, AFTER_DISARM_US, PASS_SLACK_US,
     SCREEN_WAIT_US, SPEED_CAP_SHARE, STILL_US, WINDOW_DELAY_US, ZERO_US,
 };
-use experiment::supply::{Second, HOLD_US, REST_US};
+use experiment::supply::{self, Second, HOLD_US, REST_US};
 use experiment::{
     ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, Listened, MotorSeen, MotorState,
     Observed, Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal,
@@ -51,8 +52,11 @@ const PASS_US: i64 = 10_000;
 const ID: &str = "2026-12-06_1510_p08a";
 
 /// **The supply at 9 V**, as the INA226 reads it: the records' bus register, 7,200 steps of
-/// 1.25 mV.
+/// 1.25 mV. Every driver's run begins with it as its voltage.
 const AT_9_V: f32 = 9_000.0;
+
+/// **The records' current**: their 400 shunt steps of 2.5 µV over the default 10 mΩ shunt.
+const RECORDS_CURRENT_MA: f32 = 400.0 * 2.5 / 10.0;
 
 /// **The cell at rest with the 3 g propeller on**: 80,000 + 1,000 × (45 + 3) counts (the
 /// fixtures' calibration).
@@ -85,9 +89,15 @@ struct Driver {
     lines: u32,
     orders: Vec<(i64, Order)>,
     /// **The supply's second-long mean**, in mV: [`AT_9_V`], the records' 9 V, unless a test
-    /// moves it -- and with it the guard on the experiment's setting, which the 9 V setting every
-    /// driver's run begins with keeps quiet.
+    /// moves it -- and with it the guard on the experiment's voltage, which the 9 V every driver's
+    /// run begins with keeps quiet.
     supply_mv: Option<f32>,
+    /// **The arming's voltage at rest, when the driver judges motor.rs's two supply limits**:
+    /// `None` in most tests, whose motor stops only where the test stops it; set, every pass
+    /// judges the supply as motor.rs does, from the voltage the arming kept -- `supply_high` above
+    /// [`supply::high_limit_mv`] while armed, `supply_low` under [`supply::floor_mv`] at the
+    /// records' current while driven.
+    limits_from_mv: Option<f32>,
 }
 
 impl Driver {
@@ -100,7 +110,7 @@ impl Driver {
     fn with(setup: Setup, resume: Option<Progress>) -> Driver {
         Driver::begun(Begin {
             id: ID.to_string(),
-            supply_setting_v: Some(9),
+            supply_voltage_mv: Some(AT_9_V),
             setup,
             parameters: fixtures::calibrated(),
             vibration: true,
@@ -134,6 +144,7 @@ impl Driver {
             lines: 0,
             orders: Vec::new(),
             supply_mv: Some(AT_9_V),
+            limits_from_mv: None,
         }
     }
 
@@ -147,6 +158,7 @@ impl Driver {
     /// observation lent mutably.
     fn pass_with(&mut self, change: impl FnOnce(&mut Observed)) -> Vec<Order> {
         self.now_us += self.pass_us;
+        self.judge_limits();
         let mut observed = self.observe();
         change(&mut observed);
         // An arming's or a speed's answer is told in one pass only.
@@ -371,6 +383,33 @@ impl Driver {
             _ => {}
         }
         self.orders.push((self.now_us, order.clone()));
+    }
+
+    /// **motor.rs's two supply limits**, when a test has the driver judge them
+    /// ([`Driver::limits_from_mv`]): in this pass, before the board's observation, so that the
+    /// stop is seen in the pass that read the voltage, as motor.rs's are.
+    fn judge_limits(&mut self) {
+        let rest_mv = match self.limits_from_mv {
+            Some(rest_mv) => rest_mv,
+            None => return,
+        };
+        let supply_mv = match self.supply_mv {
+            Some(supply_mv) => supply_mv,
+            None => return,
+        };
+        // Judged only while arming, armed or running, as motor.rs's limits are.
+        let driven = match self.motor.state {
+            MotorState::Run => true,
+            MotorState::Arming | MotorState::Armed => false,
+            MotorState::Idle | MotorState::Stopped => return,
+        };
+        if supply_mv > supply::high_limit_mv(rest_mv) as f32 {
+            self.motor_stop(StopReason::SupplyHigh, &format!("{supply_mv:.0}"));
+            return;
+        }
+        if driven && supply_mv < supply::floor_mv(rest_mv, RECORDS_CURRENT_MA) {
+            self.motor_stop(StopReason::SupplyLow, &format!("{supply_mv:.0}"));
+        }
     }
 
     /// **A stop, as motor.rs makes one**: counted, the last stop kept, the motor still at once; an
@@ -1335,7 +1374,7 @@ fn retry_by_id_done_at_once_keeps_the_room_noise_it_read_back() {
     };
     let begin = |silence_after_kept: bool| Begin {
         id: ID.to_string(),
-        supply_setting_v: Some(9),
+        supply_voltage_mv: Some(AT_9_V),
         setup: fixtures::the_100_mm_example(),
         parameters: fixtures::calibrated(),
         vibration: true,
@@ -1432,7 +1471,7 @@ fn earlier_stop(time_us: i64, reason: StopReason, value: &str, point: u32) -> St
 fn resumed(stops: Vec<StopRecord>, weighed_mass_g: Option<f64>, now_us: i64) -> Begin {
     Begin {
         id: ID.to_string(),
-        supply_setting_v: Some(9),
+        supply_voltage_mv: Some(AT_9_V),
         setup: fixtures::the_100_mm_example(),
         parameters: fixtures::calibrated(),
         vibration: true,
@@ -1546,7 +1585,7 @@ fn retry_by_id_after_a_clients_stop_confirms_nothing() {
 fn started(parameters: RunParameters) -> Begin {
     Begin {
         id: ID.to_string(),
-        supply_setting_v: Some(9),
+        supply_voltage_mv: Some(AT_9_V),
         setup: fixtures::the_100_mm_example(),
         parameters,
         vibration: true,
@@ -1610,7 +1649,7 @@ fn sequence_keeps_its_signatures() {
     let _: fn(&Sequence) -> &[Position] = Sequence::microphones;
     let _: fn(&Sequence) -> Option<String> = Sequence::banner;
     let _: fn(&Sequence) -> Option<f64> = Sequence::weighed_mass_g;
-    let _: fn(&Sequence) -> Option<u32> = Sequence::supply_setting_v;
+    let _: fn(&Sequence) -> Option<f32> = Sequence::supply_voltage_mv;
     let _: fn(&Sequence) -> &Setup = Sequence::setup;
     let _: fn(&Sequence) -> &str = Sequence::id;
     let _: fn(&Sequence) -> (u32, u32) = Sequence::resumes_at;
@@ -1622,7 +1661,7 @@ fn sequence_keeps_its_signatures() {
     let _: fn(&Setup, &Progress) -> bool = sequence::may_have_turned;
     let _ = Begin {
         id: ID.to_string(),
-        supply_setting_v: Some(9),
+        supply_voltage_mv: Some(AT_9_V),
         setup: fixtures::the_100_mm_example(),
         parameters: RunParameters::default(),
         vibration: false,
@@ -1943,7 +1982,7 @@ fn a_dwells_recording_of_zeros_is_kept_and_warned_of_once() {
     assert_eq!(driver.sequence.microphones(), Position::ALL);
 }
 
-// --- the supply off the experiment's setting ----------------------------------------------------
+// --- the supply moved from the experiment's voltage ----------------------------------------------
 
 /// **Passes until the run has ended**, for at most `limit_us`: the moment and the orders of the
 /// pass that ended it.
@@ -1966,11 +2005,11 @@ fn ended_by(words: &str) -> Order {
     }
 }
 
-/// **The supply held at another setting in the silence ends the run**, a second after the
-/// switches turned -- the driver's supply is the second's mean itself, so its step is the mean's
-/// -- with no stop of its own: disarmed at once, `event kind=ended` saying what the supply did;
-/// the silence's recording kept to its end and flagged `aborted`, then the last writes. Nothing
-/// is armed, and Retry is refused: an experiment runs at one setting.
+/// **The supply held at another voltage in the silence ends the run**, a second after the
+/// switches turned -- the driver's supply is the second's mean itself, steady at once, so its step
+/// is the mean's -- with no stop of its own: disarmed at once, `event kind=ended` saying what the
+/// supply did; the silence's recording kept to its end and flagged `aborted`, then the last
+/// writes. Nothing is armed, and Retry is refused: an experiment runs at one voltage.
 #[test]
 fn the_supply_moved_in_the_silence_ends_the_run_and_keeps_its_recording() {
     let mut driver = Driver::new();
@@ -1986,7 +2025,9 @@ fn the_supply_moved_in_the_silence_ends_the_run_and_keeps_its_recording() {
         orders,
         [
             Order::Disarm,
-            ended_by("ended by the supply: its setting moved from 9 V to 12 V, 12030 mV at rest"),
+            ended_by(
+                "ended by the supply: it moved from 9000 mV to 12030 mV at rest, the 12 V setting"
+            ),
         ]
     );
     assert_eq!(driver.sequence.config_state(), ConfigState::Ended);
@@ -2052,8 +2093,8 @@ fn the_supply_moved_at_the_arming_ends_the_run_before_any_throttle() {
 }
 
 /// **A short outage at rest ends nothing**: the supply gone for a third of a second leaves its
-/// dip in the second's mean, near no setting for a second, but a second with a reading under 4 V
-/// is the supply's going, never a level, and the run goes on to its arming.
+/// dip in the second's mean, 30 % low for a second, but a second with a reading under 4 V is the
+/// supply's going, never a voltage held, and the run goes on to its arming.
 #[test]
 fn a_short_outage_at_rest_ends_nothing() {
     let mut driver = Driver::new();
@@ -2071,8 +2112,8 @@ fn a_short_outage_at_rest_ends_nothing() {
     assert_eq!(driver.sequence.state(), ExperimentState::Running);
 }
 
-/// **Waiting after a stop, the supply held at another setting ends the run**: the switches turned
-/// down to 5 V with the motor driven took the supply under the arming's limit, `supply_low`; the
+/// **Waiting after a stop, the supply held at another voltage ends the run**: the switches turned
+/// down to 5 V with the motor driven took the supply under the arming's floor, `supply_low`; the
 /// run waits, and two seconds' rest after the last pass that saw the motor driven, then the
 /// level's second, it ends -- the card held again for the last writes, then released -- and Retry
 /// is refused. The limit's stop is kept, and the end is no stop of its own.
@@ -2095,7 +2136,9 @@ fn the_supply_moved_while_the_run_waits_ends_it() {
         [
             Order::HoldCard,
             Order::Disarm,
-            ended_by("ended by the supply: its setting moved from 9 V to 5 V, 5020 mV at rest"),
+            ended_by(
+                "ended by the supply: it moved from 9000 mV to 5020 mV at rest, the 5 V setting"
+            ),
             Order::WriteConfig,
             Order::Flush,
             Order::RemoveMarker,
@@ -2114,8 +2157,9 @@ fn the_supply_moved_while_the_run_waits_ends_it() {
     }
 }
 
-/// **Near no setting, held at rest, ends the run too**: a switch on a pattern the guide does not
-/// list, or a charger far from what was asked.
+/// **A voltage near no setting, held at rest, ends the run too** when it is more than 10 % from
+/// the experiment's: a switch on a pattern the guide does not list, or a charger that does not
+/// give what was asked.
 #[test]
 fn near_no_setting_held_at_rest_ends_the_run() {
     let mut driver = Driver::new();
@@ -2123,13 +2167,92 @@ fn near_no_setting_held_at_rest_ends_the_run() {
     driver.supply_mv = Some(10_400.0);
     let (_, orders) = until_ended(&mut driver, 3 * SECOND_US);
     assert!(orders.contains(&ended_by(
-        "ended by the supply: it left its 9 V setting for 10400 mV at rest, near no setting"
+        "ended by the supply: it moved from 9000 mV to 10400 mV at rest, near no setting"
     )));
 }
 
+/// **An experiment at 10.5 V, near no setting, runs**: a charger that gives no listed voltage is
+/// the experiment's voltage all the same -- it is never ended for it, through its silence, its
+/// arming and every point of its sweeps -- and the switches turned to 12 V in its silence after,
+/// the ESC disarmed, end it there.
+#[test]
+fn an_experiment_near_no_setting_runs_and_a_move_to_12_v_ends_it() {
+    let mut begin = started(fixtures::calibrated());
+    begin.supply_voltage_mv = Some(10_500.0);
+    let mut driver = Driver::begun(begin);
+    driver.supply_mv = Some(10_500.0);
+    let mut in_silence_after = false;
+    let until_us = 30 * 60 * SECOND_US;
+    while driver.now_us < until_us && !in_silence_after {
+        for order in driver.pass() {
+            if let Order::OpenWindow { window, .. } = order {
+                in_silence_after = window.kind == WindowKind::SilenceAfter;
+            }
+        }
+        assert_eq!(driver.sequence.state(), ExperimentState::Running);
+    }
+    assert!(in_silence_after, "no silence after");
+    assert_eq!(driver.sequence.progress().sweeps_done, 1);
+    assert_eq!(driver.sequence.supply_voltage_mv(), Some(10_500.0));
+    driver.supply_mv = Some(12_000.0);
+    let (_, orders) = until_ended(&mut driver, 3 * SECOND_US);
+    assert!(
+        orders.contains(&ended_by(
+            "ended by the supply in the silence after, every sweep run: it moved from 10500 mV \
+             to 12000 mV at rest, the 12 V setting"
+        )),
+        "{orders:?}"
+    );
+}
+
+/// **15 V turned to 12 V while the motor is driven is a `supply_low` stop at once, then the
+/// end**: armed at 15 V, the floor is 14.5 V less 0.54 Ω × the current -- above anything a 12 V
+/// charger gives, 12.6 V at most less its leads' drop, at any load -- so motor.rs's lower stop,
+/// which the driver judges here as motor.rs does, stops the motor in the pass that first reads
+/// 12 V, and the run waits; two seconds' rest after the last driven pass and the new voltage's
+/// second, the guard ends it, the stop kept.
+#[test]
+fn fifteen_volts_turned_to_twelve_while_driven_stops_at_once_then_ends() {
+    let mut begin = started(fixtures::calibrated());
+    begin.supply_voltage_mv = Some(15_000.0);
+    let mut driver = Driver::begun(begin);
+    driver.supply_mv = Some(15_000.0);
+    driver.limits_from_mv = Some(15_000.0);
+    driver.run_into_dwell(2);
+    assert_eq!(driver.motor.state, MotorState::Run);
+    let twelve_volt_charger_mv = 12_600.0 - RECORDS_CURRENT_MA * supply::LEADS_OHM;
+    assert!(twelve_volt_charger_mv < supply::floor_mv(15_000.0, RECORDS_CURRENT_MA));
+    let driven_us = driver.now_us;
+    driver.supply_mv = Some(12_000.0);
+    driver.pass();
+    assert_eq!(driver.sequence.state(), ExperimentState::Waiting);
+    match &driver.motor.last_stop {
+        Some(stop) => {
+            assert_eq!(stop.reason, StopReason::SupplyLow);
+            assert_eq!(stop.value, "12000");
+            assert_eq!(stop.time_us, driven_us + PASS_US);
+        }
+        None => panic!("no stop"),
+    }
+    let (ended_us, orders) = until_ended(&mut driver, 10 * SECOND_US);
+    assert_eq!(ended_us - driven_us, REST_US + HOLD_US);
+    assert!(
+        orders.contains(&ended_by(
+            "ended by the supply: it moved from 15000 mV to 12000 mV at rest, the 12 V setting"
+        )),
+        "{orders:?}"
+    );
+    let stops = driver.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    match &stops[0].why {
+        WaitReason::Stopped(stop) => assert_eq!(stop.reason, StopReason::SupplyLow),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// **A sag while the motor is driven ends nothing**, nor the second's mean still holding it for
-/// 1.5 s at rest: a whole run, every point of the example driven with the supply near no setting,
-/// reaches its end, done.
+/// 1.5 s at rest: a whole run, every point of the example driven with the supply 16 % under the
+/// experiment's voltage, reaches its end, done.
 #[test]
 fn a_sag_while_the_motor_is_driven_ends_nothing() {
     let mut driver = Driver::new();
@@ -2177,8 +2300,8 @@ fn the_supply_moved_in_the_silence_after_ends_it_every_sweep_run() {
         [
             Order::Disarm,
             ended_by(
-                "ended by the supply in the silence after, every sweep run: its setting moved \
-                 from 9 V to 5 V, 5020 mV at rest"
+                "ended by the supply in the silence after, every sweep run: it moved from 9000 mV \
+                 to 5020 mV at rest, the 5 V setting"
             ),
         ]
     );
@@ -2190,34 +2313,34 @@ fn the_supply_moved_in_the_silence_after_ends_it_every_sweep_run() {
     assert!(driver.all_orders().contains(&Order::RemoveMarker));
 }
 
-/// **With no setting at Start, the supply gives the experiment its setting**: near none first,
-/// which gives none, then the first setting held at rest, which config.json then keeps; a later
-/// change ends the run.
+/// **With no voltage at Start, the supply gives the experiment its voltage**: the supply gone
+/// first, which gives none, then the first voltage held at rest -- 10.4 V, near no setting, the
+/// experiment's all the same -- which config.json then keeps; a move from it ends the run.
 #[test]
-fn with_no_setting_at_start_the_first_held_is_the_experiments() {
+fn with_no_voltage_at_start_the_first_held_is_the_experiments() {
     let mut begin = started(fixtures::calibrated());
-    begin.supply_setting_v = None;
+    begin.supply_voltage_mv = None;
     let mut driver = Driver::begun(begin);
-    driver.supply_mv = Some(10_400.0);
-    assert_eq!(driver.sequence.supply_setting_v(), None);
+    driver.supply_mv = Some(0.0);
+    assert_eq!(driver.sequence.supply_voltage_mv(), None);
     driver.run_for(3 * SECOND_US);
-    assert_eq!(driver.sequence.supply_setting_v(), None);
+    assert_eq!(driver.sequence.supply_voltage_mv(), None);
     assert_eq!(driver.sequence.state(), ExperimentState::Running);
-    driver.supply_mv = Some(AT_9_V);
+    driver.supply_mv = Some(10_400.0);
     driver.run_for(2 * SECOND_US);
-    assert_eq!(driver.sequence.supply_setting_v(), Some(9));
+    assert_eq!(driver.sequence.supply_voltage_mv(), Some(10_400.0));
     driver.supply_mv = Some(12_030.0);
     let (_, orders) = until_ended(&mut driver, 3 * SECOND_US);
     assert!(orders.contains(&ended_by(
-        "ended by the supply: its setting moved from 9 V to 12 V, 12030 mV at rest"
+        "ended by the supply: it moved from 10400 mV to 12030 mV at rest, the 12 V setting"
     )));
-    assert_eq!(driver.sequence.supply_setting_v(), Some(9));
+    assert_eq!(driver.sequence.supply_voltage_mv(), Some(10_400.0));
 }
 
-/// **The supply gone ends nothing, and back at its setting neither**: the charger out and in
+/// **The supply gone ends nothing, and back at its voltage neither**: the charger out and in
 /// again at 9 V in the silence, the run going on to its arming.
 #[test]
-fn the_supply_gone_and_back_at_its_setting_ends_nothing() {
+fn the_supply_gone_and_back_at_its_voltage_ends_nothing() {
     let mut driver = Driver::new();
     driver.run_for(2 * SECOND_US);
     driver.supply_mv = Some(0.0);

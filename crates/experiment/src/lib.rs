@@ -28,7 +28,7 @@
 //! | [`check`] | the findings: refusals, warnings and notes, from the draft and the board | Points, the findings table |
 //! | [`settle`] | the settle test: the 0.5 s mean within ±0.5 % for 2 s, or 15 s | Steps |
 //! | [`turning`] | the range rule, the power rule's soft limit, two unsettled points | The range rule; The supply |
-//! | [`supply`] | the supply's settings and the match within 10 %, the watch on the trigger's switches that puts their map on the screen, and the guard that ends an experiment when the supply leaves its setting | The supply; The screen |
+//! | [`supply`] | the supply from the voltage the INA226 measures: the stand's range and an arming's limits from the voltage at rest, the settings as the trigger's guide and a voltage's label, the watch on the trigger's switches that puts their map on the screen, and the guard that ends an experiment when the supply moves from its voltage | The supply; The screen |
 //! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
 //! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
 //! | [`sequence`] | the run's step machine: observations in, orders out | An experiment; Steps; A stop; After a stop or a reset; The supply |

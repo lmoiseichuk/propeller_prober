@@ -541,18 +541,18 @@ impl Journal {
         }
     }
 
-    /// **Retry by id's job: the folder's config.json read back and checked, the supply's setting
+    /// **Retry by id's job: the folder's config.json read back and checked, the supply's voltage
     /// now among the checks, then the marker**,
     /// answered on the channel; not begun at all once the main loop has given it up through
     /// `gate`, as Start's job ([`GATE_WAITING`]). Nothing is written unless every check passes.
-    pub fn resume(&mut self, id: &str, inspected: bool, supply_now_v: Option<u32>, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<Resumed, Refused>>> {
+    pub fn resume(&mut self, id: &str, inspected: bool, supply_now_mv: Option<f32>, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<Resumed, Refused>>> {
         let (reply, answer) = mpsc::channel();
         let id = id.to_string();
         let sent = self.send(jobs, move |card: &mut Card| {
             if gate.compare_exchange(GATE_WAITING, GATE_MAKING, Ordering::AcqRel, Ordering::Acquire).is_err() {
                 return;
             }
-            let _ = reply.send(resume_folder(card, &id, inspected, supply_now_v));
+            let _ = reply.send(resume_folder(card, &id, inspected, supply_now_mv));
         });
         match sent {
             true => Some(answer),
@@ -853,11 +853,11 @@ fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
 
 /// **Retry by id's work on the card's thread**: the interrupted experiment's config.json read and
 /// checked -- an experiment of this id, `interrupted`, its inspection confirmed where one of its
-/// stops needs it (protocol.md, "After a stop or a reset": "even after a restart"), the supply at
-/// the setting it ran at (`supply_now_v`, the one it held steadily when the command came), no
-/// other experiment's marker on the card -- then the running marker written, as Start writes it
-/// first, so that a reset from now on finds it again.
-fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_v: Option<u32>) -> Result<Resumed, Refused> {
+/// stops needs it (protocol.md, "After a stop or a reset": "even after a restart"), the supply
+/// within 10 % of the voltage it ran at (`supply_now_mv`, the one it held steadily when the
+/// command came), no other experiment's marker on the card -- then the running marker written, as
+/// Start writes it first, so that a reset from now on finds it again.
+fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Option<f32>) -> Result<Resumed, Refused> {
     if !card.mounted() {
         return Err(("no_card", "no card mounted".to_string()));
     }
@@ -919,12 +919,15 @@ fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_v: Optio
                 .to_string(),
         ));
     }
-    // **The supply at the setting it ran at** (protocol.md, "The supply"): resumed at another, a
-    // run with sweeps or its silence after left would be ended by its guard a second or two in,
-    // and one with nothing left done at once, its end voltage read at the other setting; refused,
-    // it stays interrupted until the trigger's switches are set back. `supply_now_v` is the setting
-    // the supply held steadily when the command came.
-    if let Some(why) = supply::resume_refusal(members.supply.setting_v, supply_now_v) {
+    // **The supply within 10 % of the voltage it ran at** (protocol.md, "The supply"): resumed
+    // further from it, a run with sweeps or its silence after left would be ended by its guard a
+    // couple of seconds in, and one with nothing left done at once, its end voltage read
+    // elsewhere; refused, it stays interrupted until the trigger's switches are set back.
+    // `supply_now_mv` is the voltage the supply held steadily when the command came; the kept one
+    // is config.json's `voltage_mv`, or, written before it was kept, its `setting_v` × 1000,
+    // whose 10 % is the setting's own band, so that an older run resumes as it did.
+    let kept_mv = supply::kept_voltage_mv(members.supply.voltage_mv, members.supply.setting_v);
+    if let Some(why) = supply::resume_refusal(kept_mv, supply_now_mv) {
         return Err(("refused", format!("{id}: {why}")));
     }
     let device = match Config::from_bytes(&bytes) {

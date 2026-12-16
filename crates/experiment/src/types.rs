@@ -247,9 +247,10 @@ impl MotorState {
 
 /// **The `experiment_state` reading**, the sequencer's (protocol.md, "Parameters", the Readings
 /// row): `idle`, `running`, `waiting` after a stop, `done`; and `ended`, after `experiment end`, a
-/// card failure or the supply off its setting, as config.json's `state` tells `done` from `ended`:
-/// reading `done` after an experiment that was cut short would hide that it was. protocol.md's row
-/// lists them, with `interrupted`, which the firmware adds after a boot that recovered one.
+/// card failure or the supply moved from its voltage, as config.json's `state` tells `done` from
+/// `ended`: reading `done` after an experiment that was cut short would hide that it was.
+/// protocol.md's row lists them, with `interrupted`, which the firmware adds after a boot that
+/// recovered one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExperimentState {
     #[default]
@@ -1075,7 +1076,8 @@ pub struct RunParameters {
     pub force_limit_percent: f32,
     pub power_soft_percent: f32,
     pub power_hard_limit_w: f32,
-    /// The charger's current at the supply's setting, from its label.
+    /// The charger's current at the supply's voltage, from its label: config.json's
+    /// `charger_current_ma` at the setting the voltage at rest is within 10 % of.
     pub charger_current_ma: u32,
     pub telemetry_period_ms: u32,
     pub kv: f32,
@@ -1530,8 +1532,8 @@ pub struct Observed {
     /// A new once-a-second read of the room's air.
     pub room: Option<RoomRead>,
     /// **The supply's last second**, the INA226's bus voltage over the second before, its mean and
-    /// its lowest, `None` while it reads nothing: the guard on the experiment's setting reads it
-    /// ([`SettingGuard`](crate::supply::SettingGuard)).
+    /// its lowest, `None` while it reads nothing: the guard on the experiment's voltage reads it
+    /// ([`VoltageGuard`](crate::supply::VoltageGuard)).
     pub supply: Option<crate::supply::Second>,
 }
 
@@ -1601,7 +1603,11 @@ pub struct Save {
 pub enum Order {
     /// `speed_cap_rpm` set to the top × 1.03, then `Motor::arm`: zero throttle only in a dry run,
     /// and the spin direction sent to the ESC once it is armed, before any throttle.
-    Arm { speed_cap_rpm: f32, zero_only: bool, direction: Direction },
+    Arm {
+        speed_cap_rpm: f32,
+        zero_only: bool,
+        direction: Direction,
+    },
     /// `Motor::speed`: the target through the ramps; 0 sets zero throttle and the motor coasts,
     /// still armed.
     Speed(f32),

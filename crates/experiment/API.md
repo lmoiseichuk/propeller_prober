@@ -76,12 +76,13 @@ the run's last file, waiting included, so the firmware takes no `HoldCard` or `R
 tests/dry_run.rs drives a dry run wired that way, and prints its lines. journal.rs writes the rows with
 record.rs's printing, names files with files.rs, and writes config.json with json.rs, its
 experiment's members from the sequence's readers (`setup`, `config_state`, `progress`, `stops`,
-`weighed_mass_g`, `microphones`, `room_noise`, `supply_setting_v`). config.rs keeps its file work
+`weighed_mass_g`, `microphones`, `room_noise`, `supply_voltage_mv`). config.rs keeps its file work
 and takes the JSON reader and writer from json.rs. At Start the firmware hands `Begin` a
 `room_noise` holding only the last `listen` it answered, as a `Listened`, when it is no more than
-15 minutes old, and the supply's setting `supply::steady_setting` answers -- motor.rs's setting
-held at rest, the second's level and the newest INA226 reading all agreeing, else none, which the
-guard then learns; every pass it hands `Observed::supply` the supply's last second from
+15 minutes old, and the voltage `supply::steady_voltage` answers -- the second steady, and
+motor.rs's voltage held at rest and the newest INA226 reading within 2 % of its mean, near a
+setting or not, else none, which the guard then learns; every pass it hands `Observed::supply`
+the supply's last second from
 readings.rs, and it judges the heartbeat while `Sequence::heartbeat_judged` holds, which it does
 not in the silence after.
 
@@ -89,8 +90,9 @@ not in the silence after.
 `inspection_needed` while `sequence::inspection_needed` holds for its `stops`, or
 `sequence::may_have_turned` for its setup and progress, and `inspected=yes` was not given, holds
 the card, refuses (`refused`) while `supply::resume_refusal` says the supply holds steadily no
-setting, or not the one config.json's `supply.setting_v` kept, and begins a `Sequence` with
-`resume` (its `progress`), its `stops`, its `weighed_mass_g`, its `supply.setting_v` and its whole
+voltage, or one more than 10 % from the one config.json kept (`supply::kept_voltage_mv`: its
+`supply.voltage_mv`, or an older file's `setting_v` × 1000), and begins a `Sequence` with
+`resume` (its `progress`), its `stops`, its `weighed_mass_g`, that voltage and its whole
 `room_noise`, its parameters' `microphones`
 cut to the positions config.json's `microphones` lists, so that one left out at the silence for
 reading only zeros stays out. It adds a `json::Resumption` to the members it writes: the new
@@ -238,7 +240,7 @@ pass the last came back); `buffers_home: bool` (the last save done and every buf
 bus); `card_idle: bool` (no experiment card job outstanding); `card_failed: bool` (`warning
 card`); `screen_drawn: bool`; `sound_blocks: Vec<SoundBlock>`; `room: Option<RoomRead>`;
 `supply: Option<supply::Second>` (the supply's last second, its mean and its lowest, for the guard
-on the experiment's setting). `Observed::at(now_us)` is a pass in which nothing happened: idle
+on the experiment's voltage). `Observed::at(now_us)` is a pass in which nothing happened: idle
 card, buffers home, screen drawn, no supply read.
 
 `Page`: `Run`; `Recording { window, points: u32, last: Option<DwellLine> }`; `Stopped { banner }`.
@@ -339,7 +341,7 @@ value shown taken back unchanged.
 | `BASELINE_TOP_RPM = 23_000`, `BASELINE_SUPPLY_SHARE = 0.9`, `START_OVER_LOWEST_STEADY = 1.2`, `MODE_NEARNESS = 0.05`, `BASE_ROOM_C = 5.0`, `MASS_LOWEST_G = -0.5`, `MASS_HIGHEST_G = 20`, `BASELINE_MASS_HIGHEST_G = 0.5`, `PROPELLER_MASS_LOWEST_G = 0.3` (`f32`); `BLADE_HARMONICS: u32 = 3`; `BASE_DAYS: i64 = 30` | the table's numbers |
 | `enum Level { Refusal, Warning, Note }`, `word()` | a finding's rating |
 | `struct Finding { level, code: &'static str, text }`, `line()` | `check level= code= text=` |
-| `struct Conditions { date_unix_ms: Option<i64>, room_temperature_c, supply_setting_v, firmware, pole_pairs, kv, esc_settings, esc_rpm_range }` (all `Option`) | today's and the base's, compared |
+| `struct Conditions { date_unix_ms: Option<i64>, room_temperature_c, supply_rest_mv: Option<f32>, firmware, pole_pairs, kv, esc_settings, esc_rpm_range }` (all `Option`) | today's and the base's, compared; `supply_rest_mv` today's voltage held at rest (motor.rs's), the base's its kept voltage (`supply::kept_voltage_mv`), warned as `base_supply` when more than 10 % apart (`supply::moved`) |
 | `struct Board { clock_set, card_free_bytes: Option<u64>, supply_top_rpm, lowest_steady_rpm, modes_hz: Vec<f32>, weighed_mass_g, silent_microphones: Vec<Position>, wake_sensor, vibration_sensor, room_sensors_missing: Vec<String>, today: Conditions, base: Option<Conditions> }` | what the check needs from the board |
 | `struct Checked { findings, plan: Option<Plan>, weighed_mass_g: Option<f32> }` | the answer |
 | `Checked::refusals`, `warnings`, `lines`, `reply_fields`, `start_refusal` | the counts, the `check` lines, the `ok experiment check` fields, and Start's refusal (`no_clock`, `no_card`, `card_full`, else `refused`) |
@@ -375,7 +377,7 @@ Tests: settled 2 s after the 0.5 s mean enters ±0.5 %; a wobble restarts the 2 
 | `Turning::new(&RunParameters)`, `thrust(thrust_g: f64, propeller_g: f64) -> Option<TurnReason>`, `fn net_load_g(thrust_g: f64, moving_mass_g: f32, propeller_g: f64) -> f64` (the safe side both ways, shared with the firmware's force stop), `dwell_done(&Means, unsettled: bool) -> Option<TurnReason>`, `new_leg()` | the rules through an up leg |
 
 Tests: the range rule on two samples running and not on one, with the moving mass; the soft limit
-at each setting, 11.25, 20.25, 27, 33.75 and 36 W; two unsettled points in a row.
+at each setting's voltage, 11.25, 20.25, 27, 33.75 and 36 W; two unsettled points in a row.
 
 ### src/watch.rs (protocol.md, "The watch")
 
@@ -401,17 +403,29 @@ thrust off in a baseline; the excursion as a share of the band, and the nearest 
 
 ### src/supply.rs (protocol.md, "The supply", "The screen", "After a stop or a reset")
 
+The stand works from the voltage the INA226 measures, not from the PD trigger's five settings: a
+charger need not offer every one. The settings remain the trigger's guide, which the switches'
+map shows, and a voltage's label.
+
 | Item | Meaning |
 |---|---|
-| `SETTINGS_V: [u32; 5] = [5, 9, 12, 15, 20]`, `fn matching_setting(supply_mv: f32) -> Option<u32>` | the settings, and the one a voltage is within 10 % of: the firmware's motor.rs matches the supply with it |
-| `PRESENT_MV: f32 = 4_000.0`; `HOLD_US = 1_000_000`, `REST_US = 2_000_000`, `SHOWN_FOR_US = 30_000_000` (`i64`) | the numbers of the watch and the guard: under 4 V the supply gone at once; a level holds a second; nothing judged for 2 s after a load -- the ESC armed for the watch, the throttle above zero for the guard; the map up 30 s after the last change |
-| `enum Level { Absent, Setting(u32), NearNone }`, `fn level(supply_mv: f32) -> Level` | what the supply is at a moment |
-| `struct Second { mean_mv, lowest_mv: f32 }`, `Second::steady(millivolts)`, `fn level_of(Second) -> Level` | the supply's last second as readings.rs gives it, and its level: a reading under 4 V the supply gone, whatever the mean, so that no outage leaves its dip in the mean to be taken for a level |
-| `fn steady_setting(held_v: Option<u32>, second: Option<Second>, newest_mv: Option<f32>) -> Option<u32>` | the setting the supply holds steadily, for Start and Retry by id: motor.rs's setting held at rest, the second's level and the newest reading's match all the same, else none |
-| `fn resume_refusal(kept_v: Option<u32>, now_v: Option<u32>) -> Option<String>` | Retry by id's refusal while the supply's steady setting is not the one the run kept: the words, or none at it or with none kept |
+| `SETTINGS_V: [u32; 5] = [5, 9, 12, 15, 20]`, `fn matching_setting(supply_mv: f32) -> Option<u32>`, `fn setting_words(supply_mv: f32) -> String` | the settings, the one a voltage is within 10 % of -- the switches' map, and a voltage's label: config.json's `setting_v`, the status line's `supply_setting_v`, the screen's -- and the label in words, `the 9 V setting` or `near no setting` |
+| `PRESENT_MV: f32 = 4_000.0`; `HOLD_US = 1_000_000`, `REST_US = 2_000_000`, `SHOWN_FOR_US = 30_000_000` (`i64`) | the numbers of the watch and the guard: under 4 V the supply gone at once; a level or a voltage at rest holds a second; nothing judged for 2 s after a load -- the ESC armed for the watch, the throttle above zero for the guard; the map up 30 s after the last change |
+| `STAND_MAX_MV = 21_000.0`, `LEADS_OHM = 0.27`, `FLOOR_OHM = 2.0 * LEADS_OHM` (0.54), `HIGH_PERCENT = 5.0`, `HIGH_LEAST_MV = 500.0`, `FLOOR_MARGIN_MV = 500.0`, `LIMIT_STEP_MV = 100.0`, `MOVED_PERCENT = 10.0`, `STEADY_PERCENT = 2.0`, `ABOVE_9V_MV = 9_900.0` (`f32`) | the stand's range, an arming's limits, a move, steadiness and the alarm |
+| `fn arming_refusal(supply_mv: f32) -> Option<String>` | motor.rs's arming refusal, `supply`: `<mv> mV: no supply` under 4 V, `<mv> mV is above the stand's 21000 mV` above 21 V; any voltage between arms, near a setting or not |
+| `fn high_limit_mv(rest_mv: f32) -> u32` | `supply_max_mv`, from the voltage at rest at arming: 5 % above it, at least 500 mV, rounded up to 100 mV |
+| `fn floor_mv(rest_mv: f32, current_ma: f32) -> f32`, `fn low_limit_mv(rest_mv: f32) -> u32` | the lower stop while driven, judged at each INA226 result's own current: the voltage at rest less 0.54 Ω × the current (a negative one as none) and 500 mV -- armed at 15.00 V, 14.50 V at no current, 13.96 V at 1 A, 12.88 V at 3 A, so 15 V turned to 12 V stops at once at any load; and `supply_min_mv`, that floor at no current rounded down to 100 mV, for `get` and the pages |
+| `fn above_9v(rest_mv: Option<f32>) -> bool` | the `above_9v` alarm: the voltage held at rest above 9.9 V |
+| `enum Level { Absent, Setting(u32), NearNone }`, `fn level(supply_mv: f32) -> Level` | what the supply is at a moment, for the switches' watch |
+| `struct Second { mean_mv, lowest_mv: f32 }`, `Second::steady(millivolts)`, `is_steady(self) -> bool`, `fn level_of(Second) -> Level` | the supply's last second as readings.rs gives it; steady when its lowest reading is within 2 % of its mean, so that a step still in it is never a voltage; and its level: a reading under 4 V the supply gone, whatever the mean, so that no outage leaves its dip in the mean to be taken for a level |
+| `fn within_steady(reference_mv: f32, millivolts: f32) -> bool`, `fn moved(kept_mv: f32, now_mv: f32) -> bool` | within 2 %, both edges in; more than 10 % from the kept voltage, either way -- every switch between adjacent settings, none of a charger's drift |
+| `fn steady_voltage(held_mv: Option<f32>, second: Option<Second>, newest_mv: Option<f32>) -> Option<f32>` | the voltage the supply holds steadily, for Start and Retry by id: the second's mean when the second is there and steady and motor.rs's voltage held at rest and the newest reading are each within 2 % of it, else none |
+| `fn kept_voltage_mv(voltage_mv: Option<u32>, setting_v: Option<u32>) -> Option<f32>` | the voltage an experiment's config.json keeps: `supply.voltage_mv`, or an older file's `setting_v` × 1000, whose 10 % is the setting's own band |
+| `fn resume_refusal(kept_mv: Option<f32>, now_mv: Option<f32>) -> Option<String>` | Retry by id's refusal while the supply's steady voltage has moved from the one the run kept, or there is none: the words, or none within 10 % or with none kept |
+| `fn rest_moved_words(from_mv: f32, to_mv: f32) -> String` | motor.rs's `supply` warning for a voltage held at rest that moved from the one before: `the supply at rest moved from 12030 mV to 9012 mV, the 9 V setting` |
 | `SwitchWatch::new()`, `observe(now_us, supply: Option<Second>, armed: bool)`, `showing(now_us) -> bool`, `held() -> Option<Level>` | the watch on the PD trigger's switches: a change between two levels held at rest puts their map on the screen |
-| `SettingGuard::new(setting_v: Option<u32>)`, `observe(now_us, supply: Option<Second>, driven: bool) -> Option<Moved>`, `setting_v() -> Option<u32>` | an experiment's setting and its guard: `Moved` in every pass the level held at rest is another setting or near none; the absence answers nothing; with no setting at Start, the first one held at rest is the experiment's |
-| `struct Moved { setting_v: u32, to: Level, supply_mv: Option<f32> }`, `words() -> String` | the supply off the setting, and in words: `its setting moved from 12 V to 9 V, 9012 mV at rest`, `it left its 12 V setting for 10520 mV at rest, near no setting` |
+| `VoltageGuard::new(voltage_mv: Option<f32>)`, `observe(now_us, supply: Option<Second>, driven: bool) -> Option<Moved>`, `voltage_mv() -> Option<f32>` | an experiment's voltage and its guard: a voltage held at rest -- steady seconds within 2 % of the first for a second, the latest one's mean -- `Moved` in every pass it is more than 10 % from the experiment's; the absence answers nothing and starts the hold again, as the INA226's silence and an unsteady second do; with no voltage at Start, the first held at rest is the experiment's |
+| `struct Moved { voltage_mv: f32, supply_mv: f32 }`, `words() -> String` | the supply moved from the experiment's voltage, and in words: `it moved from 12030 mV to 9012 mV at rest, the 9 V setting`, `it moved from 12030 mV to 10520 mV at rest, near no setting` |
 
 Tests: the bands' edges, 4.5 to 5.5 V and so on, and nothing between; no map for the board
 starting on a supply, the charger in, or the charger out and in again at any setting, an outage of
@@ -420,15 +434,22 @@ whose dip in the mean the second's lowest reading takes for the supply's going; 
 9 to 12 V shown from the second the new level has held, within 2 s of the switch, for exactly 30 s;
 the 12 V band crossed on the way from 9 to 15 V not held; near no setting a level of its own; no map
 for a sag while armed, and a change made while armed shown only REST_US and a held second after the
-disarm; a gap in the readings restarting the hold; each change starting the 30 s again. The
-guard: its own setting ending nothing, at rest or sagging under load; another setting answered
-1 to 2 s after the switch, near none too; nothing judged while driven nor for 2 s after, a sag
-that reads as another setting included; a switch turned while driven seen 3 s into the rest; the
-supply gone, and back at its setting, answering nothing, back at another answering; with no
-setting at Start, near none giving none and the first setting held at rest taken; a gap in the
-readings restarting the hold; short outages answering nothing; the words. A second's level, a
-reading under 4 V the supply gone; the steady setting only when all three agree; Retry by id's
-refusal and its words.
+disarm; a gap in the readings restarting the hold; each change starting the 30 s again. The limits:
+an arming at 3999, 4000, 21000 and 21001 mV and at 10.5 V, near no setting; the upper stop's 5 %
+and 500 mV least and its rounding up; the floor's worked numbers, a negative current as none, and
+15 V turned to 12 V under it at every current to 3 A; the floor at no current rounded down; the
+alarm above 9.9 V; the label. `moved` at the band's edges, between every two adjacent settings both
+ways, never for 1 %; steadiness at its edges. The guard: its own voltage ending nothing, at rest,
+under load or 9 % off at rest; a switch turned down answered 1.95 s after it, up 2.01 s; within 10 %
+nothing and beyond it an answer; an experiment at 10.5 V running and a move to 12 V answered;
+nothing judged while driven nor for 2 s after; a switch turned while driven seen 3 s into the rest;
+the supply gone, and back at its voltage, answering nothing, back at another answering; the supply
+gone, an unsteady second, a steady one outside the band and a gap in the readings each starting the
+hold again; the voltage held following the latest steady second; with no voltage at Start, the
+supply gone and a load giving none and the first voltage held at rest taken, near no setting too;
+short outages answering nothing; the words. A second's level, a reading under 4 V the supply gone;
+the steady voltage only when all three agree, at its edges; the kept voltage's fallback; Retry by
+id's refusal and its words, and an older experiment resuming exactly where its setting matched.
 
 ### src/window.rs (protocol.md, "Analysis", "Steps")
 
@@ -459,15 +480,15 @@ silence after's wake as read.
 | Item | Meaning |
 |---|---|
 | `STILL_US = 3_000_000`, `ZERO_US = 5_000_000`, `AFTER_COAST_US = 3_000_000`, `AFTER_DISARM_US = 3_000_000`, `WINDOW_DELAY_US = 50_000`, `SCREEN_WAIT_US = 500_000`, `PASS_SLACK_US = 20_000` (`i64`); `SPEED_CAP_SHARE: f32 = 1.03` | the steps' numbers, `AFTER_DISARM_US` the ESC idle before the silence after's page is asked for; a recording starts `SCREEN_WAIT_US` + `PASS_SLACK_US` + `WINDOW_DELAY_US` after its page is asked for, so that the first pass after a wait for a page never drawn still orders it on time |
-| `struct Begin { id, setup, parameters: RunParameters, vibration: bool, now_us, resume: Option<Progress>, stops: Vec<StopRecord>, weighed_mass_g: Option<f64>, room_noise: RoomNoiseRecord, supply_setting_v: Option<u32> }` | what Start hands the machine; `resume` for Retry by id: Arming, the interrupted sweep as its next attempt, no second silence -- or the silence first when none was kept, or the silence after when the last sweep was done, or done at once when that was kept too; `stops`, `weighed_mass_g` and `room_noise` what config.json holds already (none at Start, the setup's weighing, only the listen), so that the readers answer for the whole experiment: the silence after is compared with the silence read back, and a run found done but for its last writes keeps both silences, its floor worked again from them (to the last digit of levels kept to 0.001 dB); the listen is the last `listen` answered within 15 minutes of Start, and for Retry by id the one config.json held; `supply_setting_v` the setting the supply held steadily at Start (`supply::steady_setting`), or the one config.json held, which the run keeps |
+| `struct Begin { id, setup, parameters: RunParameters, vibration: bool, now_us, resume: Option<Progress>, stops: Vec<StopRecord>, weighed_mass_g: Option<f64>, room_noise: RoomNoiseRecord, supply_voltage_mv: Option<f32> }` | what Start hands the machine; `resume` for Retry by id: Arming, the interrupted sweep as its next attempt, no second silence -- or the silence first when none was kept, or the silence after when the last sweep was done, or done at once when that was kept too; `stops`, `weighed_mass_g` and `room_noise` what config.json holds already (none at Start, the setup's weighing, only the listen), so that the readers answer for the whole experiment: the silence after is compared with the silence read back, and a run found done but for its last writes keeps both silences, its floor worked again from them (to the last digit of levels kept to 0.001 dB); the listen is the last `listen` answered within 15 minutes of Start, and for Retry by id the one config.json held; `supply_voltage_mv` the voltage the supply held steadily at Start (`supply::steady_voltage`), or the one config.json held (`supply::kept_voltage_mv`), which the run keeps |
 | `fn inspection_needed(&[StopRecord]) -> bool` | a stop that needs an inspection not yet confirmed: Retry's and Retry by id's `inspection_needed` |
 | `fn may_have_turned(&Setup, &Progress) -> bool` | not a dry run, in a sweep, and not past the last: the motor may have been turning when the board reset, so Retry by id asks for the inspection whatever the stops say |
 | `Sequence::new(Begin)` | the experiment begins: the silence, or Arming when resumed with a silence kept, or the silence after when every sweep was done, or done at once when that was kept too |
-| `pass(&Observed) -> Vec<Order>` | one step forward; **the supply held a second at rest off the experiment's setting ends the run** in any step, waiting and the silence after included, as End does but with no stop of its own: the window in progress kept to its end and `aborted`, speed 0 when the motor may turn, `ended by the supply: <Moved::words>` (`ended by the supply in the silence after, every sweep run: ...` there) |
+| `pass(&Observed) -> Vec<Order>` | one step forward; **a voltage held a second at rest more than 10 % from the experiment's ends the run** in any step, waiting and the silence after included, as End does but with no stop of its own: the window in progress kept to its end and `aborted`, speed 0 when the motor may turn, `ended by the supply: <Moved::words>` (`ended by the supply in the silence after, every sweep run: ...` there) |
 | `retry(inspected: bool, now_us) -> Result<Vec<Order>, Refusal>` | `inspection_needed`, `busy` while the stopped recording is saved; `experiment_running` while running, `refused` once over; the silence first when none was kept |
 | `end(client: &str, now_us) -> Vec<Order>` | a client's stop first while running, then ended at once; the card held again before the writes; a turning motor disarmed once it has coasted to 0; in the silence after, `ended by <client> in the silence after, every sweep run` |
 | `trip(WatchRule, now_us) -> Result<Vec<Order>, Refusal>` | in a dwell, every consequence; `not_armed` otherwise |
-| `state()`, `config_state()`, `phase()`, `status(now_us) -> RunStatus`, `recording()`, `quiet()`, `progress()`, `stops() -> &[StopRecord]`, `microphones() -> &[Position]`, `banner()`, `weighed_mass_g() -> Option<f64>`, `setup() -> &Setup`, `id() -> &str`, `resumes_at() -> (u32, u32)`, `heartbeat_judged() -> bool`, `silence_dba() -> [Option<f64>; 3]`, `room() -> &[RoomNoise]`, `room_noise() -> RoomNoiseRecord`, `supply_setting_v() -> Option<u32>` | what the firmware reads back: config.json's `stops` (those `Begin` brought first), `microphones` (the positions still recorded), `weighed_mass_g` and `room_noise` among them; where a resumed run begins, for its `Resumption`: (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run, else its sweep and attempt; whether the heartbeat is judged, not in the silence after; the silence's levels and the room's comparison, once the silence after is kept |
+| `state()`, `config_state()`, `phase()`, `status(now_us) -> RunStatus`, `recording()`, `quiet()`, `progress()`, `stops() -> &[StopRecord]`, `microphones() -> &[Position]`, `banner()`, `weighed_mass_g() -> Option<f64>`, `setup() -> &Setup`, `id() -> &str`, `resumes_at() -> (u32, u32)`, `heartbeat_judged() -> bool`, `silence_dba() -> [Option<f64>; 3]`, `room() -> &[RoomNoise]`, `room_noise() -> RoomNoiseRecord`, `supply_voltage_mv() -> Option<f32>` | what the firmware reads back: config.json's `stops` (those `Begin` brought first), `microphones` (the positions still recorded), `weighed_mass_g`, `room_noise` and the experiment's voltage, `supply.voltage_mv`, among them; where a resumed run begins, for its `Resumption`: (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run, else its sweep and attempt; whether the heartbeat is judged, not in the silence after; the silence's levels and the room's comparison, once the silence after is kept |
 
 ### src/plant.rs (for the tests and the dry run)
 
@@ -490,15 +511,19 @@ them after the last sweep's zero after, resumed from what the card held with no 
 and no recording numbered twice, End (the motor disarmed once still, the card held again; in the
 silence after, every sweep run), the heartbeat (not judged in the silence after), a refused speed,
 a coast whose replies stop, the watch's samples at a dwell's two edges, a dwell's microphone of
-zeros, a page never drawn with passes off the half second's grid; the supply off its setting:
-ending the run in the silence (its recording kept, `aborted`; no arming; Retry refused), turned
-down at the arming before any speed or zero, while it waits (3 s after the last driven pass, the
-card held again), turned down in a dry run's dwell (speed 0, the dwell kept, disarmed once
-still), turned up there a `supply_high` stop of the bench's ESC first and the end from waiting
-(disarmed at once, the stop kept asking for its inspection), in the silence after (every sweep
-run), near none too; a whole run whose every driven pass sags near no setting done; a short
-outage's dip ending nothing; the first setting held at rest taken when Start had none; the supply
-gone and back ending nothing; every other run here at its own 9 V, the guard quiet; the silence
+zeros, a page never drawn with passes off the half second's grid; the supply moved from the
+experiment's voltage: ending the run in the silence (its recording kept, `aborted`; no arming;
+Retry refused), turned down at the arming before any speed or zero, while it waits (3 s after the
+last driven pass, the card held again), turned down in a dry run's dwell (speed 0, the dwell kept,
+disarmed once still), turned up there a `supply_high` stop of the bench's ESC first -- 9,500 mV
+armed at 9 V -- and the end from waiting (disarmed at once, the stop kept asking for its
+inspection), in the silence after (every sweep run), to a voltage near no setting too; 15 V turned
+to 12 V while driven a `supply_low` stop at once, the driver judging motor.rs's limits, then the
+end 3 s after the last driven pass; an experiment at 10.5 V, near no setting, running every sweep
+and ended by a move to 12 V in its silence after; a dry run at 10.5 V armed and run to its end; a
+whole run whose every driven pass sags 16 % done; a short outage's dip ending nothing; the first
+voltage held at rest taken when Start had none, near no setting too; the supply gone and back
+ending nothing; every other run here at its own 9 V, the guard quiet; the silence
 after: its page 3 s
 after the motor reads idle, a steady room's floor and no flag, a louder room flagged and warned,
 exactly 3 dB not flagged, a stop in it that makes no wait, a resumed run compared with the silence
@@ -558,16 +583,18 @@ and `is_word`.
 | `fn parse(&str) -> Result<Json, String>`, `is_number(&str) -> bool`, `number(&str) -> Json` | reading |
 | `fn member`, `position`, `upsert`, `object_member` | members by name |
 | `fn render(&[(String, Json)]) -> String`, `compact(&Json) -> String`, `quoted(&str) -> String` | writing |
-| `struct Supply { setting_v, start_mv, end_mv: Option<u32> }` | the supply at the start and the end |
+| `struct Supply { voltage_mv, setting_v, start_mv, end_mv: Option<u32> }` | the experiment's voltage in whole mV (an older file without it reads as none), its label, and the supply at the start and the end |
 | `struct Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors: Vec<String> }` | the sensors found at Start |
 | `struct Resumption { time_us: i64, sweep: u32, attempt: u32, stops: u32, clock: Option<Clock> }` | one Retry by id: the new boot's moment, where the resumed run began as `Sequence::resumes_at` answers it -- (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run -- the stops recorded before it, the new boot's clock; a row belongs to the last resumption at or before its sweep and attempt, the silence counting as sweep 0, attempt 0, and the silence after as the sweep after the last, attempt 0; a stop to the boot its place in `stops` says |
 | `struct ExperimentMembers { id, setup, state: ConfigState, firmware, room_temperature_c, started, finished, clock: Option<Clock>, resumptions: Vec<Resumption>, supply, weighed_mass_g: Option<f64>, strength_limit_rpm, speed_cap_rpm, stops: Vec<StopRecord>, progress, sensors, microphones: Vec<Position>, room_noise: RoomNoiseRecord }` | an experiment's own members |
-| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; three members a file written before them lacks read as it was: `direction` as `normal`, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
+| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; four members a file written before them lacks read as it was: `direction` as `normal`, `supply.voltage_mv` as none, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
 
 Tests: order kept, numbers kept as written, unknown members kept; the experiment's members written
 and read back, `resumptions`, `progress` and `room_noise` among them, a refused speed's stop as
-`speed_refused`; an older file without `silence_after_kept` or `room_noise`; the levels kept to a
-thousandth; a wrong `silence_after_kept` or `room_noise` named.
+`speed_refused`; the supply's member, `voltage_mv` first, near no setting with a `null` label, an
+older file without it read as none and its setting standing in, one not a whole number named; an
+older file without `silence_after_kept` or `room_noise`; the levels kept to a thousandth; a wrong
+`silence_after_kept` or `room_noise` named.
 
 ### src/banner.rs (protocol.md, "A stop")
 
@@ -585,12 +612,13 @@ speed refused inside a run say what motor.rs answered and ask for no inspection.
 | Caller | Calls |
 |---|---|
 | plan | points (`legs`) |
-| check | points, plan, strength, draft (`material`, `is_name`), sequence (`SPEED_CAP_SHARE`) |
+| check | points, plan, strength, draft (`material`, `is_name`), sequence (`SPEED_CAP_SHARE`), supply (`moved`, `MOVED_PERCENT`, for the base's voltage) |
 | draft | strength (`Material`) |
 | record | window (`six_significant_digits`), files (`csv_field`, `redact`) |
 | files | record (the column tables, for README.txt) |
 | json | may take draft's field names and ranges to check a setup it reads back |
-| sequence | points, plan (`remaining_s`), settle, turning, watch, window, record (`DwellLine::from_row`), files (`audio_path`, `vibration_path`), banner, supply (`SettingGuard`, `Moved`) |
+| sequence | points, plan (`remaining_s`), settle, turning, watch, window, record (`DwellLine::from_row`), files (`audio_path`, `vibration_path`), banner, supply (`VoltageGuard`, `Moved`) |
+| banner | supply (`STAND_MAX_MV`), for an arming refused for the supply |
 | tests/whole_run.rs | sequence, plant, and anything it checks a run against |
 
 ## What the crate proposes beside protocol.md
@@ -625,7 +653,9 @@ is made, with its reason.
 | **`experiment retry`** answers `experiment_running` while running, `refused` once over and `busy` while the stopped recording is saved, beside its row's `inspection_needed` | `Sequence::retry` |
 | **The telemetry line's `recording`**, which protocol.md never defines, counts recordings from 1, the silence the first, then each dwell, then the silence after; `-` outside a recording, a zero included: 7 at protocol.md's example (point 6 of sweep 1's up leg) | `Telemetry::recording`, `Sequence::recording` |
 | **The `save` phase**, while a settled point waits for the last dwell's files, and **the settle's 15 s counted from the ramp's end** | `Phase::Save`, settle.rs |
-| **A gap in the INA226's readings starts a level's second again**, for the switches' watch and an experiment's guard: a level holds only across readings | `SwitchWatch::observe`, `SettingGuard::observe` |
+| **A gap in the INA226's readings starts a level's or a voltage's second again**, for the switches' watch and an experiment's guard: a level or a voltage holds only across readings | `SwitchWatch::observe`, `VoltageGuard::observe` |
+| **A second is steady when its lowest reading is within 2 % of its mean**, and only steady seconds hold an experiment's voltage, so that a step in the supply is never taken for a voltage between the two | `Second::is_steady`, `VoltageGuard::observe`, `steady_voltage` |
+| **The charger's current at a voltage near no setting is the table's smallest**, config.json's `charger_current_ma` staying a table by setting (the firmware's config.rs) | -- |
 
 The Wi-Fi channel is not this crate's.
 

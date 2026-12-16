@@ -34,14 +34,13 @@
 //! an arming or a speed that motor.rs refuses inside a run, End while running, the `save` phase
 //! -- each rule here is a proposal, named where it is made.
 //!
-//! **Any step, waiting included: the supply off the experiment's setting ends the run**
+//! **Any step, waiting included: the supply moved from the experiment's voltage ends the run**
 //! (protocol.md, "The supply"). Each pass hands the supply's last second, its mean and its lowest
-//! reading, to the guard on the
-//! setting ([`SettingGuard`](crate::supply::SettingGuard)), the motor's `run` taken for a load: a
-//! level held a second at rest that is not the experiment's setting -- another setting, or near
-//! none, the trigger's switches turned -- ends the run as End does, but with no stop of its own,
-//! `event kind=ended` saying what the supply did. An experiment runs at one setting, so nothing
-//! waits for a Retry.
+//! reading, to the guard on the experiment's voltage
+//! ([`VoltageGuard`](crate::supply::VoltageGuard)), the motor's `run` taken for a load: a voltage
+//! held a second at rest more than 10 % from the experiment's -- the trigger's switches turned --
+//! ends the run as End does, but with no stop of its own, `event kind=ended` saying what the
+//! supply did. An experiment runs at one voltage, so nothing waits for a Retry.
 //!
 //! **Invariants the tests hold at every step**: no window opens unless the card is idle; no card
 //! order is given while a window is open; no dwell begins before the last save is home; a slow
@@ -85,7 +84,7 @@
 //! job has finished: web.rs counts its holders, so a hold and a release always pair.
 //!
 //! **The motor is disarmed only once it is still.** A run that ends with the motor turning -- End
-//! while running, a card that fails, the supply off its setting in a coast or in a dry run's
+//! while running, a card that fails, the supply moved in a coast or in a dry run's
 //! ramp, settle or dwell -- gives zero throttle, lets the motor coast to 0 with its
 //! frames still going, and disarms after, so that the ESC has had its zero throttle before the
 //! line goes quiet.
@@ -99,7 +98,7 @@ use crate::files;
 use crate::plan::{self, Plan};
 use crate::points::{self, Legs};
 use crate::settle::{SettleTest, SettleVerdict};
-use crate::supply::{Moved, SettingGuard};
+use crate::supply::{Moved, VoltageGuard};
 use crate::turning::{TurnReason, Turning};
 use crate::types::{
     ConfigState, Direction, DwellLine, EventKind, Excursions, ExperimentState, Fired, Flag, Flags,
@@ -162,7 +161,7 @@ const SECOND_US: i64 = 1_000_000;
 ///
 /// **What config.json holds already comes in too**, so that the machine's readers --
 /// [`Sequence::stops`], [`Sequence::weighed_mass_g`], [`Sequence::room_noise`],
-/// [`Sequence::supply_setting_v`] -- answer for the whole experiment and a config.json written
+/// [`Sequence::supply_voltage_mv`] -- answer for the whole experiment and a config.json written
 /// from them loses nothing. For Retry by id the
 /// firmware reads them back with
 /// [`json::read_experiment`](crate::json::read_experiment), and gives `parameters.microphones`
@@ -194,13 +193,15 @@ pub struct Begin {
     /// floor is worked from the levels, kept to 0.001 dB, so it may differ from the first boot's
     /// in that last digit.
     pub room_noise: RoomNoiseRecord,
-    /// **The experiment's supply setting**, in volts, config.json's `supply.setting_v`: at Start
-    /// the setting the supply holds steadily ([`steady_setting`](crate::supply::steady_setting):
-    /// motor.rs's setting held at rest, the second's level and the newest reading all agreeing),
-    /// `None` when they do not -- a switch just turned, an outage in the second, or no setting; for
-    /// Retry by id the one read back. The supply held at rest at another level ends the run (protocol.md, "The
-    /// supply"); unknown, the first setting it holds at rest is the experiment's.
-    pub supply_setting_v: Option<u32>,
+    /// **The experiment's voltage**, in mV, config.json's `supply.voltage_mv`: at Start the
+    /// voltage the supply holds steadily ([`steady_voltage`](crate::supply::steady_voltage): the
+    /// second steady, and motor.rs's voltage held at rest and the newest reading both within 2 %
+    /// of its mean), `None` when it does not -- a switch just turned, an outage in the second; for
+    /// Retry by id the one read back, or an older config.json's `setting_v` × 1000
+    /// ([`kept_voltage_mv`](crate::supply::kept_voltage_mv)). The supply held at rest more than
+    /// 10 % from it ends the run (protocol.md, "The supply"); unknown, the first voltage it holds
+    /// at rest is the experiment's.
+    pub supply_voltage_mv: Option<f32>,
 }
 
 /// **Whether Retry must first hear `inspected=yes`**: a stop among `stops` that needs an
@@ -441,7 +442,7 @@ enum Step {
     /// The silence after kept, or a resumed run found with nothing left to run: `event
     /// kind=done`, config.json, the flush and the marker ordered at once.
     Done,
-    /// **After `experiment end`, a card failure or the supply off its setting**: `written` once
+    /// **After `experiment end`, a card failure or the supply moved**: `written` once
     /// config.json, the flush and the
     /// marker are ordered; `coasting` while a motor given zero throttle as the run ended coasts to
     /// a stop, its disarming waiting for 3 s at 0 counted from the moment held, as a turn's are.
@@ -554,8 +555,8 @@ pub struct Sequence {
     card_held: bool,
     /// A card write failed or the card filled: the run ends after the window in progress.
     card_failed: bool,
-    /// **The experiment's setting, and the guard that ends the run when the supply leaves it**.
-    supply: SettingGuard,
+    /// **The experiment's voltage, and the guard that ends the run when the supply moves from it**.
+    supply: VoltageGuard,
     /// Whether the first pass has been made.
     started: bool,
     /// The last dwell's line, for the recording page.
@@ -589,7 +590,7 @@ impl Sequence {
         };
         let turning = Turning::new(&begin.parameters);
         let watch = Watch::new(&begin.parameters, begin.setup.kind);
-        let supply = SettingGuard::new(begin.supply_setting_v);
+        let supply = VoltageGuard::new(begin.supply_voltage_mv);
         let microphones = begin.parameters.positions();
         let sweep_planned = (legs.up.len() + legs.down.len()) as u32;
         // Retry by id: the interrupted sweep from its start as its next attempt, without a second
@@ -1119,10 +1120,11 @@ impl Sequence {
         self.weighed_mass_g
     }
 
-    /// **The experiment's supply setting**, in volts, config.json's `supply.setting_v`: Start's,
-    /// or, when Start had none, the first the supply held at rest after.
-    pub fn supply_setting_v(&self) -> Option<u32> {
-        self.supply.setting_v()
+    /// **The experiment's voltage**, in mV, config.json's `supply.voltage_mv`: Start's, or, when
+    /// Start had none, the first the supply held at rest after. Its `setting_v` is the label of
+    /// it, the setting it is within 10 % of, if any.
+    pub fn supply_voltage_mv(&self) -> Option<f32> {
+        self.supply.voltage_mv()
     }
 
     /// The setup it runs.
@@ -1280,11 +1282,11 @@ impl Sequence {
         }
     }
 
-    /// **The supply off the experiment's setting** (protocol.md, "The supply"): held a second at
-    /// rest at another level -- another setting, or near none: the trigger's switches turned --
-    /// it ends the run at once, in any step, waiting included, the silence after too. At rest is
-    /// the motor not `run`, its throttle zero for two seconds: under load the voltage sags. Done
-    /// or ended, nothing is left to end.
+    /// **The supply moved from the experiment's voltage** (protocol.md, "The supply"): a voltage
+    /// held a second at rest more than 10 % from it -- the trigger's switches turned -- ends the
+    /// run at once, in any step, waiting included, the silence after too. At rest is the motor not
+    /// `run`, its throttle zero for two seconds: under load the voltage sags. Done or ended,
+    /// nothing is left to end.
     fn supply_moved(&mut self, observed: &Observed, orders: &mut Vec<Order>) {
         // The throttle is above zero only in `run`: armed at zero throttle, as through a whole
         // dry run, stopped or disarmed, the ESC draws next to nothing.
@@ -2169,7 +2171,7 @@ impl Sequence {
         self.end_now("the card failed".to_string(), coast_from_us, orders)
     }
 
-    /// **The run ended by the supply leaving its setting** ([`Sequence::supply_moved`]), as End
+    /// **The run ended by the supply moving from its voltage** ([`Sequence::supply_moved`]), as End
     /// ends it but with no stop of its own, a real run's motor having had zero throttle two
     /// seconds and more: the window in progress kept to its end and flagged `aborted`, as a stop
     /// keeps it; speed 0 when the motor may be turning -- a dry run's simulated one, or a coast --

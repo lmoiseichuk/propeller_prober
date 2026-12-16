@@ -311,12 +311,12 @@ function runTests() {
   check("run: an end in words, with the stand's own; nothing for a run", [
     outcomeWords("done", "-", "-"),
     outcomeWords("ended", BANNER, "the card failed"),
-    outcomeWords("ended", "-", "ended by the supply: its setting moved from 12 V to 9 V, 9012 mV at rest"),
+    outcomeWords("ended", "-", "ended by the supply: it moved from 12030 mV to 9012 mV at rest, the 9 V setting"),
     outcomeWords("running", "-", "-"),
   ], [
     "Every sweep ran to its end.",
-    `It ended early: by End, by a card that failed, by the supply leaving its setting, or after its silence, real runs being off. The stand said: the card failed. Its last stop: ${BANNER}`,
-    "It ended early: by End, by a card that failed, by the supply leaving its setting, or after its silence, real runs being off. The stand said: ended by the supply: its setting moved from 12 V to 9 V, 9012 mV at rest.",
+    `It ended early: by End, by a card that failed, by the supply moving from its voltage, or after its silence, real runs being off. The stand said: the card failed. Its last stop: ${BANNER}`,
+    "It ended early: by End, by a card that failed, by the supply moving from its voltage, or after its silence, real runs being off. The stand said: ended by the supply: it moved from 12030 mV to 9012 mV at rest, the 9 V setting.",
     "",
   ]);
   check("run: what a confirmation says", [confirmWords("retry", "waiting", false, false), confirmWords("retry", "interrupted", true, false), confirmWords("retry", "waiting", false, true), confirmWords("retry", "interrupted", false, false), confirmWords("retry", "interrupted", false, true)], [

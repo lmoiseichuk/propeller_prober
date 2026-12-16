@@ -197,8 +197,8 @@ fn an_arming_that_failed_says_what_the_esc_answered() {
     };
     assert_eq!(
         banner::banner(&supply),
-        "The ESC did not arm: the supply's voltage matched no setting, sweep 2. Nothing turned, \
-         so no inspection is needed."
+        "The ESC did not arm: the supply was not read, not there, or above the stand's \
+         21,000 mV, sweep 2. Nothing turned, so no inspection is needed."
     );
     let other = BannerFacts {
         why: WaitReason::NotArmed {

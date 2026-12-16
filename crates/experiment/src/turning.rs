@@ -65,10 +65,11 @@ impl TurnReason {
 
 /// **The soft limit, in W**, at a mean voltage of `voltage_v`.
 ///
-/// The charger's power is its current at the setting times the voltage the dwell measured, not
-/// the setting's nominal one (protocol.md, "The range rule"): a charger that sags under load has
-/// less to give. The cap keeps the soft limit under the hard one, so that the climb turns before
-/// `power_high` would stop the motor.
+/// The charger's power is its current -- `charger_current_ma`, from its label at the setting the
+/// voltage at rest is near -- times the voltage the dwell measured, not a setting's nominal one
+/// (protocol.md, "The range rule"): a charger that sags under load has less to give. The cap
+/// keeps the soft limit under the hard one, so that the climb turns before `power_high` would
+/// stop the motor.
 pub fn soft_limit_w(parameters: &RunParameters, voltage_v: f64) -> f64 {
     let charger_power_w = parameters.charger_current_ma as f64 * voltage_v / 1000.0;
     let soft_w = parameters.power_soft_percent as f64 * charger_power_w / 100.0;

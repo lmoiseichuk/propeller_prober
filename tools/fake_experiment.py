@@ -1036,7 +1036,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "started": iso_time(setup, 0),
         "finished": iso_time(setup, duration_s),
         "clock": {"set_time_us": START_US, "unix_ms": unix_ms, "utc_offset_min": setup.utc_offset_min, "by": "browser1"},
-        "supply": {"setting_v": 9, "start_mv": 8986, "end_mv": 8979},
+        "supply": {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": 8979},
         "propeller": propeller,
         "sweep": {"start_rpm": setup.start_rpm, "top_rpm": setup.top_rpm, "step_up_rpm": setup.step_up_rpm,
                   "step_down_rpm": setup.step_down_rpm, "down_offset_rpm": setup.down_offset_rpm,

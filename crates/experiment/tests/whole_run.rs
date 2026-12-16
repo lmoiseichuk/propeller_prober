@@ -203,7 +203,7 @@ impl Bench {
     fn begin(setup: Setup, parameters: RunParameters, resume: Option<Progress>) -> Bench {
         Bench::begun(Begin {
             id: ID.to_string(),
-            supply_setting_v: Some(9),
+            supply_voltage_mv: Some(9_000.0),
             setup,
             parameters,
             vibration: true,
@@ -227,7 +227,7 @@ impl Bench {
         }
         Bench::begun(Begin {
             id: ID.to_string(),
-            supply_setting_v: Some(9),
+            supply_voltage_mv: Some(9_000.0),
             setup,
             parameters: RunParameters {
                 microphones,
@@ -482,8 +482,8 @@ impl Bench {
             screen_drawn,
             sound_blocks,
             room,
-            // The supply the records read, 9 V, steady: the guard on the run's 9 V setting stays
-            // quiet through every run here, resets and Retry by id among them.
+            // The supply the records read, 9 V, steady: the guard on the run's 9 V stays quiet
+            // through every run here, resets and Retry by id among them.
             supply: Some(experiment::supply::Second::steady(
                 BUS_RAW_AT_9_V as f32 * 0.00125 * 1000.0,
             )),
@@ -1834,12 +1834,20 @@ fn a_pushing_propeller_is_warned_of_once_and_the_run_goes_on() {
     bench.run_to_the_end();
     let mut pushing = Vec::new();
     for (_, order) in &bench.orders {
-        if let Order::Warning { code: "pushing", text } = order {
+        if let Order::Warning {
+            code: "pushing",
+            text,
+        } = order
+        {
             pushing.push(text.clone());
         }
     }
     assert_eq!(pushing.len(), 1, "{pushing:?}");
-    assert!(pushing[0].starts_with("the propeller pushes: -"), "{}", pushing[0]);
+    assert!(
+        pushing[0].starts_with("the propeller pushes: -"),
+        "{}",
+        pushing[0]
+    );
     assert!(pushing[0].contains("counter-clockwise"), "{}", pushing[0]);
     assert!(bench.event_kinds().contains(&EventKind::Done));
 
@@ -1847,7 +1855,16 @@ fn a_pushing_propeller_is_warned_of_once_and_the_run_goes_on() {
     let mut lifting = Bench::new(short_setup(), fixtures::calibrated());
     lifting.run_to_the_end();
     for (_, order) in &lifting.orders {
-        assert!(!matches!(order, Order::Warning { code: "pushing", .. }), "{order:?}");
+        assert!(
+            !matches!(
+                order,
+                Order::Warning {
+                    code: "pushing",
+                    ..
+                }
+            ),
+            "{order:?}"
+        );
     }
 }
 
@@ -2218,6 +2235,7 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
         clock: Some(clock),
         resumptions: Vec::new(),
         supply: Supply {
+            voltage_mv: Some(8986),
             setting_v: Some(9),
             start_mv: Some(8986),
             end_mv: Some(8990),
@@ -2867,7 +2885,7 @@ fn a_resumed_silence_after_is_compared_with_the_silence_read_back() {
     };
     let mut first = Bench::begun(Begin {
         id: ID.to_string(),
-        supply_setting_v: Some(9),
+        supply_voltage_mv: Some(9_000.0),
         setup: short_setup(),
         parameters: fixtures::calibrated(),
         vibration: true,

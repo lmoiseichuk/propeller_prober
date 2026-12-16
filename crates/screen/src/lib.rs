@@ -224,8 +224,9 @@ pub enum Page<'a> {
     BootHeld { seconds_left: u32 },
 }
 
-/// **What the screen shows**: a page, and whether the supply is above 9 V, which puts the amber
-/// band over every page (pages/alarm.rs).
+/// **What the screen shows**: a page, and whether the supply is above 9 V -- the voltage held at
+/// rest above 9.9 V, as the firmware judges it -- which puts the amber band over every page
+/// (pages/alarm.rs).
 #[derive(Clone, Copy, Debug)]
 pub struct Screen<'a> {
     pub page: Page<'a>,

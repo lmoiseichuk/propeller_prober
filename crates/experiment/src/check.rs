@@ -12,10 +12,10 @@
 //! **Warned:** a top above `supply_top_rpm`; a start below 1.2 times the motor's lowest steady
 //! speed; a point whose rotation frequency, or one of its first three blade-passing harmonics, is
 //! within 5 % of a mode of the stand; a base whose conditions differ -- the date by over 30 days,
-//! the room temperature by over 5 °C when both were measured or typed, the supply setting, the
-//! firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a microphone reading only
-//! zeros; the SDP810, the vibration sensor or a room sensor not answering; a weighed mass under
-//! −0.5 g or over 20 g, over 0.5 g in a baseline or under 0.3 g with a propeller.
+//! the room temperature by over 5 °C when both were measured or typed, the supply's voltage at rest
+//! by over 10 %, the firmware, `pole_pairs`, kv, the ESC's settings and its RPM range; a microphone
+//! reading only zeros; the SDP810, the vibration sensor or a room sensor not answering; a weighed
+//! mass under −0.5 g or over 20 g, over 0.5 g in a baseline or under 0.3 g with a propeller.
 //!
 //! **A dry run** -- a rehearsal in which the motor never turns, proposed beside protocol.md --
 //! **waives two refusals, each then a note**: the calibration and `pole_pairs`, which bring-up
@@ -47,6 +47,7 @@ use crate::plan::{self, Plan};
 use crate::points::{self, Legs};
 use crate::sequence::SPEED_CAP_SHARE;
 use crate::strength;
+use crate::supply;
 use crate::types::{Kind, Position, Refusal, RunParameters, Setup};
 
 /// The highest top a baseline may climb to: the highest a planned propeller uses.
@@ -124,14 +125,17 @@ impl Finding {
 }
 
 /// **The conditions an experiment ran in**, today's and the base's, compared field by field: the
-/// date as the wall clock's milliseconds, the room's temperature, the supply's setting, the
+/// date as the wall clock's milliseconds, the room's temperature, the supply's voltage at rest, the
 /// firmware, `pole_pairs`, kv, the ESC's settings and its RPM range, as config.json words them.
 /// `None` where it was not known; an unknown value is never a difference.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Conditions {
     pub date_unix_ms: Option<i64>,
     pub room_temperature_c: Option<f32>,
-    pub supply_setting_v: Option<u32>,
+    /// **The supply's voltage at rest**, in mV: today's, the voltage the firmware's motor.rs holds
+    /// at rest; the base's, the experiment's voltage its config.json keeps -- `supply.voltage_mv`,
+    /// or an older one's `setting_v` × 1000 ([`supply::kept_voltage_mv`]).
+    pub supply_rest_mv: Option<f32>,
     pub firmware: Option<String>,
     pub pole_pairs: Option<u32>,
     pub kv: Option<f32>,
@@ -358,20 +362,21 @@ pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limit
         Some(mass_g) if mass_g > 0.0 => mass_g as f64,
         _ => 0.0,
     };
-    let (range_thrust_g, force_thrust_g, range_push_g, force_push_g) = match parameters.moving_mass_g {
-        Some(moving_mass_g) => {
-            let moving_mass_g = moving_mass_g as f64;
-            let range_g = share_of_rating_g(parameters.range_percent, parameters);
-            let force_g = share_of_rating_g(parameters.force_limit_percent, parameters);
-            (
-                Some(range_g + moving_mass_g),
-                Some(force_g + moving_mass_g),
-                Some(-(range_g - moving_mass_g - propeller_g)),
-                Some(-(force_g - moving_mass_g - propeller_g)),
-            )
-        }
-        None => (None, None, None, None),
-    };
+    let (range_thrust_g, force_thrust_g, range_push_g, force_push_g) =
+        match parameters.moving_mass_g {
+            Some(moving_mass_g) => {
+                let moving_mass_g = moving_mass_g as f64;
+                let range_g = share_of_rating_g(parameters.range_percent, parameters);
+                let force_g = share_of_rating_g(parameters.force_limit_percent, parameters);
+                (
+                    Some(range_g + moving_mass_g),
+                    Some(force_g + moving_mass_g),
+                    Some(-(range_g - moving_mass_g - propeller_g)),
+                    Some(-(force_g - moving_mass_g - propeller_g)),
+                )
+            }
+            None => (None, None, None, None),
+        };
     Limits {
         supply_top_rpm: board.supply_top_rpm,
         strength_limit_rpm,
@@ -785,13 +790,23 @@ fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
         }
     }
 
-    differs(
-        "base_supply",
-        "the supply's setting, in V,",
-        &today.supply_setting_v,
-        &base.supply_setting_v,
-        findings,
-    );
+    // The supply's voltage at rest, over 10 % from the base's: another setting of the trigger's,
+    // or a charger that gives another voltage. A charger's drift, well under 1 %, is no
+    // difference, so the two are compared as an experiment's guard compares them, not for
+    // equality.
+    if let (Some(today_mv), Some(base_mv)) = (today.supply_rest_mv, base.supply_rest_mv) {
+        if supply::moved(base_mv, today_mv) {
+            findings.push(warning(
+                "base_supply",
+                format!(
+                    "the supply is at {} mV today and was {} mV at the base, over {} % apart",
+                    whole(today_mv),
+                    whole(base_mv),
+                    whole(supply::MOVED_PERCENT)
+                ),
+            ));
+        }
+    }
     differs(
         "base_firmware",
         "the firmware",

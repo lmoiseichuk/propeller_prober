@@ -176,13 +176,13 @@ pub const RULES: &[Rule] = &[
         name: "supply_max_mv",
         takes: Takes::Whole(1000, 25_000),
         disarmed: false,
-        about: "The highest supply voltage allowed, in millivolts; above it the motor stops. Set by the board from the supply setting at every arm.",
+        about: "The highest supply voltage allowed, in millivolts; above it the motor stops. Set by the board at every arm from the voltage at rest then: 5 % above it, at least 500 mV, rounded up to 100 mV.",
     },
     Rule {
         name: "supply_min_mv",
-        takes: Takes::Whole(0, 25_000),
+        takes: Takes::Board,
         disarmed: false,
-        about: "The lowest supply voltage allowed while the throttle is up, in millivolts; below it the motor stops. Set by the board from the supply setting at every arm.",
+        about: "The lower stop at no current, in millivolts, worked out by the board at every arm: the voltage at rest then less 500 mV, rounded down to 100 mV. While the throttle is up the motor stops below the voltage at rest less 500 mV and 0.54 ohm x each INA226 reading's own current. Shown, not set by hand.",
     },
     Rule {
         name: "current_max_ma",
@@ -521,7 +521,6 @@ impl Parameters {
             "power_soft_percent" => self.power_soft_percent = take_real(text)?,
             "power_hard_limit_w" => self.power_hard_limit_w = take_real(text)?,
             "supply_max_mv" => self.supply_max_mv = take_whole(text)?,
-            "supply_min_mv" => self.supply_min_mv = take_whole(text)?,
             "current_max_ma" => self.current_max_ma = take_whole(text)?,
             "charger_current_ma" => self.charger_current_ma = take_whole(text)?,
             "heartbeat_usb_ms" => self.heartbeat_usb_ms = take_whole(text)?,
@@ -548,7 +547,7 @@ impl Parameters {
             "watch_sound_ms" => self.watch_sound_ms = take_whole(text)?,
             "watch_speed_percent" => self.watch_speed_percent = take_real(text)?,
             "watch_speed_ms" => self.watch_speed_ms = take_whole(text)?,
-            "throttle_max" | "feed_forward" => {
+            "throttle_max" | "feed_forward" | "supply_min_mv" => {
                 return Err(("bad_argument", format!("{name} is set by the board, at arm")));
             }
             _ => return Err(("bad_argument", format!("no parameter {name}"))),

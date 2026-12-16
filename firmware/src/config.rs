@@ -41,6 +41,10 @@ use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 
+// The settings' match within 10 %, the same the screen and the label use (crates/experiment's
+// supply.rs): `charger_current_ma` is a table by setting.
+use experiment::supply::matching_setting;
+
 use crate::drivers::card;
 use crate::parameters::Parameters;
 
@@ -265,6 +269,50 @@ impl Config {
             },
             _ => None,
         }
+    }
+
+    /// **The charger's current at the supply's voltage at rest**
+    /// (protocol.md, "The supply"), from `charger_current_ma`, which stays a
+    /// table by setting, as a charger's label gives it: the entry of the
+    /// setting the voltage is within 10 % of, if the file has one; else the
+    /// smallest entry of the table -- a voltage near no setting is a charger
+    /// the label does not describe, and the smallest current is the safe one
+    /// -- else `None`, and the parameter keeps its value, as before.
+    pub fn charger_current_ma_at_rest(&self, rest_mv: f32) -> Option<u32> {
+        let matched = match matching_setting(rest_mv) {
+            Some(setting_v) => self.charger_current_ma(setting_v),
+            None => None,
+        };
+        match matched {
+            Some(current_ma) => Some(current_ma),
+            None => self.smallest_charger_current_ma(),
+        }
+    }
+
+    /// **The smallest whole number in `charger_current_ma`**, whatever its
+    /// setting; `None` when the file has none. A search kept as a running
+    /// least: each entry that parses as a whole number is compared with the
+    /// least so far.
+    fn smallest_charger_current_ma(&self) -> Option<u32> {
+        let section = match member(&self.top, "charger_current_ma") {
+            Some(Json::Object(section)) => section,
+            _ => return None,
+        };
+        let mut smallest: Option<u32> = None;
+        for (_setting, value) in section {
+            let current_ma = match value {
+                Json::Number(text) => match text.parse::<u32>() {
+                    Ok(current_ma) => current_ma,
+                    Err(_) => continue,
+                },
+                _ => continue,
+            };
+            smallest = match smallest {
+                Some(least) if least <= current_ma => Some(least),
+                _ => Some(current_ma),
+            };
+        }
+        smallest
     }
 
     /// **The motor's lowest steady speed**, config.json's

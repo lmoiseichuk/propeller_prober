@@ -19,8 +19,8 @@
 //! ```
 //!
 //! **What is not known says so.** No supply reading is "-" in place of the volts; a voltage that
-//! matches no setting is "none" in amber, as `arm` would refuse it; no card is "no card" in amber;
-//! the Wi-Fi off is "Wi-Fi off".
+//! matches no setting is "none" in amber, a charger the trigger's guide does not describe; no card
+//! is "no card" in amber; the Wi-Fi off is "Wi-Fi off".
 
 use embedded_graphics::primitives::Rectangle;
 

@@ -72,12 +72,13 @@
 //! stays held from Start until the run's last file is closed**, waiting included: one rule, the
 //! experiment owns the card while it runs or waits, and no download beside a stopped run.
 //!
-//! **The supply's setting is the run's** (protocol.md, "The supply"): the step machine keeps
-//! the one the supply held steadily at Start (the crate's `supply::steady_setting`), or the one
-//! Retry by id read back -- refused while the supply holds steadily another (journal.rs) --
-//! reads the supply's last second at every pass, and ends the run when the supply holds another
-//! level at rest, the trigger's switches turned (the crate's `supply::SettingGuard`);
-//! config.json's `supply.setting_v` is its.
+//! **The supply's voltage is the run's** (protocol.md, "The supply"): the step machine keeps
+//! the voltage the supply held steadily at Start (the crate's `supply::steady_voltage`), or the
+//! one Retry by id read back -- refused while the supply holds none steadily, or one more than
+//! 10 % from it (journal.rs) -- reads the supply's last second at every pass, and ends the run
+//! when the supply holds at rest a voltage more than 10 % from it, the trigger's switches turned
+//! (the crate's `supply::VoltageGuard`); config.json's `supply.voltage_mv` is its, and
+//! `supply.setting_v` its label, the setting it is within 10 % of.
 //!
 //! **The experiment's state** -- `idle`, `running`, `waiting`, `done`, `ended`, and `interrupted`
 //! after a boot that recovered one -- is read by `experiment state`, the `experiment` and
@@ -218,8 +219,9 @@ pub struct Context<'a> {
     /// east of UTC; and the same `time` line as config.json's `clock` dates it.
     pub wall: Option<(i64, i32)>,
     pub clock: Option<Clock>,
-    /// The supply's setting, matched at rest.
-    pub supply_setting_v: Option<u32>,
+    /// The supply's voltage held at rest, in mV (motor.rs's `rest_mv`): Start's steady voltage
+    /// and the check's comparison with a base read it.
+    pub supply_rest_mv: Option<f32>,
     /// The propeller as the cell weighs it.
     pub weighed_mass_g: Option<f32>,
     /// Whether the ESC is armed: the silence needs it unarmed.
@@ -250,13 +252,14 @@ pub struct Live<'a> {
     pub config: &'a Config,
     /// The supply over the last second, in mV: config.json's at the end.
     pub supply_mv: Option<f32>,
-    /// The supply's last second, its mean and its lowest: the guard on the experiment's setting
-    /// reads it (the crate's `supply::SettingGuard`).
+    /// The supply's last second, its mean and its lowest: the guard on the experiment's voltage
+    /// reads it (the crate's `supply::VoltageGuard`).
     pub supply_second: Option<Second>,
     /// The room's air as last read, with its count of reads.
     pub room: Room,
-    /// The supply's setting, for the band above 9 V on the run's pages and the charger's current.
-    pub setting_v: Option<u32>,
+    /// The supply's voltage held at rest, in mV (motor.rs's `rest_mv`), for the band above 9 V on
+    /// the run's pages and the charger's current at an arming.
+    pub rest_mv: Option<f32>,
 }
 
 /// **The experiment as the board holds it**: the draft, a `set` waiting for its base's numbers,
@@ -306,8 +309,8 @@ struct BaseRead {
 /// that dates it and this boot's, which dates what this boot writes -- the same at Start, the new
 /// boot's after Retry by id -- its start, the room's temperature and the supply's voltage then,
 /// the propeller's strength limit, the speed cap, the sensors found, and each Retry by id's boot.
-/// The supply's setting is the step machine's, which ends the run when the supply leaves it and
-/// learns it when Start had none (the crate's `supply::SettingGuard`).
+/// The supply's voltage is the step machine's, which ends the run when the supply moves from it
+/// and learns it when Start had none (the crate's `supply::VoltageGuard`).
 #[derive(Clone)]
 struct Facts {
     clock: Clock,
@@ -907,8 +910,9 @@ impl Sequencer {
             // silence after's, when it was kept, so that a run found done but for its last writes
             // keeps them and their floor.
             room_noise: members.room_noise,
-            // The setting it ran at: the supply held at rest at another ends it at once.
-            supply_setting_v: members.supply.setting_v,
+            // The voltage it ran at -- an older config.json's setting × 1000 -- which a voltage
+            // held at rest more than 10 % from it ends at once.
+            supply_voltage_mv: supply::kept_voltage_mv(members.supply.voltage_mv, members.supply.setting_v),
         };
         let sequence = Box::new(Sequence::new(begin));
         // Where the resumed run begins, asked before its first pass, as config.json's
@@ -1195,11 +1199,12 @@ impl Sequencer {
                 silence_after_dba: [None; 3],
                 floor_dba: [None; 3],
             },
-            // The setting the supply holds steadily now, motor.rs's at rest with the second and
-            // the newest reading agreeing: the run keeps it, and ends when the supply holds
-            // another at rest. A switch turned just before Start gives none, and the run takes
-            // the first setting the supply then holds at rest.
-            supply_setting_v: supply::steady_setting(context.supply_setting_v, supply_second, newest_mv),
+            // The voltage the supply holds steadily now -- the second steady, motor.rs's voltage
+            // at rest and the newest reading within 2 % of its mean -- near a setting or not: the
+            // run keeps it, and ends when the supply holds one more than 10 % from it at rest. A
+            // switch turned just before Start gives none, and the run takes the first voltage
+            // the supply then holds at rest.
+            supply_voltage_mv: supply::steady_voltage(context.supply_rest_mv, supply_second, newest_mv),
         };
         let sequence = Box::new(Sequence::new(begin));
         let device = Device {
@@ -1430,14 +1435,15 @@ impl Sequencer {
             refuse("retry", "busy", "a download from the card runs: retry once it has ended");
             return;
         }
-        // The setting the supply holds steadily now: the job refuses a run kept at another (the
-        // crate's `supply::resume_refusal`), which would not go on there.
-        let supply_now_v = {
+        // The voltage the supply holds steadily now: the job refuses a run kept at one more than
+        // 10 % from it, or with none held steadily (the crate's `supply::resume_refusal`), which
+        // would not go on there.
+        let supply_now_mv = {
             let shared = readings::lock();
-            supply::steady_setting(context.supply_setting_v, shared.supply_second(lines::now_us()), shared.newest_supply_mv())
+            supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv())
         };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
-        match self.journal.resume(id, inspected, supply_now_v, gate.clone(), Some(jobs)) {
+        match self.journal.resume(id, inspected, supply_now_mv, gate.clone(), Some(jobs)) {
             Some(answer) => {
                 self.resuming = Some(Resuming {
                     inspected,
@@ -1736,7 +1742,7 @@ impl Run {
             // INA226 results, its speed rule the speed above.
             sound_blocks: Vec::new(),
             room,
-            // The supply's last second: the guard on the experiment's setting reads it.
+            // The supply's last second: the guard on the experiment's voltage reads it.
             supply: live.supply_second,
         }
     }
@@ -1811,9 +1817,10 @@ impl Run {
     /// that refuses it while real runs are off. Refused at once, the refusal is the step machine's
     /// `arm_failed` in the next pass; one that fails later comes through the motor's count.
     fn arm(&mut self, speed_cap_rpm: f32, direction: Direction, live: &mut Live) {
-        // The charger's current at the setting matched at rest, as `arm` takes it from config.json.
-        let charger_current_ma = match live.setting_v {
-            Some(setting_v) => live.config.charger_current_ma(setting_v),
+        // The charger's current at the voltage held at rest, as `arm` takes it from config.json:
+        // its setting's entry, else the table's smallest; none while no voltage is held.
+        let charger_current_ma = match live.rest_mv {
+            Some(rest_mv) => live.config.charger_current_ma_at_rest(rest_mv),
             None => None,
         };
         let armed = match self.dry_run {
@@ -1880,7 +1887,7 @@ impl Run {
                     target_rpm,
                     window_ends: time_of_day(&self.facts.boot_clock, window.end_us),
                     last_result,
-                    setting_v: live.setting_v,
+                    rest_mv: live.rest_mv,
                 };
                 let number = display::show(Shown::Recording(shown.clone()));
                 self.page = Some(RunPage::Recording(number, shown));
@@ -1890,7 +1897,7 @@ impl Run {
                 self.redraw = true;
             }
             Page::Stopped { banner } => {
-                let shown = StoppedShown { banner, setting_v: live.setting_v };
+                let shown = StoppedShown { banner, rest_mv: live.rest_mv };
                 display::show(Shown::Stopped(shown.clone()));
                 self.page = Some(RunPage::Stopped(shown));
             }
@@ -1937,7 +1944,7 @@ impl Run {
             watch_rule,
             watch_percent: status.watch_percent,
             progress: self.progress(&status),
-            setting_v: None,
+            rest_mv: None,
         }
     }
 
@@ -2207,7 +2214,7 @@ fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Opt
         finished,
         clock: Some(facts.clock.clone()),
         resumptions: facts.resumptions.clone(),
-        supply: Supply { setting_v: sequence.supply_setting_v(), start_mv: facts.start_mv, end_mv },
+        supply: supply_member(sequence.supply_voltage_mv(), facts.start_mv, end_mv),
         weighed_mass_g: sequence.weighed_mass_g(),
         strength_limit_rpm: facts.strength_limit_rpm,
         speed_cap_rpm: facts.speed_cap_rpm,
@@ -2218,6 +2225,17 @@ fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Opt
         // The listen before Start, each silence's levels once kept, and their floor.
         room_noise: sequence.room_noise(),
     }
+}
+
+/// **config.json's `supply`**: the experiment's voltage in whole millivolts, `voltage_mv`; its
+/// label, `setting_v`, the setting it is within 10 % of, `null` near none; and the supply's
+/// voltage at the start and at the end.
+fn supply_member(voltage_mv: Option<f32>, start_mv: Option<u32>, end_mv: Option<u32>) -> Supply {
+    let setting_v = match voltage_mv {
+        Some(voltage_mv) => supply::matching_setting(voltage_mv),
+        None => None,
+    };
+    Supply { voltage_mv: millivolts(voltage_mv), setting_v, start_mv, end_mv }
 }
 
 /// **The listen Start keeps** in config.json's `room_noise` (protocol.md, `listen`): the last one
@@ -2594,7 +2612,8 @@ fn board(context: &Context) -> Board {
         today: Conditions {
             date_unix_ms,
             room_temperature_c: room.temperature_c,
-            supply_setting_v: context.supply_setting_v,
+            // The voltage motor.rs holds at rest, compared with the base's within 10 %.
+            supply_rest_mv: context.supply_rest_mv,
             firmware: Some(env!("FIRMWARE_VERSION").to_string()),
             pole_pairs: context.parameters.pole_pairs,
             kv: Some(context.parameters.kv),

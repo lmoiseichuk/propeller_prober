@@ -20,6 +20,7 @@
 //! was, "sweep 2, up leg, point 11", each part only when known; and the advice. A stop in the
 //! silence, which has no sweep, says no more than its cause.
 
+use crate::supply::STAND_MAX_MV;
 use crate::types::{Fired, Leg, Stop, StopReason, WaitReason, WatchRule};
 
 /// **What the sentence is made from.**
@@ -199,7 +200,12 @@ fn watch_cause(rule: WatchRule, value: &str, fired: Option<&Fired>) -> String {
 fn arming_answer(code: &str) -> String {
     match code {
         "esc_silent" => "it did not answer".to_string(),
-        "supply" => "the supply's voltage matched no setting".to_string(),
+        // motor.rs refuses an arming only without a reading of the supply, under 4 V or above
+        // the stand's most: any voltage between arms, near a setting or not.
+        "supply" => format!(
+            "the supply was not read, not there, or above the stand's {} mV",
+            thousands(&whole(STAND_MAX_MV))
+        ),
         "not_calibrated" => "the cell is not calibrated".to_string(),
         "inspection_needed" => "the propeller's inspection was not confirmed".to_string(),
         "busy" => "a restart was waiting".to_string(),

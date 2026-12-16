@@ -24,7 +24,7 @@ fn today() -> Conditions {
     Conditions {
         date_unix_ms: Some(TODAY_MS),
         room_temperature_c: Some(21.0),
-        supply_setting_v: Some(9),
+        supply_rest_mv: Some(9_000.0),
         firmware: Some("0.5.0".to_string()),
         pole_pairs: Some(7),
         kv: Some(2900.0),
@@ -461,7 +461,7 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
     let differing = Conditions {
         date_unix_ms: Some(TODAY_MS - 31 * DAY_MS),
         room_temperature_c: Some(27.0),
-        supply_setting_v: Some(12),
+        supply_rest_mv: Some(12_000.0),
         firmware: Some("0.4.0".to_string()),
         pole_pairs: Some(14),
         kv: Some(2850.0),
@@ -488,13 +488,14 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
     );
     assert_eq!(
         text_of(&checked, "base_supply"),
-        "the supply's setting, in V, differs from the base's: 9 today, 12 then"
+        "the supply is at 9000 mV today and was 12000 mV at the base, over 10 % apart"
     );
 
-    // At the edges: 30 days and 5 °C apart are not over.
+    // At the edges: 30 days, 5 °C and 10 % of the base's voltage apart are not over.
     let at_the_edges = Conditions {
         date_unix_ms: Some(TODAY_MS - 30 * DAY_MS),
         room_temperature_c: Some(26.0),
+        supply_rest_mv: Some(10_000.0),
         ..today()
     };
     let board = Board {
@@ -502,6 +503,36 @@ fn a_base_whose_conditions_differ_is_warned_for_each() {
         ..a_good_bench()
     };
     assert_eq!(found(&check_on(&with_base, &board)), vec![]);
+    // A charger's drift at rest, a few millivolts, is no difference: compared within 10 %, not
+    // for equality.
+    let drifted = Conditions {
+        supply_rest_mv: Some(9_030.0),
+        ..today()
+    };
+    let board = Board {
+        base: Some(drifted),
+        ..a_good_bench()
+    };
+    assert_eq!(found(&check_on(&with_base, &board)), vec![]);
+    // Just over 10 % of the base's voltage: warned, near a setting or not.
+    let just_over = Conditions {
+        supply_rest_mv: Some(10_500.0),
+        ..today()
+    };
+    let board = Board {
+        today: Conditions {
+            supply_rest_mv: Some(9_449.0),
+            ..today()
+        },
+        base: Some(just_over),
+        ..a_good_bench()
+    };
+    let checked = check_on(&with_base, &board);
+    assert_eq!(found(&checked), vec![(Level::Warning, "base_supply")]);
+    assert_eq!(
+        text_of(&checked, "base_supply"),
+        "the supply is at 9449 mV today and was 10500 mV at the base, over 10 % apart"
+    );
 
     // Not known on one side: never a difference.
     let unknown = Conditions::default();
@@ -963,7 +994,7 @@ fn check_keeps_its_signatures() {
     let conditions = Conditions {
         date_unix_ms: None,
         room_temperature_c: None,
-        supply_setting_v: Some(9),
+        supply_rest_mv: Some(9_000f32),
         firmware: None,
         pole_pairs: None,
         kv: None,

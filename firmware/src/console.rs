@@ -36,7 +36,7 @@ use core::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
-use experiment::supply::{matching_setting, SwitchWatch};
+use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry};
 use terminal::Command;
 
@@ -675,7 +675,9 @@ impl Stand {
             near_power: false,
             watch_armed: false,
             throttle_limited: self.motor.throttle_limited,
-            above_9v: self.motor.supply_setting_v.is_some_and(|volts| volts > 9),
+            // From the voltage held at rest above 9.9 V, near a setting or not
+            // (the crate's `supply::above_9v`).
+            above_9v: supply::above_9v(self.motor.rest_mv),
             near_speed_cap: self.parameters.speed_cap_rpm > 0
                 && rpm.is_some_and(|rpm| rpm > 0.95 * self.parameters.speed_cap_rpm as f32),
             heartbeat_late: false,
@@ -785,7 +787,7 @@ impl Stand {
         // step, its rows to the card. It is lent what it drives and reads,
         // each a field of its own, so that the borrows do not overlap.
         let room = readings::lock().room;
-        let setting_v = self.motor.supply_setting_v;
+        let rest_mv = self.motor.rest_mv;
         let mut live = sequencer::Live {
             recorder: &mut self.recorder,
             card_jobs: self.card_jobs.as_ref(),
@@ -797,7 +799,7 @@ impl Stand {
             supply_mv: inputs.supply_mv,
             supply_second,
             room,
-            setting_v,
+            rest_mv,
         };
         self.sequencer.pass(now, &mut live);
         // A page of the run's changed: drawn at once, not at the next period.
@@ -908,10 +910,10 @@ impl Stand {
                     Some(packet) if now - packet.time_us <= 1_000_000 => Some(packet.temperature_c as f32),
                     _ => None,
                 };
-                run.setting_v = self.motor.supply_setting_v;
+                run.rest_mv = self.motor.rest_mv;
             }
             if let Shown::Stopped(stopped) = &mut shown {
-                stopped.setting_v = self.motor.supply_setting_v;
+                stopped.rest_mv = self.motor.rest_mv;
             }
             display::show(shown);
             return;
@@ -930,10 +932,11 @@ impl Stand {
         // The trigger's switches being set: their map in place of the codes
         // and the idle screen, until 30 s after the supply's last change
         // (protocol.md, "The screen"). The row marked is the voltage's match
-        // now, so a switch turned shows its row at once -- which is why the
-        // map is drawn only with the motor disarmed: armed, the voltage sags
-        // under load and would mark a lower setting and drop the band above
-        // 9 V, so the idle screen comes back, with the setting held at rest.
+        // now, and the band above 9 V the voltage now, so a switch turned
+        // shows at once -- which is why the map is drawn only with the motor
+        // disarmed: armed, the voltage sags under load and would mark a lower
+        // setting and drop the band, so the idle screen comes back, with the
+        // voltage held at rest.
         if self.switch_watch.showing(now) && !self.motor.armed() {
             let setting_v = match inputs.supply_mv {
                 Some(millivolts) => matching_setting(millivolts),
@@ -976,7 +979,7 @@ impl Stand {
             _ => None,
         };
         if let Some(codes) = codes {
-            display::show(Shown::Codes(CodesShown { codes, setting_v: self.motor.supply_setting_v, checks }));
+            display::show(Shown::Codes(CodesShown { codes, rest_mv: self.motor.rest_mv, checks }));
             return;
         }
         let (network, address) = match &wifi_status {
@@ -993,6 +996,7 @@ impl Stand {
         display::show(Shown::Idle(IdleShown {
             supply_mv: inputs.supply_mv.map(|millivolts| millivolts.round() as u32),
             setting_v: self.motor.supply_setting_v,
+            rest_mv: self.motor.rest_mv,
             weighed_mass_g: self.cell.weighed_mass_g(&self.parameters),
             card_free_mb,
             last_experiment,
@@ -1789,13 +1793,14 @@ fn arm(stand: &mut Stand, rest: &str) {
         lines::error("arm", "busy", "a zero or an average runs: the motor stays still until it ends");
         return;
     }
-    // The charger's current at the setting matched at rest, from config.json's
-    // `charger_current_ma` (protocol.md, "The supply"); the parameter keeps its
-    // value when the file has none for that setting.
-    if let Some(setting_v) = stand.motor.supply_setting_v {
-        if let Some(current_ma) = stand.config.charger_current_ma(setting_v) {
+    // The charger's current at the voltage held at rest, from config.json's
+    // `charger_current_ma` (protocol.md, "The supply"): its setting's entry,
+    // else the table's smallest; the parameter keeps its value when the file
+    // has none, or while no voltage is held.
+    if let Some(rest_mv) = stand.motor.rest_mv {
+        if let Some(current_ma) = stand.config.charger_current_ma_at_rest(rest_mv) {
             if let Err((_, why)) = stand.parameters.set("charger_current_ma", &current_ma.to_string(), false) {
-                lines::warning("config", &format!("charger_current_ma for {setting_v} V: {why}"));
+                lines::warning("config", &format!("charger_current_ma at {rest_mv:.0} mV: {why}"));
             }
         }
     }
@@ -2716,7 +2721,7 @@ fn experiment(stand: &mut Stand, rest: &str) {
         config_settled: stand.config_settled && stand.config_waiting.is_none(),
         wall: stand.wall,
         clock: stand.clock.clone(),
-        supply_setting_v: stand.motor.supply_setting_v,
+        supply_rest_mv: stand.motor.rest_mv,
         weighed_mass_g: stand.cell.weighed_mass_g(&stand.parameters),
         armed: stand.motor.armed(),
         motor_inspection_needed: stand.motor.inspection_needed(),

@@ -10,6 +10,7 @@
 mod fixtures;
 
 use experiment::json::{self, ExperimentMembers, Json, Place, Resumption, Sensors, Supply};
+use experiment::supply;
 use experiment::{
     Clock, ConfigState, Direction, Kind, Leg, Listened, Position, Progress, RoomNoiseRecord, Stop,
     StopReason, StopRecord, WaitReason, WatchRule,
@@ -444,6 +445,7 @@ fn the_examples_members(dry_run: bool) -> ExperimentMembers {
             }),
         }],
         supply: Supply {
+            voltage_mv: Some(8986),
             setting_v: Some(9),
             start_mv: Some(8986),
             end_mv: None,
@@ -657,6 +659,76 @@ fn an_older_config_json_reads_the_silence_after_as_not_kept() {
     }
 }
 
+/// **The supply's member**: the experiment's voltage first, in whole millivolts, then its label,
+/// the setting, and the voltages at the start and the end. **A config.json written before the
+/// experiment's voltage was kept** has no `voltage_mv`: it reads as none, its `setting_v` kept,
+/// and the setting × 1000 stands in for the voltage (`supply::kept_voltage_mv`), so that an older
+/// interrupted run still resumes. A `voltage_mv` that is there must be a whole number or `null`.
+#[test]
+fn the_supplys_voltage_is_kept_and_an_older_file_reads_it_as_none() {
+    let members = the_examples_members(false);
+    let written = json::experiment_members(&members);
+    match json::member(&written, "supply") {
+        Some(supply) => assert_eq!(
+            json::compact(supply),
+            "{\"voltage_mv\": 8986, \"setting_v\": 9, \"start_mv\": 8986, \"end_mv\": null}"
+        ),
+        None => panic!("no supply"),
+    }
+
+    let older = changed(|top| {
+        let supply = inside(top, "supply");
+        match json::position(supply, "voltage_mv") {
+            Some(index) => {
+                supply.remove(index);
+            }
+            None => panic!("no voltage_mv"),
+        }
+    });
+    let read = match older {
+        Ok(read) => read,
+        Err(why) => panic!("{why}"),
+    };
+    assert_eq!(
+        read.supply,
+        Supply {
+            voltage_mv: None,
+            ..members.supply
+        }
+    );
+    assert_eq!(
+        supply::kept_voltage_mv(read.supply.voltage_mv, read.supply.setting_v),
+        Some(9_000.0)
+    );
+
+    // Near no setting: the voltage kept, the label `null`.
+    let near_none = changed(|top| {
+        let supply = inside(top, "supply");
+        json::upsert(supply, "voltage_mv", json::number("10500"), None);
+        json::upsert(supply, "setting_v", Json::Null, None);
+    });
+    match near_none {
+        Ok(read) => {
+            assert_eq!(read.supply.voltage_mv, Some(10_500));
+            assert_eq!(read.supply.setting_v, None);
+        }
+        Err(why) => panic!("{why}"),
+    }
+
+    let not_whole = changed(|top| {
+        json::upsert(
+            inside(top, "supply"),
+            "voltage_mv",
+            json::number("8986.5"),
+            None,
+        )
+    });
+    assert_eq!(
+        not_whole,
+        Err("config.json's supply.voltage_mv is 8986.5, not a whole number from 0".to_string())
+    );
+}
+
 /// **The room's levels to their decimals**: each silence's and their floor to 0.001 dB, as
 /// points.csv prints a level; a listen's to 0.1 dB, as its reply gave them; a value that is not a
 /// number as `null`; a listen that heard no microphone still has its age.
@@ -720,7 +792,10 @@ fn the_direction_is_read_back_and_a_file_without_one_is_normal() {
     assert!(text.contains("\"direction\": \"reversed\""), "{text}");
     assert_eq!(json::read_experiment(&object(&text)), Ok(members.clone()));
 
-    let older: Vec<(String, Json)> = object(&text).into_iter().filter(|(name, _)| name != "direction").collect();
+    let older: Vec<(String, Json)> = object(&text)
+        .into_iter()
+        .filter(|(name, _)| name != "direction")
+        .collect();
     let read = json::read_experiment(&older).unwrap();
     assert_eq!(read.setup.direction, Direction::Normal);
 
@@ -1130,6 +1205,7 @@ fn json_keeps_its_signatures() {
             clock: Some(clock),
         }],
         supply: Supply {
+            voltage_mv: Some(8986u32),
             setting_v: Some(9u32),
             start_mv: Some(8986u32),
             end_mv: None,

@@ -194,11 +194,14 @@ function showConnectionBand() {
 function startBandsAndNotices() {
   connection.on("opened", showConnectionBand);
   connection.on("closed", showConnectionBand);
-  // The amber band, from each status line's flags (protocol.md, "The supply").
+  // The amber band, from each status line's flags (protocol.md, "The supply"): the voltage held
+  // at rest above 9.9 V, its setting named when it is near one.
   connection.on("status", (line) => {
     const band = element("band-supply");
     band.hidden = !shown(line, "flags").split(",").includes("above_9v");
-    band.textContent = `Above 9 V: the supply is set to ${shown(line, "supply_setting_v")} V, and full throttle nears breaking a printed propeller.`;
+    const setting = shown(line, "supply_setting_v");
+    const where = setting === "-" ? "above 9.9 V at rest, near no setting" : `at the ${setting} V setting`;
+    band.textContent = `Above 9 V: the supply is ${where}, and full throttle nears breaking a printed propeller.`;
   });
   connection.on("warning", (line) => {
     const words = `${shown(line, "code")}: ${shown(line, "text")}`;

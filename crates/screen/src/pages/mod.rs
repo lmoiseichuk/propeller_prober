@@ -185,8 +185,9 @@ const SETTING_WIDTH: i32 = 80;
 
 /// **The supply's row, on the idle and the switches screens**: the volts in the doubled face and
 /// "V" beside them on its baseline; at the right, "setting" over the setting's value, which stands
-/// on the same baseline -- "none" in amber for a voltage near no setting, as `arm` would refuse
-/// it. The row is the doubled face's capitals, 38 rows: the digits have no tails.
+/// on the same baseline -- "none" in amber for a voltage near no setting, a charger the trigger's
+/// guide does not describe, which the stand runs at all the same. The row is the doubled face's
+/// capitals, 38 rows: the digits have no tails.
 pub fn supply_row(scene: &mut Scene, supply_mv: Option<u32>, setting_v: Option<u32>, top: i32) {
     let height = Face::Huge.cap_height();
     let baseline = top + height;

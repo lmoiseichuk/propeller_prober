@@ -35,7 +35,7 @@ its zero lines.
 
 | Address | Holds |
 |---|---|
-| `/` | home: what runs now; the supply (its voltage, the setting, `supply_top_rpm`, the banner above 9 V, and the PD trigger's guide, [usb_pd.png](usb_pd.png), folded: which of its switches ask for which voltage); the weighed mass; the card's free space; a link to set up a new experiment |
+| `/` | home: what runs now; the supply (its voltage, the setting, `supply_top_rpm`, the banner above 9.9 V at rest, and the PD trigger's guide, [usb_pd.png](usb_pd.png), folded: which of its switches ask for which voltage); the weighed mass; the card's free space; a link to set up a new experiment |
 | `/setup` | in steps: 1. the base, picked from the saved experiments, newest first, its points copied into the sweep in the same set (`base=<id> copy_points=yes`), with its name, kind and state; 2. the name, the stand's clock, a description in ASCII; 3. what is on the shaft, a propeller or nothing, a baseline (`kind`), and which way the motor turns (`direction`), with what the cell last weighed; the propeller (its name, the diameter, which its strength limit needs, and optionally the blades, the material, PLA unless another's layer strength and density are typed, and a mass from a scale); 4. the sweep (start, top, step up, step down, down offset, dwell, sweeps); 5. the room's air as the SHT45 and the BMP280 read it, a temperature typed only without the SHT45, and Listen, each microphone's A-weighted level now (`listen`); under Testing the stand, the simulated motor (`dry_run`); a "?" by every field with its help; then the board's check: the weighed mass, the strength limit beside `supply_top_rpm`, the unloaded speed the throttle ceiling allows, `speed_cap_rpm` × `throttle_margin`, and the thrusts at which the range rule and the force stop act, lifting and pushing, with the PD trigger's guide folded under them; a summary of points per leg, duration, card space and every finding from `experiment check`. Start stays disabled while a refusal stands |
 | `/run` | the progress; live speed and target, throttle, thrust, current, power, the ESC's temperature and each microphone's A-weighted level; bars for speed against the cap, thrust against the range and power against the soft limit; the watch's nearest rule and its share of its band; each dwell's point drawn on the live charts as it finishes; after a stop, a red banner, then Retry or End; Retry an interrupted experiment |
 | `/experiments`, `/results/<id>` | the baselines and experiments: kind, date, name, propeller, state; each one's setup, events and files; any set ticked and downloaded as one ZIP ([Download](#download)); Results, [the report](#the-report) drawn live; Use as base; Delete, asked Yes or No, never the running one |
@@ -51,9 +51,9 @@ its zero lines.
 | idle | the supply's voltage, large, with its setting; the weighed propeller; the card's space; the last experiment; the network's name, its clients and the page's address, never the passphrase; a word for each boot check: card, config.json, HX711, INA226, SDP810, BMP280, SHT45, QMI8658C, Wi-Fi |
 | run | point n of N and the phase, `dry` before it in a [dry run](#the-dry-run), whose RPM is the simulated motor's; the measured RPM, large, with its target; thrust, power, current, the ESC's temperature, the time left, the watch's nearest rule and the progress; redrawn every `status_period_ms` outside the windows |
 | recording | drawn once before each window: the point, its target, when the window ends, the last point's result; for the silence and the silence after, which have no point, "the silence" |
-| stopped | the run page's red banner, word for word, drawn once the recording has stopped, until Retry or End, or until the supply off its setting ends the run ([The supply](#the-supply)) |
+| stopped | the run page's red banner, word for word, drawn once the recording has stopped, until Retry or End, or until the supply moving from the experiment's voltage ends the run ([The supply](#the-supply)) |
 | switches | the PD trigger's switches while someone sets them, in place of the codes or the idle screen: the supply's voltage, large, with the setting it matches now; the switches CFG1, CFG2 and CFG3, 1 and 0 as [its guide](usb_pd.png) prints them, and the voltage each setting asks for, the row of the setting matched in white. The voltage is set while setting up, the motor at rest: the screen shows from a change of the supply between two levels, each held for a second -- a setting, or near none -- until 30 s after the last change, and only while the motor is disarmed. A second with a reading under 4 V is the supply gone, at once, so neither its coming nor its going, the charger in or out or the board starting, nor an outage however short, is a change; and nothing is judged while the motor is armed or for 2 s after, its voltage sagging under load ([The supply](#the-supply)) |
-| every screen | above 9 V, a band, as on the pages; **no update inside a recording, a zero, an average or a listen** ([Audio](#audio)); no part in any stop |
+| every screen | above 9.9 V at rest, a band, as on the pages; **no update inside a recording, a zero, an average or a listen** ([Audio](#audio)); no part in any stop |
 
 To see the codes again, restart the board (Restart on the device page, `restart`, or the charger out
 and in) with no page or console left attached, as one that reconnects is a client: no button, no
@@ -168,7 +168,7 @@ does not work it out yet, so it is set by hand at [bring-up](bringup.md#the-firs
 | the cell's net load ([The range rule](#the-range-rule)), lifting or pushing, above `force_limit_percent` of `cell_rating_g` in two samples running: 110 g on the cell either way with the defaults, 825 g with a 750 g cell | `force_limit` | g |
 | the throttle above zero and no good reply from the ESC for 100 ms (an unpowered ESC, a broken signal wire), or no INA226 result for 300 ms, about four, on which every voltage, current and power limit and the throttle ceiling depend | `esc_silent`, `ina226_silent` | ms |
 | the throttle above zero and every good reply from the ESC reporting zero speed for 500 ms: a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears | `no_rotation` | ms |
-| the supply above `supply_max_mv`, or below `supply_min_mv` while the throttle is above zero ([The supply](#the-supply)) | `supply_high`, `supply_low` | mV |
+| the supply above `supply_max_mv`, or, while the throttle is above zero, below the floor: `supply_min_mv` less 0.54 Ω × the current ([The supply](#the-supply)) | `supply_high`, `supply_low` | mV |
 | the current above `current_max_ma` for 200 ms | `current_high` | mA |
 | the power at the ESC above `power_hard_limit_w` for 200 ms: the hard limit | `power_high` | W |
 | in an experiment, the last live client lost ([Transport](#transport), Liveness), judged while it runs, in its silence too, the ESC still unarmed, but not in the silence after, the ESC disarmed and nothing left to arm, and not while it waits; under manual control, no line from the USB console for `heartbeat_usb_ms` | `heartbeat` | ms since the last sign of life; 0 when the connection closed |
@@ -210,7 +210,7 @@ to inspect the propeller.*
 
 **After a stop** the experiment waits, its stopped points kept and flagged `aborted`: Retry
 (`experiment retry`) runs the sweep again from its start, End (`experiment end`) ends it, and so
-does the supply held at rest at another level, another setting or near none ([The
+does the supply held at rest more than 10 % from the experiment's voltage ([The
 supply](#the-supply)). A stop in
 the silence after makes no wait, every sweep having run: it is kept in `stops`, a recording under
 way is flagged `aborted`, and the run goes on to its end. A client's own stop and a link-loss stop
@@ -222,8 +222,9 @@ owns the card** until End: no download beside it, as none beside one that runs. 
 attached) the motor stops; at boot an experiment left running is marked `interrupted`, its files cut
 back to their last complete line, a file the reset caught before its rename removed, the boot line
 and `event kind=interrupted` added to its events.csv, and Retry on the run page, or
-`experiment retry id=<id>`, restarts that sweep with the values it ran with, its supply setting
-among them, refused while the supply holds steadily another ([The supply](#the-supply)), its
+`experiment retry id=<id>`, restarts that sweep with the values it ran with, its supply's voltage
+among them, refused while the supply holds no voltage steadily, or one more than 10 % from it
+([The supply](#the-supply)), its
 config.json gaining
 the new boot's clock in `resumptions`: only an unwritten recording is lost, with the rows not yet
 written, which wait at most through a window and the second before it. After the last sweep, its
@@ -236,66 +237,87 @@ run turned nothing.
 ## The supply
 
 A PD trigger asks the USB-C PD charger for one fixed voltage ([pinmap.md](pinmap.md#power)): 5, 9,
-12, 15 or 20 V, none refused, 9 V the default, chosen while setting up by the trigger's three
-switches as [its guide](usb_pd.png) shows, the pages showing it beside the supply and the screen
-while the supply changes ([The screen](#the-screen)). The INA226's bus voltage V, averaged over 1 s, is the
-supply's; `supply_top_rpm` = kv × V is the unloaded top speed. At rest the board matches V to a
-setting within 10 %, room for a charger 5 % low under load; a voltage near none refuses `arm`
-(`supply`). Each `arm` sets `supply_max_mv` = the setting × 1.05 + 0.5 V, rounded up to 500 mV;
-`supply_min_mv` = the setting × 0.95 − 0.5 V − `current_max_ma` × 0.27 Ω (the leads, an estimate),
-rounded down to 500 mV; and `current_max_ma` = `charger_current_ma` at the setting less 200 mA for
-the board's branch. Computed for kv 2,900 RPM/V and the default current:
+12, 15 or 20 V, 9 V the default, chosen while setting up by the trigger's three switches as
+[its guide](usb_pd.png) shows, the pages showing it beside the supply and the screen while the
+supply changes ([The screen](#the-screen)). **The stand works from the voltage the INA226
+measures, not from the setting asked for**: a charger may not offer that voltage, and the trigger
+then gives another, or none. The INA226's bus voltage V, averaged over 1 s, is the supply's;
+`supply_top_rpm` = kv × V is the unloaded top speed. The setting V lies within 10 % of, if any, is
+only a label: `supply_setting_v`, and the screen's switches map.
 
-| Setting | Use | `supply_min_mv` to `supply_max_mv` | `current_max_ma` | Soft limit | `supply_top_rpm` |
-|---|---|---|---|---|---|
-| 5 V | the USB rule ([pinmap.md](pinmap.md#the-host-usb-and-wi-fi)); below the ESC's rated range, so whether the motor runs is a [bring-up](bringup.md#first-turns-and-stops) check | 3,000-6,000 | 2,800 | 11.25 W | 14,500 |
-| 9 V | the default; motor work with people near, under a low top that the throttle ceiling holds | 7,000-10,000 | 2,800 | 20.25 W | 26,100 |
-| 12 V | when the charger offers it | 10,000-13,500 | 2,800 | 27 W | 34,800 |
-| 15 V | a test that needs it | 12,500-16,500 | 2,800 | 33.75 W | 43,500 |
-| 20 V | a test that needs it | 17,500-21,500 | 2,800 | 36 W: 75 % of 60 W, capped at 90 % of 40 W | 58,000 |
+**Each `arm`** takes V at rest and refuses (`supply`) only no reading, no supply (under 4,000 mV),
+more than the stand takes (above 21,000 mV, the 20 V setting's +5 %), or a supply still settling:
+the newest INA226 reading more than 2 % from V, as just after a load ended or a charger was
+plugged in, when arming a second later goes through. From that V:
 
-**An experiment keeps its setting**: config.json's `supply.setting_v`, the setting the supply
-holds steadily at Start -- matched at rest for a second, and matched by V and by the newest
-INA226 reading alike -- or, with none then, a switch just turned, the first setting V holds at
-rest after. **A switch turned while it runs ends it at once**: V held a second at rest at another
-level, another setting or near none, ends the experiment in any step, waiting after a stop and the
-silence after included, as End does but with no stop of its own: `event kind=ended` says what the
-supply did (`ended by the supply: its setting moved from 12 V to 9 V, 9012 mV at rest`), the
-window in progress is kept to its end and flagged `aborted`, the points so far are kept, and the
-ESC is disarmed once the motor is still. Nothing runs at another setting: a run that waits ends
-rather than wait for Retry, and Retry by id of a run that kept a setting is refused (`refused`)
-while the supply holds steadily no setting, or another than that one, the experiment staying
-interrupted until the switches are set back; a run that kept none takes the first setting held at
-rest. At rest is the throttle at zero for 2 s, V's second then free of the load,
-and a second with an INA226 reading under 4 V is the supply gone, never a level, so that no
-outage, however short, is taken for a switch. As the stand meets a switch turned:
+- `supply_max_mv` = V + 5 %, at least + 500 mV, rounded up to 100 mV: above it, at any moment the
+  ESC is armed, a `supply_high` stop;
+- the floor = V − 0.54 Ω × the current the INA226 reads − 500 mV, judged at each INA226 result
+  while the throttle is above zero: under it, a `supply_low` stop; and frames go to the ESC only
+  while the supply is above it. 0.54 Ω is twice the leads' estimate of 0.27 Ω, for the estimate's
+  error and the charger's own droop. `supply_min_mv`, shown and never set by hand, is the floor at
+  no current, V − 500 mV rounded down to 100 mV;
+- `current_max_ma` = `charger_current_ma` at the setting V matches, from config.json, less 200 mA
+  for the board's branch; for a V near no setting, the smallest current in config.json's table.
 
-- **the ESC unarmed, in a silence, or stopped, the run waiting**: it ends 1 to 2 s after the
+Armed at 15.00 V, the floor is 14.50 V at no current, 13.96 V at 1 A and 12.88 V at 3 A; a 12 V
+charger gives at most 12.6 V, less its leads' drop, so 15 V turned to 12 V stops the motor at once
+at any load, as every turn of the switches does. Computed for kv 2,900 RPM/V, the default current,
+and each charger at its setting's voltage:
+
+| At rest | Use | `supply_max_mv` | `supply_min_mv` | The floor at 2.8 A | `current_max_ma` | Soft limit | `supply_top_rpm` |
+|---|---|---|---|---|---|---|---|
+| 5 V | the USB rule ([pinmap.md](pinmap.md#the-host-usb-and-wi-fi)); below the ESC's rated range, so whether the motor runs is a [bring-up](bringup.md#first-turns-and-stops) check | 5,500 | 4,500 | 2,988 | 2,800 | 11.25 W | 14,500 |
+| 9 V | the default; motor work with people near, under a low top that the throttle ceiling holds | 9,500 | 8,500 | 6,988 | 2,800 | 20.25 W | 26,100 |
+| 12 V | when the charger offers it | 12,600 | 11,500 | 9,988 | 2,800 | 27 W | 34,800 |
+| 15 V | a test that needs it | 15,800 | 14,500 | 12,988 | 2,800 | 33.75 W | 43,500 |
+| 20 V | a test that needs it | 21,000 | 19,500 | 17,988 | 2,800 | 36 W: 75 % of 60 W, capped at 90 % of 40 W | 58,000 |
+
+**An experiment keeps its voltage**: config.json's `supply.voltage_mv`, the voltage the supply
+holds steadily at Start -- V's second steady, its lowest reading within 2 % of its mean, and the
+voltage the motor holds at rest and the newest INA226 reading each within 2 % of it -- or, with
+none then, a switch just turned, the first voltage V holds at rest after; `supply.setting_v` is
+its label. **A switch turned while it runs ends it at once**: V held a second at rest more than
+10 % from the experiment's voltage -- every PD setting is 20 % or more from the next, and a charger
+drifts far less -- ends the experiment in any step, waiting after a stop and the silence after
+included, as End does but with no stop of its own: `event kind=ended` says what the supply did
+(`ended by the supply: it moved from 12030 mV to 9012 mV at rest, the 9 V setting`), the window in
+progress is kept to its end and flagged `aborted`, the points so far are kept, and the ESC is
+disarmed once the motor is still. Nothing runs at another voltage: a run that waits ends rather
+than wait for Retry, and Retry by id of a run that kept a voltage is refused (`refused`) while the
+supply holds no voltage steadily, or one more than 10 % from it -- an experiment from before
+`voltage_mv` keeps its `setting_v` × 1000 -- the experiment staying interrupted until the switches
+are set back; a run that kept none takes the first voltage held at rest. At rest is the throttle
+at zero for 2 s, V's second then free of the load, and a second with an INA226 reading under 4 V
+is the supply gone, never a voltage held, so that no outage, however short, is taken for a switch.
+As the stand meets a switch turned:
+
+- **the ESC unarmed, in a silence, or stopped, the run waiting**: it ends about 2 s after the
   switch;
 - **the ESC armed at zero throttle** -- the arming, a zero, a turn's coast, a whole dry run --
-  turned up, an INA226 reading passes the arming's `supply_max_mv` at once, a `supply_high` stop
-  that asks for the inspection, and the waiting run ends 1 to 2 s after the switch; turned down,
-  no limit acts at zero throttle and it ends 1 to 2 s after;
-- **the motor turning**: the arming's limits stop it at once, `supply_high` or `supply_low`, and
-  the run ends 3 s after the stop -- but 15 V turned to 12 V at a light load may stay above the 15 V
-  setting's `supply_min_mv`, 12,500 mV, and is then seen only once the throttle next falls to
-  zero, 3 s after.
+  turned up, an INA226 reading passes `supply_max_mv` at once, a `supply_high` stop that asks for
+  the inspection, and the waiting run ends about 2 s after the switch; turned down, the supply
+  falls under the floor, the frames stop, and the run ends about 2 s after;
+- **the motor turning**: `supply_high` or `supply_low` stops it at once, at any load, and the run
+  ends 3 s after the stop.
 
 In every case never sooner than 3 s after the throttle last fell to zero, at a turn's coast or a
-stop that came while the motor turned: nothing is judged for 2 s after it, and a level then holds
+stop that came while the motor turned: nothing is judged for 2 s after it, and a voltage then holds
 its second.
 
 A stop that asks for the inspection makes the next arming answer `inspection_needed` until Retry
-with `inspected=yes` or a restart ([After a stop or a reset](#after-a-stop-or-a-reset)). V under 4 V,
-the charger out, ends nothing: the supply is judged again once it is back.
+with `inspected=yes` or a restart ([After a stop or a reset](#after-a-stop-or-a-reset)). V under
+4 V, the charger out, ends nothing: the supply is judged again once it is back. A boot with the
+charger out says nothing of the supply; a voltage held at rest more than 10 % from the one before
+is said once, as a `supply` warning.
 
-**Above 9 V an alarm stands:** a banner on every page, the `above_9v` flag, and `supply_top_rpm`
-beside the strength limit on the setup and run pages, since full throttle then nears breaking a
-print. **The throttle ceiling** holds the motor's voltage to what `speed_cap_rpm` ×
-`throttle_margin` needs unloaded, whatever the cable's sag and without reading the speed:
-`throttle_max` = 1999 × `speed_cap_rpm` × `throttle_margin` ÷ (kv × V), at most 1999, set at arm and
-from each INA226 result; the margin allows for the load's I × R drop, so a hard load may end a leg a
-step early.
+**Above 9.9 V at rest an alarm stands**, the top of the 9 V setting's band: a banner on every page,
+the `above_9v` flag, and `supply_top_rpm` beside the strength limit on the setup and run pages,
+since full throttle then nears breaking a print. **The throttle ceiling** holds the motor's voltage
+to what `speed_cap_rpm` × `throttle_margin` needs unloaded, whatever the cable's sag and without
+reading the speed: `throttle_max` = 1999 × `speed_cap_rpm` × `throttle_margin` ÷ (kv × V), at most
+1999, set at arm and from each INA226 result; the margin allows for the load's I × R drop, so a
+hard load may end a leg a step early.
 
 ## Data files
 
@@ -348,7 +370,7 @@ read years later needs nothing else. Neither holds the Wi-Fi settings ([Transpor
 | `kind`, `direction`, `id`, `name`, `state`, `firmware` | `propeller` or `baseline`; the motor's spin, `normal` (the ESC's own, counter-clockwise seen from above) or `reversed`, `normal` when a file from before the setting has none; `<YYYY-MM-DD>_<HHMM>_<name>`; the name; `running`, `done`, `ended` or `interrupted`; the firmware's version |
 | `description`, `room_temperature_c`, `started`, `finished` | as typed at setup; the room's temperature measured at Start, typed only without an SHT45; the wall times of its start and end, in ISO 8601 |
 | `clock` | the board's microsecond 0, dated: the `time` line in force at Start, which no later one moves while the experiment runs, arrived at `set_time_us`, at the wall time `unix_ms` with its `utc_offset_min`, from the client `by` |
-| `supply`, `propeller` | the setting the experiment keeps ([The supply](#the-supply)), with the voltage at rest at the start and the end; the propeller's fields, its weighed mass ([Using the stand](#using-the-stand)) and its strength limit |
+| `supply`, `propeller` | the voltage the experiment keeps, `voltage_mv`, with `setting_v`, the PD setting it lies within 10 % of, its label, null for none ([The supply](#the-supply)), and the voltage at rest at the start and the end, `start_mv` and `end_mv`; the propeller's fields, its weighed mass ([Using the stand](#using-the-stand)) and its strength limit |
 | `sweep`, `base` | the sweep's fields, `speed_cap_rpm`, and `points_from`, the experiment whose points were copied (`copy_points=yes`), if any; the base's id |
 | `stops` | each stop's reason, value, sweep, leg and point, and when its inspection was confirmed |
 | `wake_sensor`, `wake_scale`, `vibration_sensor`, `vibration_scale`, `room_sensors` | the sensors found at Start, each empty without one: the SDP810, by its product id, `SDP810-500Pa`, and the counts per pascal it streams, 60; the vibration sensor, its WHO_AM_I and REVISION_ID, raw, and its counts per g, 2,048; the room's, `BMP280` and `SHT45` |
@@ -509,7 +531,7 @@ moves no clock.
 | `experiment draft`; `experiment state` | the draft, for a page that joins mid-setup; the running or last experiment, for a page that joins late | `ok experiment draft kind=<kind> <field>=<value> ... points_from=<id\|-> description=<words\|->`, every field `set` takes but `copy_points`, the description last, each value as `set` takes it back; `ok experiment state id=<id\|-> state=<idle\|running\|waiting\|done\|ended\|interrupted> phase=<phase\|-> kind=<kind\|-> name=<name\|-> dry_run=<yes\|no\|-> stop_reason=<reason\|-> stop_value=<value\|-> text=<words\|->`, `phase` as the status line's while it runs, the last stop's reason and value as its `stop` line gave them (`not_armed` or `speed_refused` and the motor's answer for an order the motor refused in the run), `text` the stop's banner while it waits, and once it is over what ended it or what the boot's recovery did; `no_draft` |
 | `experiment check`; `experiment start` | checks the draft ([Points](#points)), and gives the setup page's limits: the supply's unloaded top speed; the propeller's strength limit, rounded down; the unloaded speed the throttle ceiling allows, `speed_cap_rpm` (the top × 1.03) × `throttle_margin`; the thrusts at which the range rule and the force stop act, `range_percent` and `force_limit_percent` of `cell_rating_g`, each plus `moving_mass_g` lifting, and below zero, less it and the weighed propeller, pushing; checks it again, with the same `check` lines, then holds the card, writes the running marker, then the folder, README.txt, config.json and the CSV files' headers, and starts it | a `check level=<refusal\|warning\|note> code=<code> text=<words>` line per finding, refusals first (with real runs off, a note `silence_only` for an experiment that is not a dry run), then `ok experiment check refusals=<n> warnings=<n> up_points=<n> down_points=<n> minutes=<n> card_mb=<n> weighed_mass_g=<x> supply_top_rpm=<n> strength_limit_rpm=<n> ceiling_rpm=<n> range_thrust_g=<x> force_thrust_g=<x> range_push_g=<x> force_push_g=<x>`, `-` for a value not known; `ok experiment start id=<id>` once the folder is on the card; `no_draft`, `refused` (also for a folder of that id on the card already, two experiments of one name started in one minute, or a marker an earlier experiment left), `no_clock`, `no_card`, `card_full`, `experiment_running`, `armed` (the silence needs the ESC unarmed), `busy` (a recording, a zero, a listen or a download holds the card, the card still mounting or its config.json being read, or its thread too busy to make the folder in 10 s), `card_error` (the folder not made) |
 | `experiment points [from=<n>]` | the running or last experiment's dwells since this boot's Start or Retry by id, as their `dwell` lines, from the n-th, counted from 0 in the order they came (0 by default), at most 40, so that a page that joined late asks again from where it got to | the `dwell` lines, to the asking client alone, then `ok experiment points count=<n>`, the lines in this answer, 0 past the last; `syntax`, `bad_argument` |
-| `experiment retry [id=<id>] [inspected=yes]`; `experiment end`; `experiment note text=<text>` | after a stop, the sweep again from its start, or with an id an interrupted experiment from its interrupted sweep, or its silence after ([After a stop or a reset](#after-a-stop-or-a-reset)), each carried out at the next pass; ends the experiment at once (`ended`), from waiting or while it runs, then a client's stop first and the motor disarmed once it has coasted to 0; an operator's note in events.csv, also into the last experiment's once it is over, but not one a reset interrupted, its times another boot's | `ok experiment retry`; `ok experiment end`; `ok experiment note`; `inspection_needed` (a stop or the motor asks for the inspection, and `inspected=yes` was not given); for Retry, `refused` (none waits, or the experiment is over, not `interrupted`, another's marker is on the card, or, for Retry by id of an experiment that kept a setting, the supply holds steadily no setting, or another than that one), `busy` (the stopped recording still being saved, or the card's thread busy), `experiment_running` (Retry by id while another runs or waits), `armed`, `no_clock` (Retry by id: what it writes is dated by this boot's clock), `no_card`, `not_found`, `card_error`; for End, `refused` (none runs or waits) and `busy`; for a note, `refused` (none to note), `no_card` and `card_error` |
+| `experiment retry [id=<id>] [inspected=yes]`; `experiment end`; `experiment note text=<text>` | after a stop, the sweep again from its start, or with an id an interrupted experiment from its interrupted sweep, or its silence after ([After a stop or a reset](#after-a-stop-or-a-reset)), each carried out at the next pass; ends the experiment at once (`ended`), from waiting or while it runs, then a client's stop first and the motor disarmed once it has coasted to 0; an operator's note in events.csv, also into the last experiment's once it is over, but not one a reset interrupted, its times another boot's | `ok experiment retry`; `ok experiment end`; `ok experiment note`; `inspection_needed` (a stop or the motor asks for the inspection, and `inspected=yes` was not given); for Retry, `refused` (none waits, or the experiment is over, not `interrupted`, another's marker is on the card, or, for Retry by id of an experiment that kept a voltage, the supply holds no voltage steadily, or one more than 10 % from it), `busy` (the stopped recording still being saved, or the card's thread busy), `experiment_running` (Retry by id while another runs or waits), `armed`, `no_clock` (Retry by id: what it writes is dated by this boot's clock), `no_card`, `not_found`, `card_error`; for End, `refused` (none runs or waits) and `busy`; for a note, `refused` (none to note), `no_card` and `card_error` |
 | `file get path=<path>`; `file delete path=<path>` | reads a file back, for the Python tool, not in an experiment; deletes a file or a folder, never the running experiment | `file_data index=<n> data=<base64>` lines of 3,072 bytes each, `file_end bytes=<n> crc32=<hex>`, then `ok file get`; `ok file delete`; `not_found`, `experiment_running`, `refused` |
 | `card status`; `card test size_mb=<n>`; `card eject`; `card mount` | the card's state; writes and reads back n MB in 32 KB pieces, not while armed; closes the files and unmounts the card, not in an experiment; mounts it again | `ok card status mounted=<yes\|no> total_mb=<n> free_mb=<n>`; `ok card test size_mb=<n> write_mb_per_s=<x> longest_write_ms=<n> read_mb_per_s=<x>`; `ok card eject`; `ok card mount`; `card_error`, `busy` (not while a recording or a listen runs, the card still mounting, or a restart waits; a mount reads config.json again before any `save`) |
 | `report id=<id> [base=<id>]` | not in this firmware yet (it answers `unknown_command`): rebuilds results.json and report.html, against another base when one is named | `ok report id=<id> duration_ms=<n>` once written; `experiment_running`, `not_found` |
@@ -527,11 +549,11 @@ with the values it started with; those marked *disarmed* change only while the E
 | `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms`, `dshot_rate`, `dshot_frames_per_s` | 2000, 1000, 1500, 600, 1000 | the ramps, gently down so that no braking energy reaches the charger; ms of zero throttle before the ESC counts as armed; DShot300 or DShot600; frames per second, 500-4,000; the last three disarmed | yes |
 | `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` | 100, none, none, none | the cell's rated load in g, the base of the range rule's and the force stop's percentages, a change clearing the calibration, as a new cell needs one; counts per gram of downward load, signed; the cell's reading with nothing on its free end; the motor assembly's mass in g, as the cell weighs it; the last three set by the [calibration](bringup.md#calibrating-the-load-cell), `arm` refused until then (`not_calibrated`); disarmed | yes |
 | `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w` | 90, 110, 75, 40 | % of `cell_rating_g` for [the range rule](#the-range-rule) and the force stop; % of the charger's power for the soft limit, at most 90 % of the hard limit; the hard limit in W, the motor's maximum ([Limits](#limits)) | yes |
-| `supply_max_mv`, `supply_min_mv`, `current_max_ma` | 10000, 7000, 2800 | set at every arm from the setting ([The supply](#the-supply)) | no |
+| `supply_max_mv`, `supply_min_mv`, `current_max_ma` | 10000, 7000, 2800 | set at every arm from the voltage at rest ([The supply](#the-supply)); `supply_min_mv` only shown, never set by hand | no |
 | `heartbeat_usb_ms`, `heartbeat_wifi_ms`, `telemetry_period_ms`, `status_period_ms` | 1000, 3000, 50, 500 | the console's [liveness](#transport), and a browser's, 1,000-3,000, set at bring-up to three times the longest pong gap ([bringup.md](bringup.md#the-first-baseline)); the telemetry line's period, 10-50 ms, so that no sample is overwritten unprinted; the status line's, 100-10,000 ms, or 0 for only on `status` | yes |
 | `kv`, `dwell_s`, `microphones` | 2900, 10, `top,plane,bottom` | RPM per volt, from a baseline ([The base](#the-base)): this firmware does not measure it yet, so it and `kv_source` are set by hand ([bringup.md](bringup.md#the-first-baseline)); the dwell in s a new draft starts with, 5 to 30; the positions recorded, not changed during a recording | yes |
 | `watch_thrust_percent`, `watch_power_percent`, `watch_sound_db`, `watch_sound_ms`, `watch_speed_percent`, `watch_speed_ms` | as [the watch](#the-watch) gives | its thresholds; 0 turns a rule off | yes |
-| Readings, `get` only | | `supply_mv`; `supply_setting_v`, the setting matched at rest, `-` while none matches; `supply_top_rpm`; `kv_source`, `nominal` or the baseline kv was worked out from, typed into config.json by hand ([bring-up](bringup.md#the-first-baseline)); `weighed_mass_g` ([Using the stand](#using-the-stand)); `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, the room's air as read, `-` without its sensor; `firmware`, `uptime_s`, `reset_reason`, `clock`, `card_free_mb`, `experiment`; `experiment_state`, the sequencer's, as `experiment state` gives it: `idle`, `running`, `waiting` (after a stop), `done`, `ended` (after `experiment end`, a card that failed, the supply off its setting, or its silence with real runs off) or `interrupted` (a reset cut it short) | no |
+| Readings, `get` only | | `supply_mv`; `supply_setting_v`, the setting matched at rest, `-` while none matches; `supply_top_rpm`; `kv_source`, `nominal` or the baseline kv was worked out from, typed into config.json by hand ([bring-up](bringup.md#the-first-baseline)); `weighed_mass_g` ([Using the stand](#using-the-stand)); `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, the room's air as read, `-` without its sensor; `firmware`, `uptime_s`, `reset_reason`, `clock`, `card_free_mb`, `experiment`; `experiment_state`, the sequencer's, as `experiment state` gives it: `idle`, `running`, `waiting` (after a stop), `done`, `ended` (after `experiment end`, a card that failed, the supply moving from its voltage, or its silence with real runs off) or `interrupted` (a reset cut it short) | no |
 
 ### States
 
@@ -542,7 +564,7 @@ with the values it started with; those marked *disarmed* change only while the E
 | `armed` | zero throttle | still or coasting | a target or throttle above zero: to `run`; `disarm`: to `idle`; a stop: to `stopped` |
 | `run` | the speed loop's throttle | turning | `speed rpm=0`: to `armed`; a stop: to `stopped` |
 | `stopped` | zero throttle, so that the coast shows in the telemetry; none, the line held low, after `esc_runaway` | coasting, then still | `arm`: to `arming`, answered `inspection_needed` as [After a stop](#after-a-stop-or-a-reset) says; `disarm`: to `idle` |
-| any, while the supply reads below `supply_min_mv` (the ESC unpowered, the board on USB alone) | none, the line held low, so that no current flows into the ESC's signal pad | still | |
+| any, while the supply reads below the floor ([The supply](#the-supply): the ESC unpowered, the board on USB alone) | none, the line held low, so that no current flows into the ESC's signal pad | still | |
 
 **A dry run's arming** ([The dry run](#the-dry-run)) goes through the same states, its throttle
 always 0: it never reaches `run`, and from its `arming` to its `disarm` no target or throttle above
@@ -579,8 +601,8 @@ status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=
 | `boot protocol=<n> firmware=<version> reset_reason=<reason>`; `card state=<ok\|none\|error> free_mb=<n>` | first after every reset; after `boot`, on `hello`, and when the card's state changes |
 | `average start_us=<n> end_us=<n> samples=<n> mean=<counts> deviation=<counts>` | after `zero` and `average`: the window, its samples, their mean and standard deviation |
 | `recorded id=<n> start_us=<n> end_us=<n> frames=<n> dropped=<n>`; `saved id=<n> files=<n> bytes=<n>` | when a recording ends (its window, from the latest bus's first frame; frames per microphone; frames lost to DMA overruns, 0 expected), and when its files are closed: `record`'s by its id, an experiment's by its recording's number, the silence 1 |
-| `event time_us=<n> kind=<kind> text=<words>` | the sequencer's progress: `start`, `silence` (each silence's window: `the silence, <dwell_s> s`, then `the silence after the sweeps, <dwell_s> s`), `sweep`, `point`, `turn`, `range` and `power` (the up leg turned by [the range or the power rule](#the-range-rule)), `zero_drift`, `stopped` (the run waits after a stop: its text the stopped page's sentence, the banner), `inspected`, `retry`, `done` (with each microphone's floor, [Steps](#steps), 6), `ended` (what ended it: End, a card that failed, the supply off its setting, [The supply](#the-supply), or real runs off), `interrupted`; and `clock`, `client`, `card` (also at boot: how long the mount and the free-space scan took, and a save a power cut interrupted, finished), `report` |
+| `event time_us=<n> kind=<kind> text=<words>` | the sequencer's progress: `start`, `silence` (each silence's window: `the silence, <dwell_s> s`, then `the silence after the sweeps, <dwell_s> s`), `sweep`, `point`, `turn`, `range` and `power` (the up leg turned by [the range or the power rule](#the-range-rule)), `zero_drift`, `stopped` (the run waits after a stop: its text the stopped page's sentence, the banner), `inspected`, `retry`, `done` (with each microphone's floor, [Steps](#steps), 6), `ended` (what ended it: End, a card that failed, the supply moving from its voltage, [The supply](#the-supply), or real runs off), `interrupted`; and `clock`, `client`, `card` (also at boot: how long the mount and the free-space scan took, and a save a power cut interrupted, finished), `report` |
 | `dwell sweep=<n> leg=<up\|down> point=<n> rpm=<n> thrust_g=<x> power_w=<x> sound_top_dba=<x> sound_plane_dba=<x> sound_bottom_dba=<x> flags=<words>` | when a dwell's analysis ends: what the run page draws as the sweep goes |
 | `stop time_us=<n> reason=<reason> value=<value>` | the board stopped the motor: [Limits](#limits) lists the reasons and values |
-| `warning time_us=<n> code=<code> text=<words>` | something is wrong, and the motor runs on: `hx711_late`; `i2c` (naming the device; a part that holds its bus low silences the rest of that bus, on the internal one the INA226, whose silence stops the motor (`ina226_silent`), so the board clocks a bus free, nine clocks on SCL, at boot and after this warning); `bad_replies` (over 10 % of the ESC's replies failed in the last second); `audio_overrun`; `microphone_silent` (a microphone read only zeros through the silence: unplugged, or its lead broken; the experiment goes on without it, its zeros kept out of the watch and the analysis); `pushing` (a dwell's mean thrust below zero by over 1 % of `cell_rating_g`, once a run: the propeller presses the motor down, turning the wrong way for its blades or mounted upside down; the run goes on, the force stop guarding the cell both ways); `room_changed` (a microphone's level in the silence after more than 3 dB from its level in the silence, each such microphone named with the change and both levels: equipment started or stopped nearby, and the room's floor, their energy mean, held at neither end; the silence after's row is flagged, and the run is done as usual); `wake_silent` (the SDP810 not answering at boot, or no good read for 1 s although its stream was restarted: the experiment goes on without the wake's pressure, which no limit or rule of the watch reads); `wake_full_scale` (a read beyond the SDP810's ±500 Pa, its output railing at about ±546 Pa: that window's mean is then a bound); `vibration_silent` (the vibration sensor not answering at boot or Start, or its counter still for 100 ms: the experiment runs on without vibration, which no limit or rule of the watch reads); `vibration_full_scale` (a sample at ±16 g: that window's RMS is a bound); `esc_telemetry_silent` (no good telemetry packet for 1 s while frames go to the ESC: its telemetry lead or that lead's return; the experiment runs on without the ESC's temperature, which no limit or rule of the watch reads); `room_silent` (the BMP280 or the SHT45 not answering: the experiment runs on, the density then from what answers, with a typed temperature or standard pressure in place of the one missing); `link_full` (naming the client); `esc_runaway` (no slowing 0.5 s after a stop: the frames stopped; unplug the charger); `supply` (the voltage near no setting, or the setting changed); `config` (the device's config.json unreadable: the built-in defaults in use); `card` (a write failed, the card is full, or a recording's files were not written in 15 s, its thread stuck: the experiment ends after the dwell); `card_slow` (a write over 500 ms); `journal_full` (rows an experiment's telemetry.csv or events.csv could not keep, their PSRAM block or channel full, with how many: the gap shows in `sequence`); `card_low` (under 1 GB free); `wifi` (the Wi-Fi did not start: USB only); and at boot, a part of the board that did not start: `nvs`, `boot` (the peripherals), `dshot` (the DShot line or its thread: no frames at all), `esc_telemetry` (UART1), `display` (also a panel that reset itself and was set up again, or bands of a picture not sent, tried again with the next), `card` (its thread did not start), `microphone` (an I2S bus that did not start, or a recording given up on that came back late) |
+| `warning time_us=<n> code=<code> text=<words>` | something is wrong, and the motor runs on: `hx711_late`; `i2c` (naming the device; a part that holds its bus low silences the rest of that bus, on the internal one the INA226, whose silence stops the motor (`ina226_silent`), so the board clocks a bus free, nine clocks on SCL, at boot and after this warning); `bad_replies` (over 10 % of the ESC's replies failed in the last second); `audio_overrun`; `microphone_silent` (a microphone read only zeros through the silence: unplugged, or its lead broken; the experiment goes on without it, its zeros kept out of the watch and the analysis); `pushing` (a dwell's mean thrust below zero by over 1 % of `cell_rating_g`, once a run: the propeller presses the motor down, turning the wrong way for its blades or mounted upside down; the run goes on, the force stop guarding the cell both ways); `room_changed` (a microphone's level in the silence after more than 3 dB from its level in the silence, each such microphone named with the change and both levels: equipment started or stopped nearby, and the room's floor, their energy mean, held at neither end; the silence after's row is flagged, and the run is done as usual); `wake_silent` (the SDP810 not answering at boot, or no good read for 1 s although its stream was restarted: the experiment goes on without the wake's pressure, which no limit or rule of the watch reads); `wake_full_scale` (a read beyond the SDP810's ±500 Pa, its output railing at about ±546 Pa: that window's mean is then a bound); `vibration_silent` (the vibration sensor not answering at boot or Start, or its counter still for 100 ms: the experiment runs on without vibration, which no limit or rule of the watch reads); `vibration_full_scale` (a sample at ±16 g: that window's RMS is a bound); `esc_telemetry_silent` (no good telemetry packet for 1 s while frames go to the ESC: its telemetry lead or that lead's return; the experiment runs on without the ESC's temperature, which no limit or rule of the watch reads); `room_silent` (the BMP280 or the SHT45 not answering: the experiment runs on, the density then from what answers, with a typed temperature or standard pressure in place of the one missing); `link_full` (naming the client); `esc_runaway` (no slowing 0.5 s after a stop: the frames stopped; unplug the charger); `supply` (the voltage held at rest moved more than 10 % from the one before); `config` (the device's config.json unreadable: the built-in defaults in use); `card` (a write failed, the card is full, or a recording's files were not written in 15 s, its thread stuck: the experiment ends after the dwell); `card_slow` (a write over 500 ms); `journal_full` (rows an experiment's telemetry.csv or events.csv could not keep, their PSRAM block or channel full, with how many: the gap shows in `sequence`); `card_low` (under 1 GB free); `wifi` (the Wi-Fi did not start: USB only); and at boot, a part of the board that did not start: `nvs`, `boot` (the peripherals), `dshot` (the DShot line or its thread: no frames at all), `esc_telemetry` (UART1), `display` (also a panel that reset itself and was set up again, or bands of a picture not sent, tried again with the next), `card` (its thread did not start), `microphone` (an I2S bus that did not start, or a recording given up on that came back late) |
 | `item`, `check`, `file_data`, `file_end` | in answer to the command that asked, to that client only ([Commands](#commands)) |

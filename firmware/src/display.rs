@@ -38,6 +38,9 @@ use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig, MODE_0};
 use esp_idf_svc::hal::spi::{Dma, SpiAnyPins, SpiDeviceDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::sys::{self, EspError};
+// The band above 9 V from the voltage held at rest, the crate's rule (crates/experiment's
+// supply.rs), never from the setting the voltage matches.
+use experiment::supply;
 use mipidsi::models::ILI9341Rgb565;
 use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
@@ -85,7 +88,10 @@ const LOOK: Duration = Duration::from_millis(20);
 #[derive(Clone, PartialEq)]
 pub struct IdleShown {
     pub supply_mv: Option<u32>,
+    /// The label of the voltage held at rest: the setting it is within 10 % of.
     pub setting_v: Option<u32>,
+    /// The voltage held at rest, in mV, for the band above 9 V.
+    pub rest_mv: Option<f32>,
     pub weighed_mass_g: Option<f32>,
     pub card_free_mb: Option<u32>,
     pub last_experiment: Option<String>,
@@ -101,8 +107,8 @@ pub struct IdleShown {
 #[derive(Clone, PartialEq)]
 pub struct CodesShown {
     pub codes: Arc<JoinCodes>,
-    /// The supply's setting, for the band above 9 V.
-    pub setting_v: Option<u32>,
+    /// The supply's voltage held at rest, in mV, for the band above 9 V.
+    pub rest_mv: Option<f32>,
     /// Each boot check, by the name the screen prints, and whether it passed.
     pub checks: Vec<(&'static str, bool)>,
 }
@@ -119,8 +125,8 @@ pub struct RecordingShown {
     /// When the window ends, local time: "15:12:41".
     pub window_ends: String,
     pub last_result: Option<String>,
-    /// The supply's setting, for the band above 9 V.
-    pub setting_v: Option<u32>,
+    /// The supply's voltage held at rest, in mV, for the band above 9 V.
+    pub rest_mv: Option<f32>,
 }
 
 /// **The run page's contents** (crates/screen, `Run`), an experiment under
@@ -146,8 +152,8 @@ pub struct RunShown {
     pub watch_percent: Option<f32>,
     /// The experiment's progress, 0 to 1.
     pub progress: f32,
-    /// The supply's setting, for the band above 9 V.
-    pub setting_v: Option<u32>,
+    /// The supply's voltage held at rest, in mV, for the band above 9 V.
+    pub rest_mv: Option<f32>,
 }
 
 /// **The stopped page's contents**: the run page's red banner, word for word
@@ -155,8 +161,8 @@ pub struct RunShown {
 #[derive(Clone, PartialEq)]
 pub struct StoppedShown {
     pub banner: String,
-    /// The supply's setting, for the band above 9 V.
-    pub setting_v: Option<u32>,
+    /// The supply's voltage held at rest, in mV, for the band above 9 V.
+    pub rest_mv: Option<f32>,
 }
 
 /// **The switches page's contents** (crates/screen, `Switches`): the supply's
@@ -164,7 +170,7 @@ pub struct StoppedShown {
 /// from a change of the supply between two levels until 30 s after the last
 /// (crates/experiment's supply.rs). The setting is the voltage's own match of
 /// this moment, not the one held for a second, so the marked row follows a
-/// switch at once; the band above 9 V follows it too.
+/// switch at once; the band above 9 V follows the voltage now too.
 #[derive(Clone, PartialEq)]
 pub struct SwitchesShown {
     pub supply_mv: Option<u32>,
@@ -460,7 +466,7 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 address: &shown.codes.address,
                 checks: &checks,
             });
-            let above_9v = shown.setting_v.is_some_and(|volts| volts > 9);
+            let above_9v = supply::above_9v(shown.rest_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Idle(idle) => {
@@ -476,7 +482,7 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 address: idle.address.as_deref(),
                 checks: &checks,
             });
-            let above_9v = idle.setting_v.is_some_and(|volts| volts > 9);
+            let above_9v = supply::above_9v(idle.rest_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Recording(recording) => {
@@ -487,7 +493,7 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 window_ends: &recording.window_ends,
                 last_result: recording.last_result.as_deref(),
             });
-            let above_9v = recording.setting_v.is_some_and(|volts| volts > 9);
+            let above_9v = supply::above_9v(recording.rest_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Run(run) => {
@@ -506,17 +512,22 @@ fn paint(shown: &Shown, first_row: u32, band: &mut [Rgb565]) {
                 watch_percent: run.watch_percent,
                 progress: run.progress,
             });
-            let above_9v = run.setting_v.is_some_and(|volts| volts > 9);
+            let above_9v = supply::above_9v(run.rest_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Stopped(stopped) => {
             let page = Page::Stopped { banner: &stopped.banner };
-            let above_9v = stopped.setting_v.is_some_and(|volts| volts > 9);
+            let above_9v = supply::above_9v(stopped.rest_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Switches(switches) => {
             let page = Page::Switches(Switches { supply_mv: switches.supply_mv, setting_v: switches.setting_v });
-            let above_9v = switches.setting_v.is_some_and(|volts| volts > 9);
+            // The voltage now, as the marked row: the page follows a switch at once.
+            let supply_mv = match switches.supply_mv {
+                Some(millivolts) => Some(millivolts as f32),
+                None => None,
+            };
+            let above_9v = supply::above_9v(supply_mv);
             screen::render_band(&Screen { page, above_9v }, first_row, band);
         }
         Shown::Test => screen::render_colour_bars(first_row, band),

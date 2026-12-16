@@ -243,7 +243,9 @@ python3 analyze.py INPUT ... [--base ID] [--thrust GRAMS,...] [--power WATTS,...
 ```
 
 A command-line Python program. It takes ZIP packs, folders copied from the card and loose WAV files,
-such as bring-up's in manual/, of which it gives only spectra and levels; it finds each experiment
+such as bring-up's in manual/, of which it gives only spectra and levels, and for a vibration file
+each axis's mean in g, gravity's share, by which bring-up checks how the sensor lies, beside its RMS
+in mg and the samples lost; it finds each experiment
 by its config.json and its base by the pack's index (a missing base is named and its deltas left
 out), and writes into one folder an HTML report, self-contained, with every chart above; CSV tables
 per dwell and microphone, per point, per experiment, per comparison and per target; and a JSON file
@@ -272,7 +274,7 @@ facts; with neither the silence rows nor the member, the report says nothing abo
 | Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
 | The room: each microphone's floor and its change between the silences | the `room_changed` flag and warning, the floors in `event kind=done`, config.json's `room_noise` | the flag checked; the floor and the change from its own levels, in the report |
 | The watch | in real time | its headroom, from points.csv |
-| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; spectra and orders |
+| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; each axis's mean in g; spectra and orders |
 | Deltas to the base, means across sweeps, basic charts; ZIP packs | the results and experiments pages | the same with intervals; read |
 | [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
 

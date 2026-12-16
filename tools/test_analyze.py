@@ -913,10 +913,27 @@ class LooseRecordings(Temporary):
         counter[1000:] += 3  # three samples lost, and the counter wraps past 65,535
         path = os.path.join(self.folder, "32_vibration.wav")
         fake_experiment.write_vibration(path, axes, counter, 1880.0)
-        record = analyze.analyze([path]).recordings[0]
+        analysis = analyze.analyze([path])
+        record = analysis.recordings[0]
         self.assertEqual(record["kind"], "vibration")
         self.assertEqual(record["vibration_lost"], 3)
         self.assertAlmostEqual(record["vibration_z_mg"], float(numpy.std(axes[2])) / 2048 * 1000, delta=1e-9)
+        # Each axis's mean in g, gravity's share: z lies at +1 g, x and y at 0, as mounted.
+        for name, values in zip(("x", "y", "z"), axes):
+            self.assertAlmostEqual(record[f"vibration_{name}_mean_g"], float(numpy.mean(values)) / 2048, delta=1e-12)
+        self.assertAlmostEqual(record["vibration_z_mean_g"], 1.0, delta=0.01)
+        self.assertAlmostEqual(record["vibration_x_mean_g"], 0.0, delta=0.01)
+        # The same numbers in recordings.csv and in the report's table of vibration files.
+        out = os.path.join(self.folder, "vibration_report")
+        analyze.write_outputs(analysis, out)
+        with open(os.path.join(out, "recordings.csv"), newline="") as file:
+            row = list(csv.DictReader(file))[0]
+        self.assertAlmostEqual(float(row["vibration_z_mean_g"]), record["vibration_z_mean_g"], delta=1e-6)
+        self.assertEqual(row["vibration_lost"], "3")
+        with open(os.path.join(out, "report.html")) as file:
+            report = file.read()
+        self.assertIn("Mean z (g)", report)
+        self.assertIn("The vibration files", report)
 
     def test_a_file_whose_header_gives_no_rate(self):
         # The review found one such loose file stopping the whole run, no report written.

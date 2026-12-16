@@ -720,13 +720,16 @@ def sound_levels(counts, rate_hz=SAMPLE_RATE_HZ):
 
 def vibration_summary(wav, counts_per_g):
     """**A vibration file as the board summarises it** (protocol.md, "Analysis", Vibration): each
-    axis's RMS less its mean in mg, the samples lost from the counter's steps, the header's rate."""
+    axis's RMS less its mean in mg, the samples lost from the counter's steps, the header's rate;
+    and, beyond the board's, each axis's mean in g, gravity's share, by which bring-up checks that the
+    sensor lies as mounted (z near +1 g, x and y near 0)."""
     if wav.channels < 4:
         return None
     summary = {"frames": wav.frames, "header_rate_hz": wav.rate_hz}
     for axis, name in enumerate(("x", "y", "z")):
         values = wav.samples[:, axis]
         summary[f"vibration_{name}_mg"] = float(numpy.std(values)) / counts_per_g * 1000.0 if wav.frames else None
+        summary[f"vibration_{name}_mean_g"] = float(numpy.mean(values)) / counts_per_g if wav.frames else None
     # The counter's low 16 bits, stored as signed 16-bit PCM: read back as unsigned.
     counter = (wav.samples[:, 3].astype(numpy.int64)) & 0xFFFF
     steps = numpy.diff(counter) % 65536
@@ -2847,7 +2850,8 @@ def write_outputs(analysis, folder):
     write_csv(os.path.join(folder, "check.csv"), check_header, check_rows)
     recording_header = ["experiment", "dry_run", "file", "position", "window", "frames", "seconds", "rate_hz", "bits",
                         "channels", "a_weighted_db", "unweighted_db", "peak_dbfs", "offset_db", "a_weighted_less_offset_db",
-                        "points_csv_db", "notes"]
+                        "points_csv_db", "vibration_x_mean_g", "vibration_y_mean_g", "vibration_z_mean_g",
+                        "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_lost", "notes"]
     recording_rows = []
 
     def recording_row(record, dry_run):
@@ -3234,6 +3238,21 @@ def loose_html(analysis, counter):
                      escape("; ".join(record.get("notes", [])))])
     parts.append(table_html(["File", "Seconds", "Rate (Hz)", "Bits", "Channels", "A-weighted (dB)", "Unweighted (dB)",
                              "Peak (dBFS)", "Notes"], rows, numeric=(1, 2, 3, 4, 5, 6, 7)))
+    # The vibration files on their own: each axis's mean, gravity's share, says how the sensor lies
+    # (z near +1 g, x and y near 0 as mounted), and its RMS less that mean how much the stand shook.
+    vibration_rows = []
+    for record in analysis.recordings:
+        if record.get("kind") == "vibration":
+            vibration_rows.append([escape(record.get("file")), shown(record.get("header_rate_hz")),
+                                   shown(record.get("vibration_lost")),
+                                   shown(record.get("vibration_x_mean_g"), 3), shown(record.get("vibration_y_mean_g"), 3),
+                                   shown(record.get("vibration_z_mean_g"), 3), shown(record.get("vibration_x_mg"), 2),
+                                   shown(record.get("vibration_y_mg"), 2), shown(record.get("vibration_z_mg"), 2)])
+    if vibration_rows:
+        parts.append("<p class=\"small\">The vibration files: each axis's mean in g, gravity's share, which says how "
+                     "the sensor lies, and its RMS less that mean in mg.</p>")
+        parts.append(table_html(["File", "Rate (Hz)", "Lost", "Mean x (g)", "Mean y (g)", "Mean z (g)", "RMS x (mg)",
+                                 "RMS y (mg)", "RMS z (mg)"], vibration_rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8)))
     for record in analysis.recordings:
         if "spectrum" in record and len(record["spectrum"]["frequencies_hz"]):
             counter[0] += 1

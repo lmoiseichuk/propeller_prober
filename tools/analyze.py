@@ -118,7 +118,7 @@ from matplotlib import pyplot  # noqa: E402  (pyplot after the backend is chosen
 from matplotlib.lines import Line2D  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -1223,6 +1223,12 @@ def recompute_window(row, experiment, lines, last_zero):
         chosen = in_lines & ~numpy.isnan(electrical) & ~numpy.isnan(good) & (good > 0)
         weights = float(numpy.sum(good[chosen]))
         found["rpm"] = float(numpy.sum(electrical[chosen] / pole_pairs * good[chosen])) / weights if weights > 0 else None
+    # The throttle the speed loop gave, over the same lines: kv's fit takes it (protocol.md, "The
+    # base"). points.csv has no throttle column, so it is worked out here alone and compared with
+    # nothing.
+    throttle = columns["throttle"]
+    chosen = in_lines & ~numpy.isnan(throttle)
+    found["throttle"] = float(numpy.mean(throttle[chosen])) if numpy.any(chosen) else None
     wake = columns["wake_pa"]
     chosen = in_lines & ~numpy.isnan(wake)
     if numpy.any(chosen):
@@ -2684,6 +2690,92 @@ def interpolated(points, speed):
     return points[0][2]
 
 
+#: The DShot throttle's full scale: throttle ÷ 1999 is the share of the supply the ESC gives the motor.
+THROTTLE_FULL_SCALE = 1999
+
+
+def kv_points(experiment):
+    """**A baseline's points for kv**: each target speed's settled dwells, as `settled_points` takes
+    them (the up and down legs, a dwell flagged `unsettled` or `aborted` left out), averaged over its
+    legs and sweeps into (volts applied, speed): the volts the throttle's share of the measured supply,
+    throttle ÷ 1999 × supply_v. A dwell whose throttle telemetry.csv cannot give is left out."""
+    by_target = {}
+    for row in experiment.rows:
+        if row.kind != "dwell" or row.leg not in ("up", "down") or row.target_rpm is None:
+            continue
+        if "unsettled" in row.flags or "aborted" in row.flags:
+            continue
+        speed = chart_value(row, "rpm", experiment)
+        supply_v = chart_value(row, "supply_v", experiment)
+        # `recomputed` holds no throttle where the window could not be worked out from the lines.
+        throttle = row.recomputed.get("throttle") if isinstance(row.recomputed, dict) else None
+        if speed is None or supply_v is None or not isinstance(throttle, float):
+            continue
+        by_target.setdefault(row.target_rpm, []).append((throttle / THROTTLE_FULL_SCALE * supply_v, speed))
+    points = []
+    for pairs in by_target.values():
+        volts = [applied for applied, _ in pairs]
+        speeds = [speed for _, speed in pairs]
+        points.append((sum(volts) / len(volts), sum(speeds) / len(speeds)))
+    return points
+
+
+def kv_through_origin(points):
+    """**kv from (volts applied, speed) points** (protocol.md, "The base"): the least-squares slope
+    through the origin, over the upper half of the points by speed, the middle one included when
+    their count is odd. (kv, the points it used), or (None, 0) when those points have no volts applied
+    at all."""
+    ordered = sorted(points, key=lambda point: point[1])
+    upper = ordered[len(ordered) // 2:]
+    squares = sum(applied * applied for applied, _ in upper)
+    if squares <= 0:
+        return None, 0
+    products = sum(applied * speed for applied, speed in upper)
+    return products / squares, len(upper)
+
+
+def kv_fit(experiment):
+    """**kv as a baseline measures it**, for analysis.json, experiments.csv and the report: None for an
+    experiment that is not a baseline. Otherwise a dict: `rpm_per_v` (None, with `reason`, when it
+    cannot be worked out), the `points` it used and the `settled` points there were, the kv and
+    `kv_source` the experiment ran with, and the difference in %. A dry run measures nothing: its
+    speeds are the simulated motor's, made from the kv it was given."""
+    if experiment.kind != "baseline":
+        return None
+    ran_with = experiment.parameter("kv")
+    source = experiment.parameters.get("kv_source")
+    found = {"rpm_per_v": None, "points": 0, "settled": 0, "ran_with": ran_with,
+             "kv_source": source if isinstance(source, str) else None, "difference_percent": None, "reason": None}
+    if experiment.dry_run:
+        found["reason"] = "a dry run's speeds are simulated from the kv it was given"
+        return found
+    points = kv_points(experiment)
+    found["settled"] = len(points)
+    kv, used = kv_through_origin(points)
+    if kv is None:
+        if points:
+            found["reason"] = "no throttle at any settled point"
+        else:
+            found["reason"] = "no settled point with its speed, supply and throttle"
+        return found
+    found["rpm_per_v"] = kv
+    found["points"] = used
+    if ran_with:
+        found["difference_percent"] = (kv - ran_with) / ran_with * 100.0
+    return found
+
+
+def kv_words(fit):
+    """**The report's line for a baseline's kv**."""
+    if fit["rpm_per_v"] is None:
+        return f"not worked out: {fit['reason']}"
+    words = f"{fit['rpm_per_v']:,.0f} RPM/V, over the upper {fit['points']} of its {fit['settled']} settled points"
+    if fit["ran_with"]:
+        source = fit["kv_source"] or "nominal"
+        words += f"; it ran with {fit['ran_with']:,.0f} ({source}), {fit['difference_percent']:+.1f} %"
+    return words
+
+
 def base_of(experiment, by_id):
     """**An experiment's base among those analysed**, as the report draws it: None when it names none,
     names itself, or its base was not among the inputs."""
@@ -2894,6 +2986,10 @@ def experiment_summary(experiment, outcome, present_ids):
         "boots": len(experiment.telemetry.segments), "dropped_lines": experiment.telemetry.dropped_lines(),
         "offsets_from": experiment.offsets_source,
     }
+    # A baseline's kv: empty for every other experiment, and for a baseline it could not be worked out for.
+    fit = kv_fit(experiment)
+    summary["kv_rpm_per_v"] = fit["rpm_per_v"] if fit else None
+    summary["kv_points"] = fit["points"] if fit and fit["rpm_per_v"] is not None else None
     # The room's columns last: a dict keeps the order its keys were added in, which is
     # experiments.csv's column order.
     summary.update(room_columns)
@@ -3044,6 +3140,7 @@ def analysis_document(analysis, summaries):
             "files": {"problems": experiment.problems, "notes": experiment.notes, "count": len(experiment.names)},
             "room": outcome.get("room"),
             "deltas": base_deltas(experiment, base_of(experiment, by_id)),
+            "kv": kv_fit(experiment),
             "windows": windows,
             "recordings": outcome.get("recordings", []),
             "events": experiment.events,
@@ -3189,6 +3286,9 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
     listened = listen_before_start(experiment)
     if listened is not None:
         facts.append(("Listen before Start", listen_words(listened)))
+    fit = kv_fit(experiment)
+    if fit is not None:
+        facts.append(("kv measured", kv_words(fit)))
     if experiment.base:
         present = summary["base_present"]
         facts.append(("Base", f"{experiment.base} (from {experiment.base_source}; "

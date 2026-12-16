@@ -156,7 +156,8 @@ in g, W, % and dB; outside the base's RPM range there is no delta (`no_base`): n
 extrapolated. The setup page shows the base's conditions beside today's and warns where they differ,
 not in this firmware yet ([Points](#points)). **A baseline** gives kv, the least-squares slope
 through the origin of RPM against throttle ÷ 1999 × the measured voltage, over its upper half's
-settled points; this firmware does not work it out yet, so it is set by hand at
+settled points; this firmware does not work it out yet: the analyzer does
+([analysis.md](analysis.md#the-analyzer)), and it is set by hand at
 [bring-up](bringup.md#the-first-baseline).
 
 ## Limits, the watch and stops

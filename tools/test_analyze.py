@@ -740,6 +740,93 @@ class DryRun(Temporary):
         self.assertTrue(captions and all("a dry run, its speeds simulated" in caption for caption in captions))
 
 
+class KvFit(Temporary):
+    """**kv through the origin**, protocol.md's rule for a baseline, on points made by hand; a dry run
+    measures none."""
+
+    def test_an_exact_line(self):
+        points = [(volts, 2500.0 * volts) for volts in (1.0, 2.0, 3.0, 4.0)]
+        kv, used = analyze.kv_through_origin(points)
+        self.assertAlmostEqual(kv, 2500.0, delta=1e-9)
+        self.assertEqual(used, 2)
+
+    def test_through_the_origin_not_a_line_with_an_offset(self):
+        # Two points on speed = 2500 × volts + 100: a line with an offset would give 2500; the slope
+        # through the origin gives (1 × 2600 + 2 × 5100) ÷ (1 + 4) = 2560. Both are the upper half
+        # of four points whose lower two are far off.
+        points = [(0.1, 10.0), (0.2, 20.0), (1.0, 2600.0), (2.0, 5100.0)]
+        kv, used = analyze.kv_through_origin(points)
+        self.assertAlmostEqual(kv, 2560.0, delta=1e-9)
+        self.assertEqual(used, 2)
+
+    def test_the_upper_half_by_speed_the_middle_included(self):
+        # Five points, out of order: the upper three by speed (3000, 4000 and 5000 RPM) on 1000 RPM/V,
+        # the lower two far off it; the middle one, 3000 RPM, counts.
+        points = [(5.0, 5000.0), (1.0, 300.0), (3.0, 3000.0), (2.0, 600.0), (4.0, 4000.0)]
+        kv, used = analyze.kv_through_origin(points)
+        self.assertAlmostEqual(kv, 1000.0, delta=1e-9)
+        self.assertEqual(used, 3)
+
+    def test_no_volts_applied(self):
+        self.assertEqual(analyze.kv_through_origin([]), (None, 0))
+        self.assertEqual(analyze.kv_through_origin([(0.0, 0.0), (0.0, 0.0)]), (None, 0))
+
+    def baseline_fit(self, name, change_points=None, change_telemetry=None):
+        """kv's fit for a copy of a fresh fake baseline, its points.csv and telemetry.csv changed first."""
+        if not hasattr(self, "base"):
+            type(self).base = fake_experiment.make_experiment(self.folder,
+                                                              fake_experiment.baseline_setup(quiet_setup()))
+        copied = self.copy_of(self.base, name)
+        if change_points is not None:
+            rewrite_points(copied, change_points)
+        if change_telemetry is not None:
+            rewrite_rows(os.path.join(copied, "telemetry.csv"), change_telemetry)
+        return analyze.kv_fit(analyze.analyze([copied]).experiments[0][0])
+
+    def test_the_throttle_is_its_window_s_mean(self):
+        # Each running line's throttle moved 30 up and 30 down in turn: the mean over a window is
+        # unchanged, so kv is too, where a maximum or a first value would move it.
+        def alternate(rows):
+            column = rows[0].index("throttle")
+            turn = 1
+            for row in rows[1:]:
+                if row[column] not in ("", "0"):
+                    row[column] = str(int(row[column]) + 30 * turn)
+                    turn = -turn
+            return rows
+        plain = self.baseline_fit("plain")
+        alternated = self.baseline_fit("alternated", change_telemetry=alternate)
+        self.assertAlmostEqual(alternated["rpm_per_v"], plain["rpm_per_v"], delta=plain["rpm_per_v"] * 0.002)
+
+    def test_an_unsettled_or_aborted_dwell_is_left_out(self):
+        # The top target's dwells flagged unsettled, the next one's aborted: two targets fewer settled.
+        plain = self.baseline_fit("plain_flags")
+        dwells = [window for window in self.base.windows if window.kind == "dwell" and window.leg in ("up", "down")]
+        targets = sorted({window.target_rpm for window in dwells})
+
+        def flag(row):
+            if row["kind"] != "dwell" or row["target_rpm"] == "":
+                return
+            word = {targets[-1]: "unsettled", targets[-2]: "aborted"}.get(int(row["target_rpm"]))
+            if word:
+                # points.csv's flags are separated by semicolons; the top point already has one.
+                row["flags"] = ";".join(part for part in (row["flags"], word) if part)
+        flagged = self.baseline_fit("flagged", change_points=flag)
+        self.assertEqual(flagged["settled"], plain["settled"] - 2)
+
+    def test_a_dry_run_baseline_measures_nothing(self):
+        # Its speeds are the simulated motor's, made from the kv it was given, and its telemetry's
+        # throttle stays at zero.
+        setup = dataclasses.replace(fake_experiment.baseline_setup(quiet_setup()), dry_run=True)
+        made = fake_experiment.make_experiment(self.folder, setup)
+        experiment = analyze.analyze([made.folder]).experiments[0][0]
+        fit = analyze.kv_fit(experiment)
+        self.assertIsNone(fit["rpm_per_v"])
+        self.assertEqual(fit["points"], 0)
+        self.assertIn("dry run", fit["reason"])
+        self.assertTrue(analyze.kv_words(fit).startswith("not worked out: a dry run"))
+
+
 class MissingParts(Temporary):
     """**Missing parts give empty columns and no charts for them, never errors.**"""
 
@@ -819,6 +906,43 @@ class ReportFolder(Temporary):
         self.assertEqual(len(made["deltas"]), len(rows))
         with open(os.path.join(self.out, "report.html")) as file:
             self.assertIn("Against the base", file.read())
+
+    def test_kv_from_the_baseline(self):
+        # The fake's baseline turns at its targets with the throttle round(0.084 × target), its
+        # supply in the INA226's steps (fake_experiment.py, choose_values and the lines), so its kv
+        # is worked out here from those numbers alone: the slope through the origin over the upper
+        # half of its settled targets. The propeller has none; experiments.csv and the report carry it.
+        per_target = {}
+        for window in self.base.windows:
+            if window.kind != "dwell" or window.leg not in ("up", "down"):
+                continue
+            volts = window.bus * analyze.BUS_VOLTS_PER_STEP
+            applied = round(window.target_rpm * 0.084) / 1999 * volts
+            per_target.setdefault(window.target_rpm, []).append(applied)
+        points = sorted((sum(values) / len(values), target) for target, values in per_target.items())
+        points.sort(key=lambda point: point[1])
+        upper = points[len(points) // 2:]
+        expected = sum(applied * target for applied, target in upper) / sum(applied * applied for applied, _ in upper)
+        with open(os.path.join(self.out, "analysis.json")) as file:
+            document = json.load(file)
+        by_id = {entry["summary"]["experiment"]: entry for entry in document["experiments"]}
+        fit = by_id[self.base.id]["kv"]
+        self.assertAlmostEqual(fit["rpm_per_v"], expected, delta=expected * 0.002)
+        self.assertEqual(fit["settled"], len(points))
+        self.assertEqual(fit["points"], len(upper))
+        self.assertEqual(fit["ran_with"], 2900.0)
+        self.assertEqual(fit["kv_source"], "nominal")
+        self.assertAlmostEqual(fit["difference_percent"], (fit["rpm_per_v"] - 2900.0) / 2900.0 * 100.0, delta=1e-9)
+        self.assertIsNone(by_id[self.made.id]["kv"])
+        with open(os.path.join(self.out, "experiments.csv"), newline="") as file:
+            rows = {row["experiment"]: row for row in csv.DictReader(file)}
+        self.assertAlmostEqual(float(rows[self.base.id]["kv_rpm_per_v"]), fit["rpm_per_v"], delta=0.01)
+        self.assertEqual(rows[self.base.id]["kv_points"], str(len(upper)))
+        self.assertEqual(rows[self.made.id]["kv_rpm_per_v"], "")
+        with open(os.path.join(self.out, "report.html")) as file:
+            page = file.read()
+        self.assertIn(f"{fit['rpm_per_v']:,.0f} RPM/V, over the upper {len(upper)} of its {len(points)} settled points",
+                      page)
 
     def test_an_experiment_against_itself_has_no_delta(self):
         analysis = analyze.analyze([self.made.folder])

@@ -245,31 +245,36 @@ python3 analyze.py INPUT ... [--base ID] [--thrust GRAMS,...] [--power WATTS,...
 A command-line Python program. It takes ZIP packs, folders copied from the card and loose WAV files,
 such as bring-up's in manual/, of which it gives only spectra and levels, and for a vibration file
 each axis's mean in g, gravity's share, by which bring-up checks how the sensor lies, beside its RMS
-in mg and the samples lost; it finds each experiment
-by its config.json and its base by the pack's index (a missing base is named and its deltas left
-out), and writes into one folder an HTML report, self-contained, with every chart above; CSV tables
-per dwell and microphone, per point, per experiment, per comparison and per target; and a JSON file
-of every number with the analyzer's version and settings. **The deltas against the base**, so far
-at equal speed only ([the base](protocol.md#the-base)), come in deltas.csv, analysis.json and a
-table under each experiment's charts: each settled point, the mean of its legs and sweeps, set
-against the base's value at its speed, interpolated between the base's two nearest settled points,
-in g and %, W and %, and dB for each microphone, `no_base` outside the base's range. **The check of the board's numbers** comes
-first: it recomputes the means and levels in points.csv from telemetry.csv and the WAV files, by the
-board's own window rules and A-weighting filter, and trusts the board's numbers when every mean
-agrees within 0.01 %, or 0.001 of its unit near zero, and every level within 0.01 dB, a failure
-naming the dwell and the quantity. It runs on [the first baseline](bringup.md#the-first-baseline)
-and after every firmware change; the filter is checked once against IEC 61672-1's tolerances.
-**The room** comes from points.csv's two silence rows: each microphone's floor and its change
-between the silences, from the analyzer's own levels, drawn on the sound charts as a dotted line and
-listed in a table, with a banner when the two are more than 3 dB apart. It checks the board's
-`room_changed` flag against points.csv's two levels, allowing 0.001 dB at the 3 dB edge for their
-rounding; its own levels may sit up to about 0.02 dB from the board's, so within that of the edge
-its table may judge a microphone otherwise than the flag. A microphone whose level in the silence
-config.json's `room_noise` does not hold is left out of that check, as the board had nothing to
-compare it with: an experiment begun on a firmware before the silence after and resumed on one
-with it. With one silence the floor is its level.
-config.json's `room_noise` adds the last `listen` before Start, when there was one, to the report's
-facts; with neither the silence rows nor the member, the report says nothing about the room.
+in mg and the samples lost; it finds each experiment by its config.json and its base by the pack's
+index (a missing base is named and its deltas left out), and writes into one folder an HTML report,
+self-contained, with every chart above; CSV tables per dwell and microphone, per point, per
+experiment, per comparison and per target; and a JSON file of every number with the analyzer's
+version and settings. **The deltas against the base**, so far at equal speed only ([the
+base](protocol.md#the-base)), come in deltas.csv, analysis.json and a table under each experiment's
+charts: each settled point, the mean of its legs and sweeps, set against the base's value at its
+speed, interpolated between the base's two nearest settled points, in g and %, W and %, and dB for
+each microphone, `no_base` outside the base's range. **kv from a baseline**, [the
+base](protocol.md#the-base)'s slope through the origin of RPM against throttle ÷ 1999 × the measured
+voltage over its upper half's settled points, each dwell's throttle the mean of its telemetry lines,
+comes in experiments.csv (`kv_rpm_per_v`, `kv_points`), analysis.json's `kv` and the report's facts,
+beside the kv the baseline ran with and the difference in %; a dry run measures none, its speeds
+simulated from the kv it was given. **The check of the board's numbers** comes first: it recomputes
+the means and levels in points.csv from telemetry.csv and the WAV files, by the board's own window
+rules and A-weighting filter, and trusts the board's numbers when every mean agrees within 0.01 %,
+or 0.001 of its unit near zero, and every level within 0.01 dB, a failure naming the dwell and the
+quantity. It runs on [the first baseline](bringup.md#the-first-baseline) and after every firmware
+change; the filter is checked once against IEC 61672-1's tolerances. **The room** comes from
+points.csv's two silence rows: each microphone's floor and its change between the silences, from the
+analyzer's own levels, drawn on the sound charts as a dotted line and listed in a table, with a
+banner when the two are more than 3 dB apart. It checks the board's `room_changed` flag against
+points.csv's two levels, allowing 0.001 dB at the 3 dB edge for their rounding; its own levels may
+sit up to about 0.02 dB from the board's, so within that of the edge its table may judge a
+microphone otherwise than the flag. A microphone whose level in the silence config.json's
+`room_noise` does not hold is left out of that check, as the board had nothing to compare it with:
+an experiment begun on a firmware before the silence after and resumed on one with it. With one
+silence the floor is its level. config.json's `room_noise` adds the last `listen` before Start, when
+there was one, to the report's facts; with neither the silence rows nor the member, the report says
+nothing about the room.
 
 ## What runs where
 

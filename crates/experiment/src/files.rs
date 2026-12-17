@@ -52,9 +52,8 @@ pub const POINTS_CSV: &str = "points.csv";
 pub const EVENTS_CSV: &str = "events.csv";
 
 /// **The board's report** (protocol.md, "The report"): the run's summary and its dwells, made from
-/// points.csv, config.json and events.csv by results.rs, and the page that draws them.
+/// points.csv, config.json and events.csv by results.rs, which the results page draws.
 pub const RESULTS_JSON: &str = "results.json";
-pub const REPORT_HTML: &str = "report.html";
 
 /// Its two folders of recordings.
 pub const AUDIO_FOLDER: &str = "audio";

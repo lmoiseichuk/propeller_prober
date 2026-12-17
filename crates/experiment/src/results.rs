@@ -441,19 +441,17 @@ pub fn grams_per_watt(thrust_g: Option<f64>, power_less_idle_w: Option<f64>) -> 
 
 /// **Whether a file counts in `card_bytes`**, by its path inside the experiment's folder, `/`
 /// between its parts: every file does, its subfolders' too, but the report's own at the folder's
-/// top -- results.json, report.html and their `.new` -- which the report would otherwise count as
-/// it writes them. The board's walk of the card and the desktop's of a folder both ask this.
+/// top -- results.json and its `.new` -- which the report would otherwise count as it writes them.
+/// The board's walk of the card and the desktop's of a folder both ask this.
 pub fn counted_on_card(path: &str) -> bool {
-    for report in [files::RESULTS_JSON, files::REPORT_HTML] {
-        if path == report {
+    if path == files::RESULTS_JSON {
+        return false;
+    }
+    // A `.new` a reset left, or the one being written: `strip_prefix` answers what follows the
+    // name, if the path begins with it.
+    if let Some(rest) = path.strip_prefix(files::RESULTS_JSON) {
+        if rest == files::NEW_SUFFIX {
             return false;
-        }
-        // A `.new` a reset left, or the one being written: `strip_prefix` answers what follows
-        // the name, if the path begins with it.
-        if let Some(rest) = path.strip_prefix(report) {
-            if rest == files::NEW_SUFFIX {
-                return false;
-            }
         }
     }
     true

@@ -303,8 +303,8 @@ The file gets a verdict of its own, in experiments.csv (`results_json`), analysi
 `points_csv` column results.json's value) and the report, and a disagreement makes the exit
 status 1. A results.json an earlier firmware wrote, in its earlier format, is a note, not checked,
 and one of a format the analyzer does not know is not compared, with a row saying so; a
-results.json.new or report.html.new, a report a reset cut, is a note, not a problem with the
-folder: `report id=<id>` makes results.json again; report.html is not written by this firmware. **The room** comes from
+results.json.new, a report a reset cut, is a note, not a problem with the folder: `report id=<id>`
+makes results.json again. **The room** comes from
 points.csv's two silence rows: each microphone's floor and its change between the silences, from the
 analyzer's own levels, drawn on the sound charts as a dotted line and listed in a table, with a
 banner when the two are more than 3 dB apart. It checks the board's `room_changed` flag against

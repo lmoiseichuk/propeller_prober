@@ -2105,8 +2105,8 @@ fn stream(request: *mut sys::httpd_req_t, path: &Path, attachment: bool, piece: 
     // The head, written by hand: esp-idf-svc's response would be chunked, and
     // ESP-IDF's own sends the head and body in one call, with the body in RAM.
     // `Connection: close` gives the session back once the file has gone.
-    // The sandbox makes a page from the card, a report.html, a document of
-    // no origin: a script in it could not pass the WebSocket's Origin check
+    // The sandbox makes a page from the card, an HTML file of any name, a
+    // document of no origin: a script in it could not pass the WebSocket's Origin check
     // and drive the stand. `nosniff` keeps a browser from taking a file for
     // a page its type does not say it is.
     let head = format!(

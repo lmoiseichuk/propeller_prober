@@ -5,8 +5,8 @@
 // from results.json. No chart library: each chart is a `<figure class="chart">`, its caption the
 // title and its second child the `<svg>`, every element made with createElement or
 // createElementNS and every text set as text, never as HTML. It imports lines.js alone and asks
-// the page for nothing, so that report.html, one page that opens offline, can carry it. The look
-// is report.css's, the colours tokens.css's.
+// the page for nothing, so that each view that draws a chart hands it all it needs. The look is
+// report.css's, the colours tokens.css's.
 
 import { groupDigits } from "./lines.js";
 

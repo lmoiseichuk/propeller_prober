@@ -548,18 +548,16 @@ fn grams_per_watt_needs_a_power_above_zero() {
     assert_eq!(results::grams_per_watt(Some(1e308), Some(1e-308)), None);
 }
 
-/// **Which files count on the card**: every one but the report's own at the folder's top.
+/// **Which files count on the card**: every one but the report's own at the folder's top,
+/// results.json and its `.new`; a report.html, which this firmware never writes, like any other.
 #[test]
 fn the_reports_own_files_do_not_count() {
-    for own in [
-        "results.json",
-        "report.html",
-        "results.json.new",
-        "report.html.new",
-    ] {
+    for own in ["results.json", "results.json.new"] {
         assert!(!results::counted_on_card(own), "{own}");
     }
     for counted in [
+        "report.html",
+        "report.html.new",
         "points.csv",
         "config.json",
         "config.json.new",
@@ -608,13 +606,13 @@ fn a_folders_bytes_on_the_desktop() {
     put(&folder.join("audio/results.json"), 5);
     put(&folder.join("results.json"), 99_999);
     put(&folder.join("results.json.new"), 99_999);
-    put(&folder.join("report.html"), 99_999);
+    put(&folder.join("report.html"), 11);
     if let Err(error) = fs::create_dir_all(folder.join("empty")) {
         panic!("{error}");
     }
     assert_eq!(
         results::folder_bytes(&folder, results::counted_on_card),
-        Ok(1000 + 200 + 30_000 + 7 + 5)
+        Ok(1000 + 200 + 30_000 + 7 + 5 + 11)
     );
     // Any rule: here every file.
     fn every(_: &str) -> bool {
@@ -622,7 +620,7 @@ fn a_folders_bytes_on_the_desktop() {
     }
     assert_eq!(
         results::folder_bytes(&folder, every),
-        Ok(1000 + 200 + 30_000 + 7 + 5 + 3 * 99_999)
+        Ok(1000 + 200 + 30_000 + 7 + 5 + 2 * 99_999 + 11)
     );
     let missing = folder.join("not_there");
     match results::folder_bytes(&missing, results::counted_on_card) {

@@ -578,9 +578,8 @@ fn an_experiment_id_is_a_date_a_time_and_a_name() {
     assert!(!files::is_experiment_id(&format!(
         "2026-12-06_1510_{longest}n"
     )));
-    // The report's two files.
+    // The report's file.
     assert_eq!(files::RESULTS_JSON, "results.json");
-    assert_eq!(files::REPORT_HTML, "report.html");
 }
 
 /// **files.rs's interface, held still** (tests/types.rs says how): names, README.txt, the rules
@@ -589,7 +588,7 @@ fn an_experiment_id_is_a_date_a_time_and_a_name() {
 fn files_keep_their_signatures() {
     use experiment::files::{self, LocalTime};
     use experiment::{Clock, Position, WindowKind};
-    let _: [&str; 15] = [
+    let _: [&str; 14] = [
         files::FOLDER,
         files::RUNNING_MARKER,
         files::README_TXT,
@@ -599,7 +598,6 @@ fn files_keep_their_signatures() {
         files::POINTS_CSV,
         files::EVENTS_CSV,
         files::RESULTS_JSON,
-        files::REPORT_HTML,
         files::AUDIO_FOLDER,
         files::VIBRATION_FOLDER,
         files::NEW_SUFFIX,

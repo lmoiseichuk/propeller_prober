@@ -392,8 +392,10 @@ fn results_json_is_written_and_no_new_is_left() {
     assert_eq!(written.bytes, size(&card, "results.json"));
 }
 
-/// **The folder's bytes**: every file under it, its subfolders' too, but the report's own; counted
-/// before results.json.new is written, so that a report written again counts the same.
+/// **The folder's bytes**: every file under it, its subfolders' too, but the report's own,
+/// results.json and its `.new`; a report.html, which this firmware never writes, counted like any
+/// other file. Counted before results.json.new is written, so that a report written again counts
+/// the same.
 #[test]
 fn the_folders_bytes_leave_out_the_reports_own() {
     let card = TestCard::new("card_bytes");
@@ -406,8 +408,12 @@ fn the_folders_bytes_leave_out_the_reports_own() {
     put(&in_folder(&card, "report.html"), &"h".repeat(777));
     put(&in_folder(&card, "report.html.new"), "cut");
     write_report();
-    let expected =
-        size(&card, "config.json") + size(&card, "points.csv") + size(&card, "events.csv") + 2000;
+    let expected = size(&card, "config.json")
+        + size(&card, "points.csv")
+        + size(&card, "events.csv")
+        + 2000
+        + 777
+        + 3;
     let printed = expected.to_string();
     assert_eq!(
         at(&results_json(&card), "summary.card_bytes"),

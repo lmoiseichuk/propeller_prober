@@ -372,7 +372,6 @@ experiments/<id>/           <id> = <YYYY-MM-DD>_<HHMM>_<name>, from its start
   audio/                    one WAV file per dwell and microphone, and each silence's
   vibration/                one WAV file per dwell, and each silence's
   results.json              the run's summary and every dwell: written as it ends, and by `report`
-  report.html               the basic charts: not written by this firmware yet
 ```
 
 ### config.json
@@ -526,7 +525,7 @@ six significant digits, from full double precision, rounded only as it is printe
 | `summary.duration_s` | `finished` less `started`, in s; `null` without either |
 | `summary.points` | `planned`, the dwells the sweep plans, its up and its down points ([Points](#points)) × `sweeps`, `null` when config.json's sweep cannot be read, its sweeps are not a whole number, or a leg would pass 60 points; `recorded`, points.csv's dwell rows, every attempt's; `settled`, those flagged neither `unsettled` nor `aborted`; `unsettled`; `aborted` |
 | `summary.flags` | for each of points.csv's flags, in [its column's](#the-csv-files) order, the dwell rows carrying it, 0 included; `other`, those carrying any other word, a dry run's `dry_run` among them |
-| `summary.card_bytes` | the bytes of every file in the experiment's folder, its subfolders' too, but results.json, report.html and their `.new`, counted as the report is written: a run's end adds the report's event to events.csv after |
+| `summary.card_bytes` | the bytes of every file in the experiment's folder, its subfolders' too, but results.json and its `.new`, counted as the report is written: a run's end adds the report's event to events.csv after |
 | `summary.ranges` | for `rpm`, `thrust_g`, `power_w`, `power_less_idle_w`, `current_a`, `supply_v`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba` and `esc_temperature_c`: `min` and `max`, copied, over the dwell rows not flagged `aborted` that hold the value, and `dwells`, how many held it; `null` and 0 when none did |
 | `summary.best_grams_per_watt` | the greatest thrust ÷ power less the ESC's idle draw over the settled dwells with a thrust and that power above 0, the first in the file on a tie: `grams_per_watt`, worked out; that dwell's `sweep`, `attempt`, `leg` and `index`; and its `rpm`, `thrust_g` and `power_less_idle_w`, copied; `null` when no dwell gives one |
 | `summary.room` | for each microphone, `top`, `plane` and `bottom`: `before_dba`, its level in the first silence with a window, and `after_dba`, in the last silence after, copied; `floor_dba`, the energy mean of those present; `changed`, whether the two are more than 3.0 dB apart, `null` without both |
@@ -552,10 +551,8 @@ with this firmware. Its parts:
 
 Over the report the page offers results.json to save, and the base its config.json names as a link
 to that experiment's own results page; the board reads nothing of the base for this report, and
-[the analyzer](analysis.md#the-analyzer) sets the two side by side.
-
-**Not in this firmware yet:** report.html, these parts in one page that opens offline, with
-results.json and the scripts that draw it, lines.js, charts.js and report.js, inside it.
+[the analyzer](analysis.md#the-analyzer) sets the two side by side. The board writes no page of
+its own to the card: a downloaded pack's report is the analyzer's report.html.
 
 ## Console and scripting
 

@@ -613,7 +613,7 @@ index.csv rows, their place cells empty and `room_changed` printed.
 
 | Item | Meaning |
 |---|---|
-| `FOLDER`, `RUNNING_MARKER` (`experiments/running.txt`), `README_TXT`, `INDEX_CSV`, `CONFIG_JSON`, `TELEMETRY_CSV`, `POINTS_CSV`, `EVENTS_CSV`, `RESULTS_JSON`, `REPORT_HTML`, `AUDIO_FOLDER`, `VIBRATION_FOLDER`, `NEW_SUFFIX`, `DRY_RUN_FIRST_LINE`, `HIDDEN` (`&str`); `FORMAT_VERSION: u32 = 1` | names; `results.json` and `report.html` the board's report |
+| `FOLDER`, `RUNNING_MARKER` (`experiments/running.txt`), `README_TXT`, `INDEX_CSV`, `CONFIG_JSON`, `TELEMETRY_CSV`, `POINTS_CSV`, `EVENTS_CSV`, `RESULTS_JSON`, `AUDIO_FOLDER`, `VIBRATION_FOLDER`, `NEW_SUFFIX`, `DRY_RUN_FIRST_LINE`, `HIDDEN` (`&str`); `FORMAT_VERSION: u32 = 1` | names; `results.json` the board's report |
 | `struct LocalTime { year: i32, month, day, hour, minute, second: u32 }` | a local wall-clock moment |
 | `fn local_time(&Clock, now_us) -> LocalTime`, `iso_8601(&Clock, now_us) -> String` | dating a moment |
 | `fn unix_ms_from_iso_8601(&str) -> Option<i64>` | a moment as `iso_8601` writes it, or with `Z`, back to Unix milliseconds, the offset taken off; `None` for any other text or a date not in the calendar, which `days_from_civil` dated back by `civil_from_days` tells |
@@ -785,7 +785,7 @@ Each rule is the analyzer's to work out again from the same files.
 | `fn planned_dwells(&SweepFacts) -> Option<u32>` | the dwells the sweep plans, (up + down points) × sweeps, by `points::legs` from the five numbers narrowed to `f32`, as `Plan::dwells` counts them, at most a `u32`'s largest; none when the sweep cannot be read: a number missing, the sweeps not a whole number from 0, a leg past 60 points |
 | `fn duration_s(started, finished: Option<&str>) -> Option<f64>` | `finished` less `started`, each read by `files::unix_ms_from_iso_8601`, in s; none without both |
 | `fn grams_per_watt(thrust_g, power_less_idle_w: Option<f64>) -> Option<f64>` | thrust over the power less idle, as points.csv printed them, only where that power is above 0 and the quotient a number |
-| `fn counted_on_card(&str) -> bool`; `fn folder_bytes(&Path, fn(&str) -> bool) -> Result<u64, String>` | whether a file counts in `card_bytes`, by its path inside the folder: every one but results.json, report.html and their `.new` at its top; the desktop's count of a folder's files that count, its subfolders' too, a list of folders rather than a call each -- the board counts through FatFs's own listing instead (the firmware's drivers/card.rs, `folder_bytes`) |
+| `fn counted_on_card(&str) -> bool`; `fn folder_bytes(&Path, fn(&str) -> bool) -> Result<u64, String>` | whether a file counts in `card_bytes`, by its path inside the folder: every one but results.json and its `.new` at its top; the desktop's count of a folder's files that count, its subfolders' too, a list of folders rather than a call each -- the board counts through FatFs's own listing instead (the firmware's drivers/card.rs, `folder_bytes`) |
 | `struct Range { min, max: Option<f64>, dwells: u32 }`, `include(&mut self, f64)` | a quantity's least and greatest, as printed, and how many dwells held one |
 | `struct Best { grams_per_watt: f64, sweep, attempt: Option<u32>, leg: Option<Leg>, index: Option<u32>, rpm: Option<f64>, thrust_g, power_less_idle_w: f64 }` | the best thrust per watt of the settled dwells, the first in file order on a tie, with that dwell's place and numbers |
 | `struct RoomPosition { before_dba, after_dba, floor_dba: Option<f64>, changed: Option<bool> }`; `fn room_position(before, after: Option<f64>) -> RoomPosition` | one microphone's room: its two levels as printed, their energy mean (`window::energy_mean_db`) or the one alone, and whether they are strictly more than 3.0 dB apart, none without both |
@@ -846,7 +846,7 @@ folder through `.new`, flushed, synced and renamed, the folder's bytes counted b
 | files | record (the column tables, for README.txt), draft (`is_name`, for an experiment's id) |
 | supply | json (`member`, `Json`), for the charger's table |
 | points_csv | types (`RowKind`, `Leg`, `Flag`, `Flags`) |
-| results | points_csv, points (`legs`), record (`field`), window (`six_significant_digits`, `energy_mean_db`, `ROOM_CHANGE_DB`), json (`member`, `quoted`, `compact`), files (`unix_ms_from_iso_8601`, `RESULTS_JSON`, `REPORT_HTML`, `NEW_SUFFIX`) |
+| results | points_csv, points (`legs`), record (`field`), window (`six_significant_digits`, `energy_mean_db`, `ROOM_CHANGE_DB`), json (`member`, `quoted`, `compact`), files (`unix_ms_from_iso_8601`, `RESULTS_JSON`, `NEW_SUFFIX`) |
 | json | may take draft's field names and ranges to check a setup it reads back |
 | members | axes (`Axes::read`, `Axes::text`), for `stand.vibration_axes` |
 | sequence | points, plan (`remaining_s`), settle, turning, watch, window, record (`DwellLine::from_row`), files (`audio_path`, `vibration_path`), banner, supply (`VoltageGuard`, `Moved`) |
@@ -890,7 +890,7 @@ is made, with its reason.
 | **The charger's current at a voltage near no setting is the table's smallest**, config.json's `charger_current_ma` staying a table by setting (the firmware's config.rs) | `supply::charger_current_ma` |
 | **results.json's numbers**: a number copied from points.csv or config.json the shortest text that reads back as the same `f64`, every number read from its text as an `f64`; one worked out -- the duration, g/W, the room's floor -- to six significant digits, as points.csv's means, from full `f64` arithmetic rounded only when printed; whole ones as integers, none `null`; and **points.csv's `cell_mean` to 0.1 count**, so that the analyzer's zero line, a difference of such means, keeps the units digit from a million counts | `results::write`; record.rs's `cell_mean` |
 | **results.json's members, the summary before the dwells**: `format`, `made`, `made_by`, `experiment`, `summary`, `dwells`, and `notes` last, as a streamed file cannot add to a member it has closed; points.csv read twice, so that nothing is held as the rows grow | `results::write` |
-| **`card_bytes` counts every file under the folder but the report's own**, results.json, report.html and their `.new` at its top, as the report is written; at a run's end the report's own event and any line said while it wrote, a warning among them, reach events.csv after the count and after the stops and the warnings are read | `results::counted_on_card`, `results::folder_bytes` |
+| **`card_bytes` counts every file under the folder but the report's own**, results.json and its `.new` at its top, as the report is written; at a run's end the report's own event and any line said while it wrote, a warning among them, reach events.csv after the count and after the stops and the warnings are read | `results::counted_on_card`, `results::folder_bytes` |
 | **The stops' and the warnings' codes at most 64 each, of at most 64 bytes**, the rest counted in a note, so that a damaged events.csv cannot fill the memory | `results::Codes` |
 
 The Wi-Fi channel is not this crate's.

@@ -1,9 +1,8 @@
 /* propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License */
 /*
   report.css: the look of the charts (charts.js), the Run view's and the report's, and of the
-  report report.js draws from results.json (doc/protocol.md, "The report"): on the stand's results
-  page, under stand.css, and in report.html, which carries this file and tokens.css alone, so that
-  nothing here leans on stand.css. Colours are tokens.css's, light or dark as the device prefers;
+  report report.js draws from results.json (doc/protocol.md, "The report"), on the stand's results
+  page, under stand.css; nothing here leans on stand.css. Colours are tokens.css's, light or dark as the device prefers;
   sizes in rem follow the reader's text size, and nothing has a fixed height: the charts follow
   the width, and a table wider than a phone scrolls sideways within itself, never the page.
 */
@@ -16,7 +15,7 @@
 .chart { margin: 0 0 0.5rem; }
 .chart figcaption { font-size: 0.875rem; font-weight: 600; }
 /* A chart's words: in the picture's place when no point has both its numbers, or under it for a
-   reference beyond its axis; as stand.css's .hint, which report.html does not carry. */
+   reference beyond its axis; as stand.css's .hint, so that a chart looks the same without it. */
 .chart .hint { color: var(--quiet); font-size: 0.875rem; }
 .chart svg { display: block; width: 100%; height: auto; }
 .chart-grid { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }

@@ -6,9 +6,8 @@
 // deeper: the deltas to a base, each point's mean and range across the sweeps and the spectra are
 // the host analyzer's alone, and the page says so. All of it is pure but drawReport, which appends
 // to the element it is handed: nothing here asks the page for an element by its id, opens a
-// connection or keeps anything, and it imports charts.js and lines.js alone, so that the results
-// page and report.html, one page that opens offline, draw with the same code. Every text goes in as
-// text, never as HTML: the description is the operator's words, the notes and the stops' and the
+// connection or keeps anything, and it imports charts.js and lines.js alone, so that the tests
+// draw a document as the results page does. Every text goes in as text, never as HTML: the description is the operator's words, the notes and the stops' and the
 // warnings' codes the board's. A number results.json lacks, `null`, is a dash or words for none in
 // the summary and the table, and is left out of a chart, never written as NaN, "undefined" or
 // "null".

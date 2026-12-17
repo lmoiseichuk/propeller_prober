@@ -3243,14 +3243,12 @@ class BoardResults(Temporary):
 
     def test_a_report_a_reset_cut_is_a_note(self):
         folder = self.copy_of(self.made, "cut_report")
-        for name in ("results.json.new", "report.html.new"):
-            with open(os.path.join(folder, name), "w") as file:
-                file.write("{\"format\": \"propel")
+        with open(os.path.join(folder, "results.json.new"), "w") as file:
+            file.write("{\"format\": \"propel")
         experiment, outcome = analyze.analyze([folder]).experiments[0]
         self.assertEqual(experiment.problems, [])
         self.assertIn(f"results.json.new: the board's report was cut by a reset; report id={self.made.id} makes it "
                       "again", experiment.notes)
-        self.assertIn("report.html.new: a report page a reset cut; this firmware writes no report.html", experiment.notes)
         self.assertIsNone(outcome["results"])
         # Any other .new is still a file a reset cut.
         with open(os.path.join(folder, "events.csv.new"), "w") as file:

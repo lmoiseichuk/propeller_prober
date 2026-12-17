@@ -47,9 +47,9 @@ experiments.csv is its output, and is left out. For each experiment it:
    the folder and reads events.csv before the report's own event and the rows said while it was
    written reach events.csv: so a folder's size that much less, and stops and warnings counted
    without those rows, agree too. The file gets a verdict of its own; one of format 1, an earlier
-   firmware's, is a note, as is a results.json.new or report.html.new, a report a reset cut:
-   `report id=<id>` makes results.json again; report.html is not written by this firmware. The
-   deltas, the settled points and every other analysis are the analyzer's own, below.
+   firmware's, is a note, as is a results.json.new, a report a reset cut: `report id=<id>` makes
+   results.json again. The deltas, the settled points and every other analysis are the analyzer's
+   own, below.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
 holding it): report.html, self-contained, its charts inline SVG; points.csv, one row per window of
@@ -307,14 +307,13 @@ CSV_COLUMNS = {
 #: telemetry.csv's columns read as numbers; the others, `state` and `flags`, as words.
 TELEMETRY_NUMBERS = tuple(name for name in TELEMETRY_KEYS if name not in ("state", "flags"))
 
-#: The files every experiment's folder holds (protocol.md, "Data files"). results.json and
-#: report.html, the board's own report, are optional: a firmware before the report writes neither,
-#: and a run that ended on a failed card gets none, so neither is asked for; results.json is checked
-#: when it is there ([`check_results`]).
+#: The files every experiment's folder holds (protocol.md, "Data files"). results.json, the board's
+#: own report, is optional: a firmware before the report writes none, and a run that ended on a
+#: failed card gets none, so it is not asked for; it is checked when it is there
+#: ([`check_results`]).
 EXPECTED_FILES = ("README.txt", "config.json", "index.csv", "telemetry.csv", "points.csv", "events.csv")
-#: The board's report (protocol.md, "The report"): its numbers, and the page that draws them.
+#: The board's report (protocol.md, "The report"): the run's summary and every dwell.
 RESULTS_JSON = "results.json"
-REPORT_HTML = "report.html"
 
 #: **A folder or a pack's folder is an experiment when it holds one of these**, whatever else it
 #: holds: its config.json may be missing, or still config.json.new after a power cut.
@@ -426,7 +425,7 @@ RESULTS_MEMBERS = ("format", "made", "made_by", "experiment", "summary", "dwells
 RESULTS_SUMMARY_MEMBERS = ("duration_s", "points", "flags", "card_bytes", "ranges", "best_grams_per_watt", "room",
                            "stops", "warnings")
 #: **The board's report's own files**, which `card_bytes` leaves out, at the experiment folder's top.
-REPORT_FILES = ("results.json", "report.html", "results.json.new", "report.html.new")
+REPORT_FILES = ("results.json", "results.json.new")
 #: **How long before its report's writing began a line may have been said** and still come after
 #: the board counted the folder: the main loop's pass that sends the report's job, and the job's
 #: start, take far less.
@@ -1595,10 +1594,6 @@ def check_files(experiment):
             # data lost: a note, not a problem with the folder.
             experiment.notes.append(f"{name}: the board's report was cut by a reset; report id={experiment.id} makes it "
                                     "again")
-            continue
-        if name == REPORT_HTML + ".new":
-            # No data either; this firmware writes no report.html, so nothing makes it again.
-            experiment.notes.append(f"{name}: a report page a reset cut; this firmware writes no report.html")
             continue
         if name.endswith(".new"):
             experiment.problems.append(f"{name}: a file a reset cut while it was written")
@@ -3908,7 +3903,7 @@ def event_codes(experiment, before=None):
 def folder_bytes(experiment):
     """**The bytes of the experiment's files that count in `card_bytes`**: every file under its
     folder, its subfolders' too -- a pack's members under its prefix -- but the report's own at its
-    top, results.json, report.html and their `.new`."""
+    top, results.json and its `.new`."""
     total = 0
     for name in experiment.names:
         if name in REPORT_FILES:

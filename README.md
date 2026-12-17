@@ -175,9 +175,6 @@ cd crates/screen && cargo run --example preview   # every screen to PNG, each la
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
 cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report
-tools/analyze.py <pack.zip|folder|wav> ... --out analysis   # the host's analysis: report.html, CSV, JSON
-cd tools && python3 -B -m unittest test_analyze             # the analyzer, on fake_experiment.py's runs
-cd tools && python3 -B -m unittest test_results             # the board's results.json, checked by the analyzer
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the
@@ -193,6 +190,55 @@ run's end.
 
 The port is the board's `/dev/serial/by-id/` path, and only a board named in `devices.list` at
 the repository's root is opened (garden's `devices.list.example` gives the format).
+
+**Where each tool runs.** The analyzer, tools/analyze.py, and the fake experiment,
+tools/fake_experiment.py, with their tests, are host tools on Windows, macOS and Linux alike
+([below](#the-analyzer-on-any-computer)); so is tools/privacy.py, wherever git is, on Windows in
+Python's UTF-8 mode (`uv run python -X utf8 tools/privacy.py`), as garden's checker reads each file
+in the system's own encoding. Everything else is used and checked on Linux only: the bench's
+flash.sh, board.sh, power.sh, console.py and portlock.py, which reach the board by its
+`/dev/serial/by-id/` path; stand.py and wiring.py, the drawings; pages.py, pages_selftest.py and
+check_pages.py; pages_js, the pages' runner in WebKitGTK's JavaScriptCore; and the crates' own
+`cargo test` and preview. tools/test_results.py builds two of their examples with cargo wherever
+cargo is installed, on any system.
+
+### The analyzer on any computer
+
+The analyzer runs on Windows, macOS and Linux through [uv](https://docs.astral.sh/uv/), which
+brings Python, numpy, scipy and matplotlib at the first run, at the versions uv.lock pins, the same
+on every system for the same Python. Install uv once, with your system's line from
+[uv's installation page](https://docs.astral.sh/uv/getting-started/installation/):
+
+```
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # Windows
+curl -LsSf https://astral.sh/uv/install.sh | sh                                      # macOS and Linux
+```
+
+Then clone the repository and, in its folder, run the analyzer on a pack, a folder or WAV files,
+and the tests:
+
+```
+uv run tools/analyze.py pack.zip --out analysis                            # report.html, CSV and JSON in analysis/
+uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
+uv run python -B -m unittest tools/test_analyze.py tools/test_results.py   # the analyzer's tests
+```
+
+The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
+firmware's host build, and WebKitGTK's JavaScriptCore library, for the results page's drawing,
+which Windows and macOS have not. With `-v`, unittest prints each skip's reason.
+
+Without uv: Python 3.10 or later with numpy, scipy and matplotlib at the versions pyproject.toml
+names or later. Debian 12 and Ubuntu 24.04, and their later releases, have them as the system's
+packages; elsewhere they go into a virtual environment, whose own Python then runs the analyzer and
+the tests:
+
+```
+sudo apt install python3-numpy python3-scipy python3-matplotlib     # Debian 12 or later, Ubuntu 24.04 or later
+python3 -m venv .venv                                               # elsewhere; on Windows, py -m venv .venv
+.venv/bin/pip install numpy scipy matplotlib                        # on Windows, .venv\Scripts\pip
+python3 tools/analyze.py pack.zip --out analysis                    # the analyzer; .venv/bin/python in place of python3
+python3 -B -m unittest tools/test_analyze.py tools/test_results.py  # its tests; .venv\Scripts\python on Windows
+```
 
 ## License
 

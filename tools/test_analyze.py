@@ -6,6 +6,7 @@
 
     python3 -B -m unittest tools/test_analyze.py               # from the repository's root
     python3 -B -m unittest tools.test_analyze.WindowRules      # one class
+    uv run python -B -m unittest tools/test_analyze.py         # through uv, on any system
 
 Every experiment here is synthetic and its every mean and level known (fake_experiment.py says
 how), so each test can say what the analyzer must find: the experiments in a folder and in a
@@ -29,9 +30,14 @@ base's dwell within 5 % of it at the base's own speed, the strongest other peaks
 floor around them, and the noise across the run, a column per recorded window, each band the loudest
 of the spectrum's in it, blank where a file is missing, unreadable or too short, marked at each
 dwell's tones, its charts read as drawn; their outputs never a NaN or an infinity, and the files
-written before the same to the byte with them or without. Each class makes its folders in a
-temporary folder of its own and removes it afterwards.
+written before the same to the byte with them or without; and both programs as they run on Windows
+and macOS: the same bytes with Windows' defaults for open(), printing on another code page, no text
+file in the system's own encoding, the output refused by another case of its name, no two names
+differing only in case, no `/` joined into a path by hand, and matplotlib's Agg backend. Each
+class makes its folders in a temporary folder of its own and removes it afterwards.
 """
+import ast
+import builtins
 import copy
 import csv
 import dataclasses
@@ -43,6 +49,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,7 +62,9 @@ from unittest import mock
 import numpy
 from scipy import signal
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+#: This folder, tools/: the analyzer's and the fake's, run here as programs of their own too.
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, TOOLS)
 import analyze  # noqa: E402  (this folder's, loaded after the path is set)
 import fake_experiment  # noqa: E402
 
@@ -71,13 +80,13 @@ def quiet_setup(**changes):
 def rewrite_points(folder, change):
     """**Change points.csv in place**: `change(row)` edits a row, a dict by the header's names."""
     path = os.path.join(folder, "points.csv")
-    with open(path, newline="") as file:
+    with open(path, newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
         header = reader.fieldnames
         rows = list(reader)
     for row in rows:
         change(row)
-    with open(path, "w", newline="") as file:
+    with open(path, "w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=header, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
@@ -86,9 +95,9 @@ def rewrite_points(folder, change):
 def rewrite_rows(path, change):
     """**Change a CSV file in place**: `change(rows)` takes its rows, the header first, as lists,
     and returns the rows to write."""
-    with open(path, newline="") as file:
+    with open(path, newline="", encoding="utf-8") as file:
         rows = list(csv.reader(file))
-    with open(path, "w", newline="") as file:
+    with open(path, "w", newline="", encoding="utf-8") as file:
         csv.writer(file, lineterminator="\n").writerows(change(rows))
 
 
@@ -164,7 +173,7 @@ def results_json_text(document):
 
 def write_results(folder, document):
     """results.json written into an experiment's folder from a document of the reference's shape."""
-    with open(os.path.join(folder, "results.json"), "w") as file:
+    with open(os.path.join(folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
         file.write(results_json_text(document))
 
 
@@ -235,7 +244,7 @@ class FindingExperiments(Temporary):
         experiments = os.path.join(card, "experiments")
         os.makedirs(experiments)
         # The device's config.json at the card's root is not an experiment's.
-        with open(os.path.join(card, "config.json"), "w") as file:
+        with open(os.path.join(card, "config.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump({"parameters": {"pole_pairs": 7}}, file)
         setup = quiet_setup()
         cls.base = fake_experiment.make_experiment(experiments, fake_experiment.baseline_setup(setup))
@@ -291,7 +300,7 @@ class FindingExperiments(Temporary):
 
     def test_a_path_that_is_none_of_them(self):
         text = os.path.join(self.folder, "notes.txt")
-        with open(text, "w") as file:
+        with open(text, "w", newline="\n", encoding="utf-8") as file:
             file.write("not an experiment\n")
         inputs = analyze.find_inputs([text, os.path.join(self.folder, "missing")])
         self.assertEqual(len(inputs.problems), 2)
@@ -451,16 +460,16 @@ class TheBoardsCheck(Temporary):
         # that window, before any line timed past its end, and points.csv's next row is half written.
         folder = self.copy_of(self.made, "cut")
         third = [window for window in self.made.windows if window.label() == "sweep 1, up leg, point 3 (5000 RPM)"][0]
-        with open(os.path.join(folder, "telemetry.csv")) as file:
+        with open(os.path.join(folder, "telemetry.csv"), encoding="utf-8") as file:
             lines = file.read().splitlines(keepends=True)
         kept = [line for line in lines[1:] if int(line.split(",")[1]) <= third.end_us]
-        with open(os.path.join(folder, "telemetry.csv"), "w") as file:
+        with open(os.path.join(folder, "telemetry.csv"), "w", newline="\n", encoding="utf-8") as file:
             file.write(lines[0] + "".join(kept))
-        with open(os.path.join(folder, "points.csv")) as file:
+        with open(os.path.join(folder, "points.csv"), encoding="utf-8") as file:
             rows = file.read().splitlines(keepends=True)
         through_third = [row for row in rows if row.split(",")[5:6] and row.split(",")[5].isdigit()
                          and int(row.split(",")[5]) <= third.start_us]
-        with open(os.path.join(folder, "points.csv"), "w") as file:
+        with open(os.path.join(folder, "points.csv"), "w", newline="\n", encoding="utf-8") as file:
             file.write(rows[0] + "".join(through_third) + rows[len(through_third) + 1][:40])
         experiment, outcome = self.analyze_one(folder)
         self.assertIn("points.csv's last line is cut short, without its line end: left out", experiment.problems)
@@ -729,18 +738,18 @@ class DryRun(Temporary):
         status, printed = run_main([self.made.folder, "--out", out])
         self.assertEqual(status, 0)
         self.assertIn("DRY RUN", printed)
-        with open(os.path.join(out, "report.html")) as file:
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertIn("Dry run:</strong> the motor was never driven; speeds are simulated", page)
         self.assertIn("Speed, simulated (RPM)", page)
         self.assertIn("Dry run: speeds simulated", page)
-        with open(os.path.join(out, "points.csv"), newline="") as file:
+        with open(os.path.join(out, "points.csv"), newline="", encoding="utf-8") as file:
             rows = list(csv.DictReader(file))
         self.assertTrue(rows and all(row["dry_run"] == "yes" and row["speeds"] == "simulated" for row in rows))
-        with open(os.path.join(out, "experiments.csv"), newline="") as file:
+        with open(os.path.join(out, "experiments.csv"), newline="", encoding="utf-8") as file:
             summary = list(csv.DictReader(file))[0]
         self.assertEqual((summary["dry_run"], summary["speeds"]), ("yes", "simulated"))
-        with open(os.path.join(out, "analysis.json")) as file:
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         self.assertTrue(document["experiments"][0]["dry_run"])
         self.assertEqual(document["experiments"][0]["speeds"], "simulated")
@@ -749,17 +758,17 @@ class DryRun(Temporary):
         """A copy of the dry run with README.txt's first line and the rows' flags taken away, and
         config.json's `dry_run` set (None: the key removed): only its id still looks like one."""
         folder = self.copy_of(self.made, name)
-        with open(os.path.join(folder, "config.json")) as file:
+        with open(os.path.join(folder, "config.json"), encoding="utf-8") as file:
             config = json.load(file)
         if config_dry_run is None:
             del config["dry_run"]
         else:
             config["dry_run"] = config_dry_run
-        with open(os.path.join(folder, "config.json"), "w") as file:
+        with open(os.path.join(folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
-        with open(os.path.join(folder, "README.txt")) as file:
+        with open(os.path.join(folder, "README.txt"), encoding="utf-8") as file:
             lines = file.read().splitlines()
-        with open(os.path.join(folder, "README.txt"), "w") as file:
+        with open(os.path.join(folder, "README.txt"), "w", newline="\n", encoding="utf-8") as file:
             file.write("\n".join(lines[1:]) + "\n")
 
         def unflag(row):
@@ -784,10 +793,10 @@ class DryRun(Temporary):
 
     def test_without_the_key_the_readme_and_flags_decide(self):
         folder = self.copy_of(self.made, "key_removed")
-        with open(os.path.join(folder, "config.json")) as file:
+        with open(os.path.join(folder, "config.json"), encoding="utf-8") as file:
             config = json.load(file)
         del config["dry_run"]
-        with open(os.path.join(folder, "config.json"), "w") as file:
+        with open(os.path.join(folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertTrue(experiment.dry_run)
@@ -796,9 +805,9 @@ class DryRun(Temporary):
     def test_marks_that_disagree_are_a_problem(self):
         # config.json says yes, README.txt's first line does not.
         folder = self.copy_of(self.made, "readme_disagrees")
-        with open(os.path.join(folder, "README.txt")) as file:
+        with open(os.path.join(folder, "README.txt"), encoding="utf-8") as file:
             lines = file.read().splitlines()
-        with open(os.path.join(folder, "README.txt"), "w") as file:
+        with open(os.path.join(folder, "README.txt"), "w", newline="\n", encoding="utf-8") as file:
             file.write("\n".join(lines[1:]) + "\n")
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertTrue(experiment.dry_run)
@@ -821,10 +830,10 @@ class DryRun(Temporary):
         out = os.path.join(self.folder, "tables")
         run_main([self.made.folder, "--out", out])
         for name in ("check.csv", "recordings.csv"):
-            with open(os.path.join(out, name), newline="") as file:
+            with open(os.path.join(out, name), newline="", encoding="utf-8") as file:
                 rows = list(csv.DictReader(file))
             self.assertTrue(rows and all(row["dry_run"] == "yes" for row in rows), name)
-        with open(os.path.join(out, "check.csv"), newline="") as file:
+        with open(os.path.join(out, "check.csv"), newline="", encoding="utf-8") as file:
             self.assertTrue(all(row["speeds"] == "simulated" for row in csv.DictReader(file)))
 
     def test_a_dry_run_base_is_marked_on_the_charts(self):
@@ -985,7 +994,7 @@ class ReportFolder(Temporary):
     def test_the_deltas_against_the_base(self):
         # A propeller against its baseline: each settled point's thrust and power less the base's at
         # its speed, in deltas.csv, analysis.json and the report.
-        with open(os.path.join(self.out, "deltas.csv"), newline="") as file:
+        with open(os.path.join(self.out, "deltas.csv"), newline="", encoding="utf-8") as file:
             rows = list(csv.DictReader(file))
         self.assertTrue(rows)
         self.assertTrue(all(row["experiment"] == self.made.id and row["base"] == self.base.id for row in rows))
@@ -1005,11 +1014,11 @@ class ReportFolder(Temporary):
             self.assertTrue(all(row["unit"] == "W" and row["delta_percent"] != "" for row in power), quantity)
         sound = [row for row in compared if row["quantity"].startswith("sound_")]
         self.assertTrue(all(row["delta_percent"] == "" for row in sound))
-        with open(os.path.join(self.out, "analysis.json")) as file:
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         made = [entry for entry in document["experiments"] if entry["summary"]["experiment"] == self.made.id][0]
         self.assertEqual(len(made["deltas"]), len(rows))
-        with open(os.path.join(self.out, "report.html")) as file:
+        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
             self.assertIn("Against the base", file.read())
 
     def test_kv_from_the_baseline(self):
@@ -1028,7 +1037,7 @@ class ReportFolder(Temporary):
         points.sort(key=lambda point: point[1])
         upper = points[len(points) // 2:]
         expected = sum(applied * target for applied, target in upper) / sum(applied * applied for applied, _ in upper)
-        with open(os.path.join(self.out, "analysis.json")) as file:
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         by_id = {entry["summary"]["experiment"]: entry for entry in document["experiments"]}
         fit = by_id[self.base.id]["kv"]
@@ -1039,12 +1048,12 @@ class ReportFolder(Temporary):
         self.assertEqual(fit["kv_source"], "nominal")
         self.assertAlmostEqual(fit["difference_percent"], (fit["rpm_per_v"] - 2900.0) / 2900.0 * 100.0, delta=1e-9)
         self.assertIsNone(by_id[self.made.id]["kv"])
-        with open(os.path.join(self.out, "experiments.csv"), newline="") as file:
+        with open(os.path.join(self.out, "experiments.csv"), newline="", encoding="utf-8") as file:
             rows = {row["experiment"]: row for row in csv.DictReader(file)}
         self.assertAlmostEqual(float(rows[self.base.id]["kv_rpm_per_v"]), fit["rpm_per_v"], delta=0.01)
         self.assertEqual(rows[self.base.id]["kv_points"], str(len(upper)))
         self.assertEqual(rows[self.made.id]["kv_rpm_per_v"], "")
-        with open(os.path.join(self.out, "report.html")) as file:
+        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertIn(f"{fit['rpm_per_v']:,.0f} RPM/V, over the upper {len(upper)} of its {len(points)} settled points",
                       page)
@@ -1063,23 +1072,23 @@ class ReportFolder(Temporary):
         self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.html", "points.csv", "experiments.csv", "check.csv",
                                                               "recordings.csv", "deltas.csv", "tones.csv",
                                                               "loudest_spectra.csv", "analysis.json"]))
-        with open(os.path.join(self.out, "analysis.json")) as file:
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         self.assertEqual(document["analyzer"]["version"], analyze.VERSION)
         self.assertEqual(document["analyzer"]["settings"]["relative_tolerance"], 1e-4)
         self.assertEqual(len(document["experiments"]), 2)
-        with open(os.path.join(self.out, "points.csv"), newline="") as file:
+        with open(os.path.join(self.out, "points.csv"), newline="", encoding="utf-8") as file:
             rows = list(csv.DictReader(file))
         self.assertEqual(len(rows), 2 * len(self.made.windows))
-        with open(os.path.join(self.out, "experiments.csv"), newline="") as file:
+        with open(os.path.join(self.out, "experiments.csv"), newline="", encoding="utf-8") as file:
             self.assertEqual(len(list(csv.DictReader(file))), 2)
-        with open(os.path.join(self.out, "check.csv"), newline="") as file:
+        with open(os.path.join(self.out, "check.csv"), newline="", encoding="utf-8") as file:
             verdicts = {row["verdict"] for row in csv.DictReader(file)}
         # Both empty: a part the fake leaves out, the vibration sensor, consistent and counted apart.
         self.assertEqual(verdicts, {"agrees", "both empty"})
 
     def test_the_page_is_self_contained(self):
-        with open(os.path.join(self.out, "report.html")) as file:
+        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertTrue(page.startswith("<!doctype html>"))
         self.assertGreaterEqual(page.count("<svg"), 4)
@@ -1090,7 +1099,7 @@ class ReportFolder(Temporary):
         self.assertIn("&quot;fake&quot;", page)
 
     def test_the_base_is_drawn_beside(self):
-        with open(os.path.join(self.out, "report.html")) as file:
+        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertIn(f"base {self.base.id}", page)
         self.assertIn("drawn in grey", page)
@@ -1139,6 +1148,18 @@ class ReportFolder(Temporary):
             self.assertEqual(sorted(os.listdir(self.made.folder)), before, out)
         self.assertIsNone(analyze.output_refusal(self.out, [self.made.folder]))
 
+    def test_an_output_folder_that_is_a_file_is_refused(self):
+        # A file where the folder would go is a command-line mistake too, said as such before the
+        # analysis runs, and the file is left as it was.
+        out = os.path.join(self.folder, "a_file")
+        with open(out, "wb") as file:
+            file.write(b"not a folder")
+        self.assertEqual(analyze.output_refusal(out, [self.made.folder]), f"the output folder {out} is a file")
+        status, _ = run_main([self.made.folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_USAGE)
+        with open(out, "rb") as file:
+            self.assertEqual(file.read(), b"not a folder")
+
     def test_an_earlier_output_is_not_an_experiment(self):
         # The report folder holds a points.csv of its own: walking a folder that holds it, the
         # analyzer leaves it out, and still finds the experiments beside it.
@@ -1166,7 +1187,7 @@ class LooseRecordings(Temporary):
         self.assertLess(abs(peak - 1000.0), 12.0)
         out = os.path.join(self.folder, "loose_report")
         analyze.write_outputs(analysis, out)
-        with open(os.path.join(out, "report.html")) as file:
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
             self.assertIn("Loose recordings", file.read())
 
     def test_a_vibration_file(self):
@@ -1190,11 +1211,11 @@ class LooseRecordings(Temporary):
         # The same numbers in recordings.csv and in the report's table of vibration files.
         out = os.path.join(self.folder, "vibration_report")
         analyze.write_outputs(analysis, out)
-        with open(os.path.join(out, "recordings.csv"), newline="") as file:
+        with open(os.path.join(out, "recordings.csv"), newline="", encoding="utf-8") as file:
             row = list(csv.DictReader(file))[0]
         self.assertAlmostEqual(float(row["vibration_z_mean_g"]), record["vibration_z_mean_g"], delta=1e-6)
         self.assertEqual(row["vibration_lost"], "3")
-        with open(os.path.join(out, "report.html")) as file:
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
             report = file.read()
         self.assertIn("Mean z (g)", report)
         self.assertIn("The vibration files", report)
@@ -1448,7 +1469,7 @@ class Boots(Temporary):
                                                          quiet_setup(room_change_db=change), 13, 30_000_000)
             self.assertEqual([window.kind for window, boot in zip(made.windows, made.boots) if boot == 1],
                              ["silence_after"], name)
-            with open(os.path.join(made.folder, "events.csv"), newline="") as file:
+            with open(os.path.join(made.folder, "events.csv"), newline="", encoding="utf-8") as file:
                 texts = [row["text"] for row in csv.DictReader(file)]
             self.assertIn("event time_us=30000000 kind=retry text=the silence after, as none was kept, after a reset",
                           texts, name)
@@ -1483,11 +1504,11 @@ class Boots(Temporary):
         rewrite_points(made.folder, without_the_flag)
         rewrite_rows(os.path.join(made.folder, "events.csv"), without_the_warning)
         path = os.path.join(made.folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         for member in ("silence_dba", "floor_dba"):
             config["room_noise"][member] = {position: None for position in analyze.POSITIONS}
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         self.assertEqual(experiment.problems, [])
@@ -1501,7 +1522,7 @@ class Boots(Temporary):
         # The same files with config.json's levels of the silence back: the board had them, so its
         # missing flag is a disagreement.
         config["room_noise"]["silence_dba"] = {"top": None, "plane": None, "bottom": 40.0}
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         self.assertEqual(outcome["verdict"], "failed")
@@ -1606,7 +1627,7 @@ class FileChecks(Temporary):
 
     def test_an_empty_file(self):
         folder = self.copy_of(self.made, "empty_events")
-        open(os.path.join(folder, "events.csv"), "w").close()
+        open(os.path.join(folder, "events.csv"), "w", newline="\n", encoding="utf-8").close()
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertIn("events.csv is empty: not even its header", experiment.problems)
 
@@ -1673,7 +1694,7 @@ class Verdicts(Temporary):
         status, printed = run_main([folder, "--out", out])
         self.assertEqual(status, analyze.EXIT_PARTLY_CHECKED)
         self.assertNotIn("the board's numbers trusted", printed)
-        with open(os.path.join(out, "report.html")) as file:
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertNotIn("Trusted.", page)
         self.assertIn("Partly checked, not trusted.", page)
@@ -1731,10 +1752,10 @@ class Verdicts(Temporary):
         # under a member the analyzer does not look for: every top level disagrees by 0.4 dB, and a
         # note names the offset that would explain it.
         made = fake_experiment.make_experiment(os.path.join(self.folder, "offsets"), quiet_setup(microphones=("top",)))
-        with open(os.path.join(made.folder, "config.json")) as file:
+        with open(os.path.join(made.folder, "config.json"), encoding="utf-8") as file:
             config = json.load(file)
         config["calibration"]["swap_test"] = config["calibration"].pop("microphone_offsets_db")
-        with open(os.path.join(made.folder, "config.json"), "w") as file:
+        with open(os.path.join(made.folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         self.assertEqual({entry["quantity"] for entry in outcome["disagreements"]}, {"sound_top_dba"})
@@ -1841,7 +1862,7 @@ class RoomFloor(Temporary):
         lines = experiment.telemetry
         inside = [number for number in range(lines.count)
                   if row.start_us <= lines.columns["time_us"][number] <= row.end_us]
-        with open(os.path.join(self.steady.folder, "telemetry.csv"), newline="") as file:
+        with open(os.path.join(self.steady.folder, "telemetry.csv"), newline="", encoding="utf-8") as file:
             states = [line["state"] for line in csv.DictReader(file)]
         self.assertTrue(inside)
         self.assertEqual({states[number] for number in inside}, {"idle"})
@@ -1882,7 +1903,7 @@ class RoomFloor(Temporary):
         self.assertAlmostEqual(positions["bottom"]["change_db"], 4.0, delta=0.004)
         # The floor of two levels 4 dB apart: 10 lg((1 + 10^0.4) ÷ 2), 2.445 dB above the quieter.
         self.assertAlmostEqual(positions["bottom"]["floor_db"] - positions["bottom"]["before_db"], 2.445, delta=0.004)
-        with open(os.path.join(self.bottom.folder, "events.csv"), newline="") as file:
+        with open(os.path.join(self.bottom.folder, "events.csv"), newline="", encoding="utf-8") as file:
             warnings = [row["text"] for row in csv.DictReader(file) if "code=room_changed" in row["text"]]
         self.assertEqual(len(warnings), 1)
         self.assertIn("text=the room changed between the silence and the silence after: the bottom microphone 4.0 dB "
@@ -1927,7 +1948,7 @@ class RoomFloor(Temporary):
         status, printed = run_main([self.bottom.folder, "--out", out])
         self.assertEqual(status, 0)
         self.assertIn("\n  the room changed between the silences: bottom +4.0 dB (louder)\n", printed)
-        with open(os.path.join(out, "report.html")) as file:
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertIn("<p class=\"banner room\"><strong>The room changed:</strong> between the silence and the silence "
                       "after, bottom 4.0 dB louder. Its floor, their energy mean, held at neither end", page)
@@ -1937,13 +1958,13 @@ class RoomFloor(Temporary):
         self.assertIn("the energy mean of the silences before and after the sweeps. The room changed by +4.0 dB "
                       "between the silences at this microphone: the floor held at neither end.", page)
         self.assertIn("<h3>The room</h3>", page)
-        with open(os.path.join(out, "experiments.csv"), newline="") as file:
+        with open(os.path.join(out, "experiments.csv"), newline="", encoding="utf-8") as file:
             summary = list(csv.DictReader(file))[0]
         self.assertEqual((summary["silences"], summary["room_changed"]), ("2", "yes"))
         self.assertAlmostEqual(float(summary["room_change_bottom_db"]), 4.0, delta=0.004)
         self.assertLess(abs(float(summary["room_change_top_db"])), 0.004)
         self.assertTrue(all(summary[f"room_floor_{position}_dba"] for position in analyze.POSITIONS))
-        with open(os.path.join(out, "analysis.json")) as file:
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         self.assertEqual(document["analyzer"]["settings"]["room_change_db"], 3.0)
         room = document["experiments"][0]["room"]
@@ -2016,7 +2037,7 @@ class RoomFloor(Temporary):
         # As the crate's json.rs writes it, after the amendment: progress says both silences were
         # kept, and room_noise, last, holds no listen, each silence's levels as points.csv prints
         # them, and their floor.
-        with open(os.path.join(self.bottom.folder, "config.json")) as file:
+        with open(os.path.join(self.bottom.folder, "config.json"), encoding="utf-8") as file:
             config = json.load(file)
         self.assertEqual((config["progress"]["silence_kept"], config["progress"]["silence_after_kept"]), ("yes", "yes"))
         self.assertEqual(list(config)[-1], "room_noise")
@@ -2025,7 +2046,7 @@ class RoomFloor(Temporary):
                                             "floor_dba"])
         self.assertEqual((room_noise["listen_dba"], room_noise["listen_age_s"]),
                          ({"top": None, "plane": None, "bottom": None}, None))
-        with open(os.path.join(self.bottom.folder, "points.csv"), newline="") as file:
+        with open(os.path.join(self.bottom.folder, "points.csv"), newline="", encoding="utf-8") as file:
             rows = {row["kind"]: row for row in csv.DictReader(file) if row["kind"] in analyze.SILENCES}
         for position in analyze.POSITIONS:
             before = room_noise["silence_dba"][position]
@@ -2039,11 +2060,11 @@ class RoomFloor(Temporary):
         # config.json's room_noise, for the report's facts only: the comparison is points.csv's.
         folder = self.copy_of(self.steady, "listened")
         path = os.path.join(folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["room_noise"]["listen_dba"] = {"top": None, "plane": 36.9, "bottom": 38.2}
         config["room_noise"]["listen_age_s"] = 41
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, outcome = analyze.analyze([folder]).experiments[0]
         self.assertEqual(analyze.listen_before_start(experiment),
@@ -2053,7 +2074,7 @@ class RoomFloor(Temporary):
         self.assertIn("<dt>Listen before Start</dt><dd>plane 36.9, bottom 38.2 dB(A), 41 s before Start</dd>", page)
         # Not an object: a file problem, as config.json's other objects are.
         config["room_noise"] = 5
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertIn("config.json's room_noise is not an object", experiment.problems)
@@ -2381,10 +2402,10 @@ class BoardResults(Temporary):
         # the check's side and the board's.
         made = fake_experiment.make_experiment(os.path.join(self.folder, "no_cell"), quiet_setup(cell=False))
         path = os.path.join(made.folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["parameters"]["counts_per_gram"] = 412.5
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         self.assertEqual([(row.kind, spread) for row, spread in analyze.zero_spreads(experiment)], [("zero_after", None)])
@@ -2400,10 +2421,10 @@ class BoardResults(Temporary):
         made = fake_experiment.make_experiment(os.path.join(self.folder, "a_tenth"),
                                                quiet_setup(zero_drift_counts=(0, 41)))
         path = os.path.join(made.folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["parameters"]["counts_per_gram"] = 410
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         self.assertEqual([row.board["cell_mean"] for row in experiment.rows if row.kind.startswith("zero")],
@@ -2602,11 +2623,11 @@ class BoardResults(Temporary):
         # And the whole run: every output written, the check unharmed.
         folder = self.copy_of(self.three, "absurd")
         path = os.path.join(folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["sweep"]["top_rpm"] = 1e306
         config["parameters"].update(kv=huge, cell_rating_g=huge, throttle_margin=1e308)
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         status, printed = run_main([folder, "--out", os.path.join(self.folder, "absurd_report")])
         self.assertEqual(status, analyze.EXIT_PASSED, printed)
@@ -2632,10 +2653,10 @@ class BoardResults(Temporary):
         # not results.json's to read. The reference reads config.json from the file, as the board.
         folder = self.copy_of(self.made, "no_dry_run_member")
         path = os.path.join(folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         del config["dry_run"]
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
         experiment = analyze.analyze([folder]).experiments[0][0]
         self.assertIsNone(analyze.expected_results(experiment)["experiment"]["dry_run"])
@@ -2678,7 +2699,7 @@ class BoardResults(Temporary):
     def test_the_reference_holds_points_csv_s_numbers_as_printed(self):
         # Every dwell's numbers as points.csv printed them, read as doubles, its g/W their quotient:
         # nothing of telemetry.csv, the WAV files or the analyzer's own zero line.
-        with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
+        with open(os.path.join(self.made.folder, "points.csv"), newline="", encoding="utf-8") as file:
             printed = [row for row in csv.DictReader(file) if row["kind"] == "dwell"]
         columns = analyze.DWELL_COLUMNS
         rows = self.reference["dwells"]["rows"]
@@ -2730,7 +2751,7 @@ class BoardResults(Temporary):
             total += sum(os.path.getsize(os.path.join(walked, name)) for name in names)
         self.assertEqual(summary["card_bytes"], total)
         # The ranges and the best g/W over the dwells as printed.
-        with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
+        with open(os.path.join(self.made.folder, "points.csv"), newline="", encoding="utf-8") as file:
             printed = [row for row in csv.DictReader(file) if row["kind"] == "dwell"]
         speeds = [float(row["rpm"]) for row in printed]
         self.assertEqual(summary["ranges"]["rpm"], {"min": min(speeds), "max": max(speeds), "dwells": 18})
@@ -2741,7 +2762,7 @@ class BoardResults(Temporary):
         self.assertEqual(summary["ranges"]["sound_top_dba"], {"min": min(levels), "max": max(levels), "dwells": 18})
         # The room from the two silences as printed, at each microphone.
         silences = {}
-        with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
+        with open(os.path.join(self.made.folder, "points.csv"), newline="", encoding="utf-8") as file:
             for row in csv.DictReader(file):
                 if row["kind"] in ("silence", "silence_after"):
                     silences[row["kind"]] = row
@@ -2769,21 +2790,21 @@ class BoardResults(Temporary):
         status, printed = run_main([folder, self.base.folder, "--out", out])
         self.assertEqual(status, 0)
         self.assertIn("  results.json: agrees with the analyzer's reference", printed)
-        with open(os.path.join(out, "experiments.csv"), newline="") as file:
+        with open(os.path.join(out, "experiments.csv"), newline="", encoding="utf-8") as file:
             rows = {row["experiment"]: row for row in csv.DictReader(file)}
         self.assertEqual((rows[self.made.id]["results_json"], rows[self.base.id]["results_json"]), ("passed", ""))
-        with open(os.path.join(out, "analysis.json")) as file:
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         by_id = {entry["summary"]["experiment"]: entry for entry in document["experiments"]}
         self.assertEqual(by_id[self.made.id]["results_check"]["verdict"], "passed")
         self.assertIsNone(by_id[self.base.id]["results_check"])
         settled = by_id[self.made.id]["settled"]["thrust_g"]
         self.assertEqual(list(settled[0]), list(analyze.POINT_COLUMNS))
-        with open(os.path.join(out, "check.csv"), newline="") as file:
+        with open(os.path.join(out, "check.csv"), newline="", encoding="utf-8") as file:
             results_rows = [row for row in csv.DictReader(file) if row["where"].startswith("results.json:")]
         self.assertEqual(len(results_rows), members_compared(self.reference))
         self.assertEqual({row["verdict"] for row in results_rows}, {"agrees"})
-        with open(os.path.join(out, "report.html")) as file:
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
             page = file.read()
         self.assertIn("<h3>The board's report</h3>", page)
         self.assertIn("results.json agrees.</strong>", page)
@@ -2938,14 +2959,14 @@ class BoardResults(Temporary):
         # A stop and two codes of warnings beside the fake's slow write, in events.csv's time order.
         folder = self.copy_of(self.made, "codes")
         path = os.path.join(folder, "events.csv")
-        with open(path, newline="") as file:
+        with open(path, newline="", encoding="utf-8") as file:
             rows = list(csv.reader(file))
         last_us = int(rows[-1][0])
         rows += [[str(last_us + 1), "", "warning", f"warning time_us={last_us + 1} code=bad_replies text=12 %"],
                  [str(last_us + 2), "", "stop", f"stop time_us={last_us + 2} reason=client value=browser1"],
                  [str(last_us + 3), "", "warning", f"warning time_us={last_us + 3} code=bad_replies text=11 %"],
                  [str(last_us + 4), "", "stop", f"stop time_us={last_us + 4} value=-"]]
-        with open(path, "w", newline="") as file:
+        with open(path, "w", newline="", encoding="utf-8") as file:
             csv.writer(file, lineterminator="\n").writerows(rows)
         experiment = analyze.analyze([folder]).experiments[0][0]
         experiment.names.add("results.json")
@@ -2995,7 +3016,7 @@ class BoardResults(Temporary):
         # stops and warnings; and a line said 5 s before the report, which the board would have
         # read had it been on the card.
         path = os.path.join(folder, "events.csv")
-        with open(path, newline="") as file:
+        with open(path, newline="", encoding="utf-8") as file:
             rows = list(csv.reader(file))
         end_us = int(rows[-1][0]) + 10_000_000
         event = (f"event time_us={end_us} kind=report text={self.made.id}: results.json written, 18 dwells, in 412 ms; "
@@ -3004,7 +3025,7 @@ class BoardResults(Temporary):
                  [str(end_us - 300_000), "browser1", "command", "status"],
                  [str(end_us - 200_000), "", "warning", f"warning time_us={end_us - 200_000} code=card_low text=y"],
                  [str(end_us), "", "event", event]]
-        with open(path, "w", newline="") as file:
+        with open(path, "w", newline="", encoding="utf-8") as file:
             csv.writer(file, lineterminator="\n").writerows(rows + added)
         buffer = io.StringIO()
         csv.writer(buffer, lineterminator="\n").writerows(added)
@@ -3128,10 +3149,10 @@ class BoardResults(Temporary):
         # to six significant digits, or 4,000 off, it is not config.json's.
         folder = self.copy_of(self.made, "whole_numbers")
         path = os.path.join(folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["propeller"]["diameter_mm"] = 1800001234
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
         experiment = analyze.analyze([folder]).experiments[0][0]
         experiment.names.add("results.json")
@@ -3217,7 +3238,7 @@ class BoardResults(Temporary):
         self.assertIn("Not compared:", analyze.results_html(results))
         # An earlier firmware's: a note, never checked.
         folder = self.copy_of(self.made, "earlier")
-        with open(os.path.join(folder, "results.json"), "w") as file:
+        with open(os.path.join(folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump({"format": "propeller_prober results 1", "head": {}, "base": {}}, file)
         experiment, outcome = analyze.analyze([folder]).experiments[0]
         self.assertIsNone(outcome["results"])
@@ -3227,7 +3248,7 @@ class BoardResults(Temporary):
         # A file that is not JSON at all, or holds NaN, is a problem with the folder.
         for name, text in (("not_json", "{\"format\": "), ("nan", "{\"format\": NaN}\n")):
             folder = self.copy_of(self.made, name)
-            with open(os.path.join(folder, "results.json"), "w") as file:
+            with open(os.path.join(folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
                 file.write(text)
             experiment, outcome = analyze.analyze([folder]).experiments[0]
             self.assertEqual(outcome["results"]["verdict"], "not run", name)
@@ -3242,10 +3263,10 @@ class BoardResults(Temporary):
         for text, expected in (("{\"format\": \"propeller_prober results 3\"}\n",
                                 [["results.json: format", "format", "not run"]]),
                                ("{\"format\": NaN}\n", [["files", "file", "problem"]])):
-            with open(os.path.join(made.folder, "results.json"), "w") as file:
+            with open(os.path.join(made.folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
                 file.write(text)
             status, printed = run_main([made.folder, "--out", out])
-            with open(os.path.join(out, "check.csv"), newline="") as file:
+            with open(os.path.join(out, "check.csv"), newline="", encoding="utf-8") as file:
                 rows = [[row["where"], row["quantity"], row["verdict"]] for row in csv.DictReader(file)
                         if "results.json" in row["where"] + row["reason"]]
             self.assertEqual(rows, expected, text)
@@ -3254,7 +3275,7 @@ class BoardResults(Temporary):
 
     def test_a_report_a_reset_cut_is_a_note(self):
         folder = self.copy_of(self.made, "cut_report")
-        with open(os.path.join(folder, "results.json.new"), "w") as file:
+        with open(os.path.join(folder, "results.json.new"), "w", newline="\n", encoding="utf-8") as file:
             file.write("{\"format\": \"propel")
         experiment, outcome = analyze.analyze([folder]).experiments[0]
         self.assertEqual(experiment.problems, [])
@@ -3262,7 +3283,7 @@ class BoardResults(Temporary):
                       "again", experiment.notes)
         self.assertIsNone(outcome["results"])
         # Any other .new is still a file a reset cut.
-        with open(os.path.join(folder, "events.csv.new"), "w") as file:
+        with open(os.path.join(folder, "events.csv.new"), "w", newline="\n", encoding="utf-8") as file:
             file.write("time_us")
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertEqual(experiment.problems, ["events.csv.new: a file a reset cut while it was written"])
@@ -3786,10 +3807,10 @@ class Acoustics(Temporary):
         # electrical speed is 7/8 of its target, and the tones and the marks follow the measured one.
         folder = self.copy_of(self.made, "eight_pole_pairs")
         path = os.path.join(folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["parameters"]["pole_pairs"] = 8
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         experiment, outcome = analyze.analyze([folder]).experiments[0]
         point = outcome["loudest_point"]
@@ -3844,10 +3865,10 @@ class Acoustics(Temporary):
         """A copy of `made` whose config.json's calibration is no object: its offsets unknown."""
         folder = self.copy_of(made, name)
         path = os.path.join(folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["calibration"] = 5
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file)
         return folder
 
@@ -3909,10 +3930,10 @@ class Acoustics(Temporary):
         for speed in ("", "0"):
             folder = self.copy_of(self.made, f"no_speed_{speed or 'empty'}")
             path = os.path.join(folder, "config.json")
-            with open(path) as file:
+            with open(path, encoding="utf-8") as file:
                 config = json.load(file)
             config["parameters"]["pole_pairs"] = None
-            with open(path, "w") as file:
+            with open(path, "w", newline="\n", encoding="utf-8") as file:
                 json.dump(config, file)
 
             def empty_speed(row):
@@ -4342,7 +4363,7 @@ class AcousticsOutputs(Temporary):
         cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
         cls.out = os.path.join(cls.folder, "report")
         cls.status, _ = run_main([cls.made.folder, cls.base.folder, "--out", cls.out])
-        with open(os.path.join(cls.out, "analysis.json")) as file:
+        with open(os.path.join(cls.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         cls.document = {entry["summary"]["experiment"]: entry for entry in document["experiments"]}
 
@@ -4516,7 +4537,7 @@ class AcousticsOutputs(Temporary):
         fake_experiment.write_audio(path, numpy.zeros(frames, dtype=numpy.int64))
         out = os.path.join(self.folder, "zeros_report")
         run_main([folder, self.base.folder, "--out", out])
-        with open(os.path.join(out, "analysis.json")) as file:
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             text = file.read()
         # JSON's NaN and Infinity are no JSON: a parse that refuses them reads the whole file.
         def refuse(word):
@@ -4662,7 +4683,7 @@ class AcousticsOutputs(Temporary):
         out = os.path.join(self.folder, "silences_report")
         status, _ = run_main([made.folder, "--out", out])
         self.assertEqual(status, 0)
-        with open(os.path.join(out, "analysis.json")) as file:
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             entry = json.load(file)["experiments"][0]
         self.assertIsNone(entry["loudest_point"])
         self.assertEqual(entry["noise_map"], {"positions": list(analyze.POSITIONS), "windows": 2})
@@ -4685,7 +4706,7 @@ class AcousticsOutputs(Temporary):
         out = os.path.join(self.folder, "silence_report")
         status, _ = run_main([made.folder, "--out", out])
         self.assertEqual(status, 0)
-        with open(os.path.join(out, "analysis.json")) as file:
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             entry = json.load(file)["experiments"][0]
         self.assertIsNone(entry["loudest_point"])
         self.assertEqual(entry["noise_map"], {"positions": list(analyze.POSITIONS), "windows": 1})
@@ -4716,6 +4737,19 @@ class AcousticsOutputs(Temporary):
             with open(os.path.join(with_acoustics, name), "rb") as first, open(os.path.join(without_acoustics, name),
                                                                                "rb") as second:
                 self.assertEqual(first.read(), second.read(), name)
+
+    def test_every_chart_text_in_the_pages_font(self):
+        # Every text of every chart -- against the speed, the loudest point's spectra, the noise
+        # maps and their legends -- in the page's font, whichever matplotlib drew it: from 3.10 it
+        # names the family in `font-family`, from 3.6 to 3.9 in the `font` shorthand, where a family
+        # left as matplotlib wrote it would be drawn in a browser's default font.
+        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
+            page = file.read()
+        styles = re.findall(r'<text\b[^>]*\bstyle="([^"]*)"', page)
+        self.assertGreater(len(styles), 100)
+        for style in styles:
+            self.assertIn("system-ui, -apple-system, 'Segoe UI', sans-serif", style)
+            self.assertNotIn("DejaVu", style)
 
 
 class AcousticsCharts(Temporary):
@@ -4855,6 +4889,48 @@ class AcousticsCharts(Temporary):
         self.assertIn(">sweep 1, attempt 2<", page)
 
 
+class FakeCommandLine(Temporary):
+    """**The fake's command line** (fake_experiment.py, `main`): an experiment's folder that
+    exists already is refused before anything is written."""
+
+    def test_a_folder_that_exists_is_refused_before_anything_is_written(self):
+        # The README's command run again into the same folder: argparse's status 2, the folder
+        # named, every file as the first run left it. Then the experiment alone written first and
+        # the baseline asked for after: refused too, and the baseline's folder never made.
+        def files_in(place):
+            found = []
+            for walked, _, names in os.walk(place):
+                for name in names:
+                    status = os.stat(os.path.join(walked, name))
+                    found.append((os.path.relpath(os.path.join(walked, name), place), status.st_size,
+                                  status.st_mtime_ns))
+            return sorted(found)
+
+        def refused(arguments):
+            said = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(said):
+                with self.assertRaises(SystemExit) as leaving:
+                    fake_experiment.main(arguments)
+            self.assertEqual(leaving.exception.code, 2)
+            return said.getvalue()
+
+        place = os.path.join(self.folder, "twice")
+        arguments = [place, "--microphones", "bottom", "--with-base", "--pack", os.path.join(place, "pack.zip")]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(fake_experiment.main(arguments), 0)
+        before = files_in(place)
+        said = refused(arguments)
+        self.assertIn(f"{os.path.join(place, '2026-12-06_1420_base01')} already exists", said)
+        self.assertEqual(files_in(place), before)
+
+        alone = os.path.join(self.folder, "alone")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(fake_experiment.main([alone, "--microphones", "bottom"]), 0)
+        said = refused([alone, "--microphones", "bottom", "--with-base"])
+        self.assertIn(f"{os.path.join(alone, '2026-12-06_1510_p08a')} already exists", said)
+        self.assertEqual(os.listdir(alone), ["2026-12-06_1510_p08a"])
+
+
 class FakeTones(Temporary):
     """**The fake's tones** (fake_experiment.py, `Setup.tones_db`): off by default; every other
     sine as it was without them; and the analyzer's A-weighted level still the fake's own."""
@@ -4867,8 +4943,9 @@ class FakeTones(Temporary):
         toned = fake_experiment.make_experiment(os.path.join(self.folder, "dry_toned"),
                                                 quiet_setup(dry_run=True, tones_db=TONES_DB))
         for name in plain.files:
-            with open(os.path.join(plain.folder, name), "rb") as first, open(os.path.join(toned.folder, name),
-                                                                             "rb") as second:
+            # A name in the experiment, `/` between its parts, joined as a path on this computer.
+            with open(fake_experiment.on_disk(plain.folder, name), "rb") as first, \
+                    open(fake_experiment.on_disk(toned.folder, name), "rb") as second:
                 self.assertEqual(first.read(), second.read(), name)
 
     def test_every_other_sine_as_without_them_and_the_levels_still_known(self):
@@ -4877,8 +4954,8 @@ class FakeTones(Temporary):
         for name in plain.files:
             if not name.startswith("audio/"):
                 continue
-            first = analyze.read_wav(analyze.read_file(os.path.join(plain.folder, name))).counts(0)
-            second = analyze.read_wav(analyze.read_file(os.path.join(toned.folder, name))).counts(0)
+            first = analyze.read_wav(analyze.read_file(fake_experiment.on_disk(plain.folder, name))).counts(0)
+            second = analyze.read_wav(analyze.read_file(fake_experiment.on_disk(toned.folder, name))).counts(0)
             if "silence" in name:
                 # The silences are still: no tone, and the same sound.
                 numpy.testing.assert_array_equal(first, second)
@@ -4907,6 +4984,440 @@ class FakeTones(Temporary):
 def window_seconds(window):
     """A fake window's length in seconds."""
     return (window.end_us - window.start_us) / 1e6
+
+
+def windows_open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True,
+                 opener=None):
+    """**open() with Windows' defaults, on any system**: a text file opened without an encoding is
+    in the ANSI code page, cp1252, and one written without a newline has CR LF for each LF, as
+    Python's open() has them there."""
+    if "b" not in mode:
+        if encoding is None:
+            encoding = "cp1252"
+        if newline is None and ("w" in mode or "a" in mode or "x" in mode):
+            newline = "\r\n"
+    return builtins.open(file, mode, buffering, encoding, errors, newline, closefd, opener)
+
+
+def run_tool(script, arguments, environment=None, flags=()):
+    """**One of this folder's programs run on its own**, by the Python running the tests, with
+    Python's `flags` before the script: (exit status, what it printed, what it said on standard
+    error), as bytes, each into a file of its own, as a shell's `>` and `2>` put them. -B, so that
+    no compiled module is left in tools/."""
+    with tempfile.TemporaryFile() as printed, tempfile.TemporaryFile() as said:
+        status = subprocess.call([sys.executable, "-B", *flags, os.path.join(TOOLS, script), *arguments],
+                                 stdout=printed, stderr=said, env=environment)
+        printed.seek(0)
+        said.seek(0)
+        return status, printed.read(), said.read()
+
+
+#: **Python's own check of the encodings**: a warning at every text file opened without one, which on
+#: Windows would be its code page's, made an error. matplotlib's font cache alone is let through:
+#: matplotlib's own file, which it opens without an encoding, 3.10 and 3.11 among its releases.
+ENCODING_CHECK = ("-X", "warn_default_encoding", "-W", "error::EncodingWarning",
+                  "-W", "ignore::EncodingWarning:matplotlib.font_manager")
+
+#: **Every `/` the two programs join by hand**, as (the program, the function, the expression):
+#: each a name inside an experiment or a pack, never a path on disk. Such a name keeps its `/`,
+#: as index.csv and the ZIP format have it; fake_experiment's `on_disk` and the analyzer's Folder
+#: split it into parts for os.path.join.
+SLASHES_JOINED_BY_HAND = {
+    ("analyze.py", "expected_audio_name", 'f"vibration/{stem}.wav"'),
+    ("analyze.py", "expected_audio_name", 'f"audio/{stem}_{position}.wav"'),
+    ("analyze.py", "scan_pack", 'folder + "/"'),
+    ("fake_experiment.py", "make_experiment", 'f"audio/{stem}_{position}.wav"'),
+    ("fake_experiment.py", "make_experiment", 'f"vibration/{stem}.wav"'),
+    ("fake_experiment.py", "write_pack", 'f"{identifier}/{inside}"'),
+    ("fake_experiment.py", "write_pack", 'f"{identifier}/config.json"'),
+}
+
+
+def joins_a_slash(node):
+    """**Whether a node of Python's syntax tree joins a `/` by hand**: a `+` beside a string that
+    begins or ends with `/`; a `%` format whose string has a `/` beside a placeholder; an f-string
+    whose literal part begins or ends with `/` beside a value; or `join` or `format` called on a
+    string with a `/` between its parts."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        for side in (node.left, node.right):
+            if isinstance(side, ast.Constant) and isinstance(side.value, str):
+                if side.value.startswith("/") or side.value.endswith("/"):
+                    return True
+        return False
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        # printf-style formatting, "%s/%s" % (folder, name): a `/` after a placeholder's letter,
+        # `%s/` or `%(name)s/`, or before its `%`.
+        if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+            return re.search(r"%[^%/]*[a-z]/|/%", node.left.value) is not None
+        return False
+    if isinstance(node, ast.JoinedStr):
+        # An f-string's parts: ast.Constant for its literal text, ast.FormattedValue for each {value}.
+        parts = node.values
+        for index, part in enumerate(parts):
+            if not (isinstance(part, ast.Constant) and isinstance(part.value, str)):
+                continue
+            value_before = index > 0 and isinstance(parts[index - 1], ast.FormattedValue)
+            value_after = index + 1 < len(parts) and isinstance(parts[index + 1], ast.FormattedValue)
+            if value_before and part.value.startswith("/"):
+                return True
+            if value_after and part.value.endswith("/"):
+                return True
+        return False
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        owner = node.func.value
+        if isinstance(owner, ast.Constant) and isinstance(owner.value, str):
+            if node.func.attr == "join" and owner.value.strip() == "/":
+                return True
+            if node.func.attr == "format" and ("}/" in owner.value or "/{" in owner.value):
+                return True
+    return False
+
+
+def slashes_joined_by_hand(path):
+    """**Each place a program's source joins a `/` by hand** (`joins_a_slash`), as a set of (the
+    function it is in, the expression's own text), read with Python's parser, the ast module."""
+    with open(path, encoding="utf-8") as file:
+        source = file.read()
+    found = set()
+    # Each node with the function around it, the tree walked from its root by a list of the
+    # nodes still to see rather than by a call for each.
+    pending = [(ast.parse(source), "<module>")]
+    while pending:
+        node, function = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if joins_a_slash(node):
+            found.add((function, ast.get_source_segment(source, node)))
+        for child in ast.iter_child_nodes(node):
+            pending.append((child, function))
+    return found
+
+
+class AnySystem(Temporary):
+    """**The analyzer and the fake as they run on Windows, macOS and Linux**: every text file the
+    same bytes with Windows' defaults for open(); their printing never failing on another code
+    page, into a file; no text file opened in the system's own encoding; the output folder refused
+    by another case of its name, as on Windows, or by another name of the same file, as on macOS;
+    no two names they write differing only in case; no `/` joined by hand into a path on disk; and
+    matplotlib's Agg backend, whatever the system asks for."""
+
+    def test_the_same_bytes_with_windows_defaults(self):
+        # The same experiments, pack and analysis made twice in one place, the second time with
+        # open() taking Windows' defaults in both programs: every file the same, byte for byte. The
+        # experiment's name is Cyrillic, which cp1252 has no letter for, in its folder's name, its
+        # files and the analyzer's tables.
+        place = os.path.join(self.folder, "same_bytes")
+
+        def written(open_function):
+            with mock.patch.object(fake_experiment, "open", open_function, create=True), \
+                    mock.patch.object(analyze, "open", open_function, create=True):
+                setup = quiet_setup(name="проба")
+                base = fake_experiment.make_experiment(place, fake_experiment.baseline_setup(setup))
+                made = fake_experiment.make_experiment(place, dataclasses.replace(setup, base=base.id))
+                pack = fake_experiment.write_pack(os.path.join(place, "pack.zip"), [base.folder, made.folder])
+                analysis = analyze.analyze([pack])
+                # The moment of the analysis, the one thing two runs differ in.
+                analysis.made = "2026-12-16T12:00:00+00:00"
+                analyze.write_outputs(analysis, os.path.join(place, "analysis"))
+            files = {}
+            for walked, _, names in os.walk(place):
+                for name in names:
+                    with open(os.path.join(walked, name), "rb") as file:
+                        files[os.path.relpath(os.path.join(walked, name), place)] = file.read()
+            shutil.rmtree(place)
+            return files
+
+        here = written(builtins.open)
+        on_windows = written(windows_open)
+        self.assertEqual(sorted(on_windows), sorted(here))
+        for name, data in here.items():
+            self.assertTrue(on_windows[name] == data, name)
+        tables = here[os.path.join("analysis", "experiments.csv")]
+        self.assertIn("проба".encode("utf-8"), tables)
+        for name in ("analysis.json", "report.html"):
+            self.assertNotIn(b"\r\n", here[os.path.join("analysis", name)], name)
+
+    def test_printing_on_another_code_page(self):
+        # Both programs as on Windows with their output in a file: PYTHONIOENCODING cp1252, a code
+        # page with no Cyrillic letter, and standard output a file. The fake names its experiment
+        # in Cyrillic; config.json then holds a description written on a computer, in UTF-8 with a
+        # "Δ"; both programs finish, and what they printed is UTF-8.
+        place = os.path.join(self.folder, "code_page")
+        pack = os.path.join(place, "pack.zip")
+        environment = dict(os.environ, PYTHONIOENCODING="cp1252")
+        status, printed, said = run_tool("fake_experiment.py", [place, "--name", "проба", "--microphones", "bottom",
+                                                                "--with-base"], environment)
+        self.assertEqual(status, 0, said.decode("utf-8", errors="replace"))
+        self.assertIn("2026-12-06_1510_проба: ".encode("utf-8"), printed)
+        folder = os.path.join(place, "2026-12-06_1510_проба")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["description"] = "Δ thrust against the base, проба"
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file, indent=2, ensure_ascii=False)
+        fake_experiment.write_pack(pack, [os.path.join(place, "2026-12-06_1420_base01"), folder])
+        out = os.path.join(place, "analysis")
+        status, printed, said = run_tool("analyze.py", [pack, "--out", out], environment)
+        self.assertEqual(status, 0, said.decode("utf-8", errors="replace"))
+        self.assertIn("2026-12-06_1510_проба: the board's numbers trusted".encode("utf-8"), printed)
+        self.assertEqual(said, b"")
+        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
+            self.assertIn("Δ thrust against the base, проба", file.read())
+        # Standard error too: an input named in Cyrillic and missing, which the analyzer says
+        # there, in UTF-8, where cp1252 would have written `\u043d` and the like for each letter.
+        missing = os.path.join(place, "нет.zip")
+        status, _, said = run_tool("analyze.py", [missing, "--out", os.path.join(place, "none")], environment)
+        self.assertEqual(status, analyze.EXIT_NOTHING)
+        self.assertIn(f"{missing}: not found".encode("utf-8"), said)
+
+    def test_printing_replaces_what_utf8_cannot_carry(self):
+        # Each program's standard output and standard error as text files on cp1252, reconfigured:
+        # "Δ" in UTF-8 on both, and a lone surrogate -- what an undecodable byte of a file's name
+        # becomes -- written `?`, where a strict encoder would stop the program.
+        for module in (analyze, fake_experiment):
+            printed = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", newline="\n")
+            said = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", newline="\n")
+            with mock.patch.object(sys, "stdout", printed), mock.patch.object(sys, "stderr", said):
+                module.print_in_utf8()
+                print("\udcff Δ")
+                print("\udcff Δ", file=sys.stderr)
+            for name, stream in (("standard output", printed), ("standard error", said)):
+                stream.flush()
+                self.assertEqual(stream.buffer.getvalue(), b"? \xce\x94\n", (module.__name__, name))
+
+    def test_no_text_file_in_the_systems_own_encoding(self):
+        # ENCODING_CHECK over the fake's every kind of file -- a baseline, a reset and its retry,
+        # the vibration's files, a pack -- and the analyzer's every output, from the pack: nothing
+        # said on standard error, where the warning, made an error, would stop the program.
+        place = os.path.join(self.folder, "encodings")
+        pack = os.path.join(place, "pack.zip")
+        status, _, said = run_tool("fake_experiment.py", [place, "--microphones", "bottom", "--vibration", "--with-base",
+                                                          "--reset-after", "4", "--pack", pack],
+                                   flags=ENCODING_CHECK)
+        self.assertEqual((status, said.decode("utf-8", errors="replace")), (0, ""))
+        status, _, said = run_tool("analyze.py", [pack, "--out", os.path.join(place, "analysis")], flags=ENCODING_CHECK)
+        self.assertEqual((status, said.decode("utf-8", errors="replace")), (0, ""))
+
+    def test_the_output_refused_by_another_case_of_its_name(self):
+        # os.path.normcase folding case, as Windows' does: the output folder named in another case
+        # is the input, lies inside it or holds it, as there it would be.
+        holder = os.path.join(self.folder, "Case")
+        card = os.path.join(holder, "Card")
+        os.makedirs(card)
+        same = os.path.join(self.folder, "case", "card")
+        inside = os.path.join(self.folder, "CASE", "CARD", "analysis")
+        holding = os.path.join(self.folder, "case")
+        with mock.patch("os.path.normcase", lambda path: path.lower()):
+            self.assertEqual(analyze.output_refusal(same, [card]), f"the output folder {same} is the input {card}")
+            self.assertEqual(analyze.output_refusal(inside, [card]),
+                             f"the output folder {inside} lies inside the input {card}")
+            self.assertEqual(analyze.output_refusal(holding, [card]),
+                             f"the output folder {holding} holds the input {card}")
+            self.assertIsNone(analyze.output_refusal(os.path.join(self.folder, "case_report"), [card]))
+
+    def test_the_output_refused_by_another_name_of_the_same_file(self):
+        # Two names of one file, a hard link, as macOS's names in two cases are of one folder: the
+        # names differ, and the file system says they are one.
+        folder = os.path.join(self.folder, "linked")
+        os.makedirs(folder)
+        recording = os.path.join(folder, "tone.wav")
+        fake_experiment.write_audio(recording, tone(1000.0, 42_042.6))
+        alias = os.path.join(folder, "alias.wav")
+        try:
+            os.link(recording, alias)
+        except OSError as error:
+            self.skipTest(f"no hard link on this file system: {error}")
+        self.assertTrue(analyze.same_place(recording, alias))
+        self.assertEqual(analyze.output_refusal(alias, [recording]), f"the output folder {alias} is the input {recording}")
+
+    def test_a_pack_zipped_with_backslashes(self):
+        # PowerShell 5.1's Compress-Archive on Windows writes `\` between a member's folders, which
+        # Python's zipfile turns into `/` as it reads them on Windows alone: the same pack, its
+        # members so named, holds the same experiments on every system, each checked and trusted,
+        # its base found by index.json, and no recording loose.
+        place = os.path.join(self.folder, "backslashes")
+        setup = quiet_setup()
+        base = fake_experiment.make_experiment(place, fake_experiment.baseline_setup(setup))
+        made = fake_experiment.make_experiment(place, dataclasses.replace(setup, base=base.id))
+        pack = fake_experiment.write_pack(os.path.join(place, "pack.zip"), [base.folder, made.folder])
+        windows_pack = os.path.join(place, "windows_pack.zip")
+        with zipfile.ZipFile(pack) as source, zipfile.ZipFile(windows_pack, "w") as target:
+            for information in source.infolist():
+                renamed = zipfile.ZipInfo(information.filename, information.date_time)
+                # Named after the ZipInfo is made, which on Windows would turn `\` back into `/`.
+                renamed.filename = information.filename.replace("/", "\\")
+                target.writestr(renamed, source.read(information))
+        with zipfile.ZipFile(windows_pack) as archive:
+            # `orig_filename` is the name as the pack holds it, before zipfile's own change.
+            self.assertIn(f"{made.id}\\points.csv", [information.orig_filename for information in archive.infolist()])
+        inputs = analyze.find_inputs([windows_pack])
+        try:
+            self.assertEqual(sorted(files.leaf for files in inputs.experiments), sorted([base.id, made.id]))
+            self.assertEqual((inputs.recordings, inputs.problems), ([], []))
+            self.assertEqual(inputs.pack_bases, {made.id: base.id})
+        finally:
+            inputs.close()
+        status, printed = run_main([windows_pack, "--out", os.path.join(place, "analysis")])
+        self.assertEqual(status, analyze.EXIT_PASSED, printed)
+        self.assertIn(f"{made.id}: the board's numbers trusted", printed)
+        self.assertIn(f"{base.id}: the board's numbers trusted", printed)
+
+    def test_files_a_computer_adds_are_not_read(self):
+        # A folder copied to a Mac and shown in its Finder gains .DS_Store, and on a FAT card a
+        # `._<name>` beside a file; Windows' Explorer adds Thumbs.db and desktop.ini; a ZIP that
+        # macOS makes holds its `._<name>` files under __MACOSX/. In an experiment's folder none
+        # counts in results.json's card_bytes or is held to index.csv, and beside a loose recording
+        # none is one: the folder, the recording and the pack all check as without them.
+        place = os.path.join(self.folder, "computers")
+        card = os.path.join(place, "card")
+        made = fake_experiment.make_experiment(card, quiet_setup())
+        experiment = analyze.analyze([made.folder]).experiments[0][0]
+        write_results(made.folder, analyze.expected_results(experiment))
+        # macOS's AppleDouble header, its magic and version, padded to the 4,096 bytes it writes.
+        apple_double = struct.pack(">II", 0x00051607, 0x00020000).ljust(4096, b"\0")
+        recording = [name for name in made.files if name.startswith("audio/")][0]
+        folder, _, leaf = recording.rpartition("/")
+        added = {".DS_Store": b"\0\0\0\1Bud1".ljust(6148, b"\0"), "Thumbs.db": b"\xd0\xcf\x11\xe0".ljust(512, b"\0"),
+                 "desktop.ini": b"[.ShellClassInfo]\r\n", "._points.csv": apple_double,
+                 f"{folder}/._{leaf}": apple_double, f"{folder}/.DS_Store": b"\0\0\0\1Bud1".ljust(6148, b"\0")}
+        for name, data in added.items():
+            with open(fake_experiment.on_disk(made.folder, name), "wb") as file:
+                file.write(data)
+        manual = os.path.join(place, "manual")
+        os.makedirs(manual)
+        fake_experiment.write_audio(os.path.join(manual, "31_bottom.wav"), tone(1000.0, 42_042.6))
+        for name in ("._31_bottom.wav", ".DS_Store"):
+            with open(os.path.join(manual, name), "wb") as file:
+                file.write(apple_double)
+        # The pack as macOS's Archive Utility makes one of the card's folders: each file, and each
+        # file's attributes under __MACOSX/.
+        pack = os.path.join(place, "mac.zip")
+        with zipfile.ZipFile(pack, "w") as archive:
+            for top in (made.folder, manual):
+                for walked, _, names in os.walk(top):
+                    for name in sorted(names):
+                        path = os.path.join(walked, name)
+                        inside = os.path.relpath(path, os.path.dirname(top)).replace(os.sep, "/")
+                        archive.write(path, inside)
+                        archive.writestr(f"__MACOSX/{os.path.dirname(inside)}/._{name}", apple_double)
+        for inputs_given in ([made.folder, manual], [pack]):
+            inputs = analyze.find_inputs(inputs_given)
+            try:
+                self.assertEqual([recording.name for recording in inputs.recordings], ["31_bottom.wav"])
+                self.assertEqual(inputs.problems, [])
+            finally:
+                inputs.close()
+            status, printed = run_main([*inputs_given, "--out", os.path.join(place, "analysis")])
+            self.assertEqual(status, analyze.EXIT_PASSED, printed)
+            self.assertIn(f"{made.id}: the board's numbers trusted", printed)
+            self.assertIn("  results.json: agrees with the analyzer's reference", printed)
+
+    def test_an_output_that_cannot_be_written(self):
+        # A file of the output folder that cannot be opened for writing, as on Windows a CSV file a
+        # spreadsheet holds open: said on standard error, exit status 1, never a traceback. A
+        # folder where deltas.csv would be stands in for it on every system.
+        place = os.path.join(self.folder, "held")
+        made = fake_experiment.make_experiment(place, quiet_setup())
+        out = os.path.join(place, "analysis")
+        os.makedirs(os.path.join(out, "deltas.csv"))
+        said = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(said):
+            status = analyze.main([made.folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        self.assertIn(f"{out}: not all written", said.getvalue())
+        self.assertIn("deltas.csv", said.getvalue())
+
+    def test_a_folder_name_utf8_cannot_carry(self):
+        # Linux takes any bytes for a name, and Python reads a byte that is not UTF-8 as a lone
+        # surrogate; Windows takes the lone surrogate itself. The tables and the report write it
+        # `?`, analysis.json escapes it, and the analyzer finishes. macOS refuses such a name: the
+        # test is skipped there, saying so.
+        place = os.path.join(self.folder, "undecodable")
+        card = os.path.join(place, "card_\udcff")
+        try:
+            os.makedirs(card)
+        except (OSError, UnicodeError) as error:
+            self.skipTest(f"this file system takes no name that is not UTF-8: {error}")
+        if os.listdir(place) != [os.path.basename(card)]:
+            # macOS's older HFS+ keeps such a byte as `%FF`, a name UTF-8 carries.
+            self.skipTest(f"this file system changed the name, to {os.listdir(place)}")
+        fake_experiment.make_experiment(card, quiet_setup())
+        out = os.path.join(place, "analysis")
+        status, printed = run_main([card, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED, printed)
+        for name in ("experiments.csv", "report.html"):
+            with open(os.path.join(out, name), encoding="utf-8") as file:
+                self.assertIn("card_?", file.read(), name)
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            self.assertIn("card_\\udcff", file.read())
+
+    def test_no_two_names_differ_only_in_case(self):
+        # On Windows and macOS two names differing only in case are one file: each folder's names,
+        # a pack's members and the analyzer's outputs are told apart from one another in case too.
+        place = os.path.join(self.folder, "names")
+        setup = quiet_setup(vibration=True)
+        base = fake_experiment.make_experiment(place, fake_experiment.baseline_setup(setup))
+        made = fake_experiment.make_reset_experiment(place, dataclasses.replace(setup, base=base.id), 4, 30_000_000)
+        pack = fake_experiment.write_pack(os.path.join(place, "pack.zip"), [base.folder, made.folder])
+        out = os.path.join(place, "analysis")
+        written = analyze.write_outputs(analyze.analyze([pack]), out)
+        with zipfile.ZipFile(pack) as archive:
+            members = archive.namelist()
+        for names in (base.files, made.files, members, written, os.listdir(out), os.listdir(place)):
+            folded = {}
+            for name in names:
+                folded.setdefault(name.casefold(), []).append(name)
+            clashes = [group for group in folded.values() if len(group) > 1]
+            self.assertEqual(clashes, [])
+
+    def test_no_slashed_name_handed_to_os_path_join(self):
+        # A name in an experiment or a pack has `/` between its parts, which is not Windows'
+        # separator: each part goes to os.path.join on its own, so that no part after the first
+        # holds a `/`. Every join of the two programs is watched while the fake makes a retried
+        # experiment with its vibration's files and a pack, and the analyzer reads both and writes.
+        joined_by_hand = []
+        join = os.path.join
+
+        def watched(first, *rest):
+            # Only the programs' own joins: os.walk, shutil and the others join their own parts.
+            caller = sys._getframe(1).f_globals.get("__name__")
+            if caller in ("analyze", "fake_experiment"):
+                for part in rest:
+                    if "/" in os.fspath(part):
+                        joined_by_hand.append((caller, part))
+            return join(first, *rest)
+
+        place = os.path.join(self.folder, "joins")
+        with mock.patch("os.path.join", watched):
+            made = fake_experiment.make_reset_experiment(place, quiet_setup(vibration=True), 4, 30_000_000)
+            pack = fake_experiment.write_pack(os.path.join(place, "pack.zip"), [made.folder])
+            analyze.write_outputs(analyze.analyze([made.folder, pack]), os.path.join(place, "analysis"))
+        self.assertEqual(joined_by_hand, [])
+
+    def test_no_slash_joined_by_hand(self):
+        # A path joined by hand, `folder + "/" + name` or f"{folder}/{name}", reaches os.path.join
+        # no more than open() does, so the two programs' source is read instead: every `/` joined
+        # by hand is one of SLASHES_JOINED_BY_HAND, each a name inside an experiment or a pack.
+        found = set()
+        for program in ("analyze.py", "fake_experiment.py"):
+            for function, expression in slashes_joined_by_hand(os.path.join(TOOLS, program)):
+                found.add((program, function, expression))
+        self.assertEqual(found, SLASHES_JOINED_BY_HAND,
+                         "a `/` joined by hand: os.path.join for a path on disk; a name inside an experiment or a "
+                         "pack keeps its `/` and goes into SLASHES_JOINED_BY_HAND")
+
+    def test_matplotlib_draws_with_agg_whatever_the_system_asks(self):
+        # A computer may ask matplotlib for another backend, and on a Mac matplotlib's own choice
+        # is macOS's window: the analyzer still draws with Agg, chosen before pyplot is imported.
+        # The backend asked for here is the SVG one, which matplotlib keeps; an interactive one it
+        # would leave by itself on a computer without a screen, where these tests may run.
+        environment = dict(os.environ, MPLBACKEND="svg")
+        program = "import sys; sys.path.insert(0, sys.argv[1]); import analyze, matplotlib; print(matplotlib.get_backend())"
+        completed = subprocess.run([sys.executable, "-B", "-c", program, TOOLS], env=environment, capture_output=True,
+                                   encoding="utf-8", errors="replace")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip().lower(), "agg")
 
 
 if __name__ == "__main__":

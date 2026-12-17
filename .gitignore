@@ -25,3 +25,15 @@ rustc-ice-*.txt
 
 # The boards this bench may touch, by MAC: never committed
 devices.list
+
+# The host tools' Python and libraries, which uv makes at its first run (pyproject.toml)
+.venv/
+# Python's compiled modules, which a run without -B leaves beside the tools
+__pycache__/
+# What the README's commands write at the repository's root: the analyzer's report folder, which
+# may hold a real experiment's ids, and the fake's experiments and pack
+/analysis/
+/fake/
+# A pack copied to the repository's root to run the README's commands on, which holds a real
+# experiment's ids and recordings
+/*.zip

@@ -19,7 +19,8 @@ stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays 
 the experiment engine's crate prints: README.txt, config.json, index.csv, telemetry.csv,
 points.csv, events.csv, audio/ and, with --vibration, vibration/. --pack writes a ZIP as the
 board's `GET /pack` does: every file stored, its CRC-32 in a data descriptor after its bytes, a
-README.txt and an index.json beside the folders.
+README.txt and an index.json beside the folders. Its text files are UTF-8 with LF line ends on
+every system.
 
 **How every number is known.** The telemetry runs on exact grids -- a line every 50 ms, an HX711
 sample every 100 ms, an INA226 result every 67.712 ms, an ESC packet 9 ms before each line -- and
@@ -994,6 +995,13 @@ def csv_text(rows):
     return buffer.getvalue()
 
 
+def on_disk(folder, name):
+    """**A file's path on this computer** from its name in the experiment, as index.csv and a pack
+    give it, `/` between its parts (`audio/silence_top.wav`): the parts joined by os.path.join,
+    never by that `/`, which is not Windows' own separator."""
+    return os.path.join(folder, *name.split("/"))
+
+
 # --- the experiment ----------------------------------------------------------------------------------
 
 
@@ -1370,7 +1378,7 @@ def make_experiment(parent, setup=None, room=None):
             for position in setup.microphones:
                 samples, level = recording_signal(setup, window, position, generator, room)
                 name = f"audio/{stem}_{position}.wav"
-                write_audio(os.path.join(folder, name), samples)
+                write_audio(on_disk(folder, name), samples)
                 files.append(name)
                 levels[position] = level
                 expected_levels[(window.label(), position)] = level
@@ -1379,7 +1387,7 @@ def make_experiment(parent, setup=None, room=None):
                 axes, counts, vibration = vibration_recording(setup, window, generator, counter)
                 counter = int(counts[-1])
                 name = f"vibration/{stem}.wav"
-                write_vibration(os.path.join(folder, name), axes, counts, VIBRATION_RATE_HZ)
+                write_vibration(on_disk(folder, name), axes, counts, VIBRATION_RATE_HZ)
                 files.append(name)
                 index.append(index_row(setup, window, name, "vibration", means["rpm"]))
         if window.kind == "silence_after":
@@ -1406,19 +1414,22 @@ def make_experiment(parent, setup=None, room=None):
     for window_number, window in written_order(setup, windows):
         points.append(points_row(setup, window, expected_means[window.label()], window_number))
 
-    with open(os.path.join(folder, "points.csv"), "w", newline="") as file:
+    # Every text file in UTF-8, of which the board's plain ASCII is a part, with LF line ends:
+    # `newline=""` hands csv_text's ends on untouched, `newline="\n"` keeps Windows from turning
+    # each "\n" into "\r\n", so that no system changes the encoding or the line ends.
+    with open(os.path.join(folder, "points.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text(points))
-    with open(os.path.join(folder, "index.csv"), "w", newline="") as file:
+    with open(os.path.join(folder, "index.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text(index))
-    with open(os.path.join(folder, "telemetry.csv"), "w", newline="") as file:
+    with open(os.path.join(folder, "telemetry.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text([list(TELEMETRY_KEYS)] + telemetry_rows(setup, windows, streams)))
-    with open(os.path.join(folder, "events.csv"), "w", newline="") as file:
+    with open(os.path.join(folder, "events.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text([["time_us", "client", "kind", "text"]] + events_rows(setup, windows, identifier, changes)))
     room_noise = room_noise_member(setup, room, after_levels) if setup.closing_silence else None
-    with open(os.path.join(folder, "config.json"), "w") as file:
+    with open(os.path.join(folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
         json.dump(config_json(setup, identifier, windows, parameters, up, down, room_noise), file, indent=2)
         file.write("\n")
-    with open(os.path.join(folder, "README.txt"), "w") as file:
+    with open(os.path.join(folder, "README.txt"), "w", newline="\n", encoding="utf-8") as file:
         file.write(readme_text(identifier, setup.dry_run))
     files += ["README.txt", "config.json", "events.csv", "index.csv", "points.csv", "telemetry.csv"]
     return Made(id=identifier, folder=folder, setup=setup, windows=windows, means=expected_means,
@@ -1439,7 +1450,7 @@ def extra_flags(setup, window):
 
 def read_rows(path):
     """A CSV file's rows, its header first."""
-    with open(path, newline="") as file:
+    with open(path, newline="", encoding="utf-8") as file:
         return list(csv.reader(file))
 
 
@@ -1482,7 +1493,7 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
     lines = read_rows(os.path.join(first.folder, "telemetry.csv"))
     time = lines[0].index("time_us")
     kept_lines = [line for line in lines[1:] if int(line[time]) <= flushed_us]
-    with open(os.path.join(folder, "telemetry.csv"), "w", newline="") as file:
+    with open(os.path.join(folder, "telemetry.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text([lines[0]] + kept_lines + read_rows(os.path.join(second.folder, "telemetry.csv"))[1:]))
     # points.csv and index.csv: boot 1's rows of the windows it finished, then boot 2's.
     windows_kept = {(window.start_us, window.end_us) for window in kept}
@@ -1490,18 +1501,18 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
         rows = read_rows(os.path.join(first.folder, name))
         start, end = rows[0].index("start_us"), rows[0].index("end_us")
         rows = [rows[0]] + [row for row in rows[1:] if (int(row[start]), int(row[end])) in windows_kept]
-        with open(os.path.join(folder, name), "w", newline="") as file:
+        with open(os.path.join(folder, name), "w", newline="", encoding="utf-8") as file:
             file.write(csv_text(rows + read_rows(os.path.join(second.folder, name))[1:]))
     # The recordings: boot 1's of the windows it finished, then boot 2's, a retry's names its own.
     index = read_rows(os.path.join(folder, "index.csv"))
     listed = {row[0] for row in index[1:]}
     for name in first.files:
         if name.endswith(".wav") and name not in listed:
-            os.remove(os.path.join(folder, name))
+            os.remove(on_disk(folder, name))
     for name in second.files:
         if name.endswith(".wav"):
-            os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
-            shutil.copy(os.path.join(second.folder, name), os.path.join(folder, name))
+            os.makedirs(os.path.dirname(on_disk(folder, name)), exist_ok=True)
+            shutil.copy(on_disk(second.folder, name), on_disk(folder, name))
     # events.csv: boot 1's to the flush; the recovery's rows at boot 2; the retry; boot 2's run.
     events = read_rows(os.path.join(first.folder, "events.csv"))
     boot_1 = [row for row in events[1:] if int(row[0]) <= flushed_us]
@@ -1512,12 +1523,12 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
     # Boot 2's own run, without the commands and the start event of a Start it never had.
     boot_2 = [row for row in read_rows(os.path.join(second.folder, "events.csv"))[1:]
               if int(row[0]) >= retry_us and "kind=start" not in row[3] and row[2] not in ("command", "reply")]
-    with open(os.path.join(folder, "events.csv"), "w", newline="") as file:
+    with open(os.path.join(folder, "events.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text([events[0]] + boot_1 + recovery + boot_2))
     # config.json, as the run left it at its end: boot 1's, with boot 2's end, progress and room.
-    with open(os.path.join(first.folder, "config.json")) as file:
+    with open(os.path.join(first.folder, "config.json"), encoding="utf-8") as file:
         config = json.load(file)
-    with open(os.path.join(second.folder, "config.json")) as file:
+    with open(os.path.join(second.folder, "config.json"), encoding="utf-8") as file:
         second_config = json.load(file)
     config["finished"] = second_config["finished"]
     progress = {"silence_kept": "yes"}
@@ -1529,7 +1540,7 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
     if "room_noise" in second_config:
         # Boot 2 compared its silence after with boot 1's silence, which its room_noise holds.
         config["room_noise"] = second_config["room_noise"]
-    with open(os.path.join(folder, "config.json"), "w") as file:
+    with open(os.path.join(folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
         json.dump(config, file, indent=2)
         file.write("\n")
     shutil.rmtree(work)
@@ -1667,7 +1678,7 @@ def write_pack(path, folders, firmware=FIRMWARE, index_style="protocol"):
     listed = []
     for folder in folders:
         identifier = os.path.basename(os.path.normpath(folder))
-        with open(os.path.join(folder, "config.json")) as file:
+        with open(os.path.join(folder, "config.json"), encoding="utf-8") as file:
             config = json.load(file)
         moment = datetime.datetime.fromisoformat(config["started"][:19])
         for walked, directories, names in os.walk(folder):
@@ -1693,8 +1704,10 @@ def write_pack(path, folders, firmware=FIRMWARE, index_style="protocol"):
     for name, full, moment in items:
         with open(full, "rb") as file:
             contents.append((name, file.read(), moment))
-    contents.append(("README.txt", readme.encode("ascii"), earliest))
-    contents.append(("index.json", index.encode("ascii"), earliest))
+    # UTF-8, as the members' names are: the board's ids are plain ASCII, the same bytes in it, and
+    # a folder renamed on a computer may hold any letter.
+    contents.append(("README.txt", readme.encode("utf-8"), earliest))
+    contents.append(("index.json", index.encode("utf-8"), earliest))
 
     output = bytearray()
     central = bytearray()
@@ -1727,7 +1740,22 @@ def baseline_setup(setup):
                                started=setup.started - datetime.timedelta(minutes=50), seed=setup.seed + 100)
 
 
+def print_in_utf8():
+    """**Printing that never fails**, on any system: standard output and standard error made UTF-8
+    before the first print, anything UTF-8 still cannot carry -- a lone surrogate, which a file
+    name's undecodable bytes become -- replaced by `?`. On Windows, Python prints into a file or a
+    pipe, or with a PYTHONIOENCODING of another code page, in that code page, such as cp1252, which
+    has no "Δ" and no Cyrillic or Greek letter for a folder's name. A stream that is not a text
+    file, or none, is left as it is. analyze.py does the same."""
+    for stream in (sys.stdout, sys.stderr):
+        # `reconfigure` belongs to io.TextIOWrapper, which the standard streams are.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(arguments=None):
+    # Before anything prints: argparse's own help and errors too.
+    print_in_utf8()
     parser = argparse.ArgumentParser(description="Write a synthetic propeller_prober experiment.")
     parser.add_argument("folder", help="where to write the experiment's folder, as <folder>/<id>/")
     parser.add_argument("--name", default="p08a")
@@ -1769,6 +1797,16 @@ def main(arguments=None):
                   attempt_column=options.attempt_column, zero_rule=options.zero_rule, seed=options.seed,
                   closing_silence=not options.no_closing_silence, room_change_db=room_change_db,
                   tones_db=dict(TONES_DB) if options.tones else {})
+    # Every experiment's folder new, looked for before anything is written: run again into the
+    # same folder, the fake would otherwise stop half-way with Python's own error, the baseline
+    # perhaps written and the experiment not. An id is the start's moment and the name alone, as
+    # `experiment_id` makes it, so the folders are known before they are made.
+    planned = [baseline_setup(setup), setup] if options.with_base else [setup]
+    for each in planned:
+        existing = os.path.join(options.folder, experiment_id(each))
+        if os.path.exists(existing):
+            # argparse's own way out, as the analyzer's for its output folder: exit status 2.
+            parser.error(f"{existing} already exists: remove it, or give another folder")
     os.makedirs(options.folder, exist_ok=True)
     folders = []
     if options.with_base:

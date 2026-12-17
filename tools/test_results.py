@@ -5,6 +5,7 @@
 """The board's report, results.json, made by the crate's own code and held to the host's analyzer.
 
     python3 -B -m unittest tools/test_results.py               # from the repository's root
+    uv run python -B -m unittest tools/test_results.py         # the same through uv, on any system
 
 crates/experiment's `results::write` is the code the board runs at an experiment's end and on `report
 id=`: the run's summary and every dwell, format 2. Its example, `cargo run --example results`, runs it
@@ -51,9 +52,13 @@ Then a number copied and one worked out, each changed in the crate's results.jso
 analyzer, as are members missing, one the format does not have and members out of the format's
 order. Each example is built once, with `cargo build --example results` and `cargo build --example
 report`, wherever CARGO_TARGET_DIR puts it: cargo's own report of what it built names the
-executable. Each class's folders are removed afterwards.
+executable. Each class's folders are removed afterwards. **What needs a tool is skipped without it,
+its reason said**: the shapes without cargo on the PATH; each drawing without WebKitGTK's
+JavaScriptCore library, which Windows and macOS have not; the examples' memory off Linux, whose
+/proc alone gives it. Where the tool is, what needs it runs. The rest runs on any system.
 """
 import csv
+import ctypes
 import dataclasses
 import json
 import os
@@ -63,6 +68,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
@@ -70,7 +76,22 @@ sys.path.insert(0, os.path.join(TOOLS, "pages_js"))
 import analyze  # noqa: E402  (this folder's, loaded after the path is set)
 import bundle  # noqa: E402  (tools/pages_js's: the pages' scripts as one)
 import fake_experiment  # noqa: E402
-import jsc  # noqa: E402  (tools/pages_js's: JavaScriptCore)
+
+# **JavaScriptCore**, which draws a results.json as the results page does: tools/pages_js's jsc.py
+# loads WebKitGTK's library as it is imported, and ctypes raises OSError where the library is not,
+# on Windows, macOS or a Linux without WebKitGTK. Then the drawing alone is skipped, saying so.
+try:
+    import jsc  # noqa: E402  (tools/pages_js's: JavaScriptCore)
+except OSError:
+    jsc = None
+
+#: **Why the shapes are skipped**: cargo builds the two examples that write results.json on the
+#: desktop, the crate's and the firmware's report.rs through crates/firmware_host.
+NO_CARGO = "cargo is not on the PATH: the crates' examples, which write results.json on the desktop, are not built"
+#: **Why a results.json's drawing is skipped** where WebKitGTK's JavaScriptCore library is missing.
+NO_JAVASCRIPTCORE = "WebKitGTK's JavaScriptCore library, which draws results.json as the results page does, is missing"
+#: **Why an example's memory goes unmeasured**: its peak is read from Linux's /proc alone.
+NO_PROC = "a program's peak memory is read from Linux's /proc, which this system has not"
 
 #: The repository's crates: the one whose example writes results.json, and the one whose example
 #: runs the firmware's own report.rs on a card's folder; and the board's pages.
@@ -120,10 +141,27 @@ RANGE_LINES = {"Speed": "rpm", "Thrust": "thrust_g", "Power": "power_w", "Power 
 def page_context():
     """**The board's pages' scripts in JavaScriptCore**, on tools/pages_js's fake document."""
     context = jsc.Context()
-    with open(os.path.join(TOOLS, "pages_js", "prelude.js")) as file:
+    with open(os.path.join(TOOLS, "pages_js", "prelude.js"), encoding="utf-8") as file:
         context.evaluate(file.read(), "prelude.js")
     context.evaluate(bundle.bundle(PAGES), "bundle.js")
     return context
+
+
+def shapes_skip_reason():
+    """**Why the shapes cannot run here**, or None where they can: each runs both examples, which
+    cargo builds, so cargo missing from the PATH is the one reason."""
+    if shutil.which("cargo") is None:
+        return NO_CARGO
+    return None
+
+
+def results_page():
+    """**The results page in JavaScriptCore**, or None where WebKitGTK's library is missing, and
+    only there: each drawing is then skipped."""
+    if jsc is None:
+        return None
+    return page_context()
+
 
 #: **The most each example may hold for 10,000 dwell rows beyond what it holds for 1,000**, in kB
 #: of resident memory: 9,000 rows more are about 1.8 MB of points.csv, so a writer that held its
@@ -138,7 +176,7 @@ def build_example(crate=CRATE, name="results"):
     """**An example built**, once: its executable's path, from the `compiler-artifact` message
     `cargo build --message-format=json` prints for it, so that any CARGO_TARGET_DIR is found."""
     completed = subprocess.run(["cargo", "build", "--example", name, "--message-format=json"], cwd=crate,
-                               capture_output=True, text=True)
+                               capture_output=True, encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         raise RuntimeError(f"cargo build --example {name} failed:\n{completed.stderr}")
     for line in completed.stdout.splitlines():
@@ -156,30 +194,36 @@ def run_measured(arguments, scratch):
     peak is the kernel's own high-water mark, /proc/<pid>/status's VmHWM, read every millisecond
     while the program runs, and only once it is the program -- before its `exec` the child is a copy
     of this process, whose memory is not the program's. Each reading is the most so far, so the last
-    one before the end is the program's peak, to within what a millisecond adds."""
+    one before the end is the program's peak, to within what a millisecond adds. /proc is Linux's
+    alone: on another system the peak is None and only the time is measured. The program writes
+    its bytes into two files, read back as UTF-8."""
     out_path = os.path.join(scratch, "out.txt")
     error_path = os.path.join(scratch, "error.txt")
     program = os.path.basename(arguments[0])[:15]
+    on_linux = sys.platform.startswith("linux")
     peak_kb = None
     started = time.monotonic()
-    with open(out_path, "w") as out, open(error_path, "w") as error:
+    with open(out_path, "wb") as out, open(error_path, "wb") as error:
         child = subprocess.Popen(arguments, stdout=out, stderr=error)
         while child.poll() is None:
             fields = {}
-            try:
-                with open(f"/proc/{child.pid}/status") as status:
-                    for line in status:
-                        name, _, value = line.partition(":")
-                        fields[name] = value.strip()
-            except OSError:
-                pass
+            if on_linux:
+                try:
+                    with open(os.path.join(os.sep, "proc", str(child.pid), "status"), encoding="utf-8") as status:
+                        for line in status:
+                            name, _, value = line.partition(":")
+                            fields[name] = value.strip()
+                except OSError:
+                    pass
             if fields.get("Name") == program and "VmHWM" in fields:
                 reading = int(fields["VmHWM"].split()[0])
                 peak_kb = reading if peak_kb is None else max(peak_kb, reading)
             time.sleep(0.001)
     seconds = time.monotonic() - started
-    with open(out_path) as out, open(error_path) as error:
-        return child.returncode, out.read(), error.read(), seconds, peak_kb
+    with open(out_path, "rb") as out, open(error_path, "rb") as error:
+        printed = out.read().decode("utf-8", errors="replace")
+        said = error.read().decode("utf-8", errors="replace")
+    return child.returncode, printed, said, seconds, peak_kb
 
 
 def rows_of(path):
@@ -204,9 +248,15 @@ class Shapes(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # Every shape runs both examples, which cargo builds: without it on the PATH the class is
+        # skipped, its reason said, as unittest takes a SkipTest from setUpClass.
+        reason = shapes_skip_reason()
+        if reason is not None:
+            raise unittest.SkipTest(reason)
         cls.example = build_example()
         cls.firmware_example = build_example(FIRMWARE_HOST, "report")
-        cls.page = page_context()
+        # Without JavaScriptCore no page: each drawing is then skipped, and the rest of each test runs.
+        cls.page = results_page()
         cls.folder = tempfile.mkdtemp(prefix="results_test_")
 
     @classmethod
@@ -222,14 +272,15 @@ class Shapes(unittest.TestCase):
         crates/firmware_host's, on the same card, which must write the same results.json byte for
         byte -- the crate's taken away first, so that the firmware's is its own. What the crate's
         printed; a failure stops the test with its words."""
-        completed = subprocess.run([self.example, folder], capture_output=True, text=True)
+        completed = subprocess.run([self.example, folder], capture_output=True, encoding="utf-8", errors="replace")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         path = os.path.join(folder, "results.json")
         with open(path, "rb") as file:
             crates = file.read()
         os.remove(path)
         arguments = [os.path.dirname(os.path.dirname(folder)), os.path.basename(folder)]
-        firmware = subprocess.run([self.firmware_example, *arguments], capture_output=True, text=True)
+        firmware = subprocess.run([self.firmware_example, *arguments], capture_output=True, encoding="utf-8",
+                                  errors="replace")
         self.assertEqual(firmware.returncode, 0, firmware.stderr)
         self.assertTrue(firmware.stdout.startswith(f"{os.path.basename(folder)}: results.json written, "),
                         firmware.stdout)
@@ -242,7 +293,14 @@ class Shapes(unittest.TestCase):
         """**The results page draws a results.json**, report.js in JavaScriptCore (DRAW): nothing
         thrown, as `evaluate` raises what the script threw; no NaN, `undefined` or `null` in the page's
         text; a row of the table for each dwell; and no summary line a dash, or none, where the
-        document's summary holds its member -- a member renamed on one side alone shows so."""
+        document's summary holds its member -- a member renamed on one side alone shows so. Without
+        JavaScriptCore the drawing is a subtest skipped with its reason, and the test goes on; with
+        it, a page never made is a failure, not a skip."""
+        if self.page is None:
+            self.assertIsNone(jsc, "WebKitGTK's JavaScriptCore library is here, yet no page was made")
+            with self.subTest("the results page's drawing"):
+                self.skipTest(NO_JAVASCRIPTCORE)
+            return
         drawn = json.loads(self.page.evaluate(DRAW % json.dumps(text), "draw"))
         for word in ("NaN", "undefined", "null"):
             self.assertNotIn(word, drawn["text"])
@@ -274,7 +332,7 @@ class Shapes(unittest.TestCase):
 
     def document(self, made):
         """The results.json the example wrote, read."""
-        with open(os.path.join(made.folder, "results.json")) as file:
+        with open(os.path.join(made.folder, "results.json"), encoding="utf-8") as file:
             return json.load(file)
 
     def test_three_sweeps_their_flags_and_a_base_never_read(self):
@@ -401,11 +459,11 @@ class Shapes(unittest.TestCase):
         card = self.card("silence_alone")
         made = fake_experiment.make_experiment(card, fake_experiment.Setup(sweeps=0, closing_silence=False))
         path = os.path.join(made.folder, "config.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             config = json.load(file)
         config["sweep"]["sweeps"] = 1
         config["state"] = "ended"
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
         self.write_results(made.folder)
         self.assert_passed(self.checked(made))
@@ -486,6 +544,9 @@ class Shapes(unittest.TestCase):
             _, fewer_kb = measured[("1,000", os.path.basename(example))]
             self.assertLess(seconds, LONGEST_S, example)
             if peak_kb is None or fewer_kb is None:
+                # Off Linux no peak is read: the memory's check skipped, saying so, the time's held.
+                with self.subTest(f"{os.path.basename(example)}'s memory"):
+                    self.skipTest(NO_PROC)
                 continue
             self.assertLess(peak_kb - fewer_kb, MORE_MEMORY_KB, f"{example}: {peak_kb} kB against {fewer_kb}")
         self.write_results(made.folder)
@@ -557,7 +618,7 @@ class Shapes(unittest.TestCase):
         # One byte off is named, whatever events.csv gained.
         document = self.document(made)
         document["summary"]["card_bytes"] += 1
-        with open(os.path.join(made.folder, "results.json"), "w") as file:
+        with open(os.path.join(made.folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump(document, file)
         results = self.checked(made)
         self.assertEqual(results["verdict"], "failed")
@@ -579,7 +640,10 @@ class Shapes(unittest.TestCase):
                 ("many_values", "too many values for a config.json", []),
                 ("too_deep", "nested too deeply for a config.json", []),
                 ("kept_values", f"kept members hold more than {analyze.RESULTS_FACTS_MOST_VALUES} values", []),
-                ("only_new", "No such file or directory (os error 2)",
+                # A missing file: Rust words the system's error 2 in the system's own words, "No
+                # such file or directory" on Linux and macOS, "The system cannot find the file
+                # specified." on Windows, in its own language; the number alone is the same.
+                ("only_new", "(os error 2)",
                  ["config.json is missing: config.json.new read in its place, as a power cut came between its write "
                   "and its rename"])):
             with self.subTest(name=name):
@@ -643,7 +707,7 @@ class Shapes(unittest.TestCase):
         longer = f"warning time_us={last_us + 2} code=too_long text=" + "y" * analyze.RESULTS_LONGEST_ROW
         write_rows(path, rows + [events_row(last_us + 1, "warning", long_line),
                                  events_row(last_us + 2, "warning", longer)])
-        with open(path, "a") as file:
+        with open(path, "a", newline="\n", encoding="utf-8") as file:
             file.write(f'{last_us + 3},,warning,"warning time_us={last_us + 3} code=open text=a quote, never closed\n')
             file.write(f"{last_us + 4},,warning,warning time_us={last_us + 4} code=after text=the next row\n")
         points_path = os.path.join(made.folder, "points.csv")
@@ -657,7 +721,7 @@ class Shapes(unittest.TestCase):
         open_quote = list(dwell)
         open_quote[header.index("index")] = "99"
         open_quote[header.index("flags")] = '"unsettled'
-        with open(points_path, "a") as file:
+        with open(points_path, "a", newline="\n", encoding="utf-8") as file:
             file.write(",".join(open_quote) + "\n")
         printed = self.write_results(made.folder)
         self.assertIn(" 4 notes", printed)
@@ -696,14 +760,14 @@ class Shapes(unittest.TestCase):
             row[header.index(column)] = text
         write_rows(points_path, points)
         config_path = os.path.join(made.folder, "config.json")
-        with open(config_path) as file:
+        with open(config_path, encoding="utf-8") as file:
             config = json.load(file)
         config["propeller"]["diameter_mm"] = 2 ** 53 + 1
         # json.dumps writes no integer past 4,300 digits either: the member goes in as text.
         raw = json.dumps(config, indent=2)
         raw = raw[:raw.rindex("}")].rstrip() + ',\n  "device_padding": 1' + "0" * 4400 + "\n}\n"
         self.assertLessEqual(len(raw), 16 * 1024)
-        with open(config_path, "w") as file:
+        with open(config_path, "w", newline="\n", encoding="utf-8") as file:
             file.write(raw)
         self.write_results(made.folder)
         experiment = analyze.Experiment(analyze.Folder(made.folder))
@@ -738,7 +802,7 @@ class Shapes(unittest.TestCase):
         document = self.document(made)
         changed = {"format": document["format"], "made": "not the board's clock", "experiment": document["experiment"],
                    "dwells": document["dwells"], "summary": document["summary"], "extra": {"head": 1}}
-        with open(os.path.join(made.folder, "results.json"), "w") as file:
+        with open(os.path.join(made.folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump(changed, file)
         results = self.checked(made)
         self.assertEqual(results["verdict"], "failed")
@@ -756,7 +820,7 @@ class Shapes(unittest.TestCase):
         made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
         self.write_results(made.folder)
         path = os.path.join(made.folder, "results.json")
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             text = file.read()
         lines = text.split("\n")
         rpm = analyze.DWELL_COLUMNS.index("rpm")
@@ -771,7 +835,7 @@ class Shapes(unittest.TestCase):
                 break
         else:
             self.fail("no second up dwell")
-        with open(path, "w") as file:
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
             file.write("\n".join(lines))
         results = self.checked(made)
         self.assertEqual(results["verdict"], "failed")
@@ -796,7 +860,7 @@ class Formats(unittest.TestCase):
         shutil.rmtree(cls.folder, ignore_errors=True)
 
     def test_an_earlier_format_is_a_note(self):
-        with open(os.path.join(self.made.folder, "results.json"), "w") as file:
+        with open(os.path.join(self.made.folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump({"format": "propeller_prober results 1", "head": {}, "points": {}}, file)
         experiment, outcome = analyze.analyze([self.made.folder]).experiments[0]
         self.assertIsNone(outcome["results"])
@@ -805,12 +869,102 @@ class Formats(unittest.TestCase):
         self.assertEqual(experiment.problems, [])
 
     def test_another_format_is_refused(self):
-        with open(os.path.join(self.made.folder, "results.json"), "w") as file:
+        with open(os.path.join(self.made.folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
             json.dump({"format": "propeller_prober results 3"}, file)
         _, outcome = analyze.analyze([self.made.folder]).experiments[0]
         self.assertEqual(outcome["results"]["verdict"], "not run")
         self.assertEqual(outcome["results"]["refused_part"], "format")
         self.assertIn("not \"propeller_prober results 2\"", outcome["results"]["refused"])
+
+
+class WithoutTheirTools(unittest.TestCase):
+    """**What needs a tool is skipped without it, its reason said, and nothing else is**: the
+    shapes without cargo on the PATH, as on a computer with no Rust; only the drawing of each
+    results.json without JavaScriptCore, as on Windows or macOS; only the examples' memory off
+    Linux, whose /proc alone gives a program's peak. The shapes and the drawing run here into a
+    result of their own. **Where the tool is, what needs it runs**: each decision held to the tool
+    looked for apart from it."""
+
+    def test_without_cargo_the_shapes_are_skipped(self):
+        # The PATH an empty folder, so that no cargo is found on it, and none could run.
+        empty = tempfile.mkdtemp(prefix="no_cargo_")
+        try:
+            with mock.patch.dict(os.environ, {"PATH": empty}):
+                result = unittest.TestResult()
+                unittest.defaultTestLoader.loadTestsFromTestCase(Shapes).run(result)
+        finally:
+            shutil.rmtree(empty, ignore_errors=True)
+        self.assertEqual(result.errors + result.failures, [])
+        self.assertEqual([reason for _, reason in result.skipped], [NO_CARGO])
+        self.assertEqual(result.testsRun, 0)
+
+    def test_without_javascriptcore_only_the_drawing_is_skipped(self):
+        # A test of the shapes' kind with no page, as setUpClass leaves it without the library,
+        # the library taken away here too: its drawing a subtest skipped with its reason, and the
+        # test running on after it.
+        went_on = []
+
+        class Drawing(unittest.TestCase):
+            page = None
+
+            def runTest(self):
+                Shapes.assert_drawn(self, "{}")
+                went_on.append(True)
+
+        result = unittest.TestResult()
+        # This module's own `jsc`, as an import that failed leaves it.
+        with mock.patch.object(sys.modules[__name__], "jsc", None):
+            Drawing().run(result)
+        self.assertEqual(result.errors + result.failures, [])
+        self.assertEqual([reason for _, reason in result.skipped], [NO_JAVASCRIPTCORE])
+        self.assertEqual(went_on, [True])
+
+    def test_off_linux_no_peak_is_read(self):
+        # As on macOS: no /proc read, the peak None, and the run still timed and its output read.
+        scratch = tempfile.mkdtemp(prefix="measured_")
+        try:
+            with mock.patch.object(sys, "platform", "darwin"):
+                status, printed, said, seconds, peak_kb = run_measured(
+                    [sys.executable, "-c", "print('measured')"], scratch)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        self.assertEqual((status, said, peak_kb), (0, "", None))
+        self.assertEqual(printed.strip(), "measured")
+        self.assertGreater(seconds, 0.0)
+
+    def test_where_the_tools_are_nothing_is_skipped(self):
+        # The rule's other half, or a skip that came everywhere would leave the suite green with
+        # the shapes never run: WebKitGTK's library loaded here by the name jsc.py gives it, jsc.py
+        # is imported and the page is made; cargo found on the PATH, the shapes' own setUpClass
+        # runs without a skip, their page made too; on Linux, a program's peak memory is read.
+        try:
+            ctypes.CDLL("libjavascriptcoregtk-4.1.so.0")
+            library_loads = True
+        except OSError:
+            library_loads = False
+        if library_loads:
+            self.assertIsNotNone(jsc)
+            self.assertIsNotNone(results_page())
+        if shutil.which("cargo") is not None:
+            self.assertIsNone(shapes_skip_reason())
+            try:
+                Shapes.setUpClass()
+            except unittest.SkipTest as skipped:
+                # Raised out of a test, a SkipTest would mark this one skipped: a failure instead.
+                self.fail(f"cargo is on the PATH, yet the shapes are skipped: {skipped}")
+            try:
+                if library_loads:
+                    self.assertIsNotNone(Shapes.page)
+            finally:
+                Shapes.tearDownClass()
+        if sys.platform.startswith("linux"):
+            scratch = tempfile.mkdtemp(prefix="measured_")
+            try:
+                # Long enough for the program to run past its start, where its peak is read.
+                peak_kb = run_measured([sys.executable, "-c", "import time; time.sleep(0.2)"], scratch)[4]
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            self.assertIsNotNone(peak_kb)
 
 
 if __name__ == "__main__":

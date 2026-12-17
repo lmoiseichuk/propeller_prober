@@ -274,13 +274,13 @@ each microphone's level, A-weighted and unweighted; the spectra at the target th
 difference in each one-third-octave band and blade-passing order, with a 95 % interval from the
 sweeps' scatter or, with one sweep, a floor from the dwell's Welch segments, so marked, as they
 leave out the scatter between sweeps and mountings. A short table at a few target thrusts or powers
-(`--thrust`, `--power`) gives each one's power or thrust, g/W, level, dominant frequencies and
-difference to the base. **The Pareto view** puts each propeller at a target thrust as a point of g/W
-against loudness: those no other beats on both form the front. **Verdicts** come with the numbers
-behind them, so that a reader can disagree: *quieter at the same thrust*, *cheaper at the same
-loudness*, both, or *louder but more efficient*, naming the bands or orders that make the
-difference; *efficient but narrow* (a high best figure of merit, a narrow band) or *forgiving* (a
-lower best, a wide band); *quiet and economical but weak* (low loudness and good g/W, the target
+(`--thrust`, `--power`, not built yet) gives each one's power or thrust, g/W, level, dominant
+frequencies and difference to the base. **The Pareto view** puts each propeller at a target thrust
+as a point of g/W against loudness: those no other beats on both form the front. **Verdicts** come
+with the numbers behind them, so that a reader can disagree: *quieter at the same thrust*, *cheaper
+at the same loudness*, both, or *louder but more efficient*, naming the bands or orders that make
+the difference; *efficient but narrow* (a high best figure of merit, a narrow band) or *forgiving*
+(a lower best, a wide band); *quiet and economical but weak* (low loudness and good g/W, the target
 thrust out of reach in its window); *tonal* or *broadband* (the tonal share, the strongest tone's
 tone-to-noise ratio); *harsh* (sharpness or roughness above the others' at equal loudness);
 *unbalanced* or *blades unlike* (order 1 or the blade index above the base's); *hysteretic* (legs
@@ -289,10 +289,18 @@ apart beyond the scatter); *no difference* (every interval spans zero).
 ## The analyzer
 
 ```
-python3 analyze.py INPUT ... [--base ID] [--thrust GRAMS,...] [--power WATTS,...] [--out FOLDER]
+uv run tools/analyze.py INPUT ... [--base ID] [--zero-rule {last,line}] [--quiet] [--out FOLDER]
 ```
 
-A command-line Python program. It takes ZIP packs, folders copied from the card and loose WAV files,
+A command-line Python program, run on Windows, macOS and Linux alike through uv, which brings
+Python, numpy, scipy and matplotlib at the versions uv.lock pins ([the
+README](../README.md#the-analyzer-on-any-computer)): one set for Python 3.10, one for 3.11 and one
+for 3.12 and later, between which a number written in full precision can differ in its last digits
+and a chart in the report be laid out a fraction of a point apart. Every file it writes is UTF-8
+with LF line ends on each system, its paths as the system joins them, a backslash between the
+folders on Windows, and it prints in UTF-8 whatever the system's code page. It reads no file a
+computer adds to a folder it shows: macOS's .DS_Store and `._<name>`, Windows' Thumbs.db and
+desktop.ini. It takes ZIP packs, folders copied from the card and loose WAV files,
 such as bring-up's in manual/, of which it gives only spectra and levels, and for a vibration file
 each axis's mean in g, gravity's share, by which bring-up checks how the sensor lies, beside its RMS
 in mg and the samples lost; it finds each experiment by its config.json and its base by the pack's

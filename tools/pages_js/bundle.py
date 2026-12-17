@@ -40,13 +40,15 @@ def transform(text, replace_connection=None):
 def bundle(pages, replace_connection=None):
     parts = []
     for name, path in MODULES:
-        text, exports = transform((Path(pages) / path).read_text(), replace_connection)
+        # The pages are UTF-8, as index.html's `<meta charset>` says: read so whatever the
+        # system's own encoding.
+        text, exports = transform((Path(pages) / path).read_text(encoding="utf-8"), replace_connection)
         parts.append(f"const module_{name} = (() => {{\n{text}\nreturn {{ {', '.join(exports)} }};\n}})();")
     return "\n".join(parts)
 
 
 def tests_script(pages):
-    text = (Path(pages) / "tests.html").read_text()
+    text = (Path(pages) / "tests.html").read_text(encoding="utf-8")
     body = re.search(r'<script type="module">(.*?)</script>', text, re.S).group(1)
     script, _ = transform(body)
     return script

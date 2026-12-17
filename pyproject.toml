@@ -1,0 +1,35 @@
+# propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+
+# **The host's Python tools as uv runs them**, on Windows, macOS and Linux alike: the analyzer,
+# tools/analyze.py, the fake experiment, tools/fake_experiment.py, and their tests. The first
+# `uv run` brings a Python this file allows and the libraries below, at the versions uv.lock
+# pins: one lock for every system, so that every computer on the same Python runs the same
+# versions (README.md, "The analyzer on any computer"). Nothing in the firmware's build reads
+# this file or uv.lock.
+
+[project]
+name = "propeller-prober-host-tools"
+# This environment's own version. The analyzer's is analyze.py's VERSION, which analysis.json
+# and the report carry.
+version = "0.1.0"
+description = "The host's analyzer of propeller_prober's experiments, its fake experiments and their tests"
+# The oldest Python the whole suite passed on, 3.10, to the newest uv.lock has wheels for, 3.15:
+# on a later one, uv would build numpy, scipy and matplotlib from their sources, which needs
+# compilers and a BLAS library few computers have. Raise the upper bound when the lock is renewed
+# and the suite has passed on the next Python.
+requires-python = ">=3.10,<3.16"
+# Each lower bound a release at which the whole suite passed, on Python 3.10, as
+# `uv run --resolution lowest-direct` installs them (in a copy of the repository: it rewrites
+# uv.lock): numpy for the arrays and scipy for the board's A-weighting filter and Welch's spectra,
+# each its first release with Python 3.10 wheels for Linux, macOS (Intel and Apple silicon) and
+# Windows; matplotlib for the report's charts, drawn by its Agg backend into SVG, from 3.6.0, the
+# first with the colour maps' `resampled` that the noise map uses.
+dependencies = [
+    "numpy>=1.21.3",
+    "scipy>=1.7.3",
+    "matplotlib>=3.6.0",
+]
+
+[tool.uv]
+# Scripts run from tools/, not a package: nothing is built or installed but the libraries.
+package = false

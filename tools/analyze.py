@@ -9,6 +9,7 @@
     tools/analyze.py card/ --base 2026-12-06_1420_base01           # every experiment under a folder
     tools/analyze.py manual/31_bottom.wav manual.zip               # loose recordings: levels, spectra
     tools/analyze.py experiments/ --zero-rule line                 # points.csv held to the zero line
+    uv run tools/analyze.py pack.zip --out analysis                # any system: uv brings the libraries
 
 doc/analysis.md's analyzer ("The analyzer"), the part the starter's milestone 9 asks for. It takes
 folders copied from the card, the experiments page's ZIP packs and loose WAV files, in any mix and
@@ -63,13 +64,20 @@ experiments.csv is its output, and is left out. For each experiment it:
    None of it changes the check.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
-holding it): report.html, self-contained, its charts inline SVG; points.csv, one row per window of
-every experiment, the board's numbers beside the analyzer's; experiments.csv, one row per
-experiment; check.csv, one row per comparison and per file problem, results.json's among them;
-recordings.csv, each WAV file's levels; deltas.csv, each settled point against its base; tones.csv,
-the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
-point's spectra and the base's beside them; analysis.json, every number with the analyzer's version
-and settings.
+holding it, whatever the case of its name): report.html, self-contained, its charts inline SVG;
+points.csv, one row per window of every experiment, the board's numbers beside the analyzer's;
+experiments.csv, one row per experiment; check.csv, one row per comparison and per file problem,
+results.json's among them; recordings.csv, each WAV file's levels; deltas.csv, each settled point
+against its base; tones.csv, the loudest point's tones at each microphone against the base's;
+loudest_spectra.csv, the loudest point's spectra and the base's beside them; analysis.json, every
+number with the analyzer's version and settings. Each is UTF-8 with LF line ends on every system,
+and what it prints is UTF-8 too, whatever the system's own code page. The paths in them are as the
+system joins them, a backslash between the folders on Windows. Between versions of numpy, scipy
+and matplotlib, which uv.lock pins by the Python's version (doc/analysis.md, "The analyzer"), a
+number written in full precision can differ in its last digits, and a chart in the report be laid
+out a fraction of a point apart. **Files a computer adds** to a folder it shows -- macOS's
+.DS_Store and its `._<name>` beside a file on a FAT card, Windows' Thumbs.db and desktop.ini --
+are not read, wherever they are: in an experiment's folder, among loose recordings or in a pack.
 
 **Thrust per watt** (g/W) is the zero line's thrust over the zero line's power less the ESC's idle
 draw, where that power is above zero (readme.md, "Comparing propellers"); **the deltas** set
@@ -124,10 +132,12 @@ or a filter started afresh at each window would make the check exact there, a ch
 firmware.
 
 Exit status: 0 when every check passed and no file has a problem; 1 when the report names a
-disagreement, of points.csv's or of results.json's, a file problem or an input it could not read;
-2 for a command-line mistake (argparse's own status, and an output folder refused); 3 when nothing
-disagrees and no file has a problem, but a number of points.csv's could not be checked, or a
-results.json could not be compared at all; 4 when there was nothing to analyze.
+disagreement, of points.csv's or of results.json's, a file problem or an input it could not read,
+or when an output could not be written, as a CSV file a spreadsheet holds open on Windows, the
+folder then part this run's and part an earlier one's; 2 for a command-line mistake (argparse's
+own status, and an output folder refused); 3 when nothing disagrees and no file has a problem, but
+a number of points.csv's could not be checked, or a results.json could not be compared at all; 4
+when there was nothing to analyze.
 """
 import argparse
 import copy
@@ -563,8 +573,28 @@ def read_csv(data):
     return header, rows
 
 
+#: **Files a computer adds to a folder it shows**, which no board writes: macOS's Finder keeps a
+#: folder's view in .DS_Store, and Windows' Explorer its pictures and settings in Thumbs.db and
+#: desktop.ini. macOS also keeps a file's own attributes in `._<name>` beside it on a FAT or exFAT
+#: card, and in a ZIP it makes, under __MACOSX/ (`computers_own_file`).
+COMPUTERS_OWN_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
+
+
+def computers_own_file(name):
+    """**Whether a file is one a computer added**, never the board's, by the last part of its name,
+    `/` between the parts as an experiment and a pack name them: one of COMPUTERS_OWN_FILES, or a
+    `._<name>` of macOS's. The analyzer reads none, so that a folder copied to a Mac, or a card a
+    Mac has shown, is checked as the board left it: no such file counts in `card_bytes`, is held
+    to index.csv or is taken for a loose recording."""
+    leaf = name.rsplit("/", 1)[-1]
+    if leaf in COMPUTERS_OWN_FILES:
+        return True
+    return leaf.startswith("._")
+
+
 class Folder:
-    """**An experiment's files in a folder** on disk, named by their paths inside it, `/` between."""
+    """**An experiment's files in a folder** on disk, named by their paths inside it, `/` between,
+    but the files a computer adds (`computers_own_file`)."""
 
     def __init__(self, path):
         self.path = path
@@ -576,6 +606,8 @@ class Folder:
         for walked, directories, files in os.walk(self.path):
             directories.sort()
             for name in sorted(files):
+                if computers_own_file(name):
+                    continue
                 relative = os.path.relpath(os.path.join(walked, name), self.path)
                 found.append(relative.replace(os.sep, "/"))
         return found
@@ -590,27 +622,30 @@ class Folder:
 
 
 class Packed:
-    """**An experiment's files inside a ZIP pack**, under its folder's prefix."""
+    """**An experiment's files inside a ZIP pack**, under its folder's prefix. `members` is the
+    pack's, as `scan_pack` keys them: each member's ZipInfo by its name with `/` between the
+    folders, read through that ZipInfo, whatever the name inside the pack."""
 
-    def __init__(self, archive_path, archive, prefix):
+    def __init__(self, archive_path, archive, prefix, members):
         self.archive = archive
+        self.members = members
         self.prefix = prefix
         self.where = f"{archive_path} ({prefix or 'its root'})"
         self.leaf = prefix.rstrip("/").split("/")[-1] if prefix else os.path.splitext(os.path.basename(archive_path))[0]
 
     def names(self):
         found = []
-        for name in self.archive.namelist():
+        for name in self.members:
             if name.startswith(self.prefix) and not name.endswith("/"):
                 found.append(name[len(self.prefix):])
         return sorted(found)
 
     def read(self, name):
-        return self.archive.read(self.prefix + name)
+        return self.archive.read(self.members[self.prefix + name])
 
     def size(self, name):
         """A member's size in bytes, as the pack's directory gives it, the bytes the card held."""
-        return self.archive.getinfo(self.prefix + name).file_size
+        return self.members[self.prefix + name].file_size
 
 
 class LooseRecording:
@@ -676,6 +711,9 @@ def walk_folder(top, inputs):
             directories[:] = []
             continue
         for name in sorted(files):
+            if computers_own_file(name):
+                # macOS's `._31_bottom.wav` beside a recording is no recording.
+                continue
             path = os.path.join(walked, name)
             if name.lower().endswith(".wav"):
                 inputs.recordings.append(LooseRecording(path, name, lambda path=path: read_file(path)))
@@ -693,7 +731,19 @@ def scan_pack(path, inputs):
         inputs.problems.append(f"{path}: not a readable ZIP pack ({error})")
         return
     inputs.archives.append(archive)
-    names = [name for name in archive.namelist() if not name.endswith("/")]
+    # Each member by its name with `/` between its folders, as the ZIP format has it: a pack zipped
+    # on Windows by PowerShell 5.1's Compress-Archive has `\` there, which Python's zipfile turns
+    # into `/` on Windows alone, so that without this the same pack would be an experiment on
+    # Windows and loose recordings on macOS and Linux. Each member is read through its ZipInfo,
+    # whatever its name inside the pack. The files a computer adds are left out, macOS's under
+    # __MACOSX/ among them.
+    members = {}
+    for information in archive.infolist():
+        name = information.filename.replace("\\", "/")
+        if computers_own_file(name):
+            continue
+        members[name] = information
+    names = [name for name in members if not name.endswith("/")]
     present = set(names)
     prefixes = set()
     for name in names:
@@ -709,15 +759,17 @@ def scan_pack(path, inputs):
     prefixes = sorted(prefix for prefix in prefixes
                       if not any(prefix != other and prefix.startswith(other) for other in prefixes))
     for prefix in prefixes:
-        inputs.experiments.append(Packed(path, archive, prefix))
+        inputs.experiments.append(Packed(path, archive, prefix, members))
     for name in names:
         inside_experiment = any(name.startswith(prefix) for prefix in prefixes)
         if name.lower().endswith(".wav") and not inside_experiment:
+            # The reader keeps its own member, as a default argument: a lambda would otherwise
+            # read the loop's last one.
             inputs.recordings.append(LooseRecording(f"{path}: {name}", name.split("/")[-1],
-                                                    lambda name=name, archive=archive: archive.read(name)))
+                                                    lambda member=members[name], archive=archive: archive.read(member)))
     if "index.json" in present:
         try:
-            index = json.loads(archive.read("index.json").decode("utf-8", errors="replace"))
+            index = json.loads(archive.read(members["index.json"]).decode("utf-8", errors="replace"))
         except ValueError as error:
             inputs.problems.append(f"{path}: index.json is not JSON ({error})")
             return
@@ -3398,6 +3450,12 @@ def svg_of(figure, number_of_chart):
     text = re.sub(r'(href="#|url\(#)([^")]+)', renamed, text)
     for colour, token in COLOUR_TOKENS.items():
         text = re.sub(re.escape(colour), f"var({token})", text, flags=re.IGNORECASE)
+    # The page's font for every text. matplotlib 3.10 and later name the family in `font-family`;
+    # 3.6 to 3.9 in the `font` shorthand, after the style, the weight and the size, which are kept:
+    # `font: 10px 'DejaVu Sans', ...`, or at 3.6.0 `font: 10px 'sans-serif'`, which CSS reads as a
+    # family of that name, so that a browser would draw it in its default font, a serif one.
+    text = re.sub(r"font: ([^;\"]*?[0-9.]+px) [^;\"]*", r"font: \1 system-ui, -apple-system, 'Segoe UI', sans-serif",
+                  text)
     text = re.sub(r"font-family:[^;\"]*", "font-family: system-ui, -apple-system, 'Segoe UI', sans-serif", text)
     # Drawn to the page's width: the viewBox keeps the shape.
     text = re.sub(r'<svg([^>]*?) width="[^"]*" height="[^"]*"', r'<svg\1 class="chart" role="img"', text, count=1)
@@ -5666,7 +5724,13 @@ def acoustics_rows(analysis):
 
 
 def write_csv(path, header, rows):
-    with open(path, "w", newline="") as file:
+    """**A CSV table of the analyzer's**, in UTF-8 on every system: without the encoding, Windows
+    would write it in its ANSI code page, cp1252, which has no "Δ" and no Cyrillic or Greek letter
+    for an experiment's name. Its line ends are the writer's LF, as `newline=""` hands them on
+    untouched, whatever the system. What UTF-8 cannot carry is written `?`: a lone surrogate, which
+    a byte of a folder's name that is not UTF-8 becomes on Linux, as Python reads such a name; every
+    other character keeps its bytes."""
+    with open(path, "w", newline="", encoding="utf-8", errors="replace") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(header)
         for row in rows:
@@ -5752,10 +5816,14 @@ def write_outputs(analysis, folder):
                                                   "base_frequency_hz", "base_level_db", "delta_db"], tone_rows)
     write_csv(os.path.join(folder, "loudest_spectra.csv"),
               ["experiment", "position", "frequency_hz", "level_db", "base_level_db"], spectrum_rows)
-    with open(os.path.join(folder, "analysis.json"), "w") as file:
+    # analysis.json and the report in UTF-8, as the tables are, and with `newline="\n"`: a text
+    # file opened without it turns each "\n" into "\r\n" on Windows, and the same analysis would
+    # be other bytes there. json.dump writes every character past ASCII as an escape, a lone
+    # surrogate too; the report writes what UTF-8 cannot carry `?`, as the tables do.
+    with open(os.path.join(folder, "analysis.json"), "w", encoding="utf-8", newline="\n") as file:
         json.dump(json_value(analysis_document(analysis, summaries)), file, indent=1)
         file.write("\n")
-    with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
+    with open(os.path.join(folder, "report.html"), "w", encoding="utf-8", errors="replace", newline="\n") as file:
         file.write(report_html(analysis, summaries))
     return ["report.html", "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
             "loudest_spectra.csv", "analysis.json"]
@@ -6549,26 +6617,79 @@ def report_html(analysis, summaries):
 # --- the command line ---------------------------------------------------------------------------------
 
 
+def folders_above(path):
+    """**The folders a path lies in**, the nearest first, up to the root: os.path.dirname again
+    and again, until it gives back what it was given, as it does at a root, `/` or a drive's."""
+    above = []
+    parent = os.path.dirname(path)
+    while parent != path:
+        above.append(parent)
+        path = parent
+        parent = os.path.dirname(path)
+    return above
+
+
+def same_place(first, second):
+    """**Whether two real paths name one file or folder.** First their names, as the system
+    compares them: os.path.normcase folds case on Windows, whose names are case-insensitive, and
+    turns its `/` into a backslash. macOS's names are case-insensitive too, but there normcase
+    changes nothing, so two paths that both exist are also asked of the file system itself:
+    os.path.samefile, the same device and the same file on it, which knows."""
+    if os.path.normcase(first) == os.path.normcase(second):
+        return True
+    if os.path.exists(first) and os.path.exists(second):
+        return os.path.samefile(first, second)
+    return False
+
+
 def output_refusal(out, paths):
     """**Why the output folder cannot be used**, or None: it must not be an input, lie inside one or
     hold one, as its points.csv and report.html have the board's own files' names, and an
-    experiment's folder written into would lose its points.csv."""
+    experiment's folder written into would lose its points.csv; nor may it be a file. Each path is
+    taken real, its links followed, and compared by `same_place`, so that the same folder named in
+    another case on Windows or macOS is refused too; "inside" and "holds" walk the folders above
+    one path, comparing each with the other."""
     out_real = os.path.realpath(out)
     for path in paths:
         real = os.path.realpath(path)
-        if out_real == real:
+        if same_place(out_real, real):
             return f"the output folder {out} is the input {path}"
-        if os.path.isdir(real) and out_real.startswith(real.rstrip(os.sep) + os.sep):
-            return f"the output folder {out} lies inside the input {path}"
-        if real.startswith(out_real.rstrip(os.sep) + os.sep):
-            return f"the output folder {out} holds the input {path}"
+        if os.path.isdir(real):
+            for folder in folders_above(out_real):
+                if same_place(folder, real):
+                    return f"the output folder {out} lies inside the input {path}"
+        for folder in folders_above(real):
+            if same_place(folder, out_real):
+                return f"the output folder {out} holds the input {path}"
+    # A file where the folder would go, no input's (an input's is refused above as the input):
+    # nothing could be written into it, and the analysis would run to its end before saying so.
+    if os.path.exists(out_real) and not os.path.isdir(out_real):
+        return f"the output folder {out} is a file"
     return None
 
 
+def print_in_utf8():
+    """**Printing that never fails**, on any system: standard output and standard error made UTF-8
+    before the first print, with anything UTF-8 still cannot carry -- a lone surrogate, which a file
+    name's undecodable bytes become -- replaced by `?`. Python otherwise prints in the encoding the
+    system gives it: on Windows, into a file or a pipe, or with a PYTHONIOENCODING of another code
+    page, that is a code page such as cp1252, which has no "Δ" and no Cyrillic or Greek letter, and
+    printing an experiment's name that holds one would stop the analyzer with an error. A stream
+    that is not a text file, as a test's StringIO, or none at all, is left as it is.
+    fake_experiment.py does the same."""
+    for stream in (sys.stdout, sys.stderr):
+        # `reconfigure` belongs to io.TextIOWrapper, which the standard streams are.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(arguments=None):
+    # Before anything prints: argparse's own help and errors too.
+    print_in_utf8()
     parser = argparse.ArgumentParser(
         description="Check, draw and keep propeller_prober experiments.",
-        epilog="Exit status: 0 every check passed; 1 a disagreement, a file problem or an unreadable input; "
+        epilog="Exit status: 0 every check passed; 1 a disagreement, a file problem, an unreadable input or an "
+               "output not written; "
                "2 a command-line mistake; 3 nothing disagrees, but some numbers could not be checked; "
                "4 nothing to analyze.")
     parser.add_argument("inputs", nargs="+", help="experiment folders, folders holding them, ZIP packs, WAV files")
@@ -6591,7 +6712,16 @@ def main(arguments=None):
             print(problem, file=sys.stderr)
         print("nothing to analyze: no experiment and no WAV file in the inputs", file=sys.stderr)
         return EXIT_NOTHING
-    written = write_outputs(analysis, options.out)
+    try:
+        written = write_outputs(analysis, options.out)
+    except OSError as error:
+        # A file the folder holds that cannot be written: on Windows, one open in another program,
+        # as a spreadsheet holds a CSV file. Said, not raised: the folder is then part this run's
+        # and part an earlier one's.
+        print(f"{options.out}: not all written, the folder part this run's and part an earlier one's: {error}; "
+              f"a file open in another program, as a CSV file in a spreadsheet, cannot be written on Windows: close "
+              f"it and run again", file=sys.stderr)
+        return EXIT_FAILED
     failed = bool(analysis.problems)
     partly = False
     for experiment, outcome in analysis.experiments:

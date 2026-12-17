@@ -2,7 +2,8 @@
 
 What an experiment collects, what the board computes and why only that, and what the analyzer
 computes, for one question: **at a given thrust and a given power, how loud is the propeller, and at
-which frequencies?** Against the base, each shows what it adds or saves. A design: no code yet.
+which frequencies?** Against the base, each shows what it adds or saves. Part of it is built, in
+[the analyzer](#the-analyzer); the rest is design.
 
 ## What is collected
 
@@ -79,6 +80,55 @@ about ±20°, a coned sleeve ±28° (Gracey); turbulence adds a few percent, whi
 motor and seat bend the wake's core, so the ring is estimated; the probe sounds in each wake.
 
 ### Acoustics
+
+**Built now, in [the analyzer](#the-analyzer): the loudest point and the noise across the run.**
+**The loudest point** is the settled dwell, one not flagged `unsettled` or `aborted`, with the
+greatest A-weighted level at any microphone, each level the analyzer's own from the WAV file less
+the position's offset, else points.csv's; the first in points.csv's order wins a tie. The report
+gives its loads (the target and measured speed, thrust, electrical power, the power less the ESC's
+idle draw and g/W less idle, as the charts take them), each microphone's A-weighted and unweighted
+level less its offset, or the file's own at the nominal sensitivity where the offsets are unknown,
+and each microphone's **spectrum** by Welch's method over the whole recording: Hann windows of
+16,384 samples at 48 kHz, as long in time at another rate, overlapping by half, 2.93 Hz bands, 28
+windows averaged over the shortest dwell, scaled so that a tone reads at its own level, in dB SPL
+less the offset, or at the nominal sensitivity where the offsets are unknown, as the caption then
+says. The chart runs from 20 Hz to 20 kHz. Its **tones** come from the measured speed n: the shaft,
+n ÷ 60; the blade-passing frequency (BPF), B × n ÷ 60 for config.json's `propeller.blades` B, and
+its harmonics to 5 × BPF or 20 kHz, or, for a baseline or blades not given, the shaft's own orders
+to 5 ×; and the motor's electrical frequency, `pole_pairs` × n ÷ 60. A tone below 20 Hz, a slow
+dwell's shaft, is in the table and not on the chart. A tone's level is the greatest band within
+±2 % of it, and at least a band either side, which takes in a tone halfway between two bands, 1.4 dB
+low. **The delta to the base** sets it against the base's settled dwell with recordings nearest in
+measured speed, accepted within 5 %: its spectra drawn beneath in grey, each tone's level there at
+the same order of the base's own measured speed, and the difference, microphone by microphone;
+further than 5 %, the spectrum is drawn alone and a line says so. A line says too when the base's
+microphones' offsets are unknown and this experiment's are not, or the other way about: each
+difference then carries that microphone's offset. Then the strongest five other peaks of the
+loudest microphone's spectrum, local maxima away from the tones, each standing 6 dB or more above
+the floor around it, the median of the bands within a sixth of an octave either side and at least
+ten bands either side, each as a multiple of the shaft: a Welch average's ripple on a broadband
+floor is a local maximum too, and so is the top of a broad hump of noise, and neither is a peak; a
+tone that a wandering speed spreads is one peak, its louder maximum, and none is kept within a
+louder one's reach.
+**The noise across the run** maps, for each microphone, every recorded window in the order
+measured -- the silence, each dwell, an unsettled or aborted one marked, the silence after -- a
+column each, its spectrum in 1/24-octave bands from 20 Hz to 20 kHz: each band the greatest of the
+2.93 Hz bands in it, so that the colours read on the spectrum's scale and a tone keeps its level,
+and its contrast against the noise, at every frequency, where an energy mean would read it 8 dB low
+at 1 kHz and 18 dB at 10 kHz; broadband noise reads a dB or two above its level per band. One colour
+scale serves all of a run's microphones, from its quietest band to its loudest in 5 dB steps; a
+column with no file, one the analyzer cannot read or one too short for a spectrum is left blank,
+and the caption counts each; each dwell's column is marked at its shaft, BPF and 2 × BPF, a
+baseline's or a propeller's whose blades are not given at its shaft alone, so that the tones'
+staircase reads against the marks. A dry run gets neither tones nor marks, as its speeds are
+simulated; its levels, spectra and map are drawn. A run of its silence alone, as every run that is
+not a dry run while the firmware's real runs are off, has no loudest point, and a map of its one
+column, two with a silence after.
+
+**The rest of this section is design**, not in the analyzer yet: the Z- and C-weighted levels and
+the one-third-octave bands, the backgrounds' corrections, the longer windows for tones, a
+spectrogram within a dwell, orders and the synchronous average, harmonics against tip speed,
+modulation, impulses and coherence, and directivity.
 
 **Levels.** Pascals by each microphone's nominal sensitivity less its swap-test offset
 ([readme.md](readme.md#what-each-sensor-resolves)); per dwell the Z-, A- and C-weighted levels
@@ -249,7 +299,13 @@ in mg and the samples lost; it finds each experiment by its config.json and its 
 index (a missing base is named and its deltas left out), and writes into one folder an HTML report,
 self-contained, with every chart above; CSV tables per dwell and microphone, per point, per
 experiment, per comparison and per target; and a JSON file of every number with the analyzer's
-version and settings. **The deltas against the base**, so far at equal speed only ([the
+version and settings. **The loudest point and the noise across the run** ([acoustics](#acoustics))
+come in the report after each experiment's charts and deltas; in analysis.json, `loudest_point`
+(its dwell, loads and levels, its tones with the base's and the differences, its peaks, its base
+dwell and its notes) and `noise_map` (the microphones mapped and the windows); in tones.csv, a row
+per experiment, tone and microphone, the base's level and the difference beside; and in
+loudest_spectra.csv, the loudest point's spectra from 20 Hz to 20 kHz, the base's beside them.
+**The deltas against the base**, so far at equal speed only ([the
 base](protocol.md#the-base)), come in deltas.csv, analysis.json and a table under each experiment's
 charts: each settled point, the mean of its legs and sweeps, set against the base's value at its
 speed, interpolated between the base's two nearest settled points, in g and %, in W and % for the
@@ -327,6 +383,7 @@ nothing about the room.
 | Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; each axis's mean in g; spectra and orders |
 | The run's summary -- the points, each quantity's least and greatest, the best g/W, the room, the card's space, the stops and the warnings -- with basic charts against the speed and every dwell; ZIP packs | results.json and the results page ([the report](protocol.md#the-report)); the experiments page | checked member by member; read |
 | Deltas to the base, each point's mean and range across the sweeps, the base drawn beside the experiment | — | yes, in its report |
+| The loudest point's loads, levels, spectra and tones against the base's at equal speed; the noise across the run, every recorded window's spectrum in 1/24-octave bands | — | yes: the loudest point in its report, analysis.json, tones.csv and loudest_spectra.csv; the noise across the run in its report, analysis.json keeping only its microphones and its count of windows |
 | [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
 
 ## References

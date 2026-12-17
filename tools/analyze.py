@@ -49,14 +49,27 @@ experiments.csv is its output, and is left out. For each experiment it:
    without those rows, agree too. The file gets a verdict of its own; one of format 1, an earlier
    firmware's, is a note, as is a results.json.new, a report a reset cut: `report id=<id>` makes
    results.json again. The deltas, the settled points and every other analysis are the analyzer's
-   own, below.
+   own, below;
+6. **finds the loudest point and maps the noise across the run** (analysis.md, "Acoustics"): the
+   settled dwell with the greatest A-weighted level at any microphone, its loads and its levels,
+   each microphone's spectrum by Welch's method over the whole recording (16,384-sample Hann
+   windows at 48 kHz, 2.93 Hz bands at any rate, a tone at its own level, less the position's
+   offset), the tones from its measured speed -- the shaft, the blade-passing frequency and its
+   harmonics, the motor's electrical frequency -- at each microphone and at the base's settled
+   dwell nearest in speed within 5 %, the same orders of the base's own speed, and the strongest
+   other peaks, each standing 6 dB above the floor around it; and, for each microphone, every
+   recorded window in the order measured, a column each, its spectrum in 1/24-octave bands, each
+   the loudest of its 2.93 Hz bands, on one colour scale for the run, each dwell's tones marked.
+   None of it changes the check.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
 holding it): report.html, self-contained, its charts inline SVG; points.csv, one row per window of
 every experiment, the board's numbers beside the analyzer's; experiments.csv, one row per
 experiment; check.csv, one row per comparison and per file problem, results.json's among them;
-recordings.csv, each WAV file's levels; deltas.csv, each settled point against its base;
-analysis.json, every number with the analyzer's version and settings.
+recordings.csv, each WAV file's levels; deltas.csv, each settled point against its base; tones.csv,
+the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
+point's spectra and the base's beside them; analysis.json, every number with the analyzer's version
+and settings.
 
 **Thrust per watt** (g/W) is the zero line's thrust over the zero line's power less the ESC's idle
 draw, where that power is above zero (readme.md, "Comparing propellers"); **the deltas** set
@@ -138,11 +151,12 @@ from scipy import signal
 import matplotlib
 
 matplotlib.use("Agg")  # no screen: every chart goes into the report as SVG
-from matplotlib import pyplot  # noqa: E402  (pyplot after the backend is chosen)
+from matplotlib import patheffects, pyplot  # noqa: E402  (pyplot after the backend is chosen)
+from matplotlib.colors import BoundaryNorm  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -221,6 +235,62 @@ WAV_HEADER_BYTES = 512
 #: Welch's method for the loose recordings' spectra: 4,096-sample Hann windows overlapping by half,
 #: 11.7 Hz at 48 kHz (analysis.md, "Spectra", broadband).
 SPECTRUM_SEGMENT = 4096
+
+# --- an experiment's acoustics: the loudest point and the noise across the run (analysis.md, "Acoustics") --
+
+#: **Welch's method for a dwell's spectrum**, at the loudest point and in the noise across the run:
+#: Hann windows of 16,384 samples at 48 kHz overlapping by half, bands of 2.93 Hz, fine enough to
+#: part the shaft's tone from the blade-passing one at the slowest speeds; a recording at another
+#: rate takes as many samples as span the same 0.34 s, so that its bands are 2.93 Hz wide too and
+#: its levels per band on the same scale. Scaled as a spectrum, not a density, so that a tone reads
+#: at its own level in its band.
+DWELL_SPECTRUM_SEGMENT = 16_384
+#: The width of those bands, as the captions and the noise map's legend give it: 2.93 Hz.
+DWELL_BAND_HZ = SAMPLE_RATE_HZ / DWELL_SPECTRUM_SEGMENT
+#: **A tone's level is the greatest band within this share of its frequency**, either side, and at
+#: least one band either side: the speed's mean over the window places a tone only so closely.
+TONE_REACH = 0.02
+#: The blade-passing frequency's harmonics listed: up to 5 × BPF, none above 20 kHz
+#: ([`HIGHEST_DRAWN_HZ`]).
+HARMONICS_MOST = 5
+#: **The charts' frequencies**, 20 Hz to 20 kHz: hearing's range, and the microphones are 3 dB down
+#: at 60 Hz and 15 kHz (readme.md, "Ranges and expected numbers"). A tone below 20 Hz is listed, not
+#: drawn; one above 20 kHz is left out.
+LOWEST_DRAWN_HZ = 20.0
+HIGHEST_DRAWN_HZ = 20_000.0
+#: **The base's dwell is accepted within this share of the loudest point's speed**: further, its
+#: spectrum is of another speed, its tones elsewhere.
+BASE_SPEED_REACH = 0.05
+#: The most peaks listed beside the tones.
+PEAKS_MOST = 5
+#: **A peak stands at least this far above the floor around it**, the median of the bands within a
+#: sixth of an octave either side of it ([`PEAK_FLOOR_OCTAVES`], [`PEAK_FLOOR_BANDS`]). A Welch
+#: average's ripple on a broadband floor, a dB or two high, is a local maximum too, and so is the
+#: top of a broad hump of noise, somewhere within it: neither is a peak, and on a sloped floor the
+#: ripple at its loud low end would fill the list ahead of a real tone.
+PEAK_ABOVE_FLOOR_DB = 6.0
+#: The floor around a peak reaches a sixth of an octave either side of it, a third of an octave in
+#: all ...
+PEAK_FLOOR_OCTAVES = 1.0 / 6.0
+#: ... and at least this many bands either side, which a sixth of an octave is narrower than below
+#: about 250 Hz: there a tone's own few bands would be most of it, and lift its median to the tone.
+PEAK_FLOOR_BANDS = 10
+#: **The noise map's bands**, 1/24 octave each, their centres 1000 × 2^(k/24) Hz and their edges
+#: half a band either side: from the one holding 20 Hz to the one holding 20 kHz.
+MAP_BANDS_PER_OCTAVE = 24
+MAP_BAND_NUMBERS = range(round(MAP_BANDS_PER_OCTAVE * math.log2(LOWEST_DRAWN_HZ / 1000.0)),
+                         round(MAP_BANDS_PER_OCTAVE * math.log2(HIGHEST_DRAWN_HZ / 1000.0)) + 1)
+#: The noise map's colours change every this many dB, its legend in the same steps.
+MAP_STEP_DB = 5.0
+#: Every column of the noise map is labelled up to this many columns; past it, every n-th.
+MAP_LABELS_MOST = 40
+#: **The noise map's colour scale**, quiet to loud: perceptually even, and apart from the page's
+#: background in either theme, so that a blank column reads as blank, never as quiet.
+MAP_COLOURS = "viridis"
+#: **The tones' marks on the noise map**, white edged in black, drawn over its image, which keeps
+#: its colours whatever the page's theme: no token of the page's, which would follow it.
+MARK_INK = "#ffffff"
+MARK_EDGE = "#000000"
 
 # The A-weighting the board runs (firmware/src/weighting.rs): IEC 61672-1's first three pole
 # frequencies through the bilinear transform, a fitted top pair, and the gain that passes 1 kHz at 0 dB.
@@ -863,14 +933,23 @@ def vibration_summary(wav, counts_per_g):
     return summary
 
 
-def welch_spectrum(counts, rate_hz):
-    """**A spectrum by Welch's method**, Hann windows of 4,096 overlapping by half, in dB SPL per
-    band of the windows' width."""
-    segment = min(SPECTRUM_SEGMENT, len(counts))
+def welch_power(counts, rate_hz, segment=SPECTRUM_SEGMENT):
+    """**A power spectrum by Welch's method**: Hann windows of `segment` samples, or the whole
+    recording when it is shorter, overlapping by half, each segment's mean removed, scaled as a
+    spectrum (scipy's `scaling="spectrum"`): a sine of amplitude A in counts reads A² ÷ 2 in its
+    band. The bands' frequencies and powers in counts²; none for fewer than 16 samples."""
+    segment = min(segment, len(counts))
     if segment < 16:
         return numpy.array([]), numpy.array([])
-    frequencies, power = signal.welch(counts, fs=rate_hz, window="hann", nperseg=segment,
-                                      noverlap=segment // 2, scaling="spectrum")
+    return signal.welch(counts, fs=rate_hz, window="hann", nperseg=segment, noverlap=segment // 2,
+                        scaling="spectrum")
+
+
+def welch_spectrum(counts, rate_hz):
+    """**A spectrum by Welch's method** ([`welch_power`]), Hann windows of 4,096 overlapping by
+    half, in dB SPL per band of the windows' width at the nominal sensitivity; a band of zeros minus
+    infinity, which the chart and analysis.json leave out."""
+    frequencies, power = welch_power(counts, rate_hz)
     with numpy.errstate(divide="ignore"):
         levels = 10.0 * numpy.log10(power) + NOMINAL_DB
     return frequencies, levels
@@ -2579,6 +2658,572 @@ def listen_words(listened):
     return words
 
 
+# --- the acoustics: the loudest point and the noise across the run (doc/analysis.md, "Acoustics") ------
+
+
+def whole_count(value):
+    """**A count config.json gives, the blades or the pole pairs**: a JSON number that is a whole
+    number from 1, as an int; None for anything else -- missing, null, a text, a boolean (which
+    Python counts among the ints), 0, a fraction."""
+    count = json_number(value)
+    if count is None or not count.is_integer() or count < 1:
+        return None
+    return int(count)
+
+
+def propeller_blades(experiment):
+    """**The propeller's blades**, config.json's `propeller.blades`, or None: a baseline has no
+    propeller, and a propeller whose blades are not given has no blade-passing tone."""
+    return whole_count(member_object(experiment.config, "propeller").get("blades"))
+
+
+def motor_pole_pairs(experiment):
+    """**The motor's pole pairs**, config.json's `parameters.pole_pairs`, or None."""
+    return whole_count(experiment.parameters.get("pole_pairs"))
+
+
+def tone_orders(blades, pole_pairs):
+    """**The tones listed at a dwell, each as an order of the shaft**: (name, order) in the
+    table's order. The shaft, order 1; with blades, the blade-passing frequency (BPF), the blades'
+    order, and its harmonics to 5 × BPF; without -- a baseline, or a propeller whose blades are not
+    given -- the shaft's own orders to 5 × the shaft instead; and the motor's electrical frequency,
+    its pole pairs' order, when they are given. A tone keeps its order at the base, whose own speed
+    then places it ([`loudest_point`])."""
+    orders = [("shaft", 1)]
+    if blades is not None:
+        orders.append(("BPF", blades))
+        for multiple in range(2, HARMONICS_MOST + 1):
+            orders.append((f"{multiple}×BPF", multiple * blades))
+    else:
+        for multiple in range(2, HARMONICS_MOST + 1):
+            orders.append((f"{multiple}×shaft", multiple))
+    if pole_pairs is not None:
+        orders.append(("electrical", pole_pairs))
+    return orders
+
+
+def dwell_tones(orders, rpm):
+    """**Each tone's frequency at a speed**: (name, order, Hz) for each of [`tone_orders`]'s, the
+    shaft's frequency rpm ÷ 60, a tone above 20 kHz left out; none without a speed above zero."""
+    if rpm is None or not rpm > 0:
+        return []
+    tones = []
+    for name, order in orders:
+        frequency_hz = order * rpm / 60.0
+        if frequency_hz > HIGHEST_DRAWN_HZ:
+            continue
+        tones.append((name, order, frequency_hz))
+    return tones
+
+
+def tone_reach_hz(frequency_hz, band_hz):
+    """**How far either side of a tone its level is looked for**: 2 % of its frequency, and at least
+    one band ([`TONE_REACH`])."""
+    return max(TONE_REACH * frequency_hz, band_hz)
+
+
+def tone_level(frequencies, levels, frequency_hz):
+    """**A tone's level in a spectrum**: the greatest band within its reach ([`tone_reach_hz`]);
+    None where no band lies there, as above the recording's highest frequency, or every band there
+    holds zeros."""
+    if len(frequencies) < 2:
+        return None
+    band_hz = float(frequencies[1] - frequencies[0])
+    reach = tone_reach_hz(frequency_hz, band_hz)
+    inside = (frequencies >= frequency_hz - reach) & (frequencies <= frequency_hz + reach)
+    found = levels[inside]
+    found = found[numpy.isfinite(found)]
+    if len(found) == 0:
+        return None
+    return float(numpy.max(found))
+
+
+def spectrum_levels(power, offset_db):
+    """**Powers in counts² as levels**, dB SPL at the nominal sensitivity less the position's offset;
+    a band of zeros minus infinity, which no output writes."""
+    with numpy.errstate(divide="ignore"):
+        return 10.0 * numpy.log10(power) + NOMINAL_DB - offset_db
+
+
+def file_spectrum(experiment, name, position):
+    """**A microphone's file, as the acoustics read it**: Welch's method over the whole file
+    ([`DWELL_SPECTRUM_SEGMENT`]) at the file's own rate, as a loose file's is taken, its windows as
+    long in time as 16,384 samples at 48 kHz, on its first channel, as its levels are. Returns
+    (spectrum, None), the spectrum the bands' frequencies, their powers in counts², their levels
+    less the position's offset and the bands' width; or (None, why): "unread" for a file the
+    analyzer cannot read, which [`analyze_recording`] has already named a problem, "short" for one
+    that holds fewer than 16 samples, too few for a spectrum, as a microphone that delivered nothing
+    leaves a header alone."""
+    try:
+        wav = read_wav(experiment.files.read(name))
+    except (ValueError, OSError, struct.error):
+        return None, "unread"
+    # At another rate, as many samples as span 16,384 at 48 kHz, so that the bands are as wide;
+    # read_wav refuses a rate of 0 or less.
+    segment = max(16, round(DWELL_SPECTRUM_SEGMENT * wav.rate_hz / SAMPLE_RATE_HZ))
+    frequencies, power = welch_power(wav.counts(0), wav.rate_hz, segment)
+    if len(frequencies) < 2:
+        return None, "short"
+    offset_db = experiment.offsets_db.get(position, 0.0)
+    spectrum = {"frequencies_hz": frequencies, "power": power, "levels_db": spectrum_levels(power, offset_db),
+                "band_hz": float(frequencies[1] - frequencies[0]), "offset_db": offset_db}
+    return spectrum, None
+
+
+def recording_spectrum(experiment, row, position):
+    """**A window's recording at a position** ([`file_spectrum`]), found by [`file_for`]; None
+    when the window has no file there, or one without a spectrum."""
+    name = file_for(experiment, row, position)
+    if name is None:
+        return None
+    spectrum, _ = file_spectrum(experiment, name, position)
+    return spectrum
+
+
+def recording_a_weighted_db(experiment, name):
+    """**A file's own A-weighted level at the nominal sensitivity**, no offset taken off, as
+    recordings.csv's `a_weighted_db`; None for a file the analyzer cannot read, or one of zeros."""
+    try:
+        wav = read_wav(experiment.files.read(name))
+    except (ValueError, OSError, struct.error):
+        return None
+    return sound_levels(wav.counts(0), wav.rate_hz)["a_weighted_db"]
+
+
+def loudest_dwell(experiment):
+    """**Which dwell is the loudest point** (analysis.md, "Acoustics"): among the settled dwells
+    with a window -- one flagged `unsettled` or `aborted` passed over ([`is_settled`]) -- the one
+    with the greatest A-weighted level at any microphone, each level as the charts take it
+    ([`chart_value`]: the analyzer's own from the file, less the position's offset, else
+    points.csv's). The first in points.csv's order wins a tie, and the first position in a dwell's.
+    (row, position, level), or None when no settled dwell has a level."""
+    found = None
+    for row in experiment.rows:
+        if not is_settled(row) or not row.has_window():
+            continue
+        for position in POSITIONS:
+            level = chart_value(row, f"sound_{position}_dba", experiment)
+            if level is None:
+                continue
+            # Strictly louder: a level equal to the one found, later, leaves the first.
+            if found is None or level > found[2]:
+                found = (row, position, level)
+    return found
+
+
+def no_loudest_words(experiment):
+    """**Why an experiment has no loudest point**, as the report's line says it."""
+    dwells = [row for row in experiment.rows if row.kind == "dwell"]
+    if not dwells:
+        return "points.csv has no dwell, as a run of its silences alone has none"
+    settled = [row for row in dwells if is_settled(row) and row.has_window()]
+    if not settled:
+        return "no dwell is settled: each is flagged unsettled or aborted, or has no window"
+    return "no settled dwell has a level at any microphone"
+
+
+def base_dwell(base_experiment, rpm):
+    """**The base's dwell the loudest point is set against**: among the base's settled dwells with
+    a window and a recording at any microphone, the one whose measured speed is nearest `rpm`, the
+    first in its points.csv's order on a tie. (row, its speed, accepted), accepted when it is within
+    5 % of `rpm` ([`BASE_SPEED_REACH`]); (None, None, False) when the base has no such dwell."""
+    nearest = None
+    for row in base_experiment.rows:
+        if not is_settled(row) or not row.has_window():
+            continue
+        speed = chart_value(row, "rpm", base_experiment)
+        if speed is None:
+            continue
+        recorded = False
+        for position in POSITIONS:
+            if file_for(base_experiment, row, position) is not None:
+                recorded = True
+        if not recorded:
+            continue
+        if nearest is None or abs(speed - rpm) < abs(nearest[1] - rpm):
+            nearest = (row, speed)
+    if nearest is None:
+        return None, None, False
+    row, speed = nearest
+    return row, speed, abs(speed - rpm) <= BASE_SPEED_REACH * rpm
+
+
+def strongest_peaks(spectrum, tones, shaft_hz):
+    """**The strongest other peaks of a spectrum**: its local maxima from 20 Hz to 20 kHz -- a band
+    above both its neighbours, scipy's `find_peaks`, which takes a flat top at its middle --
+    standing 6 dB or more above the floor around them, the median of the bands within a sixth of an
+    octave either side, and at least ten bands either side ([`PEAK_ABOVE_FLOOR_DB`]); none within a
+    listed tone's reach ([`tone_reach_hz`], where that tone's level was read), nor within a louder
+    peak's, as a tone spread by a wandering speed is one peak; the strongest five, loudest first:
+    each one's frequency, its level, and its ratio to the shaft, None without a shaft's
+    frequency."""
+    frequencies = spectrum["frequencies_hz"]
+    levels = spectrum["levels_db"]
+    # A band of zeros, minus infinity, is below every other band and never a peak: find_peaks and
+    # the floor's median are given a finite number for it, below the quietest band.
+    finite = levels[numpy.isfinite(levels)]
+    if len(finite) == 0:
+        return []
+    searched = numpy.where(numpy.isfinite(levels), levels, float(numpy.min(finite)) - 1.0)
+    candidates, _ = signal.find_peaks(searched)
+    reach_bands = PEAK_FLOOR_BANDS * spectrum["band_hz"]
+    found = []
+    for index in candidates:
+        frequency_hz = float(frequencies[index])
+        if frequency_hz < LOWEST_DRAWN_HZ or frequency_hz > HIGHEST_DRAWN_HZ or not math.isfinite(levels[index]):
+            continue
+        near_a_tone = False
+        for _, _, tone_hz in tones:
+            if abs(frequency_hz - tone_hz) <= tone_reach_hz(tone_hz, spectrum["band_hz"]):
+                near_a_tone = True
+        if near_a_tone:
+            continue
+        # The floor around it, the peak's own bands among them: a median, which a few loud bands
+        # hardly move. The frequencies rise, so searchsorted finds where the reach begins and ends.
+        lowest = min(frequency_hz * 2.0 ** -PEAK_FLOOR_OCTAVES, frequency_hz - reach_bands)
+        highest = max(frequency_hz * 2.0 ** PEAK_FLOOR_OCTAVES, frequency_hz + reach_bands)
+        first = int(numpy.searchsorted(frequencies, lowest, side="left"))
+        end = int(numpy.searchsorted(frequencies, highest, side="right"))
+        floor = float(numpy.median(searched[first:end]))
+        if levels[index] - floor < PEAK_ABOVE_FLOOR_DB:
+            continue
+        found.append((float(levels[index]), frequency_hz))
+    # Loudest first; Python's sort is stable, so equal levels stay in frequency order.
+    found.sort(key=lambda peak: peak[0], reverse=True)
+    peaks = []
+    for level, frequency_hz in found:
+        if len(peaks) == PEAKS_MOST:
+            break
+        # A tone that a wandering speed spreads over a few bands can leave two maxima close
+        # together: the louder one stands for it, and one within its reach, as a listed tone's
+        # ([`tone_reach_hz`]), is the same tone again.
+        same_tone = False
+        for kept in peaks:
+            if abs(frequency_hz - kept["frequency_hz"]) <= tone_reach_hz(kept["frequency_hz"], spectrum["band_hz"]):
+                same_tone = True
+        if same_tone:
+            continue
+        peaks.append({"frequency_hz": frequency_hz, "level_db": level,
+                      "shaft_ratio": frequency_hz / shaft_hz if shaft_hz else None})
+    return peaks
+
+
+def loudest_point(experiment, base_experiment=None):
+    """**The run's loudest point** (analysis.md, "Acoustics"): the dwell [`loudest_dwell`] finds,
+    with what it carried and how it sounded, against the base at equal speed.
+
+    - Its loads, each as the charts take it ([`chart_value`]): sweep, attempt, leg and index, the
+      target and the measured speed, thrust, electrical power, the power less the ESC's idle draw,
+      and g/W less idle, the one over the other where that power is above zero.
+    - Its levels: each microphone's A-weighted level as the charts take it, and its unweighted
+      level from its file, both less the position's offset. Where the offsets are unknown, both
+      the file's own at the nominal sensitivity, as the spectra are: points.csv's, which the charts
+      then take, has the board's offset off, and one line would hold two references.
+    - Its spectra ([`recording_spectrum`]), one per microphone with a file at that window.
+    - Its tones ([`tone_orders`]) from the measured speed, each microphone's level at each
+      ([`tone_level`]); none for a dry run, whose speeds are simulated, or without a speed.
+    - The base, the experiment's base among the inputs: its settled dwell nearest in speed within
+      5 % ([`base_dwell`]), its spectra, and each tone's level there at the same order of the base's
+      own measured speed, and the difference, microphone by microphone.
+    - The strongest other peaks of the loudest microphone's spectrum ([`strongest_peaks`]); of the
+      loudest microphone with a spectrum when it has none.
+    - Notes, each a line the report shows: why a part is missing.
+
+    A dict, or None when no settled dwell has a level ([`no_loudest_words`] says why)."""
+    found = loudest_dwell(experiment)
+    if found is None:
+        return None
+    row, loudest_position, _ = found
+    notes = []
+    rpm = chart_value(row, "rpm", experiment)
+    thrust_g = chart_value(row, "thrust_g", experiment)
+    less_idle_w = chart_value(row, "power_less_idle_w", experiment)
+    point = {"row": row, "label": row.label, "sweep": row.sweep, "attempt": row.attempt, "leg": row.leg,
+             "index": row.index, "target_rpm": row.target_rpm, "rpm": rpm, "thrust_g": thrust_g,
+             "power_w": chart_value(row, "power_w", experiment), "power_less_idle_w": less_idle_w,
+             "grams_per_watt": grams_per_watt(thrust_g, less_idle_w), "position": loudest_position,
+             "levels": {}, "spectra": {}, "tones": [], "peaks": [], "base": None, "base_spectra": {},
+             "notes": notes, "dry_run": experiment.dry_run}
+    if not experiment.offsets_known:
+        notes.append(f"the microphones' offsets are {experiment.offsets_source}: the levels, the spectra and the tones "
+                     "at the INMP441's nominal sensitivity, each level the file's own")
+    for position in POSITIONS:
+        charted = chart_value(row, f"sound_{position}_dba", experiment)
+        name = file_for(experiment, row, position)
+        a_weighted = charted
+        if not experiment.offsets_known:
+            # The analyzer's level is the file's own, at the nominal sensitivity, as the unweighted
+            # one beside it is; none without a file it reads.
+            a_weighted = recording_a_weighted_db(experiment, name) if name is not None else None
+        unweighted = row.derived.get(f"sound_{position}_unweighted_db")
+        if isinstance(unweighted, float):
+            # As the A-weighted level is taken: less the position's offset.
+            unweighted -= experiment.offsets_db.get(position, 0.0)
+        else:
+            unweighted = None
+        if a_weighted is not None or unweighted is not None:
+            point["levels"][position] = {"a_weighted_db": a_weighted, "unweighted_db": unweighted}
+        if name is None:
+            if charted is not None:
+                notes.append(f"the {position} microphone has no file at this dwell: no spectrum there")
+            continue
+        spectrum, why = file_spectrum(experiment, name, position)
+        if why == "unread":
+            notes.append(f"the {position} microphone's file could not be read: no spectrum there")
+            continue
+        if why == "short":
+            notes.append(f"the {position} microphone's file holds too few samples for a spectrum, fewer than 16")
+            continue
+        point["spectra"][position] = spectrum
+
+    # The tones, from the measured speed: a dry run's speed is a simulated motor's, which turned
+    # nothing, so it has none.
+    blades = propeller_blades(experiment)
+    pole_pairs = motor_pole_pairs(experiment)
+    tones = []
+    if experiment.dry_run:
+        notes.append("a dry run: its speeds are simulated, so no tone is worked out")
+    elif rpm is None or not rpm > 0:
+        notes.append("no measured speed at this dwell: no tone is worked out")
+    else:
+        tones = dwell_tones(tone_orders(blades, pole_pairs), rpm)
+        if blades is None:
+            if experiment.kind == "baseline":
+                whose = "a baseline has no propeller"
+            else:
+                whose = "config.json gives the propeller no whole number of blades"
+            notes.append(f"{whose}: the shaft's orders alone, no blade-passing tone")
+        if pole_pairs is None:
+            notes.append("config.json gives no pole pairs: no electrical tone")
+
+    # The base: its dwell nearest in speed, within 5 %.
+    base_rpm = None
+    if base_experiment is not None:
+        if rpm is None or not rpm > 0:
+            notes.append(f"no measured speed at this dwell: the base {base_experiment.id} is not set against it")
+        else:
+            base_row, base_rpm, accepted = base_dwell(base_experiment, rpm)
+            if base_row is None:
+                notes.append(f"the base {base_experiment.id} has no settled dwell with a recording: the spectrum is "
+                             "drawn without it")
+            elif not accepted:
+                notes.append(f"the base {base_experiment.id} has no settled dwell within "
+                             f"{BASE_SPEED_REACH * 100:g} % of {rpm:,.0f} RPM: its nearest, {base_row.label}, turned "
+                             f"at {base_rpm:,.0f} RPM, {(base_rpm - rpm) / rpm * 100.0:+.1f} %; the spectrum is drawn "
+                             "without the base")
+            else:
+                point["base"] = {"experiment": base_experiment.id, "sweep": base_row.sweep, "attempt": base_row.attempt,
+                                 "leg": base_row.leg, "index": base_row.index, "rpm": base_rpm,
+                                 "label": base_row.label, "dry_run": base_experiment.dry_run}
+                if base_experiment.dry_run:
+                    notes.append(f"the base {base_experiment.id} is a dry run: its speeds are simulated, and nothing "
+                                 "turned in its recordings")
+                # One side's levels less the microphones' offsets and the other's at the nominal
+                # sensitivity: each difference then carries that microphone's offset, which the
+                # analyzer cannot take off. Both unknown, both are at the nominal sensitivity.
+                if base_experiment.offsets_known != experiment.offsets_known:
+                    if experiment.offsets_known:
+                        notes.append(f"the base {base_experiment.id}'s microphones' offsets are "
+                                     f"{base_experiment.offsets_source}: its spectra and tones at the INMP441's nominal "
+                                     "sensitivity and this experiment's less their offsets, so each difference carries "
+                                     "that microphone's offset")
+                    else:
+                        notes.append(f"the base {base_experiment.id}'s spectra and tones are less its microphones' "
+                                     "offsets and this experiment's at the INMP441's nominal sensitivity, so each "
+                                     "difference carries that microphone's offset")
+                for position in POSITIONS:
+                    spectrum = recording_spectrum(base_experiment, base_row, position)
+                    if spectrum is not None:
+                        point["base_spectra"][position] = spectrum
+
+    # Each tone's level at each microphone, and at the base the same order of its own speed.
+    for name, order, frequency_hz in tones:
+        entry = {"name": name, "order": order, "frequency_hz": frequency_hz, "levels_db": {},
+                 "base_frequency_hz": None, "base_levels_db": {}, "delta_db": {}}
+        for position, spectrum in point["spectra"].items():
+            entry["levels_db"][position] = tone_level(spectrum["frequencies_hz"], spectrum["levels_db"], frequency_hz)
+        if point["base"] is not None:
+            entry["base_frequency_hz"] = order * base_rpm / 60.0
+            for position in point["spectra"]:
+                base_level = None
+                spectrum = point["base_spectra"].get(position)
+                if spectrum is not None:
+                    base_level = tone_level(spectrum["frequencies_hz"], spectrum["levels_db"], entry["base_frequency_hz"])
+                entry["base_levels_db"][position] = base_level
+                level = entry["levels_db"][position]
+                entry["delta_db"][position] = level - base_level if level is not None and base_level is not None else None
+        point["tones"].append(entry)
+
+    # The peaks of the loudest microphone's spectrum, or of the loudest that has one.
+    peaks_position = None
+    if loudest_position in point["spectra"]:
+        peaks_position = loudest_position
+    else:
+        loudest = None
+        for position in point["spectra"]:
+            level = point["levels"].get(position, {}).get("a_weighted_db")
+            if level is not None and (loudest is None or level > loudest):
+                loudest, peaks_position = level, position
+        if peaks_position is not None:
+            notes.append(f"the {loudest_position} microphone, the loudest, has no spectrum: the peaks are the "
+                         f"{peaks_position} microphone's")
+    point["peaks_position"] = peaks_position
+    if peaks_position is not None:
+        shaft_hz = rpm / 60.0 if tones else None
+        point["peaks"] = strongest_peaks(point["spectra"][peaks_position], tones, shaft_hz)
+    return point
+
+
+def map_bands():
+    """**The noise map's bands** ([`MAP_BAND_NUMBERS`]): their centres and their lower and upper
+    edges, in Hz, each edge worked out once from its own exponent, so that one band's upper edge is
+    the next one's lower to the last bit."""
+    centres = []
+    lowers = []
+    uppers = []
+    for number in MAP_BAND_NUMBERS:
+        centres.append(1000.0 * 2.0 ** (number / MAP_BANDS_PER_OCTAVE))
+        lowers.append(1000.0 * 2.0 ** ((number - 0.5) / MAP_BANDS_PER_OCTAVE))
+        uppers.append(1000.0 * 2.0 ** ((number + 0.5) / MAP_BANDS_PER_OCTAVE))
+    return numpy.array(centres), numpy.array(lowers), numpy.array(uppers)
+
+
+def band_levels(spectrum, offset_db):
+    """**A recording's spectrum in the noise map's bands** ([`map_bands`]): each the greatest of the
+    powers of the spectrum's bands whose frequencies lie in it, from its lower edge to below its
+    upper, as a level less the position's offset, so that the map reads on the spectrum's own scale,
+    dB SPL per band of 2.93 Hz, and a tone keeps its level, within the window's 1.4 dB, at every
+    frequency. An energy mean would share a tone's power with the bands beside it, 8 dB low at 1 kHz
+    and 18 dB at 10 kHz, and its contrast against the noise with it; the greatest band reads
+    broadband noise a dB or two above its level per band. A map band narrower than the spectrum's
+    bands holds none of their frequencies -- below about 100 Hz, where a 1/24 octave is narrower
+    than 2.93 Hz -- and takes the band holding its centre. NaN for a band above the spectrum's
+    highest frequency, which the recording cannot hold; minus infinity for a band of zeros."""
+    frequencies = spectrum["frequencies_hz"]
+    power = spectrum["power"]
+    centres, lowers, uppers = map_bands()
+    # The first spectrum band at or above each edge: a map band holds those from its lower edge's
+    # first to before its upper edge's, and as the map's bands share their edges, each one's run
+    # ends where the next one's begins.
+    firsts = numpy.searchsorted(frequencies, lowers, side="left")
+    ends = numpy.searchsorted(frequencies, uppers, side="left")
+    counts = ends - firsts
+    # Each run's greatest at once: numpy's maximum.reduceat takes the greatest from each index given
+    # to the next one, the last to the array's end, so the last run's end is given as an index too,
+    # on an array one zero longer, so that it may be its very end; that last one is then dropped.
+    # An empty run's "greatest" is the one band at its index, which the loop replaces.
+    padded = numpy.append(power, 0.0)
+    greatest = numpy.maximum.reduceat(padded, numpy.append(firsts, ends[-1]))[:-1]
+    values = numpy.full(len(centres), numpy.nan)
+    for band in range(len(centres)):
+        if counts[band] > 0:
+            values[band] = greatest[band]
+            continue
+        # The spectrum's band holding the centre: k covers (k ± ½) × its width.
+        holding = int(math.floor(centres[band] / spectrum["band_hz"] + 0.5))
+        if holding < len(power):
+            values[band] = power[holding]
+    return spectrum_levels(values, offset_db)
+
+
+def map_marks(experiment, row):
+    """**The marks on a dwell's column of the noise map**: (name, Hz) at its shaft, BPF and 2×BPF
+    from its measured speed ([`dwell_tones`]), the shaft alone without blades; none for a silence,
+    for a dry run, whose speeds are simulated, or without a speed."""
+    if row.kind != "dwell" or experiment.dry_run:
+        return []
+    marks = []
+    for name, _, frequency_hz in dwell_tones(tone_orders(propeller_blades(experiment), None),
+                                             chart_value(row, "rpm", experiment)):
+        if name in ("shaft", "BPF", "2×BPF"):
+            marks.append((name, frequency_hz))
+    return marks
+
+
+def noise_map(experiment):
+    """**The noise across the run** (analysis.md, "Acoustics"): every recorded window in
+    points.csv's order, as measured -- the silence, each dwell, an unsettled or aborted one too, and
+    the silence after; a zero records nothing -- one column each, and for each microphone with a
+    recording among them, its spectrum in the map's bands ([`band_levels`]): a column where it has no
+    file, one the analyzer cannot read, or one too short for a spectrum, blank (NaN). Returns
+    `columns`, each with its row, its label (the target speed, "room" for a silence), whether it is
+    flagged unsettled or aborted, and its marks ([`map_marks`]); `positions`; `levels`, by position,
+    bands × columns; and, by position, the columns `missing` a file, those whose file was `unread`,
+    and those whose file was too `short` ([`file_spectrum`])."""
+    columns = []
+    for row in experiment.rows:
+        if not row.records() or not row.has_window():
+            continue
+        label = "room" if row.kind in SILENCES else format_number(row.target_rpm)
+        flagged = "unsettled" in row.flags or "aborted" in row.flags
+        columns.append({"row": row, "label": label, "flagged": flagged, "marks": map_marks(experiment, row)})
+    centres, _, _ = map_bands()
+    positions = []
+    levels = {}
+    missing = {}
+    unread = {}
+    short = {}
+    for position in POSITIONS:
+        values = numpy.full((len(centres), len(columns)), numpy.nan)
+        found = 0
+        missing[position] = 0
+        unread[position] = 0
+        short[position] = 0
+        for number, column in enumerate(columns):
+            name = file_for(experiment, column["row"], position)
+            if name is None:
+                missing[position] += 1
+                continue
+            spectrum, why = file_spectrum(experiment, name, position)
+            if why == "unread":
+                unread[position] += 1
+                continue
+            if why == "short":
+                short[position] += 1
+                continue
+            values[:, number] = band_levels(spectrum, experiment.offsets_db.get(position, 0.0))
+            found += 1
+        # A microphone with no file at any window is not mapped; one with a file it cannot read, or
+        # one too short, is, its columns blank and the caption saying why.
+        if found or unread[position] or short[position]:
+            positions.append(position)
+            levels[position] = values
+    return {"columns": columns, "positions": positions, "levels": levels, "missing": missing, "unread": unread,
+            "short": short, "offsets_known": experiment.offsets_known, "offsets_from": experiment.offsets_source}
+
+
+def map_scale(noise):
+    """**The noise map's colour scale, one for all of the run's microphones**: from its quietest
+    band to its loudest, a band of zeros left out, as it is drawn at the floor; the boundaries in dB,
+    5 dB apart ([`MAP_STEP_DB`]), from the quietest rounded down to a step to the step above the
+    loudest, so that every level falls inside. 0 to 5 dB when no band has a level."""
+    lowest = None
+    highest = None
+    for position in noise["positions"]:
+        values = noise["levels"][position]
+        finite = values[numpy.isfinite(values)]
+        if len(finite) == 0:
+            continue
+        if lowest is None or float(numpy.min(finite)) < lowest:
+            lowest = float(numpy.min(finite))
+        if highest is None or float(numpy.max(finite)) > highest:
+            highest = float(numpy.max(finite))
+    if lowest is None:
+        return numpy.array([0.0, MAP_STEP_DB])
+    floor = math.floor(lowest / MAP_STEP_DB) * MAP_STEP_DB
+    top = (math.floor(highest / MAP_STEP_DB) + 1) * MAP_STEP_DB
+    steps = int(round((top - floor) / MAP_STEP_DB))
+    return floor + MAP_STEP_DB * numpy.arange(steps + 1)
+
+
+def map_values(levels, boundaries):
+    """**A microphone's map as drawn**: a band of zeros, minus infinity, at the scale's floor; a
+    blank band, NaN, left for the background."""
+    values = numpy.array(levels, dtype=float)
+    values[numpy.isneginf(values)] = boundaries[0]
+    return values
+
+
 def analyze_loose(recording):
     """**A loose WAV file**: its levels at the nominal sensitivity, no offset (no position's
     calibration applies), and its spectrum; a vibration file its axes' RMS and spectra."""
@@ -2680,6 +3325,21 @@ def analyze(paths, base=None, zero_rule="last"):
             outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [],
                                   "refused": "the analyzer failed on results.json", "refused_part": None}
             experiment.problems.append("the analyzer failed on results.json: " + traceback.format_exc(limit=3))
+    # The acoustics (analysis.md, "Acoustics"): the loudest point against its base, which needs every
+    # experiment's levels and its base found, and the noise across the run, each read from the WAV
+    # files while a pack's members can still be read. Nothing they find changes the check.
+    # Each kept in the outcome only once it is whole: one that failed is left out of the report,
+    # and said among the problems.
+    for experiment, outcome in analysis.experiments:
+        try:
+            outcome["loudest_point"] = loudest_point(experiment, experiment.base_experiment)
+        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+            experiment.problems.append("the analyzer failed on the loudest point: " + traceback.format_exc(limit=3))
+        try:
+            outcome["noise_map"] = noise_map(experiment)
+        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+            experiment.problems.append("the analyzer failed on the noise across the run: "
+                                       + traceback.format_exc(limit=3))
     for recording in inputs.recordings:
         try:
             record = analyze_loose(recording)
@@ -3416,6 +4076,304 @@ def experiment_charts(experiment, base_experiment, counter):
             caption += (": a dry run, its speeds simulated." if base_experiment.dry_run else ".")
         charts.append((title, caption, chart_against_speed(groups, y_label, simulated, counter[0], reference, note)))
     return charts
+
+
+#: The frequency axes' ticks, in Hz: the acoustics' charts run from 20 Hz to 20 kHz.
+FREQUENCY_TICKS_HZ = (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000)
+
+
+def frequency_label(frequency_hz):
+    """A frequency axis's tick: "20", "500", "1k", "20k"."""
+    if frequency_hz >= 1000:
+        return f"{frequency_hz / 1000:g}k"
+    return f"{frequency_hz:g}"
+
+
+def drawn_bands(spectrum):
+    """**The bands a chart draws of a spectrum**: 20 Hz to 20 kHz, a band of zeros left out."""
+    frequencies = spectrum["frequencies_hz"]
+    levels = spectrum["levels_db"]
+    return (frequencies >= LOWEST_DRAWN_HZ) & (frequencies <= HIGHEST_DRAWN_HZ) & numpy.isfinite(levels)
+
+
+#: **A spectrum's line is drawn at the chart's own resolution**: where more than two bands share one
+#: of this many slivers of a decade, about one to a pixel of the page, their least and their
+#: greatest, in frequency order, so that every peak and every valley still shows; loudest_spectra.csv
+#: keeps every band.
+DRAWN_SLIVERS_PER_DECADE = 300
+#: **The spectrum chart's levels run from this far below its loudest band**, so that a valley as
+#: deep as the fake's rounding of its samples, some 140 dB down, does not flatten the rest of the
+#: chart; loudest_spectra.csv keeps every band.
+SPECTRUM_DEPTH_DB = 100.0
+
+
+def drawn_line(spectrum):
+    """**A spectrum's line as the chart draws it** ([`DRAWN_SLIVERS_PER_DECADE`]): the frequencies
+    and levels of the bands [`drawn_bands`] keeps, each sliver of more than two of them drawn by its
+    least and its greatest."""
+    keep = drawn_bands(spectrum)
+    frequencies = spectrum["frequencies_hz"][keep]
+    levels = spectrum["levels_db"][keep]
+    slivers = numpy.floor(numpy.log10(frequencies) * DRAWN_SLIVERS_PER_DECADE)
+    chosen = []
+    start = 0
+    while start < len(frequencies):
+        end = start
+        while end < len(frequencies) and slivers[end] == slivers[start]:
+            end += 1
+        if end - start <= 2:
+            chosen.extend(range(start, end))
+        else:
+            least = start + int(numpy.argmin(levels[start:end]))
+            greatest = start + int(numpy.argmax(levels[start:end]))
+            chosen.extend(sorted({least, greatest}))
+        start = end
+    return frequencies[chosen], levels[chosen]
+
+
+def loudest_spectrum_chart(point, number_of_chart):
+    """**The loudest point's spectra** (analysis.md, "Acoustics"): each microphone's a line in the
+    series' colours, in points.csv's order of the positions, drawn at the chart's resolution
+    ([`drawn_line`]); the base's at its matched dwell beneath, each a thinner line in grey without
+    markers, as the charts draw a base; each tone a vertical rule with its name above the plot, a
+    tone below 20 Hz, off the chart, in the tones table alone; the frequency on a logarithmic axis
+    from 20 Hz to 20 kHz, the levels from 100 dB below the loudest band ([`SPECTRUM_DEPTH_DB`])."""
+    with matplotlib.rc_context(chart_style()):
+        figure, axes = pyplot.subplots(figsize=(7.2, 3.8))
+        handles = []
+        band_hz = None
+        drawn = []
+        for position in POSITIONS:
+            spectrum = point["spectra"].get(position)
+            if spectrum is None:
+                continue
+            band_hz = spectrum["band_hz"]
+            colour = SERIES[POSITIONS.index(position)]
+            frequencies, levels = drawn_line(spectrum)
+            drawn.append(levels)
+            axes.plot(frequencies, levels, color=colour, linewidth=1.0, zorder=3)
+            handles.append(Line2D([], [], color=colour, linewidth=2, label=position))
+        for position in POSITIONS:
+            spectrum = point["base_spectra"].get(position)
+            if spectrum is None:
+                continue
+            frequencies, levels = drawn_line(spectrum)
+            drawn.append(levels)
+            axes.plot(frequencies, levels, color=MUTED_INK, linewidth=0.75, zorder=2)
+        if point["base_spectra"]:
+            handles.append(Line2D([], [], color=MUTED_INK, linewidth=BASE_LINE_WIDTH,
+                                  label=f"base {point['base']['experiment']}"))
+        # Each tone's rule beneath the spectra, its name above the plot, where no line runs, read
+        # upwards. A name closer than a line of text to one already placed goes up a tier, its rule
+        # drawn up to it: the electrical tone may fall beside a harmonic, and one blade's BPF is
+        # the shaft's own frequency. Widths in points, from the axes' share of the 7.2 by 3.8 inches.
+        across_points = axes.get_position().width * 7.2 * 72
+        up_points = axes.get_position().height * 3.8 * 72
+        longest = max([len(tone["name"]) for tone in point["tones"]] + [1])
+        # A tier as tall as the longest name, about 0.55 of the 8-point font a character, and a gap.
+        tier_height = (longest * 8 * 0.55 + 6) / up_points
+        placed = []
+        for tone in sorted(point["tones"], key=lambda tone: tone["frequency_hz"]):
+            frequency_hz = tone["frequency_hz"]
+            if not LOWEST_DRAWN_HZ <= frequency_hz <= HIGHEST_DRAWN_HZ:
+                # Off the chart, the shaft of a slow dwell: its rule would be clipped and its name,
+                # which is not, would stand beside the level axis. The tones table lists it.
+                continue
+            axes.axvline(frequency_hz, color=SECONDARY_INK, linewidth=0.8, linestyle=(0, (2, 2)), zorder=1)
+            across = (math.log10(frequency_hz / LOWEST_DRAWN_HZ) / math.log10(HIGHEST_DRAWN_HZ / LOWEST_DRAWN_HZ)
+                      * across_points)
+            tier = 0
+            crowded = True
+            while crowded:
+                crowded = False
+                for other_across, other_tier in placed:
+                    if other_tier == tier and abs(across - other_across) < 11.0:
+                        crowded = True
+                if crowded:
+                    tier += 1
+            placed.append((across, tier))
+            height = 1.01 + tier * tier_height
+            if tier:
+                axes.plot([frequency_hz, frequency_hz], [1.0, height], color=SECONDARY_INK, linewidth=0.8,
+                          linestyle=(0, (2, 2)), transform=axes.get_xaxis_transform(), clip_on=False)
+            axes.text(frequency_hz, height, tone["name"], transform=axes.get_xaxis_transform(), rotation=90,
+                      ha="center", va="bottom", fontsize=8, color=SECONDARY_INK)
+        levels = numpy.concatenate(drawn) if drawn else numpy.array([])
+        if len(levels):
+            loudest = float(numpy.max(levels))
+            axes.set_ylim(max(float(numpy.min(levels)), loudest - SPECTRUM_DEPTH_DB) - 2.0, loudest + 4.0)
+        axes.set_xscale("log")
+        axes.set_xlim(LOWEST_DRAWN_HZ, HIGHEST_DRAWN_HZ)
+        axes.set_xticks(FREQUENCY_TICKS_HZ, [frequency_label(frequency) for frequency in FREQUENCY_TICKS_HZ])
+        axes.minorticks_off()
+        axes.set_xlabel("Frequency (Hz)")
+        width = f"{band_hz:.2f} Hz" if band_hz is not None else "band"
+        axes.set_ylabel(f"Level per {width} band (dB SPL)")
+        for side in ("top", "right"):
+            axes.spines[side].set_visible(False)
+        axes.tick_params(length=0)
+        axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
+                    labelcolor=SECONDARY_INK)
+        return svg_of(figure, number_of_chart)
+
+
+def map_label_stride(count):
+    """**How often the noise map's columns are labelled**: every one up to 40 ([`MAP_LABELS_MOST`]),
+    else every n-th, n the fewest that keeps them to 40."""
+    return max(1, math.ceil(count / MAP_LABELS_MOST))
+
+
+def map_labelled(columns):
+    """**Which of the noise map's columns are labelled**: every n-th ([`map_label_stride`]) and
+    each silence, "room", wherever it falls; an n-th closer than n columns to a silence left
+    unlabelled, so that no two labels come closer than the n-th's do."""
+    stride = map_label_stride(len(columns))
+    silences = []
+    for number, column in enumerate(columns):
+        if column["row"].kind in SILENCES:
+            silences.append(number)
+    labelled = []
+    for number in range(len(columns)):
+        if number in silences:
+            labelled.append(number)
+            continue
+        if number % stride != 0:
+            continue
+        near_a_silence = False
+        for silence in silences:
+            if abs(number - silence) < stride:
+                near_a_silence = True
+        if not near_a_silence:
+            labelled.append(number)
+    return labelled
+
+
+def map_rules(columns):
+    """**The rules between the noise map's columns**: (the column after the rule, "sweep" or
+    "leg"): a sweep's rule where the kind, the sweep or the attempt changes -- between the silence
+    and the first sweep, between sweeps or a sweep's attempts, and before the silence after -- and
+    a leg's where the leg alone does; and the columns that begin a sweep's attempt, each named
+    above it."""
+    rules = []
+    beginnings = []
+    for number, column in enumerate(columns):
+        row = column["row"]
+        before = columns[number - 1]["row"] if number > 0 else None
+        if before is not None:
+            if (before.kind, before.sweep, before.attempt) != (row.kind, row.sweep, row.attempt):
+                rules.append((number, "sweep"))
+            elif before.leg != row.leg:
+                rules.append((number, "leg"))
+        if row.kind == "dwell" and (before is None or before.kind != "dwell"
+                                    or (before.sweep, before.attempt) != (row.sweep, row.attempt)):
+            beginnings.append(number)
+    return rules, beginnings
+
+
+def noise_map_chart(noise, position, boundaries, number_of_chart):
+    """**One microphone's noise across the run** (analysis.md, "Acoustics"): one column per recorded
+    window in the order measured, all of equal width; up the side the frequency, 20 Hz to 20 kHz,
+    each 1/24-octave band a row; the colour the level of its loudest 2.93 Hz band ([`band_levels`]),
+    in steps of 5 dB on the scale all the run's microphones share ([`map_scale`]). The image is one
+    pixel per window and band, drawn without smoothing (matplotlib's `interpolation="none"`, which
+    the SVG keeps at its own size and marks to be drawn pixelated), so that a run of hundreds of
+    windows stays small and every column keeps its width at any zoom. A blank column, a file
+    missing, unread or too short, is left transparent, the page's background; a band of zeros is
+    drawn at the floor ([`map_values`]). On each dwell's column, short marks at its shaft, BPF and
+    2×BPF ([`map_marks`]); between the sweeps, and between the legs, rules in the page's background,
+    which read as gaps, never wider than a quarter of a column; × above an unsettled or aborted
+    dwell; each column labelled by its target speed, every n-th past 40, and each silence "room"
+    ([`map_labelled`]). No line at the left edge: the image is its own, and the line would hide the
+    silence's column when the columns are narrower than it."""
+    columns = noise["columns"]
+    count = len(columns)
+    _, lowers, uppers = map_bands()
+    values = map_values(noise["levels"][position], boundaries)
+    steps = len(boundaries) - 1
+    colours = matplotlib.colormaps[MAP_COLOURS].resampled(steps)
+    norm = BoundaryNorm(boundaries, steps)
+    # The frequency drawn as its logarithm on a plain axis, as the image's rows are even steps of
+    # it; the ticks are put back in Hz.
+    bottom = math.log10(lowers[0])
+    top = math.log10(uppers[-1])
+    with matplotlib.rc_context(chart_style()):
+        figure, axes = pyplot.subplots(figsize=(7.2, 4.0))
+        image = axes.imshow(numpy.ma.masked_invalid(values), cmap=colours, norm=norm, origin="lower", aspect="auto",
+                            interpolation="none", extent=(0, count, bottom, top))
+        axes.set_xlim(0, count)
+        axes.set_ylim(math.log10(LOWEST_DRAWN_HZ), math.log10(HIGHEST_DRAWN_HZ))
+        axes.grid(False)
+        axes.set_yticks([math.log10(frequency) for frequency in FREQUENCY_TICKS_HZ],
+                        [frequency_label(frequency) for frequency in FREQUENCY_TICKS_HZ])
+        axes.set_ylabel("Frequency (Hz)")
+        # The marks: one short line per dwell and tone across the middle of its column, white edged
+        # in black, so that the tone in the image shows either side of it; all of them one line,
+        # broken by NaN between marks, so that the SVG holds one path, not one a mark.
+        mark_x = []
+        mark_y = []
+        for number, column in enumerate(columns):
+            for _, frequency_hz in column["marks"]:
+                height = math.log10(frequency_hz)
+                mark_x += [number + 0.2, number + 0.8, numpy.nan]
+                mark_y += [height, height, numpy.nan]
+        if mark_x:
+            axes.plot(mark_x, mark_y, color=MARK_INK, linewidth=1.0, solid_capstyle="butt", zorder=3,
+                      path_effects=[patheffects.withStroke(linewidth=2.4, foreground=MARK_EDGE)])
+        # A column's width in points: the axes' share of the figure's 7.2 inches, among the columns.
+        column_points = axes.get_position().width * 7.2 * 72 / max(count, 1)
+        # The rules ([`map_rules`]), in the page's background so that they read as gaps, a sweep's
+        # wider than a leg's, and neither wider than a quarter of a column: a run of hundreds of
+        # windows makes columns narrower than a rule, which would hide the silences and each sweep's
+        # top dwell, where its tones are loudest.
+        rules, beginnings = map_rules(columns)
+        for number, kind in rules:
+            width = 1.6 if kind == "sweep" else 0.7
+            axes.axvline(number, color=SURFACE, linewidth=min(width, 0.25 * column_points), zorder=2)
+        # Each sweep's name above its first column, on a second tier when the last name on the
+        # first would run into it, as a retry early in a sweep follows its first attempt closely;
+        # left out only when both tiers are taken there.
+        named_until = [0.0, 0.0]
+        for number in beginnings:
+            tier = 0
+            if number < named_until[0]:
+                tier = 1
+            if number < named_until[tier]:
+                continue
+            row = columns[number]["row"]
+            name = f"sweep {row.sweep}"
+            if row.attempt is not None and row.attempt > 1:
+                name += f", attempt {row.attempt}"
+            axes.text(number + 0.1, 1.06 + 0.07 * tier, name, transform=axes.get_xaxis_transform(), ha="left",
+                      va="bottom", fontsize=8, color=SECONDARY_INK)
+            # Its width in columns, about 0.55 of the font's 8 points a character, and a gap.
+            named_until[tier] = number + (len(name) * 8 * 0.55 + 6) / column_points
+        flagged = [number + 0.5 for number, column in enumerate(columns) if column["flagged"]]
+        if flagged:
+            axes.plot(flagged, [1.025] * len(flagged), linestyle="none", marker="x", markersize=5,
+                      markeredgewidth=1.4, color=INK, transform=axes.get_xaxis_transform(), clip_on=False)
+        positions = []
+        labels = []
+        for number in map_labelled(columns):
+            positions.append(number + 0.5)
+            labels.append(columns[number]["label"])
+        axes.set_xticks(positions, labels, rotation=90, fontsize=8)
+        axes.set_xlabel("Each window as measured: the target speed (RPM), or the room in a silence")
+        for side in ("top", "right", "left"):
+            axes.spines[side].set_visible(False)
+        axes.tick_params(length=0)
+        # The scale's legend in its own 5 dB steps, labelled at each step while a dozen labels fit,
+        # else at the multiples of 10, 20 or 40 dB.
+        spacing = MAP_STEP_DB
+        while (boundaries[-1] - boundaries[0]) / spacing > 12:
+            spacing *= 2
+        ticks = [boundary for boundary in boundaries if boundary % spacing == 0]
+        colourbar = figure.colorbar(image, ax=axes, ticks=ticks, pad=0.015, fraction=0.035, aspect=30)
+        # The colour is a 2.93 Hz band's level, the loudest in each 1/24 octave ([`band_levels`]):
+        # on the spectrum chart's scale, not a 1/24-octave band's level.
+        colourbar.set_label(f"Loudest {DWELL_BAND_HZ:.2f} Hz band (dB SPL)", color=SECONDARY_INK)
+        colourbar.ax.tick_params(length=0, labelsize=8, colors=SECONDARY_INK)
+        colourbar.outline.set_visible(False)
+        return svg_of(figure, number_of_chart)
 
 
 # --- the board's report: results.json, worked out again from the same files ------------------------------
@@ -4661,6 +5619,52 @@ def points_table(analysis):
     return header, rows
 
 
+def levels_on(spectrum, frequencies):
+    """**A spectrum's levels at another spectrum's bands**, for loudest_spectra.csv's base column:
+    its own where the bands are the same, as two recordings at one rate have; else its powers
+    interpolated linearly between its bands, as levels, none (NaN) outside them."""
+    if spectrum is None:
+        return numpy.full(len(frequencies), numpy.nan)
+    # array_equal is False for arrays of different lengths too, as a recording at another rate has.
+    if numpy.array_equal(spectrum["frequencies_hz"], frequencies):
+        return spectrum["levels_db"]
+    power = numpy.interp(frequencies, spectrum["frequencies_hz"], spectrum["power"], left=numpy.nan, right=numpy.nan)
+    return spectrum_levels(power, spectrum["offset_db"])
+
+
+def acoustics_rows(analysis):
+    """**tones.csv's and loudest_spectra.csv's rows** (analysis.md, "Acoustics"): each experiment's
+    loudest point's tones, a row per tone and microphone, the base's id where a base dwell was
+    matched; and its spectra, a row per microphone and band from 20 Hz to 20 kHz, the base's level
+    at the same band beside. A band of zeros is an empty cell, never an infinity."""
+    tone_rows = []
+    spectrum_rows = []
+    for experiment, outcome in analysis.experiments:
+        point = outcome.get("loudest_point")
+        if point is None:
+            continue
+        base = point["base"]["experiment"] if point["base"] is not None else ""
+        for tone in point["tones"]:
+            for position, level in tone["levels_db"].items():
+                tone_rows.append([experiment.id, base, tone["name"], cell(tone["frequency_hz"]), position, cell(level),
+                                  cell(tone["base_frequency_hz"]), cell(tone["base_levels_db"].get(position)),
+                                  cell(tone["delta_db"].get(position))])
+        for position in POSITIONS:
+            spectrum = point["spectra"].get(position)
+            if spectrum is None:
+                continue
+            keep = (spectrum["frequencies_hz"] >= LOWEST_DRAWN_HZ) & (spectrum["frequencies_hz"] <= HIGHEST_DRAWN_HZ)
+            frequencies = spectrum["frequencies_hz"][keep]
+            levels = spectrum["levels_db"][keep]
+            # The base's on all of the spectrum's bands, so that the same bands are taken as they
+            # are, then cut to the same 20 Hz to 20 kHz.
+            base_levels = levels_on(point["base_spectra"].get(position), spectrum["frequencies_hz"])[keep]
+            for frequency_hz, level, base_level in zip(frequencies.tolist(), levels.tolist(), base_levels.tolist()):
+                # tolist() gives Python's floats: a numpy float prints as np.float64(...) in repr.
+                spectrum_rows.append([experiment.id, position, cell(frequency_hz), cell(level), cell(base_level)])
+    return tone_rows, spectrum_rows
+
+
 def write_csv(path, header, rows):
     with open(path, "w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
@@ -4741,12 +5745,53 @@ def write_outputs(analysis, folder):
                                cell(entry["value"]), cell(entry["base_value"]), cell(entry["delta"]),
                                cell(entry["delta_percent"]), entry["note"]])
     write_csv(os.path.join(folder, "deltas.csv"), delta_header, delta_rows)
+    # The loudest point's tones and spectra (analysis.md, "Acoustics"): headers written even when no
+    # experiment has a loudest point, so that each file's columns are the same every time.
+    tone_rows, spectrum_rows = acoustics_rows(analysis)
+    write_csv(os.path.join(folder, "tones.csv"), ["experiment", "base", "tone", "frequency_hz", "position", "level_db",
+                                                  "base_frequency_hz", "base_level_db", "delta_db"], tone_rows)
+    write_csv(os.path.join(folder, "loudest_spectra.csv"),
+              ["experiment", "position", "frequency_hz", "level_db", "base_level_db"], spectrum_rows)
     with open(os.path.join(folder, "analysis.json"), "w") as file:
         json.dump(json_value(analysis_document(analysis, summaries)), file, indent=1)
         file.write("\n")
     with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
         file.write(report_html(analysis, summaries))
-    return ["report.html", "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "analysis.json"]
+    return ["report.html", "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
+            "loudest_spectra.csv", "analysis.json"]
+
+
+def loudest_point_document(point):
+    """**analysis.json's `loudest_point`**: which dwell, its loads, which microphone made it the
+    loudest and each one's levels, its tones, its peaks and the microphone they are of, its base
+    dwell and its notes; None without one. The spectra are in loudest_spectra.csv."""
+    if point is None:
+        return None
+    document = {}
+    for name in ("sweep", "attempt", "leg", "index", "target_rpm", "rpm", "thrust_g", "power_w", "power_less_idle_w",
+                 "grams_per_watt", "position", "levels"):
+        document[name] = point[name]
+    tones = []
+    for tone in point["tones"]:
+        tones.append({"name": tone["name"], "frequency_hz": tone["frequency_hz"], "levels_db": tone["levels_db"],
+                      "base_frequency_hz": tone["base_frequency_hz"], "base_levels_db": tone["base_levels_db"],
+                      "delta_db": tone["delta_db"]})
+    document["tones"] = tones
+    document["peaks"] = point["peaks"]
+    document["peaks_position"] = point["peaks_position"]
+    base = point["base"]
+    document["base"] = None
+    if base is not None:
+        document["base"] = {name: base[name] for name in ("experiment", "sweep", "attempt", "leg", "index", "rpm")}
+    document["notes"] = point["notes"]
+    return document
+
+
+def noise_map_document(noise):
+    """**analysis.json's `noise_map`**: the microphones mapped and the windows, without the matrix."""
+    if noise is None:
+        return None
+    return {"positions": noise["positions"], "windows": len(noise["columns"])}
 
 
 def analysis_document(analysis, summaries):
@@ -4793,6 +5838,10 @@ def analysis_document(analysis, summaries):
             "recordings": outcome.get("recordings", []),
             "events": experiment.events,
             "config": experiment.config,
+            # The acoustics (analysis.md, "Acoustics"): the loudest point without its spectra, which
+            # loudest_spectra.csv holds, and the noise map's shape without its matrix.
+            "loudest_point": loudest_point_document(outcome.get("loudest_point")),
+            "noise_map": noise_map_document(outcome.get("noise_map")),
         })
     loose = []
     for record in analysis.recordings:
@@ -4895,6 +5944,176 @@ def wall_time(config, time_us):
         return ""
     seconds = (unix_ms + (time_us - set_time_us) / 1000.0) / 1000.0 + offset_min * 60.0
     return datetime.datetime.fromtimestamp(seconds, tz=datetime.timezone.utc).strftime("%H:%M:%S")
+
+
+def offsets_words(offsets_known, offsets_from):
+    """**The unit of the acoustics' levels**, as a caption says it: less the position's offset, or at
+    the nominal sensitivity where the offsets are unknown."""
+    if offsets_known:
+        return f"dB SPL less the position's offset ({offsets_from})"
+    return f"dB SPL at the INMP441's nominal sensitivity, as the microphones' offsets are {offsets_from}"
+
+
+def loudest_point_html(experiment, point, counter):
+    """**The loudest point's section** (analysis.md, "Acoustics"): which dwell, its loads and its
+    levels as facts, its notes, its spectrum chart, the tones table and the peaks table; when there
+    is none, a line saying why."""
+    if point is None:
+        return f"<p class=\"small\"><strong>No loudest point:</strong> {escape(no_loudest_words(experiment))}.</p>"
+    words = ("The settled dwell with the greatest A-weighted level at any microphone, each level as the charts take "
+             "it: its loads, its levels, its spectra and its tones")
+    # Without a base among the inputs there is nothing to set it against; a base with no dwell near
+    # enough in speed is said in a note.
+    if experiment.base_experiment is not None:
+        words += ", set against the base at equal speed"
+    parts = ["<h3>The loudest point</h3>", f"<p class=\"small\">{escape(words)}.</p>"]
+    speed = "simulated" if point["dry_run"] else "measured"
+    dwell = point["label"]
+    if point["rpm"] is not None:
+        dwell += f", {point['rpm']:,.0f} RPM {speed}"
+    loads = []
+    if point["thrust_g"] is not None:
+        loads.append(f"thrust {point['thrust_g']:.1f} g")
+    if point["power_w"] is not None:
+        loads.append(f"electrical power {point['power_w']:.1f} W")
+    if point["power_less_idle_w"] is not None:
+        loads.append(f"{point['power_less_idle_w']:.1f} W less the ESC's idle draw")
+    if point["grams_per_watt"] is not None:
+        loads.append(f"{point['grams_per_watt']:.2f} g/W less idle")
+    levels = []
+    for position in POSITIONS:
+        entry = point["levels"].get(position)
+        if entry is None:
+            continue
+        words = position
+        if entry["a_weighted_db"] is not None:
+            words += f" {entry['a_weighted_db']:.1f} dB(A)"
+        if entry["unweighted_db"] is not None:
+            words += f", {entry['unweighted_db']:.1f} dB unweighted"
+        levels.append(words)
+    # The loudest microphone is chosen as the charts take each level; without the offsets that is
+    # points.csv's level, which has the board's offsets off, while the levels shown are the files'
+    # own at nominal sensitivity, so the line says which levels chose it.
+    loudest_words = f"the loudest at the {point['position']} microphone"
+    if not experiment.offsets_known:
+        loudest_words += " by points.csv's levels, which have the board's offsets off"
+    facts = [("Dwell", dwell), ("Loads", "; ".join(loads)),
+             ("Levels", "; ".join(levels) + "; " + loudest_words)]
+    base = point["base"]
+    if base is not None:
+        difference = (base["rpm"] - point["rpm"]) / point["rpm"] * 100.0
+        facts.append(("Base", f"{base['experiment']}'s {base['label']}, {base['rpm']:,.0f} RPM "
+                              f"{'simulated' if base['dry_run'] else 'measured'}, {difference:+.1f} %"))
+    parts.append("<dl class=\"facts\">")
+    for name, value in facts:
+        if value:
+            parts.append(f"<dt>{escape(name)}</dt><dd>{escape(value)}</dd>")
+    parts.append("</dl>")
+    if point["notes"]:
+        parts.append("<ul class=\"notes\">" + "".join(f"<li>{escape(note)}</li>" for note in point["notes"]) + "</ul>")
+    if point["spectra"]:
+        counter[0] += 1
+        band_hz = next(iter(point["spectra"].values()))["band_hz"]
+        caption = (f"Welch's method over the whole recording, Hann windows of {DWELL_SPECTRUM_SEGMENT:,} samples at "
+                   f"48 kHz, as long at another rate, overlapping by half: the level in each band of {band_hz:.2f} Hz, "
+                   f"a tone at its own level, in {offsets_words(experiment.offsets_known, experiment.offsets_source)}.")
+        if base is not None:
+            caption += (f" The base, {base['experiment']}, at its {base['label']}, as thinner grey lines beneath, "
+                        "each microphone's.")
+        if point["tones"]:
+            caption += f" The tones from the measured speed, {point['rpm']:,.0f} RPM, as dashed rules"
+            below = [tone["name"] for tone in point["tones"] if tone["frequency_hz"] < LOWEST_DRAWN_HZ]
+            if below:
+                caption += f"; below {LOWEST_DRAWN_HZ:g} Hz, off the chart, in the table alone: {', '.join(below)}"
+            caption += "."
+        title = "The loudest point's spectrum"
+        if experiment.dry_run:
+            title = "Dry run: the loudest point's spectrum"
+        parts.append(figure_html(title, caption, loudest_spectrum_chart(point, counter[0])))
+    positions = [position for position in POSITIONS if position in point["spectra"]]
+    # A tone's levels are read from the spectra: with none, the table would hold its names alone,
+    # and the notes say why there is no spectrum.
+    if point["tones"] and positions:
+        header = ["Tone", "Frequency (Hz)"]
+        if base is not None:
+            header.append("Base frequency (Hz)")
+        for position in positions:
+            header.append(f"{position} (dB)")
+            if base is not None:
+                header += [f"{position}, base (dB)", f"{position}, Δ (dB)"]
+        rows = []
+        for tone in point["tones"]:
+            row = [escape(tone["name"]), shown(tone["frequency_hz"], 1)]
+            if base is not None:
+                row.append(shown(tone["base_frequency_hz"], 1))
+            for position in positions:
+                row.append(shown(tone["levels_db"].get(position), 1))
+                if base is not None:
+                    row += [shown(tone["base_levels_db"].get(position), 1), shown(tone["delta_db"].get(position), 1)]
+            rows.append(row)
+        words = ("Each tone's level, the greatest band within 2 % of its frequency, and at least a band either side, "
+                 "at each microphone")
+        if base is not None:
+            words += (": the base's at the same order of its own measured speed, and the difference, the experiment "
+                      "less the base")
+        parts.append(f"<p class=\"small\">{escape(words)}.</p>")
+        parts.append(table_html(header, rows, numeric=tuple(range(1, len(header)))))
+    if point["peaks"]:
+        rows = []
+        for peak in point["peaks"]:
+            ratio = shown(None) if peak["shaft_ratio"] is None else escape(f"{peak['shaft_ratio']:.2f} × shaft")
+            rows.append([shown(peak["frequency_hz"], 1), shown(peak["level_db"], 1), ratio])
+        parts.append(f"<p class=\"small\">The strongest other peaks of the {escape(point['peaks_position'])} "
+                     f"microphone's spectrum, loudest first: each a band standing {PEAK_ABOVE_FLOOR_DB:g} dB or more "
+                     "above the floor around it, the median of the bands within a sixth of an octave either side, "
+                     "none within a listed tone's reach, and none within a louder peak's, as a tone spread by a "
+                     "wandering speed is one peak.</p>")
+        parts.append(table_html(["Frequency (Hz)", "Level (dB)", "Against the shaft"], rows, numeric=(0, 1, 2)))
+    return "".join(parts)
+
+
+def noise_map_html(experiment, noise, counter):
+    """**The noise across the run** (analysis.md, "Acoustics"): one chart per microphone with
+    recordings, on one colour scale; a line when no microphone has one."""
+    if not noise["positions"]:
+        return ("<p class=\"small\"><strong>No noise across the run:</strong> no microphone has a recording at any "
+                "window.</p>")
+    boundaries = map_scale(noise)
+    count = len(noise["columns"])
+    marked = any(column["marks"] for column in noise["columns"])
+    parts = ["<h3>The noise across the run</h3>"]
+    words = (f"Every recorded window in the order measured, {count} in all, one column each: the silence, each dwell, "
+             "an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of "
+             "each 1/24-octave band is the greatest of the bands of the window's spectrum that fall in it, from the "
+             f"same Hann windows as at the loudest point, {DWELL_BAND_HZ:.2f} Hz each, so that the colours read on "
+             "its spectrum's scale and a tone keeps its level at every frequency; broadband noise reads a dB or two "
+             "above its level per band. One scale serves all the run's microphones, a colour every "
+             f"{MAP_STEP_DB:g} dB from {boundaries[0]:g} dB, at or below its quietest band, to {boundaries[-1]:g} dB, "
+             f"above its loudest, in {offsets_words(noise['offsets_known'], noise['offsets_from'])}; a band of zeros "
+             "is drawn at the floor. Rules part the sweeps and, finer, the legs.")
+    if experiment.dry_run:
+        words += " A dry run: its speeds are simulated, so no tone is marked."
+    elif marked:
+        words += (" On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured speed, "
+                  "from the bottom up; the shaft's alone without blades.")
+    parts.append(f"<p class=\"small\">{escape(words)}</p>")
+    for position in noise["positions"]:
+        counter[0] += 1
+        title = f"The {position} microphone's noise across the run"
+        if experiment.dry_run:
+            title = "Dry run: " + title[0].lower() + title[1:]
+        blank = []
+        if noise["missing"][position]:
+            blank.append(f"{noise['missing'][position]} without this microphone's file")
+        if noise["unread"][position]:
+            blank.append(f"{noise['unread'][position]} whose file could not be read, among the problems")
+        if noise["short"][position]:
+            blank.append(f"{noise['short'][position]} too short for a spectrum, fewer than 16 samples")
+        caption = "1 window" if count == 1 else f"{count} windows"
+        if blank:
+            caption += "; blank, in the page's background: " + ", ".join(blank)
+        parts.append(figure_html(title, caption + ".", noise_map_chart(noise, position, boundaries, counter[0])))
+    return "".join(parts)
 
 
 def experiment_html(experiment, outcome, summary, base_experiment, counter):
@@ -5014,6 +6233,12 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
         parts.append("<p class=\"small\">No dwell with a speed: nothing to draw.</p>")
     # The deltas against the base, under the charts that draw it in grey.
     parts.append(deltas_html(experiment, base_experiment))
+    # The acoustics, as analyze() found them; an outcome made without them, or one whose acoustics
+    # failed, which is among the problems, draws neither.
+    if "loudest_point" in outcome:
+        parts.append(loudest_point_html(experiment, outcome["loudest_point"], counter))
+    if "noise_map" in outcome:
+        parts.append(noise_map_html(experiment, outcome["noise_map"], counter))
 
     # The dwells' table: the analyzer's values.
     positions = [position for position in POSITIONS
@@ -5313,7 +6538,9 @@ def report_html(analysis, summaries):
                  "holds one, is held to the analyzer's own functions fed the numbers points.csv printed: a number within "
                  "half a unit in the sixth significant digit it printed. g/W is thrust over the power less the ESC's "
                  "idle draw, both from the zero line. This first cut sets each settled point against its base at equal "
-                 "speed, and leaves out spectra and bands of the dwells, the comparisons at equal thrust and power, the "
+                 "speed, and gives the loudest point's spectra and tones against the base's dwell at equal speed and "
+                 "the noise across the run in 1/24-octave bands; it leaves out the other spectra and bands of the dwells, "
+                 "the orders and the synchronous average, the cepstrum, the comparisons at equal thrust and power, the "
                  "targets (--thrust, --power) and the psychoacoustics of doc/analysis.md.</p></footer>")
     parts.append("</main></body></html>\n")
     return "".join(parts)

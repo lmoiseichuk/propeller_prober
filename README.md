@@ -72,8 +72,10 @@ Each experiment is one folder on the card: its config.json with the setup, the t
 dwell, the events, and a WAV file per dwell and microphone and one of the vibration
 ([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
 the host's analyzer turns it into report.html, which opens offline and draws thrust, power and each
-microphone's level against measured RPM beside the base, with the differences, and does the
-detailed analysis ([analysis.md](doc/analysis.md)).
+microphone's level against measured RPM beside the base, with the differences; the loudest point's
+spectra and tones against the base's at equal speed; and the noise across the run, every recorded
+window's spectrum in the order measured. The rest of the detailed analysis is design
+([analysis.md](doc/analysis.md)).
 
 ## Safety
 

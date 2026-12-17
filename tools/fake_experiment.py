@@ -12,6 +12,7 @@
     tools/fake_experiment.py out --reset-after 4 --retry-at 30   # a reset, then Retry by id in boot 2
     tools/fake_experiment.py out --room-change 4         # the silence after 4 dB louder: room_changed
     tools/fake_experiment.py out --no-closing-silence    # as a firmware before the silence after wrote
+    tools/fake_experiment.py out --tones --with-base     # the propeller's tones in each dwell, for the spectra
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
 stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays it out, the formats
@@ -41,6 +42,14 @@ has settled into it, and its mean square is exactly the sum of each sine's A² �
 filter's gain there squared: the gain is worked out from the A-weighting's coefficients
 (firmware/src/weighting.rs) in the frequency domain, never by filtering. That level less the
 position's offset, to 0.001 dB, is what points.csv gets.
+
+**The propeller's tones**, when `Setup.tones_db` asks for them (--tones): sines at the shaft's
+frequency, the blade-passing frequency, its second harmonic and the motor's electrical frequency,
+each that order of the dwell's target speed, on the window's grid as the 1 kHz tone is, at the
+level the setup gives, the same at every position and speed, before the offset. Their power is in
+the level the fake works out, so the analyzer's A-weighted level still matches the fake's own;
+their phases are fixed, so the generator's draws, and every other sine, are as without them. Off
+by default: every shape without them is as it was, to the byte.
 
 **The room** (protocol.md, Steps): after the last sweep's zero after the board disarms, waits 3 s
 idle and records the silence after, which it compares with the silence before the sweeps. The
@@ -137,6 +146,17 @@ SHUNT_VOLTS_PER_STEP = 0.000_002_5
 
 #: The positions, in points.csv's order.
 POSITIONS = ("top", "plane", "bottom")
+
+#: **The fake's propeller and motor**: two blades (config.json's `propeller.blades`) and seven pole
+#: pairs (`parameters.pole_pairs`), so the electrical speed is seven times the shaft's.
+BLADES = 2
+POLE_PAIRS = 7
+#: **The tones a dwell's recording may carry** (`Setup.tones_db`), each an order of the shaft: the
+#: shaft itself, the blade-passing frequency, its second harmonic, and the motor's electrical
+#: frequency.
+TONE_ORDERS = {"shaft": 1, "BPF": BLADES, "2×BPF": 2 * BLADES, "electrical": POLE_PAIRS}
+#: The tones' levels --tones gives, dB SPL at the nominal sensitivity, before the offset.
+TONES_DB = {"shaft": 66.0, "BPF": 76.0, "2×BPF": 70.0, "electrical": 62.0}
 
 #: **points.csv's flags in the order the crate prints them** (types.rs, `Flag::ALL`): a row's flags
 #: are sorted by it, whichever way they were added.
@@ -270,6 +290,11 @@ class Setup:
     #: means, files and telemetry are a settled dwell's, as the analyzer checks none of the four
     #: against the files.
     flags: dict = dataclasses.field(default_factory=dict)
+    #: **The propeller's tones in each dwell's recordings**, off when empty: a name of
+    #: `TONE_ORDERS` to its level in dB SPL at the nominal sensitivity, before the position's
+    #: offset, the same at every position and speed, at that order of the dwell's target speed. A
+    #: dry run turns nothing, and the silences are still: neither carries them.
+    tones_db: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -468,8 +493,7 @@ def choose_values(setup, windows):
         volts = 9.0 - 0.12 * amperes
         window.bus = round(volts / BUS_VOLTS_PER_STEP)
         window.shunt = round(amperes * 0.010 / SHUNT_VOLTS_PER_STEP)
-        pole_pairs = 7
-        window.electrical_rpm = (window.target_rpm or 0) * pole_pairs if window.kind == "dwell" else 0
+        window.electrical_rpm = (window.target_rpm or 0) * POLE_PAIRS if window.kind == "dwell" else 0
         window.esc_temperature_c = 24 + (round(amperes * 6) if window.kind == "dwell" else 0)
         base_wake = 0.120 + 0.004 * (windows.index(window) % 3)
         # The wake's pressure rises with the loading, the square of the speed; a baseline has none.
@@ -815,6 +839,8 @@ def recording_signal(setup, window, position, generator, room):
     for bin_number, amplitude in ((tone_bin, tone_amplitude), (rumble_bin, 3000.0)):
         amplitudes[bin_number] = amplitude
         spectrum[bin_number] = (frames / 2.0) * amplitude * numpy.exp(1j * generator.uniform(0.0, 2.0 * math.pi))
+    if window.kind == "dwell" and not setup.dry_run:
+        add_tones(setup, window, spectrum, amplitudes, frames)
     gains = a_weighting_gain(numpy.arange(frames // 2 + 1) * bin_hz)
     mean_square = float(numpy.sum(amplitudes ** 2 / 2.0 * gains ** 2))
     level = 10.0 * math.log10(mean_square) + NOMINAL_DB
@@ -822,6 +848,27 @@ def recording_signal(setup, window, position, generator, room):
         room[position] = {"spectrum": spectrum, "level": level}
     # Every amplitude scaled by `scale` scales the mean square by its square: + Δ dB exactly.
     return render(spectrum * scale, frames), level + change_db
+
+
+def add_tones(setup, window, spectrum, amplitudes, frames):
+    """**The propeller's tones** (`Setup.tones_db`) added to a dwell's spectrum: each a sine at its
+    order of the target speed, on the window's frequency grid as the 1 kHz tone is, the nearest
+    bin, so that it completes whole periods in the window; of amplitude A with A² ÷ 2 the level's
+    mean square in counts². Its phase is its order in radians, fixed, never the generator's: every
+    other sine stays as it is without the tones. A tone may land on a bin another sine holds: the
+    two add, and the bin's amplitude is taken from their sum, so that the level the fake works out,
+    and the A-weighted level the analyzer finds, hold whatever lands where."""
+    bin_hz = SAMPLE_RATE_HZ / frames
+    for name, level_db in setup.tones_db.items():
+        if name not in TONE_ORDERS:
+            raise ValueError(f"Setup.tones_db gives {name!r}, which is not one of {', '.join(TONE_ORDERS)}")
+        order = TONE_ORDERS[name]
+        bin_number = round(window.target_rpm / 60.0 * order / bin_hz)
+        if not 0 < bin_number < frames // 2:
+            continue
+        amplitude = math.sqrt(2.0 * 10.0 ** ((level_db - NOMINAL_DB) / 10.0))
+        spectrum[bin_number] += (frames / 2.0) * amplitude * numpy.exp(1j * float(order))
+        amplitudes[bin_number] = abs(spectrum[bin_number]) / (frames / 2.0)
 
 
 def render(spectrum, frames):
@@ -1011,7 +1058,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
     unix_ms = int((epoch - datetime.datetime(1970, 1, 1)).total_seconds() * 1000)
     propeller = None
     if setup.kind == "propeller":
-        propeller = {"id": setup.name, "diameter_mm": 100, "blades": 2, "mass_g": None, "material": "PLA",
+        propeller = {"id": setup.name, "diameter_mm": 100, "blades": BLADES, "mass_g": None, "material": "PLA",
                      "layer_strength_mpa": None, "density_g_cm3": None, "weighed_mass_g": 3.021,
                      "strength_limit_rpm": 14853.07}
     progress = {"silence_kept": "yes"}
@@ -1276,7 +1323,7 @@ def make_experiment(parent, setup=None, room=None):
     if setup.vibration:
         os.makedirs(os.path.join(folder, "vibration"))
     generator = numpy.random.default_rng(setup.seed)
-    parameters = {"pole_pairs": 7, "shunt_milliohm": 10, "telemetry_period_ms": 50,
+    parameters = {"pole_pairs": POLE_PAIRS, "shunt_milliohm": 10, "telemetry_period_ms": 50,
                   "counts_per_gram": 412.5 if setup.cell and setup.calibrated else None}
     windows = plan_windows(setup)
     choose_values(setup, windows)
@@ -1708,6 +1755,9 @@ def main(arguments=None):
     parser.add_argument("--room-change", type=float, default=0.0, metavar="DB",
                         help="the silence after this many dB louder than the silence at every microphone "
                              "(negative: quieter); past 3 dB its row is flagged room_changed")
+    levels = ", ".join(f"{name} {level:g}" for name, level in TONES_DB.items())
+    parser.add_argument("--tones", action="store_true",
+                        help=f"the propeller's tones in every dwell's recordings, dB SPL: {levels}")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args(arguments)
     # The same change at every position; a missing position would be 0 dB.
@@ -1717,7 +1767,8 @@ def main(arguments=None):
                   cell=not options.no_cell, wake=not options.no_wake, esc_telemetry=not options.no_esc_telemetry,
                   vibration=options.vibration, sweeps=options.sweeps, dwell_s=options.dwell,
                   attempt_column=options.attempt_column, zero_rule=options.zero_rule, seed=options.seed,
-                  closing_silence=not options.no_closing_silence, room_change_db=room_change_db)
+                  closing_silence=not options.no_closing_silence, room_change_db=room_change_db,
+                  tones_db=dict(TONES_DB) if options.tones else {})
     os.makedirs(options.folder, exist_ok=True)
     folders = []
     if options.with_base:

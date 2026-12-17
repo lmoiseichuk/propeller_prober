@@ -73,9 +73,13 @@ dwell, the events, and a WAV file per dwell and microphone and one of the vibrat
 ([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
 the host's analyzer turns it into report.md, for any Markdown viewer, offline, its charts in files
 beside it: thrust, power and each microphone's level against measured RPM beside the base, with
-the differences; the loudest point's spectra and tones against the base's at equal speed; and the
-noise across the run, every recorded window's spectrum in the order measured. The rest of the
-detailed analysis is design ([analysis.md](doc/analysis.md)).
+the differences; which propeller is louder at equal speed, equal thrust and equal electrical
+power, the headlines at equal thrust and at equal power joining loudness and efficiency; each
+settled point's A-weighted one-third-octave bands (both weightings in point_bands.csv), its level
+above 18 kHz and its spectrum; the loudest point's spectra and tones against the base's at equal
+speed; the noise across the run, every recorded window's spectrum in the order measured; and,
+with two experiments or more that turned, all of them drawn together. The rest of the detailed
+analysis is design ([analysis.md](doc/analysis.md)).
 
 ## Safety
 

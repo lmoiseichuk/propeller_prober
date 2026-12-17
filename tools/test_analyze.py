@@ -30,7 +30,14 @@ base's dwell within 5 % of it at the base's own speed, the strongest other peaks
 floor around them, and the noise across the run, a column per recorded window, each band the loudest
 of the spectrum's in it, blank where a file is missing, unreadable or too short, marked at each
 dwell's tones, its charts read as drawn; their outputs never a NaN or an infinity, and the files
-written before the same to the byte with them or without; the report in Markdown, report.md, every
+written before the same to the byte with them or without; the one-third-octave bands, a sine in its
+band and noise at its density, the A-weighted bands adding up to the recording's level, and the level
+above 18 kHz to the Nyquist frequency of the file's rate; each settled point's quantities the mean in
+dB of its dwells, at equal speed deltas.csv's very numbers, and each set against its base at equal
+thrust and power, never outside the base's range, a baseline at equal speed alone and a dry run not
+at all; the verdicts and the headlines, on the fake's propeller louder at equal speed but quieter at
+equal thrust; each file read once; the new sections, tables and charts, the experiments drawn
+together; the report in Markdown, report.md, every
 text from an input in it literal, by its rule on the raw text, its charts each a file of its own in
 charts/, standalone SVG or PNG with --png, safely named, each linked once and an earlier run's
 never, a base's id drawn in their legends as it is, the same bytes from two runs, the experiments
@@ -46,6 +53,7 @@ import builtins
 import copy
 import csv
 import dataclasses
+import datetime
 import decimal
 import io
 import json
@@ -1061,7 +1069,7 @@ class MissingParts(Temporary):
         analysis = analyze.analyze([made.folder])
         experiment, outcome = analysis.experiments[0]
         written, charts = analyze.write_outputs(analysis, os.path.join(self.folder, name))
-        self.assertEqual(len(written), 9)
+        self.assertEqual(len(written), 14)
         self.assertTrue(charts)
         return experiment, outcome
 
@@ -1197,7 +1205,9 @@ class ReportFolder(Temporary):
         self.assertEqual(self.status, 0)
         self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.md", "charts", "points.csv", "experiments.csv",
                                                               "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
-                                                              "loudest_spectra.csv", "analysis.json"]))
+                                                              "loudest_spectra.csv", "bands.csv", "point_bands.csv",
+                                                              "point_spectra.csv", "comparisons.csv", "verdicts.csv",
+                                                              "analysis.json"]))
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         self.assertEqual(document["analyzer"]["version"], analyze.VERSION)
@@ -1220,7 +1230,9 @@ class ReportFolder(Temporary):
         self.assertTrue(report.startswith("# Propeller analysis\n\n"))
         self.assertGreaterEqual(len(image_links(report)), 4)
         self.assertTrue(all(link.startswith("charts/") for link in image_links(report)))
-        self.assertNotIn("<", outside_code_spans(report))
+        # No HTML but the folding of the spectra per point and of a long table.
+        self.assertEqual([tag for tag in re.findall(r"<[^>]*>", outside_code_spans(report))
+                          if tag not in ("<details>", "</details>", "<summary>", "</summary>")], [])
         self.assertNotIn("http", report)
         # The operator's text is text: the description literal, its quotes as they are.
         self.assertIn(analyze.literal('a synthetic experiment, "fake", made by tools/fake_experiment.py'), report)
@@ -3572,7 +3584,7 @@ def kept_figures(test, draw, *arguments):
     open instead of writing it out, each closed when the test ends. (the figures, what `draw` returned)."""
     kept = []
 
-    def keep(figure, chart_format):
+    def keep(figure, chart_format, tight=True):
         kept.append(figure)
         test.addCleanup(analyze.pyplot.close, figure)
         return ""
@@ -4189,7 +4201,7 @@ class Acoustics(Temporary):
             data += numpy.stack([values & 0xFF, (values >> 8) & 0xFF, (values >> 16) & 0xFF], axis=1).astype(
                 numpy.uint8).tobytes()
             experiment = SimpleNamespace(files=SimpleNamespace(read=lambda name, data=data: data),
-                                         offsets_db={"bottom": 0.0})
+                                         offsets_db={"bottom": 0.0}, sound_readings={}, sound_frequencies={})
             spectrum, why = analyze.file_spectrum(experiment, "at_a_rate.wav", "bottom")
             self.assertIsNone(why)
             self.assertAlmostEqual(spectrum["band_hz"], 48_000 / 16_384, delta=0.001, msg=rate)
@@ -5098,6 +5110,1969 @@ class AcousticsCharts(Temporary):
         self.assertTrue(any(">sweep 1, attempt 2<" in content for _, content in charts.files))
 
 
+# --- the bands, the points and the comparisons (doc/analysis.md, "Acoustics" and "Comparisons and verdicts") ---
+
+#: **How close the A-weighted bands, summed by energy, come to a recording's own A-weighted level**:
+#: measured on 456 recordings of seven fake shapes, 0.033 dB at worst, +0.0006 dB on average. Welch's
+#: method averages 28 Hann windows, which leave a 5 s recording's last 2,432 samples out and weigh the
+#: rest unevenly, so the sparse "noise"'s sines a few hertz apart beat a little within them; and a
+#: tone's leakage into the bins beside it is weighted at their frequencies, not at its own: each a few
+#: hundredths of a dB. A band read as Welch's spectrum, not ÷ 1.5 bins, would be 1.76 dB high, and
+#: bands left unweighted tens of dB.
+BAND_SUM_TOLERANCE_DB = 0.05
+
+
+def band_spectrum(counts, rate_hz=48_000, offset_db=0.0):
+    """**A test's own signal as the acoustics take a file** ([`analyze.file_spectrum`]'s shape, its rate
+    among it), its windows as long in time as 16,384 samples at 48 kHz."""
+    segment = max(16, round(analyze.DWELL_SPECTRUM_SEGMENT * rate_hz / 48_000))
+    frequencies, power = analyze.welch_power(numpy.asarray(counts, dtype=float), rate_hz, segment)
+    return {"frequencies_hz": frequencies, "power": power, "levels_db": analyze.spectrum_levels(power, offset_db),
+            "band_hz": float(frequencies[1] - frequencies[0]), "offset_db": offset_db, "rate_hz": rate_hz}
+
+
+def energy_sum_db(levels):
+    """Levels in dB summed by energy: 10 lg of the sum of 10^(L/10)."""
+    return 10.0 * math.log10(sum(10.0 ** (level / 10.0) for level in levels))
+
+
+def wav_bytes(counts, rate_hz):
+    """**A 24-bit mono WAV file's bytes** with the board's header, at any rate."""
+    values = numpy.asarray(counts, dtype=numpy.int64) & 0xFFFFFF
+    return fake_experiment.wav_header(1, rate_hz, 24, len(counts)) + numpy.stack(
+        [values & 0xFF, (values >> 8) & 0xFF, (values >> 16) & 0xFF], axis=1).astype(numpy.uint8).tobytes()
+
+
+class Bands(unittest.TestCase):
+    """**The one-third-octave bands and the level above 18 kHz** (analysis.md, "Acoustics"): base
+    ten's bands; a band's power its bins' density × the bin width, a bin on an edge shared, so that a
+    sine falls in its band at its level and noise reads its density; no value above the Nyquist
+    frequency, and none where there is no power; the level above 18 kHz unweighted, to the Nyquist
+    frequency of the file's own rate."""
+
+    def test_the_edges_are_base_ten_s(self):
+        mids, edges = analyze.third_octave_bands()
+        self.assertEqual((len(mids), len(edges), len(analyze.THIRD_OCTAVE_NOMINAL)), (31, 32, 31))
+        # 1000 × 10^(x/10) for x from -17 to 13, 1 kHz the eighteenth; each edge the mid frequency ×
+        # 10^(±1/20), base ten's, never base two's 2^(±1/6), 0.04 % apart; each band's upper edge the
+        # next one's lower, to the last bit.
+        self.assertEqual(mids[17], 1000.0)
+        for number, mid in enumerate(mids.tolist()):
+            self.assertAlmostEqual(mid, 1000.0 * 10.0 ** ((number - 17) / 10.0), delta=mid * 1e-12)
+            self.assertAlmostEqual(edges[number], mid * 10.0 ** (-1.0 / 20.0), delta=mid * 1e-12)
+            self.assertAlmostEqual(edges[number + 1], mid * 10.0 ** (1.0 / 20.0), delta=mid * 1e-12)
+            # Each nominal frequency, which names a column, within 2 % of its exact one.
+            self.assertLess(abs(float(analyze.THIRD_OCTAVE_NOMINAL[number]) / mid - 1.0), 0.02, number)
+        self.assertEqual((round(edges[0], 4), round(edges[-1], 2)), (17.7828, 22387.21))
+        self.assertEqual(analyze.band_columns()[:3] + analyze.band_columns()[-2:],
+                         ["z_20", "z_25", "z_31.5", "a_16000", "a_20000"])
+        # The bands narrower than three of the spectrum's 2.93 Hz bands, which the captions name.
+        self.assertEqual(analyze.rough_bands(48_000 / 16_384), ["20", "25", "31.5"])
+
+    def test_a_sine_falls_in_its_band_within_0_2_db(self):
+        # A 70 dB sine at a band's mid frequency, and three and a half bins inside either edge: its
+        # band reads 70 dB within 0.2 dB, its neighbours tens of dB below. Read as Welch's spectrum
+        # scales it, its power ÷ 1.5 bins left out, it would read 1.76 dB high.
+        mids, edges = analyze.third_octave_bands()
+        bin_hz = 48_000 / analyze.DWELL_SPECTRUM_SEGMENT
+        for band in (10, 17, 25):
+            for frequency in (mids[band], edges[band] + 3.5 * bin_hz, edges[band + 1] - 3.5 * bin_hz):
+                unweighted, _, _ = analyze.window_bands(band_spectrum(sine_at(frequency, 70.0)))
+                self.assertLess(abs(unweighted[band] - 70.0), 0.2, frequency)
+                self.assertLess(max(unweighted[band - 1], unweighted[band + 1]), 50.0, frequency)
+        # On an edge, its bins shared between the two bands, which add up, by energy, to it.
+        for band in (12, 20):
+            unweighted, _, _ = analyze.window_bands(band_spectrum(sine_at(edges[band], 70.0)))
+            self.assertLess(max(unweighted[band - 1], unweighted[band]), 68.0)
+            self.assertLess(abs(energy_sum_db([unweighted[band - 1], unweighted[band]]) - 70.0), 0.2)
+
+    def test_noise_of_a_known_density_reads_its_band_levels(self):
+        # White noise of 2,000 counts RMS from 0 to 24 kHz, its density its mean square ÷ 24,000 Hz:
+        # each band from 1 kHz reads that density × its width within 0.3 dB, and the bands from 200 Hz
+        # on average within 0.1 dB, as Welch's 28 windows leave each band a little scatter, the more
+        # the narrower it is. The spectrum's scaling would read noise 1.76 dB high.
+        _, edges = analyze.third_octave_bands()
+        for seed in (91, 92, 93):
+            noise = coloured_noise(5.0, 0.0, 2000.0, seed)
+            unweighted, _, _ = analyze.window_bands(band_spectrum(noise))
+            density = float(numpy.mean(noise ** 2)) / 24_000.0
+            deviations = []
+            for band in range(10, 31):
+                expected = 10.0 * math.log10(density * (edges[band + 1] - edges[band])) + analyze.NOMINAL_DB
+                deviations.append(unweighted[band] - expected)
+                if band >= 17:
+                    self.assertLess(abs(unweighted[band] - expected), 0.3, (seed, band))
+            self.assertLess(abs(sum(deviations) / len(deviations)), 0.1, seed)
+
+    def test_the_a_weighted_bands_weigh_each_bin_by_the_board_s_filter(self):
+        # A 70 dB sine at 100 Hz, 1 kHz, 10 kHz and 20 kHz: its A-weighted band reads 70 dB less the
+        # board's weighting at its frequency, the unweighted one 70 dB. At 20 kHz the board's filter
+        # and IEC 61672-1's curve stand 0.75 dB apart, -8.60 against -9.35 dB: the band is the board's.
+        sections, gain = analyze.board_a_weighting()
+        for frequency in (100.0, 1000.0, 10_000.0, 20_000.0):
+            _, response = signal.sosfreqz(sections, worN=[frequency], fs=48_000)
+            weighting_db = 20.0 * math.log10(abs(response[0]) * gain)
+            unweighted, weighted, _ = analyze.window_bands(band_spectrum(sine_at(frequency, 70.0)))
+            band = int(numpy.argmax(unweighted))
+            self.assertLess(abs(weighted[band] - (70.0 + weighting_db)), 0.05, frequency)
+        self.assertLess(weighting_db, -8.0)
+        # A file at 44.1 kHz, weighted by IEC 61672-1's filter for that rate, its dB(A)'s: its 20 kHz
+        # band reaches past 22.05 kHz and has no value, so the loudest band is the one with a value.
+        sections, gain = analyze.other_rate_a_weighting(44_100)
+        for frequency in (100.0, 16_000.0):
+            _, response = signal.sosfreqz(sections, worN=[frequency], fs=44_100)
+            weighting_db = 20.0 * math.log10(abs(response[0]) * gain)
+            unweighted, weighted, _ = analyze.window_bands(band_spectrum(sine_at(frequency, 70.0, rate_hz=44_100),
+                                                                         44_100))
+            band = int(numpy.nanargmax(unweighted))
+            self.assertLess(abs(weighted[band] - (70.0 + weighting_db)), 0.05, frequency)
+
+    def test_a_file_of_one_value_has_no_level(self):
+        # A microphone stuck at one count, or at -1 as a data line held high leaves it, or at full
+        # scale: no level, weighted or not, as the board calls it not live, never the A-weighting's
+        # rounding read as -230 to -380 dB.
+        for value in (1234, -1, 2 ** 23 - 1, 0):
+            levels = analyze.sound_levels(numpy.full(240_000, value, dtype=numpy.int64))
+            self.assertEqual((levels["a_weighted_db"], levels["unweighted_db"]), (None, None), value)
+        # One count apart anywhere, and the file has its levels.
+        counts = numpy.full(240_000, 1234, dtype=numpy.int64)
+        counts[1000] += 1
+        levels = analyze.sound_levels(counts)
+        self.assertIsNotNone(levels["unweighted_db"])
+        self.assertIsNotNone(levels["a_weighted_db"])
+
+    def test_bands_above_the_nyquist_frequency_have_no_value(self):
+        # A band reaching past the file's Nyquist frequency holds only a part of it: no value, NaN, an
+        # empty cell; at 44.1 kHz the 20 kHz band, to 22.4 kHz; at 16 kHz every band from 8 kHz.
+        for rate, valued in ((48_000, 31), (44_100, 30), (32_000, 29), (16_000, 26)):
+            noise = coloured_noise(2.0, 0.0, 200.0, 4, rate_hz=rate)
+            unweighted, weighted, _ = analyze.window_bands(band_spectrum(noise, rate))
+            self.assertEqual(int(numpy.sum(numpy.isfinite(unweighted))), valued, rate)
+            self.assertEqual(int(numpy.sum(numpy.isfinite(weighted))), valued, rate)
+            self.assertEqual(analyze.band_cells(unweighted)[valued:], [""] * (31 - valued))
+
+    def test_every_band_at_once_as_each_band_alone(self):
+        # The bands' powers from one cumulative sum, each band the difference of its edges', as
+        # band_power takes a band alone: a bin straddling an edge shared in proportion, nothing past
+        # the last bin; at 48 kHz and at 44.1 kHz, quiet bands of 10⁻¹² counts² beside loud ones.
+        _, edges = analyze.third_octave_bands()
+        generator = numpy.random.default_rng(4)
+        for count, bin_hz in ((8_193, 48_000 / 16_384), (7_527, 44_100 / 15_053), (300, 48_000 / 16_384)):
+            power = generator.uniform(0.0, 1e6, count) * (generator.uniform(0.0, 1.0, count) > 0.3)
+            power[-50:] *= 1e-12
+            together = analyze.band_powers(power, bin_hz, edges)
+            for band in range(31):
+                alone = analyze.band_power(power, bin_hz, edges[band], edges[band + 1])
+                self.assertLessEqual(abs(together[band] - alone), 1e-12 * max(alone, 1e-300), band)
+        # A bin's share: a rectangle one bin wide about its frequency, half of bin 4 below 4 bins.
+        self.assertEqual(analyze.band_power(numpy.ones(10), 1.0, 0.0, 4.0), 4.0)
+        self.assertEqual(analyze.band_power(numpy.ones(10), 1.0, 3.75, 4.25), 0.5)
+        self.assertEqual(analyze.band_power(numpy.ones(10), 1.0, 20.0, 30.0), 0.0)
+
+    def test_a_band_with_no_power_is_an_empty_cell(self):
+        # A recording of zeros: every band minus infinity, drawn at the floor, written as no value;
+        # no level above 18 kHz.
+        unweighted, weighted, above = analyze.window_bands(band_spectrum(numpy.zeros(48_000)))
+        self.assertTrue(numpy.all(numpy.isneginf(unweighted)) and numpy.all(numpy.isneginf(weighted)))
+        self.assertIsNone(above)
+        self.assertEqual(analyze.band_cells(weighted), [""] * 31)
+        self.assertEqual(analyze.band_cells(None), [""] * 31)
+
+    def test_a_19_5_khz_tone_is_counted_and_one_at_17_khz_is_not(self):
+        # A 60 dB tone over a floor of 2 counts RMS: at 19.5 kHz the level above 18 kHz is the tone's,
+        # unweighted, where dB(A) would weigh it 8 dB down; at 17 kHz it is the floor's alone.
+        floor = coloured_noise(5.0, 0.0, 2.0, 5)
+        _, _, above = analyze.window_bands(band_spectrum(floor + sine_at(19_500.0, 60.0)))
+        self.assertLess(abs(above - 60.0), 0.05)
+        _, _, below = analyze.window_bands(band_spectrum(floor + sine_at(17_000.0, 60.0)))
+        self.assertLess(below, -10.0)
+        # Less the position's offset, as every level is.
+        _, _, offset = analyze.window_bands(band_spectrum(floor + sine_at(19_500.0, 60.0), offset_db=0.4))
+        self.assertAlmostEqual(offset, above - 0.4, delta=1e-9)
+
+    def test_a_44_1_khz_file_runs_to_22_05_khz(self):
+        # Read as the analyzer reads a file at 44,100 a second: windows of 15,053 samples, their last
+        # band reaching 22.05 kHz, the file's Nyquist frequency; a tone at 21.9 kHz counted whole above
+        # 18 kHz. At 48 kHz the same level runs to 24 kHz.
+        for rate, frequency in ((44_100, 21_900.0), (48_000, 23_800.0)):
+            counts = numpy.round(sine_at(frequency, 60.0, rate_hz=rate) + coloured_noise(5.0, 0.0, 2.0, 7, rate_hz=rate))
+            data = wav_bytes(counts, rate)
+            experiment = SimpleNamespace(files=SimpleNamespace(read=lambda name, data=data: data),
+                                         offsets_db={"bottom": 0.0}, sound_readings={}, sound_frequencies={})
+            spectrum, why = analyze.file_spectrum(experiment, "at_a_rate.wav", "bottom")
+            self.assertIsNone(why)
+            self.assertEqual(spectrum["rate_hz"], rate)
+            top = float(spectrum["frequencies_hz"][-1]) + spectrum["band_hz"] / 2.0
+            self.assertLess(abs(top - rate / 2.0), spectrum["band_hz"], rate)
+            _, _, above = analyze.window_bands(spectrum)
+            self.assertLess(abs(above - 60.0), 0.05, rate)
+
+
+class ComparisonVerdicts(unittest.TestCase):
+    """**The verdicts and the headlines** (analysis.md, "Comparisons and verdicts"): no difference
+    beyond the sweeps' scatter, louder, quieter or mixed; every headline at equal thrust and at equal
+    power; with one sweep, no scatter to judge by."""
+
+    def test_louder_quieter_mixed_and_no_difference(self):
+        # (x, delta, scatter there) at each point.
+        within = analyze.comparison_verdict([(1.0, 0.5, 1.0), (2.0, -0.8, 1.0), (3.0, 1.0, 1.0)], 2)
+        self.assertEqual(within["sign"], "within")
+        self.assertEqual(analyze.level_verdict_words(within), "no difference beyond the sweeps' scatter")
+        # One delta past its scatter: the signs decide, here every one above 0.
+        louder = analyze.comparison_verdict([(1.0, 0.5, 1.0), (2.0, 1.5, 1.0)], 2)
+        self.assertEqual((louder["sign"], analyze.level_verdict_words(louder)), ("above", "louder"))
+        quieter = analyze.comparison_verdict([(1.0, -0.5, 0.1), (2.0, -1.5, 0.1)], 2)
+        self.assertEqual((quieter["sign"], analyze.level_verdict_words(quieter)), ("below", "quieter"))
+        mixed = analyze.comparison_verdict([(1.0, -0.4, 0.1), (2.0, 0.6, 0.1), (5.0, 0.2, 0.1)], 2)
+        self.assertEqual(analyze.level_verdict_words(mixed), "mixed, from -0.40 to +0.60 dB")
+        self.assertEqual((mixed["points"], mixed["x_low"], mixed["x_high"]), (3, 1.0, 5.0))
+        self.assertAlmostEqual(mixed["mean_delta"], 0.4 / 3.0, delta=1e-12)
+        self.assertEqual((mixed["least_delta"], mixed["greatest_delta"]), (-0.4, 0.6))
+        # The scatter unknown at one point, a point one sweep measured: never no difference, and said.
+        unknown = analyze.comparison_verdict([(1.0, 0.1, None), (2.0, 0.2, 1.0)], 2)
+        self.assertEqual(analyze.level_verdict_words(unknown), "louder; the sweeps' scatter is not known at every point")
+        # A loud one, its scatter wider: no difference.
+        self.assertEqual(analyze.comparison_verdict([(1.0, 3.0, 3.5)], 2)["sign"], "within")
+        # A delta exactly as wide as the scatter lies within it.
+        self.assertEqual(analyze.comparison_verdict([(1.0, -0.5, 0.5)], 2)["sign"], "within")
+        # The range a verdict of one sign names runs from the delta nearest 0 to the furthest.
+        self.assertEqual((quieter["nearest_delta"], quieter["furthest_delta"]), (-0.5, -1.5))
+        self.assertIsNone(analyze.comparison_verdict([], 2))
+        self.assertEqual(analyze.level_verdict_words(None), "not compared: no point lies within the base's range")
+
+    def test_the_scatter_at_a_point_is_the_larger_of_the_experiment_s_and_its_base_s(self):
+        # (target, x, value, scatter, sweeps): the experiment's point between the base's two, its
+        # scatter there the largest of its own and theirs; unknown where any is.
+        base = [(1, 10.0, 60.0, 0.5, 2), (2, 20.0, 70.0, 0.2, 2)]
+        for own, theirs, expected in ((0.1, base, 0.5), (0.9, base, 0.9), (None, base, None),
+                                      (0.1, [base[0], (2, 20.0, 70.0, None, 1)], None)):
+            rows, entries, sweeps = analyze.compare_points([(5, 15.0, 66.0, own, 2)], theirs, False)
+            self.assertEqual((rows[0]["base_value"], rows[0]["delta"]), (65.0, 1.0))
+            self.assertEqual(entries, [(15.0, 1.0, expected)])
+        # A load's percentage, of the base value's size; none of a level's.
+        rows, _, _ = analyze.compare_points([(5, 15.0, 66.0, None, 1)], base, True)
+        self.assertAlmostEqual(rows[0]["delta_percent"], 100.0 / 65.0, delta=1e-12)
+        rows, _, _ = analyze.compare_points([(5, 25.0, 66.0, None, 1)], base, True)
+        self.assertEqual((rows[0]["note"], rows[0]["delta"], rows[0]["delta_percent"]), ("no_base", None, None))
+
+    def test_the_base_s_point_nearest_in_speed_within_5_percent(self):
+        # Beside each point's spectrum, the base's point nearest in speed: 350 RPM from 7,000 is 5 %,
+        # accepted; 351 is not; a tie the first in the base's speed order; none without a speed.
+        def points(*speeds):
+            return [{"rpm": speed, "target_rpm": number} for number, speed in enumerate(speeds)]
+
+        matched = analyze.nearest_base_points(points(7000.0, 7000.0, 7000.0, None),
+                                              points(6650.0, 7400.0))
+        self.assertEqual(matched[0]["rpm"], 6650.0)
+        self.assertIsNone(matched[3])
+        self.assertIsNone(analyze.nearest_base_points(points(7000.0), points(6649.0))[0])
+        self.assertEqual(analyze.nearest_base_points(points(7000.0), points(7100.0, 6900.0))[0]["rpm"], 7100.0)
+        self.assertIsNone(analyze.nearest_base_points(points(7000.0), points(None))[0])
+
+    def test_the_one_sweep_words(self):
+        verdict = analyze.comparison_verdict([(1.0, 0.5, None), (2.0, 0.7, None)], 1)
+        self.assertEqual(analyze.level_verdict_words(verdict), "louder; one sweep, no scatter to judge by")
+        comparison = self.comparison("thrust_g", verdict, self.load("above"))
+        self.assertTrue(analyze.headline_words(comparison, "thrust_g")["words"].endswith(
+            " With one sweep, there is no scatter to judge by."))
+
+    @staticmethod
+    def load(sign, mean=9.8):
+        """A load's verdicts, in its unit and in %, of `sign`."""
+        unit = {"sign": sign, "points": 2, "scatter_known": True, "one_sweep": False}
+        deltas = {"above": (7.1, 12.0), "below": (-7.1, -12.0), "mixed": (-3.0, 4.0), "within": (-0.5, 0.5)}[sign]
+        percent = {"sign": sign, "points": 2, "x_low": 1.0, "x_high": 2.0, "mean_delta": mean if sign == "above"
+                   else -mean, "least_delta": min(deltas), "greatest_delta": max(deltas), "nearest_delta": deltas[0],
+                   "furthest_delta": deltas[1], "scatter_known": True, "one_sweep": False}
+        return {"verdict": unit, "percent": percent}
+
+    @staticmethod
+    def loudness(sign):
+        """The microphones' mean's A-weighted verdict of `sign`, over 6.8 to 24.5 g at four points."""
+        deltas = {"above": (0.9, 2.4), "below": (-0.9, -2.4), "mixed": (-0.4, 0.6), "within": (-0.2, 0.3)}[sign]
+        return {"sign": sign, "points": 4, "x_low": 6.8, "x_high": 24.5, "mean_delta": 1.6 if sign == "above" else -1.6,
+                "least_delta": min(deltas), "greatest_delta": max(deltas), "nearest_delta": deltas[0],
+                "furthest_delta": deltas[1], "scatter_known": True, "one_sweep": False}
+
+    @staticmethod
+    def comparison(axis, loud, load):
+        """A comparison holding an axis's loudness verdict and its load's, the power's at equal thrust and
+        the thrust's at equal power."""
+        quantity = "power_w" if axis == "thrust_g" else "thrust_g"
+        return {"verdicts": [{"axis": axis, "quantity": "a_weighted_db", "position": analyze.MEAN_POSITION,
+                              "verdict": loud}],
+                "loads": [dict(load, axis=axis, quantity=quantity)]}
+
+    def test_each_headline_at_equal_thrust_and_at_equal_power(self):
+        # At equal thrust with the power, less of it more efficient; at equal power with the thrust.
+        cases = {("thrust_g", "below", "below"): "quieter and more efficient",
+                 ("thrust_g", "above", "below"): "louder but more efficient",
+                 ("thrust_g", "below", "above"): "quieter but less efficient",
+                 ("thrust_g", "above", "above"): "louder and less efficient",
+                 ("power_w", "below", "above"): "quieter and stronger",
+                 ("power_w", "above", "above"): "louder but stronger",
+                 ("power_w", "below", "below"): "quieter but weaker",
+                 ("power_w", "above", "below"): "louder and weaker",
+                 # A mixed side, or one within the scatter, said as it is.
+                 ("thrust_g", "mixed", "below"): "mixed in loudness, and more efficient",
+                 ("thrust_g", "below", "within"): "quieter, and as efficient within the sweeps' scatter",
+                 ("power_w", "within", "mixed"): "no louder or quieter beyond the sweeps' scatter, and mixed in thrust"}
+        for (axis, loud, load), words in cases.items():
+            headline = analyze.headline_words(self.comparison(axis, self.loudness(loud), self.load(load)), axis)
+            self.assertTrue(headline["words"].endswith(f": {words}."), (axis, loud, load, headline["words"]))
+        # The example: quieter on the mean, more power.
+        headline = analyze.headline_words(self.comparison("thrust_g", self.loudness("below"), self.load("above")),
+                                          "thrust_g")
+        self.assertEqual(headline["words"], "At equal thrust (6.8 to 24.5 g, 4 points): 1.6 dB(A) quieter on the "
+                                            "microphones' mean (from -0.9 to -2.4), and 9.8 % more electrical power "
+                                            "(from +7.1 to +12.0 %): quieter but less efficient.")
+        self.assertEqual(headline["short"], "-1.6 dB(A), +9.8 % W")
+        self.assertEqual(headline["above_18khz"], "Above 18 kHz: not compared, as no level there lies within the base's "
+                                                  "range.")
+        # At equal power, the short headline is the table's at equal thrust alone.
+        self.assertIsNone(analyze.headline_words(self.comparison("power_w", self.loudness("below"), self.load("above")),
+                                                 "power_w")["short"])
+
+    def test_a_delta_of_0_and_deltas_all_0(self):
+        # A delta of exactly 0 is neither above 0 nor below it: beside others above 0 the verdict is
+        # mixed, never louder; beside others below, never quieter.
+        self.assertEqual(analyze.comparison_verdict([(1.0, 0.0, None), (2.0, 0.5, None)], 2)["sign"], "mixed")
+        self.assertEqual(analyze.comparison_verdict([(1.0, 0.0, None), (2.0, -0.5, None)], 2)["sign"], "mixed")
+        # Every delta exactly 0, as two runs alike to a converter's last step make a load: the same,
+        # whatever the scatter, and said so, never mixed from +0.00 to +0.00.
+        same = analyze.comparison_verdict([(1.0, 0.0, None), (2.0, 0.0, None)], 1)
+        self.assertEqual(same["sign"], "same")
+        self.assertEqual(analyze.comparison_verdict([(1.0, 0.0, 0.3)], 2)["sign"], "same")
+        self.assertEqual(analyze.level_verdict_words(same), "the same at every point")
+        self.assertEqual(analyze.loudness_words(same), "the same on the microphones' mean at every point")
+        self.assertEqual(analyze.load_words({"verdict": same, "percent": same}, "power_w"),
+                         "the same electrical power at every point")
+        self.assertEqual(analyze.above_hearing_words(same), "Above 18 kHz: the same at every point.")
+
+    @staticmethod
+    def verdict(sign, mean, near, far, least=None, greatest=None, points=4):
+        """A verdict of `sign` with its numbers, as comparison_verdict gives one."""
+        return {"sign": sign, "points": points, "x_low": 6.8, "x_high": 24.5, "mean_delta": mean, "nearest_delta": near,
+                "furthest_delta": far, "least_delta": min(near, far) if least is None else least,
+                "greatest_delta": max(near, far) if greatest is None else greatest, "scatter_known": True,
+                "one_sweep": False}
+
+    def test_the_words_in_full(self):
+        # Each branch of the headline's words, whole: louder and quieter from the delta nearest 0 to
+        # the furthest; mixed from the least to the greatest, to a hundredth, as the verdicts' table;
+        # within the scatter with the mean.
+        loud = {sign: self.loudness(sign) for sign in ("above", "below", "mixed", "within")}
+        self.assertEqual(analyze.loudness_words(loud["above"]),
+                         "1.6 dB(A) louder on the microphones' mean (from +0.9 to +2.4)")
+        self.assertEqual(analyze.loudness_words(loud["below"]),
+                         "1.6 dB(A) quieter on the microphones' mean (from -0.9 to -2.4)")
+        self.assertEqual(analyze.loudness_words(loud["mixed"]),
+                         "mixed on the microphones' mean, from -0.40 to +0.60 dB(A), -1.6 on average")
+        self.assertEqual(analyze.loudness_words(loud["within"]),
+                         "no louder or quieter on the microphones' mean beyond the sweeps' scatter, -1.6 dB(A) on "
+                         "average")
+        self.assertEqual(analyze.load_words(self.load("above"), "power_w"),
+                         "9.8 % more electrical power (from +7.1 to +12.0 %)")
+        self.assertEqual(analyze.load_words(self.load("below"), "power_w"),
+                         "9.8 % less electrical power (from -7.1 to -12.0 %)")
+        self.assertEqual(analyze.load_words(self.load("mixed"), "thrust_g"), "thrust mixed, from -3.00 to +4.00 %")
+        self.assertEqual(analyze.load_words(self.load("within"), "thrust_g"),
+                         "thrust within the sweeps' scatter, -9.8 % on average")
+        self.assertEqual(analyze.load_words(None, "thrust_g"), "no thrust to compare")
+        self.assertEqual(analyze.above_hearing_words(loud["above"]),
+                         "Above 18 kHz: louder by 1.6 dB (from +0.9 to +2.4).")
+        self.assertEqual(analyze.above_hearing_words(loud["below"]),
+                         "Above 18 kHz: quieter by 1.6 dB (from -0.9 to -2.4).")
+        self.assertEqual(analyze.above_hearing_words(loud["mixed"]),
+                         "Above 18 kHz: mixed, from -0.40 to +0.60 dB, -1.6 on average.")
+        self.assertEqual(analyze.above_hearing_words(loud["within"]),
+                         "Above 18 kHz: no difference beyond the sweeps' scatter, -1.6 dB on average.")
+        self.assertEqual(analyze.above_hearing_words(None, "the base has no level at this microphone"),
+                         "Above 18 kHz: not compared, as the base has no level at this microphone.")
+
+    def test_no_small_delta_reads_minus_0_0(self):
+        # A tenth, or a hundredth where a tenth would read 0.0; 0 unsigned; a mixed range to a
+        # hundredth; a thousands separator in a share of a near-nothing.
+        small = self.verdict("below", -0.04, -0.03, -0.12)
+        self.assertEqual(analyze.loudness_words(small),
+                         "0.04 dB(A) quieter on the microphones' mean (from -0.03 to -0.12)")
+        self.assertEqual(analyze.loudness_words(self.verdict("below", -0.07, -0.03, -0.12)),
+                         "0.1 dB(A) quieter on the microphones' mean (from -0.03 to -0.12)")
+        tiny = self.verdict("mixed", 0.004, 0.002, -0.04, least=-0.04, greatest=0.02)
+        self.assertEqual(analyze.above_hearing_words(tiny),
+                         "Above 18 kHz: mixed, from -0.04 to +0.02 dB, 0.00 on average.")
+        self.assertEqual(analyze.loudness_words(self.verdict("within", -0.04, -0.01, -0.06)),
+                         "no louder or quieter on the microphones' mean beyond the sweeps' scatter, -0.04 dB(A) on "
+                         "average")
+        self.assertEqual(analyze.signed_words(-0.0001), "0.00")
+        self.assertEqual(analyze.signed_words(-0.04), "-0.04")
+        self.assertEqual(analyze.signed_words(0.06), "+0.1")
+        self.assertEqual(analyze.size_words(-0.04), "0.04")
+        self.assertEqual(analyze.range_words(-0.04, -2.4), "from -0.04 to -2.40")
+        thousands = self.verdict("above", 12126.1, 7390.1, 17499.3)
+        self.assertEqual(analyze.load_words({"verdict": thousands, "percent": thousands}, "thrust_g"),
+                         "12,126.1 % more thrust (from +7,390.1 to +17,499.3 %)")
+        # In the load's own unit, as against a baseline.
+        grams = {"verdict": self.verdict("above", 13.04, 8.21, 20.1), "percent": thousands}
+        self.assertEqual(analyze.load_words(grams, "thrust_g", in_units=True),
+                         "13.0 g more thrust (from +8.2 to +20.1 g)")
+        self.assertEqual(analyze.shown_delta(-0.004, 2), "0.00")
+        self.assertEqual(analyze.shown_delta(-0.04, 2), "-0.04")
+
+    def test_every_pair_of_judgements(self):
+        # Loudness and the load's verdict, each of their signs, on both axes: the four joined, the
+        # rest each side said as it is.
+        loudness = {"above": "louder", "below": "quieter", "mixed": "mixed in loudness",
+                    "within": "no louder or quieter beyond the sweeps' scatter", "same": "as loud"}
+        sides = {"thrust_g": {"above": "less efficient", "below": "more efficient", "mixed": "mixed in efficiency",
+                              "within": "as efficient within the sweeps' scatter", "same": "as efficient",
+                              None: "nothing to weigh it against"},
+                 "power_w": {"above": "stronger", "below": "weaker", "mixed": "mixed in thrust",
+                             "within": "as strong within the sweeps' scatter", "same": "as strong",
+                             None: "nothing to weigh it against"}}
+        joined = {("thrust_g", "below", "below"): "quieter and more efficient",
+                  ("thrust_g", "above", "below"): "louder but more efficient",
+                  ("thrust_g", "below", "above"): "quieter but less efficient",
+                  ("thrust_g", "above", "above"): "louder and less efficient",
+                  ("power_w", "below", "above"): "quieter and stronger",
+                  ("power_w", "above", "above"): "louder but stronger",
+                  ("power_w", "below", "below"): "quieter but weaker",
+                  ("power_w", "above", "below"): "louder and weaker"}
+        for axis in ("thrust_g", "power_w"):
+            for loud_sign in loudness:
+                for load_sign in sides[axis]:
+                    entry = None if load_sign is None else {"verdict": {"sign": load_sign}}
+                    expected = joined.get((axis, loud_sign, load_sign),
+                                          f"{loudness[loud_sign]}, and {sides[axis][load_sign]}")
+                    self.assertEqual(analyze.judgement_words({"sign": loud_sign}, entry, axis), expected,
+                                     (axis, loud_sign, load_sign))
+
+    def test_one_point_and_no_load(self):
+        # One point, said as one; at equal thrust with no power verdict, the headline says so, and the
+        # experiments table's short one is none.
+        one = self.verdict("below", -1.6, -1.6, -1.6, points=1)
+        headline = analyze.headline_words(self.comparison("thrust_g", one, self.load("above")), "thrust_g")
+        self.assertTrue(headline["words"].startswith("At equal thrust (6.8 to 24.5 g, 1 point): "), headline["words"])
+        comparison = {"verdicts": [{"axis": "thrust_g", "quantity": "a_weighted_db", "position": analyze.MEAN_POSITION,
+                                    "verdict": self.loudness("below")}], "loads": []}
+        headline = analyze.headline_words(comparison, "thrust_g")
+        self.assertEqual(headline["words"], "At equal thrust (6.8 to 24.5 g, 4 points): 1.6 dB(A) quieter on the "
+                                            "microphones' mean (from -0.9 to -2.4), and no electrical power to compare: "
+                                            "quieter, and nothing to weigh it against.")
+        self.assertIsNone(headline["short"])
+        # Against a baseline, at equal speed, the loads in their own units.
+        speeds = dict(self.loudness("above"), x_low=3000.0, x_high=7000.0, points=9)
+        baseline = {"baseline": True, "verdicts": [{"axis": "rpm", "quantity": "a_weighted_db",
+                                                    "position": analyze.MEAN_POSITION, "verdict": speeds}],
+                    "loads": [{"axis": "rpm", "quantity": "thrust_g", "verdict": self.verdict("above", 13.0, 8.2, 20.1),
+                               "percent": self.verdict("above", 12126.1, 7390.1, 17499.3)},
+                              {"axis": "rpm", "quantity": "power_w", "verdict": self.verdict("above", 5.1, 3.0, 7.2),
+                               "percent": self.verdict("above", 625.0, 161.9, 1192.1)}]}
+        self.assertEqual(analyze.headline_words(baseline, "rpm")["words"],
+                         "At equal speed (3,000 to 7,000 RPM, 9 points): 1.6 dB(A) louder on the microphones' mean "
+                         "(from +0.9 to +2.4), 13.0 g more thrust (from +8.2 to +20.1 g) and 5.1 W more electrical power "
+                         "(from +3.0 to +7.2 W).")
+        # Not compared, the reason found; without a mean at all, the comparison's.
+        missing = {"verdicts": [{"axis": "thrust_g", "quantity": "a_weighted_db", "position": analyze.MEAN_POSITION,
+                                 "verdict": None, "why": "this experiment has no settled point with a thrust"}],
+                   "loads": [], "mean_why": None}
+        self.assertEqual(analyze.headline_words(missing, "thrust_g")["words"],
+                         "At equal thrust: not compared, as this experiment has no settled point with a thrust.")
+        disjoint = {"verdicts": [], "loads": [], "mean_why": "the two have no microphone in common"}
+        headline = analyze.headline_words(disjoint, "power_w")
+        self.assertEqual(headline["words"], "At equal electrical power: not compared, as the two have no microphone in "
+                                            "common.")
+        self.assertEqual(headline["above_18khz"], "Above 18 kHz: not compared, as the two have no microphone in common.")
+
+    def test_drawn_base_and_the_nearest_point(self):
+        # A chart draws the base only where the two are compared along its axis; without a comparison,
+        # one not made, or another axis, none.
+        base = SimpleNamespace(id="base")
+        self.assertIsNone(analyze.drawn_base({}, "rpm", base))
+        self.assertIsNone(analyze.drawn_base({"comparison": {"compared": False, "axes": []}}, "rpm", base))
+        self.assertIsNone(analyze.drawn_base({"comparison": {"compared": True, "axes": ["rpm"]}}, "thrust_g", base))
+        self.assertIsNone(analyze.drawn_base({"comparison": {"compared": True, "axes": ["rpm"]}}, "rpm", None))
+        self.assertIs(analyze.drawn_base({"comparison": {"compared": True, "axes": ["rpm"]}}, "rpm", base), base)
+
+        def points(*speeds):
+            return [{"rpm": speed, "target_rpm": number} for number, speed in enumerate(speeds)]
+
+        # A base point without a speed passed over, the nearest after it still found; none at a speed
+        # of 0, whose 5 % is nothing.
+        self.assertEqual(analyze.nearest_base_points(points(7000.0), points(None, 7000.0))[0]["rpm"], 7000.0)
+        self.assertIsNone(analyze.nearest_base_points(points(0.0), points(0.0))[0])
+
+    def test_a_base_of_0_or_below_and_the_sweeps_counted(self):
+        # A base value of exactly 0 has no percentage, its delta all the same; a pushing base's
+        # percentage is of its size, so that pushing less than it is more.
+        rows, _, _ = analyze.compare_points([(5, 15.0, 1.0, None, 1)],
+                                            [(1, 10.0, 0.0, None, 1), (2, 20.0, 0.0, None, 1)], True)
+        self.assertEqual((rows[0]["delta"], rows[0]["delta_percent"]), (1.0, None))
+        rows, _, _ = analyze.compare_points([(5, 15.0, -1.0, None, 1)], [(1, 10.0, -2.0, None, 1),
+                                                                         (2, 20.0, -4.0, None, 1)], True)
+        self.assertAlmostEqual(rows[0]["delta_percent"], 200.0 / 3.0, delta=1e-12)
+        # The sweeps a point is judged by: the fewest of the point's and the base's two neighbours'.
+        base = [(1, 10.0, 60.0, 0.5, 2), (2, 20.0, 70.0, 0.2, 2)]
+        self.assertEqual(analyze.compare_points([(5, 15.0, 66.0, None, 1)], base, False)[2], 1)
+        self.assertEqual(analyze.compare_points([(5, 15.0, 66.0, None, 2)], base, False)[2], 2)
+        for number in range(2):
+            one_sweep = list(base)
+            one_sweep[number] = base[number][:3] + (None, 1)
+            self.assertEqual(analyze.compare_points([(5, 15.0, 66.0, 0.1, 2)], one_sweep, False)[2], 1, number)
+
+    def test_a_base_whose_thrust_turns_back(self):
+        # A base whose thrust falls between its 5,500 and 7,000 RPM points, as a blade flexing at the
+        # top of its sweep makes it: walked in the order of its targets, a thrust two stretches hold
+        # has no base value; one a single stretch holds is interpolated along that stretch, never
+        # between two points far apart in speed, as points sorted by their thrust would be.
+        base = [(5000.0, 12.317, 72.799, None, 2), (7000.0, 13.795, 76.591, None, 2),
+                (5500.0, 14.909, 73.813, None, 2)]
+        walked = sorted(base, key=lambda point: point[0])
+        # 13.55 g lies on the base's rising stretch alone, from 5,000 to 5,500 RPM; sorted by thrust,
+        # the pair would be its 5,000 and 7,000 RPM points, 3.2 dB higher.
+        value, below, above, turned = analyze.interpolation_along(walked, 13.55)
+        self.assertEqual((below[0], above[0], turned), (5000.0, 5500.0, False))
+        self.assertAlmostEqual(value, 72.799 + (13.55 - 12.317) / (14.909 - 12.317) * (73.813 - 72.799), delta=1e-12)
+        self.assertAlmostEqual(analyze.interpolation(base, 13.55)[0], 75.962, delta=0.001)
+        # From 13.795 to 14.909 g, two stretches hold it, 5,000 to 5,500 and 5,500 to 7,000 RPM: none;
+        # at the turn itself, 14.909 g, the two meet at one point, its own value.
+        self.assertEqual(analyze.interpolation_along(walked, 14.0), (None, None, None, True))
+        self.assertAlmostEqual(analyze.interpolation_along(walked, 14.909)[0], 73.813, delta=1e-12)
+        rows, entries, _ = analyze.compare_points([(5000.0, 13.55, 75.0, None, 2), (5200.0, 14.0, 74.0, None, 2),
+                                                   (3000.0, 11.0, 70.0, None, 2)], base, False, "thrust_g")
+        self.assertEqual([row["note"] for row in rows], ["", analyze.BASE_TURNS_BACK, analyze.NO_BASE])
+        self.assertEqual(len(entries), 1)
+        self.assertAlmostEqual(rows[0]["delta"], 75.0 - value, delta=1e-12)
+        # Along the speed, the base's points sorted by it, as deltas.csv takes them.
+        rows, _, _ = analyze.compare_points([(6000.0, 6000.0, 75.0, None, 2)],
+                                            [(5000.0, 5000.0, 72.0, None, 2), (7000.0, 7000.0, 76.0, None, 2)], False)
+        self.assertEqual((rows[0]["base_value"], rows[0]["note"]), (74.0, ""))
+
+
+class PointArithmetic(unittest.TestCase):
+    """**Each settled point's numbers, from dwells made by hand** (analysis.md, "Acoustics" and
+    "Comparisons and verdicts"), as BaseInterpolation makes its rows: a dwell without the level, the
+    microphone or the bands left out and the dwells after it still counted; each point the mean of
+    its dwells, its scatter the greatest less the least of its sweeps' means; its bands band by band;
+    the points in speed order; a base whose thrust turns back sorted by x, its line joined in the
+    order of its targets, and a note naming where it falls."""
+
+    @staticmethod
+    def entry(level=None, unweighted=None, bands=None, tones=None):
+        """A window's acoustics at a microphone, as window_acoustics keeps them."""
+        return {"file": None, "a_weighted_db": level, "unweighted_db": unweighted, "above_18khz_db": None,
+                "z_bands_db": bands, "a_bands_db": bands, "spectrum_db": bands, "tones_db": dict(tones or {})}
+
+    @staticmethod
+    def row(target, sweep, thrust, acoustics, rpm=None, flags=()):
+        """A settled dwell as chart_value reads it, points.csv's own values, and its acoustics."""
+        return SimpleNamespace(kind="dwell", leg="up", target_rpm=target, sweep=sweep, flags=list(flags), derived={},
+                               recomputed={}, board={"rpm": rpm, "thrust_g": thrust}, acoustics=acoustics)
+
+    @staticmethod
+    def experiment(rows, identifier="made"):
+        return SimpleNamespace(id=identifier, rows=rows, dry_run=False, kind="propeller", config={}, parameters={})
+
+    def test_a_point_s_mean_and_its_sweeps_scatter(self):
+        level = analyze.level_of("a_weighted_db", "top", [])
+        rows = [self.row(5000.0, 1, 10.0, {"top": self.entry(60.0)}),
+                # Without the level, without the microphone, or not settled: left out, and the
+                # dwells after them still count.
+                self.row(5000.0, 1, 10.0, {"top": self.entry(None)}),
+                self.row(5000.0, 1, 10.0, {}),
+                self.row(5000.0, 1, 10.0, {"top": self.entry(99.0)}, flags=("unsettled",)),
+                self.row(5000.0, 1, 12.0, {"top": self.entry(62.0)}),
+                self.row(5000.0, 2, 11.0, {"top": self.entry(61.5)})]
+        points = analyze.settled_along(self.experiment(rows), "thrust_g", level)
+        self.assertEqual(len(points), 1)
+        target, x, value, scatter, sweeps = points[0]
+        self.assertEqual((target, sweeps), (5000.0, 2))
+        self.assertAlmostEqual(x, 11.0, delta=1e-12)
+        self.assertAlmostEqual(value, (60.0 + 62.0 + 61.5) / 3.0, delta=1e-12)
+        # Sweep 1's mean 61, sweep 2's 61.5.
+        self.assertAlmostEqual(scatter, 0.5, delta=1e-12)
+
+    def test_a_base_whose_thrust_turns_back_is_sorted_by_x_and_drawn_in_speed_order(self):
+        level = analyze.level_of("a_weighted_db", "top", [])
+        base = self.experiment([self.row(5000.0, 1, 12.3, {"top": self.entry(72.8)}, rpm=5000.0),
+                                self.row(5500.0, 1, 14.9, {"top": self.entry(73.8)}, rpm=5500.0),
+                                self.row(7000.0, 1, 13.8, {"top": self.entry(76.6)}, rpm=7000.0)], "base")
+        points = analyze.settled_along(base, "thrust_g", level)
+        self.assertEqual([point[0] for point in points], [5000.0, 7000.0, 5500.0])
+        # Joined in the order of its targets, its line turns back, never zigzags.
+        self.assertEqual(analyze.target_ordered(points), [(12.3, 72.8), (14.9, 73.8), (13.8, 76.6)])
+        lines = analyze.point_lines(base, "thrust_g", level, base, level)
+        self.assertEqual([line[3] for line in lines], [[(12.3, 72.8), (14.9, 73.8), (13.8, 76.6)]] * 2)
+        # As the charts draw them: each line's points in that order, never sorted again.
+        figures, _ = kept_figures(self, analyze.points_panels_chart, [("top", lines)], "Thrust (g)", "Level (dB)", None,
+                                  analyze.SVG)
+        self.assertEqual([list(line.get_xdata()) for line in figures[0].axes[0].lines], [[12.3, 14.9, 13.8]] * 2)
+        series = [("made", analyze.SERIES[0], False, lines[0][3]), ("base", analyze.MUTED_INK, True, lines[1][3])]
+        figures, _ = kept_figures(self, analyze.together_chart, series, "Thrust (g)", "Level (dB)", analyze.SVG)
+        self.assertEqual([list(line.get_xdata()) for line in figures[0].axes[0].lines], [[12.3, 14.9, 13.8]] * 2)
+        # A note names the base's speeds where it falls; none along the speed, nor where it only rises.
+        self.assertEqual(analyze.turning_back_notes(base, "thrust_g"),
+                         ["the base base's thrust falls as its speed rises, from 5500 to 7000 RPM: a point whose thrust "
+                          "two stretches of the base hold, at two speeds, has no base value there (base_turns_back)"])
+        self.assertEqual(analyze.turning_back_notes(base, "rpm"), [])
+        self.assertEqual(analyze.turning_back_notes(base, "power_w"), [])
+        # A fall over two steps one after the other is one stretch; two apart, two.
+        steps = self.experiment([self.row(target, 1, thrust, {}, rpm=target) for target, thrust in
+                                 ((3000.0, 5.0), (4000.0, 9.0), (5000.0, 8.0), (6000.0, 7.0), (7000.0, 9.5),
+                                  (8000.0, 9.0))], "steps")
+        self.assertIn("from 4000 to 6000 RPM and from 7000 to 8000 RPM",
+                      analyze.turning_back_notes(steps, "thrust_g")[0])
+
+    def test_each_band_s_mean_and_x(self):
+        rows = [self.row(4000.0, 1, 4.0, {"top": self.entry(60.0, bands=numpy.array([50.0, numpy.nan]))}),
+                self.row(4000.0, 1, 5.0, {"top": self.entry(60.0, bands=None)}),
+                self.row(4000.0, 1, 5.0, {}),
+                self.row(4000.0, 2, 6.0, {"top": self.entry(60.0, bands=numpy.array([52.0, 44.0]))})]
+        found = analyze.settled_bands_along(self.experiment(rows), "thrust_g", "top", "a_bands_db")
+        self.assertEqual(len(found), 1)
+        target, xs, levels = found[0]
+        self.assertEqual(target, 4000.0)
+        numpy.testing.assert_allclose(xs, [5.0, 6.0], rtol=0, atol=1e-12)
+        numpy.testing.assert_allclose(levels, [51.0, 44.0], rtol=0, atol=1e-12)
+        # The mean in dB band by band, a dwell without a value there left out; no power at every
+        # dwell minus infinity; arrays of other lengths held to the longest.
+        means = analyze.band_means_db([numpy.array([60.0, -numpy.inf, numpy.nan, 50.0]), None,
+                                       numpy.array([62.0, -numpy.inf, 40.0])])
+        numpy.testing.assert_array_equal(means, numpy.array([61.0, -numpy.inf, 40.0, 50.0]))
+        numpy.testing.assert_array_equal(analyze.band_means_db([numpy.array([numpy.nan, 1.0])]),
+                                         numpy.array([numpy.nan, 1.0]))
+        self.assertIsNone(analyze.band_means_db([None, None]))
+
+    def test_a_band_is_set_against_the_base_s_points_sorted_by_its_own_speed(self):
+        # The base's speed falls from its 5,000 to its 6,000 RPM point, as a motor that cannot follow
+        # does: along the speed, a band's base points sorted by their speed, as deltas.csv takes them.
+        made = self.experiment([self.row(5000.0, 1, 1.0, {"top": self.entry(60.0, bands=numpy.full(31, 50.0))},
+                                         rpm=5000.0)])
+        base = self.experiment([self.row(5000.0, 1, 1.0, {"top": self.entry(60.0, bands=numpy.full(31, 48.0))},
+                                         rpm=5100.0),
+                                self.row(6000.0, 1, 1.0, {"top": self.entry(60.0, bands=numpy.full(31, 44.0))},
+                                         rpm=4900.0)], "base")
+        compared = analyze.compare_bands(made, base, "rpm", "top", "a_bands_db")
+        self.assertEqual(len(compared), 31)
+        for band, rows in compared:
+            self.assertEqual(len(rows), 1, band)
+            self.assertAlmostEqual(rows[0]["base_value"], 46.0, delta=1e-9)
+            self.assertAlmostEqual(rows[0]["delta"], 4.0, delta=1e-9)
+
+    def test_the_points_in_speed_order_and_the_microphones_with_levels(self):
+        # By the mean speed, then those without one by their targets.
+        rows = [self.row(3000.0, 1, 1.0, {"top": self.entry(60.0)}, rpm=3100.0),
+                self.row(5000.0, 1, 1.0, {"top": self.entry(60.0)}),
+                self.row(4000.0, 1, 1.0, {"top": self.entry(60.0)}, rpm=2900.0),
+                self.row(2000.0, 1, 1.0, {"top": self.entry(60.0)})]
+        points = analyze.settled_point_acoustics(self.experiment(rows))
+        self.assertEqual([point["target_rpm"] for point in points], [4000.0, 3000.0, 2000.0, 5000.0])
+        # A microphone with an unweighted level alone has none to set against the base.
+        rows = [self.row(3000.0, 1, 1.0, {"top": self.entry(None, unweighted=70.0), "bottom": self.entry(60.0)})]
+        self.assertEqual(analyze.positions_with_levels(self.experiment(rows)), ["bottom"])
+
+    def test_a_window_s_tones(self):
+        # Each order at order × the speed ÷ 60, read from the spectrum by the loudest point's rules; one
+        # above 20 kHz not read, exactly 20 kHz read; none at a speed of 0 or without one.
+        frequencies = numpy.arange(8193) * (48_000 / 16_384)
+        levels = 40.0 + frequencies / 1000.0
+        spectrum = {"frequencies_hz": frequencies, "levels_db": levels}
+        tones = analyze.window_tones([1, 200, 201], 6000.0, spectrum)
+        self.assertEqual(list(tones), [1, 200])
+        self.assertEqual(tones[200], analyze.tone_level(frequencies, levels, 20_000.0))
+        self.assertEqual(tones[1], analyze.tone_level(frequencies, levels, 100.0))
+        self.assertEqual(analyze.window_tones([1, 2], 0.0, spectrum), {})
+        self.assertEqual(analyze.window_tones([1, 2], None, spectrum), {})
+
+
+def csv_rows(folder, name):
+    """A CSV file of an output folder: (its header, its rows as dicts)."""
+    with open(os.path.join(folder, name), newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        rows = list(reader)
+        return reader.fieldnames, rows
+
+
+def a_later_propeller(setup, name, hours, **changes):
+    """**Another propeller's setup** for a comparison: `setup`'s, `hours` later, named `name`, changed so."""
+    return dataclasses.replace(setup, name=name, started=setup.started + datetime.timedelta(hours=hours), **changes)
+
+
+class Comparisons(Temporary):
+    """**A propeller against its base at equal speed, thrust and power** (analysis.md, "Comparisons
+    and verdicts"), on the fake's case of one that pulls 1.5 times as hard at every speed and sounds 2
+    dB louder (`Setup.thrust_scale`, `sound_db`), against the fake's own propeller, two sweeps each,
+    three microphones: each settled point's quantities the mean in dB of its dwells; at equal speed
+    deltas.csv's very numbers; the sweeps' scatter; the base's value interpolated along thrust and
+    power, never outside its range; louder at equal speed but quieter at equal thrust; the report's
+    sections, charts and column; the new tables and analysis.json; and the seven earlier tables the
+    same to the byte without them."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = fake_experiment.Setup(name="p08a", sweeps=2, tones_db=TONES_DB)
+        cls.base = fake_experiment.make_experiment(cls.folder, setup)
+        cls.made = fake_experiment.make_experiment(cls.folder, a_later_propeller(
+            setup, "p09b", 1, thrust_scale=1.5, sound_db=2.0, base=cls.base.id))
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, _ = run_main([cls.made.folder, cls.base.folder, "--out", cls.out])
+        cls.report = report_of(cls.out)
+        analysis = analyze.analyze([cls.made.folder, cls.base.folder])
+        by_id = {experiment.id: (experiment, outcome) for experiment, outcome in analysis.experiments}
+        cls.experiment, cls.outcome = by_id[cls.made.id]
+        cls.base_experiment, cls.base_outcome = by_id[cls.base.id]
+        cls.comparison = cls.outcome["comparison"]
+
+    def rows(self, axis, quantity, position):
+        """The comparison's rows of a quantity at a position along an axis, in speed order."""
+        return [row for row in self.comparison["rows"]
+                if (row["axis"], row["quantity"], row["position"]) == (axis, quantity, position)]
+
+    def test_each_quantity_the_mean_in_db_of_its_dwells(self):
+        # A settled point pools its two sweeps' dwells: each level, band and tone their arithmetic mean
+        # in dB, never their energy mean; its loads each over the dwells that have them.
+        point = self.outcome["points"][2]
+        self.assertEqual((point["target_rpm"], len(point["rows"]), point["sweeps"]), (4000.0, 2, 2))
+        for position in analyze.POSITIONS:
+            entries = [row.acoustics[position] for row in point["rows"]]
+            levels = point["positions"][position]
+            for quantity in analyze.COMPARED_LEVELS:
+                self.assertEqual(levels[quantity], sum(entry[quantity] for entry in entries) / len(entries))
+            for member in ("z_bands_db", "a_bands_db", "spectrum_db"):
+                expected = numpy.mean([entry[member] for entry in entries], axis=0)
+                numpy.testing.assert_allclose(levels[member], expected, rtol=0, atol=1e-9)
+            energy = 10.0 * numpy.log10(numpy.mean([10.0 ** (entry["z_bands_db"] / 10.0) for entry in entries], axis=0))
+            self.assertGreater(float(numpy.max(numpy.abs(energy - levels["z_bands_db"]))), 0.01)
+            orders = dict(analyze.tone_orders(2, 7))
+            self.assertEqual(levels["tones_db"]["BPF"],
+                             sum(entry["tones_db"][orders["BPF"]] for entry in entries) / len(entries))
+        thrusts = [analyze.chart_value(row, "thrust_g", self.experiment) for row in point["rows"]]
+        self.assertEqual(point["thrust_g"], sum(thrusts) / len(thrusts))
+        # In speed order, as the speeds measured.
+        speeds = [point["rpm"] for point in self.outcome["points"]]
+        self.assertEqual(speeds, sorted(speeds))
+
+    def test_the_a_weighted_deltas_at_equal_speed_are_deltas_csv_s(self):
+        # Each microphone's A-weighted level at equal speed, as comparisons.csv writes it: deltas.csv's
+        # speed, value, base value and delta, to the last digit printed.
+        _, deltas = csv_rows(self.out, "deltas.csv")
+        _, compared = csv_rows(self.out, "comparisons.csv")
+        for position in analyze.POSITIONS:
+            expected = [(row["target_rpm"], row["rpm"], row["value"], row["base_value"], row["delta"], row["note"])
+                        for row in deltas if row["quantity"] == f"sound_{position}_dba" and row["experiment"] == self.made.id]
+            found = [(row["target_rpm"], row["x"], row["value"], row["base_value"], row["delta"], row["note"])
+                     for row in compared if (row["axis"], row["quantity"], row["position"]) == ("rpm", "a_weighted_db",
+                                                                                               position)]
+            self.assertEqual(len(expected), 9)
+            self.assertEqual(found, expected, position)
+
+    def test_the_sweeps_scatter(self):
+        # Each sweep's value at a point the mean of its settled dwells; the scatter the greatest less
+        # the least of them, with two sweeps or more, as settled_ranges takes it.
+        level = analyze.level_of("a_weighted_db", "bottom", [])
+        ranges = analyze.settled_ranges(self.experiment, "sound_bottom_dba")
+        for target, _, _, scatter, sweeps in analyze.settled_along(self.experiment, "rpm", level):
+            self.assertEqual(sweeps, 2)
+            self.assertEqual(scatter, ranges[target]["high"] - ranges[target]["low"])
+            self.assertGreater(scatter, 0.0)
+        # One sweep's dwells alone: no scatter.
+        first = analyze.settled_along(self.experiment, "rpm", lambda row: level(row) if row.sweep == 1 else None)
+        self.assertTrue(first and all(point[3] is None and point[4] == 1 for point in first))
+
+    def test_matching_along_thrust_and_power(self):
+        # At each point's mean thrust, or power, the base's value is the straight line between its two
+        # settled points nearest along that axis, sorted by it, worked out here by hand.
+        for axis in ("thrust_g", "power_w"):
+            level = analyze.level_of("a_weighted_db", "plane", [])
+            base_points = analyze.settled_along(self.base_experiment, axis, level)
+            xs = [point[1] for point in base_points]
+            self.assertEqual(xs, sorted(xs))
+            matched = 0
+            for row in self.rows(axis, "a_weighted_db", "plane"):
+                if row["note"] == "no_base":
+                    continue
+                below = max((point for point in base_points if point[1] <= row["x"]), key=lambda point: point[1])
+                above = min((point for point in base_points if point[1] >= row["x"]), key=lambda point: point[1])
+                share = 0.0 if above[1] == below[1] else (row["x"] - below[1]) / (above[1] - below[1])
+                self.assertAlmostEqual(row["base_value"], below[2] + share * (above[2] - below[2]), delta=1e-9)
+                self.assertAlmostEqual(row["delta"], row["value"] - row["base_value"], delta=1e-12)
+                matched += 1
+            self.assertGreater(matched, 4, axis)
+        # The x a point is matched at: its dwells' mean thrust, over those with the level too.
+        point = self.outcome["points"][0]
+        row = self.rows("thrust_g", "a_weighted_db", "plane")[0]
+        thrusts = [analyze.chart_value(dwell, "thrust_g", self.experiment) for dwell in point["rows"]]
+        self.assertEqual(row["x"], sum(thrusts) / len(thrusts))
+
+    def test_none_outside_the_range_never_extrapolated(self):
+        # The test's three fastest points pull harder than the base ever does: no base at equal
+        # thrust, its value empty, never a line drawn on past the base's last point.
+        rows = self.rows("thrust_g", "a_weighted_db", "bottom")
+        self.assertEqual([row["note"] for row in rows], [""] * 6 + ["no_base"] * 3)
+        self.assertTrue(all(row["base_value"] is None and row["delta"] is None for row in rows[6:]))
+        base_top = max(point[1] for point in analyze.settled_along(
+            self.base_experiment, "thrust_g", analyze.level_of("a_weighted_db", "bottom", [])))
+        self.assertTrue(all(row["x"] > base_top for row in rows[6:]))
+        # The rule itself: none either side of the range, the ends' own values at them, a base of one
+        # point that point's value at its x alone.
+        points = [(1, 10.0, 60.0, None, 1), (2, 20.0, 70.0, None, 1)]
+        self.assertEqual(analyze.interpolation(points, 9.999), (None, None, None))
+        self.assertEqual(analyze.interpolation(points, 20.001), (None, None, None))
+        self.assertEqual(analyze.interpolation(points, 10.0)[0], 60.0)
+        self.assertEqual(analyze.interpolation(points, 15.0), (65.0, points[0], points[1]))
+        self.assertEqual(analyze.interpolated([(1, 10.0, 60.0)], 10.0), 60.0)
+        self.assertIsNone(analyze.interpolated([(1, 10.0, 60.0)], 10.5))
+        # The two points a value is taken between, whose scatter the verdict weighs: at the first
+        # point's x, the first stretch's two ends; at a tie, the first of the tied pair and the next.
+        self.assertEqual(analyze.interpolation(points, 10.0), (60.0, points[0], points[1]))
+        self.assertEqual(analyze.interpolation(points, 20.0), (70.0, points[0], points[1]))
+        tied = [(1, 10.0, 60.0, 0.1, 2), (2, 10.0, 70.0, 0.9, 2), (3, 20.0, 80.0, 0.2, 2)]
+        self.assertEqual(analyze.interpolation(tied, 10.0), (60.0, tied[0], tied[1]))
+        # Walked in the order of their targets along thrust or power, a base whose x only rises gives
+        # the same, the tie too.
+        self.assertEqual(analyze.interpolation_along(points, 15.0), (65.0, points[0], points[1], False))
+        self.assertEqual(analyze.interpolation_along(points, 10.0), (60.0, points[0], points[1], False))
+        self.assertEqual(analyze.interpolation_along(tied, 10.0), (60.0, tied[0], tied[1], False))
+        self.assertEqual(analyze.interpolation_along(points, 20.001), (None, None, None, False))
+        self.assertEqual(analyze.interpolation_along(points[:1], 10.0), (60.0, points[0], points[0], False))
+
+    def test_louder_at_equal_speed_but_quieter_at_equal_thrust(self):
+        # 2 dB louder at every speed, but at a thrust the base reaches only at 1.22 times the speed,
+        # where its sound has grown more: quieter there, and it draws less power; at equal power it
+        # turns as fast as the base, so 2 dB louder and 50 % stronger.
+        headlines = self.comparison["headlines"]
+        self.assertEqual(self.comparison["axes"], ["thrust_g", "power_w", "rpm"])
+        self.assertTrue(headlines["rpm"]["words"].startswith("At equal speed (3,000 to 7,000 RPM, 9 points): 2.0 dB(A) "
+                                                             "louder on the microphones' mean (from +2.0 to +2.0), 50.0 "
+                                                             "% more thrust"), headlines["rpm"]["words"])
+        self.assertRegex(headlines["thrust_g"]["words"], r"^At equal thrust \([0-9.]+ to [0-9.]+ g, 6 points\): [0-9.]+ "
+                                                         r"dB\(A\) quieter on the microphones' mean .*: quieter and more "
+                                                         r"efficient\.$")
+        self.assertTrue(headlines["power_w"]["words"].endswith(": louder but stronger."), headlines["power_w"]["words"])
+        for axis, sign in (("rpm", "above"), ("thrust_g", "below"), ("power_w", "above")):
+            verdict = analyze.verdict_of(self.comparison, axis, "a_weighted_db", analyze.MEAN_POSITION)
+            self.assertEqual(verdict["sign"], sign, axis)
+        verdict = analyze.verdict_of(self.comparison, "rpm", "a_weighted_db", analyze.MEAN_POSITION)
+        self.assertLess(abs(verdict["mean_delta"] - 2.0), 0.01)
+        # The size of it, so that a change to the matching shows: at equal thrust 0.28 dB(A) quieter
+        # on the microphones' mean, worked out again by hand at 11.825 g to 71.676 dB; at equal speed
+        # the power is the same to the converter's last step, so the same at every point.
+        verdict = analyze.verdict_of(self.comparison, "thrust_g", "a_weighted_db", analyze.MEAN_POSITION)
+        self.assertLess(abs(verdict["mean_delta"] + 0.283), 0.01)
+        self.assertEqual(headlines["thrust_g"]["words"],
+                         "At equal thrust (6.7 to 22.4 g, 6 points): 0.3 dB(A) quieter on the microphones' mean (from "
+                         "-0.2 to -0.3), and 41.0 % less electrical power (from -36.7 to -43.5 %): quieter and more "
+                         "efficient.")
+        self.assertEqual(headlines["rpm"]["words"],
+                         "At equal speed (3,000 to 7,000 RPM, 9 points): 2.0 dB(A) louder on the microphones' mean (from "
+                         "+2.0 to +2.0), 50.0 % more thrust (from +49.9 to +50.0 %) and the same electrical power at "
+                         "every point.")
+        self.assertEqual(headlines["thrust_g"]["short"], "-0.3 dB(A), -41.0 % W")
+        # Above 18 kHz both are as quiet, the deltas a few hundredths: never -0.0 nor +0.0.
+        for axis in ("thrust_g", "power_w", "rpm"):
+            self.assertNotRegex(headlines[axis]["above_18khz"], r"[-+]0\.0\b")
+        # The headlines in the report, each with its line above 18 kHz, where both are as quiet.
+        section = section_of(section_of(self.report, f"## `{self.made.id}`"), "### Which is louder")
+        for axis in ("thrust_g", "power_w", "rpm"):
+            self.assertIn(f"\n- {headlines[axis]['words']} Above 18 kHz: ", section)
+
+    def test_the_tones_at_equal_speed(self):
+        # The fake raises each of its tones 2 dB with the rest of the sound: at equal speed each tone's
+        # delta is 2 dB, the base's read at the same order of its own speed.
+        for name in ("shaft", "BPF", "2×BPF", "electrical"):
+            for position in analyze.POSITIONS:
+                rows = self.rows("rpm", f"tone_{name}_db", position)
+                self.assertEqual(len(rows), 9, (name, position))
+                for row in rows:
+                    self.assertLess(abs(row["delta"] - 2.0), 0.01, (name, position, row["target_rpm"]))
+
+    def test_a_base_whose_thrust_turns_back(self):
+        # The base's thrust at 7,000 RPM made 14/24.5 of itself, 13.8 g, below its 6,500 RPM point's
+        # 20.8 g, as a blade flexing at the top of its sweep turns back: from 13.8 to 20.8 g two
+        # stretches of the base hold a thrust, so the test's points at 15.0 and 18.5 g have no base
+        # value there, never a blend of two points far apart in speed, and a note says where it falls.
+        real = analyze.dwell_load
+
+        def turned(experiment, row, quantity):
+            value = real(experiment, row, quantity)
+            if (experiment is self.base_experiment and quantity == "thrust_g" and row.target_rpm == 7000.0
+                    and value is not None):
+                return value * 14.0 / 24.5
+            return value
+
+        with mock.patch.object(analyze, "dwell_load", turned):
+            comparison = analyze.compare_with_base(self.experiment, self.base_experiment, self.outcome["points"])
+        rows = [row for row in comparison["rows"] if (row["axis"], row["quantity"], row["position"]) ==
+                ("thrust_g", "a_weighted_db", analyze.MEAN_POSITION)]
+        self.assertEqual([row["note"] for row in rows], [""] * 3 + [analyze.BASE_TURNS_BACK] * 2 + [analyze.NO_BASE] * 4)
+        self.assertTrue(comparison["headlines"]["thrust_g"]["words"].startswith("At equal thrust (6.7 to 11.8 g, 3 "
+                                                                                "points): "))
+        self.assertIn(f"the base {self.base.id}'s thrust falls as its speed rises, from 6500 to 7000 RPM: a point whose "
+                      "thrust two stretches of the base hold, at two speeds, has no base value there (base_turns_back)",
+                      comparison["notes"])
+        # Along the speed nothing moves but the base's thrust itself: deltas.csv's very levels still.
+        self.assertEqual([row for row in comparison["rows"] if row["axis"] == "rpm" and row["quantity"] != "thrust_g"],
+                         [row for row in self.comparison["rows"]
+                          if row["axis"] == "rpm" and row["quantity"] != "thrust_g"])
+
+    def test_every_section_and_chart_is_drawn_and_linked(self):
+        made = section_of(self.report, f"## `{self.made.id}`")
+        order = ["### Against the base", "### Which is louder", "### Loudness against thrust and power",
+                 "### Sound per frequency", "### Spectra per point", "### The loudest point"]
+        places = [made.index(f"\n{heading}\n") for heading in order]
+        self.assertEqual(places, sorted(places))
+        links = [link for link in image_links(made)]
+        kinds = [re.sub(r"^charts/.*_[0-9]{2,}_", "", link) for link in links]
+        for kind in ("level_against_thrust.svg", "level_against_power.svg", "grams_per_watt_against_thrust.svg",
+                     "above_18khz_against_speed.svg", "bpf_against_speed.svg", "third_octave_map.svg",
+                     "band_deltas_at_equal_speed.svg", "band_deltas_at_equal_thrust.svg"):
+            self.assertEqual(kinds.count(kind), 1, kind)
+        self.assertEqual(kinds.count("point_spectrum.svg"), len(self.outcome["points"]))
+        charts = chart_files(self.out)
+        for link in links:
+            self.assertIn(link[len("charts/"):], charts)
+        # Every point's comparison, folded with its summary; the verdicts' table not.
+        self.assertIn("\n\n<details>\n<summary>Each point against the base: 9 rows</summary>\n\n| Target (RPM) |", made)
+        header, alignments, rows = table_after(made, "Every verdict: each level along each axis, at each microphone and "
+                                                     "at their mean, over the points the base covers.")
+        self.assertEqual(header, ["Axis", "Level", "Microphone", "Points", "Range", "Mean Δ (dB)", "Least Δ (dB)",
+                                  "Greatest Δ (dB)", "Verdict"])
+        self.assertIn("\n|---|---|---|---:|---|---:|---:|---:|---|\n", made)
+        self.assertEqual(len(rows), 3 * 3 * 4)
+        self.assertEqual(rows[3], ["equal thrust", "A-weighted", "mean", "6", "6.7 to 22.4 g", "-0.28", "-0.33", "-0.25",
+                                   "quieter"])
+        header, _, rows = table_after(made, "<summary>Each point against the base: 9 rows</summary>")
+        self.assertEqual(header, ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Power (W)", "dB(A), mean",
+                                  "Base at equal thrust", "Δ (dB)", "Base at equal electrical power", "Δ (dB)",
+                                  "Base at equal speed", "Δ (dB)", "Δ electrical power at equal thrust (%)",
+                                  "Δ g/W less idle at equal thrust (%)", "Δ speed at equal thrust (RPM)",
+                                  "Δ thrust at equal electrical power (%)", "Δ g/W less idle at equal electrical power (%)",
+                                  "Δ speed at equal electrical power (RPM)", "Δ thrust at equal speed (%)",
+                                  "Δ electrical power at equal speed (%)", "Δ g/W less idle at equal speed (%)"])
+        self.assertEqual(rows[0], ["3000", "3000", "6.65", "1.43", "69.08", "69.33", "-0.25", "67.08", "2.00", "67.08",
+                                   "2.00", "-36.7", "82.0", "-665", "50.0", "50.0", "0", "50.0", "0.0", "50.0"])
+        self.assertEqual(rows[8], ["7000", "7000", "36.21", "12.73", "78.80", "no base", "–", "76.80", "2.00", "76.80",
+                                   "2.00", "–", "–", "–", "50.0", "50.0", "0", "50.0", "0.0", "50.0"])
+        # Past the base's thrust, from 6,000 RPM on, no base at equal thrust.
+        self.assertEqual([row[5] for row in rows[6:]], ["no base"] * 3)
+        # The level above 18 kHz's caption and the spectra's words carry the microphones' caution, and
+        # the words of the bands the rough ones' and how a point's bands add up.
+        caution = ("The INMP441-class microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz "
+                   "reads low, by an amount the part does not specify: set propeller against propeller at one "
+                   "microphone, both meet the same response.")
+        loudness = section_of(made, "### Loudness against thrust and power")
+        above = [line for line in loudness.split("\n") if line.startswith("**The level above 18 kHz against speed.**")]
+        self.assertEqual(len(above), 1)
+        self.assertIn(caution, above[0])
+        # Each chart's points joined as its lines are drawn, in the order of their targets.
+        self.assertEqual(loudness.count("each settled point the mean of its dwells, its legs and sweeps pooled, joined "
+                                        "in the order of their target speeds"), 5)
+        rough = ("The 20, 25 and 31.5 Hz bands are narrower than three of the spectrum's 2.93 Hz bands, so read "
+                 "roughly.")
+        for heading in ("### Sound per frequency", "### Spectra per point"):
+            part = section_of(made, heading)
+            self.assertIn(rough, part, heading)
+            self.assertIn(analyze.POINT_BANDS_WORDS, part, heading)
+        self.assertIn("the microphones are specified to 15 kHz, so a level there reads low, by an amount the part does "
+                      "not specify", section_of(made, "### Spectra per point"))
+        sound = section_of(made, "### Sound per frequency")
+        self.assertIn("so that each window's bands add up, by energy, to its A-weighted level.", sound)
+        self.assertNotIn("a point's bands add up", sound)
+        # Each delta map's caption: a cell with no base value hatched, and why an A-weighted delta is not
+        # an unweighted one.
+        self.assertIn("; a cell with no base value, outside its range, hatched. An A-weighted delta equals the "
+                      "unweighted one only where the sound sits at the same frequencies on both sides", sound)
+        self.assertIn("; a cell with no base value, outside its range or where its thrust turns back, hatched.", sound)
+        self.assertNotIn("as the weighting cancels at one frequency", sound)
+        # And each delta map hatched as its caption says: its SVG holds the hatching's pattern.
+        hatched = [name for name in chart_files(self.out) if "_band_deltas_at_equal_" in name]
+        self.assertEqual(len(hatched), 2)
+        for name in hatched:
+            self.assertIn("<pattern ", chart_files(self.out)[name], name)
+        # The spectra per point, folded, a chart each, the base's point dotted.
+        self.assertIn("\n<details>\n<summary>Spectra per point: 9 charts</summary>\n\n", made)
+        self.assertIn("; dotted, the base's point of 4000 RPM, 4,000 RPM measured, +0.0 %.", made)
+        # The base, which has none of its own: its charts and spectra, no comparison.
+        base = section_of(self.report, f"## `{self.base.id}`")
+        self.assertNotIn("\n### Which is louder\n", base)
+        self.assertIn("\n### Loudness against thrust and power\n", base)
+        self.assertNotIn("band_deltas", base)
+        self.assertNotIn("dotted", section_of(base, "### Spectra per point"))
+
+    def test_the_new_column(self):
+        header, _, rows = table_after(self.report, "## Experiments")
+        self.assertEqual(header[-1], "At equal thrust")
+        cells = {held_text(re.fullmatch(r"\[(.+)\]\(#.+\)", row[0]).group(1), in_table=True): row[-1] for row in rows}
+        self.assertEqual(cells[self.base.id], "—")
+        self.assertEqual(cells[self.made.id], self.comparison["headlines"]["thrust_g"]["short"])
+        self.assertRegex(cells[self.made.id], r"^-[0-9]+\.[0-9] dB\(A\), -[0-9]+\.[0-9] % W$")
+
+    def test_each_new_csv_s_header_and_rows(self):
+        bands = ["z_" + nominal for nominal in analyze.THIRD_OCTAVE_NOMINAL] + ["a_" + nominal
+                                                                              for nominal in analyze.THIRD_OCTAVE_NOMINAL]
+        header, rows = csv_rows(self.out, "bands.csv")
+        self.assertEqual(header, ["experiment", "sweep", "attempt", "leg", "index", "kind", "target_rpm", "rpm", "flags",
+                                  "position", "a_weighted_db", "unweighted_db", "above_18khz_db"] + bands)
+        # Every recorded window at every microphone: each silence and each dwell, two sweeps of nine.
+        recorded = sum(1 for window in self.made.windows if window.records())
+        self.assertEqual(len(rows), 2 * recorded * 3)
+        silences = [row for row in rows if row["kind"] in analyze.SILENCES]
+        self.assertTrue(silences and all(row["rpm"] == "" and row["z_1000"] != "" for row in silences))
+        # Each A-weighted level the file's own less its offset, as recordings.csv writes it.
+        _, recordings = csv_rows(self.out, "recordings.csv")
+        own = {(row["experiment"], row["position"], row["window"]): row["a_weighted_less_offset_db"]
+               for row in recordings}
+        dwell = [row for row in rows if row["experiment"] == self.made.id and row["kind"] == "dwell"][0]
+        label = analyze.window_label("dwell", 1, 1, dwell["leg"], int(dwell["index"]), float(dwell["target_rpm"]))
+        self.assertEqual(dwell["a_weighted_db"], own[(self.made.id, dwell["position"], label)])
+        header, rows = csv_rows(self.out, "point_bands.csv")
+        self.assertEqual(header, ["experiment", "target_rpm", "rpm", "thrust_g", "power_w", "grams_per_watt", "position",
+                                  "a_weighted_db", "unweighted_db", "above_18khz_db"] + bands
+                         + [f"tone_{name}_db" for name in analyze.TONE_NAMES])
+        self.assertEqual(len(rows), 2 * 9 * 3)
+        made = [row for row in rows if row["experiment"] == self.made.id]
+        self.assertTrue(all(row["tone_BPF_db"] != "" and row["tone_2×shaft_db"] == "" for row in made))
+        header, rows = csv_rows(self.out, "point_spectra.csv")
+        self.assertEqual(header, ["experiment", "target_rpm", "rpm", "position", "frequency_hz", "level_db",
+                                  "base_target_rpm", "base_rpm", "base_level_db"])
+        # From the band holding 20 Hz to the one holding 24 kHz, the Nyquist frequency at 48 kHz.
+        bands_drawn = len(analyze.map_bands(range(analyze.MAP_BAND_NUMBERS.start, 111))[0])
+        self.assertEqual(len(rows), 2 * 9 * 3 * bands_drawn)
+        frequencies = [float(row["frequency_hz"]) for row in rows[:bands_drawn]]
+        self.assertTrue(frequencies[0] < 20.6 and 23_600 < frequencies[-1] < 24_400, (frequencies[0], frequencies[-1]))
+        # The base's point beside each of the test's, at its own speed; none beside the base's own.
+        self.assertTrue(all(row["base_target_rpm"] == row["target_rpm"] and row["base_level_db"] != ""
+                            for row in rows if row["experiment"] == self.made.id))
+        self.assertTrue(all(row["base_target_rpm"] == "" for row in rows if row["experiment"] == self.base.id))
+        header, rows = csv_rows(self.out, "comparisons.csv")
+        self.assertEqual(header, ["experiment", "base", "axis", "target_rpm", "rpm", "x", "quantity", "position", "value",
+                                  "base_value", "delta", "delta_percent", "note"])
+        # Per point and axis: three levels at three microphones and their mean, 62 bands and 7 tones at
+        # each microphone, three loads.
+        self.assertEqual(len(rows), 9 * 3 * (3 * 4 + 62 * 3 + 7 * 3 + 3))
+        loads = [row for row in rows if row["position"] == ""]
+        self.assertTrue(loads and all(row["delta_percent"] != "" or row["note"] == "no_base" for row in loads))
+        self.assertTrue(all(row["delta_percent"] == "" for row in rows if row["position"] != ""))
+        header, rows = csv_rows(self.out, "verdicts.csv")
+        self.assertEqual(header, ["experiment", "base", "axis", "quantity", "position", "points", "x_low", "x_high",
+                                  "mean_delta", "least_delta", "greatest_delta", "scatter_known", "words"])
+        self.assertEqual(len(rows), 3 * 3 * 4)
+        self.assertEqual({row["scatter_known"] for row in rows}, {"yes"})
+        # A row's numbers, the equal-thrust A-weighted mean's: the words exactly, the numbers to 1e-9.
+        mean = [row for row in rows if (row["axis"], row["quantity"], row["position"]) ==
+                ("thrust_g", "a_weighted_db", analyze.MEAN_POSITION)]
+        self.assertEqual(len(mean), 1)
+        self.assertEqual([mean[0][name] for name in ("experiment", "base", "points", "scatter_known", "words")],
+                         [self.made.id, self.base.id, "6", "yes", "quieter"])
+        for name, expected in (("x_low", 6.650709524836804), ("x_high", 22.362420868609526),
+                               ("mean_delta", -0.28282259208504), ("least_delta", -0.32945656253541244),
+                               ("greatest_delta", -0.24959174426143704)):
+            self.assertAlmostEqual(float(mean[0][name]), expected, delta=1e-9, msg=name)
+        # Each row's level among the comparisons: equal at equal speed to the point's own bands, at
+        # 1 kHz, the eighteenth band, unweighted and A-weighted, the mean of its dwells'.
+        _, compared = csv_rows(self.out, "comparisons.csv")
+        for point in self.outcome["points"]:
+            for position in analyze.POSITIONS:
+                for prefix, member in (("z", "z_bands_db"), ("a", "a_bands_db")):
+                    found = [row for row in compared if (row["axis"], row["quantity"], row["position"], row["target_rpm"])
+                             == ("rpm", f"{prefix}_1000", position, repr(point["target_rpm"]))]
+                    self.assertEqual(len(found), 1)
+                    self.assertEqual(float(found[0]["value"]), float(point["positions"][position][member][17]))
+                    # Its experiment, its base and its speed, the point's mean.
+                    self.assertEqual((found[0]["experiment"], found[0]["base"], float(found[0]["rpm"])),
+                                     (self.made.id, self.base.id, point["rpm"]))
+
+    def test_the_base_given_first(self):
+        # A folder's listing sorted puts the base first: the same verdicts and comparisons, whichever
+        # comes first.
+        out = os.path.join(self.folder, "base_first")
+        run_main([self.base.folder, self.made.folder, "--out", out])
+        for name in ("verdicts.csv", "comparisons.csv"):
+            _, first = csv_rows(out, name)
+            _, second = csv_rows(self.out, name)
+            self.assertEqual(len(first), len(second), name)
+            self.assertEqual(first, second, name)
+
+    def test_analysis_json_members(self):
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
+            document = {entry["summary"]["experiment"]: entry for entry in json.load(file)["experiments"]}
+        comparisons = document[self.made.id]["comparisons"]
+        self.assertEqual(list(comparisons), ["base", "compared", "why", "positions", "axes", "notes"])
+        self.assertEqual((comparisons["base"], comparisons["compared"], comparisons["why"]), (self.base.id, True, None))
+        self.assertEqual(comparisons["positions"], list(analyze.POSITIONS))
+        self.assertEqual(list(comparisons["axes"]), ["thrust_g", "power_w", "rpm"])
+        axis = comparisons["axes"]["thrust_g"]
+        self.assertEqual(list(axis), ["headline", "above_18khz", "short", "verdicts", "loads"])
+        self.assertEqual(axis["headline"], self.comparison["headlines"]["thrust_g"]["words"])
+        self.assertEqual(len(axis["verdicts"]), 3 * 4)
+        # Every axis its twelve verdicts, the three levels at three microphones and their mean, and its
+        # three loads, each with its headline.
+        for name, each in comparisons["axes"].items():
+            self.assertEqual(len(each["verdicts"]), 3 * 4, name)
+            self.assertEqual([load["quantity"] for load in each["loads"]], list(analyze.COMPARED_LOADS[name]), name)
+            self.assertEqual(each["headline"], self.comparison["headlines"][name]["words"], name)
+            self.assertEqual(each["above_18khz"], self.comparison["headlines"][name]["above_18khz"], name)
+        self.assertEqual(list(axis["verdicts"][0]), ["quantity", "position", "words", "verdict"])
+        self.assertEqual(list(axis["verdicts"][0]["verdict"]), ["points", "x_low", "x_high", "mean_delta", "least_delta",
+                                                                "greatest_delta", "scatter_known", "one_sweep", "sign"])
+        self.assertEqual([load["quantity"] for load in axis["loads"]], ["power_w", "grams_per_watt", "rpm"])
+        # A load's percentages its numbers alone, its sign and scatter its verdict's in its unit.
+        self.assertEqual(list(axis["loads"][0]["percent"]), ["points", "x_low", "x_high", "mean_delta", "least_delta",
+                                                             "greatest_delta"])
+        self.assertEqual(axis["loads"][0]["verdict"]["sign"], "below")
+        self.assertIsNone(document[self.base.id]["comparisons"])
+        bands = document[self.made.id]["bands"]
+        self.assertEqual(len(bands), 31)
+        self.assertEqual(bands[17], {"nominal_hz": 1000.0, "centre_hz": 1000.0})
+        self.assertAlmostEqual(bands[2]["centre_hz"], 31.6228, delta=1e-4)
+
+    def test_a_settled_dwell_without_a_window_keeps_its_level(self):
+        # points.csv gives sweep 1's 4,000 RPM dwell a speed and levels but no window: it has no file,
+        # and its level is points.csv's, as deltas.csv counts it, so that the comparisons at equal
+        # speed are deltas.csv's to the last digit still.
+        folder = self.copy_of(self.made, "no_window")
+
+        def without_a_window(row):
+            if row["kind"] == "dwell" and row["sweep"] == "1" and row["leg"] == "up" and row["index"] == "2":
+                row["start_us"] = ""
+                row["end_us"] = ""
+
+        rewrite_points(folder, without_a_window)
+        out = os.path.join(self.folder, "no_window_report")
+        run_main([folder, self.base.folder, "--out", out])
+        _, deltas = csv_rows(out, "deltas.csv")
+        _, compared = csv_rows(out, "comparisons.csv")
+        for position in analyze.POSITIONS:
+            expected = [(row["target_rpm"], row["rpm"], row["value"], row["base_value"], row["delta"])
+                        for row in deltas
+                        if row["quantity"] == f"sound_{position}_dba" and row["experiment"] == self.made.id]
+            found = [(row["target_rpm"], row["x"], row["value"], row["base_value"], row["delta"])
+                     for row in compared if (row["axis"], row["quantity"], row["position"]) == ("rpm", "a_weighted_db",
+                                                                                               position)]
+            self.assertEqual(len(expected), 9)
+            self.assertEqual(found, expected, position)
+        # The dwell itself: its level, no file, no bands.
+        _, bands = csv_rows(out, "bands.csv")
+        self.assertEqual([row for row in bands if row["experiment"] == self.made.id and row["sweep"] == "1"
+                          and row["leg"] == "up" and row["index"] == "2"], [])
+
+    def test_no_nan_or_infinity_anywhere(self):
+        # A copy whose dwell at 4,000 RPM holds zeros at the top microphone: no level and bands of no
+        # power there, an empty cell and a null each, never NaN or an infinity; its point's mean from
+        # the other sweep's dwell alone.
+        folder = self.copy_of(self.made, "zeros")
+        path = os.path.join(folder, "audio", "sweep1_up_02_top.wav")
+        frames = (os.path.getsize(path) - 512) // 3
+        fake_experiment.write_audio(path, numpy.zeros(frames, dtype=numpy.int64))
+        out = os.path.join(self.folder, "zeros_report")
+        run_main([folder, self.base.folder, "--out", out])
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            text = file.read()
+
+        def refuse(word):
+            raise ValueError(word)
+
+        json.loads(text, parse_constant=refuse)
+        for name in sorted(os.listdir(out)):
+            if name.endswith(".csv"):
+                numbers, bad = finite_cells(os.path.join(out, name))
+                self.assertEqual(bad, [], name)
+        self.assertIsNone(re.search(r"\b(nan|NaN|inf|Infinity)\b", report_of(out)))
+        _, rows = csv_rows(out, "bands.csv")
+        silent = [row for row in rows if row["experiment"] == self.made.id and row["position"] == "top"
+                  and row["sweep"] == "1" and row["leg"] == "up" and row["index"] == "2"]
+        self.assertEqual(len(silent), 1)
+        self.assertEqual([silent[0][column] for column in ("unweighted_db", "above_18khz_db", "z_1000", "a_1000")],
+                         ["", "", "", ""])
+        # Its A-weighted level as the charts take it: the file gives none, so points.csv's.
+        self.assertNotEqual(silent[0]["a_weighted_db"], "")
+        _, rows = csv_rows(out, "point_bands.csv")
+        point = [row for row in rows if row["experiment"] == self.made.id and row["position"] == "top"
+                 and row["target_rpm"] == "4000.0"][0]
+        self.assertNotEqual(point["z_1000"], "")
+
+    def test_the_seven_files_the_same_with_the_comparisons_or_without(self):
+        # The analyzer's earlier seven tables, written once as it runs and once with the bands, the
+        # points and the comparisons left out, are the same to the byte.
+        with_them = os.path.join(self.folder, "with_comparisons")
+        analyze.write_outputs(analyze.analyze([self.made.folder, self.base.folder]), with_them)
+        without_them = os.path.join(self.folder, "without_comparisons")
+        def not_compared(experiment, base_experiment, points):
+            return {"base": base_experiment.id, "compared": False, "why": "left out", "axes": [], "positions": [],
+                    "rows": [], "verdicts": [], "loads": [], "headlines": {}, "notes": []}
+
+        # Each window's acoustics left out: its rows keep none, whatever the orders read at.
+        with mock.patch.object(analyze, "window_acoustics", lambda experiment, orders=None: None), \
+                mock.patch.object(analyze, "compare_with_base", not_compared):
+            analyze.write_outputs(analyze.analyze([self.made.folder, self.base.folder]), without_them)
+        for name in ("points.csv", "deltas.csv", "experiments.csv", "check.csv", "recordings.csv", "tones.csv",
+                     "loudest_spectra.csv"):
+            with open(os.path.join(with_them, name), "rb") as first, open(os.path.join(without_them, name), "rb") as second:
+                self.assertEqual(first.read(), second.read(), name)
+
+    def test_the_a_weighted_bands_add_up_to_the_recording_s_level(self):
+        # Every recording of both experiments, the silences among them: its A-weighted bands, summed by
+        # energy, within BAND_SUM_TOLERANCE_DB of its own A-weighted level, less its offset as they are.
+        checked = 0
+        for experiment, outcome in ((self.experiment, self.outcome), (self.base_experiment, self.base_outcome)):
+            levels = {record["file"]: record["a_weighted_db"] - record["offset_db"] for record in outcome["recordings"]}
+            for row in experiment.rows:
+                for entry in row.acoustics.values():
+                    if entry["a_bands_db"] is None:
+                        continue
+                    total = energy_sum_db(entry["a_bands_db"].tolist())
+                    self.assertLess(abs(total - levels[entry["file"]]), BAND_SUM_TOLERANCE_DB, (row.label, entry["file"]))
+                    checked += 1
+        self.assertEqual(checked, 2 * sum(1 for window in self.made.windows if window.records()) * 3)
+
+    def test_the_noise_map_takes_each_window_s_bands_as_read(self):
+        # Each column of the noise map the window's 1/24-octave bands as window_acoustics read them,
+        # its first 240, the very numbers band_levels gives of the file's spectrum.
+        noise = self.outcome["noise_map"]
+        for number, column in enumerate(noise["columns"]):
+            for position in analyze.POSITIONS:
+                name = analyze.file_for(self.experiment, column["row"], position)
+                spectrum, _ = analyze.file_spectrum(self.experiment, name, position)
+                numpy.testing.assert_array_equal(noise["levels"][position][:, number],
+                                                 analyze.band_levels(spectrum, spectrum["offset_db"]))
+        # And past 20 kHz, the bands of the point's spectrum to the Nyquist frequency.
+        entry = noise["columns"][3]["row"].acoustics["top"]
+        self.assertEqual(len(entry["spectrum_db"]), len(analyze.map_bands()[0]) + 6)
+
+    def test_each_file_is_read_once(self):
+        # Every microphone's file read once, its levels and its Welch power shared by the check, the
+        # loudest point, the noise map, the bands and the comparisons; the vibration's none here.
+        reads = []
+        read = analyze.Folder.read
+
+        def counted(files, name):
+            reads.append((files.path, name))
+            return read(files, name)
+
+        with mock.patch.object(analyze.Folder, "read", counted):
+            analysis = analyze.analyze([self.made.folder, self.base.folder])
+        audio = [entry for entry in reads if entry[1].startswith("audio/")]
+        self.assertEqual(len(audio), len(set(audio)))
+        self.assertEqual(len(audio), 2 * sum(1 for window in self.made.windows if window.records()) * 3)
+        # Each reading let go once the analysis is done.
+        self.assertTrue(all(experiment.sound_readings == {} for experiment, _ in analysis.experiments))
+
+    def test_each_reading_let_go_once_no_step_reads_it(self):
+        # The base given first, as a sorted folder listing puts it: the test is read first all the
+        # same, so that once the base is read too, its loudest point's dwell is found among the base's
+        # readings and the base's are let go at once. After the test's files: its loudest dwell's
+        # three readings alone, kept for its loudest point; after the base's, none of either.
+        held = []
+        release = analyze.release_readings
+
+        def recorded(experiments, read, waiting):
+            release(experiments, read, waiting)
+            held.append({experiment.id: len(experiment.sound_readings) for experiment in experiments})
+
+        with mock.patch.object(analyze, "release_readings", recorded):
+            analysis = analyze.analyze([self.base.folder, self.made.folder])
+        self.assertEqual(held, [{self.base.id: 0, self.made.id: 3}, {self.base.id: 0, self.made.id: 0}])
+        self.assertEqual([experiment.id for experiment in analyze.check_order([self.base_experiment, self.experiment])],
+                         [self.made.id, self.base.id])
+        # Each loudest point found all the same, the test's against the base's dwell at its speed.
+        outcomes = {experiment.id: outcome for experiment, outcome in analysis.experiments}
+        self.assertEqual(outcomes[self.made.id]["loudest_point"]["base"]["experiment"], self.base.id)
+        self.assertIsNone(outcomes[self.base.id]["loudest_point"]["base"])
+
+
+class ComparisonShapes(Temporary):
+    """**The comparisons and the report in every other shape**: a baseline compared at equal speed
+    alone, a dry run not at all, one microphone, one sweep, no base, a run of its silences alone,
+    and three experiments with their baseline drawn together, a dry run left out."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.setup = quiet_setup(tones_db=TONES_DB)
+        cls.baseline = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(cls.setup))
+        cls.propeller = fake_experiment.make_experiment(cls.folder, a_later_propeller(cls.setup, "p08a", 0))
+
+    def test_a_baseline_is_compared_at_equal_speed_only(self):
+        # The propeller against the baseline, and the baseline against the propeller: the speed alone,
+        # and the words say why.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "on_a_baseline"), a_later_propeller(
+            self.setup, "p09b", 1, base=self.baseline.id))
+        for experiment_folder, base_folder, whose in ((made.folder, self.baseline.folder, f"the base {self.baseline.id} is"),
+                                                      (self.baseline.folder, self.propeller.folder, "this experiment is")):
+            analysis = analyze.analyze([experiment_folder, base_folder])
+            experiment, outcome = analysis.experiments[0]
+            comparison = analyze.compare_with_base(experiment, analysis.experiments[1][0], outcome["points"])
+            self.assertEqual(comparison["axes"], ["rpm"])
+            self.assertEqual({row["axis"] for row in comparison["rows"]}, {"rpm"})
+            self.assertEqual(list(comparison["headlines"]), ["rpm"])
+            # The note names which is the baseline, the base or this experiment.
+            self.assertIn(f"{whose} a baseline, compared at equal speed only: a baseline makes no thrust, and its sound at "
+                          "a speed is the drive's, a background", comparison["notes"])
+        # Each tone by its order of the shaft: the baseline, which has no blades, read at the
+        # propeller's 3 × BPF, 4 × BPF and 5 × BPF, the shaft's sixth, eighth and tenth orders, which
+        # its own tones do not list, each at its settled dwell's own measured speed, when its windows
+        # were read; none at a dwell that is not settled.
+        unsettled = fake_experiment.make_experiment(os.path.join(self.folder, "unsettled_baseline"), dataclasses.replace(
+            fake_experiment.baseline_setup(self.setup), flags={(1, "up", 2): "unsettled"}))
+        analysis = analyze.analyze([made.folder, unsettled.folder])
+        experiment, outcome = analysis.experiments[0]
+        baseline = analysis.experiments[1][0]
+        third = [row for row in outcome["comparison"]["rows"] if row["quantity"] == "tone_3×BPF_db"]
+        self.assertTrue(third and all(row["base_value"] is not None for row in third[:-1]))
+        checked = 0
+        for row in baseline.rows:
+            entry = row.acoustics.get("bottom")
+            if row.kind != "dwell" or entry is None:
+                continue
+            if not analyze.is_settled(row):
+                self.assertEqual(entry["tones_db"], {}, row.label)
+                checked += 1
+                continue
+            speed = analyze.chart_value(row, "rpm", baseline)
+            spectrum, _ = analyze.file_spectrum(baseline, entry["file"], "bottom")
+            for order in (6, 8, 10):
+                expected = analyze.tone_level(spectrum["frequencies_hz"], spectrum["levels_db"], order * speed / 60.0)
+                self.assertEqual(entry["tones_db"][order], expected, (row.label, order))
+                checked += 1
+        self.assertEqual(checked, 1 + 3 * 8)
+        out = os.path.join(self.folder, "on_a_baseline_report")
+        run_main([made.folder, self.baseline.folder, "--out", out])
+        section = section_of(section_of(report_of(out), f"## `{made.id}`"), "### Which is louder")
+        self.assertIn("As the base, `2026-12-06_1420_base01`, is a baseline, the two are compared at equal speed only: a "
+                      "baseline makes no thrust, and its sound at a speed is the drive's, a background.", section)
+        self.assertEqual(section.count("\n- At equal "), 1)
+        # Against a baseline, whose thrust is the cell's noise, the loads in their own units, never
+        # in % of its near nothing, in the headline and in each point's row.
+        headline = outcome["comparison"]["headlines"]["rpm"]["words"]
+        self.assertRegex(headline, r", [0-9.]+ g more thrust \(from \+[0-9.]+ to \+[0-9.]+ g\) and [0-9.]+ W more "
+                                   r"electrical power \(from \+[0-9.]+ to \+[0-9.]+ W\)\.")
+        self.assertNotIn("%", headline)
+        self.assertIn("\n| equal speed | A-weighted | mean | 9 | 3,000 to 7,000 RPM | ", section)
+        header, _, rows = table_after(section, "<summary>Each point against the base: 9 rows</summary>")
+        self.assertEqual(header, ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Power (W)", "dB(A), mean",
+                                  "Base at equal speed", "Δ (dB)", "Δ thrust at equal speed (g)",
+                                  "Δ electrical power at equal speed (W)", "Δ g/W less idle at equal speed (g/W)"])
+        _, compared = csv_rows(out, "comparisons.csv")
+        thrusts = [row for row in compared if row["experiment"] == made.id and row["quantity"] == "thrust_g"]
+        self.assertEqual([row[-3] for row in rows], [f"{float(entry['delta']):.2f}" for entry in thrusts])
+        # Along the speed alone the base is drawn; at equal thrust and power the caption says why not.
+        loudness = section_of(section_of(report_of(out), f"## `{made.id}`"), "### Loudness against thrust and power")
+        self.assertEqual(loudness.count("The base is not set against this axis, so it is not drawn."), 3)
+        self.assertEqual(loudness.count("as a thin grey line without markers"), 2)
+        # The baseline's own section draws nothing against thrust, its cell's noise, and says why.
+        own = section_of(section_of(report_of(out), f"## `{self.baseline.id}`"), "### Loudness against thrust and power")
+        self.assertIn("\n\nNot drawn against thrust: a baseline makes no thrust, so its cell reads only its own noise.\n",
+                      own)
+        kinds = [re.sub(r"^charts/.*_[0-9]{2,}_", "", link) for link in image_links(own)]
+        self.assertEqual(kinds, ["level_against_power.svg", "above_18khz_against_speed.svg"])
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            document = json.load(file)["experiments"][0]["comparisons"]
+        self.assertEqual(list(document["axes"]), ["rpm"])
+        self.assertIsNone(document["axes"]["rpm"]["short"])
+
+    def test_a_dry_run_is_not_compared(self):
+        # A dry run against a propeller, and a propeller against a dry run: nothing turned, nothing
+        # compared, one line in the report, no rows.
+        dry = fake_experiment.make_experiment(os.path.join(self.folder, "dry"), a_later_propeller(
+            self.setup, "p09b", 1, dry_run=True, base=self.propeller.id))
+        against_dry = fake_experiment.make_experiment(os.path.join(self.folder, "against_dry"), a_later_propeller(
+            self.setup, "p10c", 2, base=dry.id))
+        out = os.path.join(self.folder, "dry_report")
+        run_main([dry.folder, self.propeller.folder, against_dry.folder, "--out", out])
+        report = report_of(out)
+        for made, words in ((dry, "**Not compared:** This experiment is a dry run: nothing turned."),
+                            (against_dry, f"**Not compared:** The base, `{dry.id}`, is a dry run: nothing turned.")):
+            section = section_of(section_of(report, f"## `{made.id}`"), "### Which is louder")
+            self.assertEqual(section, f"### Which is louder\n\n{words}\n")
+        _, rows = csv_rows(out, "comparisons.csv")
+        self.assertEqual(rows, [])
+        _, rows = csv_rows(out, "verdicts.csv")
+        self.assertEqual(rows, [])
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            documents = {entry["summary"]["experiment"]: entry for entry in json.load(file)["experiments"]}
+        self.assertEqual(documents[dry.id]["comparisons"]["why"], "this experiment is a dry run: nothing turned, so "
+                                                                  "nothing is compared")
+        self.assertFalse(documents[against_dry.id]["comparisons"]["compared"])
+        self.assertEqual(documents[against_dry.id]["comparisons"]["why"], f"the base {dry.id} is a dry run: nothing "
+                                                                          "turned, so nothing is compared")
+        # A dry run's spectra per point carry no tone, and no base is drawn beside them.
+        section = section_of(section_of(report, f"## `{dry.id}`"), "### Spectra per point")
+        self.assertIn("A dry run: its speeds are simulated, so no tone is marked.", section)
+        self.assertNotIn("dotted, the base", section)
+        # Nor any tone read at a dry run's dwells, whose speeds are simulated.
+        analysis = analyze.analyze([dry.folder, self.propeller.folder])
+        self.assertEqual([row.acoustics["bottom"]["tones_db"] for row in analysis.experiments[0][0].rows
+                          if row.kind == "dwell"], [{}] * 9)
+        # Its loudness charts: none against its thrust, the cell's noise, and on each of the others
+        # the base not drawn, the caption saying why; the propeller set against the dry run likewise,
+        # every chart, along the speed too.
+        not_drawn = "is not drawn: a dry run is set against nothing, as nothing turned."
+        loudness = section_of(section_of(report, f"## `{dry.id}`"), "### Loudness against thrust and power")
+        self.assertIn("\n\nNot drawn against thrust: a dry run turns nothing, so its cell reads only its own noise.\n",
+                      loudness)
+        kinds = [re.sub(r"^charts/.*_[0-9]{2,}_", "", link) for link in image_links(loudness)]
+        self.assertEqual(kinds, ["level_against_power.svg", "above_18khz_against_speed.svg"])
+        self.assertEqual(loudness.count(f"The base, `{self.propeller.id}`, {not_drawn}"), 2)
+        loudness = section_of(section_of(report, f"## `{against_dry.id}`"), "### Loudness against thrust and power")
+        self.assertEqual(loudness.count(f"The base, `{dry.id}`, {not_drawn}"), len(image_links(loudness)))
+        self.assertEqual(len(image_links(loudness)), 5)
+        self.assertNotIn("The base is not set against this axis", loudness)
+
+    def test_one_microphone_one_sweep_and_the_level_above_18_khz(self):
+        # The bottom microphone alone, one sweep each, a tone at 19.5 kHz 6 dB louder than the base's,
+        # and a drive drawing 0.8 times the base's load current: the microphones' mean is the bottom's;
+        # no scatter to judge by; above 18 kHz louder by the tone's 6 dB, less the noise beneath.
+        base = fake_experiment.make_experiment(os.path.join(self.folder, "single"), dataclasses.replace(
+            self.setup, ultrasound_db=60.0))
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "single"), a_later_propeller(
+            self.setup, "p09b", 1, ultrasound_db=66.0, power_scale=0.8, base=base.id))
+        out = os.path.join(self.folder, "single_report")
+        run_main([made.folder, base.folder, "--out", out])
+        analysis = analyze.analyze([made.folder, base.folder])
+        experiment, outcome = analysis.experiments[0]
+        comparison = outcome["comparison"]
+        self.assertEqual(comparison["positions"], ["bottom"])
+        for axis in comparison["axes"]:
+            mean = [row for row in comparison["rows"] if (row["axis"], row["quantity"], row["position"]) ==
+                    (axis, "a_weighted_db", analyze.MEAN_POSITION)]
+            own = [row for row in comparison["rows"] if (row["axis"], row["quantity"], row["position"]) ==
+                   (axis, "a_weighted_db", "bottom")]
+            self.assertEqual([row["value"] for row in mean], [row["value"] for row in own])
+            words = analyze.level_verdict_words(analyze.verdict_of(comparison, axis, "a_weighted_db", "bottom"))
+            self.assertTrue(words.endswith("; one sweep, no scatter to judge by"), words)
+            self.assertTrue(comparison["headlines"][axis]["words"].endswith(
+                " With one sweep, there is no scatter to judge by."), axis)
+        verdict = analyze.verdict_of(comparison, "rpm", "above_18khz_db", analyze.MEAN_POSITION)
+        self.assertEqual(verdict["sign"], "above")
+        self.assertLess(abs(verdict["mean_delta"] - 6.0), 0.1)
+        self.assertTrue(comparison["headlines"]["rpm"]["above_18khz"].startswith("Above 18 kHz: louder by 6.0 dB"))
+        # At equal speed the drive draws less: power and g/W apart, the thrust the same.
+        power = analyze.load_verdict_of(comparison, "rpm", "power_w")
+        self.assertEqual(power["verdict"]["sign"], "below")
+        self.assertIn("% less electrical power", comparison["headlines"]["rpm"]["words"])
+        # Each level's chart one panel, the bottom microphone's.
+        report = report_of(out)
+        self.assertIn("the microphones' mean is the energy mean of the levels at the bottom microphone, which both "
+                      "have.", report)
+        charts = analyze.Charts()
+        figures, _ = kept_figures(self, analyze.loudness_markdown, experiment, outcome, analysis.experiments[1][0], charts)
+        self.assertEqual([len(figure.axes) for figure in figures], [1, 1, 1, 1, 1])
+
+    def test_the_microphones_either_side(self):
+        # The base at the plane and bottom microphones, the test at all three: the microphones' mean over
+        # the two both have, the note saying so; the top microphone's verdicts not compared, as the base
+        # has no level there, and its bands and tones without a base at every point and axis.
+        folder = os.path.join(self.folder, "microphones")
+        base = fake_experiment.make_experiment(folder, dataclasses.replace(self.setup, microphones=("plane", "bottom")))
+        made = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p09b", 1,
+                                                                         microphones=analyze.POSITIONS, base=base.id))
+        analysis = analyze.analyze([made.folder, base.folder])
+        experiment, outcome = analysis.experiments[0]
+        comparison = outcome["comparison"]
+        self.assertEqual(comparison["positions"], ["plane", "bottom"])
+        self.assertIsNone(comparison["mean_why"])
+        self.assertIn(f"the base {base.id} has no settled dwell with a level at the top microphone(s): the "
+                      "microphones' mean is taken over plane and bottom", comparison["notes"])
+        for axis in comparison["axes"]:
+            for quantity in analyze.COMPARED_LEVELS:
+                positions = [entry["position"] for entry in comparison["verdicts"]
+                             if (entry["axis"], entry["quantity"]) == (axis, quantity)]
+                self.assertEqual(positions, ["top", "plane", "bottom", "mean"])
+                top = analyze.verdict_entry(comparison, axis, quantity, "top")
+                self.assertEqual((top["verdict"], top["why"]), (None, "the base has no level at this microphone"))
+        # Its words in verdicts.csv and the report's table.
+        self.assertEqual(analyze.level_verdict_words(None, why=top["why"]),
+                         "not compared: the base has no level at this microphone")
+        # The mean, each dwell's energy mean of its plane and bottom levels, a point's the mean of its
+        # dwells'; each row's experiment, base and speed, the point's mean.
+        means = [row for row in comparison["rows"] if (row["axis"], row["quantity"], row["position"]) ==
+                 ("rpm", "a_weighted_db", analyze.MEAN_POSITION)]
+        self.assertEqual(len(means), 9)
+        for row in means:
+            point = [point for point in outcome["points"] if point["target_rpm"] == row["target_rpm"]][0]
+            dwells = []
+            for dwell in point["rows"]:
+                dwells.append(analyze.energy_mean_db([dwell.acoustics[position]["a_weighted_db"]
+                                                      for position in ("plane", "bottom")]))
+            self.assertAlmostEqual(row["value"], sum(dwells) / len(dwells), delta=1e-12)
+            self.assertEqual((row["experiment"], row["base"], row["rpm"]), (made.id, base.id, point["rpm"]))
+        top = [row for row in comparison["rows"]
+               if row["position"] == "top" and row["quantity"] not in analyze.COMPARED_LEVELS]
+        self.assertEqual(len(top), 3 * 9 * (62 + 7))
+        self.assertEqual({row["note"] for row in top}, {analyze.NO_BASE})
+        # Without a base, nothing.
+        self.assertIsNone(analyze.compare_with_base(experiment, None, outcome["points"]))
+        # The delta maps leave the top microphone out, as no band of it is set against the base, and
+        # say so: a panel all hatching would read as a microphone never heard.
+        figures, words = kept_figures(self, analyze.sound_per_frequency_markdown, experiment, outcome, analyze.Charts())
+        self.assertEqual([[axes.get_title() for axes in figure.axes if axes.get_title()] for figure in figures],
+                         [["top", "plane", "bottom"], ["plane", "bottom"], ["plane", "bottom"]])
+        self.assertEqual(words.count("The top microphone has no band set against the base, so no panel."), 2)
+        # No microphone in common, bottom against top: no mean, and the headlines say why.
+        top_only = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p10c", 2, microphones=("top",)))
+        bottom = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p11d", 3, base=top_only.id))
+        analysis = analyze.analyze([bottom.folder, top_only.folder])
+        comparison = analysis.experiments[0][1]["comparison"]
+        self.assertIn("; the two have no microphone in common, so no mean.",
+                      analyze.comparison_markdown(analysis.experiments[0][0], analysis.experiments[0][1],
+                                                  analysis.experiments[1][0]))
+        self.assertEqual((comparison["positions"], comparison["mean_why"]), ([], "the two have no microphone in common"))
+        self.assertIsNone(analyze.verdict_entry(comparison, "thrust_g", "a_weighted_db", analyze.MEAN_POSITION))
+        self.assertEqual(comparison["headlines"]["thrust_g"]["words"],
+                         "At equal thrust: not compared, as the two have no microphone in common.")
+        self.assertEqual(comparison["headlines"]["rpm"]["above_18khz"],
+                         "Above 18 kHz: not compared, as the two have no microphone in common.")
+        # A base whose microphones' offsets are unknown, its calibration no object: the note says each
+        # difference carries that microphone's offset.
+        unknown = self.copy_of(self.propeller, "offsets_unknown")
+        path = os.path.join(unknown, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["calibration"] = "unknown"
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+        against = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p12e", 4,
+                                                                            base=self.propeller.id))
+        comparison = analyze.analyze([against.folder, unknown]).experiments[0][1]["comparison"]
+        self.assertIn("the offsets of one side's microphones are unknown, its levels at the INMP441's nominal sensitivity "
+                      "and the other's less their offsets: each difference carries that microphone's offset",
+                      comparison["notes"])
+
+    def test_why_a_level_is_not_compared(self):
+        # The reason found: this experiment, or the base, without a load cell has no settled point
+        # with a thrust; one of its silences alone has no settled dwell with a level, either side.
+        folder = os.path.join(self.folder, "why_not")
+        cellless = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p09b", 1, cell=False,
+                                                                             base=self.propeller.id))
+        comparison = analyze.analyze([cellless.folder, self.propeller.folder]).experiments[0][1]["comparison"]
+        self.assertEqual(comparison["headlines"]["thrust_g"]["words"],
+                         "At equal thrust: not compared, as this experiment has no settled point with a thrust.")
+        self.assertEqual(analyze.verdict_entry(comparison, "thrust_g", "unweighted_db", "bottom")["why"],
+                         "this experiment has no settled point with a thrust")
+        # Its own report: each point's thrust at equal speed no load row, a dash, never a failure.
+        out = os.path.join(self.folder, "cellless_report")
+        run_main([cellless.folder, self.propeller.folder, "--out", out])
+        section = section_of(section_of(report_of(out), f"## `{cellless.id}`"), "### Which is louder")
+        header, _, rows = table_after(section, "<summary>Each point against the base: 9 rows</summary>")
+        for column in ("Base at equal thrust", "Δ thrust at equal speed (%)"):
+            self.assertEqual({row[header.index(column)] for row in rows}, {"–"}, column)
+        made = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p10c", 2, base=cellless.id))
+        out = os.path.join(self.folder, "why_not_report")
+        run_main([made.folder, cellless.folder, "--out", out])
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            document = json.load(file)["experiments"][0]["comparisons"]
+        self.assertEqual(document["axes"]["thrust_g"]["headline"],
+                         "At equal thrust: not compared, as the base has no settled point with a thrust.")
+        # The charts against thrust say why the base is not drawn there: it has no thrust.
+        loudness = section_of(section_of(report_of(out), f"## `{made.id}`"), "### Loudness against thrust and power")
+        self.assertIn(f"The base, `{cellless.id}`, has no settled point with both a thrust and an A-weighted level, so it "
+                      "is not drawn.", loudness)
+        self.assertIn(f"The base, `{cellless.id}`, has no settled point with both a thrust and a g/W less idle, so it is "
+                      "not drawn.", loudness)
+        self.assertEqual(loudness.count("as a thin grey line without markers"), 3)
+        # Its silences alone, against a base, and as one.
+        silences = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p11d", 3, sweeps=0,
+                                                                             base=self.propeller.id))
+        comparison = analyze.analyze([silences.folder, self.propeller.folder]).experiments[0][1]["comparison"]
+        self.assertEqual(comparison["mean_why"], "this experiment has no settled dwell with a level")
+        self.assertEqual(comparison["headlines"]["power_w"]["words"],
+                         "At equal electrical power: not compared, as this experiment has no settled dwell with a level.")
+        against = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p12e", 4, base=silences.id))
+        comparison = analyze.analyze([against.folder, silences.folder]).experiments[0][1]["comparison"]
+        self.assertEqual(comparison["mean_why"], "the base has no settled dwell with a level")
+        self.assertIn(f"the base {silences.id} has no settled dwell with a level at any microphone: no level is compared",
+                      comparison["notes"])
+        self.assertEqual(comparison["headlines"]["thrust_g"]["words"],
+                         "At equal thrust: not compared, as the base has no settled dwell with a level.")
+
+    def test_a_point_whose_files_hold_only_zeros(self):
+        # Every microphone's file at one point of a single sweep holds zeros: nothing to draw, nor a
+        # scale to draw it on, so its line says so in its chart's place.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "zeros"), a_later_propeller(
+            self.setup, "p13f", 5, microphones=analyze.POSITIONS))
+        for position in analyze.POSITIONS:
+            path = os.path.join(made.folder, "audio", f"sweep1_up_02_{position}.wav")
+            frames = (os.path.getsize(path) - 512) // 3
+            fake_experiment.write_audio(path, numpy.zeros(frames, dtype=numpy.int64))
+        out = os.path.join(self.folder, "zeros_report")
+        run_main([made.folder, "--out", out])
+        section = section_of(report_of(out), "### Spectra per point")
+        self.assertIn("\n\n**The point of 4000 RPM.** 4,000 RPM measured, 1 dwell: every microphone's file here holds "
+                      "only zeros, so there is no spectrum to draw.\n\n", section)
+        self.assertIn("<summary>Spectra per point: 8 charts, 1 point of zeros</summary>", section)
+        kinds = [re.sub(r"^charts/.*_[0-9]{2,}_", "", link) for link in image_links(section)]
+        self.assertEqual(kinds, ["point_spectrum.svg"] * 8)
+
+    def test_a_base_further_than_5_percent_in_speed(self):
+        # The test's points a quarter of a step from the base's, 3,250, 3,750, 4,250 and 4,750 RPM
+        # against the base's every 500 from 3,000: no base point within 5 %, so none is drawn and the
+        # caption says so; from 5,250 RPM, 250 is within 5 %.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "apart"), a_later_propeller(
+            self.setup, "p14g", 6, start_rpm=3250, down_offset_rpm=250, base=self.propeller.id))
+        out = os.path.join(self.folder, "apart_report")
+        run_main([made.folder, self.propeller.folder, "--out", out])
+        section = section_of(section_of(report_of(out), f"## `{made.id}`"), "### Spectra per point")
+        for target in (3250, 3750, 4250, 4750):
+            self.assertIn(f"**The point of {target} RPM.** {target:,} RPM measured, 1 dwell; the base has no settled "
+                          "point within 5 % of its speed, so it is not drawn.", section)
+        for target in (5250, 5750, 6250, 6750):
+            self.assertIn(f"**The point of {target} RPM.** {target:,} RPM measured, 1 dwell; dotted, the base's point "
+                          "of ", section)
+
+    def test_no_base(self):
+        # The propeller alone: no comparison, no delta maps, no base beside its spectra; its charts
+        # and its bands all the same.
+        out = os.path.join(self.folder, "alone_report")
+        run_main([self.propeller.folder, "--out", out])
+        report = report_of(out)
+        self.assertNotIn("### Which is louder", report)
+        self.assertNotIn("## The experiments together", report)
+        for heading in ("### Loudness against thrust and power", "### Sound per frequency", "### Spectra per point"):
+            self.assertIn(f"\n{heading}\n", report)
+        self.assertNotIn("thin grey line", section_of(report, "### Loudness against thrust and power"))
+        self.assertNotIn("band_deltas", report)
+        self.assertNotIn("dotted, the base", report)
+        self.assertEqual(table_after(report, "## Experiments")[2][0][-1], "—")
+        for name in ("comparisons.csv", "verdicts.csv"):
+            header, rows = csv_rows(out, name)
+            self.assertTrue(header and rows == [], name)
+        _, rows = csv_rows(out, "point_spectra.csv")
+        self.assertTrue(rows and all(row["base_level_db"] == "" for row in rows))
+
+    def test_a_run_of_its_silences_alone(self):
+        # No settled point: none of the new sections, their tables a header each; bands.csv the two
+        # silences' rows.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "silences"), quiet_setup(sweeps=0))
+        out = os.path.join(self.folder, "silences_report")
+        self.assertEqual(run_main([made.folder, "--out", out])[0], 0)
+        report = report_of(out)
+        for heading in ("Which is louder", "Loudness against thrust and power", "Sound per frequency",
+                        "Spectra per point"):
+            self.assertNotIn(f"### {heading}", report)
+        for name in ("point_bands.csv", "point_spectra.csv", "comparisons.csv", "verdicts.csv"):
+            header, rows = csv_rows(out, name)
+            self.assertTrue(header and rows == [], name)
+        _, rows = csv_rows(out, "bands.csv")
+        self.assertEqual([row["kind"] for row in rows], ["silence", "silence_after"])
+
+    def test_three_experiments_and_their_baseline_together(self):
+        # Three propellers and their baseline, and a dry run: after the experiments table, the four
+        # charts, each experiment in its series colour in the table's order, the baseline dashed in
+        # grey; the dry run left out and named.
+        folder = os.path.join(self.folder, "three")
+        made = []
+        for number, (name, thrust, sound) in enumerate((("p08a", 1.0, 0.0), ("p09b", 1.3, 1.0), ("p10c", 0.8, -1.5))):
+            made.append(fake_experiment.make_experiment(folder, a_later_propeller(
+                self.setup, name, number, thrust_scale=thrust, sound_db=sound, base=self.baseline.id)))
+        dry = fake_experiment.make_experiment(folder, a_later_propeller(self.setup, "p11d", 4, dry_run=True))
+        inputs = [experiment.folder for experiment in made] + [self.baseline.folder, dry.folder]
+        out = os.path.join(self.folder, "three_report")
+        run_main([*inputs, "--out", out])
+        report = report_of(out)
+        headings = [text for level, text in heading_texts(report) if level == 2]
+        self.assertEqual(headings[:2], ["Experiments", "The experiments together"])
+        section = section_of(report, "## The experiments together")
+        # Named in each chart's caption.
+        self.assertEqual(section.count(f" Left out, as a dry run turns nothing: `{dry.id}`.\n"), 4)
+        self.assertIn("the levels the microphones' energy mean over the bottom microphone, which every one has.", section)
+        # The baseline's column at 0 g against thrust is said to be the cell's noise.
+        self.assertIn("a baseline dashed in grey, its points against thrust a column near 0 g, the cell's noise, as a "
+                      "baseline makes no thrust; the levels", section)
+        kinds = [re.sub(r"^charts/together_[0-9]{2,}_", "", link) for link in image_links(section)]
+        self.assertEqual(kinds, ["level_against_thrust.svg", "level_against_power.svg",
+                                 "grams_per_watt_against_thrust.svg", "above_18khz_against_thrust.svg"])
+        # Each caption says what its values are; the level above 18 kHz's carries the microphones'
+        # caution, as the experiment's own chart of it does.
+        captions = {line[2:line.index(".**")]: line for line in section.split("\n") if line.startswith("**")}
+        levels = ("the mean in dB of its dwells', each dwell's the energy mean of its levels at the bottom microphone, in "
+                  "dB SPL less each position's offset")
+        self.assertIn(f"4 experiments, each settled point's A-weighted level {levels}, against its mean thrust from the "
+                      "zero line over the dwells that have both.", captions["The A-weighted level against thrust"])
+        self.assertIn(f"4 experiments, each settled point's A-weighted level {levels}, against its mean electrical "
+                      "power, V × I at the ESC, over the dwells that have both.",
+                      captions["The A-weighted level against electrical power"])
+        self.assertIn("4 experiments, each settled point's thrust per watt, the zero line's thrust over its electrical "
+                      "power less the ESC's idle draw, the mean of its dwells', against its mean thrust from the zero "
+                      "line over the dwells that have both.", captions["Thrust per watt against thrust"])
+        self.assertIn("The INMP441-class microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz "
+                      "reads low, by an amount the part does not specify: set propeller against propeller at one "
+                      "microphone, both meet the same response.", captions["The level above 18 kHz against thrust"])
+        analysis = analyze.analyze(inputs)
+        figures, _ = kept_figures(self, analyze.together_markdown, analysis, analyze.Charts())
+        self.assertEqual(len(figures), 4)
+        # Without a baseline among them, nothing stands at 0 g, and the words say nothing of it.
+        propellers_only = analyze.together_markdown(analyze.analyze(inputs[:3]), analyze.Charts())
+        self.assertIn("a baseline dashed in grey; the levels", propellers_only)
+        self.assertNotIn("near 0 g", propellers_only)
+        for figure in figures:
+            lines = figure.axes[0].lines
+            self.assertEqual([line.get_color() for line in lines], list(analyze.SERIES[:3]) + [analyze.MUTED_INK])
+            self.assertEqual(lines[3].get_linestyle(), "--")
+            labels = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
+            self.assertEqual(labels, [made[0].id, made[1].id, made[2].id, f"{self.baseline.id}, baseline"])
+        # Each experiment's points the mean of its dwells, along thrust: the one that pulls hardest
+        # reaches furthest.
+        tops = [max(line.get_xdata()) for line in figures[0].axes[0].lines[:3]]
+        self.assertEqual(sorted(range(3), key=lambda number: tops[number]), [2, 0, 1])
+        # The table's column: each propeller's short headline is none, as a baseline is set against it
+        # at equal speed alone.
+        _, _, rows = table_after(report, "## Experiments")
+        self.assertEqual({row[-1] for row in rows}, {"—"})
+
+
+class ComparisonCharts(Temporary):
+    """**The new charts as drawn**, each figure kept and read: the panels' shared level axis and the
+    base's thin grey line; the band maps' images, a row per band and a column per point; the delta
+    maps' diverging scale, symmetric about 0, each step centred on a multiple of itself, red louder
+    and blue quieter; the spectra per point on one frequency axis, the region above 18 kHz shaded,
+    the tones marked, the bands as steps."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = quiet_setup(tones_db=TONES_DB)
+        cls.base = fake_experiment.make_experiment(cls.folder, setup)
+        cls.made = fake_experiment.make_experiment(cls.folder, a_later_propeller(
+            setup, "p09b", 1, thrust_scale=1.5, sound_db=2.0, base=cls.base.id))
+        analysis = analyze.analyze([cls.made.folder, cls.base.folder])
+        cls.experiment, cls.outcome = analysis.experiments[0]
+        cls.base_experiment = analysis.experiments[1][0]
+
+    def test_the_panels_share_their_axis_and_draw_the_base_in_grey(self):
+        lines = analyze.point_lines(self.experiment, "thrust_g", analyze.acoustic_value("a_weighted_db", "bottom"),
+                                    self.base_experiment, analyze.acoustic_value("a_weighted_db", "bottom"))
+        self.assertEqual([(label, colour, is_base, len(points)) for label, colour, is_base, points in lines],
+                         [(self.made.id, analyze.SERIES[0], False, 9), (f"base {self.base.id}", analyze.MUTED_INK, True,
+                                                                        9)])
+        panels = [("top", lines), ("bottom", lines)]
+        figures, _ = kept_figures(self, analyze.points_panels_chart, panels, "Thrust (g)", "A-weighted level (dB)", None,
+                                  analyze.SVG)
+        first, second = figures[0].axes
+        self.assertIs(first.get_shared_y_axes().joined(first, second), True)
+        self.assertEqual([axes.get_title() for axes in figures[0].axes], ["top", "bottom"])
+        base_line = first.lines[1]
+        self.assertEqual((base_line.get_color(), base_line.get_linewidth(), base_line.get_marker()),
+                         (analyze.MUTED_INK, analyze.BASE_LINE_WIDTH, "None"))
+        # Sorted along the axis, each the point's mean.
+        self.assertEqual(list(first.lines[0].get_xdata()), sorted(first.lines[0].get_xdata()))
+
+    def test_the_band_map_and_the_delta_maps(self):
+        charts = analyze.Charts()
+        figures, _ = kept_figures(self, analyze.sound_per_frequency_markdown, self.experiment, self.outcome, charts)
+        self.assertEqual(len(figures), 3)
+        level_map, at_speed, at_thrust = figures
+        image = level_map.axes[0].images[0]
+        self.assertEqual(image.get_array().shape, (31, 9))
+        self.assertEqual(image.get_interpolation(), "none")
+        self.assertEqual(image.get_cmap().name.split("_")[0], analyze.MAP_COLOURS)
+        self.assertEqual([label.get_text() for label in level_map.axes[0].get_yticklabels()],
+                         ["31.5", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"])
+        # The delta at equal speed: 2 dB, the middle of its step, on a scale symmetric about 0.
+        norm = at_speed.axes[0].images[0].norm
+        boundaries = list(norm.boundaries)
+        self.assertEqual(boundaries, [-value for value in reversed(boundaries)])
+        step = boundaries[1] - boundaries[0]
+        self.assertAlmostEqual(boundaries[len(boundaries) // 2], step / 2.0, delta=1e-12)
+        self.assertTrue(at_speed.axes[0].images[0].get_cmap().name.startswith(analyze.DELTA_COLOURS))
+        deltas = at_speed.axes[0].images[0].get_array()
+        middle = [value for value in numpy.ma.compressed(deltas) if abs(value - 2.0) < 0.05]
+        self.assertGreater(len(middle), 200)
+        # The colourbar named for its colours.
+        self.assertTrue(any("red louder, blue quieter" in axes.get_ylabel() for axes in at_speed.axes))
+        # At equal thrust a third of the points lie past the base's range: their columns blank.
+        blank = numpy.ma.getmaskarray(at_thrust.axes[0].images[0].get_array())
+        self.assertEqual([bool(blank[:, column].all()) for column in range(9)], [False] * 6 + [True] * 3)
+
+    def test_the_delta_scale(self):
+        # The step the smallest that keeps 90 % of the deltas within eight steps of 0, each centred on
+        # a multiple of itself; a delta beyond, the end's colour.
+        # Twenty deltas within 2.1 dB, a blank, and one of 40 dB, where a tone moved into a band.
+        values = numpy.append(numpy.linspace(-2.1, 2.0, 20), [numpy.nan, 40.0]).reshape(2, 11)
+        boundaries, beyond = analyze.delta_scale([values])
+        self.assertEqual(boundaries.tolist(), [-2.25, -1.75, -1.25, -0.75, -0.25, 0.25, 0.75, 1.25, 1.75, 2.25])
+        self.assertTrue(beyond)
+        wide, beyond = analyze.delta_scale([numpy.array([[12.0, -20.0, 3.0]])])
+        self.assertEqual((float(wide[1] - wide[0]), float(wide[-1]), beyond), (5.0, 22.5, False))
+        self.assertEqual(analyze.delta_scale([numpy.full((2, 2), numpy.nan)]), (None, False))
+        self.assertEqual(analyze.delta_ticks(boundaries), [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0])
+
+    def test_a_point_s_spectrum_and_its_bands(self):
+        points = self.outcome["points"]
+        matched = self.outcome["base_points"]
+        tones = [(name, frequency) for name, _, frequency in analyze.dwell_tones(analyze.tone_orders(2, 7),
+                                                                                    points[4]["rpm"])]
+        figures, _ = kept_figures(self, analyze.point_spectrum_chart, points[4], matched[4], "base x, 5,000 RPM", tones,
+                                  analyze.SVG)
+        top, bottom = figures[0].axes
+        # One frequency axis for both, from the lowest band's edge to the Nyquist frequency's band.
+        self.assertIs(top.get_shared_x_axes().joined(top, bottom), True)
+        self.assertEqual(top.get_xscale(), "log")
+        low, high = top.get_xlim()
+        self.assertAlmostEqual(low, 17.7828, delta=1e-3)
+        self.assertGreater(high, 23_500.0)
+        # The region above 18 kHz shaded in both, and named.
+        for axes in (top, bottom):
+            shaded = [patch for patch in axes.patches if patch.get_facecolor()[:3] == analyze.matplotlib.colors.to_rgb(
+                analyze.GRID)]
+            self.assertEqual(len(shaded), 1)
+        self.assertIn("above\n18 kHz", [text.get_text() for text in top.texts])
+        # The tones named at their frequencies; the microphone's line and the base's dotted one.
+        names = {text.get_text(): text.get_position()[0] for text in top.texts if text.get_text() != "above\n18 kHz"}
+        self.assertEqual(names, {name: frequency for name, frequency in tones if frequency <= high})
+        colour = analyze.SERIES[analyze.POSITIONS.index("bottom")]
+        drawn = [line for line in top.lines if line.get_color() == colour]
+        # Dotted, a custom dash, which matplotlib reports as "--".
+        self.assertEqual(sorted(line.get_linestyle() for line in drawn), ["-", "--"])
+        # The bands as steps, the point's and the base's, the point's dB(A) in the legend.
+        steps = [patch for patch in bottom.patches if isinstance(patch, analyze.matplotlib.patches.StepPatch)]
+        self.assertEqual(len(steps), 2)
+        legend = [text.get_text() for text in top.get_legend().get_texts()]
+        level = points[4]["positions"]["bottom"]["a_weighted_db"]
+        self.assertEqual(legend, [f"bottom {level:.1f} dB(A)", "base x, 5,000 RPM"])
+
+    def test_a_point_s_chart_holds_its_texts(self):
+        # Laid out to hold its texts and drawn at its own size: every text, the tones' names in their
+        # tiers, the legend and the level axes' labels, lies inside the figure; its file the figure.
+        points = self.outcome["points"]
+        orders = analyze.tone_orders(2, 7)
+        for point, base_point, label in ((points[0], None, None), (points[8], self.outcome["base_points"][2],
+                                                                    "base " + "x" * 64 + ", 12,345 RPM")):
+            tones = [(name, frequency) for name, _, frequency in analyze.dwell_tones(orders, point["rpm"])]
+            figures, _ = kept_figures(self, analyze.point_spectrum_chart, point, base_point, label, tones, analyze.SVG)
+            figure = figures[0]
+            renderer = figure.canvas.get_renderer()
+            width, height = figure.get_size_inches() * figure.dpi
+            box = figure.get_tightbbox(renderer).transformed(analyze.matplotlib.transforms.Affine2D().scale(figure.dpi))
+            self.assertTrue(box.x0 >= -0.5 and box.y0 >= -0.5 and box.x1 <= width + 0.5 and box.y1 <= height + 0.5,
+                            (box, width, height))
+        content = analyze.point_spectrum_chart(points[0], None, None, [(name, frequency) for name, _, frequency in
+                                                                         analyze.dwell_tones(orders, points[0]["rpm"])],
+                                               analyze.SVG)
+        root = ElementTree.fromstring(content.encode("utf-8"))
+        self.assertEqual(root.get("viewBox").split()[:2], ["0", "0"])
+
+    def test_svg_numbers_kept_to_a_tenth_of_a_point(self):
+        # Every number in a chart's tags to one decimal at most, alike in the figure's size, its
+        # viewBox and its paths, which still meet; no text rotated by 0.
+        content = analyze.point_spectrum_chart(self.outcome["points"][3], None, None, [], analyze.SVG)
+        tags = re.findall(r"<[A-Za-z][^<>]*>", content)
+        self.assertEqual([number for tag in tags for number in re.findall(r"[0-9]+\.[0-9]{2,}", tag)], [])
+        self.assertFalse(any("rotate(-0 " in tag for tag in tags))
+        self.assertEqual(analyze.compact_tag('<path d="M 1.23456 -0.001 \nL 2.5 3.999999 z" x="12.34"/>'),
+                         '<path d="M 1.2 0 L 2.5 4 z" x="12.3"/>')
+        # An image's tag as matplotlib writes it, its transform scaling each of its pixels.
+        image = '<image transform="matrix(0.325659 0 0 -0.927172 43.465625 250.052096)" width="1172" height="240"/>'
+        self.assertEqual(analyze.compact_tag(image), image)
+        # A text that reads like a tag's numbers stays as it is: it lies between the tags.
+        with analyze.matplotlib.rc_context(analyze.chart_style()):
+            figure, axes = analyze.pyplot.subplots(figsize=(2.0, 1.0))
+            axes.text(0.5, 0.5, "1.23456")
+            content = analyze.chart_content(figure, analyze.SVG)
+        self.assertIn(">1.23456<", content)
+
+    def test_a_map_s_image_fills_its_axes_as_drawn(self):
+        # A noise map of ten sweeps of 59 and 58 dwells, 1,172 columns: its image as wide and as tall as
+        # matplotlib draws it, to a hundredth of a point, whether the chart's tags are written compactly
+        # or not, so that each column stands under its own tone marks. Its transform scales each pixel:
+        # cut to a tenth there, the image would end some 30 points, ninety columns, short of its axes.
+        columns = run_columns(10, 59, 58)
+        self.assertEqual(len(columns), 1172)
+        noise = drawn_noise(columns, {"top": random_levels(columns, 20.0, 80.0, 5)})
+        boundaries = analyze.map_scale(noise)
+
+        def extent(content):
+            tag = re.search(r"<image[^>]*>", content).group(0)
+            matrix = [float(number) for number in re.search(r"matrix\(([^)]*)\)", tag).group(1).split()]
+            width = float(re.search(r' width="([0-9.]+)"', tag).group(1))
+            height = float(re.search(r' height="([0-9.]+)"', tag).group(1))
+            return width * matrix[0], height * abs(matrix[3]), matrix[4], matrix[5]
+
+        compact = extent(analyze.noise_map_chart(noise, "top", boundaries, analyze.SVG))
+        with mock.patch.object(analyze, "compact_tag", lambda tag: tag):
+            whole = extent(analyze.noise_map_chart(noise, "top", boundaries, analyze.SVG))
+        for found, drawn in zip(compact, whole):
+            self.assertLess(abs(found - drawn), 0.01, (compact, whole))
+
+    def test_a_cell_without_a_base_value_is_hatched(self):
+        # The diverging scale's middle step, about 0, is all but the surface's white: a cell with no
+        # base value is hatched, so that a band never compared never reads as one that did not change.
+        values = numpy.zeros((len(analyze.THIRD_OCTAVE_NOMINAL), 4))
+        values[:, 2] = numpy.nan
+        boundaries, beyond = analyze.delta_scale([values])
+        figures, _ = kept_figures(self, analyze.band_map_chart, ["3000", "4000", "5000", "6000"], [("top", values)],
+                                  boundaries, analyze.DELTA_COLOURS, "Δ dB", analyze.delta_ticks(boundaries), beyond,
+                                  analyze.SVG, True)
+        figure = figures[0]
+        figure.canvas.draw()
+        pixels = numpy.asarray(figure.canvas.buffer_rgba())[:, :, :3].astype(int)
+        height = pixels.shape[0]
+        axes = figure.axes[0]
+        steps = len(boundaries) - 1
+        middle = numpy.array(analyze.matplotlib.colormaps[analyze.DELTA_COLOURS].resampled(steps)(steps // 2)[:3]) * 255
+
+        def cell(column, band):
+            # The pixels of a cell's middle, five either way: display places count up from the bottom.
+            x, y = axes.transData.transform((column + 0.5, band + 0.5))
+            row, place = int(round(height - y)), int(round(x))
+            return pixels[row - 5:row + 6, place - 5:place + 6].reshape(-1, 3)
+
+        for band in (5, 15, 25):
+            compared = numpy.abs(cell(1, band) - middle).max(axis=1)
+            blank = numpy.abs(cell(2, band) - middle).max(axis=1)
+            # A delta of 0 the middle step's colour throughout; the hatching's lines far from it.
+            self.assertLess(int(compared.max()), 3, band)
+            self.assertGreater(int(blank.max()), 60, band)
+
+    def test_flat_runs_are_drawn_by_their_ends(self):
+        frequencies = numpy.arange(8.0)
+        levels = numpy.array([1.0, 1.0, 1.0, 1.0, 2.0, numpy.nan, numpy.nan, 3.0])
+        kept_frequencies, kept_levels = analyze.without_flat_runs(frequencies, levels)
+        self.assertEqual(kept_frequencies.tolist(), [0.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+
+
+class FakeComparisonFields(Temporary):
+    """**The fake's other propeller** (fake_experiment.py, `Setup.thrust_scale`, `power_scale`,
+    `sound_db`, `ultrasound_db`): each off by default; each changing what it says, and the board's
+    numbers and levels still the fake's own."""
+
+    def test_off_by_default(self):
+        setup = fake_experiment.Setup()
+        self.assertEqual((setup.thrust_scale, setup.power_scale, setup.sound_db, setup.ultrasound_db),
+                         (1.0, 1.0, 0.0, None))
+
+    def test_each_field_and_the_check_still_passes(self):
+        plain = fake_experiment.make_experiment(os.path.join(self.folder, "plain"), quiet_setup(tones_db=TONES_DB))
+        louder = fake_experiment.make_experiment(os.path.join(self.folder, "louder"), quiet_setup(
+            tones_db=TONES_DB, sound_db=2.0))
+        changed = fake_experiment.make_experiment(os.path.join(self.folder, "changed"), quiet_setup(
+            tones_db=TONES_DB, thrust_scale=1.5, power_scale=0.8, ultrasound_db=70.0))
+        label = SECOND_POINT
+        self.assertAlmostEqual(changed.means[label]["thrust_g"] / plain.means[label]["thrust_g"], 1.5, delta=0.002)
+        # The current's load part, above the armed ESC's 50 mA, 0.8 times as large, to the INA226's steps.
+        load = (changed.means[label]["current_a"] - 0.050) / (plain.means[label]["current_a"] - 0.050)
+        self.assertAlmostEqual(load, 0.8, delta=0.002)
+        # 2 dB louder at every dwell, but for the room's rumble, which A-weighting all but drops; the
+        # silences as they were.
+        raised = louder.levels[(label, "bottom")] - plain.levels[(label, "bottom")]
+        self.assertLess(abs(raised - 2.0), 0.001)
+        self.assertEqual(louder.levels[("the silence", "bottom")], plain.levels[("the silence", "bottom")])
+        # The tone at 19.5 kHz in the fake's own level: the board's numbers, the levels among them, as
+        # the analyzer finds them.
+        self.assertGreater(changed.levels[(label, "bottom")], plain.levels[(label, "bottom")] + 0.1)
+        for made in (louder, changed):
+            self.assertEqual(analyze.analyze([made.folder]).experiments[0][1]["verdict"], "passed")
+        experiment, outcome = analyze.analyze([changed.folder]).experiments[0]
+        for row in experiment.rows:
+            if row.records():
+                above = row.acoustics["bottom"]["above_18khz_db"]
+                offset = changed.setup.offsets_db["bottom"]
+                if row.kind == "dwell":
+                    self.assertLess(abs(above - (70.0 - offset)), 0.05, row.label)
+                else:
+                    self.assertLess(above, 0.0, row.label)
+
+
 #: **Texts made to be read as Markdown or as HTML**, for an experiment's description, name and state,
 #: a column of points.csv (a problem with the folder's files) and its id (a note, and a heading it
 #: cannot be): between them, each of CommonMark's constructs at a line's start and inside one -- a
@@ -5405,11 +7380,31 @@ class MarkdownReport(Temporary):
         # The base where the charts draw it, thrust, power and the microphone's level, and in the
         # deltas' words; where the offsets come from, under the files and in the acoustics' words.
         named = f"The base, {analyze.literal(HOSTILE_BASE_ID)}, "
-        self.assertEqual(section.count(named + "as a thin grey line without markers."), 3)
+        # Thrust, power and the microphone's level against speed, and the level above 18 kHz; the
+        # blade-passing tone's caption goes on.
+        self.assertEqual(section.count(named + "as a thin grey line without markers."), 4)
+        self.assertEqual(section.count(named + "as a thin grey line without markers, its tone at the same order of its "
+                                               "own speed."), 1)
         self.assertIn(named + "at each settled point's mean speed", section)
         offsets = analyze.literal(f"config.json's calibration.{HOSTILE_OFFSETS}")
         self.assertIn(f"Microphone offsets: {offsets}.", section)
         self.assertIn(f"dB SPL less the position's offset ({offsets})", section)
+        # The comparison with the base (analysis.md, "Comparisons and verdicts"): the base where "Which
+        # is louder" names it and in its note, and where the spectra per point do, each literal.
+        louder = section_of(section, "### Which is louder")
+        self.assertIn(f"Each settled point against the base, {analyze.literal(HOSTILE_BASE_ID)}, at equal thrust",
+                      louder)
+        # Its levels in its own offsets' words, never the base's.
+        self.assertIn(f"Each level is the mean in dB of a point's dwells, in dB SPL less the position's offset ({offsets})",
+                      louder)
+        self.assertIn(f" As the base, {analyze.literal(HOSTILE_BASE_ID)}, is a baseline, the two are compared at equal "
+                      "speed only", louder)
+        notes = [line[2:] for line in louder.split("\n") if line.startswith("* ")]
+        self.assertEqual([held_text(span) for span in notes],
+                         [f"the base {one_line_as_written(HOSTILE_BASE_ID)} is a baseline, compared at equal speed only: "
+                          "a baseline makes no thrust, and its sound at a speed is the drive's, a background"])
+        self.assertIn(f"Dotted, in each microphone's colour, the base's, {analyze.literal(HOSTILE_BASE_ID)}'s, settled "
+                      "point nearest in speed", section_of(section, "### Spectra per point"))
         problem = [line[2:] for line in lines if line.startswith("- ") and "points.csv has column(s)" in line]
         self.assertEqual([held_text(span) for span in problem],
                          [f"points.csv has column(s) protocol.md does not give it: {one_line_as_written(HOSTILE_COLUMN)}"])
@@ -5453,13 +7448,87 @@ class MarkdownReport(Temporary):
         legend = "base " + one_line_as_written(HOSTILE_BASE_ID)
         drawn = []
         for name, content in charts.items():
-            self.assertIsNotNone(re.fullmatch(r"[A-Za-z0-9_-]{1,64}_[0-9]{2,}_[a-z_]+\.svg", name), name)
-            self.assertTrue(name.startswith((HOSTILE_CHART_NAME + "_", HOSTILE_BASE_CHART_NAME + "_", "loose_")), name)
+            self.assertIsNotNone(re.fullmatch(r"[A-Za-z0-9_-]{1,64}_[0-9]{2,}_[a-z0-9_]+\.svg", name), name)
+            self.assertTrue(name.startswith((HOSTILE_CHART_NAME + "_", HOSTILE_BASE_CHART_NAME + "_", "loose_",
+                                             "together_")), name)
             root = ElementTree.fromstring(content.encode("utf-8"))
             if legend in [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]:
                 drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
-        self.assertEqual(sorted(drawn), ["loudest_spectrum.svg", "power_against_speed.svg",
+        self.assertEqual(sorted(drawn), ["above_18khz_against_speed.svg", "bpf_against_speed.svg",
+                                         "loudest_spectrum.svg", "power_against_speed.svg",
                                          "sound_bottom_against_speed.svg", "thrust_against_speed.svg"])
+        # The experiments together name each experiment in their legends, the baseline as one; each
+        # point's spectrum names the base's point by the base's id and its speed: on one line, as it is.
+        together = [content for name, content in charts.items() if name.startswith("together_")]
+        self.assertGreaterEqual(len(together), 3)
+        spectra = [content for name, content in charts.items()
+                   if name.startswith(HOSTILE_CHART_NAME + "_") and name.endswith("_point_spectrum.svg")]
+        self.assertEqual(len(spectra), 9)
+        for content in together + spectra:
+            texts = [element.text for element in ElementTree.fromstring(content.encode("utf-8")).iter(
+                "{http://www.w3.org/2000/svg}text")]
+            if content in together:
+                self.assertIn(one_line_as_written(HOSTILE_ID), texts)
+                self.assertIn(one_line_as_written(HOSTILE_BASE_ID) + ", baseline", texts)
+            else:
+                self.assertTrue(any(text.startswith(legend + ", ") and text.endswith(" RPM") for text in texts if text))
+
+    def test_the_experiments_together_name_a_dry_run_literally(self):
+        # A dry run among the inputs, its id made to be read as Markdown: left out of the experiments
+        # together, and named there as a code span, nothing of it outside one.
+        dry = fake_experiment.make_experiment(os.path.join(self.folder, "together_dry"), quiet_setup(
+            dry_run=True, tones_db=TONES_DB))
+        path = os.path.join(dry.folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["id"] = HOSTILE_STATE
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+        out = os.path.join(self.folder, "together_dry_report")
+        run_main([self.made.folder, self.base.folder, dry.folder, "--out", out])
+        section = section_of(report_of(out), "## The experiments together")
+        self.assertIn(f"Left out, as a dry run turns nothing: {analyze.literal(HOSTILE_STATE)}.", section)
+        outside = outside_code_spans(section)
+        for part in HOSTILE_PARTS:
+            self.assertNotIn(part, outside, part)
+
+    def test_the_comparisons_words_hold_an_id_literally(self):
+        # Where the comparisons name an experiment in words of their own: why a chart leaves the base
+        # out, each of its reasons; whose microphones' offsets are unknown among the experiments
+        # together; and the note where the base's thrust turns back, as the report lists it. Each id a
+        # code span holding it on one line, nothing of it outside one.
+        base = SimpleNamespace(id=HOSTILE_BASE_ID)
+        held = analyze.literal(HOSTILE_BASE_ID)
+        texts = {
+            "failed": analyze.base_not_drawn_words({"comparison": None}, "thrust_g", base, "an A-weighted level"),
+            "dry run": analyze.base_not_drawn_words({"comparison": {"compared": False}}, "rpm", base,
+                                                    "a level above 18 kHz"),
+            "no thrust": analyze.base_not_drawn_words({"comparison": {"compared": True, "axes": ["thrust_g"]}},
+                                                      "thrust_g", base, "an A-weighted level"),
+            "offsets": analyze.together_offsets_words([SimpleNamespace(id=HOSTILE_ID, offsets_known=False),
+                                                       SimpleNamespace(id=HOSTILE_STATE, offsets_known=True)])}
+        rows = []
+        for target, thrust in ((5000.0, 12.3), (5500.0, 14.9), (7000.0, 13.8)):
+            rows.append(SimpleNamespace(kind="dwell", leg="up", target_rpm=target, sweep=1, flags=[], derived={},
+                                        recomputed={}, board={"rpm": target, "thrust_g": thrust}, acoustics={}))
+        notes = analyze.turning_back_notes(SimpleNamespace(id=HOSTILE_BASE_ID, rows=rows), "thrust_g")
+        texts["turning"] = analyze.list_markdown(notes, bullet="*")
+        self.assertEqual(texts["failed"], f" The base, {held}, is not drawn: the comparison with it could not be made.")
+        self.assertEqual(texts["dry run"], f" The base, {held}, is not drawn: a dry run is set against nothing, as "
+                                           "nothing turned.")
+        self.assertEqual(texts["no thrust"], f" The base, {held}, has no settled point with both a thrust and an "
+                                             "A-weighted level, so it is not drawn.")
+        self.assertEqual(texts["offsets"], "dB SPL less each position's offset, but at the INMP441's nominal sensitivity "
+                                           f"for {analyze.literal(HOSTILE_ID)}, whose microphones' offsets are unknown")
+        self.assertEqual(held_text(texts["turning"][2:]),
+                         f"the base {one_line_as_written(HOSTILE_BASE_ID)}'s thrust falls as its speed rises, from 5500 to "
+                         "7000 RPM: a point whose thrust two stretches of the base hold, at two speeds, has no base "
+                         "value there (base_turns_back)")
+        for name, text in texts.items():
+            self.assertNotIn("\n", text, name)
+            outside = outside_code_spans(text)
+            for part in HOSTILE_PARTS:
+                self.assertNotIn(part, outside, (name, part))
 
     def test_the_notes_named_apart_from_the_problems(self):
         # A folder with a problem, a column points.csv should not have, and a note, its id in
@@ -5526,7 +7595,10 @@ class MarkdownReport(Temporary):
                     texts = [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]
                     if name.startswith(f"legend_{number}_") and "base " + shown in texts:
                         drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
-                self.assertEqual(sorted(drawn), ["loudest_spectrum.svg", "power_against_speed.svg",
+                # A baseline is set against the experiment at equal speed alone, so the charts along
+                # the speed draw it, the level above 18 kHz's and the blade-passing tone's among them.
+                self.assertEqual(sorted(drawn), ["above_18khz_against_speed.svg", "bpf_against_speed.svg",
+                                                 "loudest_spectrum.svg", "power_against_speed.svg",
                                                  "sound_bottom_against_speed.svg", "thrust_against_speed.svg"], shown)
 
     def test_a_chart_s_name(self):
@@ -5724,12 +7796,13 @@ class MarkdownReport(Temporary):
         identifiers = [self.made.id, self.base.id]
         for level, text in headings[1:]:
             if level == 2:
-                self.assertTrue(text in ("Inputs", "Experiments", "Loose recordings") or text in identifiers, text)
+                self.assertTrue(text in ("Inputs", "Experiments", "The experiments together", "Loose recordings")
+                                or text in identifiers, text)
             else:
                 self.assertEqual(level, 3, text)
                 self.assertIn(text, analyze.REPORT_HEADINGS)
         self.assertEqual([text for level, text in headings if level == 2],
-                         ["Experiments", self.made.id, self.base.id, "Loose recordings"])
+                         ["Experiments", "The experiments together", self.made.id, self.base.id, "Loose recordings"])
 
     def test_a_table_of_more_than_40_rows_is_folded(self):
         # Inside <details>, its summary naming the table and its rows, a blank line either side of
@@ -5759,7 +7832,10 @@ class MarkdownReport(Temporary):
         self.assertIn("\n### The dwells and the silences\n\nThe analyzer's values, from telemetry.csv and the WAV files; "
                       "a dry run's speed is points.csv's, simulated.", report)
         self.assertIn("\n\n<details>\n<summary>The dwells and the silences: 47 rows</summary>\n\n| Point |", report)
-        self.assertEqual(report.count("<details>"), 1)
+        # Folded too, whatever their count: the spectra per point, a chart each.
+        self.assertIn("\n\n<details>\n<summary>Spectra per point: 9 charts</summary>\n\n**The point of 3000 RPM.** ",
+                      report)
+        self.assertEqual(report.count("<details>"), 2)
         _, _, rows = table_after(report, "### The dwells and the silences")
         self.assertEqual(len(rows), 47)
         _, _, rows = table_after(report, "### The zeros")

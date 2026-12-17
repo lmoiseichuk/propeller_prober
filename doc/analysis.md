@@ -81,7 +81,9 @@ motor and seat bend the wake's core, so the ring is estimated; the probe sounds 
 
 ### Acoustics
 
-**Built now, in [the analyzer](#the-analyzer): the loudest point and the noise across the run.**
+**Built now, in [the analyzer](#the-analyzer): the loudest point, the noise across the run, and
+each settled point's one-third-octave bands, level above 18 kHz, spectrum and tones.** Each
+microphone's file is read once, its levels and its Welch power shared by all of them.
 **The loudest point** is the settled dwell, one not flagged `unsettled` or `aborted`, with the
 greatest A-weighted level at any microphone, each level the analyzer's own from the WAV file less
 the position's offset, else points.csv's; the first in points.csv's order wins a tie. The report
@@ -124,15 +126,53 @@ staircase reads against the marks. A dry run gets neither tones nor marks, as it
 simulated; its levels, spectra and map are drawn. A run of its silence alone, as every run that is
 not a dry run while the firmware's real runs are off, has no loudest point, and a map of its one
 column, two with a silence after.
+**Each recorded window's bands**, at each microphone, come from the same Welch power: its
+**one-third-octave bands** (IEC 61260-1, base ten), 31 of them, their exact mid frequencies
+1000 × 10^(x/10) Hz for x from −17 to 13, nominally 20 Hz to 20 kHz, their edges the mid frequency
+× 10^(±1/20). A band's power is its bins' density × the bin width: Welch's power, scaled so that a
+tone reads at its own level, ÷ the Hann window's equivalent noise bandwidth, 1.5 bins, which reads
+noise and tones alike; a bin straddling a band's edge is shared in proportion, each bin a rectangle
+one bin wide about its frequency. Each band is given unweighted (Z) and A-weighted, each bin
+weighted by the power gain of the filter the window's dB(A) comes from, the board's at 48 kHz,
+IEC 61672-1's at another rate, so that the A-weighted bands add up, by energy, to the window's
+A-weighted level, but for the sound outside them: below 17.8 Hz, where the weighting leaves little,
+and from 22.4 kHz to the Nyquist frequency, which the board's filter weighs only 9.2 to 9.3 dB down,
+so that a tone there counts in the window's dB(A) and in its level above 18 kHz but in no band. A
+band reaching above the file's Nyquist frequency has no value; one with no power is drawn at its
+scale's floor and written as no value. The 20, 25 and 31.5 Hz bands are narrower than three of the
+spectrum's 2.93 Hz bands, so read roughly. A file of one value throughout, zeros or a microphone
+stuck at one count, has no level, weighted or not, as the board calls such a microphone not live:
+its filter's rounding alone would read some −300 dB SPL. **The level above 18 kHz**, above most
+adults' hearing, is unweighted, from 18 kHz to the Nyquist frequency, 24 kHz at 48,000 a second:
+dB(A) weighs that sound 7.7 to 9.3 dB down (the board's filter, computed), where louder bands below
+hide it, so it has a level of its own. Its caution: the INMP441-class microphones are specified to
+15 kHz, their −3 dB point, so a level above 18 kHz reads low, by an amount the part does not
+specify; set propeller against propeller at one microphone, both meet the same response; nothing
+above the Nyquist frequency is recorded. At each settled dwell, the loudest point's **tones** are
+read at the dwell's own measured speed, by the loudest point's rules, and at the orders of every
+experiment set against it as its base, so that a comparison reads none of its files again; none in a
+dry run. **Each settled point**, a target speed with its settled dwells pooled over legs, attempts
+and sweeps, takes each quantity as the arithmetic mean, in dB, of its dwells' values, a dwell
+without one left out: the A-weighted level as the charts take it, so that at equal speed it is
+deltas.csv's, a dwell points.csv gives no window keeping its level from there; the unweighted level,
+the level above 18 kHz, each band and each tone; and its **spectrum** in the noise map's 1/24-octave
+bands, each the loudest of its 2.93 Hz bands, continued past 20 kHz to the Nyquist frequency. A
+point's bands, each the mean in dB of its dwells', come close to its A-weighted level where its
+dwells' spectra are alike, and fall below it where a tone crosses a band's edge between them,
+reading low in both bands: so they add up to its dB(A) only as far as its dwells' spectra agree.
+Each level's **scatter across the sweeps** is the greatest less the least of each sweep's mean
+there, with two sweeps or more. Each file's Welch power is let go as soon as no later step reads it,
+so that the analyzer holds about one experiment's at a time.
 
-**The rest of this section is design**, not in the analyzer yet: the Z- and C-weighted levels and
-the one-third-octave bands, the backgrounds' corrections, the longer windows for tones, a
-spectrogram within a dwell, orders and the synchronous average, harmonics against tip speed,
-modulation, impulses and coherence, and directivity.
+**The rest of this section is design**, not in the analyzer yet: the C-weighted level, the
+backgrounds' corrections, the longer windows for tones, a spectrogram within a dwell, orders and
+the synchronous average, harmonics against tip speed, modulation, impulses and coherence, and
+directivity.
 
 **Levels.** Pascals by each microphone's nominal sensitivity less its swap-test offset
 ([readme.md](readme.md#what-each-sensor-resolves)); per dwell the Z-, A- and C-weighted levels
-(IEC 61672-1) and 25 one-third-octave bands, 50 Hz-12.5 kHz (IEC 61260-1). **Two backgrounds**: the
+(IEC 61672-1) and the one-third-octave bands (IEC 61260-1), the bands and the A-weighted and
+unweighted levels built ([above](#acoustics)). **Two backgrounds**: the
 room's floor, and the baseline at the same speed, which adds the drive's, a real source at these
 sizes (Zawodny and others), though quieter unloaded; so a propeller's own sound is the total less
 the baseline alone. **The room's floor** is the energy mean of the silence before the sweeps and the
@@ -268,6 +308,49 @@ dwell's measured rate. The analyzer marks lines fixed in frequency or off the sh
 
 ### Comparisons and verdicts
 
+**Built now, in [the analyzer](#the-analyzer).** Each settled point is set against its base at equal
+thrust, from the zero line, at equal electrical power and at equal speed: the point's mean x along
+the axis over the dwells that have both the axis and the quantity, and the base's value there, in dB
+for a level or a band, by its order of the shaft for a tone; none outside the base's range, never
+extrapolated ([the base](protocol.md#the-base)). Along the speed the value is interpolated between
+the base's two settled points nearest in speed, as deltas.csv's; along thrust and power, the base's
+settled points are walked in the order of their target speeds, as a sweep visits them, and the value
+is interpolated along the one stretch between two of them that holds the point's thrust or power.
+Where the base's thrust or power falls back as its speed rises -- a printed blade that flexes at the
+top of its sweep does -- two stretches or more may hold it: the base then has that thrust at two
+speeds and two levels, so no base value is given there (`base_turns_back` in comparisons.csv, "turns
+back" in the report), and a note names the base's speeds where it falls; the charts join each
+experiment's points in the order of their targets, so that such a base is drawn turning back. A
+baseline, the experiment or its base, is compared at equal speed only: it makes no thrust, and its
+sound at a speed is the drive's, a background; its loads are then given in their own units, as a
+share of its thrust, the cell's noise, would say nothing; and its own section, as a dry run's, draws
+nothing against thrust. A dry run, either side, is not compared: nothing turned. Each axis sets the
+loads beside the levels, each percentage 100 × the delta ÷ the base value's size: at equal speed the
+thrust, the power and g/W less idle; at equal thrust the power, g/W and the speed; at equal power
+the thrust, g/W and the speed. **The verdicts**, per axis, of the A-weighted, unweighted and
+above-18-kHz levels at each microphone and at the microphones' energy mean, 10 lg of the mean of
+10^(L/10) over the microphones both have: *the same* when every delta is exactly 0; *no difference
+beyond the sweeps' scatter* when the scatter is known at every point compared and every |delta| lies
+within it, the scatter at a point the larger of the experiment's there and the base's at its two
+neighbours; else *louder* when every delta is above 0, *quieter* when every one is below, else
+*mixed*, with the least and the greatest delta to a hundredth; with one sweep there is no scatter to
+judge by, and the verdict says so; *not compared*, with the reason found -- the base has no level at
+that microphone, one side has no settled point with a thrust, or with the level, or no point lies
+within the base's range -- where there is no point to judge. **The headlines**, on the microphones'
+mean of dB(A), join loudness and efficiency: at equal thrust, with the power, *quieter and more
+efficient*, *louder but more efficient*, *quieter but less efficient* or *louder and less
+efficient*; at equal power, with the thrust, *quieter and stronger*, *louder but stronger*, *quieter
+but weaker* or *louder and weaker*; a mixed side, or one within the scatter or the same, said as it
+is, the loads judged by the same rule in their own units; at equal speed, the loudness, the thrust
+and the power, each with its sign; and after each, a sentence of its own for the level above 18 kHz.
+Their numbers are given to a tenth, or to a hundredth where a tenth would read 0.0, and a mixed
+verdict's range to a hundredth, so that none reads -0.0. **The experiments together**, when two or
+more with levels that turned are analysed: the microphones' mean of dB(A) against thrust and against
+power, g/W less idle against thrust, and the level above 18 kHz against thrust, a dry run left out; a
+baseline, which makes no thrust, stands there as a column near 0 g, the cell's noise, and the words say so.
+**The rest is design**: the 95 % intervals by Welch's t-test, the targets `--thrust` and `--power`,
+the Pareto view, the backgrounds' corrections and the psychoacoustics, as below.
+
 A, B and C are set against their base at equal thrust, equal electrical power and equal speed,
 interpolated within the ranges they share, never extrapolated ([the base](protocol.md#the-base)):
 each microphone's level, A-weighted and unweighted; the spectra at the target thrusts, overlaid; the
@@ -318,73 +401,98 @@ differences, its peaks, its base dwell and its notes) and `noise_map` (the micro
 the windows); in tones.csv, a row per experiment, tone and microphone, the base's level and the
 difference beside; and in loudest_spectra.csv, the loudest point's spectra from 20 Hz to 20 kHz,
 the base's beside them.
-**The deltas against the base**, so far at equal speed only ([the
-base](protocol.md#the-base)), come in deltas.csv, analysis.json and a table under each experiment's
-charts: each settled point, the mean of its legs and sweeps, set against the base's value at its
-speed, interpolated between the base's two nearest settled points, in g and %, in W and % for the
-electrical power and for the power less the ESC's idle draw, and in dB for each microphone,
-`no_base` outside the base's range; each percentage is 100 × the delta ÷ the base value's size,
-so that a pushing propeller's takes its delta's sign as a lifting one's does. analysis.json's
-`settled` gives each settled point its **range across the sweeps**: each sweep's value there is the
-mean of its settled dwells, legs and attempts pooled, and the range the least and the greatest of
-those, with two sweeps or more. **Thrust per watt** (g/W), in the report's table of the dwells and
-the analyzer's own points.csv, is the zero line's thrust over the zero line's power less the ESC's
-idle draw, where that power is above zero ([readme.md](readme.md#comparing-propellers)). **The
-head's numbers**, the analyzer's own, the board's report carrying none, come from config.json alone,
-in the report's facts ("Supply" and "Limits at the experiment's voltage") and analysis.json's
-`head`: the experiment's voltage V, `supply.voltage_mv`, or `setting_v` × 1000 in an older file;
-the motor's unloaded top speed, kv × V; the charger's current, the table's entry at the setting,
-else its smallest entry, else 3,000 mA, and the soft limit it gives
-([the range rule](protocol.md#the-range-rule)); the throttle ceiling at V, 1999 × the speed cap
-(the top × 1.03, rounded up to a whole RPM) × `throttle_margin` ÷ (kv × V), within 1 to 1999
-([the supply](protocol.md#the-supply)), which the board, while armed, works out again at each
-INA226 result from the loaded voltage, so that under load it was higher by the supply's sag; and
-the thrusts at which the range rule and the force stop act, lifting and pushing. **kv from a
-baseline**, [the
-base](protocol.md#the-base)'s slope through the origin of RPM against throttle ÷ 1999 × the measured
-voltage over its upper half's settled points, each dwell's throttle the mean of its telemetry lines,
-comes in experiments.csv (`kv_rpm_per_v`, `kv_points`), analysis.json's `kv` and the report's facts,
-beside the kv the baseline ran with and the difference in %; a dry run measures none, its speeds
-simulated from the kv it was given. **The check of the board's numbers** comes first: it recomputes
-the means and levels in points.csv from telemetry.csv and the WAV files, by the board's own window
-rules and A-weighting filter, and trusts the board's numbers when every mean agrees within 0.01 %,
-or 0.001 of its unit near zero, and every level within 0.01 dB, a failure naming the dwell and the
-quantity. It runs on [the first baseline](bringup.md#the-first-baseline) and after every firmware
-change; the filter is checked once against IEC 61672-1's tolerances. **The board's report**,
-results.json ([the report](protocol.md#the-report), which the board writes: the run's summary and
-every dwell), is checked whenever a folder holds one. The analyzer works the whole document out
-again from the files the board read -- points.csv's numbers as it printed them, config.json,
-events.csv's stops and warnings, and the sizes of the folder's files -- and from nothing else of
-telemetry.csv or the WAV files, each read by the board's own rules: config.json alone, never its
-`.new`, as the board's reader takes it, and points.csv and events.csv a line at a time, a line
-longer than the board reads or a quote run past a line's end left out. It compares every member
-but the values of `made`, `made_by` and `notes`, the board's own: a whole number, a word, a boolean
-or a null equal; a number the board copied, from points.csv or config.json, the very double; one it
-worked out -- the duration, a thrust per watt, a room's floor -- within half a unit in the sixth
-significant digit it printed, whatever its JSON token; the document's members and the summary's by
-name and in the format's order, one missing, one the format does not have or one out of its place
-a disagreement; the stops' and the warnings' codes each with its count, and their order; the
-dwells matched by sweep, attempt, leg and index, each row in the format's shape and order, a row on
-one side only named. `card_bytes`, and the stops and the warnings, agree with the files as they
-are, or as they were before a run's end added its report's own rows to events.csv.
-The file gets a verdict of its own, in experiments.csv (`results_json`), analysis.json
-(`results_check`), check.csv (a row per comparison, its `where` beginning `results.json:`, its
-`points_csv` column results.json's value) and the report, and a disagreement makes the exit
-status 1. A results.json an earlier firmware wrote, in its earlier format, is a note, not checked,
-and one of a format the analyzer does not know is not compared, with a row saying so; a
-results.json.new, a report a reset cut, is a note, not a problem with the folder: `report id=<id>`
-makes results.json again. **The room** comes from
-points.csv's two silence rows: each microphone's floor and its change between the silences, from the
-analyzer's own levels, drawn on the sound charts as a dotted line and listed in a table, with a
-banner when the two are more than 3 dB apart. It checks the board's `room_changed` flag against
-points.csv's two levels, allowing 0.001 dB at the 3 dB edge for their rounding; its own levels may
-sit up to about 0.02 dB from the board's, so within that of the edge its table may judge a
-microphone otherwise than the flag. A microphone whose level in the silence config.json's
-`room_noise` does not hold is left out of that check, as the board had nothing to compare it with:
-an experiment begun on a firmware before the silence after and resumed on one with it. With one
-silence the floor is its level. config.json's `room_noise` adds the last `listen` before Start, when
-there was one, to the report's facts; with neither the silence rows nor the member, the report says
-nothing about the room.
+**The bands, the points and the comparisons** ([acoustics](#acoustics), [comparisons and
+verdicts](#comparisons-and-verdicts)) come in the report after each experiment's charts and deltas,
+before the loudest point: *Which is louder*, with a base, its three headlines, each with its
+sentence for the level above 18 kHz, a table of every verdict and every point's comparison, folded;
+*Loudness against thrust and power*, the A-weighted level against thrust and against power, g/W less
+idle against thrust, the level above 18 kHz against the speed and, for a propeller with blades
+given, the blade-passing tone's level against the speed, a panel per microphone on one axis, the
+base in grey where the two are compared along that axis and the caption saying why where it is not
+drawn; *Sound per frequency*, the A-weighted one-third-octave bands across the settled points (the
+unweighted ones in point_bands.csv) and, with a base, each band's delta at equal speed and at equal
+thrust on a scale symmetric about 0, red louder and blue quieter, spanning 90 % of the deltas, a
+cell with no base value hatched, as the scale's middle step is all but white, and a microphone with
+no delta at all left out; *Spectra per point*, folded, each settled point's spectrum to the Nyquist
+frequency, the region above 18 kHz shaded, and its A-weighted bands, the base's point nearest in
+speed within 5 % dotted, a point whose files hold only zeros a line in its chart's place; and, with
+two experiments or more with levels, a dry run left out, *The experiments together* after the
+experiments table, whose column *At equal thrust* gives each headline in short. They come in
+bands.csv, a row per experiment, recorded window and microphone, its levels and its 31 bands
+unweighted (`z_<nominal>`) and A-weighted (`a_<nominal>`); point_bands.csv, a row per settled point
+and microphone, its loads, levels, bands and tones; point_spectra.csv, each point's spectrum in
+1/24-octave bands, the base's nearest point within 5 % beside; comparisons.csv, a row per point,
+axis, quantity and microphone or the mean, `no_base` where the base has no value there, outside its
+range or at a microphone it lacks, and `base_turns_back` where two stretches of its thrust or power
+hold the point's; verdicts.csv, a row per axis, level and microphone or the mean, its words saying
+why a level is not compared; and analysis.json's `comparisons`, each experiment's base, each axis's
+headline and verdicts and the notes, and `bands`, the 31 bands' nominal and exact mid frequencies. A
+missing value is an empty cell or a null, never a NaN or an infinity. An SVG chart's numbers are
+kept to a tenth of a point, but an image's, a map's, whose transform scales each of its pixels.
+**The deltas against the base** at equal speed ([the base](protocol.md#the-base)) come in
+deltas.csv, analysis.json and a table under each experiment's charts: each settled point, the mean
+of its legs and sweeps, set against the base's value at its speed, interpolated between the base's
+two nearest settled points, in g and %, in W and % for the electrical power and for the power less
+the ESC's idle draw, and in dB for each microphone, `no_base` outside the base's range; each
+percentage is 100 × the delta ÷ the base value's size, so that a pushing propeller's takes its
+delta's sign as a lifting one's does. analysis.json's `settled` gives each settled point its **range
+across the sweeps**: each sweep's value there is the mean of its settled dwells, legs and attempts
+pooled, and the range the least and the greatest of those, with two sweeps or more. **Thrust per
+watt** (g/W), in the report's table of the dwells and the analyzer's own points.csv, is the zero
+line's thrust over the zero line's power less the ESC's idle draw, where that power is above zero
+([readme.md](readme.md#comparing-propellers)). **The head's numbers**, the analyzer's own, the
+board's report carrying none, come from config.json alone, in the report's facts ("Supply" and
+"Limits at the experiment's voltage") and analysis.json's `head`: the experiment's voltage V,
+`supply.voltage_mv`, or `setting_v` × 1000 in an older file; the motor's unloaded top speed, kv × V;
+the charger's current, the table's entry at the setting, else its smallest entry, else 3,000 mA, and
+the soft limit it gives ([the range rule](protocol.md#the-range-rule)); the throttle ceiling at V,
+1999 × the speed cap (the top × 1.03, rounded up to a whole RPM) × `throttle_margin` ÷ (kv × V),
+within 1 to 1999 ([the supply](protocol.md#the-supply)), which the board, while armed, works out
+again at each INA226 result from the loaded voltage, so that under load it was higher by the
+supply's sag; and the thrusts at which the range rule and the force stop act, lifting and pushing.
+**kv from a baseline**, [the base](protocol.md#the-base)'s slope through the origin of RPM against
+throttle ÷ 1999 × the measured voltage over its upper half's settled points, each dwell's throttle
+the mean of its telemetry lines, comes in experiments.csv (`kv_rpm_per_v`, `kv_points`),
+analysis.json's `kv` and the report's facts, beside the kv the baseline ran with and the difference
+in %; a dry run measures none, its speeds simulated from the kv it was given. **The check of the
+board's numbers** comes first: it recomputes the means and levels in points.csv from telemetry.csv
+and the WAV files, by the board's own window rules and A-weighting filter, and trusts the board's
+numbers when every mean agrees within 0.01 %, or 0.001 of its unit near zero, and every level within
+0.01 dB, a failure naming the dwell and the quantity. It runs on [the first
+baseline](bringup.md#the-first-baseline) and after every firmware change; the filter is checked once
+against IEC 61672-1's tolerances. **The board's report**, results.json ([the
+report](protocol.md#the-report), which the board writes: the run's summary and every dwell), is
+checked whenever a folder holds one. The analyzer works the whole document out again from the files
+the board read -- points.csv's numbers as it printed them, config.json, events.csv's stops and
+warnings, and the sizes of the folder's files -- and from nothing else of telemetry.csv or the WAV
+files, each read by the board's own rules: config.json alone, never its `.new`, as the board's
+reader takes it, and points.csv and events.csv a line at a time, a line longer than the board reads
+or a quote run past a line's end left out. It compares every member but the values of `made`,
+`made_by` and `notes`, the board's own: a whole number, a word, a boolean or a null equal; a number
+the board copied, from points.csv or config.json, the very double; one it worked out -- the
+duration, a thrust per watt, a room's floor -- within half a unit in the sixth significant digit it
+printed, whatever its JSON token; the document's members and the summary's by name and in the
+format's order, one missing, one the format does not have or one out of its place a disagreement;
+the stops' and the warnings' codes each with its count, and their order; the dwells matched by
+sweep, attempt, leg and index, each row in the format's shape and order, a row on one side only
+named. `card_bytes`, and the stops and the warnings, agree with the files as they are, or as they
+were before a run's end added its report's own rows to events.csv. The file gets a verdict of its
+own, in experiments.csv (`results_json`), analysis.json (`results_check`), check.csv (a row per
+comparison, its `where` beginning `results.json:`, its `points_csv` column results.json's value) and
+the report, and a disagreement makes the exit status 1. A results.json an earlier firmware wrote, in
+its earlier format, is a note, not checked, and one of a format the analyzer does not know is not
+compared, with a row saying so; a results.json.new, a report a reset cut, is a note, not a problem
+with the folder: `report id=<id>` makes results.json again. **The room** comes from points.csv's two
+silence rows: each microphone's floor and its change between the silences, from the analyzer's own
+levels, drawn on the sound charts as a dotted line and listed in a table, with a banner when the two
+are more than 3 dB apart. It checks the board's `room_changed` flag against points.csv's two levels,
+allowing 0.001 dB at the 3 dB edge for their rounding; its own levels may sit up to about 0.02 dB
+from the board's, so within that of the edge its table may judge a microphone otherwise than the
+flag. A microphone whose level in the silence config.json's `room_noise` does not hold is left out
+of that check, as the board had nothing to compare it with: an experiment begun on a firmware before
+the silence after and resumed on one with it. With one silence the floor is its level. config.json's
+`room_noise` adds the last `listen` before Start, when there was one, to the report's facts; with
+neither the silence rows nor the member, the report says nothing about the room.
 
 ## What runs where
 
@@ -397,6 +505,8 @@ nothing about the room.
 | The run's summary -- the points, each quantity's least and greatest, the best g/W, the room, the card's space, the stops and the warnings -- with basic charts against the speed and every dwell; ZIP packs | results.json and the results page ([the report](protocol.md#the-report)); the experiments page | checked member by member; read |
 | Deltas to the base, each point's mean and range across the sweeps, the base drawn beside the experiment | — | yes, in its report |
 | The loudest point's loads, levels, spectra and tones against the base's at equal speed; the noise across the run, every recorded window's spectrum in 1/24-octave bands | — | yes: the loudest point in its report, analysis.json, tones.csv and loudest_spectra.csv; the noise across the run in its report, analysis.json keeping only its microphones and its count of windows |
+| Each window's and each settled point's one-third-octave bands, Z and A, and level above 18 kHz; each point's spectrum and tones | — | yes: in its report, bands.csv, point_bands.csv and point_spectra.csv |
+| Each point against the base at equal speed, thrust and power; the verdicts, joining loudness and efficiency; the experiments together | — | yes: in its report, comparisons.csv, verdicts.csv and analysis.json's `comparisons` |
 | [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
 
 ## References

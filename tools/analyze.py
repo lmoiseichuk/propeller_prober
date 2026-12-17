@@ -62,7 +62,18 @@ experiments.csv is its output, and is left out. For each experiment it:
    other peaks, each standing 6 dB above the floor around it; and, for each microphone, every
    recorded window in the order measured, a column each, its spectrum in 1/24-octave bands, each
    the loudest of its 2.93 Hz bands, on one colour scale for the run, each dwell's tones marked.
-   None of it changes the check.
+   None of it changes the check;
+7. **reads each recorded window's bands, and sets each settled point against its base**
+   (analysis.md, "Acoustics" and "Comparisons and verdicts"): from the same Welch power, each file
+   read once, its one-third-octave bands, unweighted and A-weighted, each band's power its bins'
+   density × their width, and its level above 18 kHz; each settled point's levels, bands, tones and
+   spectrum, the mean in dB of its dwells; and each point against the base at equal speed, equal
+   thrust and equal electrical power, interpolated along that axis within the base's range --
+   along thrust and power between the two of its points, in the order of their speeds, that hold
+   the point's value, none where its thrust or power turns back and two stretches of it do -- with
+   verdicts -- louder, quieter, mixed, the same, or no difference beyond the sweeps' scatter -- and
+   headlines that join loudness and efficiency; a baseline compared at equal speed alone, a dry run
+   not at all; and, with two experiments or more that turned, all of them drawn together.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
 holding it, whatever the case of its name): report.md, in GitHub-flavoured Markdown for any Markdown
@@ -72,8 +83,11 @@ window of every experiment, the board's numbers beside the analyzer's; experimen
 experiment; check.csv, one row per comparison and per file problem, results.json's among them;
 recordings.csv, each WAV file's levels; deltas.csv, each settled point against its base; tones.csv,
 the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
-point's spectra and the base's beside them; analysis.json, every number with the analyzer's version
-and settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
+point's spectra and the base's beside them; bands.csv, each recorded window's levels and bands at
+each microphone; point_bands.csv, each settled point's; point_spectra.csv, each settled point's
+spectrum and its base's nearest point's; comparisons.csv, each point against its base along each
+axis; verdicts.csv, each verdict; analysis.json, every number with the analyzer's version and
+settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
 prints is UTF-8 too, whatever the system's own code page. A file there that it does not write is
 left as it is: an earlier run's chart in charts/, which report.md does not link, or an earlier
 analyzer's report.html, which it says it left. The paths in them are as the system joins them, a
@@ -149,6 +163,7 @@ import copy
 import csv
 import datetime
 import decimal
+import functools
 import html
 import io
 import json
@@ -170,10 +185,14 @@ import matplotlib
 matplotlib.use("Agg")  # no screen: every chart is drawn into a file of its own, SVG or PNG
 from matplotlib import patheffects, pyplot  # noqa: E402  (pyplot after the backend is chosen)
 from matplotlib.colors import BoundaryNorm  # noqa: E402
+from matplotlib.font_manager import FontProperties  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
+from matplotlib.textpath import TextToPath  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -318,6 +337,74 @@ A_WEIGHTING_GAIN = 0.610042764814
 #: IEC 61672-1's fourth pole frequency, for a file at a rate the board's coefficients are not for.
 FOURTH_POLE_HZ = 12194.217
 
+# --- the bands, the points and the comparisons (analysis.md, "Acoustics" and "Comparisons and verdicts") --
+
+#: **The one-third-octave bands** (IEC 61260-1, base ten): 31 of them, their exact mid frequencies
+#: 1000 × 10^(x/10) Hz for x from −17 to 13, their edges the mid frequency × 10^(±1/20), so that one
+#: band's upper edge is the next one's lower ([`third_octave_bands`]).
+THIRD_OCTAVE_NUMBERS = range(-17, 14)
+#: **Their nominal mid frequencies**, as the standard names them, 20 Hz to 20 kHz: they name the CSV
+#: files' columns, `z_31.5` the unweighted band of 31.5 Hz and `a_1000` the A-weighted one of 1 kHz.
+THIRD_OCTAVE_NOMINAL = ("20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400",
+                        "500", "630", "800", "1000", "1250", "1600", "2000", "2500", "3150", "4000", "5000", "6300",
+                        "8000", "10000", "12500", "16000", "20000")
+#: **The top of most adults' hearing**: the sound above it is a level of its own, as dB(A) all but
+#: drops it, though the microphones are specified only to 15 kHz ([`window_bands`]).
+HEARING_TOP_HZ = 18_000
+#: **The Hann window's equivalent noise bandwidth**, in its own bins: exactly 1.5 for the periodic
+#: Hann window scipy's Welch takes. Welch's power scaled as a spectrum reads a tone at its own power,
+#: and noise of a density D at D × 1.5 bins in each bin: so a band's power, its bins' density × the
+#: bin width, is the sum of its bins' powers ÷ 1.5, for noise and tones alike.
+HANN_NOISE_BANDWIDTH_BINS = 1.5
+#: **A band narrower than this many of the spectrum's bins reads roughly**: a tone's power spreads
+#: over three bins of the Hann window, which such a band holds only in part. The captions name the
+#: bands it is, from their widths and the bins' ([`rough_bands`]).
+ROUGH_BAND_BINS = 3
+#: **The axes of the comparisons** (analysis.md, "Comparisons and verdicts"), in the report's order:
+#: thrust from the zero line, the electrical power at the ESC and the measured speed, each a dwell's
+#: value as the charts take it ([`chart_value`]).
+COMPARISON_AXES = ("thrust_g", "power_w", "rpm")
+#: Each axis's words and unit, as a sentence and a column give them.
+AXIS_WORDS = {"thrust_g": ("thrust", "g"), "power_w": ("electrical power", "W"), "rpm": ("speed", "RPM")}
+#: Each axis as a dwell has one, "a settled point with a thrust", in the reasons a verdict is missing.
+AXIS_ARTICLES = {"thrust_g": "a thrust", "power_w": "an electrical power", "rpm": "a speed"}
+#: **comparisons.csv's notes** (analysis.md, "Comparisons and verdicts"): `no_base` where the base has
+#: no value at a point's x -- outside its range, or at a microphone it lacks -- and `base_turns_back`
+#: where the base's thrust or power falls back as its speed rises, so that two stretches of it hold the
+#: point's x, at two speeds and two levels, and no one of them is the base's value there.
+NO_BASE = "no_base"
+BASE_TURNS_BACK = "base_turns_back"
+#: **The levels the comparisons and the verdicts take**, each at every microphone and at their mean.
+COMPARED_LEVELS = ("a_weighted_db", "unweighted_db", "above_18khz_db")
+#: Each level's words in a sentence, a table and a legend.
+LEVEL_WORDS = {"a_weighted_db": "A-weighted", "unweighted_db": "unweighted", "above_18khz_db": "above 18 kHz"}
+#: **The loads each axis sets beside the levels**: at equal speed the thrust, the power and g/W less
+#: idle; at equal thrust the power, g/W and the speed; at equal power the thrust, g/W and the speed.
+COMPARED_LOADS = {"rpm": ("thrust_g", "power_w", "grams_per_watt"), "thrust_g": ("power_w", "grams_per_watt", "rpm"),
+                  "power_w": ("thrust_g", "grams_per_watt", "rpm")}
+#: Each load's words and unit.
+LOAD_WORDS = {"thrust_g": ("thrust", "g"), "power_w": ("electrical power", "W"), "grams_per_watt": ("g/W less idle", "g/W"),
+              "rpm": ("speed", "RPM")}
+#: **The microphones' energy mean**, as a position's name in the tables and the CSV files.
+MEAN_POSITION = "mean"
+#: **Every tone's name [`tone_orders`] can give**, in a fixed order, which point_bands.csv's tone
+#: columns follow whatever the experiments analysed, so that its header is the same every time: the
+#: shaft, the blade-passing frequency and its harmonics, the shaft's own orders, the electrical tone.
+TONE_NAMES = (("shaft", "BPF") + tuple(f"{multiple}×BPF" for multiple in range(2, 6))
+              + tuple(f"{multiple}×shaft" for multiple in range(2, 6)) + ("electrical",))
+#: **The delta maps' colours**, a diverging scale, red where the experiment is louder than its base,
+#: blue where it is quieter, as their legends say; its middle step, about 0, all but white.
+DELTA_COLOURS = "RdBu_r"
+#: **The delta maps' steps**, in dB: the smallest that keeps the scale to this many steps either side
+#: of its middle one, each step centred on a multiple of itself, so that a delta of exactly 2 dB
+#: falls in the middle of a step, never on the edge between two.
+DELTA_STEPS_DB = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0)
+DELTA_STEPS_MOST = 8
+#: **The share of the deltas the scale spans**, in %: a few bands into which a tone moved at equal
+#: thrust, tens of dB apart, would otherwise stretch the scale until every other band read as 0; a
+#: delta beyond its ends takes the end's colour, as the legend's pointed ends show.
+DELTA_SCALE_PERCENTILE = 90
+
 # --- what points.csv holds, and how the check compares it -------------------------------------------
 
 #: **Each quantity the check compares**: its unit, how it is compared and the decimals the board
@@ -459,15 +546,22 @@ CHART_NAME_CHARACTERS = string.ascii_letters + string.digits + "-_"
 CHART_NAME_ID_LONGEST = 64
 CHART_NAME_NO_ID = "experiment"
 CHART_NAME_LOOSE = "loose"
+#: **The owner of a chart of the whole run**, the experiments together, as [`Charts.add`] takes it:
+#: an object of its own, never an experiment's id, which is always a text; and its charts' names'
+#: part, `together_<NN>_<what>`.
+TOGETHER = object()
+CHART_NAME_TOGETHER = "together"
 #: **A table longer than this many rows is folded** inside <details>, the report's only HTML, its
 #: summary naming the table and its rows ([`table_markdown`]).
 TABLE_ROWS_SHOWN_MOST = 40
 #: **The report's headings that are not an experiment's**, the same words in every report: the
 #: title, the summary's parts and the loose recordings' (`##`), an experiment's parts (`###`). An
 #: experiment's own heading is told apart from each of them ([`experiment_headings`]).
-REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "Loose recordings", "The board's numbers",
-                   "The board's report", "Files", "Against speed", "Against the base", "The loudest point",
-                   "The noise across the run", "The dwells and the silences", "The room", "The zeros", "Events")
+REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "The experiments together", "Loose recordings",
+                   "The board's numbers", "The board's report", "Files", "Against speed", "Against the base",
+                   "Which is louder", "Loudness against thrust and power", "Sound per frequency", "Spectra per point",
+                   "The loudest point", "The noise across the run", "The dwells and the silences", "The room",
+                   "The zeros", "Events")
 #: **An experiment's id that is its section's heading as it is** ([`experiment_headings`]): ASCII
 #: letters, digits and `_`, in parts joined by single hyphens -- no `-` at either end, which VS
 #: Code's preview takes off its anchor and GitHub keeps, and no `--`, which GitLab makes one.
@@ -988,15 +1082,24 @@ def level_db(mean_square):
 
 def sound_levels(counts, rate_hz=SAMPLE_RATE_HZ):
     """**A recording's A-weighted and unweighted levels**, dB SPL at the nominal sensitivity, and
-    its peak in dB of full scale."""
+    its peak in dB of full scale. A file of one value throughout -- zeros, or a microphone stuck at
+    one count, as a data line held high or low leaves it -- has no level, weighted or not, as the
+    board calls such a microphone not live: the A-weighting of a constant is only its filter's
+    rounding, some 10⁻³⁰ counts², which would read as a level of −230 to −380 dB SPL."""
     if len(counts) == 0:
         return {"a_weighted_db": None, "unweighted_db": None, "peak_dbfs": None}
     weighted = a_weighted(counts, rate_hz)
     centred = counts - numpy.mean(counts)
+    unweighted_square = float(numpy.mean(centred * centred))
+    # A constant's mean is exact, so that its centred samples are exactly 0: then no A-weighted
+    # level either, whatever its filter's rounding leaves.
+    weighted_square = 0.0
+    if unweighted_square > 0.0:
+        weighted_square = float(numpy.mean(weighted * weighted))
     peak = float(numpy.max(numpy.abs(counts)))
     return {
-        "a_weighted_db": level_db(float(numpy.mean(weighted * weighted))),
-        "unweighted_db": level_db(float(numpy.mean(centred * centred))),
+        "a_weighted_db": level_db(weighted_square),
+        "unweighted_db": level_db(unweighted_square),
         "peak_dbfs": 20.0 * math.log10(peak / 2.0 ** 23) if peak > 0 else None,
     }
 
@@ -1080,6 +1183,10 @@ class PointsRow:
         self.unchecked_columns = {name: read_number(row.get(name)) for name in UNCHECKED_COLUMNS if name in header}
         self.recomputed = {}
         self.derived = {}
+        #: **The window's acoustics at each microphone** ([`window_acoustics`]): its levels, its
+        #: bands, its spectrum and its tones, by position; kept apart from `derived`, which
+        #: analysis.json writes whole, as the bands and the spectra stay in the CSV files.
+        self.acoustics = {}
         #: The run of telemetry.csv's lines -- one boot's -- the window was placed in; None when it
         #: could not be, `placement` then saying why, and `candidates` the runs it could be in.
         self.segment = None
@@ -1230,6 +1337,8 @@ class Experiment:
         self.points_header, points = self.read_table("points.csv")
         self.rows = [PointsRow(position + 1, row, self.points_header) for position, row in enumerate(points)]
         self.index_header, self.index_rows = self.read_table("index.csv")
+        #: index.csv's files by their windows and sources, made when first asked for ([`indexed_files`]).
+        self.index_files = None
         self.telemetry_header, telemetry_rows = self.read_table("telemetry.csv")
         self.telemetry = Telemetry(self.telemetry_header, telemetry_rows)
         self.events_header, self.events = self.read_table("events.csv")
@@ -1240,6 +1349,13 @@ class Experiment:
         self.base = None
         self.base_source = None
         self.base_experiment = None
+        #: **Each microphone file's reading, by its name, made once** ([`sound_reading`]): its levels
+        #: and its Welch power, which the check's levels, the loudest point, the noise map, the bands
+        #: and the tones share, so that no file is read twice; each let go as soon as no later step
+        #: reads it ([`release_readings`]).
+        self.sound_readings = {}
+        #: The spectra's frequencies, one array for every file at a rate ([`sound_reading`]).
+        self.sound_frequencies = {}
 
     def check_headers(self):
         """**Each CSV file's header against protocol.md's columns**: a column missing, unknown or
@@ -1784,19 +1900,35 @@ def check_files(experiment):
 
 
 def file_for(experiment, row, position):
-    """**The file of a window's recording**: index.csv's row for it, else protocol.md's name if
-    that file is there; None when there is none. `position` None for the vibration."""
+    """**The file of a window's recording**: index.csv's row for it, the first one naming its window
+    and its source ([`indexed_files`]), else protocol.md's name if that file is there; None when
+    there is none. `position` None for the vibration."""
     source = "vibration" if position is None else position
     if not row.has_window():
         # An empty window would match index.csv's rows with empty windows: none is this row's.
         return None
-    for entry in experiment.index_rows:
-        if (whole_number(entry.get("start_us")) == row.start_us and whole_number(entry.get("end_us")) == row.end_us
-                and entry.get("microphone", "").strip() == source):
-            name = entry.get("file", "").strip()
-            return name if name in experiment.names else None
+    name = indexed_files(experiment).get((row.start_us, row.end_us, source))
+    if name is not None:
+        return name if name in experiment.names else None
     name = expected_audio_name(row, position)
     return name if name in experiment.names else None
+
+
+def indexed_files(experiment):
+    """**index.csv's files by their windows and sources**: (start_us, end_us, the microphone or
+    `vibration`) to the file the first row naming them gives, read once for the experiment. A run of
+    a thousand dwells asks for a file some ten thousand times, and walking index.csv's thousands of
+    rows each time, its numbers read again, took longer than everything else the analyzer does."""
+    if experiment.index_files is None:
+        found = {}
+        for entry in experiment.index_rows:
+            key = (whole_number(entry.get("start_us")), whole_number(entry.get("end_us")),
+                   entry.get("microphone", "").strip())
+            # The first row naming a window and a source stands, as the rows were walked in order.
+            if key not in found:
+                found[key] = entry.get("file", "").strip()
+        experiment.index_files = found
+    return experiment.index_files
 
 
 def analyze_recording(experiment, name, row, position):
@@ -1812,6 +1944,8 @@ def analyze_recording(experiment, name, row, position):
     except (ValueError, OSError, struct.error) as error:
         experiment.problems.append(f"{name}: not a WAV file the analyzer reads ({error})")
         record["notes"].append(str(error))
+        # Kept as unread, so that the acoustics never read it again ([`sound_reading`]).
+        experiment.sound_readings[name] = {"levels": None, "spectrum": None, "why": "unread"}
         return record, NotChecked("its file could not be read")
     record.update({"frames": wav.frames, "rate_hz": wav.rate_hz, "bits": wav.bits, "channels": wav.channels,
                    "seconds": wav.frames / wav.rate_hz})
@@ -1826,7 +1960,8 @@ def analyze_recording(experiment, name, row, position):
     expected_frames = round((row.end_us - row.start_us) * SAMPLE_RATE_HZ / 1e6)
     if wav.rate_hz == SAMPLE_RATE_HZ and wav.frames != expected_frames:
         record["notes"].append(f"{wav.frames} frames, where the window is {expected_frames} long")
-    levels = sound_levels(wav.counts(0), wav.rate_hz)
+    # The levels from the file's one reading, its Welch power worked out with them for the acoustics.
+    levels = sound_reading(experiment, name, wav)["levels"]
     record.update(levels)
     offset = experiment.offsets_db.get(position, 0.0)
     record["offset_db"] = offset
@@ -2833,28 +2968,68 @@ def spectrum_levels(power, offset_db):
         return 10.0 * numpy.log10(power) + NOMINAL_DB - offset_db
 
 
-def file_spectrum(experiment, name, position):
-    """**A microphone's file, as the acoustics read it**: Welch's method over the whole file
-    ([`DWELL_SPECTRUM_SEGMENT`]) at the file's own rate, as a loose file's is taken, its windows as
-    long in time as 16,384 samples at 48 kHz, on its first channel, as its levels are. Returns
-    (spectrum, None), the spectrum the bands' frequencies, their powers in counts², their levels
-    less the position's offset and the bands' width; or (None, why): "unread" for a file the
-    analyzer cannot read, which [`analyze_recording`] has already named a problem, "short" for one
-    that holds fewer than 16 samples, too few for a spectrum, as a microphone that delivered nothing
-    leaves a header alone."""
-    try:
-        wav = read_wav(experiment.files.read(name))
-    except (ValueError, OSError, struct.error):
-        return None, "unread"
+def sound_reading(experiment, name, wav=None):
+    """**A microphone file's levels and Welch power, worked out once** (doc/analysis.md, "Acoustics"):
+    the first time the file is asked for, from `wav` when the caller has read it, else read here;
+    every later time as the experiment keeps it in `sound_readings`, until no later step reads it
+    ([`release_readings`]). The check's levels ([`analyze_recording`]), the loudest point, the noise
+    map, the bands and the tones all take this one reading, so that no file is read twice.
+
+    Returns {"levels": the file's own A-weighted and unweighted levels and its peak at the nominal
+    sensitivity ([`sound_levels`]); "spectrum": Welch's method over the whole file
+    ([`DWELL_SPECTRUM_SEGMENT`]) at the file's own rate, its windows as long in time as 16,384
+    samples at 48 kHz, on its first channel, as its levels are -- the bands' frequencies, their
+    powers in counts², the bands' width and the file's rate; "why": None, "unread" for a file the
+    analyzer cannot read, which [`analyze_recording`] names a problem, or "short" for one holding
+    fewer than 16 samples, too few for a spectrum, as a microphone that delivered nothing leaves a
+    header alone}. A file it cannot read has neither; one too short its levels alone."""
+    found = experiment.sound_readings.get(name)
+    if found is not None:
+        return found
+    if wav is None:
+        try:
+            wav = read_wav(experiment.files.read(name))
+        except (ValueError, OSError, struct.error):
+            found = {"levels": None, "spectrum": None, "why": "unread"}
+            experiment.sound_readings[name] = found
+            return found
+    counts = wav.counts(0)
+    found = {"levels": sound_levels(counts, wav.rate_hz), "spectrum": None, "why": None}
     # At another rate, as many samples as span 16,384 at 48 kHz, so that the bands are as wide;
     # read_wav refuses a rate of 0 or less.
     segment = max(16, round(DWELL_SPECTRUM_SEGMENT * wav.rate_hz / SAMPLE_RATE_HZ))
-    frequencies, power = welch_power(wav.counts(0), wav.rate_hz, segment)
+    frequencies, power = welch_power(counts, wav.rate_hz, segment)
     if len(frequencies) < 2:
-        return None, "short"
+        found["why"] = "short"
+    else:
+        # Every file at one rate has the same frequencies: one array of them is kept for all, as a
+        # run of a thousand dwells would otherwise hold a thousand copies.
+        key = (wav.rate_hz, len(frequencies))
+        kept = experiment.sound_frequencies.get(key)
+        if kept is not None and numpy.array_equal(kept, frequencies):
+            frequencies = kept
+        else:
+            experiment.sound_frequencies[key] = frequencies
+        found["spectrum"] = {"frequencies_hz": frequencies, "power": power,
+                             "band_hz": float(frequencies[1] - frequencies[0]), "rate_hz": wav.rate_hz}
+    experiment.sound_readings[name] = found
+    return found
+
+
+def file_spectrum(experiment, name, position):
+    """**A microphone's file, as the acoustics read it** ([`sound_reading`]): Welch's method over the
+    whole file at its own rate, as a loose file's is taken. Returns (spectrum, None), the spectrum
+    the bands' frequencies, their powers in counts², their levels less the position's offset, the
+    bands' width, the offset and the file's rate; or (None, why): "unread" for a file the analyzer
+    cannot read, "short" for one too short for a spectrum."""
+    reading = sound_reading(experiment, name)
+    if reading["spectrum"] is None:
+        return None, reading["why"]
     offset_db = experiment.offsets_db.get(position, 0.0)
-    spectrum = {"frequencies_hz": frequencies, "power": power, "levels_db": spectrum_levels(power, offset_db),
-                "band_hz": float(frequencies[1] - frequencies[0]), "offset_db": offset_db}
+    # A dict of its own, the reading's arrays shared: the levels less this position's offset.
+    spectrum = dict(reading["spectrum"])
+    spectrum["levels_db"] = spectrum_levels(spectrum["power"], offset_db)
+    spectrum["offset_db"] = offset_db
     return spectrum, None
 
 
@@ -2870,12 +3045,12 @@ def recording_spectrum(experiment, row, position):
 
 def recording_a_weighted_db(experiment, name):
     """**A file's own A-weighted level at the nominal sensitivity**, no offset taken off, as
-    recordings.csv's `a_weighted_db`; None for a file the analyzer cannot read, or one of zeros."""
-    try:
-        wav = read_wav(experiment.files.read(name))
-    except (ValueError, OSError, struct.error):
+    recordings.csv's `a_weighted_db`, from its one reading ([`sound_reading`]); None for a file the
+    analyzer cannot read, or one of zeros."""
+    levels = sound_reading(experiment, name)["levels"]
+    if levels is None:
         return None
-    return sound_levels(wav.counts(0), wav.rate_hz)["a_weighted_db"]
+    return levels["a_weighted_db"]
 
 
 def loudest_dwell(experiment):
@@ -3162,34 +3337,42 @@ def loudest_point(experiment, base_experiment=None):
     return point
 
 
-def map_bands():
-    """**The noise map's bands** ([`MAP_BAND_NUMBERS`]): their centres and their lower and upper
-    edges, in Hz, each edge worked out once from its own exponent, so that one band's upper edge is
-    the next one's lower to the last bit."""
+# lru_cache keeps each answer by its argument, a range, which is hashable: every file's bands are
+# worked out from the same few sets of edges, once each for a run.
+@functools.lru_cache(maxsize=None)
+def map_bands(numbers=MAP_BAND_NUMBERS):
+    """**The noise map's bands** ([`MAP_BAND_NUMBERS`]), or those `numbers` give, 1/24 octave each:
+    their centres and their lower and upper edges, in Hz, each edge worked out once from its own
+    exponent, so that one band's upper edge is the next one's lower to the last bit. Read-only, as
+    every caller shares the arrays."""
     centres = []
     lowers = []
     uppers = []
-    for number in MAP_BAND_NUMBERS:
+    for number in numbers:
         centres.append(1000.0 * 2.0 ** (number / MAP_BANDS_PER_OCTAVE))
         lowers.append(1000.0 * 2.0 ** ((number - 0.5) / MAP_BANDS_PER_OCTAVE))
         uppers.append(1000.0 * 2.0 ** ((number + 0.5) / MAP_BANDS_PER_OCTAVE))
-    return numpy.array(centres), numpy.array(lowers), numpy.array(uppers)
+    bands = (numpy.array(centres), numpy.array(lowers), numpy.array(uppers))
+    for array in bands:
+        array.setflags(write=False)
+    return bands
 
 
-def band_levels(spectrum, offset_db):
-    """**A recording's spectrum in the noise map's bands** ([`map_bands`]): each the greatest of the
-    powers of the spectrum's bands whose frequencies lie in it, from its lower edge to below its
-    upper, as a level less the position's offset, so that the map reads on the spectrum's own scale,
-    dB SPL per band of 2.93 Hz, and a tone keeps its level, within the window's 1.4 dB, at every
-    frequency. An energy mean would share a tone's power with the bands beside it, 8 dB low at 1 kHz
-    and 18 dB at 10 kHz, and its contrast against the noise with it; the greatest band reads
-    broadband noise a dB or two above its level per band. A map band narrower than the spectrum's
-    bands holds none of their frequencies -- below about 100 Hz, where a 1/24 octave is narrower
-    than 2.93 Hz -- and takes the band holding its centre. NaN for a band above the spectrum's
-    highest frequency, which the recording cannot hold; minus infinity for a band of zeros."""
+def band_levels(spectrum, offset_db, numbers=MAP_BAND_NUMBERS):
+    """**A recording's spectrum in the noise map's bands** ([`map_bands`]), or in the 1/24-octave
+    bands `numbers` give: each the greatest of the powers of the spectrum's bands whose frequencies
+    lie in it, from its lower edge to below its upper, as a level less the position's offset, so
+    that the map reads on the spectrum's own scale, dB SPL per band of 2.93 Hz, and a tone keeps its
+    level, within the window's 1.4 dB, at every frequency. An energy mean would share a tone's power
+    with the bands beside it, 8 dB low at 1 kHz and 18 dB at 10 kHz, and its contrast against the
+    noise with it; the greatest band reads broadband noise a dB or two above its level per band. A
+    map band narrower than the spectrum's bands holds none of their frequencies -- below about 100
+    Hz, where a 1/24 octave is narrower than 2.93 Hz -- and takes the band holding its centre. NaN
+    for a band above the spectrum's highest frequency, which the recording cannot hold; minus
+    infinity for a band of zeros."""
     frequencies = spectrum["frequencies_hz"]
     power = spectrum["power"]
-    centres, lowers, uppers = map_bands()
+    centres, lowers, uppers = map_bands(numbers)
     # The first spectrum band at or above each edge: a map band holds those from its lower edge's
     # first to before its upper edge's, and as the map's bands share their edges, each one's run
     # ends where the next one's begins.
@@ -3262,6 +3445,13 @@ def noise_map(experiment):
             if name is None:
                 missing[position] += 1
                 continue
+            entry = column["row"].acoustics.get(position)
+            if entry is not None and entry["file"] == name and entry["spectrum_db"] is not None:
+                # The window's 1/24-octave bands as window_acoustics read them, past 20 kHz too: the
+                # map's are their first, the very numbers ([`spectrum_band_numbers`]).
+                values[:, number] = entry["spectrum_db"][:len(centres)]
+                found += 1
+                continue
             spectrum, why = file_spectrum(experiment, name, position)
             if why == "unread":
                 unread[position] += 1
@@ -3312,6 +3502,1087 @@ def map_values(levels, boundaries):
     return values
 
 
+# --- the bands, the points and the comparisons (doc/analysis.md, "Acoustics" and "Comparisons and verdicts") --
+
+
+def third_octave_bands():
+    """**The one-third-octave bands** (IEC 61260-1, base ten; [`THIRD_OCTAVE_NUMBERS`]): their 31
+    exact mid frequencies, 1000 × 10^(x/10) Hz, and their 32 edges, the mid frequencies × 10^(±1/20),
+    in Hz; each edge worked out once from its own exponent, (2x ± 1) ÷ 20, so that one band's upper
+    edge is the next one's lower to the last bit."""
+    mids = []
+    edges = []
+    for number in THIRD_OCTAVE_NUMBERS:
+        mids.append(1000.0 * 10.0 ** (number / 10.0))
+        edges.append(1000.0 * 10.0 ** ((2 * number - 1) / 20.0))
+    edges.append(1000.0 * 10.0 ** ((2 * THIRD_OCTAVE_NUMBERS[-1] + 1) / 20.0))
+    return numpy.array(mids), numpy.array(edges)
+
+
+def band_power(power, bin_hz, lower_hz, upper_hz):
+    """**A spectrum's power between two frequencies**, each of its bins taken as a rectangle one bin
+    wide about its own frequency, k × `bin_hz`, so that a bin straddling an edge counts in the share
+    of it that lies inside; above the last bin there is nothing. In the powers' own units."""
+    count = len(power)
+    # Each edge as a place counted in bins from the first bin's lower side, where bin k spans k to
+    # k + 1, held between that side and the last bin's upper one.
+    start = min(max(lower_hz / bin_hz + 0.5, 0.0), float(count))
+    end = min(max(upper_hz / bin_hz + 0.5, 0.0), float(count))
+    first = int(math.floor(start))
+    last = int(math.floor(end))
+    if first >= count:
+        return 0.0
+    if first == last:
+        return float(power[first]) * (end - start)
+    total = float(power[first]) * (first + 1 - start)
+    total += float(numpy.sum(power[first + 1:last]))
+    if last < count:
+        total += float(power[last]) * (end - last)
+    return total
+
+
+def band_powers(power, bin_hz, edges_hz):
+    """**A spectrum's power between each two neighbouring edges**, as [`band_power`] takes one band,
+    every band at once: the power below each edge, the bins wholly below it and its share of the one
+    it falls in, from the powers summed in turn, and each band the difference of its two edges', never
+    below 0. A band's few hundredths of a count² of noise at 20 kHz beside a sum of a thousand million
+    counts² below it keeps some ten significant digits of the difference, far past a level's
+    hundredth of a dB."""
+    count = len(power)
+    # totals[k]: the power of bins 0 to k − 1; an edge's place counted in bins from the first bin's
+    # lower side, where bin k spans k to k + 1, held to the bins there are.
+    totals = numpy.concatenate(([0.0], numpy.cumsum(power)))
+    places = numpy.clip(numpy.asarray(edges_hz, dtype=float) / bin_hz + 0.5, 0.0, float(count))
+    whole = numpy.floor(places).astype(int)
+    shares = numpy.zeros(len(places))
+    inside = whole < count
+    shares[inside] = power[whole[inside]] * (places[inside] - whole[inside])
+    return numpy.maximum(numpy.diff(totals[whole] + shares), 0.0)
+
+
+# lru_cache keeps each answer by its arguments, so that the gains of one grid of bins, which every
+# file at a rate shares, are worked out once for a run.
+@functools.lru_cache(maxsize=None)
+def a_weighting_power_gains(rate_hz, count, bin_hz):
+    """**The A-weighting's power gain at each of a spectrum's bins**, |H(f)|² × its gain², at
+    k × `bin_hz` for k from 0 to `count` − 1: the filter a file's A-weighted level comes from
+    ([`a_weighted`]), the board's at 48 kHz (`board_a_weighting`), IEC 61672-1's at another rate
+    (`other_rate_a_weighting`). Read-only, as every file at the rate shares the one array."""
+    if rate_hz == SAMPLE_RATE_HZ:
+        sections, gain = board_a_weighting()
+    else:
+        sections, gain = other_rate_a_weighting(rate_hz)
+    # The frequencies as Welch's own: k times the bin's width, as rfftfreq makes them.
+    frequencies = numpy.arange(count) * bin_hz
+    _, response = signal.sosfreqz(sections, worN=frequencies, fs=rate_hz)
+    gains = (numpy.abs(response) * gain) ** 2
+    gains.setflags(write=False)
+    return gains
+
+
+def window_bands(spectrum):
+    """**A window's one-third-octave bands and its level above 18 kHz** (doc/analysis.md,
+    "Acoustics"), from its Welch power ([`sound_reading`]), less the position's offset as its
+    spectrum is, or at the nominal sensitivity where the offsets are unknown:
+
+    - a band's power is its bins' density × the bin width: their powers, Welch's scaled as a
+      spectrum, ÷ the Hann window's 1.5 bins ([`HANN_NOISE_BANDWIDTH_BINS`]), which reads noise and
+      tones alike, where the spectrum's own scaling would over-read noise by those 1.5 bins; a bin
+      straddling a band's edge is shared in proportion ([`band_power`]);
+    - unweighted (Z), and A-weighted, each bin first weighted by the power gain of the A-weighting
+      the file's own level comes from ([`a_weighting_power_gains`]), so that the A-weighted bands
+      add up, by energy, to the file's A-weighted level, but for its sound outside them: below
+      17.8 Hz, where the weighting leaves little, and from 22.4 kHz to the Nyquist frequency, which
+      the board's filter weighs only 9.2 to 9.3 dB down, so that a tone there counts in the level
+      and in the level above 18 kHz but in no band;
+    - a band reaching above the file's Nyquist frequency has no value (NaN), as the file holds only
+      part of it, or none; a band with no power is minus infinity, which no output writes;
+    - the level above 18 kHz ([`HEARING_TOP_HZ`]) is unweighted, from 18 kHz to the Nyquist
+      frequency, the last bin whole: 24 kHz at 48,000 a second; None where the file reaches no
+      higher, or holds nothing there.
+
+    Returns (the unweighted bands, the A-weighted bands, the level above 18 kHz), the bands 31
+    levels each, in dB."""
+    power = spectrum["power"]
+    bin_hz = spectrum["band_hz"]
+    offset_db = spectrum["offset_db"]
+    nyquist_hz = spectrum["rate_hz"] / 2.0
+    weighted = power * a_weighting_power_gains(spectrum["rate_hz"], len(power), bin_hz)
+    _, edges = third_octave_bands()
+    unweighted = band_powers(power, bin_hz, edges) / HANN_NOISE_BANDWIDTH_BINS
+    a_weighted = band_powers(weighted, bin_hz, edges) / HANN_NOISE_BANDWIDTH_BINS
+    # A band reaching past the Nyquist frequency: no value.
+    beyond = edges[1:] > nyquist_hz
+    unweighted[beyond] = numpy.nan
+    a_weighted[beyond] = numpy.nan
+    above = None
+    if nyquist_hz > HEARING_TOP_HZ:
+        level = level_db(band_power(power, bin_hz, HEARING_TOP_HZ, math.inf) / HANN_NOISE_BANDWIDTH_BINS)
+        if level is not None:
+            above = level - offset_db
+    return spectrum_levels(unweighted, offset_db), spectrum_levels(a_weighted, offset_db), above
+
+
+def rough_bands(bin_hz):
+    """**The bands narrower than three of the spectrum's bins** ([`ROUGH_BAND_BINS`]), by their
+    nominal frequencies, which read roughly: at 2.93 Hz, the 20, 25 and 31.5 Hz bands."""
+    _, edges = third_octave_bands()
+    rough = []
+    for band, nominal in enumerate(THIRD_OCTAVE_NOMINAL):
+        if edges[band + 1] - edges[band] < ROUGH_BAND_BINS * bin_hz:
+            rough.append(nominal)
+    return rough
+
+
+def spectrum_band_numbers(spectrum):
+    """**The 1/24-octave bands of a point's spectrum** (doc/analysis.md, "Acoustics"): the noise
+    map's ([`MAP_BAND_NUMBERS`]), from the one holding 20 Hz, continued past 20 kHz to the one
+    holding the file's Nyquist frequency, 24 kHz at 48,000 a second; to 20 kHz at least, a band
+    above the Nyquist frequency without a value."""
+    last = round(MAP_BANDS_PER_OCTAVE * math.log2(spectrum["rate_hz"] / 2.0 / 1000.0))
+    return range(MAP_BAND_NUMBERS.start, max(last, MAP_BAND_NUMBERS.stop - 1) + 1)
+
+
+def dwell_a_weighted_db(experiment, row, position, name):
+    """**A window's A-weighted level at a microphone, as the acoustics take it**, by the loudest
+    point's rule ([`loudest_point`]): as the charts take it ([`chart_value`]) -- the analyzer's own
+    from the file less the position's offset, else points.csv's -- so that a settled point's level
+    at equal speed is deltas.csv's; where the offsets are unknown, the file's own at the nominal
+    sensitivity, as its bands and its spectrum are, and none without the file `name`, as
+    points.csv's has the board's offset off."""
+    if experiment.offsets_known:
+        return chart_value(row, f"sound_{position}_dba", experiment)
+    if name is None:
+        return None
+    return recording_a_weighted_db(experiment, name)
+
+
+def dwell_load(experiment, row, quantity):
+    """**A dwell's load, or its speed, as the charts take it**: the measured speed, thrust from the
+    zero line and the electrical power by [`chart_value`]; g/W less idle from the zero line
+    ([`grams_per_watt`]); None where it has none."""
+    if quantity == "grams_per_watt":
+        value = row.derived.get("grams_per_watt")
+        return value if isinstance(value, float) else None
+    return chart_value(row, quantity, experiment)
+
+
+def window_acoustics(experiment, orders=None):
+    """**Every recorded window's acoustics at each microphone** (doc/analysis.md, "Acoustics"), kept
+    in its row's `acoustics` by position, from the file's one reading ([`sound_reading`]): its
+    A-weighted level ([`dwell_a_weighted_db`]); its unweighted level from its file, less the
+    position's offset; its one-third-octave bands and its level above 18 kHz ([`window_bands`]); its
+    spectrum in 1/24-octave bands to the Nyquist frequency, each the greatest of its 2.93 Hz bands,
+    as the noise map's are ([`band_levels`], [`spectrum_band_numbers`]); and, at a settled dwell,
+    its tones at its own measured speed ([`window_tones`]), none in a dry run, whose speeds are
+    simulated. The tones are read at `orders`, orders of the shaft: the experiment's own
+    ([`tone_orders`]) and those of every experiment set against it as its base, so that a
+    comparison finds the base's tones at its own orders here and reads no file again
+    ([`experiment_orders`]); its own alone when `orders` is None.
+
+    A microphone with neither a file nor a level at a window has no entry there; one without a file
+    its level alone. A window points.csv gives no start and end has no file ([`file_for`]): a settled
+    dwell's level is then points.csv's, as deltas.csv counts it."""
+    if orders is None:
+        orders = [order for _, order in tone_orders(propeller_blades(experiment), motor_pole_pairs(experiment))]
+    for row in experiment.rows:
+        row.acoustics = {}
+        if not row.records():
+            continue
+        # The tones at a settled dwell's own measured speed; none in a dry run, whose speeds are
+        # simulated, nor at a dwell that is not settled.
+        speed = None
+        if is_settled(row) and not experiment.dry_run:
+            speed = chart_value(row, "rpm", experiment)
+        for position in POSITIONS:
+            name = file_for(experiment, row, position)
+            a_weighted = dwell_a_weighted_db(experiment, row, position, name)
+            if name is None and a_weighted is None:
+                continue
+            found = {"file": name, "a_weighted_db": a_weighted, "unweighted_db": None, "above_18khz_db": None,
+                     "z_bands_db": None, "a_bands_db": None, "spectrum_db": None, "tones_db": {}}
+            row.acoustics[position] = found
+            unweighted = row.derived.get(f"sound_{position}_unweighted_db")
+            if isinstance(unweighted, float):
+                found["unweighted_db"] = unweighted - experiment.offsets_db.get(position, 0.0)
+            if name is None:
+                continue
+            spectrum, _ = file_spectrum(experiment, name, position)
+            if spectrum is None:
+                continue
+            found["z_bands_db"], found["a_bands_db"], found["above_18khz_db"] = window_bands(spectrum)
+            found["spectrum_db"] = band_levels(spectrum, spectrum["offset_db"], spectrum_band_numbers(spectrum))
+            found["tones_db"] = window_tones(orders, speed, spectrum)
+
+
+def window_tones(orders, speed, spectrum):
+    """**A settled dwell's tones at its own measured speed** (doc/analysis.md, "Acoustics"), by the
+    loudest point's rules ([`dwell_tones`]): each of `orders`, an order of the shaft, at order ×
+    `speed` ÷ 60, its level the greatest band within its reach ([`tone_level`]); an order above
+    20 kHz is not read, and none without a speed above zero. A dict by order; a tone read where no
+    band lies there None."""
+    tones = {}
+    if speed is None or not speed > 0:
+        return tones
+    for order in orders:
+        frequency_hz = order * speed / 60.0
+        if frequency_hz > HIGHEST_DRAWN_HZ:
+            continue
+        tones[order] = tone_level(spectrum["frequencies_hz"], spectrum["levels_db"], frequency_hz)
+    return tones
+
+
+def experiment_orders(experiment, experiments):
+    """**The orders of the shaft a recorded window's tones are read at** ([`window_acoustics`]):
+    the experiment's own tones' ([`tone_orders`]) and those of every one of `experiments` whose
+    base it is, which a comparison reads at the base's own speed (doc/analysis.md, "Comparisons and
+    verdicts"); each once, in rising order."""
+    orders = set()
+    for _, order in tone_orders(propeller_blades(experiment), motor_pole_pairs(experiment)):
+        orders.add(order)
+    for other in experiments:
+        if other.base_experiment is experiment:
+            for _, order in tone_orders(propeller_blades(other), motor_pole_pairs(other)):
+                orders.add(order)
+    return sorted(orders)
+
+
+def band_means_db(arrays):
+    """**The mean in dB of bands, band by band** (doc/analysis.md, "Acoustics"), each over the
+    dwells with a level there, as every quantity's mean leaves out a dwell without one: a band with
+    no power at every dwell minus infinity, drawn at the floor; with no value at any, NaN. `arrays`
+    as the dwells give them, None for a dwell without; arrays of other lengths, as files at other
+    rates give, held to the longest, their missing bands without a value. None when no dwell has any."""
+    present = []
+    for array in arrays:
+        if array is not None:
+            present.append(array)
+    if not present:
+        return None
+    length = max(len(array) for array in present)
+    stacked = numpy.full((len(present), length), numpy.nan)
+    for number, array in enumerate(present):
+        stacked[number, :len(array)] = array
+    finite = numpy.isfinite(stacked)
+    counts = numpy.sum(finite, axis=0)
+    sums = numpy.sum(numpy.where(finite, stacked, 0.0), axis=0)
+    means = numpy.full(length, numpy.nan)
+    has = counts > 0
+    means[has] = sums[has] / counts[has]
+    no_power = numpy.any(numpy.isneginf(stacked), axis=0) & ~has
+    means[no_power] = -numpy.inf
+    return means
+
+
+def mean_of(values):
+    """**The arithmetic mean of a quantity's values**, as [`settled_points`] takes it, None left out;
+    None when none is left."""
+    kept = []
+    for value in values:
+        if value is not None:
+            kept.append(value)
+    if not kept:
+        return None
+    return sum(kept) / len(kept)
+
+
+def positions_with_levels(experiment):
+    """**The microphones with a level at any settled dwell**, in points.csv's order."""
+    found = []
+    for position in POSITIONS:
+        for row in experiment.rows:
+            entry = row.acoustics.get(position)
+            if is_settled(row) and entry is not None and entry["a_weighted_db"] is not None:
+                found.append(position)
+                break
+    return found
+
+
+def settled_point_acoustics(experiment):
+    """**Each settled point's acoustics at each microphone** (doc/analysis.md, "Acoustics"). A
+    settled point is the analyzer's own: a target speed, its settled dwells pooled over legs,
+    attempts and sweeps ([`settled_points`]); each quantity is the arithmetic mean, in dB, of its
+    dwells' values ([`window_acoustics`]), a dwell without one left out of that quantity's mean.
+
+    In speed order, by the mean speed (a point without one after, by its target), each a dict: its
+    `target_rpm`, its settled dwells (`rows`), its mean `rpm`, `thrust_g`, `power_w` and
+    `grams_per_watt`, each over the dwells that have it ([`dwell_load`]); `sweeps`, how many sweeps
+    have a dwell there; and by position, for each microphone with a level or a file there, its
+    `a_weighted_db`, `unweighted_db` and `above_18khz_db`, its bands `z_bands_db` and `a_bands_db`,
+    its `spectrum_db` ([`band_means_db`]) and its `tones_db` by the tones' names."""
+    orders = tone_orders(propeller_blades(experiment), motor_pole_pairs(experiment))
+    by_target = {}
+    for row in experiment.rows:
+        if is_settled(row):
+            by_target.setdefault(row.target_rpm, []).append(row)
+    points = []
+    for target, rows in by_target.items():
+        point = {"target_rpm": target, "rows": rows, "positions": {}}
+        for quantity in ("rpm", "thrust_g", "power_w", "grams_per_watt"):
+            point[quantity] = mean_of([dwell_load(experiment, row, quantity) for row in rows])
+        point["sweeps"] = len(set(row.sweep for row in rows))
+        for position in POSITIONS:
+            found = []
+            for row in rows:
+                if position in row.acoustics:
+                    found.append(row.acoustics[position])
+            if not found:
+                continue
+            levels = {}
+            for quantity in COMPARED_LEVELS:
+                levels[quantity] = mean_of([entry[quantity] for entry in found])
+            for quantity in ("z_bands_db", "a_bands_db", "spectrum_db"):
+                levels[quantity] = band_means_db([entry[quantity] for entry in found])
+            tones = {}
+            for name, order in orders:
+                tones[name] = mean_of([entry["tones_db"].get(order) for entry in found])
+            levels["tones_db"] = tones
+            point["positions"][position] = levels
+        points.append(point)
+
+    def speed_order(point):
+        # Those with a speed first, by it; then those without, by their targets.
+        if point["rpm"] is None:
+            return (1, point["target_rpm"])
+        return (0, point["rpm"])
+
+    return sorted(points, key=speed_order)
+
+
+def nearest_base_points(points, base_points):
+    """**The base's settled point nearest each point in speed, within 5 %** ([`BASE_SPEED_REACH`]),
+    which the spectra per point draw: a measured spectrum, never a blend of two, as the tones move
+    with the speed. For each point, the base's point or None: none without a speed on either side,
+    or further than 5 %; the first in the base's speed order on a tie."""
+    matched = []
+    for point in points:
+        nearest = None
+        if point["rpm"] is not None and point["rpm"] > 0:
+            for candidate in base_points:
+                if candidate["rpm"] is None:
+                    continue
+                if nearest is None or abs(candidate["rpm"] - point["rpm"]) < abs(nearest["rpm"] - point["rpm"]):
+                    nearest = candidate
+        if nearest is not None and abs(nearest["rpm"] - point["rpm"]) > BASE_SPEED_REACH * point["rpm"]:
+            nearest = None
+        matched.append(nearest)
+    return matched
+
+
+def settled_along(experiment, axis, value_of):
+    """**An experiment's settled points along an axis, for one quantity** (doc/analysis.md,
+    "Comparisons and verdicts"): [`settled_points`]'s rule with any axis and any quantity -- each
+    target's settled dwells that have both the axis's value ([`dwell_load`]) and the quantity's,
+    `value_of(row)`, in points.csv's order, and their mean x and mean value -- with the sweeps'
+    scatter there, the greatest less the least of each sweep's mean, legs and attempts pooled, given
+    with two sweeps or more as [`settled_ranges`] takes it. A list of (target, x, value, scatter,
+    sweeps), sorted by x, a tie in the order the targets first appear: along the speed and for a
+    level as the charts take it, [`settled_points`]' very numbers."""
+    by_target = {}
+    for row in experiment.rows:
+        if not is_settled(row):
+            continue
+        x = dwell_load(experiment, row, axis)
+        value = value_of(row)
+        if x is None or value is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((x, value, row.sweep))
+    points = []
+    for target, found in by_target.items():
+        xs = [x for x, _, _ in found]
+        values = [value for _, value, _ in found]
+        by_sweep = {}
+        for _, value, sweep in found:
+            by_sweep.setdefault(sweep, []).append(value)
+        sweep_values = [sum(each) / len(each) for each in by_sweep.values()]
+        scatter = None
+        if len(sweep_values) >= 2:
+            scatter = max(sweep_values) - min(sweep_values)
+        points.append((target, sum(xs) / len(xs), sum(values) / len(values), scatter, len(sweep_values)))
+    return sorted(points, key=lambda point: point[1])
+
+
+def settled_bands_along(experiment, axis, position, member):
+    """**An experiment's settled points along an axis for a whole set of bands** (`member`, its
+    unweighted or its A-weighted bands, at `position`): for each target, each band's mean x and mean
+    level over the settled dwells with the axis's value and a finite level there, as
+    [`settled_along`] takes one quantity, all the bands at once. A list of (target, x per band, level
+    per band), NaN where no dwell has the band, in the order the targets first appear."""
+    by_target = {}
+    for row in experiment.rows:
+        if not is_settled(row):
+            continue
+        x = dwell_load(experiment, row, axis)
+        entry = row.acoustics.get(position)
+        if x is None or entry is None or entry[member] is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((x, entry[member]))
+    points = []
+    for target, found in by_target.items():
+        xs = numpy.array([x for x, _ in found])
+        levels = numpy.array([bands for _, bands in found])
+        used = numpy.isfinite(levels)
+        counts = numpy.sum(used, axis=0)
+        band_xs = numpy.full(levels.shape[1], numpy.nan)
+        band_levels_mean = numpy.full(levels.shape[1], numpy.nan)
+        has = counts > 0
+        band_xs[has] = numpy.sum(numpy.where(used, xs[:, numpy.newaxis], 0.0), axis=0)[has] / counts[has]
+        band_levels_mean[has] = numpy.sum(numpy.where(used, levels, 0.0), axis=0)[has] / counts[has]
+        points.append((target, band_xs, band_levels_mean))
+    return points
+
+
+def positions_mean(row, quantity, positions):
+    """**A dwell's microphones together**: the energy mean of its levels of `quantity` at
+    `positions`, 10 lg of the mean of 10^(L/10) ([`energy_mean_db`]); None unless every one of them
+    has a level there, so that a mean is always over the same microphones."""
+    levels = []
+    for position in positions:
+        entry = row.acoustics.get(position)
+        level = entry.get(quantity) if entry is not None else None
+        if level is None:
+            return None
+        levels.append(level)
+    if not levels:
+        return None
+    return energy_mean_db(levels)
+
+
+def level_of(quantity, position, positions):
+    """**A function giving a dwell's level of `quantity` at `position`**, or at the microphones'
+    energy mean over `positions` ([`positions_mean`]) for the position [`MEAN_POSITION`]."""
+    if position == MEAN_POSITION:
+        return lambda row: positions_mean(row, quantity, positions)
+
+    def at_position(row):
+        entry = row.acoustics.get(position)
+        return entry.get(quantity) if entry is not None else None
+
+    return at_position
+
+
+def comparison_verdict(entries, sweeps):
+    """**One verdict** (doc/analysis.md, "Comparisons and verdicts"), from `entries`, (x, delta,
+    scatter) at each point the base covers, the scatter None where it is not known, and `sweeps`,
+    the most sweeps the point and the base's two neighbours there all have, at any point
+    ([`compare_points`]): how many points, the range of x, the mean, the least and the greatest
+    delta, and its sign -- "same" when every delta is exactly 0, as two runs alike to the last step of
+    a converter make them; "within", no difference beyond the sweeps' scatter, when the scatter is
+    known at every point and every |delta| lies within it; else "above" when every delta is above 0,
+    "below" when every one is below, else "mixed", a delta of 0 among others above 0 too. None
+    without a point."""
+    if not entries:
+        return None
+    deltas = [delta for _, delta, _ in entries]
+    scatter_known = all(scatter is not None for _, _, scatter in entries)
+    within = scatter_known
+    for _, delta, scatter in entries:
+        if scatter is None or abs(delta) > scatter:
+            within = False
+    if all(delta == 0.0 for delta in deltas):
+        sign = "same"
+    elif within:
+        sign = "within"
+    elif all(delta > 0 for delta in deltas):
+        sign = "above"
+    elif all(delta < 0 for delta in deltas):
+        sign = "below"
+    else:
+        sign = "mixed"
+    xs = [x for x, _, _ in entries]
+    # The deltas nearest 0 and furthest from it, as a verdict of one sign names its range.
+    nearest = min(deltas, key=abs)
+    furthest = max(deltas, key=abs)
+    return {"points": len(entries), "x_low": min(xs), "x_high": max(xs), "mean_delta": sum(deltas) / len(deltas),
+            "least_delta": min(deltas), "greatest_delta": max(deltas), "nearest_delta": nearest,
+            "furthest_delta": furthest, "scatter_known": scatter_known, "one_sweep": sweeps < 2, "sign": sign}
+
+
+def interpolation_along(points, x):
+    """**The base's value at an x along thrust or power** (doc/analysis.md, "Comparisons and
+    verdicts"): `points` (target, x, value, ...) walked in the order of their target speeds, as a
+    sweep visits them, each two neighbours a stretch; the value linear along the one stretch whose
+    two ends hold x between them, or its own at a point. Where the base's thrust or power falls back
+    as its speed rises -- a printed blade that flexes at the top of its sweep does -- two stretches
+    or more may hold x: the base then has that thrust at two speeds, and two levels, so it has no one
+    value there. A stretch's two ends meeting at x are one place, as are a flat stretch and the
+    stretches meeting it. Returns (the value, the point below, the point above, whether the base
+    turns back there): (None, None, None, False) outside its range, (None, None, None, True) where
+    it turns back. In the order of their x, as a base whose x only rises walks, the value is
+    [`interpolation`]'s."""
+    # Each stretch holding x: (where along the walk it holds it, from and to, as places counted in
+    # points; the value there; its two ends). A stretch holds x at one place, or, flat at x, all along.
+    held = []
+    for place, (first, second) in enumerate(zip(points, points[1:])):
+        if not min(first[1], second[1]) <= x <= max(first[1], second[1]):
+            continue
+        if first[1] == second[1]:
+            # Flat at x, both ends holding it: the first one's value, as interpolation takes it.
+            held.append((place, place + 1, first[2], first, second))
+            continue
+        share = (x - first[1]) / (second[1] - first[1])
+        held.append((place + share, place + share, first[2] + share * (second[2] - first[2]), first, second))
+    if not held:
+        # A base of one point holds its own x alone.
+        if len(points) == 1 and points[0][1] == x:
+            return points[0][2], points[0], points[0], False
+        return None, None, None, False
+    # One place, or one run of places that touch: the stretch walked first holds the value.
+    end = held[0][1]
+    for start, stop, _, _, _ in held[1:]:
+        if start > end:
+            return None, None, None, True
+        end = max(end, stop)
+    _, _, value, below, above = held[0]
+    return value, below, above, False
+
+
+def compare_points(points, base_points, percent, axis="rpm"):
+    """**A quantity's points against the base's** at their x along an axis: for each of the
+    experiment's points (target, x, value, scatter, sweeps), the base's value there, the delta and,
+    with `percent`, 100 × the delta ÷ the base value's size, as deltas.csv's. Along the speed, the
+    base's points sorted by it, as deltas.csv takes them ([`interpolation`]); along thrust and power,
+    walked in the order of their target speeds ([`interpolation_along`]). The note `no_base` outside
+    the base's range, `base_turns_back` where its thrust or power turns back and two of its
+    stretches hold the point's x. Returns (the rows, (x, delta, scatter) at each point compared, the
+    most sweeps that the point and the base's two neighbours all have, at any point); the scatter at
+    a point the larger of the experiment's there and the base's at its two neighbours, None unless
+    all three are known."""
+    rows = []
+    entries = []
+    most_sweeps = 0
+    walked = base_points
+    rising = True
+    if axis != "rpm":
+        # By target, a tie as settled_along gave them: the order a sweep visits them in. Where x
+        # rises at every step of that walk, as it does unless the base turns back, the walk's one
+        # stretch holding x is interpolation's first pair holding it, the same value and the same two
+        # points: that walk, at once, for each point.
+        walked = sorted(base_points, key=lambda point: point[0])
+        for first, second in zip(walked, walked[1:]):
+            if not second[1] > first[1]:
+                rising = False
+    for target, x, value, scatter, sweeps in points:
+        turned = False
+        if rising:
+            base_value, below, above = interpolation(walked, x)
+        else:
+            base_value, below, above, turned = interpolation_along(walked, x)
+        row = {"target_rpm": target, "x": x, "value": value, "base_value": base_value, "delta": None,
+               "delta_percent": None, "note": ""}
+        if base_value is None:
+            row["note"] = BASE_TURNS_BACK if turned else NO_BASE
+            rows.append(row)
+            continue
+        row["delta"] = value - base_value
+        if percent and base_value != 0:
+            row["delta_percent"] = 100.0 * (value - base_value) / abs(base_value)
+        rows.append(row)
+        scatters = (scatter, below[3], above[3])
+        known = None
+        if all(each is not None for each in scatters):
+            known = max(scatters)
+        entries.append((x, row["delta"], known))
+        most_sweeps = max(most_sweeps, min(sweeps, below[4], above[4]))
+    return rows, entries, most_sweeps
+
+
+def compare_with_base(experiment, base_experiment, points):
+    """**The experiment against its base at equal thrust, equal power and equal speed** (doc/analysis.md,
+    "Comparisons and verdicts"): interpolated within the range the base covers along each axis, never
+    extrapolated. `points` is the experiment's [`settled_point_acoustics`], for each point's speed.
+
+    - **The axes** ([`COMPARISON_AXES`]): thrust from the zero line, the electrical power at the
+      ESC, the measured speed. When either is a baseline, the speed alone: a baseline makes no
+      thrust, and its sound at a speed is the drive's, a background. A dry run, the experiment's or
+      its base's, is not compared: nothing turned.
+    - **Each quantity** at each point and axis ([`settled_along`], [`compare_points`]): the
+      A-weighted, the unweighted and the above-18-kHz levels at each microphone and at the
+      microphones' energy mean over those both have ([`positions_mean`]); each band, unweighted and
+      A-weighted, and each tone, by its order of the shaft, at each microphone; and each axis's
+      loads ([`COMPARED_LOADS`]), with a percentage.
+    - **The verdicts** ([`comparison_verdict`]), per axis, of each level at each microphone and the
+      mean, and of each load, a level without one saying why ([`missing_verdict_words`]); and **the
+      headlines** ([`headline_words`]).
+
+    None without a base; else a dict: `base`, `compared`, `why` it was not, `baseline` (either side
+    one), `axes`, `positions` (the mean's), `mean_why` (why there is no mean, None where there is
+    one), `rows` (comparisons.csv's), `verdicts`, `loads`, `headlines` by axis, `notes`. The base's
+    tones are its windows' own, read at this experiment's orders too ([`experiment_orders`]): no
+    file is read here."""
+    if base_experiment is None:
+        return None
+    comparison = {"base": base_experiment.id, "compared": False, "why": None, "baseline": False, "axes": [],
+                  "positions": [], "mean_why": None, "rows": [], "verdicts": [], "loads": [], "headlines": {},
+                  "notes": []}
+    if experiment.dry_run or base_experiment.dry_run:
+        whose = "this experiment is" if experiment.dry_run else f"the base {base_experiment.id} is"
+        comparison["why"] = f"{whose} a dry run: nothing turned, so nothing is compared"
+        return comparison
+    comparison["compared"] = True
+    baseline = experiment.kind == "baseline" or base_experiment.kind == "baseline"
+    comparison["baseline"] = baseline
+    axes = ("rpm",) if baseline else COMPARISON_AXES
+    comparison["axes"] = list(axes)
+    notes = comparison["notes"]
+    if baseline:
+        whose = "this experiment is" if experiment.kind == "baseline" else f"the base {base_experiment.id} is"
+        notes.append(f"{whose} a baseline, compared at equal speed only: a baseline makes no thrust, and its sound at a "
+                     "speed is the drive's, a background")
+    own = positions_with_levels(experiment)
+    theirs = positions_with_levels(base_experiment)
+    shared = [position for position in own if position in theirs]
+    comparison["positions"] = shared
+    # Why the microphones have no mean, the reason found: a side without a level, or none shared.
+    if not own:
+        comparison["mean_why"] = "this experiment has no settled dwell with a level"
+    elif not theirs:
+        comparison["mean_why"] = "the base has no settled dwell with a level"
+        notes.append(f"the base {base_experiment.id} has no settled dwell with a level at any microphone: no level is "
+                     "compared")
+    elif not shared:
+        comparison["mean_why"] = "the two have no microphone in common"
+    if own and theirs and shared != own:
+        missing = [position for position in own if position not in shared]
+        notes.append(f"the base {base_experiment.id} has no settled dwell with a level at the {joined_words(missing)} "
+                     f"microphone(s): the microphones' mean is taken over {joined_words(shared) if shared else 'none'}")
+    if base_experiment.offsets_known != experiment.offsets_known:
+        notes.append("the offsets of one side's microphones are unknown, its levels at the INMP441's nominal sensitivity "
+                     "and the other's less their offsets: each difference carries that microphone's offset")
+    for axis in axes:
+        notes += turning_back_notes(base_experiment, axis)
+    speeds = {point["target_rpm"]: point["rpm"] for point in points}
+    orders = tone_orders(propeller_blades(experiment), motor_pole_pairs(experiment))
+    level_positions = own + ([MEAN_POSITION] if shared else [])
+    rows = []
+
+    def keep(axis, quantity, position, compared):
+        for row in compared:
+            row.update({"experiment": experiment.id, "base": base_experiment.id, "axis": axis, "quantity": quantity,
+                        "position": position or "", "rpm": speeds.get(row["target_rpm"])})
+            rows.append(row)
+
+    for axis in axes:
+        for quantity in COMPARED_LEVELS:
+            for position in level_positions:
+                value_of = level_of(quantity, position, shared)
+                own_points = settled_along(experiment, axis, value_of)
+                base_points = settled_along(base_experiment, axis, value_of)
+                compared, entries, sweeps = compare_points(own_points, base_points, False, axis)
+                keep(axis, quantity, position, compared)
+                verdict = comparison_verdict(entries, sweeps)
+                why = None
+                if verdict is None:
+                    why = missing_verdict_words(experiment, base_experiment, axis, position, theirs, own_points,
+                                                base_points, compared)
+                comparison["verdicts"].append({"axis": axis, "quantity": quantity, "position": position,
+                                               "verdict": verdict, "why": why})
+        for position in own:
+            for member, prefix in (("z_bands_db", "z"), ("a_bands_db", "a")):
+                for band, compared in compare_bands(experiment, base_experiment, axis, position, member):
+                    keep(axis, f"{prefix}_{THIRD_OCTAVE_NOMINAL[band]}", position, compared)
+            # Each tone by its order of the shaft: the base's, read at the same order of its own speed
+            # when its windows were read ([`window_acoustics`]).
+            for name, order in orders:
+                compared, _, _ = compare_points(settled_along(experiment, axis, tone_of(position, order)),
+                                                settled_along(base_experiment, axis, tone_of(position, order)), False,
+                                                axis)
+                keep(axis, f"tone_{name}_db", position, compared)
+        for quantity in COMPARED_LOADS[axis]:
+            compared, entries, sweeps = compare_points(settled_along(experiment, axis, load_of(experiment, quantity)),
+                                                       settled_along(base_experiment, axis,
+                                                                     load_of(base_experiment, quantity)), True, axis)
+            keep(axis, quantity, None, compared)
+            # The load's verdict judged in its own unit, its sweeps' scatter too; its numbers in %.
+            percent_entries = []
+            for row in compared:
+                if row["delta_percent"] is not None:
+                    percent_entries.append((row["x"], row["delta_percent"], None))
+            comparison["loads"].append({"axis": axis, "quantity": quantity,
+                                        "verdict": comparison_verdict(entries, sweeps),
+                                        "percent": comparison_verdict(percent_entries, sweeps)})
+    rows.sort(key=comparison_order(points, axes, orders))
+    comparison["rows"] = rows
+    for axis in axes:
+        comparison["headlines"][axis] = headline_words(comparison, axis)
+    return comparison
+
+
+def load_of(experiment, quantity):
+    """**A function giving a dwell's load of `quantity`** ([`dwell_load`]), for [`settled_along`]."""
+    return lambda row: dwell_load(experiment, row, quantity)
+
+
+def tone_of(position, order):
+    """**A function giving a dwell's tone of `order` at `position`**, as its window's reading found
+    it ([`window_acoustics`], [`window_tones`]): None where none was read."""
+
+    def tone(row):
+        entry = row.acoustics.get(position)
+        if entry is None:
+            return None
+        return entry["tones_db"].get(order)
+
+    return tone
+
+
+def has_axis(experiment, axis):
+    """Whether any settled dwell of the experiment has a value along `axis` ([`dwell_load`])."""
+    for row in experiment.rows:
+        if is_settled(row) and dwell_load(experiment, row, axis) is not None:
+            return True
+    return False
+
+
+def missing_verdict_words(experiment, base_experiment, axis, position, theirs, own_points, base_points, rows):
+    """**Why a level has no verdict along an axis** (doc/analysis.md, "Comparisons and verdicts"),
+    the reason found, as verdicts.csv and the report give it after "not compared:": the base has no
+    level at the microphone; this experiment, or the base, has no settled point with a value along
+    the axis, or none with both it and the level; else no point lies within the base's range, or
+    where it turns back ([`interpolation_along`]). `theirs` the base's microphones with levels,
+    `own_points` and `base_points` the two sides' [`settled_along`], `rows` the points compared."""
+    if position != MEAN_POSITION and position not in theirs:
+        return "the base has no level at this microphone"
+    along = AXIS_ARTICLES[axis]
+    level = "this level at the microphones both have" if position == MEAN_POSITION else "this level here"
+    if not own_points:
+        if not has_axis(experiment, axis):
+            return f"this experiment has no settled point with {along}"
+        return f"this experiment has no settled point with both {along} and {level}"
+    if not base_points:
+        if not has_axis(base_experiment, axis):
+            return f"the base has no settled point with {along}"
+        return f"the base has no settled point with both {along} and {level}"
+    name, _ = AXIS_WORDS[axis]
+    for row in rows:
+        if row["note"] == BASE_TURNS_BACK:
+            return f"every point lies outside the base's range of {name} or where it turns back"
+    return f"no point lies within the base's range of {name}"
+
+
+def turning_back_notes(base_experiment, axis):
+    """**Where the base's thrust or power falls as its speed rises** (doc/analysis.md, "Comparisons
+    and verdicts"): its settled points along `axis` in the order of their targets, each fall from
+    one to the next a stretch, those that follow one another joined; a note naming them, as a point
+    two of the base's stretches hold has no base value there ([`interpolation_along`]). None along
+    the speed, which the base's points are sorted by."""
+    if axis == "rpm":
+        return []
+    walked = sorted(settled_along(base_experiment, axis, load_of(base_experiment, "rpm")), key=lambda point: point[0])
+    runs = []
+    for first, second in zip(walked, walked[1:]):
+        if second[1] >= first[1]:
+            continue
+        if runs and runs[-1][1] == first[0]:
+            # This fall begins where the last one ended: one run.
+            runs[-1][1] = second[0]
+        else:
+            runs.append([first[0], second[0]])
+    if not runs:
+        return []
+    name, _ = AXIS_WORDS[axis]
+    stretches = joined_words([f"from {format_number(start)} to {format_number(end)} RPM" for start, end in runs])
+    return [f"the base {base_experiment.id}'s {name} falls as its speed rises, {stretches}: a point whose {name} two "
+            f"stretches of the base hold, at two speeds, has no base value there ({BASE_TURNS_BACK})"]
+
+
+def compare_bands(experiment, base_experiment, axis, position, member):
+    """**Each band's points against the base's**, band by band ([`settled_bands_along`],
+    [`compare_points`]): (the band's number among the 31, its rows) for each band; a band is set
+    against the base's points that have it, sorted along the axis by their own x for it, or walked
+    in the order of their targets along thrust and power."""
+    own = settled_bands_along(experiment, axis, position, member)
+    theirs = settled_bands_along(base_experiment, axis, position, member)
+    compared = []
+    for band in range(len(THIRD_OCTAVE_NOMINAL)):
+        points = []
+        for target, xs, levels in own:
+            if numpy.isfinite(levels[band]):
+                points.append((target, float(xs[band]), float(levels[band]), None, 0))
+        base_points = []
+        for target, xs, levels in theirs:
+            if numpy.isfinite(levels[band]):
+                base_points.append((target, float(xs[band]), float(levels[band]), None, 0))
+        base_points.sort(key=lambda point: point[1])
+        rows, _, _ = compare_points(points, base_points, False, axis)
+        compared.append((band, rows))
+    return compared
+
+
+def comparison_order(points, axes, orders):
+    """**comparisons.csv's order**, as a sort key for its rows: by the experiment's settled point in
+    speed order, then the axis, then the quantity -- the levels, the bands unweighted then
+    A-weighted, the tones, the loads -- then the microphone, the mean after them."""
+    point_place = {}
+    for number, point in enumerate(points):
+        point_place[point["target_rpm"]] = number
+    quantities = list(COMPARED_LEVELS)
+    quantities += [f"z_{nominal}" for nominal in THIRD_OCTAVE_NOMINAL]
+    quantities += [f"a_{nominal}" for nominal in THIRD_OCTAVE_NOMINAL]
+    quantities += [f"tone_{name}_db" for name, _ in orders]
+    quantities += ["thrust_g", "power_w", "grams_per_watt", "rpm"]
+    quantity_place = {quantity: number for number, quantity in enumerate(quantities)}
+    position_place = {position: number for number, position in enumerate(POSITIONS + (MEAN_POSITION, ""))}
+
+    def key(row):
+        return (point_place.get(row["target_rpm"], len(point_place)), list(axes).index(row["axis"]),
+                quantity_place[row["quantity"]], position_place[row["position"]])
+
+    return key
+
+
+def verdict_entry(comparison, axis, quantity, position):
+    """**A level's entry along an axis at a microphone, or the mean**: its verdict and why it has
+    none ([`missing_verdict_words`]); None where the comparison holds no such entry, as the mean of
+    two experiments with no microphone in common."""
+    for entry in comparison["verdicts"]:
+        if (entry["axis"], entry["quantity"], entry["position"]) == (axis, quantity, position):
+            return entry
+    return None
+
+
+def verdict_of(comparison, axis, quantity, position):
+    """**A level's verdict along an axis at a microphone, or the mean**: None where there is none."""
+    entry = verdict_entry(comparison, axis, quantity, position)
+    if entry is None:
+        return None
+    return entry["verdict"]
+
+
+def load_verdict_of(comparison, axis, quantity):
+    """**A load's verdict along an axis**, in its unit and in %: None where there is none."""
+    for entry in comparison["loads"]:
+        if (entry["axis"], entry["quantity"]) == (axis, quantity):
+            return entry
+    return None
+
+
+def scatter_words(verdict):
+    """**Why a verdict's scatter is not known**, after its words: with one sweep here or at the base,
+    there is no scatter to judge by; else a point measured in one sweep only."""
+    if verdict["scatter_known"]:
+        return ""
+    if verdict["one_sweep"]:
+        return "; one sweep, no scatter to judge by"
+    return "; the sweeps' scatter is not known at every point"
+
+
+def level_verdict_words(verdict, unit="dB", why=None):
+    """**A level's verdict in words** (doc/analysis.md, "Comparisons and verdicts"), as verdicts.csv
+    and the report's table give it: "the same at every point", "no difference beyond the sweeps'
+    scatter", "louder", "quieter", or "mixed" with the least and the greatest delta, and why the
+    scatter is not known where it is not ([`scatter_words`]); "not compared" and `why`, the reason
+    found ([`missing_verdict_words`]), without a verdict, or, without a reason given, as no point
+    lies within the base's range."""
+    if verdict is None:
+        if why is None:
+            why = "no point lies within the base's range"
+        return f"not compared: {why}"
+    if verdict["sign"] == "same":
+        # Every delta exactly 0: no scatter needed to judge it.
+        return "the same at every point"
+    if verdict["sign"] == "within":
+        words = "no difference beyond the sweeps' scatter"
+    elif verdict["sign"] == "above":
+        words = "louder"
+    elif verdict["sign"] == "below":
+        words = "quieter"
+    else:
+        # To a hundredth, as the table beside it gives the deltas: a tenth would make small ones -0.0.
+        least = signed_words(verdict["least_delta"], 2)
+        greatest = signed_words(verdict["greatest_delta"], 2)
+        words = f"mixed, from {least} to {greatest} {unit}"
+    return words + scatter_words(verdict)
+
+
+def axis_value_words(value, axis):
+    """An axis's value in a sentence: thrust and power to a tenth, the speed whole with its commas."""
+    if axis == "rpm":
+        return f"{value:,.0f}"
+    return f"{value:.1f}"
+
+
+def signed_words(value, places=None):
+    """**A delta in a sentence, its sign before it**, a thousands separator past 999: to `places`
+    decimals; without them to a tenth, or to a hundredth where a tenth would read 0.0, so that no
+    small delta reads -0.0 or +0.0. One that rounds to nothing at its decimals is 0 unsigned, 0.00."""
+    if places is None:
+        places = 1 if round(value, 1) != 0.0 else 2
+    if round(value, places) == 0.0:
+        return f"{0.0:.{places}f}"
+    return f"{value:+,.{places}f}"
+
+
+def size_words(value):
+    """**A delta's size in a sentence**, unsigned, as [`signed_words`] takes its decimals: "1.6",
+    "0.04", "12,126.1"."""
+    places = 1 if round(value, 1) != 0.0 else 2
+    return f"{abs(value):,.{places}f}"
+
+
+def range_words(first, second):
+    """**A verdict's range in a sentence**, "from -0.9 to -2.4": both to a tenth, or both to a
+    hundredth where a tenth would make either 0.0 ([`signed_words`])."""
+    places = 1
+    if round(first, 1) == 0.0 or round(second, 1) == 0.0:
+        places = 2
+    return f"from {signed_words(first, places)} to {signed_words(second, places)}"
+
+
+def loudness_words(verdict):
+    """**The headline's loudness**, on the microphones' energy mean of the A-weighted levels: "1.6
+    dB(A) quieter on the microphones' mean (from -0.9 to -2.4)", the deltas nearest 0 and furthest
+    from it ([`range_words`]); mixed with the least and the greatest, to a hundredth, as the
+    verdicts' table gives them; no difference beyond the scatter with the mean; the same at every
+    point when every delta is 0."""
+    mean = verdict["mean_delta"]
+    near = verdict["nearest_delta"]
+    far = verdict["furthest_delta"]
+    if verdict["sign"] == "same":
+        return "the same on the microphones' mean at every point"
+    if verdict["sign"] == "above":
+        return f"{size_words(mean)} dB(A) louder on the microphones' mean ({range_words(near, far)})"
+    if verdict["sign"] == "below":
+        return f"{size_words(mean)} dB(A) quieter on the microphones' mean ({range_words(near, far)})"
+    if verdict["sign"] == "mixed":
+        return (f"mixed on the microphones' mean, from {signed_words(verdict['least_delta'], 2)} to "
+                f"{signed_words(verdict['greatest_delta'], 2)} dB(A), {signed_words(mean)} on average")
+    return (f"no louder or quieter on the microphones' mean beyond the sweeps' scatter, {signed_words(mean)} dB(A) on "
+            "average")
+
+
+def load_words(entry, quantity, in_units=False):
+    """**The headline's load**, in %: "9.8 % more electrical power (from +7.1 to +12.0 %)", its sign
+    its verdict's in its own unit, with the sweeps' scatter in that unit ([`comparison_verdict`]);
+    with `in_units`, in that unit too, "13.0 g more thrust (from +8.2 to +20.1 g)", as against a
+    baseline, whose thrust is the cell's noise and a share of it would say nothing. Mixed with the
+    least and the greatest to a hundredth; the same at every point when every delta is 0."""
+    name, unit = LOAD_WORDS[quantity]
+    if entry is None or entry["verdict"] is None:
+        return f"no {name} to compare"
+    numbers = entry["verdict"]
+    unit_words = f" {unit}"
+    if not in_units:
+        numbers = entry["percent"]
+        unit_words = " %"
+    if numbers is None:
+        # No base value but 0, which has no share.
+        return f"no {name} to compare"
+    mean = numbers["mean_delta"]
+    near = numbers["nearest_delta"]
+    far = numbers["furthest_delta"]
+    sign = entry["verdict"]["sign"]
+    if sign == "same":
+        return f"the same {name} at every point"
+    if sign == "above":
+        return f"{size_words(mean)}{unit_words} more {name} ({range_words(near, far)}{unit_words})"
+    if sign == "below":
+        return f"{size_words(mean)}{unit_words} less {name} ({range_words(near, far)}{unit_words})"
+    if sign == "mixed":
+        return (f"{name} mixed, from {signed_words(numbers['least_delta'], 2)} to "
+                f"{signed_words(numbers['greatest_delta'], 2)}{unit_words}")
+    return f"{name} within the sweeps' scatter, {signed_words(mean)}{unit_words} on average"
+
+
+def judgement_words(loud, entry, axis):
+    """**The headline's last words**, loudness and efficiency together: at equal thrust with the
+    power, less of it more efficient; at equal power with the thrust, more of it stronger; a mixed,
+    no-difference or same side said as it is."""
+    load_sign = None
+    if entry is not None and entry["verdict"] is not None:
+        load_sign = entry["verdict"]["sign"]
+    if axis == "thrust_g":
+        joined = {("below", "below"): "quieter and more efficient", ("above", "below"): "louder but more efficient",
+                  ("below", "above"): "quieter but less efficient", ("above", "above"): "louder and less efficient"}
+        sides = {"below": "more efficient", "above": "less efficient", "mixed": "mixed in efficiency",
+                 "within": "as efficient within the sweeps' scatter", "same": "as efficient"}
+    else:
+        joined = {("below", "above"): "quieter and stronger", ("above", "above"): "louder but stronger",
+                  ("below", "below"): "quieter but weaker", ("above", "below"): "louder and weaker"}
+        sides = {"above": "stronger", "below": "weaker", "mixed": "mixed in thrust",
+                 "within": "as strong within the sweeps' scatter", "same": "as strong"}
+    if (loud["sign"], load_sign) in joined:
+        return joined[(loud["sign"], load_sign)]
+    loudness = {"above": "louder", "below": "quieter", "mixed": "mixed in loudness",
+                "within": "no louder or quieter beyond the sweeps' scatter", "same": "as loud"}[loud["sign"]]
+    return f"{loudness}, and {sides.get(load_sign, 'nothing to weigh it against')}"
+
+
+def above_hearing_words(verdict, why=None):
+    """**The line above 18 kHz** under a headline, on the microphones' energy mean of the levels
+    above 18 kHz: "Above 18 kHz: louder by 3.1 dB (from +2.6 to +3.8)."; without a verdict, why
+    ([`missing_verdict_words`]), or, without a reason given, as no level there lies within the base's
+    range."""
+    if verdict is None:
+        if why is None:
+            why = "no level there lies within the base's range"
+        return f"Above 18 kHz: not compared, as {why}."
+    mean = verdict["mean_delta"]
+    near = verdict["nearest_delta"]
+    far = verdict["furthest_delta"]
+    if verdict["sign"] == "same":
+        words = "Above 18 kHz: the same at every point."
+    elif verdict["sign"] == "above":
+        words = f"Above 18 kHz: louder by {size_words(mean)} dB ({range_words(near, far)})."
+    elif verdict["sign"] == "below":
+        words = f"Above 18 kHz: quieter by {size_words(mean)} dB ({range_words(near, far)})."
+    elif verdict["sign"] == "mixed":
+        words = (f"Above 18 kHz: mixed, from {signed_words(verdict['least_delta'], 2)} to "
+                 f"{signed_words(verdict['greatest_delta'], 2)} dB, {signed_words(mean)} on average.")
+    else:
+        words = f"Above 18 kHz: no difference beyond the sweeps' scatter, {signed_words(mean)} dB on average."
+    return words
+
+
+def headline_words(comparison, axis):
+    """**An axis's headline** (doc/analysis.md, "Comparisons and verdicts"), on the microphones'
+    energy mean of the A-weighted levels together with the loads: "At equal thrust (6.8 to 24.5 g, 4
+    points): 1.6 dB(A) quieter on the microphones' mean (from -0.9 to -2.4), and 9.8 % more
+    electrical power (from +7.1 to +12.0 %): quieter but less efficient." At equal speed, the
+    loudness, the thrust and the power, each with its sign, in % or, against a baseline, in g and W.
+    With one sweep, it says there is no scatter to judge by; not compared, why. Returns {"words",
+    "above_18khz", the line above 18 kHz ([`above_hearing_words`]), "short", the experiments table's
+    "-1.6 dB(A), +9.8 % W" at equal thrust, else None}."""
+    name, unit = AXIS_WORDS[axis]
+    loud_entry = verdict_entry(comparison, axis, "a_weighted_db", MEAN_POSITION)
+    above_entry = verdict_entry(comparison, axis, "above_18khz_db", MEAN_POSITION)
+    # Without a mean's entry, the microphones' mean is not taken at all: the comparison says why.
+    if above_entry is None:
+        above = above_hearing_words(None, comparison.get("mean_why"))
+    else:
+        above = above_hearing_words(above_entry["verdict"], above_entry.get("why"))
+    headline = {"words": None, "above_18khz": above, "short": None}
+    loud = loud_entry["verdict"] if loud_entry is not None else None
+    if loud is None:
+        why = loud_entry.get("why") if loud_entry is not None else comparison.get("mean_why")
+        if why is None:
+            why = f"no point lies within the base's range of {name}"
+        headline["words"] = f"At equal {name}: not compared, as {why}."
+        return headline
+    count = f"{loud['points']} point" if loud["points"] == 1 else f"{loud['points']} points"
+    opening = (f"At equal {name} ({axis_value_words(loud['x_low'], axis)} to {axis_value_words(loud['x_high'], axis)} "
+               f"{unit}, {count})")
+    if axis == "rpm":
+        # Against a baseline, the loads in their own units: its thrust is the cell's noise.
+        in_units = comparison.get("baseline", False)
+        thrust = load_words(load_verdict_of(comparison, axis, "thrust_g"), "thrust_g", in_units)
+        power = load_words(load_verdict_of(comparison, axis, "power_w"), "power_w", in_units)
+        words = f"{opening}: {loudness_words(loud)}, {thrust} and {power}."
+    else:
+        load = "power_w" if axis == "thrust_g" else "thrust_g"
+        entry = load_verdict_of(comparison, axis, load)
+        words = f"{opening}: {loudness_words(loud)}, and {load_words(entry, load)}: {judgement_words(loud, entry, axis)}."
+    if loud["one_sweep"]:
+        words += " With one sweep, there is no scatter to judge by."
+    headline["words"] = words
+    if axis == "thrust_g":
+        power = load_verdict_of(comparison, axis, "power_w")
+        if power is not None and power["percent"] is not None:
+            headline["short"] = (f"{signed_words(loud['mean_delta'])} dB(A), "
+                                 f"{signed_words(power['percent']['mean_delta'])} % W")
+    return headline
+
+
 def analyze_loose(recording):
     """**A loose WAV file**: its levels at the nominal sensitivity, no offset (no position's
     calibration applies), and its spectrum; a vibration file its axes' RMS and spectra."""
@@ -3353,6 +4624,98 @@ def analyze_loose(recording):
     return record
 
 
+def check_experiment(experiment, zero_rule):
+    """**One experiment's check and its board's report** ([`analyze_experiment`], [`check_results`]),
+    a defect in the analyzer said among its problems, never a crash: its outcome."""
+    try:
+        outcome = analyze_experiment(experiment, zero_rule)
+    except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+        outcome = {"comparisons": [], "recordings": [], "verdict": "not run", "compared": 0, "both_empty": 0,
+                   "unchecked": 0, "disagreements": [], "not_checked": [], "windows": len(experiment.rows),
+                   "windows_worked_out": 0, "missing_columns": [], "room": None}
+        experiment.problems.append("the analyzer failed on this experiment: " + traceback.format_exc(limit=3))
+    # The board's report, from the experiment's own files alone.
+    try:
+        outcome["results"] = check_results(experiment)
+    except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+        outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [],
+                              "refused": "the analyzer failed on results.json", "refused_part": None}
+        experiment.problems.append("the analyzer failed on results.json: " + traceback.format_exc(limit=3))
+    return outcome
+
+
+def check_order(experiments):
+    """**The order the experiments' files are read in** ([`analyze`]): each one before its base
+    where it can be, the inputs' order otherwise, so that when a base's files are read, the loudest
+    points set against them are already found, and its Welch powers can be let go at once
+    ([`release_readings`]). A cycle of bases, each the other's, goes in the inputs' order."""
+    # How many experiments not yet placed name each one their base.
+    naming = {}
+    for experiment in experiments:
+        naming[experiment.id] = 0
+    for experiment in experiments:
+        if experiment.base_experiment is not None:
+            naming[experiment.base_experiment.id] += 1
+    ordered = []
+    placed = set()
+    while len(ordered) < len(experiments):
+        chosen = None
+        for experiment in experiments:
+            if experiment.id not in placed and naming[experiment.id] == 0:
+                chosen = experiment
+                break
+        if chosen is None:
+            # Each one left is in a cycle of bases, or the base of one: the first in the inputs' order.
+            for experiment in experiments:
+                if experiment.id not in placed:
+                    chosen = experiment
+                    break
+        ordered.append(chosen)
+        placed.add(chosen.id)
+        if chosen.base_experiment is not None and chosen.base_experiment.id not in placed:
+            naming[chosen.base_experiment.id] -= 1
+    return ordered
+
+
+def files_at(experiment, rows):
+    """**The microphones' files of these windows** ([`file_for`]), by name."""
+    names = set()
+    for row in rows:
+        for position in POSITIONS:
+            name = file_for(experiment, row, position)
+            if name is not None:
+                names.add(name)
+    return names
+
+
+def release_readings(experiments, read, waiting):
+    """**Each file's reading let go once no later step reads it** ([`sound_reading`]): of the
+    experiments whose files are `read`, a reading is kept only at the loudest dwell of one whose
+    loudest point is `waiting` for its base's files, and at the settled dwells of one that an
+    experiment not yet read names its base, as its loudest point may take any of them
+    ([`base_dwell`]). Everything else -- the bands, the spectra, the tones, the noise map -- is
+    already worked out from it ([`window_acoustics`])."""
+    waiting_ids = set(experiment.id for experiment in waiting)
+    for experiment in experiments:
+        if experiment.id not in read or not experiment.sound_readings:
+            continue
+        needed = set()
+        if experiment.id in waiting_ids:
+            found = loudest_dwell(experiment)
+            if found is not None:
+                needed |= files_at(experiment, [found[0]])
+        for other in experiments:
+            if other.base_experiment is experiment and other.id not in read:
+                settled = [row for row in experiment.rows if is_settled(row) and row.has_window()]
+                needed |= files_at(experiment, settled)
+                break
+        kept = {}
+        for name, reading in experiment.sound_readings.items():
+            if name in needed:
+                kept[name] = reading
+        experiment.sound_readings = kept
+
+
 def analyze(paths, base=None, zero_rule="last"):
     """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings."""
     if zero_rule not in ZERO_RULES:
@@ -3373,6 +4736,7 @@ def analyze(paths, base=None, zero_rule="last"):
     analysis.problems += inputs.problems
     analysis.notes += inputs.notes
     seen = {}
+    experiments = []
     for files in inputs.experiments:
         try:
             experiment = Experiment(files)
@@ -3384,16 +4748,9 @@ def analyze(paths, base=None, zero_rule="last"):
                                   f"{seen[experiment.id].where}; this copy is left out")
             continue
         seen[experiment.id] = experiment
-        try:
-            outcome = analyze_experiment(experiment, zero_rule)
-        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
-            outcome = {"comparisons": [], "recordings": [], "verdict": "not run", "compared": 0, "both_empty": 0,
-                       "unchecked": 0, "disagreements": [], "not_checked": [], "windows": len(experiment.rows),
-                       "windows_worked_out": 0, "missing_columns": [], "room": None}
-            experiment.problems.append("the analyzer failed on this experiment: " + traceback.format_exc(limit=3))
-        analysis.experiments.append((experiment, outcome))
+        experiments.append(experiment)
     # Each experiment's base: --base for all but itself, else the pack's index.json, else config.json.
-    for experiment, _ in analysis.experiments:
+    for experiment in experiments:
         if base and base != experiment.id:
             experiment.base, experiment.base_source = base, "--base"
         elif experiment.id in inputs.pack_bases:
@@ -3402,32 +4759,73 @@ def analyze(paths, base=None, zero_rule="last"):
             experiment.base, experiment.base_source = str(experiment.base_named), "config.json"
     if base and base not in seen:
         analysis.notes.append(f"the base {base}, given with --base, is not among the inputs")
-    for experiment, _ in analysis.experiments:
+    for experiment in experiments:
         if experiment.base and experiment.base != experiment.id:
             experiment.base_experiment = seen.get(experiment.base)
-    # The board's report, from each experiment's own files alone.
-    for experiment, outcome in analysis.experiments:
+    # Each experiment checked, and its acoustics worked out from its files' one reading (analysis.md,
+    # "Acoustics"), each before its base where it can be ([`check_order`]): each recorded window's
+    # bands, level above 18 kHz, spectrum and tones, each settled point's means, and the noise
+    # across the run from each window's 1/24-octave bands as read; then the loudest point against its
+    # base, once both are read. Each file's Welch power, 64 KiB at 48 kHz, is let go as soon as no
+    # later step reads it ([`release_readings`]): a run of a thousand dwells at three microphones
+    # holds some 230 MB of them, and the inputs' runs together several times that. Nothing the
+    # acoustics find changes the check; each part is kept in the outcome only once it is whole, one
+    # that failed left out of the report and said among the problems.
+    outcomes = {}
+    read = set()
+    waiting = []
+    for experiment in check_order(experiments):
+        outcome = check_experiment(experiment, zero_rule)
+        outcomes[experiment.id] = outcome
         try:
-            outcome["results"] = check_results(experiment)
+            window_acoustics(experiment, experiment_orders(experiment, experiments))
+            outcome["points"] = settled_point_acoustics(experiment)
         except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
-            outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [],
-                                  "refused": "the analyzer failed on results.json", "refused_part": None}
-            experiment.problems.append("the analyzer failed on results.json: " + traceback.format_exc(limit=3))
-    # The acoustics (analysis.md, "Acoustics"): the loudest point against its base, which needs every
-    # experiment's levels and its base found, and the noise across the run, each read from the WAV
-    # files while a pack's members can still be read. Nothing they find changes the check.
-    # Each kept in the outcome only once it is whole: one that failed is left out of the report,
-    # and said among the problems.
-    for experiment, outcome in analysis.experiments:
-        try:
-            outcome["loudest_point"] = loudest_point(experiment, experiment.base_experiment)
-        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
-            experiment.problems.append("the analyzer failed on the loudest point: " + traceback.format_exc(limit=3))
+            experiment.problems.append("the analyzer failed on the bands and the settled points: "
+                                       + traceback.format_exc(limit=3))
         try:
             outcome["noise_map"] = noise_map(experiment)
         except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
             experiment.problems.append("the analyzer failed on the noise across the run: "
                                        + traceback.format_exc(limit=3))
+        read.add(experiment.id)
+        waiting.append(experiment)
+        # Each loudest point whose experiment and base are both read now, the base's dwell nearest in
+        # speed among its readings still kept.
+        still = []
+        for found in waiting:
+            if found.base_experiment is not None and found.base_experiment.id not in read:
+                still.append(found)
+                continue
+            try:
+                outcomes[found.id]["loudest_point"] = loudest_point(found, found.base_experiment)
+            except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+                found.problems.append("the analyzer failed on the loudest point: " + traceback.format_exc(limit=3))
+        waiting = still
+        release_readings(experiments, read, waiting)
+    analysis.experiments = [(experiment, outcomes[experiment.id]) for experiment in experiments]
+    # The comparisons (analysis.md, "Comparisons and verdicts"): each experiment against its base,
+    # which needs the base's points too, kept only once whole, a failure said among the problems.
+    for experiment, outcome in analysis.experiments:
+        base_experiment = experiment.base_experiment
+        if base_experiment is None or "points" not in outcome or "points" not in outcomes[base_experiment.id]:
+            continue
+        try:
+            comparison = compare_with_base(experiment, base_experiment, outcome["points"])
+            # The base's points beside each point's spectrum, where the two are compared at all.
+            matched = [None] * len(outcome["points"])
+            if comparison["compared"]:
+                matched = nearest_base_points(outcome["points"], outcomes[base_experiment.id]["points"])
+            outcome["comparison"] = comparison
+            outcome["base_points"] = matched
+        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+            experiment.problems.append("the analyzer failed on the comparison with the base: "
+                                       + traceback.format_exc(limit=3))
+    # Every reading let go already, but the frequencies they shared: what the report and the tables
+    # need is in the outcomes and the rows' acoustics.
+    for experiment, _ in analysis.experiments:
+        experiment.sound_readings = {}
+        experiment.sound_frequencies = {}
     for recording in inputs.recordings:
         try:
             record = analyze_loose(recording)
@@ -3496,23 +4894,59 @@ def legend_as_written(legend):
         text.set_parse_math(False)
 
 
-def chart_content(figure, chart_format):
+#: **The decimals an SVG chart's numbers keep**, a tenth of a point at most, 0.07 of a pixel on a
+#: screen at 96 dots an inch, where matplotlib writes six ([`compact_tag`]): the charts of a run of
+#: ten sweeps of 119 points against another propeller's then keep within 15 MB.
+CHART_DECIMALS = 1
+
+
+def compact_number(match):
+    """A number matched, to [`CHART_DECIMALS`] decimals, its trailing zeros left out: "158.3",
+    "72", "0.6"; minus zero as 0."""
+    text = f"{float(match.group(0)):.{CHART_DECIMALS}f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def compact_tag(tag):
+    """**An SVG start tag written compactly**, as it draws the same: each number of more decimals
+    than [`CHART_DECIMALS`] to that many ([`compact_number`]), alike in every tag, so that a path,
+    the figure's size and its viewBox still meet one another; a path's data on one line; and a
+    text's rotation by 0, which matplotlib writes on every text, left out. Inside a start tag alone,
+    where no text from an input ever is ([`chart_content`]): a point spectrum's chart is a third
+    smaller so. An image's tag is left as matplotlib writes it: its transform scales each of its
+    pixels, a map's column or band, so that a number cut short there would be cut once a pixel,
+    and a map of a thousand columns end some ninety columns short of its axes' edge and its marks."""
+    if tag.startswith("<image"):
+        return tag
+    # A number with more decimals than kept: `{{` in an f-string is a brace of the pattern's own.
+    tag = re.sub(rf"-?[0-9]+\.[0-9]{{{CHART_DECIMALS + 1},}}", compact_number, tag)
+    # str.replace inside the matched attribute alone: the path's line breaks, which matplotlib
+    # writes before each of its commands, where a space already parts them.
+    tag = re.sub(r' d="[^"]*"', lambda attribute: attribute.group(0).replace("\n", ""), tag)
+    return re.sub(r' transform="rotate\(-?0 [^"]*\)"', "", tag)
+
+
+def chart_content(figure, chart_format, tight=True):
     """**A figure as its chart's file holds it** (doc/analysis.md, "The analyzer"), the figure closed
-    after; drawn to the edge of what it holds, as `bbox_inches="tight"` cuts it.
+    after; drawn to the edge of what it holds, as `bbox_inches="tight"` cuts it, or, `tight` False,
+    at the figure's own size, for a chart laid out to hold its texts ([`point_chart_layout`]).
 
     - SVG ([`SVG`]), standalone, as text: matplotlib's XML prologue, the `xmlns`, a width, a height
       and a viewBox; every colour the light palette's as it is, no page's variable, on the figure's
       opaque background of the surface colour (chart_style's `figure.facecolor`); its text kept as
       text in the system's sans-serif ([`CHART_FONTS`]); its ids from chart_style's salt and no
-      date in its metadata, so that the same inputs give the same bytes.
+      date in its metadata, so that the same inputs give the same bytes; written compactly
+      ([`compact_tag`]), as a run of a thousand dwells draws hundreds of charts.
     - PNG ([`PNG`]), as bytes: the same chart at 150 dots an inch, on the same background."""
+    # None: the figure's own size, as savefig takes it.
+    box = "tight" if tight else None
     if chart_format == PNG:
         drawn = io.BytesIO()
-        figure.savefig(drawn, format="png", dpi=PNG_DOTS_PER_INCH, bbox_inches="tight")
+        figure.savefig(drawn, format="png", dpi=PNG_DOTS_PER_INCH, bbox_inches=box)
         pyplot.close(figure)
         return drawn.getvalue()
     buffer = io.StringIO()
-    figure.savefig(buffer, format="svg", bbox_inches="tight", metadata={"Date": None})
+    figure.savefig(buffer, format="svg", bbox_inches=box, metadata={"Date": None})
     pyplot.close(figure)
     text = buffer.getvalue()
     # The system's sans-serif for every text. matplotlib 3.10 and later name the family in
@@ -3521,9 +4955,9 @@ def chart_content(figure, chart_format):
     # CSS reads as a family of that name, so that a viewer would draw it in its default font, a
     # serif one. `\1` in a replacement is what the first group in parentheses matched.
     def fonts_of(tag):
-        """A start tag, matched, as it is written with its fonts the system's sans-serif."""
+        """A start tag, matched, as it is written with its fonts the system's sans-serif, compactly."""
         written = re.sub(r"font: ([^;\"]*?[0-9.]+px) [^;\"]*", r"font: \1 " + CHART_FONTS, tag.group(0))
-        return re.sub(r"font-family:[^;\"]*", "font-family: " + CHART_FONTS, written)
+        return compact_tag(re.sub(r"font-family:[^;\"]*", "font-family: " + CHART_FONTS, written))
 
     # Rewritten inside each start tag alone, whose style attribute is where matplotlib writes a
     # font: a chart's text and its comments lie between the tags and may hold a base's id, which
@@ -3750,16 +5184,28 @@ def settled_table(experiment, quantity):
 def interpolated(points, speed):
     """**The base's value at a speed**: linear between its two nearest settled points either side, or
     its own at one of them; None outside its range, as nothing is extrapolated (protocol.md, "The base")."""
-    if not points or speed < points[0][1] or speed > points[-1][1]:
-        return None
-    for (_, below_speed, below_value), (_, above_speed, above_value) in zip(points, points[1:]):
-        if below_speed <= speed <= above_speed:
-            if above_speed == below_speed:
-                return below_value
-            share = (speed - below_speed) / (above_speed - below_speed)
-            return below_value + share * (above_value - below_value)
-    # A base of one point: the speed can only be that point's.
-    return points[0][2]
+    return interpolation(points, speed)[0]
+
+
+def interpolation(points, x):
+    """**The base's value at an x along any axis** ([`interpolated`], generalised to the comparisons'
+    axes): `points` (target, x, value, ...) sorted by x, as [`settled_points`] and [`settled_along`]
+    give them; linear between the first two neighbours that hold x between them, or its own at one
+    of them; outside the range none, as nothing is extrapolated. Returns (the value, the point below,
+    the point above), the two the value is taken between, which the sweeps' scatter there is read
+    from ([`comparison_verdict`]); (None, None, None) outside the range."""
+    if not points or x < points[0][1] or x > points[-1][1]:
+        return None, None, None
+    for below, above in zip(points, points[1:]):
+        below_x, below_value = below[1], below[2]
+        above_x, above_value = above[1], above[2]
+        if below_x <= x <= above_x:
+            if above_x == below_x:
+                return below_value, below, above
+            share = (x - below_x) / (above_x - below_x)
+            return below_value + share * (above_value - below_value), below, above
+    # A base of one point: x can only be that point's.
+    return points[0][2], points[0], points[0]
 
 
 #: The DShot throttle's full scale: throttle ÷ 1999 is the share of the supply the ESC gives the motor.
@@ -4271,6 +5717,59 @@ def drawn_line(spectrum):
     return frequencies[chosen], levels[chosen]
 
 
+def tone_tiers(tones, across_points, lowest_hz, highest_hz):
+    """**Where each tone's name stands above a spectrum** (`tone_rules`): (name, Hz, tier) for each
+    tone from 20 Hz to `highest_hz`, in frequency order, on a logarithmic axis from `lowest_hz` to
+    `highest_hz` `across_points` wide. A name closer than a line of text to one already placed goes
+    up a tier: the electrical tone may fall beside a harmonic, and one blade's BPF is the shaft's own
+    frequency. A tone off the chart, below 20 Hz or above it, is left out: its rule would be clipped
+    and its name, which is not, would stand beside the level axis; the tones table lists it."""
+    placed = []
+    tiers = []
+    for name, frequency_hz in sorted(tones, key=lambda tone: tone[1]):
+        if not LOWEST_DRAWN_HZ <= frequency_hz <= highest_hz:
+            continue
+        across = math.log10(frequency_hz / lowest_hz) / math.log10(highest_hz / lowest_hz) * across_points
+        tier = 0
+        crowded = True
+        while crowded:
+            crowded = False
+            for other_across, other_tier in placed:
+                if other_tier == tier and abs(across - other_across) < 11.0:
+                    crowded = True
+            if crowded:
+                tier += 1
+        placed.append((across, tier))
+        tiers.append((name, frequency_hz, tier))
+    return tiers
+
+
+def tier_points(tones):
+    """**A tier's height in points** above a spectrum (`tone_rules`): as tall as the longest name,
+    about 0.55 of the 8-point font a character, and a gap."""
+    longest = max([len(name) for name, _ in tones] + [1])
+    return longest * 8 * 0.55 + 6
+
+
+def tone_rules(axes, tones, figure_inches, lowest_hz, highest_hz):
+    """**Each tone's rule on a spectrum's axes**, (name, Hz) each, beneath the spectra, its name above
+    the plot, where no line runs, read upwards, in its tier ([`tone_tiers`]), a rule drawn up to a
+    name a tier up; the axes' frequency on a logarithmic axis from `lowest_hz` to `highest_hz`, in a
+    figure of `figure_inches`."""
+    # Widths in points, from the axes' share of the figure's inches.
+    across_points = axes.get_position().width * figure_inches[0] * 72
+    up_points = axes.get_position().height * figure_inches[1] * 72
+    tier_height = tier_points(tones) / up_points
+    for name, frequency_hz, tier in tone_tiers(tones, across_points, lowest_hz, highest_hz):
+        axes.axvline(frequency_hz, color=SECONDARY_INK, linewidth=0.8, linestyle=(0, (2, 2)), zorder=1)
+        height = 1.01 + tier * tier_height
+        if tier:
+            axes.plot([frequency_hz, frequency_hz], [1.0, height], color=SECONDARY_INK, linewidth=0.8,
+                      linestyle=(0, (2, 2)), transform=axes.get_xaxis_transform(), clip_on=False)
+        axes.text(frequency_hz, height, name, transform=axes.get_xaxis_transform(), rotation=90, ha="center",
+                  va="bottom", fontsize=8, color=SECONDARY_INK)
+
+
 def loudest_spectrum_chart(point, chart_format):
     """**The loudest point's spectra** (analysis.md, "Acoustics"): each microphone's a line in the
     series' colours, in points.csv's order of the positions, drawn at the chart's resolution
@@ -4304,41 +5803,8 @@ def loudest_spectrum_chart(point, chart_format):
         if point["base_spectra"]:
             handles.append(Line2D([], [], color=MUTED_INK, linewidth=BASE_LINE_WIDTH,
                                   label=f"base {legend_text(point['base']['experiment'])}"))
-        # Each tone's rule beneath the spectra, its name above the plot, where no line runs, read
-        # upwards. A name closer than a line of text to one already placed goes up a tier, its rule
-        # drawn up to it: the electrical tone may fall beside a harmonic, and one blade's BPF is
-        # the shaft's own frequency. Widths in points, from the axes' share of the 7.2 by 3.8 inches.
-        across_points = axes.get_position().width * 7.2 * 72
-        up_points = axes.get_position().height * 3.8 * 72
-        longest = max([len(tone["name"]) for tone in point["tones"]] + [1])
-        # A tier as tall as the longest name, about 0.55 of the 8-point font a character, and a gap.
-        tier_height = (longest * 8 * 0.55 + 6) / up_points
-        placed = []
-        for tone in sorted(point["tones"], key=lambda tone: tone["frequency_hz"]):
-            frequency_hz = tone["frequency_hz"]
-            if not LOWEST_DRAWN_HZ <= frequency_hz <= HIGHEST_DRAWN_HZ:
-                # Off the chart, the shaft of a slow dwell: its rule would be clipped and its name,
-                # which is not, would stand beside the level axis. The tones table lists it.
-                continue
-            axes.axvline(frequency_hz, color=SECONDARY_INK, linewidth=0.8, linestyle=(0, (2, 2)), zorder=1)
-            across = (math.log10(frequency_hz / LOWEST_DRAWN_HZ) / math.log10(HIGHEST_DRAWN_HZ / LOWEST_DRAWN_HZ)
-                      * across_points)
-            tier = 0
-            crowded = True
-            while crowded:
-                crowded = False
-                for other_across, other_tier in placed:
-                    if other_tier == tier and abs(across - other_across) < 11.0:
-                        crowded = True
-                if crowded:
-                    tier += 1
-            placed.append((across, tier))
-            height = 1.01 + tier * tier_height
-            if tier:
-                axes.plot([frequency_hz, frequency_hz], [1.0, height], color=SECONDARY_INK, linewidth=0.8,
-                          linestyle=(0, (2, 2)), transform=axes.get_xaxis_transform(), clip_on=False)
-            axes.text(frequency_hz, height, tone["name"], transform=axes.get_xaxis_transform(), rotation=90,
-                      ha="center", va="bottom", fontsize=8, color=SECONDARY_INK)
+        tone_rules(axes, [(tone["name"], tone["frequency_hz"]) for tone in point["tones"]], (7.2, 3.8),
+                   LOWEST_DRAWN_HZ, HIGHEST_DRAWN_HZ)
         levels = numpy.concatenate(drawn) if drawn else numpy.array([])
         if len(levels):
             loudest = float(numpy.max(levels))
@@ -4515,6 +5981,362 @@ def noise_map_chart(noise, position, boundaries, chart_format):
         colourbar.set_label(f"Loudest {DWELL_BAND_HZ:.2f} Hz band (dB SPL)", color=SECONDARY_INK)
         colourbar.ax.tick_params(length=0, labelsize=8, colors=SECONDARY_INK)
         colourbar.outline.set_visible(False)
+        return chart_content(figure, chart_format)
+
+
+def bare_axes(axes):
+    """The charts' axes as the others have them: no line at the top or the right, no ticks' marks."""
+    for side in ("top", "right"):
+        axes.spines[side].set_visible(False)
+    axes.tick_params(length=0)
+    axes.set_axisbelow(True)
+
+
+#: **The most points the band maps label**, across all their panels: past it, every n-th, as the
+#: noise map's columns are labelled, fewer to a panel the more panels share the chart's width.
+BAND_MAP_LABELS_MOST = 20
+#: **The bands the band maps label**, by their nominal frequencies: an octave apart, so that the
+#: labels of 31 rows never crowd.
+LABELLED_BANDS = ("31.5", "63", "125", "250", "500", "1000", "2000", "4000", "8000", "16000")
+
+
+def nominal_label(nominal):
+    """A band's nominal frequency as an axis labels it: "31.5", "500", "1k", "16k"."""
+    value = float(nominal)
+    if value >= 1000:
+        return f"{value / 1000:g}k"
+    return f"{value:g}"
+
+
+#: **A delta map's cell without a base value** ([`band_map_chart`]): hatched in the muted ink on the
+#: surface, as the diverging scale's middle step, about 0, is all but the surface's white, and a band
+#: never compared would read as one that did not change.
+BLANK_HATCH = "////"
+
+
+def band_map_chart(labels, panels, boundaries, colour_map, colour_label, ticks, beyond, chart_format, hatched=False):
+    """**One-third-octave bands across the settled points, a panel per microphone** (doc/analysis.md,
+    "Acoustics"): a column per point in speed order, labelled by its target speed, every n-th where
+    they would crowd ([`BAND_MAP_LABELS_MOST`] across the chart), a row per band from 20 Hz at the bottom
+    to 20 kHz, each panel's image one pixel a band and point drawn without smoothing, so that it keeps
+    its cells at any zoom, as the noise map is; the colours in `boundaries`' steps of `colour_map`,
+    one scale for every panel, its legend beside the last, labelled at `ticks`, its ends pointed when
+    a value lies `beyond` them. A cell without a value, NaN, is left for the chart's background, or,
+    `hatched`, hatched ([`BLANK_HATCH`]), as a delta map's are. `panels` (the microphone, its bands ×
+    points), sharing the band axis."""
+    steps = len(boundaries) - 1
+    colours = matplotlib.colormaps[colour_map].resampled(steps)
+    norm = BoundaryNorm(boundaries, steps)
+    count = len(labels)
+    bands = len(THIRD_OCTAVE_NOMINAL)
+    with matplotlib.rc_context(chart_style()):
+        figure, grid = pyplot.subplots(1, len(panels), figsize=(7.2, 3.8), sharey=True, squeeze=False)
+        image = None
+        for axes, (name, values) in zip(grid[0], panels):
+            if hatched:
+                # Beneath the image, which leaves a cell without a value transparent: the hatching
+                # shows there alone. A hatch takes the patch's edge colour, its lines' width the
+                # rcParams' hatch.linewidth; the patch's own edge is not drawn.
+                axes.add_patch(Rectangle((0, 0), count, bands, facecolor=SURFACE, edgecolor=MUTED_INK, hatch=BLANK_HATCH,
+                                         linewidth=0, zorder=0))
+            image = axes.imshow(numpy.ma.masked_invalid(values), cmap=colours, norm=norm, origin="lower", aspect="auto",
+                                interpolation="none", extent=(0, count, 0, bands), zorder=1)
+            axes.set_xlim(0, count)
+            axes.set_ylim(0, bands)
+            axes.grid(False)
+            axes.set_title(name, fontsize=10, color=SECONDARY_INK)
+            # Every n-th point's target labelled, fewer to a panel the more panels share the width,
+            # the first and the last kept clear of the next panel's.
+            stride = max(1, math.ceil(count * len(panels) / BAND_MAP_LABELS_MOST))
+            shown_ticks = list(range(0, count, stride))
+            axes.set_xticks([tick + 0.5 for tick in shown_ticks], [labels[tick] for tick in shown_ticks], rotation=90,
+                            fontsize=8)
+            axes.set_xlabel("Target (RPM)")
+            for side in ("top", "right", "left"):
+                axes.spines[side].set_visible(False)
+            axes.tick_params(length=0)
+        rows = [THIRD_OCTAVE_NOMINAL.index(nominal) + 0.5 for nominal in LABELLED_BANDS]
+        grid[0][0].set_yticks(rows, [nominal_label(nominal) for nominal in LABELLED_BANDS])
+        grid[0][0].set_ylabel("One-third-octave band (Hz)")
+        colourbar = figure.colorbar(image, ax=grid[0].tolist(), ticks=ticks, pad=0.02, fraction=0.035, aspect=30,
+                                    extend="both" if beyond else "neither")
+        colourbar.set_label(colour_label, color=SECONDARY_INK)
+        colourbar.ax.tick_params(length=0, labelsize=8, colors=SECONDARY_INK)
+        colourbar.outline.set_visible(False)
+        return chart_content(figure, chart_format)
+
+
+def level_ticks(boundaries):
+    """**A level scale's legend's labels**: each step's edge while a dozen fit, else the multiples of
+    10, 20 or 40 dB, as the noise map's legend is labelled."""
+    spacing = MAP_STEP_DB
+    while (boundaries[-1] - boundaries[0]) / spacing > 12:
+        spacing *= 2
+    return [boundary for boundary in boundaries if boundary % spacing == 0]
+
+
+def delta_ticks(boundaries):
+    """**A delta scale's legend's labels**: each step's middle, a multiple of the step, 0 among them;
+    every other one where more than nine would crowd, 0 always kept."""
+    middles = (boundaries[:-1] + boundaries[1:]) / 2.0
+    stride = 1 if len(middles) <= 9 else 2
+    centre = len(middles) // 2
+    ticks = []
+    for number, middle in enumerate(middles.tolist()):
+        if (number - centre) % stride == 0:
+            ticks.append(round(middle, 6))
+    return ticks
+
+
+def delta_scale(matrices):
+    """**A delta map's scale, symmetric about 0** (doc/analysis.md, "Comparisons and verdicts"): its
+    reach the 90th percentile of every |delta| ([`DELTA_SCALE_PERCENTILE`]); its step the smallest of
+    [`DELTA_STEPS_DB`] that keeps that reach within [`DELTA_STEPS_MOST`] steps either side of the
+    middle one; each step centred on a multiple of itself, the middle one on 0. Returns the
+    boundaries, from minus to plus the reach's step and a half, and whether a delta lies beyond them;
+    (None, False) without a delta."""
+    found = []
+    for values in matrices:
+        finite = values[numpy.isfinite(values)]
+        if len(finite):
+            found.append(numpy.abs(finite))
+    if not found:
+        return None, False
+    deltas = numpy.concatenate(found)
+    reach = float(numpy.percentile(deltas, DELTA_SCALE_PERCENTILE))
+    step = DELTA_STEPS_DB[-1]
+    for candidate in DELTA_STEPS_DB:
+        if math.ceil(reach / candidate - 0.5) <= DELTA_STEPS_MOST:
+            step = candidate
+            break
+    count = max(1, math.ceil(reach / step - 0.5))
+    boundaries = step * (numpy.arange(-count, count + 2) - 0.5)
+    return boundaries, bool(float(numpy.max(deltas)) > boundaries[-1])
+
+
+def fixed_level_ticks(axes):
+    """**A level axis's ticks, fixed once its limits are set**: matplotlib's own choice of them, at
+    most six, labelled as its formatter writes them, so that drawing the chart does not choose them
+    again at each of its passes: a long run draws hundreds of spectra per point."""
+    low, high = axes.get_ylim()
+    ticks = []
+    for tick in MaxNLocator(nbins=6).tick_values(low, high).tolist():
+        if low <= tick <= high:
+            ticks.append(tick)
+    axes.set_yticks(ticks, axes.yaxis.get_major_formatter().format_ticks(ticks))
+
+
+#: **A spectrum per point's panels**, in inches: their width, as the loudest point's chart has it;
+#: the spectrum's height, the bands' below it, the gap between them, and the margin under them,
+#: which holds the frequency's labels. The margins left, above and right are measured from the
+#: texts they hold ([`point_chart_layout`]).
+POINT_CHART_INCHES = {"width": 5.58, "spectrum": 3.0, "bands": 2.0, "gap": 0.18, "under": 0.55}
+#: The tones' names the layout measures, in the charts' font ([`text_points`]).
+TEXT_TO_PATH = TextToPath()
+
+
+def text_points(text, size):
+    """**A text's width in points** at a font size, in the charts' font, as matplotlib lays it out."""
+    width, _, _ = TEXT_TO_PATH.get_text_width_height_descent(text, FontProperties(size=size), ismath=False)
+    return width
+
+
+def point_chart_layout(figure, top, bottom, legend, tones, lowest_hz, highest_hz):
+    """**A spectrum per point laid out to hold its texts** ([`point_spectrum_chart`]): its panels
+    [`POINT_CHART_INCHES`]; to their left, the widest level label and a level axis's name, as the
+    figure's renderer measures them; to their right, the legend, as wide as the renderer finds it,
+    whatever matplotlib's version pads it by; above, the tones' names in their tiers ([`tone_tiers`]),
+    the tallest a name's own length read upwards. Each with a few points to spare, as a viewer's font
+    and matplotlib's differ a little. Sets the figure's size and the panels' places; returns the
+    figure's inches."""
+    layout = POINT_CHART_INCHES
+    renderer = figure.canvas.get_renderer()
+    # A width the renderer gives in pixels, at the figure's dots an inch: in points.
+    points = 72.0 / figure.dpi
+    labels = 0.0
+    names = 0.0
+    for axes in (top, bottom):
+        for label in axes.get_yticklabels():
+            labels = max(labels, label.get_window_extent(renderer).width * points)
+        names = max(names, axes.yaxis.label.get_window_extent(renderer).width * points)
+    # The labels 3.5 points from their axis, the axis's name 4 points out from them.
+    left = labels + 3.5 + 4.0 + names + 8.0
+    right = 10.0
+    if legend is not None:
+        # The legend's place is 1 % of the panels' width out from them.
+        right += legend.get_window_extent(renderer).width * points + 0.01 * layout["width"] * 72
+    above = 8.0
+    tiers = tone_tiers(tones, layout["width"] * 72, lowest_hz, highest_hz)
+    if tiers:
+        highest_tier = max(tier for _, _, tier in tiers)
+        longest = max(text_points(name, 8) for name, _, _ in tiers)
+        above = 0.01 * layout["spectrum"] * 72 + highest_tier * tier_points(tones) + longest + 8.0
+    width = (left + right) / 72 + layout["width"]
+    height = above / 72 + layout["spectrum"] + layout["gap"] + layout["bands"] + layout["under"]
+    figure.set_size_inches(width, height)
+    top.set_position([left / 72 / width, (layout["under"] + layout["bands"] + layout["gap"]) / height,
+                      layout["width"] / width, layout["spectrum"] / height])
+    bottom.set_position([left / 72 / width, layout["under"] / height, layout["width"] / width,
+                         layout["bands"] / height])
+    return width, height
+
+
+def without_flat_runs(frequencies, levels):
+    """**A line's points with each run of equal levels kept by its two ends**, which draws the same
+    line: below about 100 Hz a 1/24 octave is narrower than a 2.93 Hz band, and neighbouring bands
+    share one ([`band_levels`]); a point without a value is kept, as it breaks the line."""
+    kept = []
+    for number in range(len(levels)):
+        same_before = number > 0 and levels[number - 1] == levels[number]
+        same_after = number + 1 < len(levels) and levels[number + 1] == levels[number]
+        if not (same_before and same_after):
+            kept.append(number)
+    return frequencies[kept], levels[kept]
+
+
+def point_spectrum_chart(point, base_point, base_label, tones, chart_format):
+    """**One settled point's spectra and its A-weighted bands** (doc/analysis.md, "Acoustics"), two
+    panels, one above the other, on one frequency axis, so that each band stands under the spectrum
+    it comes from, each microphone in its series colour:
+
+    - its spectrum in 1/24-octave bands to the Nyquist frequency ([`spectrum_band_numbers`]), each
+      run of equal levels drawn by its ends ([`without_flat_runs`]); the tones at the point's mean
+      speed as rules ([`tone_rules`]); the base's settled point nearest in speed within 5 %,
+      `base_point`, dotted in each microphone's colour, `base_label` naming it in the legend;
+    - its one-third-octave bands, A-weighted, as steps, the base's dotted, each microphone's dB(A)
+      in the legend;
+    - the region above 18 kHz, above most adults' hearing, shaded in both and named.
+
+    A band with no power is drawn at its panel's floor; one without a value is left out. Laid out to
+    hold its texts ([`point_chart_layout`]), and drawn at its own size, as a long run draws hundreds
+    of these charts and a tight box measured for each would take a third of their time."""
+    _, edges = third_octave_bands()
+    with matplotlib.rc_context(chart_style()):
+        # sharex: one frequency axis for both, its labels under the lower panel alone; the panels'
+        # places are set once the margins are known, below.
+        figure, (top, bottom) = pyplot.subplots(2, 1, sharex=True)
+        spectra = []
+        for position in POSITIONS:
+            levels = point["positions"].get(position)
+            if levels is None or levels["spectrum_db"] is None:
+                continue
+            spectra.append((position, levels["spectrum_db"], False))
+            if base_point is not None and position in base_point["positions"]:
+                base_levels = base_point["positions"][position]["spectrum_db"]
+                if base_levels is not None:
+                    spectra.append((position, base_levels, True))
+        drawn = []
+        for _, levels, _ in spectra:
+            finite = levels[numpy.isfinite(levels)]
+            if len(finite):
+                drawn.append(finite)
+        floor = None
+        if drawn:
+            joined = numpy.concatenate(drawn)
+            loudest = float(numpy.max(joined))
+            floor = max(float(numpy.min(joined)), loudest - SPECTRUM_DEPTH_DB) - 2.0
+            top.set_ylim(floor, loudest + 4.0)
+        highest = HIGHEST_DRAWN_HZ
+        for position, levels, is_base in spectra:
+            centres, _, _ = map_bands(range(MAP_BAND_NUMBERS.start, MAP_BAND_NUMBERS.start + len(levels)))
+            highest = max(highest, float(centres[-1]))
+            shown_levels = numpy.array(levels, dtype=float)
+            if floor is not None:
+                shown_levels[numpy.isneginf(shown_levels)] = floor
+            frequencies, shown_levels = without_flat_runs(centres, shown_levels)
+            colour = SERIES[POSITIONS.index(position)]
+            if is_base:
+                top.plot(frequencies, shown_levels, color=colour, linewidth=1.1, linestyle=(0, (1, 1.6)), zorder=2)
+            else:
+                top.plot(frequencies, shown_levels, color=colour, linewidth=1.3, zorder=3)
+        # Above 18 kHz, above most adults' hearing: shaded in the grid's ink in both panels, named above.
+        for axes in (top, bottom):
+            axes.axvspan(HEARING_TOP_HZ, highest, color=GRID, zorder=0, linewidth=0)
+        top.text(math.sqrt(HEARING_TOP_HZ * highest), 0.97, "above\n18 kHz", transform=top.get_xaxis_transform(),
+                 ha="center", va="top", fontsize=8, color=SECONDARY_INK)
+        top.set_xscale("log")
+        top.set_xlim(edges[0], highest)
+        top.set_ylabel(f"Loudest {DWELL_BAND_HZ:.2f} Hz band (dB SPL)")
+        bare_axes(top)
+        handles = []
+        bands = []
+        for position in POSITIONS:
+            levels = point["positions"].get(position)
+            if levels is None or levels["a_bands_db"] is None:
+                continue
+            colour = SERIES[POSITIONS.index(position)]
+            label = position
+            if levels["a_weighted_db"] is not None:
+                label += f" {levels['a_weighted_db']:.1f} dB(A)"
+            bands.append((numpy.array(levels["a_bands_db"], dtype=float), colour, False))
+            handles.append(Line2D([], [], color=colour, linewidth=2, label=label))
+            if base_point is not None and position in base_point["positions"]:
+                base_bands = base_point["positions"][position]["a_bands_db"]
+                if base_bands is not None:
+                    bands.append((numpy.array(base_bands, dtype=float), colour, True))
+        finite = [values[numpy.isfinite(values)] for values, _, _ in bands]
+        band_floor = None
+        if finite and len(numpy.concatenate(finite)):
+            joined = numpy.concatenate(finite)
+            band_floor = max(float(numpy.min(joined)), float(numpy.max(joined)) - SPECTRUM_DEPTH_DB) - 2.0
+            bottom.set_ylim(band_floor, float(numpy.max(joined)) + 4.0)
+        for values, colour, is_base in bands:
+            if band_floor is not None:
+                values[numpy.isneginf(values)] = band_floor
+            # stairs draws each band as a step across its edges, a band without a value a gap;
+            # baseline=None, the steps alone, without the edges down to 0 a histogram would have.
+            if is_base:
+                bottom.stairs(values, edges, baseline=None, color=colour, linewidth=1.1, linestyle=(0, (1, 1.6)),
+                              zorder=2)
+            else:
+                bottom.stairs(values, edges, baseline=None, color=colour, linewidth=1.5, zorder=3)
+        if base_point is not None:
+            handles.append(Line2D([], [], color=SECONDARY_INK, linewidth=1.1, linestyle=(0, (1, 1.6)), label=base_label))
+        ticks = [frequency for frequency in FREQUENCY_TICKS_HZ if frequency <= highest]
+        bottom.set_xticks(ticks, [frequency_label(frequency) for frequency in ticks])
+        bottom.minorticks_off()
+        top.minorticks_off()
+        bottom.set_xlabel("Frequency (Hz)")
+        bottom.set_ylabel("One-third-octave band (dB(A))")
+        bare_axes(bottom)
+        for axes in (top, bottom):
+            fixed_level_ticks(axes)
+        legend = None
+        if handles:
+            legend = top.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
+                                labelcolor=SECONDARY_INK, handlelength=2.6)
+            legend_as_written(legend)
+        figure_inches = point_chart_layout(figure, top, bottom, legend, tones, edges[0], highest)
+        tone_rules(top, tones, figure_inches, edges[0], highest)
+        return chart_content(figure, chart_format, tight=False)
+
+
+def together_chart(series, x_label, y_label, chart_format):
+    """**The experiments together on one chart** (doc/analysis.md, "Comparisons and verdicts"): each
+    experiment's settled points along the x axis, (label, colour, baseline, [(x, y)]) each, a line
+    with markers in its series colour, joined in the order given, their target speeds'
+    ([`target_ordered`]), in the experiments table's order; a baseline dashed in grey; its legend
+    beside the chart. Its file's content in `chart_format`."""
+    with matplotlib.rc_context(chart_style()):
+        figure, axes = pyplot.subplots(figsize=(7.2, 3.6))
+        handles = []
+        for label, colour, baseline, points in series:
+            style = {"color": colour, "linewidth": 2, "marker": "o", "markersize": 5, "markerfacecolor": colour,
+                     "markeredgecolor": colour, "solid_capstyle": "round", "zorder": 3}
+            if baseline:
+                style.update({"color": MUTED_INK, "markerfacecolor": SURFACE, "markeredgecolor": MUTED_INK,
+                              "linestyle": (0, (4, 3)), "linewidth": 1.5, "zorder": 2})
+            axes.plot([x for x, _ in points], [y for _, y in points], **style)
+            swatch = dict(style)
+            swatch.pop("zorder", None)
+            swatch.pop("solid_capstyle", None)
+            handles.append(Line2D([], [], label=label, **swatch))
+        axes.set_xlabel(x_label)
+        axes.set_ylabel(y_label)
+        bare_axes(axes)
+        legend = axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
+                             labelcolor=SECONDARY_INK, handlelength=2.6)
+        legend_as_written(legend)
         return chart_content(figure, chart_format)
 
 
@@ -5807,6 +7629,142 @@ def acoustics_rows(analysis):
     return tone_rows, spectrum_rows
 
 
+def band_columns():
+    """**The bands' columns** of bands.csv and point_bands.csv: `z_<nominal>` the unweighted band,
+    `a_<nominal>` the A-weighted one, by its nominal frequency ([`THIRD_OCTAVE_NOMINAL`])."""
+    return [f"z_{nominal}" for nominal in THIRD_OCTAVE_NOMINAL] + [f"a_{nominal}" for nominal in THIRD_OCTAVE_NOMINAL]
+
+
+def band_cells(levels):
+    """**A set of bands' cells**: each level in full precision; a band without a value or with no
+    power an empty cell, never NaN or an infinity; every cell empty without bands."""
+    if levels is None:
+        return [""] * len(THIRD_OCTAVE_NOMINAL)
+    # tolist() gives Python's floats: a numpy float prints as np.float64(...) in repr.
+    return [cell(level) for level in numpy.asarray(levels, dtype=float).tolist()]
+
+
+def bands_table(analysis):
+    """**bands.csv** (doc/analysis.md, "Acoustics"): a row per experiment, recorded window and
+    microphone with a file -- the silences and every dwell, an unsettled or aborted one too, its
+    flags shown, a dry run's among them -- its speed as the charts take it, its levels and its
+    bands, unweighted and A-weighted ([`window_acoustics`])."""
+    header = ["experiment", "sweep", "attempt", "leg", "index", "kind", "target_rpm", "rpm", "flags", "position",
+              "a_weighted_db", "unweighted_db", "above_18khz_db"] + band_columns()
+    rows = []
+    for experiment, _ in analysis.experiments:
+        for row in experiment.rows:
+            for position in POSITIONS:
+                entry = row.acoustics.get(position)
+                if entry is None or entry["file"] is None:
+                    continue
+                values = [experiment.id, cell(row.sweep), cell(row.attempt), row.leg or "", cell(row.index), row.kind,
+                          cell(row.target_rpm), cell(chart_value(row, "rpm", experiment)), ";".join(row.flags), position,
+                          cell(entry["a_weighted_db"]), cell(entry["unweighted_db"]), cell(entry["above_18khz_db"])]
+                values += band_cells(entry["z_bands_db"]) + band_cells(entry["a_bands_db"])
+                rows.append(values)
+    return header, rows
+
+
+def point_bands_table(analysis):
+    """**point_bands.csv** (doc/analysis.md, "Acoustics"): a row per experiment, settled point and
+    microphone, with a base or without: its target, its mean speed, thrust, power and g/W less idle,
+    its levels, its bands and its tones, each the mean in dB of its dwells' ([`settled_point_acoustics`]);
+    a tone column for every tone's name, empty where the experiment has no such tone ([`TONE_NAMES`])."""
+    header = ["experiment", "target_rpm", "rpm", "thrust_g", "power_w", "grams_per_watt", "position", "a_weighted_db",
+              "unweighted_db", "above_18khz_db"] + band_columns() + [f"tone_{name}_db" for name in TONE_NAMES]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        for point in outcome.get("points", []):
+            for position in POSITIONS:
+                levels = point["positions"].get(position)
+                if levels is None:
+                    continue
+                values = [experiment.id, cell(point["target_rpm"]), cell(point["rpm"]), cell(point["thrust_g"]),
+                          cell(point["power_w"]), cell(point["grams_per_watt"]), position, cell(levels["a_weighted_db"]),
+                          cell(levels["unweighted_db"]), cell(levels["above_18khz_db"])]
+                values += band_cells(levels["z_bands_db"]) + band_cells(levels["a_bands_db"])
+                values += [cell(levels["tones_db"].get(name)) for name in TONE_NAMES]
+                rows.append(values)
+    return header, rows
+
+
+def point_spectra_table(analysis):
+    """**point_spectra.csv** (doc/analysis.md, "Acoustics"): a row per experiment, settled point,
+    microphone and 1/24-octave band, from 20 Hz to the band holding the Nyquist frequency: the band's
+    centre and the point's level there, the mean in dB of its dwells' ([`spectrum_band_numbers`]),
+    and beside it the base's point nearest in speed within 5 %, as charted ([`nearest_base_points`]),
+    its target, its speed and its level at the same band."""
+    header = ["experiment", "target_rpm", "rpm", "position", "frequency_hz", "level_db", "base_target_rpm", "base_rpm",
+              "base_level_db"]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        points = outcome.get("points", [])
+        matched = outcome.get("base_points") or [None] * len(points)
+        for point, base_point in zip(points, matched):
+            for position in POSITIONS:
+                levels = point["positions"].get(position)
+                if levels is None or levels["spectrum_db"] is None:
+                    continue
+                spectrum = levels["spectrum_db"].tolist()
+                centres, _, _ = map_bands(range(MAP_BAND_NUMBERS.start, MAP_BAND_NUMBERS.start + len(spectrum)))
+                base_spectrum = []
+                base_cells = ["", ""]
+                if base_point is not None:
+                    base_cells = [cell(base_point["target_rpm"]), cell(base_point["rpm"])]
+                    base_levels = base_point["positions"].get(position)
+                    if base_levels is not None and base_levels["spectrum_db"] is not None:
+                        base_spectrum = base_levels["spectrum_db"].tolist()
+                for band, (centre, level) in enumerate(zip(centres.tolist(), spectrum)):
+                    base_level = base_spectrum[band] if band < len(base_spectrum) else None
+                    rows.append([experiment.id, cell(point["target_rpm"]), cell(point["rpm"]), position, cell(centre),
+                                 cell(level), base_cells[0], base_cells[1], cell(base_level)])
+    return header, rows
+
+
+def comparisons_table(analysis):
+    """**comparisons.csv** (doc/analysis.md, "Comparisons and verdicts"): a row per experiment,
+    settled point, axis, quantity and microphone, or the mean, or none for a load: the point's x
+    along the axis, its value, the base's there, the delta and, for a load, its percentage; `no_base`
+    outside the base's range ([`compare_with_base`])."""
+    header = ["experiment", "base", "axis", "target_rpm", "rpm", "x", "quantity", "position", "value", "base_value", "delta",
+              "delta_percent", "note"]
+    rows = []
+    for _, outcome in analysis.experiments:
+        comparison = outcome.get("comparison")
+        if comparison is None:
+            continue
+        for entry in comparison["rows"]:
+            rows.append([entry["experiment"], entry["base"], entry["axis"], cell(entry["target_rpm"]), cell(entry["rpm"]),
+                         cell(entry["x"]), entry["quantity"], entry["position"], cell(entry["value"]),
+                         cell(entry["base_value"]), cell(entry["delta"]), cell(entry["delta_percent"]), entry["note"]])
+    return header, rows
+
+
+def verdicts_table(analysis):
+    """**verdicts.csv** (doc/analysis.md, "Comparisons and verdicts"): a row per experiment, axis,
+    level and microphone or the mean: the points compared, the range of x, the mean, least and
+    greatest delta, whether the sweeps' scatter was known at every point, and the words."""
+    header = ["experiment", "base", "axis", "quantity", "position", "points", "x_low", "x_high", "mean_delta",
+              "least_delta", "greatest_delta", "scatter_known", "words"]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        comparison = outcome.get("comparison")
+        if comparison is None:
+            continue
+        for entry in comparison["verdicts"]:
+            verdict = entry["verdict"]
+            values = [experiment.id, comparison["base"], entry["axis"], entry["quantity"], entry["position"]]
+            if verdict is None:
+                values += ["0", "", "", "", "", "", "", level_verdict_words(None, why=entry.get("why"))]
+            else:
+                values += [cell(verdict["points"]), cell(verdict["x_low"]), cell(verdict["x_high"]),
+                           cell(verdict["mean_delta"]), cell(verdict["least_delta"]), cell(verdict["greatest_delta"]),
+                           cell(verdict["scatter_known"]), level_verdict_words(verdict)]
+            rows.append(values)
+    return header, rows
+
+
 def write_csv(path, header, rows):
     """**A CSV table of the analyzer's**, in UTF-8 on every system: without the encoding, Windows
     would write it in its ANSI code page, cp1252, which has no "Δ" and no Cyrillic or Greek letter
@@ -5914,6 +7872,13 @@ def write_outputs(analysis, folder, chart_format=SVG):
                                                   "base_frequency_hz", "base_level_db", "delta_db"], tone_rows)
     write_csv(os.path.join(folder, "loudest_spectra.csv"),
               ["experiment", "position", "frequency_hz", "level_db", "base_level_db"], spectrum_rows)
+    # The bands, the points and the comparisons (analysis.md, "Acoustics" and "Comparisons and
+    # verdicts"), each header written even when no experiment has a row, as the others are.
+    for name, table in (("bands.csv", bands_table), ("point_bands.csv", point_bands_table),
+                        ("point_spectra.csv", point_spectra_table), ("comparisons.csv", comparisons_table),
+                        ("verdicts.csv", verdicts_table)):
+        header, rows = table(analysis)
+        write_csv(os.path.join(folder, name), header, rows)
     # analysis.json, the report and an SVG chart in UTF-8, as the tables are, and with
     # `newline="\n"`: a text file opened without it turns each "\n" into "\r\n" on Windows, and the
     # same analysis would be other bytes there. json.dump writes every character past ASCII as an
@@ -5935,7 +7900,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
     with open(os.path.join(folder, REPORT_FILE), "w", encoding="utf-8", errors="replace", newline="\n") as file:
         file.write(report)
     written = [REPORT_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
-               "loudest_spectra.csv", "analysis.json"]
+               "loudest_spectra.csv", "bands.csv", "point_bands.csv", "point_spectra.csv", "comparisons.csv",
+               "verdicts.csv", "analysis.json"]
     return written, [name for name, _ in charts.files]
 
 
@@ -5970,6 +7936,68 @@ def noise_map_document(noise):
     if noise is None:
         return None
     return {"positions": noise["positions"], "windows": len(noise["columns"])}
+
+
+def verdict_document(verdict):
+    """**A verdict's numbers for analysis.json**: how many points, the range of x, the mean, least and
+    greatest delta, whether the scatter was known at every point, and its sign; None without one."""
+    if verdict is None:
+        return None
+    document = {}
+    for name in ("points", "x_low", "x_high", "mean_delta", "least_delta", "greatest_delta", "scatter_known", "one_sweep",
+                 "sign"):
+        document[name] = verdict[name]
+    return document
+
+
+def percent_document(verdict):
+    """**A load's deltas in %** for analysis.json: how many points, the range of x, the mean, least
+    and greatest; its sign and its scatter are the load's verdict's, in its own unit."""
+    if verdict is None:
+        return None
+    document = {}
+    for name in ("points", "x_low", "x_high", "mean_delta", "least_delta", "greatest_delta"):
+        document[name] = verdict[name]
+    return document
+
+
+def comparison_document(comparison):
+    """**analysis.json's `comparisons`** (doc/analysis.md, "Comparisons and verdicts"): the base,
+    whether the two were compared and why not, the microphones the mean is over, each axis's
+    headline, its line above 18 kHz and its verdicts, of each level at each microphone and the mean
+    and of each load, and the notes; None without a base. Each point's comparison is in
+    comparisons.csv."""
+    if comparison is None:
+        return None
+    axes = {}
+    for axis in comparison["axes"]:
+        verdicts = []
+        for entry in comparison["verdicts"]:
+            if entry["axis"] != axis:
+                continue
+            verdicts.append({"quantity": entry["quantity"], "position": entry["position"],
+                             "words": level_verdict_words(entry["verdict"], why=entry.get("why")),
+                             "verdict": verdict_document(entry["verdict"])})
+        loads = []
+        for entry in comparison["loads"]:
+            if entry["axis"] != axis:
+                continue
+            loads.append({"quantity": entry["quantity"], "verdict": verdict_document(entry["verdict"]),
+                          "percent": percent_document(entry["percent"])})
+        headline = comparison["headlines"][axis]
+        axes[axis] = {"headline": headline["words"], "above_18khz": headline["above_18khz"], "short": headline["short"],
+                      "verdicts": verdicts, "loads": loads}
+    return {"base": comparison["base"], "compared": comparison["compared"], "why": comparison["why"],
+            "positions": comparison["positions"], "axes": axes, "notes": comparison["notes"]}
+
+
+def bands_document():
+    """**analysis.json's `bands`**: the one-third-octave bands' nominal and exact mid frequencies."""
+    mids, _ = third_octave_bands()
+    bands = []
+    for nominal, mid in zip(THIRD_OCTAVE_NOMINAL, mids.tolist()):
+        bands.append({"nominal_hz": float(nominal), "centre_hz": mid})
+    return bands
 
 
 def analysis_document(analysis, summaries):
@@ -6020,6 +8048,10 @@ def analysis_document(analysis, summaries):
             # loudest_spectra.csv holds, and the noise map's shape without its matrix.
             "loudest_point": loudest_point_document(outcome.get("loudest_point")),
             "noise_map": noise_map_document(outcome.get("noise_map")),
+            # The comparisons with the base and the bands (analysis.md, "Comparisons and verdicts" and
+            # "Acoustics"): the verdicts and the headlines; the matrices stay in the CSV files.
+            "comparisons": comparison_document(outcome.get("comparison")),
+            "bands": bands_document(),
         })
     loose = []
     for record in analysis.recordings:
@@ -6247,6 +8279,16 @@ def shown(value, places=None):
     return format_number(value)
 
 
+def shown_delta(value, places):
+    """**A delta for the report's tables**, as [`shown`] gives a number to `places` decimals, but
+    one that rounds to nothing there 0 unsigned, never -0.00, as the headlines' words take it
+    ([`signed_words`])."""
+    text = shown(value, places)
+    if text.startswith("-") and float(text) == 0.0:
+        return text[1:]
+    return text
+
+
 def wall_time(config, time_us):
     """A moment's wall time, from config.json's clock: the board's microseconds dated."""
     clock = config.get("clock") if isinstance(config.get("clock"), dict) else {}
@@ -6274,8 +8316,9 @@ def chart_name(owner, number, what, chart_format):
 
     - `<experiment>`: `owner`, the experiment's id, its first 64 characters, each one but an ASCII
       letter, a digit, `-` and `_` turned into `_`; `experiment` when it keeps none of its own; for
-      a loose recording's chart, `owner` None, `loose`. So no `/`, `\\` or `..` of an id's can lead
-      out of charts/, and no character a system refuses in a name is there.
+      a loose recording's chart, `owner` None, `loose`; for a chart of the experiments together,
+      `owner` [`TOGETHER`], `together`. So no `/`, `\\` or `..` of an id's can lead out of charts/,
+      and no character a system refuses in a name is there.
     - `<NN>`: the chart's running number in the report, two digits or more, so that no two charts
       of a run share a name, in any case.
     - `<what>`: a fixed word of the analyzer's, such as `thrust_against_speed` or `noise_map_top`.
@@ -6284,6 +8327,8 @@ def chart_name(owner, number, what, chart_format):
     overwrites its own files."""
     if owner is None:
         part = CHART_NAME_LOOSE
+    elif owner is TOGETHER:
+        part = CHART_NAME_TOGETHER
     else:
         characters = []
         kept = False
@@ -6311,9 +8356,10 @@ class Charts:
         self.files = []
 
     def add(self, owner, what, content):
-        """Keep a chart, `owner` the id of the experiment it is of, None for a loose recording's;
-        returns its link from report.md, `charts/<name>`. A link is a URL's path, whose `/` is the
-        same on every system: never a path on disk, which os.path.join makes."""
+        """Keep a chart, `owner` the id of the experiment it is of, None for a loose recording's,
+        [`TOGETHER`] for one of the experiments together; returns its link from report.md,
+        `charts/<name>`. A link is a URL's path, whose `/` is the same on every system: never a path
+        on disk, which os.path.join makes."""
         name = chart_name(owner, len(self.files) + 1, what, self.format)
         self.files.append((name, content))
         return f"{CHARTS_FOLDER}/{name}"
@@ -6481,6 +8527,705 @@ def noise_map_markdown(experiment, noise, charts):
     return "\n\n".join(parts)
 
 
+def joined_words(words):
+    """Words as a sentence lists them: "top", "top and bottom", "top, plane and bottom"."""
+    if len(words) <= 1:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def folded_table_markdown(name, header, rows, numeric=()):
+    """**A table always folded inside <details>**, as [`table_markdown`] folds one past 40 rows:
+    past them it folds itself, and a shorter one is folded here in the same words, its summary
+    naming the table and its rows."""
+    table = table_markdown(name, header, rows, numeric)
+    if len(rows) > TABLE_ROWS_SHOWN_MOST:
+        return table
+    summary = html.escape(f"{name}: {len(rows)} rows")
+    return f"<details>\n<summary>{summary}</summary>\n\n{table}\n\n</details>"
+
+
+def comparison_markdown(experiment, outcome, base_experiment):
+    """**Which is louder** (doc/analysis.md, "Comparisons and verdicts"), in Markdown, with a base:
+    the headlines at equal thrust, equal power and equal speed, each with its line above 18 kHz; a
+    table of every verdict, each level at each microphone and the mean along each axis; and every
+    point's comparison, folded. A dry run's comparison is a line saying why there is none; without
+    a base, nothing."""
+    comparison = outcome.get("comparison")
+    if comparison is None:
+        return ""
+    base = literal(comparison["base"])
+    parts = ["### Which is louder"]
+    if not comparison["compared"]:
+        whose = "This experiment is" if experiment.dry_run else f"The base, {base}, is"
+        parts.append(f"**Not compared:** {whose} a dry run: nothing turned.")
+        return "\n\n".join(parts)
+    axes = comparison["axes"]
+    shared = comparison["positions"]
+    words = (f"Each settled point against the base, {base}, at equal thrust, equal electrical power and equal speed: "
+             "the base's value at the point's speed interpolated between its two settled points nearest in speed, "
+             "and at its thrust or power between the two of its settled points, next to each other in the order "
+             "of their speeds, that hold the point's thrust or power between them; none outside its range, as "
+             "nothing is extrapolated, nor where the base's thrust or power turns back as its speed rises and two "
+             "stretches of it hold the point's. A verdict is the same when every delta is exactly 0; no difference "
+             "when every delta lies within the sweeps' scatter at its point, the larger of this experiment's there "
+             "and the base's at its two neighbours; else louder or quieter when every delta has that sign, else "
+             "mixed. Each level is the mean in dB of a point's dwells, in "
+             f"{offsets_words(experiment.offsets_known, experiment.offsets_source)}")
+    if shared:
+        words += (f"; the microphones' mean is the energy mean of the levels at the {joined_words(shared)} "
+                  f"microphone{'s' if len(shared) > 1 else ''}, which both have.")
+    else:
+        words += "; the two have no microphone in common, so no mean."
+    if axes == ["rpm"]:
+        whose = "this experiment is" if experiment.kind == "baseline" else f"the base, {base}, is"
+        words += (f" As {whose} a baseline, the two are compared at equal speed only: a baseline makes no thrust, and "
+                  "its sound at a speed is the drive's, a background.")
+    parts.append(words)
+    headlines = []
+    for axis in COMPARISON_AXES:
+        if axis in axes:
+            headline = comparison["headlines"][axis]
+            headlines.append(f"- {headline['words']} {headline['above_18khz']}")
+    parts.append("\n".join(headlines))
+    if comparison["notes"]:
+        parts.append("**Notes:**")
+        parts.append(list_markdown(comparison["notes"], bullet="*"))
+    rows = []
+    for axis in COMPARISON_AXES:
+        if axis not in axes:
+            continue
+        name, unit = AXIS_WORDS[axis]
+        for quantity in COMPARED_LEVELS:
+            for entry in comparison["verdicts"]:
+                if entry["axis"] != axis or entry["quantity"] != quantity:
+                    continue
+                verdict = entry["verdict"]
+                row = [f"equal {name}", LEVEL_WORDS[quantity], entry["position"]]
+                if verdict is None:
+                    row += ["0", shown(None), shown(None), shown(None), shown(None)]
+                else:
+                    row += [str(verdict["points"]), f"{axis_value_words(verdict['x_low'], axis)} to "
+                                                    f"{axis_value_words(verdict['x_high'], axis)} {unit}",
+                            shown_delta(verdict["mean_delta"], 2), shown_delta(verdict["least_delta"], 2),
+                            shown_delta(verdict["greatest_delta"], 2)]
+                row.append(level_verdict_words(verdict, why=entry.get("why")))
+                rows.append(row)
+    parts.append("Every verdict: each level along each axis, at each microphone and at their mean, over the points "
+                 "the base covers.")
+    parts.append(table_markdown("The verdicts", ["Axis", "Level", "Microphone", "Points", "Range", "Mean Δ (dB)",
+                                                 "Least Δ (dB)", "Greatest Δ (dB)", "Verdict"], rows,
+                                numeric=(3, 5, 6, 7)))
+    # Every point's comparison: its x along each axis, the microphones' mean dB(A), the base's at
+    # each axis and the delta, and the loads' deltas.
+    found = {}
+    for entry in comparison["rows"]:
+        found[(entry["target_rpm"], entry["axis"], entry["quantity"], entry["position"])] = entry
+    # Against a baseline, whose thrust is the cell's noise, the loads in their own units: a share of
+    # its near nothing would say nothing.
+    in_units = comparison.get("baseline", False)
+    header = ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Power (W)", "dB(A), mean"]
+    for axis in COMPARISON_AXES:
+        if axis in axes:
+            header += [f"Base at equal {AXIS_WORDS[axis][0]}", "Δ (dB)"]
+    for axis in COMPARISON_AXES:
+        if axis not in axes:
+            continue
+        for load in COMPARED_LOADS[axis]:
+            unit = "%"
+            if load == "rpm" or in_units:
+                unit = LOAD_WORDS[load][1]
+            header.append(f"Δ {LOAD_WORDS[load][0]} at equal {AXIS_WORDS[axis][0]} ({unit})")
+    point_rows = []
+    for point in outcome.get("points", []):
+        target = point["target_rpm"]
+        own = None
+        for axis in axes:
+            entry = found.get((target, axis, "a_weighted_db", MEAN_POSITION))
+            if entry is not None and own is None:
+                own = entry["value"]
+        row = [shown(target), shown(point["rpm"], 0), shown(point["thrust_g"], 2), shown(point["power_w"], 2),
+               shown(own, 2)]
+        for axis in COMPARISON_AXES:
+            if axis not in axes:
+                continue
+            entry = found.get((target, axis, "a_weighted_db", MEAN_POSITION))
+            if entry is None:
+                row += [shown(None), shown(None)]
+            elif entry["note"] == NO_BASE:
+                row += ["no base", shown(None)]
+            elif entry["note"] == BASE_TURNS_BACK:
+                row += ["turns back", shown(None)]
+            else:
+                row += [shown(entry["base_value"], 2), shown_delta(entry["delta"], 2)]
+        for axis in COMPARISON_AXES:
+            if axis not in axes:
+                continue
+            for load in COMPARED_LOADS[axis]:
+                entry = found.get((target, axis, load, ""))
+                if entry is None or entry["note"] in (NO_BASE, BASE_TURNS_BACK):
+                    row.append(shown(None))
+                elif load == "rpm":
+                    row.append(shown_delta(entry["delta"], 0))
+                elif in_units:
+                    row.append(shown_delta(entry["delta"], 2))
+                else:
+                    row.append(shown_delta(entry["delta_percent"], 1))
+        point_rows.append(row)
+    if point_rows:
+        missing_words = "\"no base\" outside its range"
+        for row in point_rows:
+            if "turns back" in row:
+                missing_words += " and \"turns back\" where two stretches of its thrust or power hold the point's"
+                break
+        loads_words = "in % but the speed's, in RPM"
+        if in_units:
+            loads_words = "in their own units, as a share of a baseline's thrust, the cell's noise, would say nothing"
+        parts.append("Every point's comparison: its speed, thrust and power, the microphones' mean dB(A), the base's at "
+                     f"each axis and the delta, {missing_words}, and the loads' deltas, {loads_words}.")
+        parts.append(folded_table_markdown("Each point against the base", header, point_rows,
+                                           numeric=tuple(range(len(header)))))
+    return "\n\n".join(parts)
+
+
+def acoustic_value(quantity, position):
+    """**A function giving a dwell's level of `quantity` at `position`** from its acoustics
+    ([`window_acoustics`]), for [`settled_along`]; a tone, ("tone", order), from the tones already
+    read ([`tone_of`]), never from a file, as the report is written once every file's reading is
+    let go."""
+    if isinstance(quantity, tuple):
+        return tone_of(position, quantity[1])
+
+    def value(row):
+        entry = row.acoustics.get(position)
+        if entry is None:
+            return None
+        return entry.get(quantity)
+
+    return value
+
+
+def drawn_base(outcome, axis, base_experiment):
+    """**The base a chart along `axis` draws**: the base where the two are compared along it, else
+    none, as a baseline is never set against thrust or power and a dry run is set against nothing."""
+    comparison = outcome.get("comparison")
+    if base_experiment is None or comparison is None or not comparison["compared"] or axis not in comparison["axes"]:
+        return None
+    return base_experiment
+
+
+def target_ordered(points):
+    """**Settled points as a line joins them** ([`settled_along`]'s, sorted by x): (x, value) each,
+    in the order of their target speeds, as a sweep visits them, so that a thrust or a power that
+    turns back as the speed rises is drawn turning back, never as a zigzag between points far apart
+    in speed (doc/analysis.md, "Comparisons and verdicts")."""
+    ordered = []
+    for _, x, value, _, _ in sorted(points, key=lambda point: point[0]):
+        ordered.append((x, value))
+    return ordered
+
+
+def point_lines(experiment, axis, value_of, base_experiment, base_value_of):
+    """**A panel's lines of settled points** ([`settled_along`]): the experiment's points along the
+    axis, (x, value) each, joined in the order of their target speeds ([`target_ordered`]), as a
+    line in the first series colour, and the base's beneath, a thin grey line, where it is drawn;
+    (label, colour, is the base, points) each, the experiment's first, its points none when it has
+    none."""
+    own = target_ordered(settled_along(experiment, axis, value_of))
+    lines = [(legend_text(experiment.id), SERIES[0], False, own)]
+    if base_experiment is not None:
+        theirs = target_ordered(settled_along(base_experiment, axis, base_value_of))
+        if theirs:
+            lines.append((f"base {legend_text(base_experiment.id)}", MUTED_INK, True, theirs))
+    return lines
+
+
+def points_panels_chart(panels, x_label, y_label, simulated_note, chart_format):
+    """**A quantity's settled points at each microphone, a panel each, side by side** (doc/analysis.md,
+    "Comparisons and verdicts"): `panels` (the microphone's name, its lines, [`point_lines`]), in
+    points.csv's order of the positions, sharing the y axis, so that the microphones read against one
+    another; the experiment's points a line with markers in the first series colour, each the mean of
+    its dwells, joined in the order its lines give them, their target speeds'; the base's a thin grey
+    line without markers, beneath, as the charts against the speed draw it; the legend once, beside
+    the last panel; a lone panel without a name, as g/W less idle is no microphone's. Its file's
+    content in `chart_format`."""
+    with matplotlib.rc_context(chart_style()):
+        figure, grid = pyplot.subplots(1, len(panels), figsize=(7.2, 3.6), sharey=True, squeeze=False)
+        handles = []
+        seen = set()
+        for axes, (name, lines) in zip(grid[0], panels):
+            for label, colour, is_base, points in lines:
+                if is_base:
+                    style = {"color": colour, "linewidth": BASE_LINE_WIDTH, "zorder": 2}
+                else:
+                    style = {"color": colour, "linewidth": 2, "marker": "o", "markersize": 5, "markerfacecolor": colour,
+                             "markeredgecolor": colour, "zorder": 3}
+                axes.plot([x for x, _ in points], [value for _, value in points], **style)
+                if label not in seen:
+                    seen.add(label)
+                    swatch = dict(style)
+                    swatch.pop("zorder")
+                    handles.append(Line2D([], [], label=label, **swatch))
+            if name:
+                axes.set_title(name, fontsize=10, color=SECONDARY_INK)
+            axes.set_xlabel(x_label)
+            bare_axes(axes)
+        grid[0][0].set_ylabel(y_label)
+        if simulated_note:
+            grid[0][0].text(0.0, 1.09, simulated_note, transform=grid[0][0].transAxes, color=SECONDARY_INK, fontsize=9,
+                            va="bottom")
+        legend = grid[0][-1].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.03, 1.0), fontsize=9,
+                                    labelcolor=SECONDARY_INK, handlelength=2.6)
+        legend_as_written(legend)
+        return chart_content(figure, chart_format)
+
+
+def base_not_drawn_words(outcome, axis, base_experiment, quantity_words):
+    """**Why a chart of loudness against a load leaves the base out** ([`loudness_markdown`]), as
+    its caption says it: the comparison could not be made, which the problems say; a dry run, either
+    side, is set against nothing; a baseline is set against the speed alone; else the base has no
+    settled point with both the axis's value and the chart's quantity."""
+    base = literal(base_experiment.id)
+    comparison = outcome.get("comparison")
+    if comparison is None:
+        return f" The base, {base}, is not drawn: the comparison with it could not be made."
+    if not comparison["compared"]:
+        return f" The base, {base}, is not drawn: a dry run is set against nothing, as nothing turned."
+    if axis not in comparison["axes"]:
+        return " The base is not set against this axis, so it is not drawn."
+    return (f" The base, {base}, has no settled point with both {AXIS_ARTICLES[axis]} and {quantity_words}, so it "
+            "is not drawn.")
+
+
+def loudness_markdown(experiment, outcome, base_experiment, charts):
+    """**Loudness against thrust and power** (doc/analysis.md, "Comparisons and verdicts"), in
+    Markdown, with a base or without: the A-weighted level against thrust and against the electrical
+    power, g/W less idle against thrust, the level above 18 kHz against the speed and, for a
+    propeller with blades given, the blade-passing tone's level against the speed; each the settled
+    points the verdicts weigh, each level's chart a panel per microphone with levels, on one axis
+    ([`points_panels_chart`]), the base a thin grey line where the two are compared along that axis
+    ([`drawn_base`]), its caption saying why where it is not ([`base_not_drawn_words`]); a chart
+    with nothing to draw left out. A baseline makes no thrust and a dry run turns nothing: neither is
+    drawn against its cell's noise, and the section says so."""
+    simulated = experiment.dry_run
+    note = "Dry run: speeds simulated" if simulated else None
+    speed_label = "Speed, simulated (RPM)" if simulated else "Speed (RPM)"
+    offsets = offsets_words(experiment.offsets_known, experiment.offsets_source)
+    blades = propeller_blades(experiment)
+    points_words = ("each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of "
+                    "their target speeds")
+    # Thrust without a propeller turning is the cell's noise: no chart is drawn against it.
+    no_thrust = None
+    if experiment.dry_run:
+        no_thrust = "a dry run turns nothing"
+    elif experiment.kind == "baseline":
+        no_thrust = "a baseline makes no thrust"
+    specifications = [
+        ("thrust_g", "a_weighted_db", "Thrust (g)", "A-weighted level (dB)", "The A-weighted level against thrust",
+         f"Each settled point's A-weighted level, from its WAV files through the board's A-weighting, in {offsets}, "
+         f"against its thrust from the zero line, {points_words}: a panel per microphone, their levels on one axis.",
+         "level_against_thrust"),
+        ("power_w", "a_weighted_db", "Electrical power (W)", "A-weighted level (dB)",
+         "The A-weighted level against electrical power",
+         f"Each settled point's A-weighted level, in {offsets}, against its electrical power, the mean of V × I at "
+         f"the ESC, {points_words}: a panel per microphone, their levels on one axis.", "level_against_power"),
+        ("thrust_g", "grams_per_watt", "Thrust (g)", "g/W less idle", "Thrust per watt against thrust",
+         "Each settled point's thrust per watt, the zero line's thrust over its electrical power less the ESC's idle "
+         f"draw, against its thrust, the fair way to read it, {points_words}.", "grams_per_watt_against_thrust"),
+        ("rpm", "above_18khz_db", speed_label, "Level above 18 kHz (dB)", "The level above 18 kHz against speed",
+         "Each settled point's level above 18 kHz, above most adults' hearing: unweighted, from 18 kHz to the file's "
+         f"Nyquist frequency, 24 kHz at 48,000 a second, from its Welch power, in {offsets}, {points_words}. The "
+         "INMP441-class microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz reads low, by "
+         "an amount the part does not specify: set propeller against propeller at one microphone, both meet the same "
+         "response. Nothing above the Nyquist frequency is recorded.", "above_18khz_against_speed"),
+    ]
+    if blades is not None and not experiment.dry_run:
+        specifications.append(
+            ("rpm", ("tone", blades), speed_label, "BPF level (dB)", "The blade-passing tone against speed",
+             f"Each settled point's blade-passing tone, {blades} × its dwells' measured speed ÷ 60, its level the "
+             f"greatest band within 2 % of it, and at least a band either side, per band of {DWELL_BAND_HZ:.2f} Hz, in "
+             f"{offsets}, {points_words}.", "bpf_against_speed"))
+    # What each chart draws, in the words saying the base has none of it.
+    quantity_words = {"a_weighted_db": "an A-weighted level", "grams_per_watt": "a g/W less idle",
+                      "above_18khz_db": "a level above 18 kHz"}
+    parts = []
+    for axis, quantity, x_label, y_label, title, caption, what in specifications:
+        if no_thrust is not None and axis == "thrust_g":
+            continue
+        base = drawn_base(outcome, axis, base_experiment)
+        panels = []
+        if quantity == "grams_per_watt":
+            lines = point_lines(experiment, axis, load_of(experiment, quantity), base,
+                                load_of(base, quantity) if base is not None else None)
+            if lines[0][3]:
+                panels.append(("", lines))
+        else:
+            for position in POSITIONS:
+                value_of = acoustic_value(quantity, position)
+                lines = point_lines(experiment, axis, value_of, base, value_of)
+                if lines[0][3]:
+                    panels.append((position, lines))
+        if not panels:
+            continue
+        if simulated:
+            title = "Dry run: " + title[0].lower() + title[1:]
+        # The base's words from what the chart draws: a line where any panel has one.
+        drawn = False
+        for _, lines in panels:
+            for _, _, is_base, _ in lines:
+                if is_base:
+                    drawn = True
+        if drawn:
+            caption += f" The base, {literal(base.id)}, as a thin grey line without markers"
+            caption += ", its tone at the same order of its own speed." if isinstance(quantity, tuple) else "."
+        elif base_experiment is not None:
+            caption += base_not_drawn_words(outcome, axis, base_experiment,
+                                            quantity_words.get(quantity, "a blade-passing tone"))
+        link = charts.add(experiment.id, what, points_panels_chart(panels, x_label, y_label, note, charts.format))
+        parts.append(figure_markdown(title, caption, link))
+    if not parts:
+        return ""
+    heading = ["### Loudness against thrust and power"]
+    if no_thrust is not None:
+        heading.append(f"Not drawn against thrust: {no_thrust}, so its cell reads only its own noise.")
+    return "\n\n".join(heading + parts)
+
+
+def band_label(target):
+    """A settled point's label on a band map's axis: its target speed."""
+    return format_number(target)
+
+
+def rough_bands_words():
+    """**The bands that read roughly**, as a caption says it after a sentence of its own
+    ([`rough_bands`]): the spectra's bands are 2.93 Hz wide at every rate ([`DWELL_SPECTRUM_SEGMENT`])."""
+    rough = rough_bands(DWELL_BAND_HZ)
+    if not rough:
+        return ""
+    named = joined_words(rough)
+    return (f" The {named} Hz band{'s are' if len(rough) > 1 else ' is'} narrower than three of the spectrum's "
+            f"{DWELL_BAND_HZ:.2f} Hz bands, so read{'' if len(rough) > 1 else 's'} roughly.")
+
+
+#: **How a point's bands add up** (doc/analysis.md, "Acoustics"), the words both the bands' map and
+#: the spectra per point carry: each band is the mean in dB of the dwells' bands, not of their power.
+POINT_BANDS_WORDS = ("A point's bands, each the mean in dB of its dwells', come close to its A-weighted level where its "
+                     "dwells' spectra are alike, and fall below it where a tone crosses a band's edge between them, "
+                     "reading low in both bands.")
+
+
+def sound_per_frequency_markdown(experiment, outcome, charts):
+    """**Sound per frequency** (doc/analysis.md, "Acoustics"), in Markdown: the A-weighted
+    one-third-octave map, a panel per microphone, a column per settled point in speed order, a row
+    per band, on one colour scale ([`map_scale`]); with a base, the delta maps at equal speed and at
+    equal thrust, where the two are compared along it, on a diverging scale symmetric about 0
+    ([`delta_scale`]), a cell with no base value hatched, a microphone with no delta at all left
+    out."""
+    points = outcome.get("points", [])
+    positions = []
+    for position in POSITIONS:
+        if any(position in point["positions"] and point["positions"][position]["a_bands_db"] is not None
+               for point in points):
+            positions.append(position)
+    if not points or not positions:
+        return ""
+    labels = [band_label(point["target_rpm"]) for point in points]
+    matrices = {}
+    for position in positions:
+        values = numpy.full((len(THIRD_OCTAVE_NOMINAL), len(points)), numpy.nan)
+        for column, point in enumerate(points):
+            levels = point["positions"].get(position)
+            if levels is not None and levels["a_bands_db"] is not None:
+                values[:, column] = levels["a_bands_db"]
+        matrices[position] = values
+    boundaries = map_scale({"positions": positions, "levels": matrices})
+    words = ("Each settled point's one-third-octave bands (IEC 61260-1, base ten), A-weighted, the mean in dB of its "
+             "dwells: each band's power its bins' density × the bin width, from the same Welch power as the spectra, a "
+             "bin straddling a band's edge shared in proportion, each bin weighted by the A-weighting its window's "
+             "dB(A) comes from, so that each window's bands add up, by energy, to its A-weighted level. "
+             f"{POINT_BANDS_WORDS} The levels are in "
+             f"{offsets_words(experiment.offsets_known, experiment.offsets_source)}.{rough_bands_words()} A band with "
+             "no power is drawn at the scale's floor, one without a value left blank. The unweighted bands are in "
+             "point_bands.csv.")
+    title = "The A-weighted one-third-octave bands"
+    if experiment.dry_run:
+        title = "Dry run: the A-weighted one-third-octave bands"
+    parts = ["### Sound per frequency", words]
+    drawn = {}
+    for position in positions:
+        drawn[position] = map_values(matrices[position], boundaries)
+    link = charts.add(experiment.id, "third_octave_map", band_map_chart(
+        labels, [(position, drawn[position]) for position in positions], boundaries, MAP_COLOURS,
+        "Band level (dB(A))", level_ticks(boundaries), False, charts.format))
+    parts.append(figure_markdown(title, f"{len(points)} settled point{'s' if len(points) != 1 else ''}, in speed "
+                                        f"order; a colour every {MAP_STEP_DB:g} dB from {boundaries[0]:g} to "
+                                        f"{boundaries[-1]:g} dB(A).", link))
+    comparison = outcome.get("comparison")
+    if comparison is None or not comparison["compared"]:
+        return "\n\n".join(parts)
+    found = {}
+    for entry in comparison["rows"]:
+        if entry["quantity"].startswith("a_") and entry["delta"] is not None:
+            found[(entry["axis"], entry["target_rpm"], entry["quantity"], entry["position"])] = entry["delta"]
+    for axis in ("rpm", "thrust_g"):
+        if axis not in comparison["axes"]:
+            continue
+        deltas = []
+        left_out = []
+        for position in positions:
+            values = numpy.full((len(THIRD_OCTAVE_NOMINAL), len(points)), numpy.nan)
+            for column, point in enumerate(points):
+                for band, nominal in enumerate(THIRD_OCTAVE_NOMINAL):
+                    delta = found.get((axis, point["target_rpm"], f"a_{nominal}", position))
+                    if delta is not None:
+                        values[band, column] = delta
+            # A panel with no delta at all, as at a microphone the base lacks, would be all hatching.
+            if numpy.any(numpy.isfinite(values)):
+                deltas.append((position, values))
+            else:
+                left_out.append(position)
+        scale, beyond = delta_scale([values for _, values in deltas])
+        if scale is None:
+            continue
+        name = AXIS_WORDS[axis][0]
+        step = scale[1] - scale[0]
+        if axis == "rpm":
+            matched = "interpolated between the base's two settled points nearest in speed"
+        else:
+            matched = (f"interpolated between the two of the base's settled points, next to each other in the order of "
+                       f"their speeds, that hold the point's {name} between them")
+        title = f"Each band against the base at equal {name}"
+        caption = (f"Each band's delta, its A-weighted level less the base's, {literal(comparison['base'])}'s, at the "
+                   f"point's {name}, {matched}: red where this experiment is louder, blue where it is quieter, on a "
+                   f"scale symmetric about 0 in steps of {step:g} dB, each centred on a multiple of it, to "
+                   f"±{scale[-1]:g} dB, which {DELTA_SCALE_PERCENTILE} % of the deltas lie within")
+        caption += ("; a delta beyond it takes the end's colour" if beyond else "")
+        caption += "; a cell with no base value, outside its range"
+        if axis != "rpm":
+            caption += f" or where its {name} turns back"
+        caption += ", hatched."
+        if left_out:
+            caption += (f" The {joined_words(left_out)} microphone{'s have' if len(left_out) > 1 else ' has'} no band "
+                        "set against the base, so no panel.")
+        # The weighting's slope across a band moves a delta where a tone moves within it: at equal
+        # thrust a propeller pulling harder turns slower, its tones lower (analysis.md, "Acoustics").
+        caption += (" An A-weighted delta equals the unweighted one only where the sound sits at the same frequencies "
+                    "on both sides: where a tone moves within its band, as tones do at equal thrust, the weighting's "
+                    "slope across the band moves the delta too, by up to the 3 to 6 dB it climbs across a band below "
+                    "100 Hz. comparisons.csv holds both.")
+        link = charts.add(experiment.id, f"band_deltas_at_equal_{'speed' if axis == 'rpm' else 'thrust'}",
+                          band_map_chart(labels, deltas, scale, DELTA_COLOURS, "Δ dB: red louder, blue quieter",
+                                         delta_ticks(scale), beyond, charts.format, hatched=True))
+        parts.append(figure_markdown(title, caption, link))
+    return "\n\n".join(parts)
+
+
+def has_sound(point):
+    """Whether any microphone's spectrum at a settled point has a level: none where each file there
+    holds only zeros, as an unplugged microphone's do, its every band without power."""
+    for levels in point["positions"].values():
+        spectrum = levels["spectrum_db"]
+        if spectrum is not None and numpy.any(numpy.isfinite(spectrum)):
+            return True
+    return False
+
+
+def spectra_per_point_markdown(experiment, outcome, base_experiment, charts):
+    """**Spectra per point** (doc/analysis.md, "Acoustics"), in Markdown, inside <details>: a chart per
+    settled point in speed order ([`point_spectrum_chart`]), its spectrum to the Nyquist frequency at
+    each microphone and its A-weighted bands, the base's point nearest in speed within 5 % dotted
+    where the two are compared, its speed named; further than that, the base not drawn, which the
+    caption says. A point whose every file holds only zeros has nothing to draw, which its line
+    says in place of a chart ([`has_sound`])."""
+    points = outcome.get("points", [])
+    drawn = [point for point in points if any(levels["spectrum_db"] is not None
+                                               for levels in point["positions"].values())]
+    if not drawn:
+        return ""
+    matched = outcome.get("base_points") or [None] * len(points)
+    comparison = outcome.get("comparison")
+    compared = comparison is not None and comparison["compared"]
+    orders = tone_orders(propeller_blades(experiment), motor_pole_pairs(experiment))
+    offsets = offsets_words(experiment.offsets_known, experiment.offsets_source)
+    words = ("Each settled point's spectra, a chart each in speed order: above, each microphone's spectrum, the mean in "
+             "dB of its dwells', each 1/24-octave band the loudest of its 2.93 Hz bands (Welch's method, Hann windows "
+             "of 16,384 samples at 48 kHz overlapping by half), as the noise across the run is, from 20 Hz to the "
+             "Nyquist frequency, 24 kHz at 48,000 a second, in "
+             f"{offsets}; the region above 18 kHz, above most adults' hearing, shaded: the microphones are specified to "
+             "15 kHz, so a level there reads low, by an amount the part does not specify. The tones at the point's "
+             "mean speed as dashed rules. Below, its one-third-octave bands, A-weighted, as steps, each microphone's "
+             f"dB(A), its dwells' mean, in the legend. {POINT_BANDS_WORDS}{rough_bands_words()}")
+    if experiment.dry_run:
+        words += " A dry run: its speeds are simulated, so no tone is marked."
+    if compared:
+        words += (f" Dotted, in each microphone's colour, the base's, {literal(comparison['base'])}'s, settled point "
+                  f"nearest in speed within {BASE_SPEED_REACH * 100:g} %: a measured spectrum, not a blend of two, as "
+                  "the tones move with the speed.")
+    figures = []
+    charted = 0
+    for point, base_point in zip(points, matched):
+        if point not in drawn:
+            continue
+        tones = []
+        if not experiment.dry_run and point["rpm"] is not None:
+            for name, _, frequency_hz in dwell_tones(orders, point["rpm"]):
+                tones.append((name, frequency_hz))
+        dwells = len(point["rows"])
+        caption = f"{len(point['rows'])} dwell{'s' if dwells != 1 else ''}"
+        if point["rpm"] is not None:
+            caption = (f"{point['rpm']:,.0f} RPM {'simulated' if experiment.dry_run else 'measured'}, " + caption)
+        title = f"The point of {format_number(point['target_rpm'])} RPM"
+        if not has_sound(point):
+            # Nothing finite to draw, nor a scale to draw it on: the line says so in the chart's place.
+            figures.append(f"**{title}.** {caption}: every microphone's file here holds only zeros, so there is no "
+                           "spectrum to draw.")
+            continue
+        base_label = None
+        if base_point is not None:
+            difference = (base_point["rpm"] - point["rpm"]) / point["rpm"] * 100.0
+            caption += (f"; dotted, the base's point of {format_number(base_point['target_rpm'])} RPM, "
+                        f"{base_point['rpm']:,.0f} RPM measured, {difference:+.1f} %")
+            base_label = f"base {legend_text(comparison['base'])}, {base_point['rpm']:,.0f} RPM"
+        elif compared:
+            caption += (f"; the base has no settled point within {BASE_SPEED_REACH * 100:g} % of its speed, so it is not "
+                        "drawn")
+        link = charts.add(experiment.id, "point_spectrum", point_spectrum_chart(point, base_point, base_label, tones,
+                                                                                 charts.format))
+        figures.append(figure_markdown(title, caption + ".", link))
+        charted += 1
+    summary = f"Spectra per point: {charted} chart{'s' if charted != 1 else ''}"
+    if charted < len(figures):
+        silent = len(figures) - charted
+        summary += f", {silent} point{'s' if silent != 1 else ''} of zeros"
+    return "\n\n".join(["### Spectra per point", words,
+                        f"<details>\n<summary>{html.escape(summary)}</summary>\n\n" + "\n\n".join(figures)
+                        + "\n\n</details>"])
+
+
+def together_offsets_words(experiments):
+    """**The unit of the experiments' levels together**, as a caption says it, in Markdown: less each
+    position's offset, or at the nominal sensitivity for each experiment whose offsets are unknown,
+    its id literal ([`offsets_words`])."""
+    unknown = []
+    for experiment in experiments:
+        if not experiment.offsets_known:
+            unknown.append(literal(experiment.id))
+    if not unknown:
+        return "dB SPL less each position's offset"
+    if len(unknown) == len(experiments):
+        return "dB SPL at the INMP441's nominal sensitivity, as no experiment's microphones' offsets are known"
+    return ("dB SPL less each position's offset, but at the INMP441's nominal sensitivity for "
+            f"{', '.join(unknown)}, whose microphones' offsets are unknown")
+
+
+def together_markdown(analysis, charts):
+    """**The experiments together** (doc/analysis.md, "Comparisons and verdicts"), in Markdown, when two
+    or more experiments with levels that turned are analysed: the A-weighted level, the microphones'
+    energy mean, against thrust and against the electrical power, g/W less idle against thrust, and
+    the level above 18 kHz, the microphones' energy mean, against thrust; each experiment's settled
+    points ([`settled_along`]) joined in the order of their target speeds ([`target_ordered`]), in
+    its series colour, in the experiments table's order, a baseline dashed in grey; the mean over the
+    microphones every experiment drawn has; each caption saying what its values are, and the level
+    above 18 kHz's carrying its caution. A dry run is left out, which the caption says; nothing when
+    fewer than two are left."""
+    drawn = []
+    left_out = []
+    for experiment, outcome in analysis.experiments:
+        if "points" not in outcome or not positions_with_levels(experiment):
+            continue
+        if experiment.dry_run:
+            left_out.append(experiment.id)
+            continue
+        drawn.append(experiment)
+    if len(drawn) < 2:
+        return ""
+    shared = list(POSITIONS)
+    for experiment in drawn:
+        own = positions_with_levels(experiment)
+        shared = [position for position in shared if position in own]
+    series_colours = {}
+    number = 0
+    for experiment in drawn:
+        if experiment.kind == "baseline":
+            continue
+        series_colours[experiment.id] = SERIES[number] if number < len(SERIES) else MUTED_INK
+        number += 1
+    microphones = ""
+    if shared:
+        microphones = f"the {joined_words(shared)} microphone{'s' if len(shared) > 1 else ''}"
+    # A baseline makes no thrust: against thrust its points stand in a column at the cell's noise, which
+    # the words say, so that the column is not read as a propeller's.
+    baseline_words = ""
+    if any(experiment.kind == "baseline" for experiment in drawn):
+        baseline_words = ", its points against thrust a column near 0 g, the cell's noise, as a baseline makes no thrust"
+    parts = ["## The experiments together",
+             "Every experiment with levels that turned, its settled points, each the mean of its dwells, joined in the "
+             "order of their target speeds, as a line in its series colour in the order of the experiments table, a "
+             "baseline dashed in grey" + baseline_words
+             + (f"; the levels the microphones' energy mean over {microphones}, which every one has" if shared else "")
+             + "."]
+    # Each chart's caption names a dry run it leaves out, as nothing turned in it.
+    left_out_words = ""
+    if left_out:
+        left_out_words = (" Left out, as a dry run turns nothing: "
+                          + ", ".join(literal(identifier) for identifier in left_out) + ".")
+    # What each chart's values are (analysis.md, "Comparisons and verdicts"): a level, each dwell's the
+    # energy mean of its microphones' ([`positions_mean`]), each point's the mean in dB of its dwells'.
+    levels = (f"the mean in dB of its dwells', each dwell's the energy mean of its levels at {microphones}, in "
+              f"{together_offsets_words(drawn)}")
+    against = {"thrust_g": "against its mean thrust from the zero line over the dwells that have both",
+               "power_w": "against its mean electrical power, V × I at the ESC, over the dwells that have both"}
+    specifications = [("thrust_g", "a_weighted_db", "Thrust (g)", "A-weighted level (dB)",
+                       "The A-weighted level against thrust", "level_against_thrust",
+                       f"each settled point's A-weighted level {levels}, {against['thrust_g']}."),
+                      ("power_w", "a_weighted_db", "Electrical power (W)", "A-weighted level (dB)",
+                       "The A-weighted level against electrical power", "level_against_power",
+                       f"each settled point's A-weighted level {levels}, {against['power_w']}."),
+                      ("thrust_g", "grams_per_watt", "Thrust (g)", "g/W less idle", "Thrust per watt against thrust",
+                       "grams_per_watt_against_thrust",
+                       "each settled point's thrust per watt, the zero line's thrust over its electrical power less "
+                       f"the ESC's idle draw, the mean of its dwells', {against['thrust_g']}."),
+                      ("thrust_g", "above_18khz_db", "Thrust (g)", "Level above 18 kHz (dB)",
+                       "The level above 18 kHz against thrust", "above_18khz_against_thrust",
+                       "each settled point's level above 18 kHz, above most adults' hearing, unweighted, from 18 kHz "
+                       f"to the file's Nyquist frequency, {levels}, {against['thrust_g']}. The INMP441-class "
+                       "microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz reads low, by "
+                       "an amount the part does not specify: set propeller against propeller at one microphone, both "
+                       "meet the same response.")]
+    for axis, quantity, x_label, y_label, title, what, values in specifications:
+        if quantity != "grams_per_watt" and not shared:
+            continue
+        series = []
+        for experiment in drawn:
+            if quantity == "grams_per_watt":
+                value_of = load_of(experiment, "grams_per_watt")
+            else:
+                value_of = level_of(quantity, MEAN_POSITION, shared)
+            points = target_ordered(settled_along(experiment, axis, value_of))
+            if not points:
+                continue
+            baseline = experiment.kind == "baseline"
+            label = legend_text(experiment.id) + (", baseline" if baseline else "")
+            series.append((label, series_colours.get(experiment.id, MUTED_INK), baseline, points))
+        if len(series) < 2:
+            continue
+        caption = f"{len(series)} experiments, {values}{left_out_words}"
+        link = charts.add(TOGETHER, what, together_chart(series, x_label, y_label, charts.format))
+        parts.append(figure_markdown(title, caption, link))
+    if len(parts) == 2:
+        return ""
+    return "\n\n".join(parts)
+
+
+def short_headline(outcome):
+    """**The experiments table's column "At equal thrust"**: the headline in short, "-1.6 dB(A), +9.8 %
+    W", the mean deltas of the microphones' mean A-weighted level and of the power; a dash without."""
+    comparison = outcome.get("comparison")
+    if comparison is None or "thrust_g" not in comparison["headlines"]:
+        return "—"
+    return comparison["headlines"]["thrust_g"]["short"] or "—"
+
+
 def experiment_markdown(experiment, outcome, summary, base_experiment, charts, heading=None):
     """**One experiment's section**, in Markdown: its heading, its banners and its facts, its
     checks, its charts, drawn into `charts`, and its tables. `heading` is the experiment's
@@ -6607,6 +9352,15 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append("No dwell with a speed: nothing to draw.")
     # The deltas against the base, under the charts that draw it in grey.
     parts.append(deltas_markdown(experiment, base_experiment))
+    # Which is louder, at equal thrust, power and speed, the loudness against the loads, the sound
+    # per frequency and every point's spectra (analysis.md, "Comparisons and verdicts" and
+    # "Acoustics"), as analyze() found them; an outcome without them, whose bands failed, among the
+    # problems, draws none.
+    parts.append(comparison_markdown(experiment, outcome, base_experiment))
+    if "points" in outcome:
+        parts.append(loudness_markdown(experiment, outcome, base_experiment, charts))
+        parts.append(sound_per_frequency_markdown(experiment, outcome, charts))
+        parts.append(spectra_per_point_markdown(experiment, outcome, base_experiment, charts))
     # The acoustics, as analyze() found them; an outcome made without them, or one whose acoustics
     # failed, which is among the problems, draws neither.
     if "loudest_point" in outcome:
@@ -6830,7 +9584,7 @@ def report_markdown(analysis, summaries, charts):
         parts.append(list_markdown(analysis.problems))
     if summaries:
         rows = []
-        for summary, (_, anchor, _) in zip(summaries, headings):
+        for summary, (_, anchor, _), (_, outcome) in zip(summaries, headings, analysis.experiments):
             words = {"passed": "✓ trusted",
                      "failed": f"✗ {summary['disagreements']} disagree",
                      "partly checked": f"◐ partly checked, {summary['windows_worked_out']} of {summary['windows']} "
@@ -6844,10 +9598,13 @@ def report_markdown(analysis, summaries, charts):
             rows.append([f"[{literal(summary['experiment'], in_table=True)}](#{anchor})",
                          literal(summary["kind"], in_table=True), "**dry run**" if summary["dry_run"] else "no",
                          literal(summary["state"], in_table=True), check, report, files, room_column(summary),
-                         base_words(summary)])
+                         base_words(summary), short_headline(outcome)])
         parts.append("## Experiments")
         parts.append(table_markdown("Experiments", ["Experiment", "Kind", "Dry run", "State", "The board's numbers",
-                                                    "Its results.json", "Files", "The room", "Base"], rows))
+                                                    "Its results.json", "Files", "The room", "Base", "At equal thrust"],
+                                    rows))
+        # Every experiment with levels drawn together, after the table that lists them.
+        parts.append(together_markdown(analysis, charts))
     for (experiment, outcome), summary, heading in zip(analysis.experiments, summaries, headings):
         parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading))
     parts.append(loose_markdown(analysis, charts))
@@ -6865,11 +9622,12 @@ def report_markdown(analysis, summaries, charts):
                  "where a folder holds one, is held to the analyzer's own functions fed the numbers points.csv "
                  "printed: a number within half a unit in the sixth significant digit it printed. g/W is thrust over "
                  "the power less the ESC's idle draw, both from the zero line. This first cut sets each settled point "
-                 "against its base at equal speed, and gives the loudest point's spectra and tones against the base's "
-                 "dwell at equal speed and the noise across the run in 1/24-octave bands; it leaves out the other "
-                 "spectra and bands of the dwells, the orders and the synchronous average, the cepstrum, the "
-                 "comparisons at equal thrust and power, the targets (`--thrust`, `--power`) and the psychoacoustics "
-                 "of `doc/analysis.md`.")
+                 "against its base at equal speed, thrust and electrical power, its levels, one-third-octave bands, "
+                 "level above 18 kHz and tones, with verdicts that join loudness and efficiency; it gives each "
+                 "settled point's spectra, the loudest point's spectra and tones against the base's dwell at equal "
+                 "speed and the noise across the run in 1/24-octave bands; it leaves out the 95 % intervals, the "
+                 "orders and the synchronous average, the cepstrum, the targets (`--thrust`, `--power`), the Pareto "
+                 "view, the backgrounds' corrections and the psychoacoustics of `doc/analysis.md`.")
     # A part with nothing to say is left out, and the file ends with its last line's newline.
     return "\n\n".join(part for part in parts if part) + "\n"
 

@@ -52,6 +52,13 @@ the level the fake works out, so the analyzer's A-weighted level still matches t
 their phases are fixed, so the generator's draws, and every other sine, are as without them. Off
 by default: every shape without them is as it was, to the byte.
 
+**Another propeller**, for the analyzer's comparisons at equal thrust and equal power:
+`Setup.thrust_scale` scales the thrust at every speed, `power_scale` the current's load part,
+`sound_db` raises every dwell's sound -- its 1 kHz tone, its noise and its tones -- and
+`ultrasound_db` adds a tone at 19.5 kHz, on the window's grid, to each turning dwell, which the
+fake's own A-weighted level counts. Each is off by default, and every shape without them is as it
+was, to the byte.
+
 **The room** (protocol.md, Steps): after the last sweep's zero after the board disarms, waits 3 s
 idle and records the silence after, which it compares with the silence before the sweeps. The
 fake's silence after is the silence's own sound, its every sine scaled by --room-change's dB, so
@@ -296,6 +303,16 @@ class Setup:
     #: offset, the same at every position and speed, at that order of the dwell's target speed. A
     #: dry run turns nothing, and the silences are still: neither carries them.
     tones_db: dict = dataclasses.field(default_factory=dict)
+    #: **Another propeller, for the comparisons at equal thrust and power** (doc/analysis.md,
+    #: "Comparisons and verdicts"), each off by default, so that every shape without them is as it
+    #: was, to the byte: the thrust at every speed × `thrust_scale`; the current's load part, the
+    #: share above the armed ESC's idle draw, × `power_scale`; every dwell's sound -- its 1 kHz tone,
+    #: its noise and its tones -- raised by `sound_db`; and, with `ultrasound_db`, a tone at 19.5 kHz
+    #: in each turning dwell at that level, dB SPL at the nominal sensitivity before the offset.
+    thrust_scale: float = 1.0
+    power_scale: float = 1.0
+    sound_db: float = 0.0
+    ultrasound_db: float = None
 
 
 @dataclasses.dataclass
@@ -488,9 +505,11 @@ def choose_values(setup, windows):
             # Each later sweep a little apart, as a warming motor and print are, so that sweeps
             # drawn over each other can be told apart.
             later = 1.0 + 0.03 * (window.sweep - 1)
-            thrust_g = (0.5 * thousands ** 2 if propeller else 0.02 * thousands) / later
+            # × 1.0, the scales' default, changes no number: every shape without them keeps its bytes.
+            thrust_g = (0.5 * thousands ** 2 if propeller else 0.02 * thousands) / later * setup.thrust_scale
             window.cell = zero - round(thrust_g * counts_per_gram)
-            amperes = 0.050 + (0.004 * thousands ** 3 if propeller else 0.0012 * thousands ** 2) * later
+            load_a = (0.004 * thousands ** 3 if propeller else 0.0012 * thousands ** 2) * later * setup.power_scale
+            amperes = 0.050 + load_a
         volts = 9.0 - 0.12 * amperes
         window.bus = round(volts / BUS_VOLTS_PER_STEP)
         window.shunt = round(amperes * 0.010 / SHUNT_VOLTS_PER_STEP)
@@ -824,8 +843,10 @@ def recording_signal(setup, window, position, generator, room):
     loudness = {"top": 0.8, "plane": 1.0, "bottom": 1.25}[position]
     if window.kind == "dwell":
         share = (window.target_rpm / 7000.0) ** 2 if setup.kind == "propeller" and not setup.dry_run else 0.05
-        tone_amplitude = 30_000.0 * share * loudness
-        noise_rms = 400.0 + 20_000.0 * share * loudness
+        # The dwell's sound raised by `sound_db`: × 10^(0 ÷ 20), exactly 1, by default.
+        raised = 10.0 ** (setup.sound_db / 20.0)
+        tone_amplitude = 30_000.0 * share * loudness * raised
+        noise_rms = (400.0 + 20_000.0 * share * loudness) * raised
     else:
         tone_amplitude = 0.0
         noise_rms = 600.0 * loudness
@@ -842,6 +863,8 @@ def recording_signal(setup, window, position, generator, room):
         spectrum[bin_number] = (frames / 2.0) * amplitude * numpy.exp(1j * generator.uniform(0.0, 2.0 * math.pi))
     if window.kind == "dwell" and not setup.dry_run:
         add_tones(setup, window, spectrum, amplitudes, frames)
+        if setup.ultrasound_db is not None:
+            add_ultrasound(setup, spectrum, amplitudes, frames)
     gains = a_weighting_gain(numpy.arange(frames // 2 + 1) * bin_hz)
     mean_square = float(numpy.sum(amplitudes ** 2 / 2.0 * gains ** 2))
     level = 10.0 * math.log10(mean_square) + NOMINAL_DB
@@ -867,9 +890,29 @@ def add_tones(setup, window, spectrum, amplitudes, frames):
         bin_number = round(window.target_rpm / 60.0 * order / bin_hz)
         if not 0 < bin_number < frames // 2:
             continue
-        amplitude = math.sqrt(2.0 * 10.0 ** ((level_db - NOMINAL_DB) / 10.0))
+        # Raised by `sound_db` with the rest of the dwell's sound: + 0.0 by default, the same level.
+        amplitude = math.sqrt(2.0 * 10.0 ** ((level_db + setup.sound_db - NOMINAL_DB) / 10.0))
         spectrum[bin_number] += (frames / 2.0) * amplitude * numpy.exp(1j * float(order))
         amplitudes[bin_number] = abs(spectrum[bin_number]) / (frames / 2.0)
+
+
+#: **The ultrasound's frequency** (`Setup.ultrasound_db`): 19.5 kHz, above most adults' hearing,
+#: below the Nyquist frequency of 24 kHz; and its fixed phase, in radians.
+ULTRASOUND_HZ = 19_500.0
+ULTRASOUND_PHASE = 0.5
+
+
+def add_ultrasound(setup, spectrum, amplitudes, frames):
+    """**A tone at 19.5 kHz** (`Setup.ultrasound_db`) added to a turning dwell's spectrum, on the
+    window's frequency grid, the nearest bin, so that it completes whole periods in the window, at
+    the setup's level in dB SPL at the nominal sensitivity before the offset. Its phase is fixed,
+    never the generator's, so that every other sine stays as it is; its bin's amplitude is taken from
+    the sum, so that the fake's own A-weighted level counts it, as the analyzer's does."""
+    bin_hz = SAMPLE_RATE_HZ / frames
+    bin_number = round(ULTRASOUND_HZ / bin_hz)
+    amplitude = math.sqrt(2.0 * 10.0 ** ((setup.ultrasound_db - NOMINAL_DB) / 10.0))
+    spectrum[bin_number] += (frames / 2.0) * amplitude * numpy.exp(1j * ULTRASOUND_PHASE)
+    amplitudes[bin_number] = abs(spectrum[bin_number]) / (frames / 2.0)
 
 
 def render(spectrum, frames):

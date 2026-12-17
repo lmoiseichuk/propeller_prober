@@ -552,7 +552,7 @@ with this firmware. Its parts:
 Over the report the page offers results.json to save, and the base its config.json names as a link
 to that experiment's own results page; the board reads nothing of the base for this report, and
 [the analyzer](analysis.md#the-analyzer) sets the two side by side. The board writes no page of
-its own to the card: a downloaded pack's report is the analyzer's report.html.
+its own to the card: a downloaded pack's report is the analyzer's report.md.
 
 ## Console and scripting
 

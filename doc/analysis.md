@@ -289,30 +289,35 @@ apart beyond the scatter); *no difference* (every interval spans zero).
 ## The analyzer
 
 ```
-uv run tools/analyze.py INPUT ... [--base ID] [--zero-rule {last,line}] [--quiet] [--out FOLDER]
+uv run tools/analyze.py INPUT ... [--base ID] [--zero-rule {last,line}] [--png] [--quiet] [--out FOLDER]
 ```
 
 A command-line Python program, run on Windows, macOS and Linux alike through uv, which brings
 Python, numpy, scipy and matplotlib at the versions uv.lock pins ([the
 README](../README.md#the-analyzer-on-any-computer)): one set for Python 3.10, one for 3.11 and one
 for 3.12 and later, between which a number written in full precision can differ in its last digits
-and a chart in the report be laid out a fraction of a point apart. Every file it writes is UTF-8
-with LF line ends on each system, its paths as the system joins them, a backslash between the
+and a chart in the report be laid out a fraction of a point apart. Every text file it writes is
+UTF-8 with LF line ends on each system, its paths as the system joins them, a backslash between the
 folders on Windows, and it prints in UTF-8 whatever the system's code page. It reads no file a
 computer adds to a folder it shows: macOS's .DS_Store and `._<name>`, Windows' Thumbs.db and
 desktop.ini. It takes ZIP packs, folders copied from the card and loose WAV files,
 such as bring-up's in manual/, of which it gives only spectra and levels, and for a vibration file
 each axis's mean in g, gravity's share, by which bring-up checks how the sensor lies, beside its RMS
 in mg and the samples lost; it finds each experiment by its config.json and its base by the pack's
-index (a missing base is named and its deltas left out), and writes into one folder an HTML report,
-self-contained, with every chart above; CSV tables per dwell and microphone, per point, per
-experiment, per comparison and per target; and a JSON file of every number with the analyzer's
-version and settings. **The loudest point and the noise across the run** ([acoustics](#acoustics))
-come in the report after each experiment's charts and deltas; in analysis.json, `loudest_point`
-(its dwell, loads and levels, its tones with the base's and the differences, its peaks, its base
-dwell and its notes) and `noise_map` (the microphones mapped and the windows); in tones.csv, a row
-per experiment, tone and microphone, the base's level and the difference beside; and in
-loudest_spectra.csv, the loudest point's spectra from 20 Hz to 20 kHz, the base's beside them.
+index (a missing base is named and its deltas left out), and writes into one folder report.md, in
+GitHub-flavoured Markdown for any Markdown viewer -- GitHub, GitLab, VS Code's preview, Obsidian,
+or a terminal as plain text -- every text from an input in it literal, never read as markup, and
+beside it in charts/ every chart above, each a file of its own, SVG, or PNG with `--png`, which
+report.md links; CSV tables per dwell and microphone, per point, per experiment, per comparison and
+per target; and analysis.json, every number with the analyzer's version and settings. A file there
+it does not write, an earlier run's chart or an earlier analyzer's report.html, is left as it is,
+and report.md links only this run's charts. **The loudest point and the noise across the run**
+([acoustics](#acoustics)) come in the report after each experiment's charts and deltas; in
+analysis.json, `loudest_point` (its dwell, loads and levels, its tones with the base's and the
+differences, its peaks, its base dwell and its notes) and `noise_map` (the microphones mapped and
+the windows); in tones.csv, a row per experiment, tone and microphone, the base's level and the
+difference beside; and in loudest_spectra.csv, the loudest point's spectra from 20 Hz to 20 kHz,
+the base's beside them.
 **The deltas against the base**, so far at equal speed only ([the
 base](protocol.md#the-base)), come in deltas.csv, analysis.json and a table under each experiment's
 charts: each settled point, the mean of its legs and sweeps, set against the base's value at its

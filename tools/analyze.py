@@ -9,6 +9,7 @@
     tools/analyze.py card/ --base 2026-12-06_1420_base01           # every experiment under a folder
     tools/analyze.py manual/31_bottom.wav manual.zip               # loose recordings: levels, spectra
     tools/analyze.py experiments/ --zero-rule line                 # points.csv held to the zero line
+    tools/analyze.py pack.zip --png                                # the charts as PNG, for a viewer without SVG
     uv run tools/analyze.py pack.zip --out analysis                # any system: uv brings the libraries
 
 doc/analysis.md's analyzer ("The analyzer"), the part the starter's milestone 9 asks for. It takes
@@ -64,20 +65,24 @@ experiments.csv is its output, and is left out. For each experiment it:
    None of it changes the check.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
-holding it, whatever the case of its name): report.html, self-contained, its charts inline SVG;
-points.csv, one row per window of every experiment, the board's numbers beside the analyzer's;
-experiments.csv, one row per experiment; check.csv, one row per comparison and per file problem,
-results.json's among them; recordings.csv, each WAV file's levels; deltas.csv, each settled point
-against its base; tones.csv, the loudest point's tones at each microphone against the base's;
-loudest_spectra.csv, the loudest point's spectra and the base's beside them; analysis.json, every
-number with the analyzer's version and settings. Each is UTF-8 with LF line ends on every system,
-and what it prints is UTF-8 too, whatever the system's own code page. The paths in them are as the
-system joins them, a backslash between the folders on Windows. Between versions of numpy, scipy
-and matplotlib, which uv.lock pins by the Python's version (doc/analysis.md, "The analyzer"), a
-number written in full precision can differ in its last digits, and a chart in the report be laid
-out a fraction of a point apart. **Files a computer adds** to a folder it shows -- macOS's
-.DS_Store and its `._<name>` beside a file on a FAT card, Windows' Thumbs.db and desktop.ini --
-are not read, wherever they are: in an experiment's folder, among loose recordings or in a pack.
+holding it, whatever the case of its name): report.md, in GitHub-flavoured Markdown for any Markdown
+viewer, a text from an input in it literal, and beside it in charts/ each of its charts a file of
+its own, SVG, or PNG at 150 dots an inch with --png, which report.md links; points.csv, one row per
+window of every experiment, the board's numbers beside the analyzer's; experiments.csv, one row per
+experiment; check.csv, one row per comparison and per file problem, results.json's among them;
+recordings.csv, each WAV file's levels; deltas.csv, each settled point against its base; tones.csv,
+the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
+point's spectra and the base's beside them; analysis.json, every number with the analyzer's version
+and settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
+prints is UTF-8 too, whatever the system's own code page. A file there that it does not write is
+left as it is: an earlier run's chart in charts/, which report.md does not link, or an earlier
+analyzer's report.html, which it says it left. The paths in them are as the system joins them, a
+backslash between the folders on Windows. Between versions of numpy, scipy and matplotlib, which
+uv.lock pins by the Python's version (doc/analysis.md, "The analyzer"), a number written in full
+precision can differ in its last digits, and a chart be laid out a fraction of a point apart.
+**Files a computer adds** to a folder it shows -- macOS's .DS_Store and its `._<name>` beside a
+file on a FAT card, Windows' Thumbs.db and desktop.ini -- are not read, wherever they are: in an
+experiment's folder, among loose recordings or in a pack.
 
 **Thrust per watt** (g/W) is the zero line's thrust over the zero line's power less the ESC's idle
 draw, where that power is above zero (readme.md, "Comparing propellers"); **the deltas** set
@@ -150,9 +155,11 @@ import json
 import math
 import os
 import re
+import string
 import struct
 import sys
 import traceback
+import unicodedata
 import zipfile
 
 import numpy
@@ -160,13 +167,13 @@ from scipy import signal
 
 import matplotlib
 
-matplotlib.use("Agg")  # no screen: every chart goes into the report as SVG
+matplotlib.use("Agg")  # no screen: every chart is drawn into a file of its own, SVG or PNG
 from matplotlib import patheffects, pyplot  # noqa: E402  (pyplot after the backend is chosen)
 from matplotlib.colors import BoundaryNorm  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -294,11 +301,11 @@ MAP_BAND_NUMBERS = range(round(MAP_BANDS_PER_OCTAVE * math.log2(LOWEST_DRAWN_HZ 
 MAP_STEP_DB = 5.0
 #: Every column of the noise map is labelled up to this many columns; past it, every n-th.
 MAP_LABELS_MOST = 40
-#: **The noise map's colour scale**, quiet to loud: perceptually even, and apart from the page's
-#: background in either theme, so that a blank column reads as blank, never as quiet.
+#: **The noise map's colour scale**, quiet to loud: perceptually even, and apart from the chart's
+#: background, the surface colour, so that a blank column reads as blank, never as quiet.
 MAP_COLOURS = "viridis"
-#: **The tones' marks on the noise map**, white edged in black, drawn over its image, which keeps
-#: its colours whatever the page's theme: no token of the page's, which would follow it.
+#: **The tones' marks on the noise map**, white edged in black, drawn over its image: they read
+#: against every colour of its scale.
 MARK_INK = "#ffffff"
 MARK_EDGE = "#000000"
 
@@ -410,8 +417,10 @@ DRY_RUN_ID = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}_dry_")
 #: nothing to analyze.
 EXIT_PASSED, EXIT_FAILED, EXIT_USAGE, EXIT_PARTLY_CHECKED, EXIT_NOTHING = 0, 1, 2, 3, 4
 
-# --- the report's colours (the data-visualization palette, light and dark) ---------------------------
+# --- the charts' colours (the data-visualization palette's light ones) --------------------------------
 
+#: **Every chart is drawn in the light palette**, on an opaque background of the surface colour, so
+#: that a chart's file reads the same on a light page and on a dark one.
 SURFACE = "#fcfcfb"
 INK = "#0b0b0b"
 SECONDARY_INK = "#52514e"
@@ -422,20 +431,47 @@ AXIS = "#c3c2b7"
 #: protocol.md's ninth and tenth sweeps fold into "later sweeps" in the muted ink, drawn as a sweep
 #: is, with markers.
 SERIES = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")
-SERIES_DARK = ("#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767")
 #: **The base**, in grey as protocol.md's report draws it, told from the later sweeps' grey by its
 #: own marks: a thinner line and no markers, beneath the experiment's.
 BASE_LINE_WIDTH = 1.25
 
-#: Each colour the charts are drawn in, and the page's token it becomes, so that an inline chart
-#: follows the page between light and dark.
-COLOUR_TOKENS = {SURFACE: "--surface", INK: "--ink", SECONDARY_INK: "--ink-secondary",
-                 MUTED_INK: "--muted", GRID: "--grid", AXIS: "--axis"}
-for slot, colour in enumerate(SERIES, start=1):
-    COLOUR_TOKENS[colour] = f"--series-{slot}"
-
 #: A dry run's words, the same wherever it is marked: the engine's design's README.txt line.
 DRY_RUN_WORDS = "the motor was never driven; speeds are simulated, every other reading is real."
+
+# --- the report, report.md, and its charts (doc/analysis.md, "The analyzer") --------------------------
+
+#: **The report's file, and the folder of its charts** beside it, from which report.md links each
+#: chart by its path, `charts/<name>`.
+REPORT_FILE = "report.md"
+CHARTS_FOLDER = "charts"
+#: **An earlier analyzer's report**, one page with every chart inside it: never written now, and,
+#: when the output folder holds one, left as it is and said so.
+EARLIER_REPORT_FILE = "report.html"
+#: **The charts' formats**, one a run: SVG, its text kept as text, sharp at any size and small, by
+#: default; PNG with --png, at this many dots an inch, for a viewer that cannot show SVG.
+SVG, PNG = "svg", "png"
+PNG_DOTS_PER_INCH = 150
+#: **The fonts of a chart's text**, kept as text: the system's own sans-serif, as a viewer has it.
+CHART_FONTS = "system-ui, -apple-system, 'Segoe UI', sans-serif"
+#: **A chart's file's name** ([`chart_name`]): the characters of an experiment's id it keeps, at most
+#: this many of them; the name's part when it keeps none; a loose recording's part.
+CHART_NAME_CHARACTERS = string.ascii_letters + string.digits + "-_"
+CHART_NAME_ID_LONGEST = 64
+CHART_NAME_NO_ID = "experiment"
+CHART_NAME_LOOSE = "loose"
+#: **A table longer than this many rows is folded** inside <details>, the report's only HTML, its
+#: summary naming the table and its rows ([`table_markdown`]).
+TABLE_ROWS_SHOWN_MOST = 40
+#: **The report's headings that are not an experiment's**, the same words in every report: the
+#: title, the summary's parts and the loose recordings' (`##`), an experiment's parts (`###`). An
+#: experiment's own heading is told apart from each of them ([`experiment_headings`]).
+REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "Loose recordings", "The board's numbers",
+                   "The board's report", "Files", "Against speed", "Against the base", "The loudest point",
+                   "The noise across the run", "The dwells and the silences", "The room", "The zeros", "Events")
+#: **An experiment's id that is its section's heading as it is** ([`experiment_headings`]): ASCII
+#: letters, digits and `_`, in parts joined by single hyphens -- no `-` at either end, which VS
+#: Code's preview takes off its anchor and GitHub keeps, and no `--`, which GitLab makes one.
+PLAIN_ID = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*")
 
 # --- the board's report, results.json (doc/protocol.md, "The report") ---------------------------------
 
@@ -3409,7 +3445,8 @@ def analyze(paths, base=None, zero_rule="last"):
 
 
 def chart_style():
-    """The charts' look: the palette's inks, hairline grid, the system sans, text kept as text."""
+    """The charts' look: the palette's inks, hairline grid, the system sans, text kept as text, and
+    the SVG's ids made from a fixed salt, so that the same chart is the same bytes every run."""
     return {
         "svg.fonttype": "none",
         "svg.hashsalt": "propeller_prober",
@@ -3431,35 +3468,70 @@ def chart_style():
     }
 
 
-def svg_of(figure, number_of_chart):
-    """**A figure as SVG for inlining**: the XML prologue dropped, each id made unique to the chart,
-    each colour a token of the page's, the font the page's own."""
+#: **The most characters of a text from an input that a chart's legend shows**, more than a board's
+#: id ever has; a longer one is cut, as one past some 2,500 characters would widen a PNG chart past
+#: what matplotlib's Agg can draw.
+LEGEND_TEXT_LONGEST = 64
+
+
+def legend_text(value):
+    """**A text from an input as a chart's legend shows it**, a base's id: on one line
+    ([`one_line`]); each character UTF-8 cannot carry, a lone surrogate, which an undecodable byte
+    of a name becomes, `?`, as the files write it, since FreeType, which measures every text, takes
+    none; at most [`LEGEND_TEXT_LONGEST`] characters, its last `…` where it is cut. Its `$` are
+    drawn as they are ([`legend_as_written`])."""
+    # encode's `errors="replace"` writes `?` for each character it cannot encode.
+    text = one_line(value).encode("utf-8", errors="replace").decode("utf-8")
+    if len(text) > LEGEND_TEXT_LONGEST:
+        text = text[:LEGEND_TEXT_LONGEST - 1] + "…"
+    return text
+
+
+def legend_as_written(legend):
+    """**A legend's labels drawn as they are written**, never as TeX: matplotlib reads what lies
+    between two `$` as mathematics, and a base's id there holding them would be drawn as other
+    glyphs or, where it is no TeX matplotlib knows, stop the report. The legend's labels alone: an
+    axis's ticks keep matplotlib's TeX, in which a logarithmic axis writes its 10², 10³ and 10⁴."""
+    for text in legend.get_texts():
+        text.set_parse_math(False)
+
+
+def chart_content(figure, chart_format):
+    """**A figure as its chart's file holds it** (doc/analysis.md, "The analyzer"), the figure closed
+    after; drawn to the edge of what it holds, as `bbox_inches="tight"` cuts it.
+
+    - SVG ([`SVG`]), standalone, as text: matplotlib's XML prologue, the `xmlns`, a width, a height
+      and a viewBox; every colour the light palette's as it is, no page's variable, on the figure's
+      opaque background of the surface colour (chart_style's `figure.facecolor`); its text kept as
+      text in the system's sans-serif ([`CHART_FONTS`]); its ids from chart_style's salt and no
+      date in its metadata, so that the same inputs give the same bytes.
+    - PNG ([`PNG`]), as bytes: the same chart at 150 dots an inch, on the same background."""
+    if chart_format == PNG:
+        drawn = io.BytesIO()
+        figure.savefig(drawn, format="png", dpi=PNG_DOTS_PER_INCH, bbox_inches="tight")
+        pyplot.close(figure)
+        return drawn.getvalue()
     buffer = io.StringIO()
     figure.savefig(buffer, format="svg", bbox_inches="tight", metadata={"Date": None})
     pyplot.close(figure)
     text = buffer.getvalue()
-    text = text[text.index("<svg"):]
-    text = re.sub(r"<metadata>.*?</metadata>", "", text, flags=re.DOTALL)
-    identifiers = set(re.findall(r'id="([^"]+)"', text))
-    prefix = f"chart{number_of_chart}-"
-    text = re.sub(r'id="([^"]+)"', lambda match: f'id="{prefix}{match.group(1)}"', text)
-    def renamed(match):
-        target = match.group(2)
-        return match.group(1) + (prefix + target if target in identifiers else target)
+    # The system's sans-serif for every text. matplotlib 3.10 and later name the family in
+    # `font-family`; 3.6 to 3.9 in the `font` shorthand, after the style, the weight and the size,
+    # which are kept: `font: 10px 'DejaVu Sans', ...`, or at 3.6.0 `font: 10px 'sans-serif'`, which
+    # CSS reads as a family of that name, so that a viewer would draw it in its default font, a
+    # serif one. `\1` in a replacement is what the first group in parentheses matched.
+    def fonts_of(tag):
+        """A start tag, matched, as it is written with its fonts the system's sans-serif."""
+        written = re.sub(r"font: ([^;\"]*?[0-9.]+px) [^;\"]*", r"font: \1 " + CHART_FONTS, tag.group(0))
+        return re.sub(r"font-family:[^;\"]*", "font-family: " + CHART_FONTS, written)
 
-    text = re.sub(r'(href="#|url\(#)([^")]+)', renamed, text)
-    for colour, token in COLOUR_TOKENS.items():
-        text = re.sub(re.escape(colour), f"var({token})", text, flags=re.IGNORECASE)
-    # The page's font for every text. matplotlib 3.10 and later name the family in `font-family`;
-    # 3.6 to 3.9 in the `font` shorthand, after the style, the weight and the size, which are kept:
-    # `font: 10px 'DejaVu Sans', ...`, or at 3.6.0 `font: 10px 'sans-serif'`, which CSS reads as a
-    # family of that name, so that a browser would draw it in its default font, a serif one.
-    text = re.sub(r"font: ([^;\"]*?[0-9.]+px) [^;\"]*", r"font: \1 system-ui, -apple-system, 'Segoe UI', sans-serif",
-                  text)
-    text = re.sub(r"font-family:[^;\"]*", "font-family: system-ui, -apple-system, 'Segoe UI', sans-serif", text)
-    # Drawn to the page's width: the viewBox keeps the shape.
-    text = re.sub(r'<svg([^>]*?) width="[^"]*" height="[^"]*"', r'<svg\1 class="chart" role="img"', text, count=1)
-    return text
+    # Rewritten inside each start tag alone, whose style attribute is where matplotlib writes a
+    # font: a chart's text and its comments lie between the tags and may hold a base's id, which
+    # may itself read `font-family:`. matplotlib writes every `<` and `>` of a text, an attribute or
+    # a comment as `&lt;` and `&gt;`, so `<` and a letter begins a start tag, and the next `>` ends
+    # it; a comment begins `<!`, an end tag `</` and the XML prologue `<?`. re.sub calls `fonts_of`
+    # with each tag matched, and puts what it returns in its place.
+    return re.sub(r"<[A-Za-z][^<>]*>", fonts_of, text)
 
 
 def group_style(group):
@@ -3477,9 +3549,10 @@ def group_style(group):
     return style
 
 
-def chart_against_speed(groups, y_label, speeds_simulated, number_of_chart, reference=None, note=None):
+def chart_against_speed(groups, y_label, speeds_simulated, chart_format, reference=None, note=None):
     """**One chart against the speed**: each group a sweep's leg (up filled, down open and dashed),
-    a base's legs as a thin grey line, and a horizontal reference such as the silence's level."""
+    a base's legs as a thin grey line, and a horizontal reference such as the silence's level; its
+    file's content in `chart_format` ([`chart_content`])."""
     with matplotlib.rc_context(chart_style()):
         figure, axes = pyplot.subplots(figsize=(7.2, 3.6))
         legend_handles = []
@@ -3519,13 +3592,14 @@ def chart_against_speed(groups, y_label, speeds_simulated, number_of_chart, refe
         axes.set_axisbelow(True)
         if note:
             axes.text(0.0, 1.02, note, transform=axes.transAxes, color=SECONDARY_INK, fontsize=9, va="bottom")
-        axes.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
-                    labelcolor=SECONDARY_INK, handlelength=2.6)
-        return svg_of(figure, number_of_chart)
+        legend = axes.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
+                             labelcolor=SECONDARY_INK, handlelength=2.6)
+        legend_as_written(legend)
+        return chart_content(figure, chart_format)
 
 
-def spectrum_chart(frequencies, levels, number_of_chart, y_label, series_label=None, more=None):
-    """A spectrum on a logarithmic frequency axis."""
+def spectrum_chart(frequencies, levels, chart_format, y_label, series_label=None, more=None):
+    """A spectrum on a logarithmic frequency axis, its file's content in `chart_format`."""
     with matplotlib.rc_context(chart_style()):
         figure, axes = pyplot.subplots(figsize=(7.2, 3.2))
         handles = []
@@ -3545,7 +3619,7 @@ def spectrum_chart(frequencies, levels, number_of_chart, y_label, series_label=N
         axes.tick_params(length=0)
         if len(handles) > 1:
             axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9, labelcolor=SECONDARY_INK)
-        return svg_of(figure, number_of_chart)
+        return chart_content(figure, chart_format)
 
 
 def sweep_colour(sweep):
@@ -3575,9 +3649,11 @@ def chart_groups(experiment, quantity, base_experiment=None):
                            "base": is_base})
 
     if base_experiment is not None:
-        # A dry-run base's speeds are a simulated motor's: said where the base is named.
+        # A dry-run base's speeds are a simulated motor's: said where the base is named. Its id is
+        # a text from an input, shown as a legend can show it.
         simulated = ", a dry run: speeds simulated" if base_experiment.dry_run else ""
-        add(base_experiment, lambda sweep: MUTED_INK, lambda sweep: f"base {base_experiment.id}{simulated}", True)
+        legend = f"base {legend_text(base_experiment.id)}{simulated}"
+        add(base_experiment, lambda sweep: MUTED_INK, lambda sweep: legend, True)
 
     def sweep_legend(sweep):
         return f"sweep {sweep}" if sweep is not None and sweep <= len(SERIES) else "later sweeps"
@@ -4025,10 +4101,11 @@ def base_deltas(experiment, base_experiment):
     return rows
 
 
-def deltas_html(experiment, base_experiment):
-    """**The table of deltas** under an experiment's charts: one row per settled point, thrust and the
-    electrical power with their base values, deltas and percentages, the power less the ESC's idle
-    draw as its delta in W and %, and each microphone's delta in dB; empty without a base or a point."""
+def deltas_markdown(experiment, base_experiment):
+    """**The table of deltas** under an experiment's charts, in Markdown: one row per settled point,
+    thrust and the electrical power with their base values, deltas and percentages, the power less
+    the ESC's idle draw as its delta in W and %, and each microphone's delta in dB; empty without a
+    base or a point."""
     deltas = base_deltas(experiment, base_experiment)
     if not deltas:
         return ""
@@ -4068,12 +4145,12 @@ def deltas_html(experiment, base_experiment):
     header = ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Base (g)", "Δ thrust (g)", "Δ thrust (%)", "Power (W)",
               "Base (W)", "Δ power (W)", "Δ power (%)", "Δ less idle (W)", "Δ less idle (%)"]
     header += [f"Δ {position} (dB)" for position in POSITIONS]
-    return ("<h3>Against the base</h3>"
-            f"<p class=\"small\">The base, {escape(base_experiment.id)}, at each settled point's mean speed, interpolated "
-            "between its own two nearest settled points; \"no base\" outside its range, as nothing is extrapolated. "
-            "Each point is the mean of its legs and sweeps; \"less idle\" is the electrical power less the ESC's idle "
-            f"draw, from the zero line.{escape(simulated)}</p>"
-            + table_html(header, rows, numeric=tuple(range(0, len(header)))))
+    words = (f"The base, {literal(base_experiment.id)}, at each settled point's mean speed, interpolated between its "
+             "own two nearest settled points; \"no base\" outside its range, as nothing is extrapolated. Each point "
+             "is the mean of its legs and sweeps; \"less idle\" is the electrical power less the ESC's idle draw, "
+             f"from the zero line.{simulated}")
+    return "\n\n".join(["### Against the base", words,
+                        table_markdown("Against the base", header, rows, numeric=tuple(range(0, len(header))))])
 
 
 def room_reference(room, position, caption):
@@ -4096,27 +4173,31 @@ def room_reference(room, position, caption):
     return (levels["after_db"], "the silence after"), caption + "; the dotted line is the silence after's level."
 
 
-def experiment_charts(experiment, base_experiment, counter):
+def experiment_charts(experiment, base_experiment, charts):
     """**An experiment's charts**: thrust, electrical power and each microphone's level against the
     speed, each only when there is something to draw; a microphone's chart with the room's floor
-    as its dotted line ([`room_reference`]). Returns (title, caption, svg) triples."""
-    charts = []
+    as its dotted line ([`room_reference`]). Each drawn into `charts` ([`Charts`]), named by a word
+    of its own; returns (title, caption, link) triples, each caption Markdown."""
+    drawn = []
     simulated = experiment.dry_run
     note = "Dry run: speeds simulated" if simulated else None
     # Worked out here, not taken from the outcome, so that a chart can be drawn from an experiment
     # alone, as the tests draw one.
     room = room_floor(experiment)
+    # Each chart's quantity, its axis, its title, its caption and the word that names its file.
     specifications = [("thrust_g", "Thrust (g)", "Thrust against speed",
-                       "Thrust from the zero line, straight between the zeros either side of each dwell.")]
+                       "Thrust from the zero line, straight between the zeros either side of each dwell.",
+                       "thrust_against_speed")]
     specifications.append(("power_w", "Electrical power (W)", "Electrical power against speed",
-                           "The mean of V × I at the ESC, from the INA226's results in each window."))
+                           "The mean of V × I at the ESC, from the INA226's results in each window.",
+                           "power_against_speed"))
     for position in POSITIONS:
         # The caption's end is said once the dotted line is known.
         specifications.append((f"sound_{position}_dba", "A-weighted level (dB)",
                                f"The {position} microphone's A-weighted level against speed",
                                "From each dwell's WAV file through the board's A-weighting, less the position's "
-                               "offset"))
-    for quantity, y_label, title, caption in specifications:
+                               "offset", f"sound_{position}_against_speed"))
+    for quantity, y_label, title, caption, what in specifications:
         groups = chart_groups(experiment, quantity, base_experiment)
         own = [group for group in groups if not group["base"]]
         if not own:
@@ -4126,14 +4207,15 @@ def experiment_charts(experiment, base_experiment, counter):
             # "sound_top_dba" -> "top": the position between the prefix and the unit.
             position = quantity[len("sound_"):-len("_dba")]
             reference, caption = room_reference(room, position, caption)
-        counter[0] += 1
         if simulated:
             title = "Dry run: " + title[0].lower() + title[1:]
         if base_experiment is not None:
-            caption += f" The base, {base_experiment.id}, as a thin grey line without markers"
+            caption += f" The base, {literal(base_experiment.id)}, as a thin grey line without markers"
             caption += (": a dry run, its speeds simulated." if base_experiment.dry_run else ".")
-        charts.append((title, caption, chart_against_speed(groups, y_label, simulated, counter[0], reference, note)))
-    return charts
+        link = charts.add(experiment.id, what,
+                          chart_against_speed(groups, y_label, simulated, charts.format, reference, note))
+        drawn.append((title, caption, link))
+    return drawn
 
 
 #: The frequency axes' ticks, in Hz: the acoustics' charts run from 20 Hz to 20 kHz.
@@ -4155,7 +4237,7 @@ def drawn_bands(spectrum):
 
 
 #: **A spectrum's line is drawn at the chart's own resolution**: where more than two bands share one
-#: of this many slivers of a decade, about one to a pixel of the page, their least and their
+#: of this many slivers of a decade, about one to a pixel of the chart shown, their least and their
 #: greatest, in frequency order, so that every peak and every valley still shows; loudest_spectra.csv
 #: keeps every band.
 DRAWN_SLIVERS_PER_DECADE = 300
@@ -4189,13 +4271,14 @@ def drawn_line(spectrum):
     return frequencies[chosen], levels[chosen]
 
 
-def loudest_spectrum_chart(point, number_of_chart):
+def loudest_spectrum_chart(point, chart_format):
     """**The loudest point's spectra** (analysis.md, "Acoustics"): each microphone's a line in the
     series' colours, in points.csv's order of the positions, drawn at the chart's resolution
     ([`drawn_line`]); the base's at its matched dwell beneath, each a thinner line in grey without
     markers, as the charts draw a base; each tone a vertical rule with its name above the plot, a
     tone below 20 Hz, off the chart, in the tones table alone; the frequency on a logarithmic axis
-    from 20 Hz to 20 kHz, the levels from 100 dB below the loudest band ([`SPECTRUM_DEPTH_DB`])."""
+    from 20 Hz to 20 kHz, the levels from 100 dB below the loudest band ([`SPECTRUM_DEPTH_DB`]). Its
+    file's content in `chart_format` ([`chart_content`])."""
     with matplotlib.rc_context(chart_style()):
         figure, axes = pyplot.subplots(figsize=(7.2, 3.8))
         handles = []
@@ -4220,7 +4303,7 @@ def loudest_spectrum_chart(point, number_of_chart):
             axes.plot(frequencies, levels, color=MUTED_INK, linewidth=0.75, zorder=2)
         if point["base_spectra"]:
             handles.append(Line2D([], [], color=MUTED_INK, linewidth=BASE_LINE_WIDTH,
-                                  label=f"base {point['base']['experiment']}"))
+                                  label=f"base {legend_text(point['base']['experiment'])}"))
         # Each tone's rule beneath the spectra, its name above the plot, where no line runs, read
         # upwards. A name closer than a line of text to one already placed goes up a tier, its rule
         # drawn up to it: the electrical tone may fall beside a harmonic, and one blade's BPF is
@@ -4270,9 +4353,10 @@ def loudest_spectrum_chart(point, number_of_chart):
         for side in ("top", "right"):
             axes.spines[side].set_visible(False)
         axes.tick_params(length=0)
-        axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
-                    labelcolor=SECONDARY_INK)
-        return svg_of(figure, number_of_chart)
+        legend = axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
+                             labelcolor=SECONDARY_INK)
+        legend_as_written(legend)
+        return chart_content(figure, chart_format)
 
 
 def map_label_stride(count):
@@ -4328,7 +4412,7 @@ def map_rules(columns):
     return rules, beginnings
 
 
-def noise_map_chart(noise, position, boundaries, number_of_chart):
+def noise_map_chart(noise, position, boundaries, chart_format):
     """**One microphone's noise across the run** (analysis.md, "Acoustics"): one column per recorded
     window in the order measured, all of equal width; up the side the frequency, 20 Hz to 20 kHz,
     each 1/24-octave band a row; the colour the level of its loudest 2.93 Hz band ([`band_levels`]),
@@ -4336,9 +4420,9 @@ def noise_map_chart(noise, position, boundaries, number_of_chart):
     pixel per window and band, drawn without smoothing (matplotlib's `interpolation="none"`, which
     the SVG keeps at its own size and marks to be drawn pixelated), so that a run of hundreds of
     windows stays small and every column keeps its width at any zoom. A blank column, a file
-    missing, unread or too short, is left transparent, the page's background; a band of zeros is
+    missing, unread or too short, is left transparent, the chart's background; a band of zeros is
     drawn at the floor ([`map_values`]). On each dwell's column, short marks at its shaft, BPF and
-    2×BPF ([`map_marks`]); between the sweeps, and between the legs, rules in the page's background,
+    2×BPF ([`map_marks`]); between the sweeps, and between the legs, rules in the chart's background,
     which read as gaps, never wider than a quarter of a column; × above an unsettled or aborted
     dwell; each column labelled by its target speed, every n-th past 40, and each silence "room"
     ([`map_labelled`]). No line at the left edge: the image is its own, and the line would hide the
@@ -4379,7 +4463,7 @@ def noise_map_chart(noise, position, boundaries, number_of_chart):
                       path_effects=[patheffects.withStroke(linewidth=2.4, foreground=MARK_EDGE)])
         # A column's width in points: the axes' share of the figure's 7.2 inches, among the columns.
         column_points = axes.get_position().width * 7.2 * 72 / max(count, 1)
-        # The rules ([`map_rules`]), in the page's background so that they read as gaps, a sweep's
+        # The rules ([`map_rules`]), in the chart's background so that they read as gaps, a sweep's
         # wider than a leg's, and neither wider than a quarter of a column: a run of hundreds of
         # windows makes columns narrower than a rule, which would hide the silences and each sweep's
         # top dwell, where its tones are loudest.
@@ -4431,7 +4515,7 @@ def noise_map_chart(noise, position, boundaries, number_of_chart):
         colourbar.set_label(f"Loudest {DWELL_BAND_HZ:.2f} Hz band (dB SPL)", color=SECONDARY_INK)
         colourbar.ax.tick_params(length=0, labelsize=8, colors=SECONDARY_INK)
         colourbar.outline.set_visible(False)
-        return svg_of(figure, number_of_chart)
+        return chart_content(figure, chart_format)
 
 
 # --- the board's report: results.json, worked out again from the same files ------------------------------
@@ -5737,8 +5821,22 @@ def write_csv(path, header, rows):
             writer.writerow(row)
 
 
-def write_outputs(analysis, folder):
-    """**Write the report folder**: report.html, the CSV tables and analysis.json."""
+def write_chart(path, content):
+    """**One chart's file** ([`chart_content`]): an SVG's text in UTF-8 with LF line ends on every
+    system, as report.md is, what UTF-8 cannot carry written `?`; a PNG's bytes as they are."""
+    if isinstance(content, bytes):
+        with open(path, "wb") as file:
+            file.write(content)
+        return
+    with open(path, "w", encoding="utf-8", errors="replace", newline="\n") as file:
+        file.write(content)
+
+
+def write_outputs(analysis, folder, chart_format=SVG):
+    """**Write the report folder** (doc/analysis.md, "The analyzer"): the CSV tables, analysis.json,
+    and report.md with its charts in charts/, each a file of its own in `chart_format`, SVG or PNG.
+    Returns (the names of the files written at the folder's top, report.md's first; the charts'
+    names in charts/, in the report's order)."""
     os.makedirs(folder, exist_ok=True)
     present_ids = {experiment.id for experiment, _ in analysis.experiments}
     summaries = [experiment_summary(experiment, outcome, present_ids) for experiment, outcome in analysis.experiments]
@@ -5816,17 +5914,29 @@ def write_outputs(analysis, folder):
                                                   "base_frequency_hz", "base_level_db", "delta_db"], tone_rows)
     write_csv(os.path.join(folder, "loudest_spectra.csv"),
               ["experiment", "position", "frequency_hz", "level_db", "base_level_db"], spectrum_rows)
-    # analysis.json and the report in UTF-8, as the tables are, and with `newline="\n"`: a text
-    # file opened without it turns each "\n" into "\r\n" on Windows, and the same analysis would
-    # be other bytes there. json.dump writes every character past ASCII as an escape, a lone
-    # surrogate too; the report writes what UTF-8 cannot carry `?`, as the tables do.
+    # analysis.json, the report and an SVG chart in UTF-8, as the tables are, and with
+    # `newline="\n"`: a text file opened without it turns each "\n" into "\r\n" on Windows, and the
+    # same analysis would be other bytes there. json.dump writes every character past ASCII as an
+    # escape, a lone surrogate too; the report and a chart write what UTF-8 cannot carry `?`, as
+    # the tables do.
     with open(os.path.join(folder, "analysis.json"), "w", encoding="utf-8", newline="\n") as file:
         json.dump(json_value(analysis_document(analysis, summaries)), file, indent=1)
         file.write("\n")
-    with open(os.path.join(folder, "report.html"), "w", encoding="utf-8", errors="replace", newline="\n") as file:
-        file.write(report_html(analysis, summaries))
-    return ["report.html", "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
-            "loudest_spectra.csv", "analysis.json"]
+    # The report and its charts: each chart drawn as the report is made, then written into charts/,
+    # made when missing, and report.md last, so that every chart it links is there. A file of
+    # charts/ that this run does not write, an earlier run's, is left as it is, and report.md links
+    # none of it; the same inputs give the same names, so a run again overwrites its own.
+    charts = Charts(chart_format)
+    report = report_markdown(analysis, summaries, charts)
+    charts_folder = os.path.join(folder, CHARTS_FOLDER)
+    os.makedirs(charts_folder, exist_ok=True)
+    for name, content in charts.files:
+        write_chart(os.path.join(charts_folder, name), content)
+    with open(os.path.join(folder, REPORT_FILE), "w", encoding="utf-8", errors="replace", newline="\n") as file:
+        file.write(report)
+    written = [REPORT_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
+               "loudest_spectra.csv", "analysis.json"]
+    return written, [name for name, _ in charts.files]
 
 
 def loudest_point_document(point):
@@ -5925,47 +6035,181 @@ def analysis_document(analysis, summaries):
     }
 
 
-# --- the HTML report -------------------------------------------------------------------------------------
+# --- the report, report.md, in GitHub-flavoured Markdown (doc/analysis.md, "The analyzer") ------------
 
 
-def escape(value):
-    """Text from a file as text, never as HTML (protocol.md, "The report")."""
-    return html.escape("" if value is None else str(value))
+def one_line(value):
+    """**A text from an input on one line**: none as nothing, anything else as Python's str() gives
+    it, each control character -- a newline, a carriage return and a tab among them -- and each line
+    or paragraph separator a space. A line's end inside would end a table's row, a list's item or a
+    heading, and let the input begin a block of its own. Unicode's categories say which they are: Cc
+    the control characters, Zl and Zp the two separators."""
+    if value is None:
+        return ""
+    characters = []
+    for character in str(value):
+        if unicodedata.category(character) in ("Cc", "Zl", "Zp"):
+            characters.append(" ")
+        else:
+            characters.append(character)
+    return "".join(characters)
 
 
-def table_html(header, rows, numeric=()):
-    """A table, numbers right-aligned in tabular figures."""
-    number_class = ' class="number"'
-    parts = ["<div class=\"table\"><table><thead><tr>"]
-    for position, name in enumerate(header):
-        attribute = number_class if position in numeric else ""
-        parts.append(f"<th{attribute}>{escape(name)}</th>")
-    parts.append("</tr></thead><tbody>")
+def literal(value, in_table=False):
+    """**A text from any input, literal in every Markdown viewer** (doc/analysis.md, "The analyzer"):
+    an id, a name, a description, a note, a problem, a file's name, a code, a path, an input, or a
+    sentence of the analyzer's that holds one. A code span: inside one, CommonMark reads no markup --
+    no heading, list, quote, emphasis, link, image, HTML or entity -- and GitHub, GitLab, VS Code and
+    Obsidian make none of their own, as they make a link of an address or an emoji of `:name:` in
+    the text around it.
+
+    - The text on one line first ([`one_line`]).
+    - The span's fence one backtick longer than the longest run of backticks inside: a run as long
+      as the fence would close it.
+    - A space inside either end when the text begins or ends with a backtick or a space, which the
+      span takes off again: a backtick there would join the fence, and a space be taken off.
+    - In a table, each `|` after a backslash: a table splits its rows at every `|`, one inside a
+      code span too, and takes the backslash off before the span is read.
+
+    Nothing for an empty text, as for none."""
+    text = one_line(value)
+    if text == "":
+        return ""
+    longest = 0
+    for run in re.findall("`+", text):
+        longest = max(longest, len(run))
+    fence = "`" * (longest + 1)
+    if in_table:
+        text = text.replace("|", "\\|")
+    # A text of spaces alone keeps them all: the span takes a space off either end only when
+    # something else is inside.
+    if text.strip(" ") != "" and (text[0] in "` " or text[-1] in "` "):
+        text = " " + text + " "
+    return fence + text + fence
+
+
+def alt_text(value):
+    """**A text from an input as an image's description**, which a viewer shows as plain text where
+    it cannot show the image: on one line ([`one_line`]), each ASCII punctuation character after a
+    backslash, which CommonMark allows before every one of them and reads as the character itself,
+    so that nothing in it can end the description or make a link, emphasis, HTML or an entity."""
+    characters = []
+    for character in one_line(value):
+        # string.punctuation: the 32 ASCII punctuation characters, CommonMark's own list.
+        if character in string.punctuation:
+            characters.append("\\" + character)
+        else:
+            characters.append(character)
+    return "".join(characters)
+
+
+def heading_anchor(text):
+    """**The anchor of a heading of plain text**, the part of a link after its `#`: lower case,
+    every ASCII punctuation character but the hyphen and the underscore left out, each space a
+    hyphen. GitHub and VS Code's preview make the same of a heading of ASCII letters, digits, `-`,
+    `_`, single spaces and punctuation; of others they differ -- a run of spaces, a hyphen at either
+    end, a symbol GitHub leaves out and VS Code keeps -- which is why an experiment's id is its
+    heading only when it is plain ([`experiment_headings`])."""
+    characters = []
+    for character in text.lower():
+        if character == " ":
+            characters.append("-")
+        elif character in string.punctuation and character not in "-_":
+            continue
+        else:
+            characters.append(character)
+    return "".join(characters)
+
+
+def experiment_headings(identifiers):
+    """**Each experiment's heading, and the anchor the experiments table links it by**
+    (doc/analysis.md, "The analyzer"). GitHub and VS Code's preview each make a heading's anchor of
+    its text ([`heading_anchor`]) and number a repeated one -- `files`, `files-1`, `files-2` -- in
+    ways that agree only on such anchors as these: an experiment's id is its heading, literal, when
+    the id is plain ([`PLAIN_ID`]) and its anchor is none of the report's own headings'
+    ([`REPORT_HEADINGS`]), none of those numbered, no experiment's before it and no `experiment-<n>`.
+    Otherwise its heading is `Experiment <n>`, its place among the experiments, and its section gives
+    the id under it. Returns, for each id in order, (the heading's Markdown, its anchor, whether the
+    heading is the id)."""
+    own = set()
+    for heading in REPORT_HEADINGS:
+        own.add(heading_anchor(heading))
+    taken = set()
+    headings = []
+    for number, identifier in enumerate(identifiers, start=1):
+        anchor = heading_anchor(identifier)
+        clashes = anchor in own or anchor in taken
+        # An anchor a repeated heading gets, `<its anchor>-<n>`: its part before the number.
+        numbered = re.fullmatch(r"(.*)-[0-9]+", anchor)
+        if numbered is not None and (numbered.group(1) in own or numbered.group(1) == "experiment"):
+            clashes = True
+        if PLAIN_ID.fullmatch(identifier) is not None and not clashes:
+            taken.add(anchor)
+            headings.append((literal(identifier), anchor, True))
+        else:
+            headings.append((f"Experiment {number}", f"experiment-{number}", False))
+    return headings
+
+
+def table_markdown(name, header, rows, numeric=()):
+    """**A pipe table**, GitHub-flavoured Markdown's: the header, a line marking each column's
+    alignment, a numeric one's `---:` to the right, then a line a row; each cell already Markdown, a
+    text from an input literal and its `|` escaped ([`literal`]). A table of more than 40 rows
+    ([`TABLE_ROWS_SHOWN_MOST`]) is folded inside <details>, the report's only HTML, its <summary>
+    naming the table by `name` and its rows, then a blank line: Markdown after a line of HTML is read
+    as Markdown only from a blank line on."""
+    lines = ["| " + " | ".join(header) + " |"]
+    alignments = []
+    for column in range(len(header)):
+        alignments.append("---:" if column in numeric else "---")
+    lines.append("|" + "|".join(alignments) + "|")
     for row in rows:
-        parts.append("<tr>")
-        for position, value in enumerate(row):
-            attribute = number_class if position in numeric else ""
-            parts.append(f"<td{attribute}>{value}</td>")
-        parts.append("</tr>")
-    parts.append("</tbody></table></div>")
-    return "".join(parts)
+        lines.append("| " + " | ".join(row) + " |")
+    table = "\n".join(lines)
+    if len(rows) <= TABLE_ROWS_SHOWN_MOST:
+        return table
+    # The summary is HTML: its text escaped as HTML has it.
+    summary = html.escape(f"{name}: {len(rows)} rows")
+    return f"<details>\n<summary>{summary}</summary>\n\n{table}\n\n</details>"
 
 
-def list_html(items):
-    """A list of findings, each as text."""
-    return "<ul class=\"findings\">" + "".join(f"<li>{escape(item)}</li>" for item in items) + "</ul>"
+def list_markdown(items, bullet="-"):
+    """**A list, each item a text from an input**, literal ([`literal`]), one to a line. A list of
+    notes takes `*` where a list of findings takes `-`, and comes after a paragraph of its own,
+    **Notes:**: a viewer draws both marks alike, and two lists one after the other with the same
+    mark would be read as one."""
+    lines = []
+    for item in items:
+        shown_item = literal(item)
+        lines.append(f"{bullet} {shown_item}" if shown_item else bullet)
+    return "\n".join(lines)
 
 
-def figure_html(title, caption, svg):
-    """A chart with its caption above it."""
-    return f"<figure><figcaption><strong>{escape(title)}.</strong> {escape(caption)}</figcaption>{svg}</figure>"
+def facts_markdown(facts):
+    """**A list of facts**, each its name in bold and its value, already Markdown; one without a
+    value left out."""
+    lines = []
+    for name, value in facts:
+        if value is None or value == "":
+            continue
+        lines.append(f"- **{name}:** {value}")
+    return "\n".join(lines)
+
+
+def figure_markdown(title, caption, link, title_from_input=False):
+    """**A chart in the report**: its title in bold and its caption, Markdown, as a paragraph; then
+    the chart's file as an image, described by its title. A loose recording's title is its file's
+    name: literal in the paragraph ([`literal`]), escaped in the description ([`alt_text`])."""
+    if title_from_input:
+        return f"**{literal(title)}.** {caption}\n\n![{alt_text(title)}]({link})"
+    return f"**{title}.** {caption}\n\n![{title}]({link})"
 
 
 def check_cell(disagreeing):
-    """A table's check column: the quantities a row disagrees in, or a tick."""
+    """A table's check column: ✗ and the quantities a row disagrees in, or ✓."""
     if disagreeing:
-        return "<span class=\"bad\">✗ " + escape(", ".join(disagreeing)) + "</span>"
-    return "<span class=\"good\">✓</span>"
+        return "✗ " + literal(", ".join(disagreeing), in_table=True)
+    return "✓"
 
 
 def room_column(summary):
@@ -5978,7 +6222,7 @@ def room_column(summary):
             change = summary[f"room_change_{position}_db"]
             if change is not None and abs(change) > ROOM_CHANGE_DB:
                 changes.append(f"{position} {change:+.1f} dB")
-        return f"<span class=\"partial\">changed: {escape(', '.join(changes))}</span>"
+        return f"changed: {', '.join(changes)}"
     if summary["room_changed"] is False:
         return "steady"
     if summary["silences"] == 1:
@@ -5987,19 +6231,20 @@ def room_column(summary):
 
 
 def base_words(summary):
-    """The summary's base column: its id, and whether it is among the inputs."""
+    """The summary's base column: its id, literal, and whether it is among the inputs."""
     if not summary["base"]:
         return ""
-    return escape(summary["base"]) + (" (here)" if summary["base_present"] else " (absent)")
+    return literal(summary["base"], in_table=True) + (" (here)" if summary["base_present"] else " (absent)")
 
 
 def shown(value, places=None):
-    """A number for the report's tables, escaped."""
+    """A number for the report's tables: a dash for none, else to `places` decimals, or as
+    format_number gives it."""
     if value is None or isinstance(value, NotChecked):
-        return "<span class=\"none\">–</span>"
+        return "–"
     if isinstance(value, float) and places is not None:
-        return escape(f"{value:.{places}f}")
-    return escape(format_number(value))
+        return f"{value:.{places}f}"
+    return format_number(value)
 
 
 def wall_time(config, time_us):
@@ -6015,28 +6260,81 @@ def wall_time(config, time_us):
 
 
 def offsets_words(offsets_known, offsets_from):
-    """**The unit of the acoustics' levels**, as a caption says it: less the position's offset, or at
-    the nominal sensitivity where the offsets are unknown."""
+    """**The unit of the acoustics' levels**, as a caption says it, in Markdown: less the position's
+    offset, or at the nominal sensitivity where the offsets are unknown; where they come from,
+    which may name a member of config.json, literal."""
     if offsets_known:
-        return f"dB SPL less the position's offset ({offsets_from})"
-    return f"dB SPL at the INMP441's nominal sensitivity, as the microphones' offsets are {offsets_from}"
+        return f"dB SPL less the position's offset ({literal(offsets_from)})"
+    return f"dB SPL at the INMP441's nominal sensitivity, as the microphones' offsets are {literal(offsets_from)}"
 
 
-def loudest_point_html(experiment, point, counter):
-    """**The loudest point's section** (analysis.md, "Acoustics"): which dwell, its loads and its
-    levels as facts, its notes, its spectrum chart, the tones table and the peaks table; when there
-    is none, a line saying why."""
+def chart_name(owner, number, what, chart_format):
+    """**A chart's file's name in charts/** (doc/analysis.md, "The analyzer"):
+    `<experiment>_<NN>_<what>.<format>`.
+
+    - `<experiment>`: `owner`, the experiment's id, its first 64 characters, each one but an ASCII
+      letter, a digit, `-` and `_` turned into `_`; `experiment` when it keeps none of its own; for
+      a loose recording's chart, `owner` None, `loose`. So no `/`, `\\` or `..` of an id's can lead
+      out of charts/, and no character a system refuses in a name is there.
+    - `<NN>`: the chart's running number in the report, two digits or more, so that no two charts
+      of a run share a name, in any case.
+    - `<what>`: a fixed word of the analyzer's, such as `thrust_against_speed` or `noise_map_top`.
+
+    No other part comes from a file's text, so the same inputs give the same names, and a run again
+    overwrites its own files."""
+    if owner is None:
+        part = CHART_NAME_LOOSE
+    else:
+        characters = []
+        kept = False
+        for character in str(owner)[:CHART_NAME_ID_LONGEST]:
+            if character in CHART_NAME_CHARACTERS:
+                characters.append(character)
+                kept = True
+            else:
+                characters.append("_")
+        part = "".join(characters) if kept else CHART_NAME_NO_ID
+    return f"{part}_{number:02d}_{what}.{chart_format}"
+
+
+class Charts:
+    """**The report's charts, as the report draws them** (doc/analysis.md, "The analyzer"): one
+    format for the run, SVG or PNG ([`chart_content`]), and each chart drawn, numbered from 1 in the
+    order the report shows them, kept as its file's name ([`chart_name`]) and its content, for
+    write_outputs to write into charts/."""
+
+    def __init__(self, chart_format=SVG):
+        if chart_format not in (SVG, PNG):
+            raise ValueError(f"a chart is {SVG} or {PNG}, not {chart_format}")
+        self.format = chart_format
+        #: (the file's name, its content: an SVG's text or a PNG's bytes), in the report's order.
+        self.files = []
+
+    def add(self, owner, what, content):
+        """Keep a chart, `owner` the id of the experiment it is of, None for a loose recording's;
+        returns its link from report.md, `charts/<name>`. A link is a URL's path, whose `/` is the
+        same on every system: never a path on disk, which os.path.join makes."""
+        name = chart_name(owner, len(self.files) + 1, what, self.format)
+        self.files.append((name, content))
+        return f"{CHARTS_FOLDER}/{name}"
+
+
+def loudest_point_markdown(experiment, point, charts):
+    """**The loudest point's section** (analysis.md, "Acoustics"), in Markdown: which dwell, its loads
+    and its levels as facts, its notes, its spectrum chart, drawn into `charts`, the tones table and
+    the peaks table; when there is none, a line saying why."""
     if point is None:
-        return f"<p class=\"small\"><strong>No loudest point:</strong> {escape(no_loudest_words(experiment))}.</p>"
+        return f"**No loudest point:** {no_loudest_words(experiment)}."
     words = ("The settled dwell with the greatest A-weighted level at any microphone, each level as the charts take "
              "it: its loads, its levels, its spectra and its tones")
     # Without a base among the inputs there is nothing to set it against; a base with no dwell near
     # enough in speed is said in a note.
     if experiment.base_experiment is not None:
         words += ", set against the base at equal speed"
-    parts = ["<h3>The loudest point</h3>", f"<p class=\"small\">{escape(words)}.</p>"]
+    parts = ["### The loudest point", f"{words}."]
     speed = "simulated" if point["dry_run"] else "measured"
-    dwell = point["label"]
+    # The dwell's name holds points.csv's words, its kind's and its leg's: literal.
+    dwell = literal(point["label"])
     if point["rpm"] is not None:
         dwell += f", {point['rpm']:,.0f} RPM {speed}"
     loads = []
@@ -6065,29 +6363,25 @@ def loudest_point_html(experiment, point, counter):
     loudest_words = f"the loudest at the {point['position']} microphone"
     if not experiment.offsets_known:
         loudest_words += " by points.csv's levels, which have the board's offsets off"
-    facts = [("Dwell", dwell), ("Loads", "; ".join(loads)),
-             ("Levels", "; ".join(levels) + "; " + loudest_words)]
+    facts = [("Dwell", dwell), ("Loads", "; ".join(loads)), ("Levels", "; ".join(levels) + "; " + loudest_words)]
     base = point["base"]
     if base is not None:
         difference = (base["rpm"] - point["rpm"]) / point["rpm"] * 100.0
-        facts.append(("Base", f"{base['experiment']}'s {base['label']}, {base['rpm']:,.0f} RPM "
+        facts.append(("Base", f"{literal(base['experiment'])}'s {literal(base['label'])}, {base['rpm']:,.0f} RPM "
                               f"{'simulated' if base['dry_run'] else 'measured'}, {difference:+.1f} %"))
-    parts.append("<dl class=\"facts\">")
-    for name, value in facts:
-        if value:
-            parts.append(f"<dt>{escape(name)}</dt><dd>{escape(value)}</dd>")
-    parts.append("</dl>")
+    parts.append(facts_markdown(facts))
     if point["notes"]:
-        parts.append("<ul class=\"notes\">" + "".join(f"<li>{escape(note)}</li>" for note in point["notes"]) + "</ul>")
+        # Named, as nothing else would tell them from the facts above them.
+        parts.append("**Notes:**")
+        parts.append(list_markdown(point["notes"], bullet="*"))
     if point["spectra"]:
-        counter[0] += 1
         band_hz = next(iter(point["spectra"].values()))["band_hz"]
         caption = (f"Welch's method over the whole recording, Hann windows of {DWELL_SPECTRUM_SEGMENT:,} samples at "
                    f"48 kHz, as long at another rate, overlapping by half: the level in each band of {band_hz:.2f} Hz, "
                    f"a tone at its own level, in {offsets_words(experiment.offsets_known, experiment.offsets_source)}.")
         if base is not None:
-            caption += (f" The base, {base['experiment']}, at its {base['label']}, as thinner grey lines beneath, "
-                        "each microphone's.")
+            caption += (f" The base, {literal(base['experiment'])}, at its {literal(base['label'])}, as thinner grey "
+                        "lines beneath, each microphone's.")
         if point["tones"]:
             caption += f" The tones from the measured speed, {point['rpm']:,.0f} RPM, as dashed rules"
             below = [tone["name"] for tone in point["tones"] if tone["frequency_hz"] < LOWEST_DRAWN_HZ]
@@ -6097,7 +6391,8 @@ def loudest_point_html(experiment, point, counter):
         title = "The loudest point's spectrum"
         if experiment.dry_run:
             title = "Dry run: the loudest point's spectrum"
-        parts.append(figure_html(title, caption, loudest_spectrum_chart(point, counter[0])))
+        link = charts.add(experiment.id, "loudest_spectrum", loudest_spectrum_chart(point, charts.format))
+        parts.append(figure_markdown(title, caption, link))
     positions = [position for position in POSITIONS if position in point["spectra"]]
     # A tone's levels are read from the spectra: with none, the table would hold its names alone,
     # and the notes say why there is no spectrum.
@@ -6111,7 +6406,8 @@ def loudest_point_html(experiment, point, counter):
                 header += [f"{position}, base (dB)", f"{position}, Δ (dB)"]
         rows = []
         for tone in point["tones"]:
-            row = [escape(tone["name"]), shown(tone["frequency_hz"], 1)]
+            # A tone's name is the analyzer's own: the shaft, BPF, its harmonics, the electrical.
+            row = [tone["name"], shown(tone["frequency_hz"], 1)]
             if base is not None:
                 row.append(shown(tone["base_frequency_hz"], 1))
             for position in positions:
@@ -6124,32 +6420,31 @@ def loudest_point_html(experiment, point, counter):
         if base is not None:
             words += (": the base's at the same order of its own measured speed, and the difference, the experiment "
                       "less the base")
-        parts.append(f"<p class=\"small\">{escape(words)}.</p>")
-        parts.append(table_html(header, rows, numeric=tuple(range(1, len(header)))))
+        parts.append(f"{words}.")
+        parts.append(table_markdown("The tones", header, rows, numeric=tuple(range(1, len(header)))))
     if point["peaks"]:
         rows = []
         for peak in point["peaks"]:
-            ratio = shown(None) if peak["shaft_ratio"] is None else escape(f"{peak['shaft_ratio']:.2f} × shaft")
+            ratio = shown(None) if peak["shaft_ratio"] is None else f"{peak['shaft_ratio']:.2f} × shaft"
             rows.append([shown(peak["frequency_hz"], 1), shown(peak["level_db"], 1), ratio])
-        parts.append(f"<p class=\"small\">The strongest other peaks of the {escape(point['peaks_position'])} "
-                     f"microphone's spectrum, loudest first: each a band standing {PEAK_ABOVE_FLOOR_DB:g} dB or more "
-                     "above the floor around it, the median of the bands within a sixth of an octave either side, "
-                     "none within a listed tone's reach, and none within a louder peak's, as a tone spread by a "
-                     "wandering speed is one peak.</p>")
-        parts.append(table_html(["Frequency (Hz)", "Level (dB)", "Against the shaft"], rows, numeric=(0, 1, 2)))
-    return "".join(parts)
+        parts.append(f"The strongest other peaks of the {point['peaks_position']} microphone's spectrum, loudest "
+                     f"first: each a band standing {PEAK_ABOVE_FLOOR_DB:g} dB or more above the floor around it, the "
+                     "median of the bands within a sixth of an octave either side, none within a listed tone's reach, "
+                     "and none within a louder peak's, as a tone spread by a wandering speed is one peak.")
+        parts.append(table_markdown("The strongest other peaks", ["Frequency (Hz)", "Level (dB)", "Against the shaft"],
+                                    rows, numeric=(0, 1, 2)))
+    return "\n\n".join(parts)
 
 
-def noise_map_html(experiment, noise, counter):
-    """**The noise across the run** (analysis.md, "Acoustics"): one chart per microphone with
-    recordings, on one colour scale; a line when no microphone has one."""
+def noise_map_markdown(experiment, noise, charts):
+    """**The noise across the run** (analysis.md, "Acoustics"), in Markdown: one chart per microphone
+    with recordings, on one colour scale, drawn into `charts`; a line when no microphone has one."""
     if not noise["positions"]:
-        return ("<p class=\"small\"><strong>No noise across the run:</strong> no microphone has a recording at any "
-                "window.</p>")
+        return "**No noise across the run:** no microphone has a recording at any window."
     boundaries = map_scale(noise)
     count = len(noise["columns"])
     marked = any(column["marks"] for column in noise["columns"])
-    parts = ["<h3>The noise across the run</h3>"]
+    parts = ["### The noise across the run"]
     words = (f"Every recorded window in the order measured, {count} in all, one column each: the silence, each dwell, "
              "an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of "
              "each 1/24-octave band is the greatest of the bands of the window's spectrum that fall in it, from the "
@@ -6164,9 +6459,8 @@ def noise_map_html(experiment, noise, counter):
     elif marked:
         words += (" On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured speed, "
                   "from the bottom up; the shaft's alone without blades.")
-    parts.append(f"<p class=\"small\">{escape(words)}</p>")
+    parts.append(words)
     for position in noise["positions"]:
-        counter[0] += 1
         title = f"The {position} microphone's noise across the run"
         if experiment.dry_run:
             title = "Dry run: " + title[0].lower() + title[1:]
@@ -6179,41 +6473,56 @@ def noise_map_html(experiment, noise, counter):
             blank.append(f"{noise['short'][position]} too short for a spectrum, fewer than 16 samples")
         caption = "1 window" if count == 1 else f"{count} windows"
         if blank:
-            caption += "; blank, in the page's background: " + ", ".join(blank)
-        parts.append(figure_html(title, caption + ".", noise_map_chart(noise, position, boundaries, counter[0])))
-    return "".join(parts)
+            # The chart's own background: its file is opaque, whatever page shows it.
+            caption += "; blank, in the chart's background: " + ", ".join(blank)
+        link = charts.add(experiment.id, f"noise_map_{position}",
+                          noise_map_chart(noise, position, boundaries, charts.format))
+        parts.append(figure_markdown(title, caption + ".", link))
+    return "\n\n".join(parts)
 
 
-def experiment_html(experiment, outcome, summary, base_experiment, counter):
-    """**One experiment's section**: what it is, its checks, its charts and its tables."""
-    parts = [f"<section class=\"experiment\" id=\"{escape(experiment.id)}\">"]
-    parts.append(f"<h2>{escape(experiment.id)}</h2>")
+def experiment_markdown(experiment, outcome, summary, base_experiment, charts, heading=None):
+    """**One experiment's section**, in Markdown: its heading, its banners and its facts, its
+    checks, its charts, drawn into `charts`, and its tables. `heading` is the experiment's
+    ([`experiment_headings`]); without it, the experiment's as the report's only one."""
+    if heading is None:
+        heading = experiment_headings([experiment.id])[0]
+    heading_text, _, named = heading
+    parts = [f"## {heading_text}"]
+    if not named:
+        # The heading is the experiment's place in the report: its id, which could not be the
+        # heading, comes under it.
+        parts.append(literal(experiment.id))
+    # The banners, each a quote that begins with its word in bold.
     if experiment.dry_run:
-        parts.append(f"<p class=\"banner dry\"><strong>Dry run:</strong> {escape(DRY_RUN_WORDS)} "
-                     f"<span class=\"marks\">Marked by: {escape('; '.join(experiment.dry_run_marks))}.</span></p>")
+        marks = "; ".join(literal(mark) for mark in experiment.dry_run_marks)
+        parts.append(f"> **Dry run:** {DRY_RUN_WORDS}\n>\n> Marked by: {marks}.")
     # The room, as the analyzer found it: an outcome from an analysis that failed has none.
     room = outcome.get("room") or {"silences": 0, "positions": {}, "changed": []}
     if room["changed"]:
-        parts.append(f"<p class=\"banner room\"><strong>The room changed:</strong> between the silence and the silence "
-                     f"after, {escape(change_words(room))}. Its floor, their energy mean, held at neither end: "
-                     "equipment started or stopped nearby?</p>")
+        parts.append(f"> **The room changed:** between the silence and the silence after, {change_words(room)}. Its "
+                     "floor, their energy mean, held at neither end: equipment started or stopped nearby?")
     sweep = experiment.config.get("sweep") if isinstance(experiment.config.get("sweep"), dict) else {}
     dwell = f"{sweep.get('dwell_s')} s" if sweep.get("dwell_s") is not None else None
-    facts = [("Kind", experiment.kind), ("Name", experiment.name), ("Propeller", experiment.propeller),
-             ("State", experiment.state), ("Firmware", experiment.firmware),
-             ("Started", experiment.config.get("started")), ("Sweeps", sweep.get("sweeps")), ("Dwell", dwell),
-             ("Description", experiment.config.get("description")), ("Where", experiment.where)]
+    # Each fact config.json or the folder gives, literal.
+    facts = [("Kind", literal(experiment.kind)), ("Name", literal(experiment.name)),
+             ("Propeller", literal(experiment.propeller)), ("State", literal(experiment.state)),
+             ("Firmware", literal(experiment.firmware)), ("Started", literal(experiment.config.get("started"))),
+             ("Sweeps", literal(sweep.get("sweeps"))), ("Dwell", literal(dwell)),
+             ("Description", literal(experiment.config.get("description"))), ("Where", literal(experiment.where))]
     sensors = []
     calibrated = experiment.parameter("counts_per_gram")
     sensors.append("cell: " + ("calibrated" if calibrated else "no thrust (not calibrated or absent)"))
     wake_sensor = experiment.config.get("wake_sensor")
-    sensors.append("wake: " + (str(wake_sensor) if wake_sensor else "none"))
+    sensors.append("wake: " + (literal(wake_sensor) if wake_sensor else "none"))
     sensors.append("vibration: " + ("yes" if experiment.config.get("vibration_sensor") else "none"))
-    # The positions recorded: the design's `microphones` member, else the parameter.
+    # The positions recorded: the design's `microphones` member, else the parameter; none, said so,
+    # as the wake and the vibration are, where the list is empty.
     recorded = experiment.config.get("microphones")
     if not isinstance(recorded, list):
         recorded = str(experiment.parameters.get("microphones", "?")).split(",")
-    sensors.append("microphones: " + ", ".join(str(position) for position in recorded))
+    microphones = ", ".join(str(position) for position in recorded)
+    sensors.append("microphones: " + (literal(microphones) if microphones else "none"))
     facts.append(("Sensors", "; ".join(sensors)))
     # The head's numbers, the supply and the limits at the experiment's voltage, from config.json alone.
     head = head_numbers(experiment)
@@ -6227,17 +6536,18 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
         facts.append(("Listen before Start", listen_words(listened)))
     fit = kv_fit(experiment)
     if fit is not None:
-        facts.append(("kv measured", kv_words(fit)))
+        # Its words name the kv the baseline ran with, as config.json gives its source: literal.
+        facts.append(("kv measured", literal(kv_words(fit))))
     if experiment.base:
         present = summary["base_present"]
-        facts.append(("Base", f"{experiment.base} (from {experiment.base_source}; "
+        # The option in a code span, as the footer's are: a typographer would make its `--` a dash.
+        # base_source itself stays as it is, since experiments.csv and analysis.json carry it.
+        source = experiment.base_source
+        if source == "--base":
+            source = literal(source)
+        facts.append(("Base", f"{literal(experiment.base)} (from {source}; "
                               + ("drawn in grey)" if present else "not among the inputs: not drawn)")))
-    parts.append("<dl class=\"facts\">")
-    for name, value in facts:
-        if value is None or value == "":
-            continue
-        parts.append(f"<dt>{escape(name)}</dt><dd>{escape(value)}</dd>")
-    parts.append("</dl>")
+    parts.append(facts_markdown(facts))
 
     # The board's numbers.
     verdict = outcome.get("verdict")
@@ -6246,67 +6556,63 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
     unchecked = outcome.get("unchecked", 0)
     windows = (f"the telemetry means of {outcome.get('windows_worked_out', 0)} of {outcome.get('windows', 0)} "
                "windows worked out")
-    parts.append("<h3>The board's numbers</h3>")
+    parts.append("### The board's numbers")
     if verdict == "passed":
-        parts.append(f"<p class=\"status good\"><span aria-hidden=\"true\">✓</span> <strong>Trusted.</strong> "
-                     f"All {compared} numbers of points.csv the files can give agree with them: means within 0.01 % or "
-                     f"0.001 of their unit, levels within 0.01 dB; {escape(windows)}.</p>")
+        parts.append(f"✓ **Trusted.** All {compared} numbers of points.csv the files can give agree with them: means "
+                     f"within 0.01 % or 0.001 of their unit, levels within 0.01 dB; {windows}.")
     elif verdict == "failed":
-        parts.append(f"<p class=\"status bad\"><span aria-hidden=\"true\">✗</span> <strong>{len(disagreements)} of "
-                     f"{compared} numbers disagree</strong> with what the files give:</p>")
-        parts.append(list_html([describe(entry) for entry in disagreements]))
+        parts.append(f"✗ **{len(disagreements)} of {compared} numbers disagree** with what the files give:")
+        parts.append(list_markdown([describe(entry) for entry in disagreements]))
     elif verdict == "partly checked":
-        parts.append(f"<p class=\"status partial\"><span aria-hidden=\"true\">◐</span> <strong>Partly checked, not "
-                     f"trusted.</strong> The {compared} numbers compared agree, but {unchecked} the files should give "
-                     f"could not be worked out; {escape(windows)}. Why:</p>")
+        parts.append(f"◐ **Partly checked, not trusted.** The {compared} numbers compared agree, but {unchecked} the "
+                     f"files should give could not be worked out; {windows}. Why:")
     else:
-        parts.append("<p class=\"status none\"><strong>Not run:</strong> no number of points.csv could be compared "
-                     "with the files.</p>")
+        parts.append("**Not run:** no number of points.csv could be compared with the files.")
     reasons = outcome.get("not_checked", [])
     if reasons and verdict in ("partly checked", "not run"):
-        parts.append(list_html(reasons))
+        parts.append(list_markdown(reasons))
     elif reasons:
-        parts.append("<p class=\"small\">Not checked: " + escape("; ".join(reasons)) + ".</p>")
+        parts.append("Not checked: " + "; ".join(literal(reason) for reason in reasons) + ".")
     both_empty = outcome.get("both_empty", 0)
-    parts.append("<p class=\"small\">" + (f"{both_empty} cells are empty in points.csv and in the files alike, a part "
-                                          "that was missing: consistent, and not counted as numbers compared. "
-                                          if both_empty else "") +
-                 "The room's air and the watch's columns are in no other file, so are never checked.</p>")
-    parts.append(results_html(outcome.get("results")))
-    parts.append("<h3>Files</h3>")
+    parts.append((f"{both_empty} cells are empty in points.csv and in the files alike, a part that was missing: "
+                  "consistent, and not counted as numbers compared. " if both_empty else "")
+                 + "The room's air and the watch's columns are in no other file, so are never checked.")
+    parts.append(results_markdown(outcome.get("results")))
+    parts.append("### Files")
     if experiment.problems:
-        parts.append(f"<p class=\"status bad\"><span aria-hidden=\"true\">✗</span> "
-                     f"<strong>{len(experiment.problems)} problem(s)</strong> with the folder's files:</p>")
-        parts.append(list_html(experiment.problems))
+        parts.append(f"✗ **{len(experiment.problems)} problem(s)** with the folder's files:")
+        parts.append(list_markdown(experiment.problems))
     else:
-        parts.append(f"<p class=\"status good\"><span aria-hidden=\"true\">✓</span> {len(experiment.names)} files; "
-                     "index.csv names every recording present and each one it names is there.</p>")
+        parts.append(f"✓ {len(experiment.names)} files; index.csv names every recording present and each one it names "
+                     "is there.")
     if experiment.notes:
-        parts.append("<ul class=\"notes\">" + "".join(f"<li>{escape(note)}</li>" for note in experiment.notes) + "</ul>")
+        # Named, as nothing else would tell them from the problems above them.
+        parts.append("**Notes:**")
+        parts.append(list_markdown(experiment.notes, bullet="*"))
     telemetry = experiment.telemetry
     if telemetry.count:
         boots = len(telemetry.segments)
-        parts.append(f"<p class=\"small\">telemetry.csv: {telemetry.count} lines over {telemetry.seconds():.1f} s"
+        parts.append(f"telemetry.csv: {telemetry.count} lines over {telemetry.seconds():.1f} s"
                      + (f" in {boots} runs, split where its clock went back at a boot" if boots > 1 else "")
                      + f", {telemetry.dropped_lines()} dropped. Microphone offsets: "
-                     f"{escape(experiment.offsets_source)}.</p>")
+                     f"{literal(experiment.offsets_source)}.")
 
     # The charts.
-    charts = experiment_charts(experiment, base_experiment, counter)
-    if charts:
-        parts.append("<h3>Against speed</h3>")
-        for title, caption, svg in charts:
-            parts.append(figure_html(title, caption, svg))
+    drawn = experiment_charts(experiment, base_experiment, charts)
+    if drawn:
+        parts.append("### Against speed")
+        for title, caption, link in drawn:
+            parts.append(figure_markdown(title, caption, link))
     else:
-        parts.append("<p class=\"small\">No dwell with a speed: nothing to draw.</p>")
+        parts.append("No dwell with a speed: nothing to draw.")
     # The deltas against the base, under the charts that draw it in grey.
-    parts.append(deltas_html(experiment, base_experiment))
+    parts.append(deltas_markdown(experiment, base_experiment))
     # The acoustics, as analyze() found them; an outcome made without them, or one whose acoustics
     # failed, which is among the problems, draws neither.
     if "loudest_point" in outcome:
-        parts.append(loudest_point_html(experiment, outcome["loudest_point"], counter))
+        parts.append(loudest_point_markdown(experiment, outcome["loudest_point"], charts))
     if "noise_map" in outcome:
-        parts.append(noise_map_html(experiment, outcome["noise_map"], counter))
+        parts.append(noise_map_markdown(experiment, outcome["noise_map"], charts))
 
     # The dwells' table: the analyzer's values.
     positions = [position for position in POSITIONS
@@ -6323,7 +6629,8 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
     for row in experiment.rows:
         if row.kind == "zero_before" or row.kind == "zero_turn" or row.kind == "zero_after":
             continue
-        line = [escape(row.label), shown(chart_value(row, "rpm", experiment), 1),
+        # A window's name and its flags hold points.csv's words: literal.
+        line = [literal(row.label, in_table=True), shown(chart_value(row, "rpm", experiment), 1),
                 shown(chart_value(row, "thrust_g", experiment), 3), shown(chart_value(row, "power_w", experiment), 3),
                 # The power less idle for a dwell alone: the caption takes it from the zero line,
                 # which runs through dwells only.
@@ -6331,15 +6638,16 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
                 shown(chart_value(row, "current_a", experiment), 4),
                 shown(chart_value(row, "supply_v", experiment), 4), shown(row.derived.get("grams_per_watt"), 3)]
         line += [shown(chart_value(row, f"sound_{position}_dba", experiment), 2) for position in positions]
-        line += [shown(chart_value(row, "esc_temperature_c", experiment), 1), escape(", ".join(row.flags)),
-                 check_cell(disagreeing.get(row.number))]
+        line += [shown(chart_value(row, "esc_temperature_c", experiment), 1),
+                 literal(", ".join(row.flags), in_table=True), check_cell(disagreeing.get(row.number))]
         rows.append(line)
     if rows:
-        parts.append("<h3>The dwells and the silences</h3>")
-        parts.append("<p class=\"small\">The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is "
-                     "points.csv's, simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W "
-                     "the one over the other, where that power is above zero.</p>")
-        parts.append(table_html(header, rows, numeric=tuple(range(1, 8 + len(positions) + 1))))
+        parts.append("### The dwells and the silences")
+        parts.append("The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, "
+                     "simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over "
+                     "the other, where that power is above zero.")
+        parts.append(table_markdown("The dwells and the silences", header, rows,
+                                    numeric=tuple(range(1, 8 + len(positions) + 1))))
     if room["positions"]:
         room_rows = []
         for position in POSITIONS:
@@ -6352,37 +6660,37 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
                 shown_change = shown(None)
                 changed = shown(None)
             elif levels["changed"]:
-                shown_change = escape(f"{change:+.2f}")
-                changed = "<strong>yes</strong>"
+                shown_change = f"{change:+.2f}"
+                changed = "**yes**"
             else:
-                shown_change = escape(f"{change:+.2f}")
+                shown_change = f"{change:+.2f}"
                 changed = "no"
-            room_rows.append([escape(position), shown(levels["before_db"], 2), shown(levels["after_db"], 2),
-                              shown_change, shown(levels["floor_db"], 2), changed])
-        parts.append("<h3>The room</h3>")
-        parts.append("<p class=\"small\">Each microphone's A-weighted level in the silence before the sweeps and in "
-                     "the silence after them, from the WAV files, less the position's offset; the floor is their "
-                     f"energy mean, or one silence's level alone, and more than {ROOM_CHANGE_DB:g} dB between them is "
-                     "a change.</p>")
-        parts.append(table_html(["Microphone", "The silence dB(A)", "The silence after dB(A)", "Change (dB)",
-                                 "Floor dB(A)", "Changed"], room_rows, numeric=(1, 2, 3, 4)))
+            room_rows.append([position, shown(levels["before_db"], 2), shown(levels["after_db"], 2), shown_change,
+                              shown(levels["floor_db"], 2), changed])
+        parts.append("### The room")
+        parts.append("Each microphone's A-weighted level in the silence before the sweeps and in the silence after them, "
+                     "from the WAV files, less the position's offset; the floor is their energy mean, or one silence's "
+                     f"level alone, and more than {ROOM_CHANGE_DB:g} dB between them is a change.")
+        parts.append(table_markdown("The room", ["Microphone", "The silence dB(A)", "The silence after dB(A)",
+                                                 "Change (dB)", "Floor dB(A)", "Changed"], room_rows,
+                                    numeric=(1, 2, 3, 4)))
     zero_rows = []
     counts_per_gram = experiment.parameter("counts_per_gram")
     for row in experiment.rows:
         if not row.kind.startswith("zero"):
             continue
         thrust = row.recomputed.get("thrust_g")
-        zero_rows.append([escape(row.label), shown(row.recomputed.get("cell_mean"), 1),
+        zero_rows.append([literal(row.label, in_table=True), shown(row.recomputed.get("cell_mean"), 1),
                           shown(thrust if isinstance(thrust, float) else None, 4),
                           shown(row.recomputed.get("current_a"), 4), shown(row.recomputed.get("wake_pa"), 3),
-                          escape(", ".join(row.flags)), check_cell(disagreeing.get(row.number))])
+                          literal(", ".join(row.flags), in_table=True), check_cell(disagreeing.get(row.number))])
     if zero_rows:
-        parts.append("<h3>The zeros</h3>")
-        parts.append("<p class=\"small\">Each zero's cell mean, its drift since the zero before" +
-                     ("" if counts_per_gram else " (no calibration: no drift in grams)") +
-                     ", the armed ESC's idle current and the wake's pressure at rest.</p>")
+        parts.append("### The zeros")
+        parts.append("Each zero's cell mean, its drift since the zero before"
+                     + ("" if counts_per_gram else " (no calibration: no drift in grams)")
+                     + ", the armed ESC's idle current and the wake's pressure at rest.")
         zero_header = ["Zero", "Cell mean (counts)", "Drift (g)", "Idle current (A)", "Wake (Pa)", "Flags", "Check"]
-        parts.append(table_html(zero_header, zero_rows, numeric=(1, 2, 3, 4)))
+        parts.append(table_markdown("The zeros", zero_header, zero_rows, numeric=(1, 2, 3, 4)))
     # Events worth reading: stops, warnings, notes, boots and the run's own events. config.json's
     # clock dates the first boot only: a later boot's times are its own uptime.
     shown_kinds = ("stop", "warning", "note", "boot")
@@ -6400,12 +6708,13 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
                 moment = wall_time(experiment.config, time_us)
             else:
                 moment = f"boot {boot}, {time_us / 1e6:.1f} s" if time_us is not None else f"boot {boot}"
-            event_rows.append([escape(moment), escape(kind), escape(event.get("client", "")), escape(text)])
+            event_rows.append([moment, literal(kind, in_table=True), literal(event.get("client", ""), in_table=True),
+                               literal(text, in_table=True)])
     if event_rows:
-        parts.append("<h3>Events</h3>")
-        parts.append(table_html(["Time", "Kind", "Client", "Text"], event_rows))
-    parts.append("</section>")
-    return "".join(parts)
+        parts.append("### Events")
+        parts.append(table_markdown("Events", ["Time", "Kind", "Client", "Text"], event_rows))
+    # A part with nothing to say, a report's or the deltas' without one, is left out.
+    return "\n\n".join(part for part in parts if part)
 
 
 def results_summary_words(results):
@@ -6418,200 +6727,151 @@ def results_summary_words(results):
     return f"{words}, {results['compared']} members compared"
 
 
-def results_html(results):
-    """**The board's report, checked**: results.json's verdict and its disagreements; nothing when
-    the folder holds no results.json."""
+def results_markdown(results):
+    """**The board's report, checked**, in Markdown: results.json's verdict and its disagreements;
+    nothing when the folder holds no results.json."""
     if results is None:
         return ""
-    parts = ["<h3>The board's report</h3>"]
+    parts = ["### The board's report"]
     verdict = results["verdict"]
     compared = results["compared"]
     if results.get("refused"):
-        parts.append(f"<p class=\"status none\"><strong>Not compared:</strong> {escape(results['refused'])}.</p>")
+        # Why it was not compared, which may quote results.json's own format: literal.
+        parts.append(f"**Not compared:** {literal(results['refused'])}.")
     elif verdict == "passed":
-        parts.append(f"<p class=\"status good\"><span aria-hidden=\"true\">✓</span> <strong>results.json agrees.</strong> "
-                     f"All {compared} of its members compared agree with the analyzer's own working of the same "
-                     "points.csv, config.json, events.csv and files: counts, words and copied numbers equal, worked-out "
-                     "numbers within half a unit in the sixth significant digit it printed.</p>")
+        parts.append(f"✓ **results.json agrees.** All {compared} of its members compared agree with the analyzer's own "
+                     "working of the same points.csv, config.json, events.csv and files: counts, words and copied "
+                     "numbers equal, worked-out numbers within half a unit in the sixth significant digit it printed.")
     elif verdict == "failed":
-        parts.append(f"<p class=\"status bad\"><span aria-hidden=\"true\">✗</span> <strong>{len(results['disagreements'])} "
-                     f"of {compared} members of results.json disagree</strong> with the analyzer's own working of the "
-                     "same files:</p>")
-        parts.append(list_html([results_words(entry) for entry in results["disagreements"]]))
+        parts.append(f"✗ **{len(results['disagreements'])} of {compared} members of results.json disagree** with the "
+                     "analyzer's own working of the same files:")
+        parts.append(list_markdown([results_words(entry) for entry in results["disagreements"]]))
     else:
-        parts.append("<p class=\"status none\"><strong>Not run:</strong> no member of results.json could be "
-                     "compared.</p>")
-    return "".join(parts)
+        parts.append("**Not run:** no member of results.json could be compared.")
+    return "\n\n".join(parts)
 
 
-def loose_html(analysis, counter):
-    """The loose recordings: their levels, and each one's spectrum."""
+def loose_markdown(analysis, charts):
+    """**The loose recordings**, in Markdown: their levels, and each one's spectrum, drawn into
+    `charts`; nothing without one."""
     if not analysis.recordings:
         return ""
-    parts = ["<section class=\"experiment\" id=\"recordings\"><h2>Loose recordings</h2>",
-             "<p class=\"small\">Levels at the INMP441's nominal sensitivity, no position's offset taken off: "
-             "a loose file names no calibration.</p>"]
+    parts = ["## Loose recordings",
+             "Levels at the INMP441's nominal sensitivity, no position's offset taken off: a loose file names no "
+             "calibration."]
     rows = []
     for record in analysis.recordings:
-        rows.append([escape(record.get("file")), shown(record.get("seconds"), 2), shown(record.get("rate_hz")),
-                     shown(record.get("bits")), shown(record.get("channels")), shown(record.get("a_weighted_db"), 2),
-                     shown(record.get("unweighted_db"), 2), shown(record.get("peak_dbfs"), 1),
-                     escape("; ".join(record.get("notes", [])))])
-    parts.append(table_html(["File", "Seconds", "Rate (Hz)", "Bits", "Channels", "A-weighted (dB)", "Unweighted (dB)",
-                             "Peak (dBFS)", "Notes"], rows, numeric=(1, 2, 3, 4, 5, 6, 7)))
+        rows.append([literal(record.get("file"), in_table=True), shown(record.get("seconds"), 2),
+                     shown(record.get("rate_hz")), shown(record.get("bits")), shown(record.get("channels")),
+                     shown(record.get("a_weighted_db"), 2), shown(record.get("unweighted_db"), 2),
+                     shown(record.get("peak_dbfs"), 1), literal("; ".join(record.get("notes", [])), in_table=True)])
+    parts.append(table_markdown("Loose recordings", ["File", "Seconds", "Rate (Hz)", "Bits", "Channels",
+                                                     "A-weighted (dB)", "Unweighted (dB)", "Peak (dBFS)", "Notes"],
+                                rows, numeric=(1, 2, 3, 4, 5, 6, 7)))
     # The vibration files on their own: each axis's mean, gravity's share, says how the sensor lies
     # (z near +1 g, x and y near 0 as mounted), and its RMS less that mean how much the stand shook.
     vibration_rows = []
     for record in analysis.recordings:
         if record.get("kind") == "vibration":
-            vibration_rows.append([escape(record.get("file")), shown(record.get("header_rate_hz")),
+            vibration_rows.append([literal(record.get("file"), in_table=True), shown(record.get("header_rate_hz")),
                                    shown(record.get("vibration_lost")),
                                    shown(record.get("vibration_x_mean_g"), 3), shown(record.get("vibration_y_mean_g"), 3),
                                    shown(record.get("vibration_z_mean_g"), 3), shown(record.get("vibration_x_mg"), 2),
                                    shown(record.get("vibration_y_mg"), 2), shown(record.get("vibration_z_mg"), 2)])
     if vibration_rows:
-        parts.append("<p class=\"small\">The vibration files: each axis's mean in g, gravity's share, which says how "
-                     "the sensor lies, and its RMS less that mean in mg.</p>")
-        parts.append(table_html(["File", "Rate (Hz)", "Lost", "Mean x (g)", "Mean y (g)", "Mean z (g)", "RMS x (mg)",
-                                 "RMS y (mg)", "RMS z (mg)"], vibration_rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8)))
+        parts.append("The vibration files: each axis's mean in g, gravity's share, which says how the sensor lies, and "
+                     "its RMS less that mean in mg.")
+        parts.append(table_markdown("The vibration files", ["File", "Rate (Hz)", "Lost", "Mean x (g)", "Mean y (g)",
+                                                            "Mean z (g)", "RMS x (mg)", "RMS y (mg)", "RMS z (mg)"],
+                                    vibration_rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8)))
     for record in analysis.recordings:
+        # Each chart's title the file's name, a text from the input.
         if "spectrum" in record and len(record["spectrum"]["frequencies_hz"]):
-            counter[0] += 1
             spectrum = record["spectrum"]
-            svg = spectrum_chart(spectrum["frequencies_hz"], spectrum["levels_db"], counter[0], "Level per band (dB SPL)")
+            content = spectrum_chart(spectrum["frequencies_hz"], spectrum["levels_db"], charts.format,
+                                     "Level per band (dB SPL)")
+            link = charts.add(None, "spectrum", content)
             caption = (f"Welch's method, 4,096-sample Hann windows overlapping by half: the level in each band of "
                        f"{record['rate_hz'] / 4096.0:.1f} Hz.")
-            parts.append(figure_html(record.get("name"), caption, svg))
+            parts.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
         if record.get("vibration_spectra"):
             spectra = record["vibration_spectra"]
             names = [name for name in ("x", "y", "z") if name in spectra]
             if names:
-                counter[0] += 1
                 first = spectra[names[0]]
                 more = []
                 for position, name in enumerate(names[1:], start=1):
                     more.append((spectra[name][0], spectra[name][1], SERIES[position], name))
-                svg = spectrum_chart(first[0], first[1], counter[0], "Amplitude (mg RMS)", names[0], more)
+                content = spectrum_chart(first[0], first[1], charts.format, "Amplitude (mg RMS)", names[0], more)
+                link = charts.add(None, "vibration_spectra", content)
                 caption = (f"Each axis's spectrum, 2,048-sample Hann windows; {record.get('vibration_lost', 0)} "
                            "sample(s) lost.")
-                parts.append(figure_html(record.get("name"), caption, svg))
-    parts.append("</section>")
-    return "".join(parts)
+                parts.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
+    return "\n\n".join(parts)
 
 
-STYLE = """
-:root { color-scheme: light; --surface: #fcfcfb; --page: #f9f9f7; --ink: #0b0b0b; --ink-secondary: #52514e;
-  --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7; --good: #006300; --bad: #d03b3b; --warning: #fab219;
-  --partial: #8a5a00; --border: rgba(11, 11, 11, 0.10);
-  SERIES_LIGHT }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --surface: #1a1a19;
-  --page: #0d0d0d; --ink: #f0efec; --ink-secondary: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --axis: #383835;
-  --good: #0ca30c; --bad: #e66767; --partial: #fab219; --border: rgba(255, 255, 255, 0.10);
-  SERIES_DARK } }
-:root[data-theme="dark"] { color-scheme: dark; --surface: #1a1a19; --page: #0d0d0d; --ink: #f0efec;
-  --ink-secondary: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --axis: #383835; --good: #0ca30c; --bad: #e66767;
-  --partial: #fab219; --border: rgba(255, 255, 255, 0.10);
-  SERIES_DARK }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
-h1 { font-size: 26px; margin: 0 0 4px; } h2 { font-size: 20px; margin: 0 0 8px; overflow-wrap: anywhere; }
-h3 { font-size: 16px; margin: 24px 0 8px; }
-.lead, .small { color: var(--ink-secondary); } .small { font-size: 13px; }
-section.experiment, section.summary { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-  padding: 20px; margin: 20px 0; }
-.banner.dry, .banner.room { background: color-mix(in srgb, var(--warning) 22%, var(--surface));
-  border-left: 4px solid var(--warning); padding: 10px 12px; border-radius: 4px; }
-.banner .marks { display: block; color: var(--ink-secondary); font-size: 13px; }
-dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 8px 0; font-size: 14px; }
-dl.facts dt { color: var(--ink-secondary); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
-.status { padding: 8px 12px; border-radius: 4px; background: var(--page); }
-.good { color: var(--good); } .bad { color: var(--bad); }
-.status.good, .status.bad { color: var(--ink); }
-.status.good span { color: var(--good); } .status.bad span { color: var(--bad); }
-.partial { color: var(--partial); } .status.partial { color: var(--ink); } .status.partial span { color: var(--partial); }
-ul.findings li, ul.notes li { overflow-wrap: anywhere; } ul.notes { color: var(--ink-secondary); font-size: 13px; }
-figure { margin: 16px 0; } figcaption { font-size: 14px; color: var(--ink-secondary); margin-bottom: 6px; }
-figcaption strong { color: var(--ink); }
-svg.chart { width: 100%; height: auto; display: block; }
-.table { overflow-x: auto; } table { border-collapse: collapse; font-size: 13px; width: 100%; }
-th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
-th { color: var(--ink-secondary); font-weight: 600; }
-td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.none { color: var(--muted); }
-footer { color: var(--ink-secondary); font-size: 13px; }
-"""
-
-
-def series_tokens(colours):
-    """The sweeps' colours as the page's tokens, from the one copy of the palette above."""
-    return " ".join(f"--series-{slot}: {colour};" for slot, colour in enumerate(colours, start=1))
-
-
-def style_sheet():
-    """The page's style, its series tokens filled in for light and for dark."""
-    return STYLE.replace("SERIES_LIGHT", series_tokens(SERIES)).replace("SERIES_DARK", series_tokens(SERIES_DARK))
-
-
-def report_html(analysis, summaries):
-    """**report.html**: one page, opened offline, every chart inline."""
-    counter = [0]
+def report_markdown(analysis, summaries, charts):
+    """**report.md** (doc/analysis.md, "The analyzer"): GitHub-flavoured Markdown, CommonMark with
+    its pipe tables, which reads as plain text in a terminal too. In order: the title and the lead,
+    the inputs' problems, the experiments table, each linked to its section, each experiment's
+    section, the loose recordings and the footer; headings `#` for the title, `##` for the summary's
+    parts and each experiment, `###` for an experiment's parts. Every text from an input literal
+    ([`literal`]); every chart drawn into `charts` ([`Charts`]), a file of its own, which report.md
+    links. Each part a paragraph, a list or a table, a blank line between them; every line ends with
+    a newline and none with a space, as two spaces at a line's end would break the line."""
     by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
-    parts = ["<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
-             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-             "<title>Propeller analysis</title>", f"<style>{style_sheet()}</style></head><body><main>",
-             "<h1>Propeller analysis</h1>",
-             f"<p class=\"lead\">propeller_prober's analyzer {escape(VERSION)}, a first cut, made {escape(analysis.made)}: "
-             f"{len(analysis.experiments)} experiment(s) and {len(analysis.recordings)} loose recording(s) from "
-             f"{escape(', '.join(analysis.inputs))}.</p>"]
+    headings = experiment_headings([experiment.id for experiment, _ in analysis.experiments])
+    inputs = ", ".join(literal(path) for path in analysis.inputs)
+    parts = ["# Propeller analysis",
+             f"propeller_prober's analyzer {VERSION}, a first cut, made {analysis.made}: {len(analysis.experiments)} "
+             f"experiment(s) and {len(analysis.recordings)} loose recording(s) from {inputs}."]
     if analysis.problems:
-        parts.append("<section class=\"summary\"><h3>Inputs</h3><ul class=\"findings\">" +
-                     "".join(f"<li>{escape(problem)}</li>" for problem in analysis.problems) + "</ul></section>")
+        parts.append("## Inputs")
+        parts.append(list_markdown(analysis.problems))
     if summaries:
         rows = []
-        for summary in summaries:
-            words = {"passed": "<span class=\"good\">✓ trusted</span>",
-                     "failed": f"<span class=\"bad\">✗ {summary['disagreements']} disagree</span>",
-                     "partly checked": f"<span class=\"partial\">◐ partly checked</span>, "
-                                       f"{summary['windows_worked_out']} of {summary['windows']} windows"}
+        for summary, (_, anchor, _) in zip(summaries, headings):
+            words = {"passed": "✓ trusted",
+                     "failed": f"✗ {summary['disagreements']} disagree",
+                     "partly checked": f"◐ partly checked, {summary['windows_worked_out']} of {summary['windows']} "
+                                       "windows"}
             check = words.get(summary["check"], "not run")
             # The board's report: its own verdict, a dash when the folder holds no results.json.
-            report_words = {"passed": "<span class=\"good\">✓ agrees</span>",
-                            "failed": "<span class=\"bad\">✗ disagrees</span>",
-                            "not run": "not compared"}
+            report_words = {"passed": "✓ agrees", "failed": "✗ disagrees", "not run": "not compared"}
             report = report_words.get(summary["results_json"], "—")
-            files = ("<span class=\"good\">✓</span>" if not summary["file_problems"]
-                     else f"<span class=\"bad\">✗ {summary['file_problems']}</span>")
-            rows.append([f"<a href=\"#{escape(summary['experiment'])}\">{escape(summary['experiment'])}</a>",
-                         escape(summary["kind"]), "<strong>dry run</strong>" if summary["dry_run"] else "no",
-                         escape(summary["state"]), check, report, files, room_column(summary),
+            files = "✓" if not summary["file_problems"] else f"✗ {summary['file_problems']}"
+            # Each experiment linked to its section by its heading's anchor.
+            rows.append([f"[{literal(summary['experiment'], in_table=True)}](#{anchor})",
+                         literal(summary["kind"], in_table=True), "**dry run**" if summary["dry_run"] else "no",
+                         literal(summary["state"], in_table=True), check, report, files, room_column(summary),
                          base_words(summary)])
-        parts.append("<section class=\"summary\"><h3>Experiments</h3>")
-        parts.append(table_html(["Experiment", "Kind", "Dry run", "State", "The board's numbers", "Its results.json",
-                                 "Files", "The room", "Base"], rows))
-        parts.append("</section>")
-    for (experiment, outcome), summary in zip(analysis.experiments, summaries):
-        parts.append(experiment_html(experiment, outcome, summary, base_of(experiment, by_id), counter))
-    parts.append(loose_html(analysis, counter))
+        parts.append("## Experiments")
+        parts.append(table_markdown("Experiments", ["Experiment", "Kind", "Dry run", "State", "The board's numbers",
+                                                    "Its results.json", "Files", "The room", "Base"], rows))
+    for (experiment, outcome), summary, heading in zip(analysis.experiments, summaries, headings):
+        parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading))
+    parts.append(loose_markdown(analysis, charts))
     zero_words = {"last": "against the last zero before each window (the engine's decision D2)",
-                  "line": "against the zero line, straight between the zeros either side (protocol.md, Steps)"}
-    parts.append("<footer><p>The check: a mean agrees within 0.01 % or 0.001 of its unit near zero, widened by half the last "
-                 "digit points.csv printed; a level within 0.01 dB (doc/analysis.md, \"The analyzer\"). points.csv's thrust, "
-                 f"idle draw and wake are held {escape(zero_words[analysis.settings.get('zero_rule', 'last')])}; the charts "
-                 "draw the zero line. Levels through the board's A-weighting, its filter given the file's first half second, "
-                 "turned about a quadratic fitted to its first millisecond, as the history no file holds. A window is "
-                 "worked out only from its own boot's lines, all of them there; one that cannot be is named as not "
-                 "checked, and leaves the check partly done, never trusted. The board's results.json, where a folder "
-                 "holds one, is held to the analyzer's own functions fed the numbers points.csv printed: a number within "
-                 "half a unit in the sixth significant digit it printed. g/W is thrust over the power less the ESC's "
-                 "idle draw, both from the zero line. This first cut sets each settled point against its base at equal "
-                 "speed, and gives the loudest point's spectra and tones against the base's dwell at equal speed and "
-                 "the noise across the run in 1/24-octave bands; it leaves out the other spectra and bands of the dwells, "
-                 "the orders and the synchronous average, the cepstrum, the comparisons at equal thrust and power, the "
-                 "targets (--thrust, --power) and the psychoacoustics of doc/analysis.md.</p></footer>")
-    parts.append("</main></body></html>\n")
-    return "".join(parts)
+                  "line": "against the zero line, straight between the zeros either side (`protocol.md`, Steps)"}
+    # The footer, under a rule.
+    parts.append("---")
+    parts.append("The check: a mean agrees within 0.01 % or 0.001 of its unit near zero, widened by half the last digit "
+                 "points.csv printed; a level within 0.01 dB (`doc/analysis.md`, \"The analyzer\"). points.csv's "
+                 f"thrust, idle draw and wake are held {zero_words[analysis.settings.get('zero_rule', 'last')]}; the "
+                 "charts draw the zero line. Levels through the board's A-weighting, its filter given the file's first "
+                 "half second, turned about a quadratic fitted to its first millisecond, as the history no file holds. "
+                 "A window is worked out only from its own boot's lines, all of them there; one that cannot be is "
+                 "named as not checked, and leaves the check partly done, never trusted. The board's results.json, "
+                 "where a folder holds one, is held to the analyzer's own functions fed the numbers points.csv "
+                 "printed: a number within half a unit in the sixth significant digit it printed. g/W is thrust over "
+                 "the power less the ESC's idle draw, both from the zero line. This first cut sets each settled point "
+                 "against its base at equal speed, and gives the loudest point's spectra and tones against the base's "
+                 "dwell at equal speed and the noise across the run in 1/24-octave bands; it leaves out the other "
+                 "spectra and bands of the dwells, the orders and the synchronous average, the cepstrum, the "
+                 "comparisons at equal thrust and power, the targets (`--thrust`, `--power`) and the psychoacoustics "
+                 "of `doc/analysis.md`.")
+    # A part with nothing to say is left out, and the file ends with its last line's newline.
+    return "\n\n".join(part for part in parts if part) + "\n"
 
 
 # --- the command line ---------------------------------------------------------------------------------
@@ -6644,11 +6904,11 @@ def same_place(first, second):
 
 def output_refusal(out, paths):
     """**Why the output folder cannot be used**, or None: it must not be an input, lie inside one or
-    hold one, as its points.csv and report.html have the board's own files' names, and an
-    experiment's folder written into would lose its points.csv; nor may it be a file. Each path is
-    taken real, its links followed, and compared by `same_place`, so that the same folder named in
-    another case on Windows or macOS is refused too; "inside" and "holds" walk the folders above
-    one path, comparing each with the other."""
+    hold one, as its points.csv has the board's own file's name, and an experiment's folder written
+    into would lose its points.csv; nor may it be a file, or hold a file where its charts' folder
+    goes ([`CHARTS_FOLDER`]). Each path is taken real, its links followed, and compared by
+    `same_place`, so that the same folder named in another case on Windows or macOS is refused too;
+    "inside" and "holds" walk the folders above one path, comparing each with the other."""
     out_real = os.path.realpath(out)
     for path in paths:
         real = os.path.realpath(path)
@@ -6665,6 +6925,12 @@ def output_refusal(out, paths):
     # nothing could be written into it, and the analysis would run to its end before saying so.
     if os.path.exists(out_real) and not os.path.isdir(out_real):
         return f"the output folder {out} is a file"
+    # So too a file where the charts' folder would go inside it, which write_outputs would meet only
+    # after the tables are written, leaving them beside an earlier run's report.md. lexists, as a
+    # link to nothing there is refused too: no folder can be made in its place either.
+    charts = os.path.join(out_real, CHARTS_FOLDER)
+    if os.path.lexists(charts) and not os.path.isdir(charts):
+        return f"the output folder {out} holds a file {CHARTS_FOLDER}, where the charts go"
     return None
 
 
@@ -6698,8 +6964,11 @@ def main(arguments=None):
                         help="points.csv's thrust, idle draw and wake against the last zero (the engine's decision "
                              "D2, the default) or protocol.md's zero line between the zeros either side")
     parser.add_argument("--out", default="analysis",
-                        help="the folder to write into (default: analysis); never an input's folder, one inside it or "
-                             "one holding it")
+                        help="the folder to write into (default: analysis): report.md, its charts in charts/, the CSV "
+                             "tables and analysis.json; never an input's folder, one inside it or one holding it")
+    parser.add_argument("--png", action="store_true",
+                        help="write each chart as a PNG file, 150 dots an inch, for a viewer that cannot show SVG; "
+                             "without it, each chart is an SVG file; either way in charts/, which report.md links")
     parser.add_argument("--quiet", action="store_true", help="print nothing but errors")
     options = parser.parse_args(arguments)
     refusal = output_refusal(options.out, options.inputs)
@@ -6712,8 +6981,9 @@ def main(arguments=None):
             print(problem, file=sys.stderr)
         print("nothing to analyze: no experiment and no WAV file in the inputs", file=sys.stderr)
         return EXIT_NOTHING
+    chart_format = PNG if options.png else SVG
     try:
-        written = write_outputs(analysis, options.out)
+        written, charts = write_outputs(analysis, options.out, chart_format)
     except OSError as error:
         # A file the folder holds that cannot be written: on Windows, one open in another program,
         # as a spreadsheet holds a CSV file. Said, not raised: the folder is then part this run's
@@ -6779,7 +7049,12 @@ def main(arguments=None):
             print(f"{record.get('file')}: {shown_level}")
         for problem in analysis.problems:
             print(problem)
-        print(f"wrote {', '.join(written)} into {options.out}")
+        # An earlier analyzer's report, which this one never writes: left as it is, and said so.
+        earlier = os.path.join(options.out, EARLIER_REPORT_FILE)
+        if os.path.exists(earlier):
+            print(f"{earlier}: an earlier analyzer's report, left as it was; this one's is {REPORT_FILE}")
+        print(f"wrote {', '.join(written)} into {options.out}, and {len(charts)} chart(s), "
+              f"{chart_format.upper()}, into {os.path.join(options.out, CHARTS_FOLDER)}")
     if failed:
         return EXIT_FAILED
     if partly:

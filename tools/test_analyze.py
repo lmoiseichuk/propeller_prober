@@ -30,11 +30,16 @@ base's dwell within 5 % of it at the base's own speed, the strongest other peaks
 floor around them, and the noise across the run, a column per recorded window, each band the loudest
 of the spectrum's in it, blank where a file is missing, unreadable or too short, marked at each
 dwell's tones, its charts read as drawn; their outputs never a NaN or an infinity, and the files
-written before the same to the byte with them or without; and both programs as they run on Windows
-and macOS: the same bytes with Windows' defaults for open(), printing on another code page, no text
-file in the system's own encoding, the output refused by another case of its name, no two names
-differing only in case, no `/` joined into a path by hand, and matplotlib's Agg backend. Each
-class makes its folders in a temporary folder of its own and removes it afterwards.
+written before the same to the byte with them or without; the report in Markdown, report.md, every
+text from an input in it literal, by its rule on the raw text, its charts each a file of its own in
+charts/, standalone SVG or PNG with --png, safely named, each linked once and an earlier run's
+never, a base's id drawn in their legends as it is, the same bytes from two runs, the experiments
+table's links the anchors GitHub and VS Code make of its headings, a long table folded, and an
+earlier report.html left as it was; and both programs as they run on Windows and macOS: the same
+bytes with Windows' defaults for open(), printing on another code page, no text file in the
+system's own encoding, the output refused by another case of its name, no two names differing only
+in case, no `/` joined into a path by hand, and matplotlib's Agg backend. Each class makes its
+folders in a temporary folder of its own and removes it afterwards.
 """
 import ast
 import builtins
@@ -48,16 +53,19 @@ import math
 import os
 import re
 import shutil
+import string
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 import wave
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest import mock
+from xml.etree import ElementTree
 
 import numpy
 from scipy import signal
@@ -67,6 +75,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 import analyze  # noqa: E402  (this folder's, loaded after the path is set)
 import fake_experiment  # noqa: E402
+from matplotlib import image as matplotlib_image  # noqa: E402  (after analyze has chosen Agg)
 
 #: The window the tests change a number in: sweep 1's up leg, its second point.
 SECOND_POINT = "sweep 1, up leg, point 2 (4000 RPM)"
@@ -213,6 +222,103 @@ def run_main(arguments):
         except SystemExit as leaving:
             status = leaving.code
     return status, printed.getvalue()
+
+
+def read_text(path):
+    """A text file, read in UTF-8, as the analyzer writes every one."""
+    with open(path, encoding="utf-8") as file:
+        return file.read()
+
+
+def report_of(folder):
+    """**The report in an output folder**: report.md's text."""
+    return read_text(os.path.join(folder, analyze.REPORT_FILE))
+
+
+def chart_files(folder):
+    """**The charts in an output folder's charts/**, {name: content}: an SVG's text, a PNG's bytes."""
+    charts = os.path.join(folder, analyze.CHARTS_FOLDER)
+    found = {}
+    for name in sorted(os.listdir(charts)):
+        with open(os.path.join(charts, name), "rb") as file:
+            data = file.read()
+        found[name] = data.decode("utf-8") if name.endswith(".svg") else data
+    return found
+
+
+def image_links(report):
+    """**Every image's link in report.md**, in order: the path after its `](`, `charts/` and all."""
+    return re.findall(r"!\[[^\n]*?\]\(([^()\s]+)\)", report)
+
+
+def section_of(report, heading):
+    """**A part of report.md**: from the line `heading` up to the next heading of its level or above."""
+    lines = report.split("\n")
+    level = len(heading) - len(heading.lstrip("#"))
+    start = lines.index(heading)
+    end = len(lines)
+    for number in range(start + 1, len(lines)):
+        found = re.match(r"(#+) ", lines[number])
+        if found is not None and len(found.group(1)) <= level:
+            end = number
+            break
+    return "\n".join(lines[start:end])
+
+
+def table_cells(line):
+    """**A table's row, its cells as written**: split at each `|` that no backslash escapes, as GitHub's
+    and VS Code's tables split one; the two outside the cells left out, each cell stripped."""
+    cells = re.split(r"(?<!\\)\|", line)
+    return [cell.strip() for cell in cells[1:-1]]
+
+
+def table_after(text, line):
+    """**The first table after the line `line`**: (its header's cells, its alignments, its rows' cells)."""
+    lines = text.split("\n")
+    number = lines.index(line) + 1
+    while not lines[number].startswith("|"):
+        number += 1
+    table = []
+    while number < len(lines) and lines[number].startswith("|"):
+        table.append(table_cells(lines[number]))
+        number += 1
+    return table[0], table[1], table[2:]
+
+
+def held_text(code_span, in_table=False):
+    """**The text a code span holds**, as a viewer shows it: its fences off, then the space at either
+    end when both have one and it is not all spaces, as CommonMark takes them off; in a table, each
+    `\\|` the `|` the table makes of it."""
+    fence = re.match("`+", code_span).group(0)
+    assert code_span.endswith(fence) and len(code_span) >= 2 * len(fence), code_span
+    text = code_span[len(fence):len(code_span) - len(fence)]
+    if text.startswith(" ") and text.endswith(" ") and text.strip(" ") != "":
+        text = text[1:-1]
+    if in_table:
+        text = text.replace("\\|", "|")
+    return text
+
+
+def outside_code_spans(text):
+    """**Markdown without its code spans**: each span, its fences and what it holds, taken out, as
+    CommonMark finds them -- a run of backticks closed by the next run as long, a backtick after a
+    backslash none -- so that what is left is what a viewer reads as Markdown."""
+    kept = []
+    position = 0
+    while True:
+        opening = re.compile(r"(?<!\\)`+").search(text, position)
+        if opening is None:
+            kept.append(text[position:])
+            return "".join(kept)
+        fence = opening.group(0)
+        closing = re.compile(r"(?<!`)" + fence + r"(?!`)").search(text, opening.end())
+        if closing is None:
+            # A run no run as long closes: backticks, as they are.
+            kept.append(text[position:opening.end()])
+            position = opening.end()
+            continue
+        kept.append(text[position:opening.start()])
+        position = closing.end()
 
 
 class Temporary(unittest.TestCase):
@@ -738,11 +844,22 @@ class DryRun(Temporary):
         status, printed = run_main([self.made.folder, "--out", out])
         self.assertEqual(status, 0)
         self.assertIn("DRY RUN", printed)
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertIn("Dry run:</strong> the motor was never driven; speeds are simulated", page)
-        self.assertIn("Speed, simulated (RPM)", page)
-        self.assertIn("Dry run: speeds simulated", page)
+        report = report_of(out)
+        self.assertIn("\n> **Dry run:** the motor was never driven; speeds are simulated", report)
+        self.assertIn("Speed, simulated (RPM)", report)
+        # Each mark, and each number left unchecked by design, a code span: a mark names a file, a
+        # member and the id's `_dry_`, which a viewer would read as emphasis.
+        for start in ("> Marked by: ", "Not checked: "):
+            found = [line for line in report.split("\n") if line.startswith(start)]
+            self.assertEqual(len(found), 1, start)
+            self.assertIn("`", found[0])
+            self.assertRegex(outside_code_spans(found[0]), "^" + re.escape(start) + r"(; )*\.$")
+        # Each chart against the speed says so, on it and on its axis.
+        drawn = [content for name, content in chart_files(out).items() if name.endswith("_against_speed.svg")]
+        self.assertTrue(drawn)
+        for content in drawn:
+            self.assertIn("Dry run: speeds simulated", content)
+            self.assertIn("Speed, simulated (RPM)", content)
         with open(os.path.join(out, "points.csv"), newline="", encoding="utf-8") as file:
             rows = list(csv.DictReader(file))
         self.assertTrue(rows and all(row["dry_run"] == "yes" and row["speeds"] == "simulated" for row in rows))
@@ -845,7 +962,8 @@ class DryRun(Temporary):
         self.assertIs(experiment.base_experiment.dry_run, True)
         legends = {group["legend"] for group in analyze.chart_groups(experiment, "power_w", experiment.base_experiment)}
         self.assertIn(f"base {self.made.id}, a dry run: speeds simulated", legends)
-        captions = [caption for _, caption, _ in analyze.experiment_charts(experiment, experiment.base_experiment, [0])]
+        captions = [caption for _, caption, _ in analyze.experiment_charts(experiment, experiment.base_experiment,
+                                                                           analyze.Charts())]
         self.assertTrue(captions and all("a dry run, its speeds simulated" in caption for caption in captions))
 
 
@@ -942,8 +1060,9 @@ class MissingParts(Temporary):
     def analyze_and_write(self, made, name):
         analysis = analyze.analyze([made.folder])
         experiment, outcome = analysis.experiments[0]
-        written = analyze.write_outputs(analysis, os.path.join(self.folder, name))
+        written, charts = analyze.write_outputs(analysis, os.path.join(self.folder, name))
         self.assertEqual(len(written), 9)
+        self.assertTrue(charts)
         return experiment, outcome
 
     def test_no_cell_wake_vibration_or_esc_telemetry(self):
@@ -957,7 +1076,7 @@ class MissingParts(Temporary):
                 self.assertIsNone(row.recomputed[quantity], f"{row.label} {quantity}")
                 self.assertIsNone(row.board[quantity], f"{row.label} {quantity}")
             self.assertIsNone(row.derived.get("thrust_zero_line_g"))
-        titles = [title for title, _, _ in analyze.experiment_charts(experiment, None, [0])]
+        titles = [title for title, _, _ in analyze.experiment_charts(experiment, None, analyze.Charts())]
         self.assertEqual(titles, ["Electrical power against speed",
                                   "The bottom microphone's A-weighted level against speed"])
 
@@ -974,13 +1093,23 @@ class MissingParts(Temporary):
         made = fake_experiment.make_experiment(os.path.join(self.folder, "top_only"), quiet_setup(microphones=("top",)))
         experiment, outcome = self.analyze_and_write(made, "top_only_report")
         self.assertEqual(outcome["verdict"], "passed")
-        titles = [title for title, _, _ in analyze.experiment_charts(experiment, None, [0])]
+        titles = [title for title, _, _ in analyze.experiment_charts(experiment, None, analyze.Charts())]
         self.assertIn("The top microphone's A-weighted level against speed", titles)
         self.assertFalse(any("plane" in title or "bottom" in title for title in titles))
 
+    def test_no_microphone(self):
+        # config.json's list of the microphones empty: the report says none, as it says of the wake
+        # and the vibration, and no line of it ends with a space.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "no_microphone"), quiet_setup(microphones=()))
+        self.analyze_and_write(made, "no_microphone_report")
+        report = report_of(os.path.join(self.folder, "no_microphone_report"))
+        self.assertIn("; microphones: none\n", report)
+        self.assertEqual([line for line in report.split("\n") if line != line.rstrip()], [])
+
 
 class ReportFolder(Temporary):
-    """**The report folder holds its HTML, CSV and JSON**, and the exit status says how it went."""
+    """**The report folder holds its Markdown and its charts, CSV and JSON**, and the exit status says how
+    it went."""
 
     @classmethod
     def setUpClass(cls):
@@ -1018,8 +1147,7 @@ class ReportFolder(Temporary):
             document = json.load(file)
         made = [entry for entry in document["experiments"] if entry["summary"]["experiment"] == self.made.id][0]
         self.assertEqual(len(made["deltas"]), len(rows))
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            self.assertIn("Against the base", file.read())
+        self.assertIn("\n### Against the base\n", report_of(self.out))
 
     def test_kv_from_the_baseline(self):
         # The fake's baseline turns at its targets with the throttle round(0.084 × target), its
@@ -1053,10 +1181,8 @@ class ReportFolder(Temporary):
         self.assertAlmostEqual(float(rows[self.base.id]["kv_rpm_per_v"]), fit["rpm_per_v"], delta=0.01)
         self.assertEqual(rows[self.base.id]["kv_points"], str(len(upper)))
         self.assertEqual(rows[self.made.id]["kv_rpm_per_v"], "")
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
         self.assertIn(f"{fit['rpm_per_v']:,.0f} RPM/V, over the upper {len(upper)} of its {len(points)} settled points",
-                      page)
+                      report_of(self.out))
 
     def test_an_experiment_against_itself_has_no_delta(self):
         analysis = analyze.analyze([self.made.folder])
@@ -1069,8 +1195,8 @@ class ReportFolder(Temporary):
 
     def test_the_folder_s_files(self):
         self.assertEqual(self.status, 0)
-        self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.html", "points.csv", "experiments.csv", "check.csv",
-                                                              "recordings.csv", "deltas.csv", "tones.csv",
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.md", "charts", "points.csv", "experiments.csv",
+                                                              "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
                                                               "loudest_spectra.csv", "analysis.json"]))
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
@@ -1087,43 +1213,58 @@ class ReportFolder(Temporary):
         # Both empty: a part the fake leaves out, the vibration sensor, consistent and counted apart.
         self.assertEqual(verdicts, {"agrees", "both empty"})
 
-    def test_the_page_is_self_contained(self):
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertTrue(page.startswith("<!doctype html>"))
-        self.assertGreaterEqual(page.count("<svg"), 4)
-        self.assertNotIn("<script", page)
-        self.assertNotIn("<link", page)
-        self.assertNotIn('src="http', page)
-        # The operator's text is text: the description's quotes escaped, not markup.
-        self.assertIn("&quot;fake&quot;", page)
+    def test_the_report_and_its_charts_beside_it(self):
+        # report.md, its title first; each chart a file of its own in charts/, linked from it by its
+        # path there; no HTML of its own and nothing from elsewhere.
+        report = report_of(self.out)
+        self.assertTrue(report.startswith("# Propeller analysis\n\n"))
+        self.assertGreaterEqual(len(image_links(report)), 4)
+        self.assertTrue(all(link.startswith("charts/") for link in image_links(report)))
+        self.assertNotIn("<", outside_code_spans(report))
+        self.assertNotIn("http", report)
+        # The operator's text is text: the description literal, its quotes as they are.
+        self.assertIn(analyze.literal('a synthetic experiment, "fake", made by tools/fake_experiment.py'), report)
 
     def test_the_base_is_drawn_beside(self):
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertIn(f"base {self.base.id}", page)
-        self.assertIn("drawn in grey", page)
+        # The base named in each chart's legend of the experiment, and in its facts.
+        legends = [name for name, content in chart_files(self.out).items()
+                   if name.startswith(self.made.id) and f"base {self.base.id}" in content]
+        self.assertGreaterEqual(len(legends), 3)
+        self.assertIn("drawn in grey", report_of(self.out))
 
     def test_a_base_not_among_the_inputs_is_named(self):
         analysis = analyze.analyze([self.made.folder])
         experiment, _ = analysis.experiments[0]
         self.assertEqual(experiment.base, self.base.id)
         summary = analyze.experiment_summary(experiment, analysis.experiments[0][1], {experiment.id})
-        page = analyze.report_html(analysis, [summary])
-        self.assertIn("not among the inputs: not drawn", page)
+        report = analyze.report_markdown(analysis, [summary], analyze.Charts())
+        self.assertIn("not among the inputs: not drawn", report)
 
     def test_the_base_option(self):
         analysis = analyze.analyze([self.made.folder, self.base.folder], base=self.base.id)
         sources = {experiment.id: (experiment.base, experiment.base_source) for experiment, _ in analysis.experiments}
         self.assertEqual(sources[self.made.id], (self.base.id, "--base"))
         self.assertEqual(sources[self.base.id], (None, None))
+        # The report names the option in a code span, where a typographer would make its `--` a
+        # dash; experiments.csv carries it as it is.
+        out = os.path.join(self.folder, "base_option")
+        run_main([self.made.folder, self.base.folder, "--base", self.base.id, "--out", out])
+        self.assertIn(f"\n- **Base:** `{self.base.id}` (from `--base`; drawn in grey)\n", report_of(out))
+        with open(os.path.join(out, "experiments.csv"), newline="", encoding="utf-8") as file:
+            rows = {row["experiment"]: row for row in csv.DictReader(file)}
+        self.assertEqual(rows[self.made.id]["base_from"], "--base")
 
     def test_a_failed_check_exits_one(self):
         folder = self.copy_of(self.made, "failed")
         rewrite_points(folder, lambda row: row.update(rpm="1") if is_second_point(row) else None)
-        status, printed = run_main([folder, "--out", os.path.join(self.folder, "failed_report")])
+        out = os.path.join(self.folder, "failed_report")
+        status, printed = run_main([folder, "--out", out])
         self.assertEqual(status, 1)
         self.assertIn(f"{SECOND_POINT}: rpm", printed)
+        # The report's row of that window names the quantity in its check's cell, as code.
+        header, _, rows = table_after(report_of(out), "### The dwells and the silences")
+        checks = {held_text(row[0], in_table=True): row[header.index("Check")] for row in rows}
+        self.assertEqual(checks[SECOND_POINT], "✗ `rpm`")
 
     def test_nothing_to_analyze_exits_four(self):
         # Not 2, which argparse gives a command-line mistake.
@@ -1160,6 +1301,56 @@ class ReportFolder(Temporary):
         with open(out, "rb") as file:
             self.assertEqual(file.read(), b"not a folder")
 
+    @staticmethod
+    def files_in(folder):
+        """Every file directly in `folder`, name to bytes: a link that leads nowhere is not one."""
+        found = {}
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as file:
+                    found[name] = file.read()
+        return found
+
+    def test_a_file_where_the_charts_go_is_refused(self):
+        # A file named as the charts' folder inside an earlier run's output: a command-line mistake
+        # too, said before the analysis runs, and every file of the folder left as it was, where the
+        # run would have written its tables before it met the file, beside the earlier report.md.
+        out = os.path.join(self.folder, "charts_a_file")
+        shutil.copytree(self.out, out)
+        charts = os.path.join(out, analyze.CHARTS_FOLDER)
+        shutil.rmtree(charts)
+        with open(charts, "wb") as file:
+            file.write(b"not a folder")
+        before = self.files_in(out)
+        self.assertIn(analyze.CHARTS_FOLDER, before)
+        self.assertEqual(analyze.output_refusal(out, [self.made.folder]),
+                         f"the output folder {out} holds a file charts, where the charts go")
+        status, _ = run_main([self.made.folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_USAGE)
+        self.assertEqual(self.files_in(out), before)
+
+    def test_a_link_to_nothing_where_the_charts_go_is_refused(self):
+        # A link named as the charts' folder that leads nowhere: no folder can be made in its place
+        # either, so it is refused as a file there is, before anything is written. Asked whether
+        # such a link exists, os.path.exists says no and os.path.lexists yes.
+        out = os.path.join(self.folder, "charts_a_broken_link")
+        shutil.copytree(self.out, out)
+        charts = os.path.join(out, analyze.CHARTS_FOLDER)
+        shutil.rmtree(charts)
+        try:
+            os.symlink(os.path.join(self.folder, "nowhere"), charts)
+        except OSError as error:
+            # Windows makes a symbolic link only for an administrator or in developer mode.
+            self.skipTest(f"no symbolic link on this system: {error}")
+        before = self.files_in(out)
+        self.assertEqual(analyze.output_refusal(out, [self.made.folder]),
+                         f"the output folder {out} holds a file charts, where the charts go")
+        status, _ = run_main([self.made.folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_USAGE)
+        self.assertEqual(self.files_in(out), before)
+        self.assertTrue(os.path.islink(charts))
+
     def test_an_earlier_output_is_not_an_experiment(self):
         # The report folder holds a points.csv of its own: walking a folder that holds it, the
         # analyzer leaves it out, and still finds the experiments beside it.
@@ -1187,8 +1378,11 @@ class LooseRecordings(Temporary):
         self.assertLess(abs(peak - 1000.0), 12.0)
         out = os.path.join(self.folder, "loose_report")
         analyze.write_outputs(analysis, out)
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            self.assertIn("Loose recordings", file.read())
+        report = report_of(out)
+        self.assertIn("\n## Loose recordings\n", report)
+        # Its chart named `loose`, the file's name its title, literal.
+        self.assertEqual(image_links(report), ["charts/loose_01_spectrum.svg"])
+        self.assertIn("**`31_bottom.wav`.** Welch's method", report)
 
     def test_a_vibration_file(self):
         frames = 1880
@@ -1215,10 +1409,10 @@ class LooseRecordings(Temporary):
             row = list(csv.DictReader(file))[0]
         self.assertAlmostEqual(float(row["vibration_z_mean_g"]), record["vibration_z_mean_g"], delta=1e-6)
         self.assertEqual(row["vibration_lost"], "3")
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            report = file.read()
+        report = report_of(out)
         self.assertIn("Mean z (g)", report)
         self.assertIn("The vibration files", report)
+        self.assertEqual(image_links(report), ["charts/loose_01_vibration_spectra.svg"])
 
     def test_a_file_whose_header_gives_no_rate(self):
         # The review found one such loose file stopping the whole run, no report written.
@@ -1232,7 +1426,12 @@ class LooseRecordings(Temporary):
         out = os.path.join(self.folder, "rate0_report")
         status, _ = run_main([broken, good, "--out", out])
         self.assertEqual(status, analyze.EXIT_FAILED)
-        self.assertTrue(os.path.exists(os.path.join(out, "report.html")))
+        self.assertTrue(os.path.exists(os.path.join(out, "report.md")))
+        # Why, in its row of the report's table, as code: an error's words, which may name a path.
+        header, _, rows = table_after(report_of(out), "## Loose recordings")
+        notes = {held_text(row[0], in_table=True): row[header.index("Notes")] for row in rows}
+        self.assertEqual(held_text(notes[broken], in_table=True),
+                         "not a WAV file the analyzer reads (its header gives 0 frames a second)")
         analysis = analyze.analyze([broken, good])
         self.assertTrue(any("its header gives 0 frames a second" in problem for problem in analysis.problems))
         levels = {record["name"]: record.get("a_weighted_db") for record in analysis.recordings}
@@ -1694,10 +1893,9 @@ class Verdicts(Temporary):
         status, printed = run_main([folder, "--out", out])
         self.assertEqual(status, analyze.EXIT_PARTLY_CHECKED)
         self.assertNotIn("the board's numbers trusted", printed)
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertNotIn("Trusted.", page)
-        self.assertIn("Partly checked, not trusted.", page)
+        report = report_of(out)
+        self.assertNotIn("Trusted.", report)
+        self.assertIn("◐ **Partly checked, not trusted.**", report)
 
     def test_a_line_dropped_inside_a_window(self):
         # A line missing in a window, a gap in sequence: the board's means hold it and the file
@@ -1781,7 +1979,7 @@ class Charts(Temporary):
         group = {"points": [(3000.0, 1.0, 1, False), (4000.0, 2.0, 2, False)], "leg": "up",
                  "colour": analyze.MUTED_INK, "legend": "base x", "base": True}
         later = dict(group, legend="later sweeps", base=False)
-        svg = analyze.chart_against_speed([group, later], "Thrust (g)", False, 1)
+        svg = analyze.chart_against_speed([group, later], "Thrust (g)", False, analyze.SVG)
         self.assertIn("base x", svg)
         self.assertIn("later sweeps", svg)
 
@@ -1842,9 +2040,9 @@ class RoomFloor(Temporary):
         summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
         self.assertIs(summary["room_changed"], False)
         self.assertEqual(analyze.room_column(summary), "steady")
-        page = analyze.experiment_html(experiment, outcome, summary, None, [0])
-        self.assertNotIn("banner room", page)
-        self.assertIn("the energy mean of the two silences</dd>", page)
+        page = analyze.experiment_markdown(experiment, outcome, summary, None, analyze.Charts())
+        self.assertNotIn("The room changed", page)
+        self.assertIn("dB(A), the energy mean of the two silences\n", page)
 
     def test_the_silence_after_is_disarmed_and_reckoned_from_the_zero_after(self):
         # The ESC disarmed in the pass of the zero after's row: no speed and no ESC packet in the
@@ -1939,25 +2137,27 @@ class RoomFloor(Temporary):
         self.assertIsNone(analyze.listen_before_start(experiment))
         summary = analyze.experiment_summary(experiment, {"room": room}, {experiment.id})
         self.assertEqual(analyze.room_column(summary), "—")
-        page = analyze.experiment_html(experiment, {"room": room}, summary, None, [0])
-        self.assertNotIn("Room&#x27;s floor", page)
-        self.assertNotIn("<h3>The room</h3>", page)
+        page = analyze.experiment_markdown(experiment, {"room": room}, summary, None, analyze.Charts())
+        self.assertNotIn("Room's floor", page)
+        self.assertNotIn("\n### The room\n", page)
 
     def test_the_report_says_the_room_changed(self):
         out = os.path.join(self.folder, "bottom_report")
         status, printed = run_main([self.bottom.folder, "--out", out])
         self.assertEqual(status, 0)
         self.assertIn("\n  the room changed between the silences: bottom +4.0 dB (louder)\n", printed)
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertIn("<p class=\"banner room\"><strong>The room changed:</strong> between the silence and the silence "
-                      "after, bottom 4.0 dB louder. Its floor, their energy mean, held at neither end", page)
-        self.assertIn("<span class=\"partial\">changed: bottom +4.0 dB</span>", page)
-        # The dotted line's label, in the chart, and the caption that says what it is.
-        self.assertIn("the room's floor", page)
+        report = report_of(out)
+        # A banner: a quote that begins with its word in bold.
+        self.assertIn("\n> **The room changed:** between the silence and the silence after, bottom 4.0 dB louder. "
+                      "Its floor, their energy mean, held at neither end", report)
+        self.assertIn(" | changed: bottom +4.0 dB | ", report)
+        # The dotted line's label, in the bottom microphone's chart, and the caption that says what it is.
+        bottom = [content for name, content in chart_files(out).items() if name.endswith("_sound_bottom_against_speed.svg")]
+        self.assertEqual(len(bottom), 1)
+        self.assertIn("the room's floor", bottom[0])
         self.assertIn("the energy mean of the silences before and after the sweeps. The room changed by +4.0 dB "
-                      "between the silences at this microphone: the floor held at neither end.", page)
-        self.assertIn("<h3>The room</h3>", page)
+                      "between the silences at this microphone: the floor held at neither end.", report)
+        self.assertIn("\n### The room\n", report)
         with open(os.path.join(out, "experiments.csv"), newline="", encoding="utf-8") as file:
             summary = list(csv.DictReader(file))[0]
         self.assertEqual((summary["silences"], summary["room_changed"]), ("2", "yes"))
@@ -2070,8 +2270,8 @@ class RoomFloor(Temporary):
         self.assertEqual(analyze.listen_before_start(experiment),
                          {"levels_dba": {"plane": 36.9, "bottom": 38.2}, "age_s": 41})
         summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
-        page = analyze.experiment_html(experiment, outcome, summary, None, [0])
-        self.assertIn("<dt>Listen before Start</dt><dd>plane 36.9, bottom 38.2 dB(A), 41 s before Start</dd>", page)
+        page = analyze.experiment_markdown(experiment, outcome, summary, None, analyze.Charts())
+        self.assertIn("\n- **Listen before Start:** plane 36.9, bottom 38.2 dB(A), 41 s before Start\n", page)
         # Not an object: a file problem, as config.json's other objects are.
         config["room_noise"] = 5
         with open(path, "w", newline="\n", encoding="utf-8") as file:
@@ -2257,20 +2457,17 @@ class BoardResults(Temporary):
         # though points.csv prints the silence after's power less the armed ESC's idle draw.
         experiment, outcome = analyze.analyze([self.two.folder]).experiments[0]
         summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
-        page = analyze.experiment_html(experiment, outcome, summary, None, [0])
-        # The table's rows as written, its header first: each cell's HTML after its opening tag.
-        table = page.split("<h3>The dwells and the silences</h3>", 1)[1].split("</table>", 1)[0]
-        rows = table.split("<tr>")[1:]
-        header = [cell.split(">", 1)[1] for cell in rows[0].split("</th>")[:-1]]
+        page = analyze.experiment_markdown(experiment, outcome, summary, None, analyze.Charts())
+        # The table's rows as written, its header first, each row by its window's name.
+        header, _, rows = table_after(page, "### The dwells and the silences")
         column = header.index("Less idle (W)")
         less_idle = {}
-        for row in rows[1:]:
-            cells = [cell.split(">", 1)[1] for cell in row.split("</td>")[:-1]]
-            less_idle[cells[0]] = cells[column]
+        for cells in rows:
+            less_idle[held_text(cells[0], in_table=True)] = cells[column]
         silence_after = [row for row in experiment.rows if row.kind == "silence_after"][0]
         self.assertIsNotNone(silence_after.board["power_less_idle_w"])
         for label in ("the silence", "the silence after"):
-            self.assertEqual(less_idle[label], "<span class=\"none\">–</span>", label)
+            self.assertEqual(less_idle[label], "–", label)
         dwell = [row for row in experiment.rows if row.label == SECOND_POINT][0]
         self.assertEqual(less_idle[SECOND_POINT], f"{analyze.chart_value(dwell, 'power_less_idle_w', experiment):.3f}")
 
@@ -2379,7 +2576,7 @@ class BoardResults(Temporary):
             self.assertAlmostEqual(entry["delta_percent"], 100.0 * entry["delta"] / abs(entry["base_value"]), delta=1e-9)
         # 3,000 and 7,000 RPM lie outside the base's 3,500 to 6,500: no base at both ends.
         self.assertEqual(sorted(entry["target_rpm"] for entry in deltas if entry["note"] == "no_base"), [3000, 7000])
-        page = analyze.deltas_html(self.experiment, self.base_experiment)
+        page = analyze.deltas_markdown(self.experiment, self.base_experiment)
         self.assertIn("Δ less idle (W)", page)
         self.assertIn("Δ less idle (%)", page)
 
@@ -2631,7 +2828,7 @@ class BoardResults(Temporary):
             json.dump(config, file)
         status, printed = run_main([folder, "--out", os.path.join(self.folder, "absurd_report")])
         self.assertEqual(status, analyze.EXIT_PASSED, printed)
-        self.assertIn("wrote report.html", printed)
+        self.assertIn("wrote report.md", printed)
 
     def test_the_head_s_numbers_from_their_text_as_doubles(self):
         # kv 2503.6 at 8,986 mV, from its JSON text as a double: 22497.3496 RPM, where single
@@ -2804,14 +3001,14 @@ class BoardResults(Temporary):
             results_rows = [row for row in csv.DictReader(file) if row["where"].startswith("results.json:")]
         self.assertEqual(len(results_rows), members_compared(self.reference))
         self.assertEqual({row["verdict"] for row in results_rows}, {"agrees"})
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertIn("<h3>The board's report</h3>", page)
-        self.assertIn("results.json agrees.</strong>", page)
-        # The analyzer's own analysis, as it was.
-        self.assertIn("<th class=\"number\">g/W less idle</th>", page)
-        self.assertIn("<dt>Limits at the experiment&#x27;s voltage</dt>", page)
-        self.assertIn("Δ less idle (W)", page)
+        report = report_of(out)
+        self.assertIn("\n### The board's report\n", report)
+        self.assertIn("\n✓ **results.json agrees.** ", report)
+        # The analyzer's own analysis, as it was: g/W in the dwells' table, a column of numbers.
+        header, alignments, _ = table_after(report, "### The dwells and the silences")
+        self.assertEqual(alignments[header.index("g/W less idle")], "---:")
+        self.assertIn("\n- **Limits at the experiment's voltage:** ", report)
+        self.assertIn("Δ less idle (W)", report)
 
     def test_a_number_worked_out_and_a_number_copied_are_named(self):
         # g/W, worked out, a ten-thousandth off; the speed, copied, a bit of its last place off.
@@ -3235,7 +3432,7 @@ class BoardResults(Temporary):
         self.assertIn("results.json's format is \"propeller_prober results 3\", not \"propeller_prober results 2\"",
                       results["refused"])
         self.assertEqual(experiment.problems, [])
-        self.assertIn("Not compared:", analyze.results_html(results))
+        self.assertIn("**Not compared:** `results.json's format is", analyze.results_markdown(results))
         # An earlier firmware's: a note, never checked.
         folder = self.copy_of(self.made, "earlier")
         with open(os.path.join(folder, "results.json"), "w", newline="\n", encoding="utf-8") as file:
@@ -3371,16 +3568,16 @@ def floor_near(spectrum, frequency_hz):
 
 
 def kept_figures(test, draw, *arguments):
-    """**The figures a chart function draws, kept to be read**: svg_of patched to keep each one open
-    instead of writing it out, each closed when the test ends. (the figures, what `draw` returned)."""
+    """**The figures a chart function draws, kept to be read**: chart_content patched to keep each one
+    open instead of writing it out, each closed when the test ends. (the figures, what `draw` returned)."""
     kept = []
 
-    def keep(figure, number_of_chart):
+    def keep(figure, chart_format):
         kept.append(figure)
         test.addCleanup(analyze.pyplot.close, figure)
         return ""
 
-    with mock.patch.object(analyze, "svg_of", keep):
+    with mock.patch.object(analyze, "chart_content", keep):
         returned = draw(*arguments)
     return kept, returned
 
@@ -3882,9 +4079,10 @@ class Acoustics(Temporary):
         expected = 10.0 * numpy.log10(spectrum["power"]) + analyze.NOMINAL_DB
         self.assertLess(float(numpy.max(numpy.abs(spectrum["levels_db"] - expected))), 1e-9)
         self.assertTrue(any("nominal sensitivity" in note for note in point["notes"]), point["notes"])
-        for page in (analyze.loudest_point_html(experiment, point, [0]),
-                     analyze.noise_map_html(experiment, outcome["noise_map"], [0])):
-            self.assertIn("dB SPL at the INMP441&#x27;s nominal sensitivity", page)
+        for page in (analyze.loudest_point_markdown(experiment, point, analyze.Charts()),
+                     analyze.noise_map_markdown(experiment, outcome["noise_map"], analyze.Charts())):
+            self.assertIn("dB SPL at the INMP441's nominal sensitivity, as the microphones' offsets are `unknown: "
+                          "config.json's calibration is not an object`", page)
         # The A-weighted level is the file's own at the nominal sensitivity, as recordings.csv has
         # it and as the unweighted one beside it is; not points.csv's, which has the board's offset
         # off, 0.3 dB away.
@@ -3893,12 +4091,12 @@ class Acoustics(Temporary):
         self.assertEqual(point["levels"]["bottom"]["unweighted_db"], record["unweighted_db"])
         board = analyze.chart_value(point["row"], "sound_bottom_dba", experiment)
         self.assertAlmostEqual(board - record["a_weighted_db"], -self.offset, delta=0.002)
-        page = analyze.loudest_point_html(experiment, point, [0])
-        self.assertIn(f"<dt>Levels</dt><dd>bottom {record['a_weighted_db']:.1f} dB(A), "
+        page = analyze.loudest_point_markdown(experiment, point, analyze.Charts())
+        self.assertIn(f"\n- **Levels:** bottom {record['a_weighted_db']:.1f} dB(A), "
                       f"{record['unweighted_db']:.1f} dB unweighted; the loudest at the bottom microphone by "
-                      "points.csv&#x27;s levels, which have the board&#x27;s offsets off</dd>", page)
+                      "points.csv's levels, which have the board's offsets off\n", page)
         # With the offsets known the levels shown chose it, and nothing more is said.
-        self.assertNotIn("by points.csv", analyze.loudest_point_html(self.experiment, self.point, [0]))
+        self.assertNotIn("by points.csv", analyze.loudest_point_markdown(self.experiment, self.point, analyze.Charts()))
 
     def test_a_base_whose_offsets_are_unknown_is_said(self):
         # The base's offsets unknown and this experiment's known: the base's tones at the nominal
@@ -3958,21 +4156,22 @@ class Acoustics(Temporary):
         point = outcome["loudest_point"]
         self.assertEqual((point["index"], point["spectra"]), (5, {}))
         self.assertTrue(point["tones"])
-        page = analyze.loudest_point_html(experiment, point, [0])
-        self.assertIn("the bottom microphone has no file at this dwell: no spectrum there", page)
-        self.assertNotIn("<th>Tone</th>", page)
-        self.assertIn("<th>Tone</th>", analyze.loudest_point_html(self.experiment, self.point, [0]))
+        page = analyze.loudest_point_markdown(experiment, point, analyze.Charts())
+        self.assertIn("\n* `the bottom microphone has no file at this dwell: no spectrum there`", page)
+        self.assertNotIn("| Tone |", page)
+        self.assertIn("\n| Tone | Frequency (Hz) |", analyze.loudest_point_markdown(self.experiment, self.point,
+                                                                              analyze.Charts()))
 
     def test_the_facts_and_the_opening_line(self):
-        page = analyze.loudest_point_html(self.experiment, self.point, [0])
-        self.assertIn("<dt>Dwell</dt><dd>sweep 1, up leg, point 5 (7000 RPM), 7,000 RPM measured</dd>", page)
-        self.assertIn(f"<dt>Base</dt><dd>{self.near.id}&#x27;s sweep 1, up leg, point 5 (6700 RPM), 6,700 RPM "
-                      "measured, -4.3 %</dd>", page)
-        self.assertIn("its spectra and its tones, set against the base at equal speed.</p>", page)
+        page = analyze.loudest_point_markdown(self.experiment, self.point, analyze.Charts())
+        self.assertIn("\n- **Dwell:** `sweep 1, up leg, point 5 (7000 RPM)`, 7,000 RPM measured\n", page)
+        self.assertIn(f"\n- **Base:** `{self.near.id}`'s `sweep 1, up leg, point 5 (6700 RPM)`, 6,700 RPM "
+                      "measured, -4.3 %", page)
+        self.assertIn("its spectra and its tones, set against the base at equal speed.\n", page)
         # Without a base among the inputs there is nothing to set it against.
         alone, outcome = analyze.analyze([self.made.folder]).experiments[0]
-        page = analyze.loudest_point_html(alone, outcome["loudest_point"], [0])
-        self.assertIn("its loads, its levels, its spectra and its tones.</p>", page)
+        page = analyze.loudest_point_markdown(alone, outcome["loudest_point"], analyze.Charts())
+        self.assertIn("its loads, its levels, its spectra and its tones.\n", page)
         self.assertNotIn("set against the base", page)
 
     def test_a_recording_at_another_rate_has_bands_as_wide(self):
@@ -4048,7 +4247,7 @@ class Acoustics(Temporary):
                             and "drawn without the base" in note for note in point["notes"]), point["notes"])
         for tone in point["tones"]:
             self.assertEqual((tone["base_frequency_hz"], tone["base_levels_db"], tone["delta_db"]), (None, {}, {}))
-        page = analyze.loudest_point_html(self.experiment, point, [0])
+        page = analyze.loudest_point_markdown(self.experiment, point, analyze.Charts())
         self.assertIn("no settled dwell within 5 % of 7,000 RPM", page)
         self.assertNotIn("Base frequency (Hz)", page)
 
@@ -4135,7 +4334,7 @@ class Acoustics(Temporary):
         # The levels, the spectrum and the map are still there; the peaks too, without a shaft.
         self.assertEqual(list(point["spectra"]), ["bottom"])
         self.assertTrue(point["peaks"] and all(peak["shaft_ratio"] is None for peak in point["peaks"]))
-        page = analyze.noise_map_html(experiment, noise, [0])
+        page = analyze.noise_map_markdown(experiment, noise, analyze.Charts())
         self.assertIn("A dry run: its speeds are simulated, so no tone is marked.", page)
         self.assertIn("Dry run: the bottom microphone", page)
 
@@ -4150,8 +4349,8 @@ class Acoustics(Temporary):
         self.assertTrue(numpy.isnan(levels[:, 2]).all())
         self.assertFalse(numpy.isnan(numpy.delete(levels, 2, axis=1)).any())
         self.assertEqual((noise["missing"]["bottom"], noise["unread"]["bottom"]), (1, 0))
-        page = analyze.noise_map_html(experiment, noise, [0])
-        self.assertIn("blank, in the page&#x27;s background: 1 without this microphone&#x27;s file", page)
+        page = analyze.noise_map_markdown(experiment, noise, analyze.Charts())
+        self.assertIn("blank, in the chart's background: 1 without this microphone's file", page)
 
     def test_a_file_that_cannot_be_read_is_one_problem_and_its_column_blank(self):
         folder = self.copy_of(self.made, "unreadable")
@@ -4284,7 +4483,7 @@ class Acoustics(Temporary):
     def test_the_spectrum_chart_s_levels_from_100_db_below_its_loudest_band(self):
         # The fake's valleys lie some 140 dB down: the chart stops 100 dB below its loudest band,
         # with a margin, and runs a little above it.
-        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, self.point, 1)
+        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, self.point, analyze.SVG)
         bottom, top = figures[0].axes[0].get_ylim()
         drawn = list(self.point["spectra"].values()) + list(self.point["base_spectra"].values())
         loudest = max(float(numpy.max(analyze.drawn_line(spectrum)[1])) for spectrum in drawn)
@@ -4295,13 +4494,13 @@ class Acoustics(Temporary):
         # A spectrum less deep than 100 dB: its quietest band in the chart, a margin above the edge.
         shallow = spectrum_of(numpy.round(coloured_noise(5.0, 0.0, 2000.0, 8) + sine_at(1000.0, 70.0)))
         point = dict(self.point, spectra={"bottom": shallow}, base_spectra={}, base=None, tones=[])
-        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, point, 2)
+        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, point, analyze.SVG)
         bottom, top = figures[0].axes[0].get_ylim()
         quietest = float(numpy.min(analyze.drawn_line(shallow)[1]))
         self.assertTrue(quietest - 5.0 <= bottom < quietest, (quietest, bottom))
 
     def test_the_spectrum_chart_s_lines_and_tones(self):
-        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, self.point, 1)
+        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, self.point, analyze.SVG)
         axes = figures[0].axes[0]
         self.assertEqual(axes.get_xscale(), "log")
         self.assertEqual(axes.get_xlim(), (20.0, 20_000.0))
@@ -4324,7 +4523,7 @@ class Acoustics(Temporary):
         tones = [dict(tone) for tone in self.point["tones"]]
         tones[0]["frequency_hz"] = 18.3
         point = dict(self.point, tones=tones)
-        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, point, 1)
+        figures, _ = kept_figures(self, analyze.loudest_spectrum_chart, point, analyze.SVG)
         axes = figures[0].axes[0]
         names = [text.get_text() for text in axes.texts]
         self.assertNotIn("shaft", names)
@@ -4332,23 +4531,25 @@ class Acoustics(Temporary):
         rules = [line for line in axes.lines if line.get_color() == analyze.SECONDARY_INK]
         self.assertTrue(rules)
         self.assertTrue(all(line.get_xdata()[0] >= 20.0 for line in rules))
-        page = analyze.loudest_point_html(self.experiment, point, [0])
+        page = analyze.loudest_point_markdown(self.experiment, point, analyze.Charts())
         self.assertIn("as dashed rules; below 20 Hz, off the chart, in the table alone: shaft.", page)
-        self.assertIn("<td>shaft</td><td class=\"number\">18.3</td>", page)
+        self.assertIn("\n| shaft | 18.3 | ", page)
 
-    def test_the_section_s_words_are_escaped(self):
-        # A base's id or a note holding HTML's own characters reads as text, never as markup.
-        hostile = "b<script>&"
+    def test_the_section_s_words_are_literal(self):
+        # A base's id or a note holding HTML's or Markdown's own characters reads as text, never as
+        # markup: each a code span, nothing of it outside one.
+        hostile = "b<script>&*x*"
         point = dict(self.point, base=dict(self.point["base"], experiment=hostile),
                      notes=[f"the base {hostile} has no settled dwell"])
-        page = analyze.loudest_point_html(self.experiment, point, [0])
-        self.assertNotIn("<script>", page)
-        self.assertIn("<dt>Base</dt><dd>b&lt;script&gt;&amp;&#x27;s sweep 1", page)
-        self.assertIn("<li>the base b&lt;script&gt;&amp; has no settled dwell</li>", page)
+        page = analyze.loudest_point_markdown(self.experiment, point, analyze.Charts())
+        self.assertNotIn("<script>", outside_code_spans(page))
+        self.assertNotIn("*x*", outside_code_spans(page))
+        self.assertIn("\n- **Base:** `b<script>&*x*`'s `sweep 1", page)
+        self.assertIn("\n* `the base b<script>&*x* has no settled dwell`", page)
 
 
 class AcousticsOutputs(Temporary):
-    """**The acoustics in the report folder**: report.html's two sections; analysis.json's
+    """**The acoustics in the report folder**: report.md's two sections and their charts; analysis.json's
     `loudest_point` and `noise_map`; tones.csv and loudest_spectra.csv; no NaN and no infinity in
     any file, a recording of zeros among them; a run of its silences alone; and the files the
     analyzer wrote before, the same to the byte with the acoustics or without."""
@@ -4371,52 +4572,59 @@ class AcousticsOutputs(Temporary):
         with open(os.path.join(self.out, name), newline="", encoding="utf-8") as file:
             return list(csv.DictReader(file))
 
-    def test_report_html_holds_both_sections(self):
+    def test_report_md_holds_both_sections(self):
         self.assertEqual(self.status, 0)
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        made = page[page.index(f"<section class=\"experiment\" id=\"{self.made.id}\">"):]
-        made = made[:made.index("</section>")]
-        self.assertIn("<h3>The loudest point</h3>", made)
-        self.assertIn("<h3>The noise across the run</h3>", made)
+        report = report_of(self.out)
+        made = section_of(report, f"## `{self.made.id}`")
+        self.assertIn("\n### The loudest point\n", made)
+        self.assertIn("\n### The noise across the run\n", made)
         # After the charts and the deltas, before the table of the dwells.
-        self.assertLess(made.index("<h3>Against the base</h3>"), made.index("<h3>The loudest point</h3>"))
-        self.assertLess(made.index("<h3>The noise across the run</h3>"), made.index("<h3>The dwells and the silences</h3>"))
-        self.assertIn("<strong>The loudest point&#x27;s spectrum.</strong>", made)
+        self.assertLess(made.index("\n### Against the base\n"), made.index("\n### The loudest point\n"))
+        self.assertLess(made.index("\n### The noise across the run\n"),
+                        made.index("\n### The dwells and the silences\n"))
+        self.assertIn("\n**The loudest point's spectrum.** ", made)
         for position in analyze.POSITIONS:
-            self.assertIn(f"<strong>The {position} microphone&#x27;s noise across the run.</strong>", made)
-        self.assertIn("<th class=\"number\">bottom, Δ (dB)</th>", made)
-        self.assertIn("<td>2×BPF</td>", made)
+            self.assertIn(f"\n**The {position} microphone's noise across the run.** ", made)
+        self.assertIn("| 2×BPF | ", made)
         self.assertIn("× shaft", made)
-        self.assertIn("<dt>Base</dt>", made)
-        # The map's image inline, drawn pixelated at its own size.
-        self.assertEqual(made.count("data:image/png;base64"), 3)
-        self.assertEqual(made.count("image-rendering:pixelated"), 3)
-        # Every chart's ids its own across the page, the new charts' among them: a clip path that
-        # points into another chart draws that one's shapes.
-        identifiers = re.findall(r'id="([^"]+)"', page)
-        self.assertEqual(len(identifiers), len(set(identifiers)))
+        self.assertIn("\n- **Base:** ", made)
+        # The maps' images inside their files, each drawn pixelated at its own size.
+        charts = chart_files(self.out)
+        maps = [charts[link[len("charts/"):]] for link in image_links(made) if "_noise_map_" in link]
+        self.assertEqual(len(maps), 3)
+        for content in maps:
+            self.assertEqual(content.count("data:image/png;base64"), 1)
+            self.assertEqual(content.count("image-rendering:pixelated"), 1)
+        # Every chart's ids its own within its file: a clip path that points to another id there
+        # draws that one's shapes.
+        for name, content in charts.items():
+            identifiers = re.findall(r'id="([^"]+)"', content)
+            self.assertEqual(len(identifiers), len(set(identifiers)), name)
         # The facts as the fake made them, each to its places.
-        self.assertIn("<dt>Dwell</dt><dd>sweep 1, up leg, point 5 (7000 RPM), 7,000 RPM measured</dd>", made)
-        self.assertIn("<dt>Loads</dt><dd>thrust 24.5 g; electrical power 12.6 W; 12.1 W less the ESC&#x27;s idle "
-                      "draw; 2.02 g/W less idle</dd>", made)
-        self.assertIn("<dt>Levels</dt><dd>top 75.4 dB(A), 81.5 dB unweighted; plane 76.6 dB(A), 82.1 dB unweighted; "
-                      "bottom 78.0 dB(A), 82.8 dB unweighted; the loudest at the bottom microphone</dd>", made)
-        self.assertIn(f"<dt>Base</dt><dd>{self.base.id}&#x27;s sweep 1, up leg, point 5 (7000 RPM), 7,000 RPM "
-                      "measured, +0.0 %</dd>", made)
-        # The tones' table: each row as many cells as its header, the base's beside each microphone.
-        table = made[made.index("<th>Tone</th>"):]
-        table = table[:table.index("</table>")]
-        header = table[:table.index("</thead>")].count("<th")
-        self.assertEqual(header, 2 + 1 + 3 * 3)
-        rows = table[table.index("<tbody>"):].split("<tr>")[1:]
+        self.assertIn("\n- **Dwell:** `sweep 1, up leg, point 5 (7000 RPM)`, 7,000 RPM measured\n", made)
+        self.assertIn("\n- **Loads:** thrust 24.5 g; electrical power 12.6 W; 12.1 W less the ESC's idle draw; 2.02 "
+                      "g/W less idle\n", made)
+        self.assertIn("\n- **Levels:** top 75.4 dB(A), 81.5 dB unweighted; plane 76.6 dB(A), 82.1 dB unweighted; "
+                      "bottom 78.0 dB(A), 82.8 dB unweighted; the loudest at the bottom microphone\n", made)
+        self.assertIn(f"\n- **Base:** `{self.base.id}`'s `sweep 1, up leg, point 5 (7000 RPM)`, 7,000 RPM "
+                      "measured, +0.0 %", made)
+        # The spectrum's caption names the base's dwell as the fact does, a code span too.
+        self.assertIn(f" The base, `{self.base.id}`, at its `sweep 1, up leg, point 5 (7000 RPM)`, as thinner grey "
+                      "lines beneath, each microphone's.", made)
+        # The tones' table: each row as many cells as its header, the base's beside each microphone,
+        # every column but the tone's name a column of numbers.
+        header, alignments, rows = table_after(made, "### The loudest point")
+        self.assertEqual(header[0], "Tone")
+        self.assertEqual(len(header), 2 + 1 + 3 * 3)
+        self.assertIn("bottom, Δ (dB)", header)
+        self.assertEqual(alignments, ["---"] + ["---:"] * (len(header) - 1))
         self.assertEqual(len(rows), len(self.document[self.made.id]["loudest_point"]["tones"]))
         for row in rows:
-            self.assertEqual(row.count("<td"), header, row)
-        self.assertIn("at each microphone: the base&#x27;s at the same order of its own measured speed, and the "
-                      "difference, the experiment less the base.</p>", made)
+            self.assertEqual(len(row), len(header), row)
+        self.assertIn("at each microphone: the base's at the same order of its own measured speed, and the "
+                      "difference, the experiment less the base.\n", made)
         # The map's paragraph: the marks of a run with tones, and its scale's ends.
-        self.assertIn("On each dwell&#x27;s column, short white marks at its shaft, BPF and 2×BPF from its measured "
+        self.assertIn("On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured "
                       "speed", made)
         found = re.search(r"a colour every 5 dB from (-?\d+) dB, at or below its quietest band, to (-?\d+) dB", made)
         self.assertIsNotNone(found)
@@ -4554,9 +4762,7 @@ class AcousticsOutputs(Temporary):
             if name.endswith(".csv"):
                 numbers, bad = finite_cells(os.path.join(out, name))
                 self.assertEqual(bad, [], name)
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = re.sub(r"<svg.*?</svg>", "", file.read(), flags=re.DOTALL)
-        self.assertIsNone(re.search(r"\b(nan|NaN|inf|Infinity)\b", page))
+        self.assertIsNone(re.search(r"\b(nan|NaN|inf|Infinity)\b", report_of(out)))
         with open(os.path.join(out, "loudest_spectra.csv"), newline="", encoding="utf-8") as file:
             top = [row for row in csv.DictReader(file) if row["experiment"] == self.made.id and row["position"] == "top"]
         # The zeros' bands are empty cells, never minus infinity.
@@ -4612,8 +4818,8 @@ class AcousticsOutputs(Temporary):
             self.assertTrue(numpy.isnan(noise["levels"]["top"][:, labels.index(label)]).all(), label)
         named = [problem for problem in experiment.problems if "_top.wav" in problem]
         self.assertEqual(len(named), 1, experiment.problems)
-        page = analyze.noise_map_html(experiment, noise, [0])
-        self.assertIn("11 windows; blank, in the page&#x27;s background: 1 whose file could not be read, among the "
+        page = analyze.noise_map_markdown(experiment, noise, analyze.Charts())
+        self.assertIn("11 windows; blank, in the chart's background: 1 whose file could not be read, among the "
                       "problems, 2 too short for a spectrum, fewer than 16 samples.", page)
         # A microphone whose every file is too short is mapped all the same, its columns blank.
         for name in os.listdir(audio):
@@ -4629,12 +4835,13 @@ class AcousticsOutputs(Temporary):
         point = self.document[self.base.id]["loudest_point"]
         self.assertIn("a baseline has no propeller: the shaft's orders alone, no blade-passing tone", point["notes"])
         self.assertEqual([tone["name"] for tone in point["tones"]][:2], ["shaft", "2×shaft"])
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        base = page[page.index(f"<section class=\"experiment\" id=\"{self.base.id}\">"):]
-        base = base[:base.index("</section>")]
-        self.assertIn("its loads, its levels, its spectra and its tones.</p>", base)
+        base = section_of(report_of(self.out), f"## `{self.base.id}`")
+        self.assertIn("its loads, its levels, its spectra and its tones.\n", base)
         self.assertNotIn("set against the base", base)
+        # Said after the facts, under a paragraph of its own: a viewer draws the notes' marks as the
+        # facts', and would show the note as a fact without a name.
+        self.assertRegex(base, r"\n- \*\*Levels:\*\* [^\n]+\n\n\*\*Notes:\*\*\n\n\* `a baseline has no propeller: the "
+                               r"shaft's orders alone, no blade-passing tone`\n")
 
     def test_the_spectrum_chart_draws_each_microphone_s_line_and_each_base_s(self):
         by_id = {experiment.id: outcome for experiment, outcome in
@@ -4660,9 +4867,9 @@ class AcousticsOutputs(Temporary):
         # The loudest point, then the map, made to fail: each a problem of the experiment, the other
         # part and the rest of the report there all the same.
         for name, words, heading in (("loudest_point", "the analyzer failed on the loudest point",
-                                      "<h3>The loudest point</h3>"),
+                                      "\n### The loudest point\n"),
                                      ("noise_map", "the analyzer failed on the noise across the run",
-                                      "<h3>The noise across the run</h3>")):
+                                      "\n### The noise across the run\n")):
             with mock.patch.object(analyze, name, side_effect=RuntimeError("a defect")):
                 analysis = analyze.analyze([self.made.folder])
             experiment, outcome = analysis.experiments[0]
@@ -4671,11 +4878,10 @@ class AcousticsOutputs(Temporary):
             self.assertNotIn(name, outcome)
             out = os.path.join(self.folder, f"defect_{name}")
             analyze.write_outputs(analysis, out)
-            with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-                page = file.read()
-            self.assertNotIn(heading, page)
-            other = "<h3>The noise across the run</h3>" if name == "loudest_point" else "<h3>The loudest point</h3>"
-            self.assertIn(other, page)
+            report = report_of(out)
+            self.assertNotIn(heading, report)
+            other = "\n### The noise across the run\n" if name == "loudest_point" else "\n### The loudest point\n"
+            self.assertIn(other, report)
 
     def test_a_run_of_its_silences_alone(self):
         made = fake_experiment.make_experiment(os.path.join(self.folder, "silences"), fake_experiment.Setup(
@@ -4687,12 +4893,14 @@ class AcousticsOutputs(Temporary):
             entry = json.load(file)["experiments"][0]
         self.assertIsNone(entry["loudest_point"])
         self.assertEqual(entry["noise_map"], {"positions": list(analyze.POSITIONS), "windows": 2})
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertIn("<strong>No loudest point:</strong> points.csv has no dwell, as a run of its silences alone has "
-                      "none.", page)
-        self.assertIn("<h3>The noise across the run</h3>", page)
-        self.assertEqual(page.count("data:image/png;base64"), 3)
+        report = report_of(out)
+        self.assertIn("\n**No loudest point:** points.csv has no dwell, as a run of its silences alone has none.\n",
+                      report)
+        self.assertIn("\n### The noise across the run\n", report)
+        # Its three maps, each a file of its own holding its image.
+        charts = chart_files(out)
+        self.assertEqual([link for link in image_links(report)], [f"charts/{name}" for name in charts])
+        self.assertEqual([content.count("data:image/png;base64") for content in charts.values()], [1, 1, 1])
         for name, header in (("tones.csv", 9), ("loudest_spectra.csv", 5)):
             with open(os.path.join(out, name), newline="", encoding="utf-8") as file:
                 rows = list(csv.reader(file))
@@ -4710,10 +4918,9 @@ class AcousticsOutputs(Temporary):
             entry = json.load(file)["experiments"][0]
         self.assertIsNone(entry["loudest_point"])
         self.assertEqual(entry["noise_map"], {"positions": list(analyze.POSITIONS), "windows": 1})
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        self.assertEqual(page.count("</strong> 1 window.</figcaption>"), 3)
-        self.assertNotIn("</strong> 1 windows", page)
+        report = report_of(out)
+        self.assertEqual(report.count(" noise across the run.** 1 window.\n"), 3)
+        self.assertNotIn("** 1 windows", report)
 
     def test_the_files_written_before_are_the_same_with_the_acoustics_or_without(self):
         # A shape without the tones, with its base: the analyzer's earlier five tables, written once
@@ -4738,14 +4945,14 @@ class AcousticsOutputs(Temporary):
                                                                                "rb") as second:
                 self.assertEqual(first.read(), second.read(), name)
 
-    def test_every_chart_text_in_the_pages_font(self):
+    def test_every_chart_text_in_the_system_s_sans_serif(self):
         # Every text of every chart -- against the speed, the loudest point's spectra, the noise
-        # maps and their legends -- in the page's font, whichever matplotlib drew it: from 3.10 it
-        # names the family in `font-family`, from 3.6 to 3.9 in the `font` shorthand, where a family
-        # left as matplotlib wrote it would be drawn in a browser's default font.
-        with open(os.path.join(self.out, "report.html"), encoding="utf-8") as file:
-            page = file.read()
-        styles = re.findall(r'<text\b[^>]*\bstyle="([^"]*)"', page)
+        # maps and their legends -- in the system's sans-serif, whichever matplotlib drew it: from
+        # 3.10 it names the family in `font-family`, from 3.6 to 3.9 in the `font` shorthand, where a
+        # family left as matplotlib wrote it would be drawn in a viewer's default font.
+        styles = []
+        for content in chart_files(self.out).values():
+            styles += re.findall(r'<text\b[^>]*\bstyle="([^"]*)"', content)
         self.assertGreater(len(styles), 100)
         for style in styles:
             self.assertIn("system-ui, -apple-system, 'Segoe UI', sans-serif", style)
@@ -4761,7 +4968,7 @@ class AcousticsCharts(Temporary):
 
     def map_figure(self, noise, position="bottom"):
         """The one figure noise_map_chart draws of `position`, kept open."""
-        figures, _ = kept_figures(self, analyze.noise_map_chart, noise, position, analyze.map_scale(noise), 1)
+        figures, _ = kept_figures(self, analyze.noise_map_chart, noise, position, analyze.map_scale(noise), analyze.SVG)
         self.assertEqual(len(figures), 1)
         return figures[0]
 
@@ -4781,7 +4988,7 @@ class AcousticsCharts(Temporary):
         self.assertEqual(axes.get_ylim(), (math.log10(20.0), math.log10(20_000.0)))
         self.assertEqual([label.get_text() for label in axes.get_yticklabels()],
                          ["20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"])
-        # A blank column masked, the page's background showing through.
+        # A blank column masked, the chart's background showing through.
         drawn = image.get_array()
         self.assertTrue(numpy.ma.getmaskarray(drawn)[:, 3].all())
         self.assertFalse(numpy.ma.getmaskarray(drawn)[:, 4].any())
@@ -4857,7 +5064,8 @@ class AcousticsCharts(Temporary):
         columns = run_columns(1, 5, 4)
         noise = drawn_noise(columns, {"top": random_levels(columns, 10.5, 50.0, 5),
                                       "bottom": random_levels(columns, 40.0, 94.5, 6)})
-        figures, page = kept_figures(self, analyze.noise_map_html, SimpleNamespace(dry_run=False), noise, [0])
+        figures, page = kept_figures(self, analyze.noise_map_markdown, SimpleNamespace(dry_run=False, id="x"), noise,
+                                     analyze.Charts())
         self.assertEqual(len(figures), 2)
         boundaries = analyze.map_scale(noise)
         self.assertEqual((boundaries[0], boundaries[-1]), (10.0, 95.0))
@@ -4873,7 +5081,7 @@ class AcousticsCharts(Temporary):
 
     def test_each_sweep_named_a_retry_on_a_second_tier(self):
         # A reset after four windows and Retry by id: sweep 1's first attempt holds two columns, too
-        # few for its name, so the retry's goes on a second tier; in the page's own SVG too.
+        # few for its name, so the retry's goes on a second tier; in the chart's own SVG too.
         made = fake_experiment.make_reset_experiment(os.path.join(self.folder, "reset"),
                                                      quiet_setup(sweeps=2, tones_db=TONES_DB), 4, 30_000_000)
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
@@ -4885,8 +5093,695 @@ class AcousticsCharts(Temporary):
         self.assertAlmostEqual(heights["sweep 1"], 1.06, delta=1e-12)
         self.assertAlmostEqual(heights["sweep 1, attempt 2"], 1.13, delta=1e-12)
         self.assertAlmostEqual(heights["sweep 2"], 1.06, delta=1e-12)
-        page = analyze.noise_map_html(experiment, noise, [0])
-        self.assertIn(">sweep 1, attempt 2<", page)
+        charts = analyze.Charts()
+        analyze.noise_map_markdown(experiment, noise, charts)
+        self.assertTrue(any(">sweep 1, attempt 2<" in content for _, content in charts.files))
+
+
+#: **Texts made to be read as Markdown or as HTML**, for an experiment's description, name and state,
+#: a column of points.csv (a problem with the folder's files) and its id (a note, and a heading it
+#: cannot be): between them, each of CommonMark's constructs at a line's start and inside one -- a
+#: heading, a list, a quote, a fence, a table's row, emphasis, code, a link, an image, an autolink --
+#: HTML and entities; what GitHub, GitLab and Obsidian read on their own -- an address, an emoji's
+#: name, a mention, a reference, maths, a strikethrough, a highlight, a page's link; a backtick at
+#: an end, spaces at an end, a pipe in a table's cell and a backslash before one; and line ends.
+HOSTILE_DESCRIPTION = ("# a heading\n- a list\n1. a list\n> a quote\n```\na fence\n```\n| a | table |\n|---|---|\n"
+                       "*emphasis* _emphasis_ **strong** `code` ``more code`` [a link](http://example.com) "
+                       "![an image](picture.png) <http://example.com> www.example.com someone@example.com "
+                       ":smile: @someone #1 $x$ ~~struck~~ ==marked== [[a page]] trailing  ")
+HOSTILE_NAME = "`<script>alert(1)</script> <b>bold</b> &amp; &#169; &copy; \\*not emphasis\\*\r\nline two"
+HOSTILE_STATE = "done | not done \\| <i>x</i>\n# a heading in a cell"
+HOSTILE_COLUMN = "*x* | <b>y</b>\n- z &lt;"
+HOSTILE_ID = "x/../y <i>z</i> `id` | проба"
+#: **A base's id**, which the report gives in the experiments table, the facts, the captions, the
+#: deltas and the loudest point, and the charts draw in their legends; **the member of config.json's
+#: calibration that holds the offsets**, which the report names wherever it says where they come
+#: from; and **a kind of zero protocol.md does not give**, in the dwells' table and the zeros'.
+HOSTILE_BASE_ID = "base | [a link](x) <b>bold</b> $x$ `code`\nline two"
+HOSTILE_OFFSETS = "offsets | [a link](x) <i>z</i> _emphasis_"
+HOSTILE_ZERO = "zero | `code` [a link](x)"
+#: **Names made to be read as Markdown that Windows takes too**, which allows none of `*`, `|`, `<`,
+#: `>`, `"`, `:`, `?`, `\` and `/` in a name: the folder an experiment lies in, which the report gives
+#: as its place and among the inputs, two loose recordings' files and an input that is missing.
+HOSTILE_FOLDER = "where `code` [a link](x) _emphasis_ &amp; #1 ~~struck~~ ![an image](y)"
+HOSTILE_RECORDING = "a `code` [a link](x) _emphasis_ &amp; #1 ~~struck~~.wav"
+HOSTILE_VIBRATION = "vibration `code` [a link](x) _emphasis_ &amp; #1 ~~struck~~.wav"
+HOSTILE_MISSING = "missing `code` [a link](x) _emphasis_.zip"
+#: **What of them must never be read as Markdown**: each must stand inside a code span, never
+#: outside one.
+HOSTILE_PARTS = ("# a heading", "- a list", "1. a list", "> a quote", "a fence", "| a | table |", "*emphasis*",
+                 "_emphasis_", "**strong**", "`code`", "more code", "[a link]", "http://example.com", "![an image]",
+                 "<http", "www.example.com", "someone@example.com", ":smile:", "@someone", "#1 ", "$x$",
+                 "~~struck~~", "==marked==", "[[a page]]", "<script>", "alert(1)", "<b>bold</b>", "&amp;", "&#169;",
+                 "&copy;", "not emphasis", "line two", "not done", "<i>x</i>", "a heading in a cell", "*x*",
+                 "<b>y</b>", "- z", "&lt;", "x/../y", "<i>z</i>", "проба")
+#: **The name each of the hostile id's charts begins with**: its characters but ASCII letters,
+#: digits, `-` and `_` each turned into `_`; the hostile base's, likewise.
+HOSTILE_CHART_NAME = "x____y__i_z__i___id_________"
+HOSTILE_BASE_CHART_NAME = "base____a_link__x___b_bold__b___x___code__line_two"
+
+
+def one_line_as_written(text):
+    """A hostile text as the report must show it: each of its line ends a space, as it holds no other
+    control character."""
+    return text.replace("\r", " ").replace("\n", " ")
+
+
+def heading_texts(report):
+    """**report.md's headings**, as (level, the text a viewer shows), in order: each code span's
+    text in place of the span."""
+    found = []
+    for line in report.split("\n"):
+        heading = re.fullmatch(r"(#{1,6}) (.+)", line)
+        if heading is None:
+            continue
+        shown = re.sub(r"(`+)(.+?)\1", lambda span: held_text(span.group(0)), heading.group(2))
+        found.append((len(heading.group(1)), shown))
+    return found
+
+
+def github_anchors(texts):
+    """**The anchors GitHub gives headings**, in order, as its github-slugger makes them: the text in
+    lower case, everything but a letter, a digit, `_`, `-` and a space left out, each space a hyphen;
+    an anchor given before numbered `-1`, `-2` ..., the first number not taken."""
+    occurrences = {}
+    anchors = []
+    for text in texts:
+        slug = re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
+        anchor = slug
+        while anchor in occurrences:
+            occurrences[slug] += 1
+            anchor = f"{slug}-{occurrences[slug]}"
+        occurrences[anchor] = 0
+        anchors.append(anchor)
+    return anchors
+
+
+#: **The punctuation VS Code's preview leaves out of an anchor** (its githubSlugifier's list).
+CODE_PUNCTUATION = re.compile("[\\]\\[!/'\"#$%&()*+,.:;<=>?@\\\\^{|}~`。，、；：？！…—·ˉ¨‘’“”々～‖∶＂＇｀｜〃〔〕〈〉《》「」『』．〖〗【】（）［］｛｝]")
+
+
+def code_slug(text):
+    """**VS Code's preview's slug of a heading's text**: trimmed and in lower case, each run of white
+    space a hyphen, its punctuation left out, the hyphens at either end taken off, and encoded as
+    JavaScript's encodeURI encodes."""
+    slug = re.sub(r"\s+", "-", text.strip().lower())
+    slug = CODE_PUNCTUATION.sub("", slug)
+    slug = re.sub(r"^-+", "", slug)
+    slug = re.sub(r"-+$", "", slug)
+    return urllib.parse.quote(slug, safe="-_.!~*'();/?:@&=+$,#")
+
+
+def code_anchors(texts):
+    """**The anchors VS Code's preview gives headings**, in order: a slug given before numbered `-1`,
+    `-2` ..., counted by the slug alone, a numbered one never itself kept."""
+    counts = {}
+    anchors = []
+    for text in texts:
+        slug = code_slug(text)
+        if slug in counts:
+            counts[slug] += 1
+            slug = code_slug(f"{slug}-{counts[slug]}")
+        else:
+            counts[slug] = 0
+        anchors.append(slug)
+    return anchors
+
+
+def png_chunks(data):
+    """**A PNG file's chunks**, (type, data), in order, after its eight-byte signature."""
+    chunks = []
+    position = 8
+    while position < len(data):
+        length = struct.unpack(">I", data[position:position + 4])[0]
+        chunks.append((data[position + 4:position + 8], data[position + 8:position + 8 + length]))
+        position += 12 + length
+    return chunks
+
+
+class MarkdownReport(Temporary):
+    """**The report in Markdown, and its charts** (doc/analysis.md, "The analyzer"): every text from
+    an input literal, by its rule on the raw text, and the notes named apart from the problems; each
+    chart a file of its own in charts/, its name safe whatever the id, linked once, and an earlier
+    run's chart never; each SVG standalone and opaque, or a PNG at 150 dots an inch with --png; a
+    base's id drawn in the legends as it is, whatever it holds; the same bytes from two runs; the
+    experiments table's links the anchors GitHub and VS Code make of its headings; a table of more
+    than 40 rows folded; every line ending with a newline and none with a space; and an earlier
+    report.html left as it was."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # A propeller with its tones against its baseline, one microphone each, and loose recordings,
+        # a microphone's and the vibration's: every kind of chart.
+        setup = quiet_setup(tones_db=TONES_DB)
+        cls.base = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
+        cls.manual = os.path.join(cls.folder, "manual")
+        os.makedirs(cls.manual)
+        fake_experiment.write_audio(os.path.join(cls.manual, "31_bottom.wav"), tone(1000.0, 42_042.6, seconds=2.0))
+        swing = 100 * numpy.sin(numpy.arange(1880) / 5.0)
+        axes = [numpy.round(swing + offset).astype(numpy.int64) for offset in (0, 0, 2048)]
+        fake_experiment.write_vibration(os.path.join(cls.manual, "32_vibration.wav"), axes, numpy.arange(1880), 1880.0)
+        cls.inputs = [cls.made.folder, cls.base.folder, cls.manual]
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, cls.printed = run_main([*cls.inputs, "--out", cls.out])
+        cls.report = report_of(cls.out)
+
+    def test_a_text_from_an_input_is_a_code_span_by_its_rule(self):
+        # The fence a backtick longer than the longest run inside; a space either end where the text
+        # begins or ends with a backtick or a space, not where it is all spaces; each control
+        # character and line separator a space; nothing for none.
+        cases = (("p08a", "`p08a`"), ("a`b", "``a`b``"), ("``a", "``` ``a ```"), ("a`", "`` a` ``"),
+                 (" a", "`  a `"), ("a ", "` a  `"), ("   ", "`   `"), ("a\nb\r\nc\td\u2028e\x00f", "`a b  c d e f`"),
+                 (5, "`5`"), (None, ""), ("", ""))
+        for text, written in cases:
+            self.assertEqual(analyze.literal(text), written, repr(text))
+        # In a table, each `|` escaped, a backslash before it in the text too.
+        self.assertEqual(analyze.literal("a|b"), "`a|b`")
+        self.assertEqual(analyze.literal("a|b", in_table=True), "`a\\|b`")
+        self.assertEqual(analyze.literal("a\\|b", in_table=True), "`a\\\\|b`")
+        # Each read back as CommonMark reads a code span, and a table its cell, is the text.
+        for text in ("p08a", "a`b", "``a", "a`", " a", "a ", "a|b `|` c ", "x\\|y"):
+            self.assertEqual(held_text(analyze.literal(text)), text, text)
+            self.assertEqual(held_text(analyze.literal(text, in_table=True), in_table=True), text, text)
+        # An image's description: each ASCII punctuation character after a backslash.
+        self.assertEqual(analyze.alt_text("31_bottom.wav"), "31\\_bottom\\.wav")
+        self.assertEqual(analyze.alt_text("a]b\n(c) ä"), "a\\]b \\(c\\) ä")
+
+    def test_hostile_text_comes_out_literal(self):
+        # An experiment whose every text from an input is made to be read as Markdown or HTML: in
+        # config.json its description, name, state, id, kind, propeller, firmware, start, sweeps,
+        # dwell, wake sensor, microphones, base and the member its offsets are in; the folder it lies
+        # in; in points.csv a column, a kind of zero and the flags of a dwell and of a zero; and a
+        # row of events.csv. Beside it its base by that id, the source of its kv made so too, and two
+        # loose recordings and a missing input, each under such a name. In report.md each is a code
+        # span holding the text on one line, nothing of any of them outside one, every table's row
+        # as many cells as its header, and no line beginning with what followed a line end in them;
+        # each chart is named safely and is XML, and those that draw the base name it on one line.
+        folder = self.copy_of(self.made, HOSTILE_FOLDER)
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config.update(description=HOSTILE_DESCRIPTION, name=HOSTILE_NAME, state=HOSTILE_STATE, id=HOSTILE_ID,
+                      kind=HOSTILE_NAME, firmware=HOSTILE_STATE, started=HOSTILE_STATE, wake_sensor=HOSTILE_STATE,
+                      microphones=["top", HOSTILE_STATE, "bottom"], base=HOSTILE_BASE_ID)
+        config["propeller"]["id"] = HOSTILE_NAME
+        config["sweep"].update(sweeps=HOSTILE_STATE, dwell_s=HOSTILE_NAME)
+        # The offsets' member renamed in its place: the analyzer takes the first member of
+        # calibration whose name says offset and which holds the positions.
+        calibration = {}
+        for name, value in config["calibration"].items():
+            calibration[HOSTILE_OFFSETS if name == "microphone_offsets_db" else name] = value
+        config["calibration"] = calibration
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+
+        def hostile_points(rows):
+            # A column protocol.md does not give, its cells empty; the flag after the first dwell's
+            # own and the first zero's; and a row of a kind of zero protocol.md does not give, as
+            # the first zero's.
+            header = rows[0]
+            kind = header.index("kind")
+            flags = header.index("flags")
+            firsts = {}
+            for row in rows[1:]:
+                firsts.setdefault(row[kind], row)
+            for wanted in ("dwell", "zero_before"):
+                row = firsts[wanted]
+                row[flags] = ";".join(word for word in (row[flags], HOSTILE_STATE) if word)
+            odd_zero = list(firsts["zero_before"])
+            odd_zero[kind] = HOSTILE_ZERO
+            rows.append(odd_zero)
+            header.append(HOSTILE_COLUMN)
+            for row in rows[1:]:
+                row.append("")
+            return rows
+
+        def with_a_note(rows):
+            # A note after the last event, its client and its text made to be read as Markdown.
+            header = rows[0]
+            note = [""] * len(header)
+            note[header.index("time_us")] = rows[-1][header.index("time_us")]
+            note[header.index("client")] = HOSTILE_STATE
+            note[header.index("kind")] = "note"
+            note[header.index("text")] = HOSTILE_DESCRIPTION
+            rows.append(note)
+            return rows
+
+        rewrite_rows(os.path.join(folder, "points.csv"), hostile_points)
+        rewrite_rows(os.path.join(folder, "events.csv"), with_a_note)
+        base = self.copy_of(self.base, "hostile_base")
+        path = os.path.join(base, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["id"] = HOSTILE_BASE_ID
+        config["parameters"]["kv_source"] = HOSTILE_STATE
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+        loose = os.path.join(self.folder, "hostile_loose")
+        os.makedirs(loose)
+        recording = os.path.join(loose, HOSTILE_RECORDING)
+        vibration = os.path.join(loose, HOSTILE_VIBRATION)
+        shutil.copyfile(os.path.join(self.manual, "31_bottom.wav"), recording)
+        shutil.copyfile(os.path.join(self.manual, "32_vibration.wav"), vibration)
+        missing = os.path.join(self.folder, HOSTILE_MISSING)
+        out = os.path.join(self.folder, "hostile_report")
+        status, _ = run_main([folder, base, recording, vibration, missing, "--out", out])
+        # The column is a problem with the folder's files, the missing input one with the inputs.
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        report = report_of(out)
+        # What a viewer reads as Markdown: the text outside every code span, less each ASCII
+        # punctuation character after a backslash, which CommonMark reads as itself and an image's
+        # description holds, a loose recording's name there.
+        outside = re.sub("\\\\[" + re.escape(string.punctuation) + "]", "", outside_code_spans(report))
+        for part in HOSTILE_PARTS:
+            self.assertNotIn(part, outside, part)
+        self.assertNotIn("\r", report)
+        lines = report.split("\n")
+        for text in (HOSTILE_DESCRIPTION, HOSTILE_NAME, HOSTILE_STATE, HOSTILE_COLUMN, HOSTILE_ID, HOSTILE_BASE_ID):
+            for line in re.split(r"\r?\n", text)[1:]:
+                begun = [written for written in lines if written == line or written.startswith(line + " ")]
+                self.assertEqual(begun, [], line)
+        for number, line in enumerate(lines):
+            if line.startswith("|"):
+                table_header = number
+                while lines[table_header - 1].startswith("|"):
+                    table_header -= 1
+                self.assertEqual(len(table_cells(line)), len(table_cells(lines[table_header])), line)
+        # No HTML but the folding of a long table, no entity, and every line clean at its end.
+        self.assertEqual([tag for tag in re.findall(r"<[^>]*>", outside)
+                          if tag not in ("<details>", "</details>", "<summary>", "</summary>")], [])
+        self.assertNotIn("&", outside)
+        self.assertTrue(report.endswith("\n") and not report.endswith("\n\n"))
+        self.assertEqual([line for line in lines if line != line.rstrip()], [])
+
+        # Each text where the report gives it. The experiment's heading is its place, as its id gives
+        # no anchor both viewers agree on, the id under it; the base's likewise.
+        self.assertIn(f"\n## Experiment 1\n\n{analyze.literal(HOSTILE_ID)}\n\n", report)
+        self.assertIn(f"\n## Experiment 2\n\n{analyze.literal(HOSTILE_BASE_ID)}\n\n", report)
+        section = section_of(report, "## Experiment 1")
+
+        def fact(name, part=section):
+            """The value of the fact `name` among the facts of an experiment's section `part`, those
+            before its first part, as the loudest point has facts of its own."""
+            start = f"- **{name}:** "
+            facts = part[:part.index("\n### ")]
+            found = [line[len(start):] for line in facts.split("\n") if line.startswith(start)]
+            self.assertEqual(len(found), 1, name)
+            return found[0]
+
+        for name, text in (("Kind", HOSTILE_NAME), ("Name", HOSTILE_NAME), ("Propeller", HOSTILE_NAME),
+                           ("State", HOSTILE_STATE), ("Firmware", HOSTILE_STATE), ("Started", HOSTILE_STATE),
+                           ("Sweeps", HOSTILE_STATE), ("Dwell", HOSTILE_NAME + " s"),
+                           ("Description", HOSTILE_DESCRIPTION), ("Where", folder)):
+            self.assertEqual(held_text(fact(name)), one_line_as_written(text), name)
+        microphones = analyze.literal(", ".join(["top", HOSTILE_STATE, "bottom"]))
+        self.assertEqual(fact("Sensors"), f"cell: calibrated; wake: {analyze.literal(HOSTILE_STATE)}; vibration: none; "
+                                          f"microphones: {microphones}")
+        self.assertEqual(fact("Base"), f"{analyze.literal(HOSTILE_BASE_ID)} (from config.json; drawn in grey)")
+        self.assertIn(one_line_as_written(HOSTILE_STATE),
+                      held_text(fact("kv measured", section_of(report, "## Experiment 2"))))
+        # The base where the charts draw it, thrust, power and the microphone's level, and in the
+        # deltas' words; where the offsets come from, under the files and in the acoustics' words.
+        named = f"The base, {analyze.literal(HOSTILE_BASE_ID)}, "
+        self.assertEqual(section.count(named + "as a thin grey line without markers."), 3)
+        self.assertIn(named + "at each settled point's mean speed", section)
+        offsets = analyze.literal(f"config.json's calibration.{HOSTILE_OFFSETS}")
+        self.assertIn(f"Microphone offsets: {offsets}.", section)
+        self.assertIn(f"dB SPL less the position's offset ({offsets})", section)
+        problem = [line[2:] for line in lines if line.startswith("- ") and "points.csv has column(s)" in line]
+        self.assertEqual([held_text(span) for span in problem],
+                         [f"points.csv has column(s) protocol.md does not give it: {one_line_as_written(HOSTILE_COLUMN)}"])
+        note = [line[2:] for line in lines if line.startswith("* ") and "config.json's id is" in line]
+        self.assertEqual([held_text(span) for span in note],
+                         [f"config.json's id is {HOSTILE_ID}, its folder {self.made.id}",
+                          f"config.json's id is {one_line_as_written(HOSTILE_BASE_ID)}, its folder {self.base.id}"])
+        # The experiments table: the kind, the state and the base, pipes escaped, and the link.
+        header, _, rows = table_after(report, "## Experiments")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(held_text(rows[0][header.index("Kind")], in_table=True), one_line_as_written(HOSTILE_NAME))
+        self.assertEqual(held_text(rows[0][header.index("State")], in_table=True), one_line_as_written(HOSTILE_STATE))
+        self.assertEqual(rows[0][header.index("Base")], analyze.literal(HOSTILE_BASE_ID, in_table=True) + " (here)")
+        link = re.fullmatch(r"\[(.+)\]\(#experiment-1\)", rows[0][0])
+        self.assertIsNotNone(link, rows[0][0])
+        self.assertEqual(held_text(link.group(1), in_table=True), HOSTILE_ID)
+        # The odd zero by its kind, and the flags, in the dwells' table and the zeros'.
+        for heading in ("### The dwells and the silences", "### The zeros"):
+            header, _, rows = table_after(section, heading)
+            labels = [held_text(row[0], in_table=True) for row in rows]
+            self.assertIn(f"sweep 1, {HOSTILE_ZERO}", labels, heading)
+            flags = [held_text(row[header.index("Flags")], in_table=True) for row in rows if row[header.index("Flags")]]
+            self.assertTrue(any(flag.endswith(one_line_as_written(HOSTILE_STATE)) for flag in flags), heading)
+        # The note's kind, its client and its text.
+        _, _, rows = table_after(section, "### Events")
+        self.assertEqual([held_text(cell, in_table=True) for cell in rows[-1][1:]],
+                         ["note", one_line_as_written(HOSTILE_STATE), one_line_as_written(HOSTILE_DESCRIPTION)])
+        # The inputs, in the lead and the missing one among their problems, and the loose
+        # recordings' files in their table, the vibration's in the vibration files' too.
+        inputs = ", ".join(analyze.literal(path) for path in (folder, base, recording, vibration, missing))
+        self.assertIn(f" from {inputs}.\n", report)
+        self.assertIn(f"\n- {analyze.literal(missing + ': not found')}\n", report)
+        _, _, rows = table_after(report, "## Loose recordings")
+        self.assertEqual([held_text(row[0], in_table=True) for row in rows], [recording, vibration])
+        self.assertEqual(report.count(analyze.literal(vibration)), 3)
+        # Each chart named inside charts/ from its owner's safe characters, each XML, and the base's
+        # id on one line in the legend of each of the experiment's charts that draws it: thrust,
+        # power and the microphone's level against speed, and the loudest point's spectrum.
+        charts = chart_files(out)
+        self.assertEqual(sorted(os.listdir(os.path.join(out, analyze.CHARTS_FOLDER))), sorted(charts))
+        legend = "base " + one_line_as_written(HOSTILE_BASE_ID)
+        drawn = []
+        for name, content in charts.items():
+            self.assertIsNotNone(re.fullmatch(r"[A-Za-z0-9_-]{1,64}_[0-9]{2,}_[a-z_]+\.svg", name), name)
+            self.assertTrue(name.startswith((HOSTILE_CHART_NAME + "_", HOSTILE_BASE_CHART_NAME + "_", "loose_")), name)
+            root = ElementTree.fromstring(content.encode("utf-8"))
+            if legend in [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]:
+                drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
+        self.assertEqual(sorted(drawn), ["loudest_spectrum.svg", "power_against_speed.svg",
+                                         "sound_bottom_against_speed.svg", "thrust_against_speed.svg"])
+
+    def test_the_notes_named_apart_from_the_problems(self):
+        # A folder with a problem, a column points.csv should not have, and a note, its id in
+        # config.json not its folder's: the problem's item, then the notes' own paragraph and the
+        # note, as a viewer draws both lists' marks alike and would show the note as one more problem.
+        folder = self.copy_of(self.made, "problem_and_note")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["id"] = "noted"
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+
+        def with_a_column(rows):
+            rows[0].append("extra")
+            for row in rows[1:]:
+                row.append("")
+            return rows
+
+        rewrite_rows(os.path.join(folder, "points.csv"), with_a_column)
+        out = os.path.join(self.folder, "problem_and_note_report")
+        run_main([folder, "--out", out])
+        problem = analyze.literal("points.csv has column(s) protocol.md does not give it: extra")
+        note = analyze.literal(f"config.json's id is noted, its folder {self.made.id}")
+        self.assertIn(f"\n\n- {problem}\n\n**Notes:**\n\n* {note}\n\n", report_of(out))
+
+    def test_a_base_s_id_drawn_as_it_is(self):
+        # A base's id is the text from an input that the charts draw, in their legends: one that
+        # reads as a font, as a style attribute names it in matplotlib 3.10 and later and in 3.6 to
+        # 3.9, and one 3,000 characters long with TeX between two `$` and a lone surrogate, which an
+        # undecodable byte of a name becomes. Each an experiment's base: the report and every chart
+        # it links written, as SVG, and the last as PNG too, where so long a legend would be wider
+        # than matplotlib's Agg can draw; each SVG XML, the legend of each chart that draws the base
+        # its id on one line, its `$` as they are, `?` for the surrogate, cut to 64 characters, the
+        # last `…`.
+        cases = (("font-family:x", "font-family:x"), ("font: 10px x font-family:y", "font: 10px x font-family:y"),
+                 ("$\\foo{$ x$y$ \udcff" + "a" * 3000, "$\\foo{$ x$y$ ?" + "a" * 49 + "…"))
+        inputs = []
+        for number, (identifier, _) in enumerate(cases, start=1):
+            base = self.copy_of(self.base, f"legend_base_{number}")
+            made = self.copy_of(self.made, f"legend_{number}")
+            for folder, changes in ((base, {"id": identifier}), (made, {"id": f"legend_{number}", "base": identifier})):
+                path = os.path.join(folder, "config.json")
+                with open(path, encoding="utf-8") as file:
+                    config = json.load(file)
+                config.update(changes)
+                # json.dump writes the lone surrogate as the escape `\udcff`, which JSON allows.
+                with open(path, "w", newline="\n", encoding="utf-8") as file:
+                    json.dump(config, file)
+            inputs += [made, base]
+        for options, given in (([], inputs), (["--png"], inputs[-2:])):
+            out = os.path.join(self.folder, "legends" + "".join(options))
+            status, _ = run_main([*given, "--out", out, *options])
+            self.assertEqual(status, analyze.EXIT_PASSED, options)
+            charts = chart_files(out)
+            self.assertEqual(sorted(image_links(report_of(out))), [f"charts/{name}" for name in charts], options)
+            if options:
+                self.assertTrue(all(data[:8] == b"\x89PNG\r\n\x1a\n" for data in charts.values()))
+                continue
+            for number, (_, shown) in enumerate(cases, start=1):
+                drawn = []
+                for name, content in charts.items():
+                    root = ElementTree.fromstring(content.encode("utf-8"))
+                    texts = [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]
+                    if name.startswith(f"legend_{number}_") and "base " + shown in texts:
+                        drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
+                self.assertEqual(sorted(drawn), ["loudest_spectrum.svg", "power_against_speed.svg",
+                                                 "sound_bottom_against_speed.svg", "thrust_against_speed.svg"], shown)
+
+    def test_a_chart_s_name(self):
+        # `<experiment>_<NN>_<what>.<format>`: the id's safe characters, at most 64, the rest `_`;
+        # `experiment` when none is kept; `loose` for a loose recording's; NN two digits or more.
+        cases = ((("2026-12-06_1510_p08a", 3, "thrust_against_speed", "svg"),
+                  "2026-12-06_1510_p08a_03_thrust_against_speed.svg"),
+                 (("x", 123, "loudest_spectrum", "png"), "x_123_loudest_spectrum.png"),
+                 ((None, 7, "spectrum", "svg"), "loose_07_spectrum.svg"),
+                 (("../../etc/passwd", 1, "noise_map_top", "svg"), "______etc_passwd_01_noise_map_top.svg"),
+                 (("C:\\a b.c", 2, "spectrum", "svg"), "C__a_b_c_02_spectrum.svg"),
+                 (("проба", 1, "spectrum", "svg"), "experiment_01_spectrum.svg"),
+                 (("", 1, "spectrum", "svg"), "experiment_01_spectrum.svg"),
+                 (("a" * 100, 1, "spectrum", "svg"), "a" * 64 + "_01_spectrum.svg"),
+                 ((HOSTILE_ID, 4, "noise_map_bottom", "svg"), HOSTILE_CHART_NAME + "_04_noise_map_bottom.svg"))
+        for arguments, name in cases:
+            self.assertEqual(analyze.chart_name(*arguments), name, arguments)
+        # Numbered in the order kept, each linked by its path from report.md.
+        charts = analyze.Charts(analyze.PNG)
+        self.assertEqual(charts.add("a/b", "thrust_against_speed", b""), "charts/a_b_01_thrust_against_speed.png")
+        self.assertEqual(charts.add(None, "spectrum", b""), "charts/loose_02_spectrum.png")
+        self.assertEqual([name for name, _ in charts.files], ["a_b_01_thrust_against_speed.png", "loose_02_spectrum.png"])
+        with self.assertRaises(ValueError):
+            analyze.Charts("gif")
+
+    def test_every_link_names_a_chart_this_run_wrote_once(self):
+        # An earlier run's chart in charts/ is left as it was and never linked; every chart this
+        # run wrote is linked once, in the order written, as an image after its title and caption.
+        out = os.path.join(self.folder, "links")
+        earlier = os.path.join(out, analyze.CHARTS_FOLDER, "old_01_thrust_against_speed.svg")
+        os.makedirs(os.path.dirname(earlier))
+        with open(earlier, "wb") as file:
+            file.write(b"an earlier run's chart")
+        written, charts = analyze.write_outputs(analyze.analyze(self.inputs), out)
+        self.assertEqual(written[0], "report.md")
+        report = report_of(out)
+        links = image_links(report)
+        self.assertEqual(links, [f"charts/{name}" for name in charts])
+        self.assertEqual(len(set(links)), len(links))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(earlier))), sorted(charts + ["old_01_thrust_against_speed.svg"]))
+        with open(earlier, "rb") as file:
+            self.assertEqual(file.read(), b"an earlier run's chart")
+        # Each an image described by the title in bold above it, a paragraph of its own.
+        for match in re.finditer(r"\n\n\*\*(.+?)\.\*\* [^\n]+\n\n!\[([^\n]*)\]\((charts/[^)]+)\)\n", report):
+            title, description = match.group(1), match.group(2)
+            self.assertTrue(description == title or description == analyze.alt_text(held_text(title)), match.group(0))
+        self.assertEqual(len(re.findall(r"\n\n\*\*.+?\.\*\* [^\n]+\n\n!\[", report)), len(links))
+        # Every kind of chart, and as many as the run's printed line says.
+        kinds = {re.sub(r"^.*_[0-9]{2,}_", "", name) for name in charts}
+        self.assertTrue({"thrust_against_speed.svg", "power_against_speed.svg", "sound_bottom_against_speed.svg",
+                         "loudest_spectrum.svg", "noise_map_bottom.svg", "spectrum.svg",
+                         "vibration_spectra.svg"} <= kinds, kinds)
+        self.assertIn(f", and {len(charts)} chart(s), SVG, into {os.path.join(self.out, 'charts')}\n", self.printed)
+
+    def test_each_svg_chart_stands_on_its_own(self):
+        # Every kind of chart: XML with an svg root, a width, a height and a viewBox; no page's
+        # variable, the light palette's colours as they are; drawn on an opaque background of the
+        # surface colour, the figure's first shape, which covers the whole viewBox.
+        charts = chart_files(self.out)
+        self.assertEqual(len(charts), len(image_links(self.report)))
+        for name, content in charts.items():
+            self.assertTrue(name.endswith(".svg"), name)
+            self.assertTrue(content.startswith('<?xml version="1.0" encoding="utf-8"'), name)
+            self.assertNotIn("var(", content, name)
+            root = ElementTree.fromstring(content.encode("utf-8"))
+            self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg", name)
+            for attribute in ("width", "height", "viewBox"):
+                self.assertIsNotNone(root.get(attribute), (name, attribute))
+            self.assertTrue(root.get("width").endswith("pt") and root.get("height").endswith("pt"), name)
+            left, top, width, height = (float(value) for value in root.get("viewBox").split())
+            self.assertEqual((left, top), (0.0, 0.0), name)
+            self.assertTrue(width > 0 and height > 0, name)
+            background = root.find("{http://www.w3.org/2000/svg}g[@id='figure_1']/"
+                                   "{http://www.w3.org/2000/svg}g[@id='patch_1']/{http://www.w3.org/2000/svg}path")
+            self.assertIsNotNone(background, name)
+            self.assertEqual(background.get("style"), f"fill: {analyze.SURFACE}", name)
+            corners = [float(value) for value in re.findall(r"-?[0-9.]+", background.get("d"))]
+            self.assertEqual((min(corners[0::2]), max(corners[0::2]), min(corners[1::2]), max(corners[1::2])),
+                             (0.0, width, 0.0, height), name)
+            # matplotlib's own TeX drawn as what it says, a loose spectrum's logarithmic axis's 10²
+            # among it, never as its raw text, as it would be were TeX turned off for every text.
+            texts = [element.text or "" for element in root.iter("{http://www.w3.org/2000/svg}text")]
+            self.assertEqual([text for text in texts if "\\mathdefault" in text], [], name)
+        # No date: two charts of the same inputs are the same bytes (test_two_runs_the_same_bytes).
+        self.assertFalse(any("<dc:date>" in content for content in charts.values()))
+
+    def test_png_charts_with_their_option(self):
+        # --png: each chart a PNG file, by its signature, at 150 dots an inch, opaque, and the ones
+        # report.md links; --help says what each choice writes.
+        out = os.path.join(self.folder, "png")
+        status, printed = run_main([*self.inputs, "--out", out, "--png"])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        charts = chart_files(out)
+        self.assertEqual(sorted(image_links(report_of(out))), [f"charts/{name}" for name in charts])
+        self.assertEqual(len(charts), len(image_links(self.report)))
+        for name, data in charts.items():
+            self.assertTrue(name.endswith(".png"), name)
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", name)
+            chunks = dict(png_chunks(data))
+            per_metre_x, per_metre_y, unit = struct.unpack(">IIB", chunks[b"pHYs"])
+            self.assertEqual(unit, 1, name)
+            self.assertAlmostEqual(per_metre_x * 0.0254, 150.0, delta=0.05, msg=name)
+            self.assertAlmostEqual(per_metre_y * 0.0254, 150.0, delta=0.05, msg=name)
+            pixels = matplotlib_image.imread(io.BytesIO(data))
+            self.assertTrue(pixels.shape[2] == 3 or bool(numpy.all(pixels[:, :, 3] == 1.0)), name)
+        self.assertIn(f", and {len(charts)} chart(s), PNG, into {os.path.join(out, 'charts')}\n", printed)
+        helped = io.StringIO()
+        with redirect_stdout(helped), self.assertRaises(SystemExit):
+            analyze.main(["--help"])
+        words = " ".join(helped.getvalue().split())
+        self.assertIn("--png write each chart as a PNG file, 150 dots an inch, for a viewer that cannot show SVG; "
+                      "without it, each chart is an SVG file", words)
+
+    def test_two_runs_the_same_bytes(self):
+        # The same inputs twice: the same report.md, the moment it was made aside, and the same
+        # charts, byte for byte, SVG and PNG alike.
+        for options in ([], ["--png"]):
+            first = os.path.join(self.folder, "first" + "".join(options))
+            second = os.path.join(self.folder, "second" + "".join(options))
+            run_main([*self.inputs, "--out", first, *options])
+            run_main([*self.inputs, "--out", second, *options])
+            reports = [re.sub(r", made [^ ]+: ", ", made <made>: ", report_of(out)) for out in (first, second)]
+            self.assertEqual(reports[0], reports[1], options)
+            self.assertEqual(chart_files(first), chart_files(second), options)
+
+    def test_the_anchor_rule(self):
+        # A heading of plain text -- each of the report's own, a plain id, `Experiment <n>` -- gives
+        # the same anchor in GitHub and in VS Code's preview, the rule's; an id that is not plain
+        # may not, which is why such an id is never a heading.
+        plain = list(analyze.REPORT_HEADINGS) + ["2026-12-06_1510_p08a", "P08A_x-1", "Experiment 3"]
+        for text in plain:
+            self.assertEqual(github_anchors([text]), [analyze.heading_anchor(text)], text)
+            self.assertEqual(code_anchors([text]), [analyze.heading_anchor(text)], text)
+        for text in ("-x", "x-", "a  b", "°C", "✓ x"):
+            self.assertNotEqual(github_anchors([text]), code_anchors([text]), text)
+        identifiers = ["2026-12-06_1510_p08a", "2026-12-06_1510_P08A", "files-1", "Experiment-4", "events", "a--b", "-x",
+                       "x y", "", "the_room", "files-a", "x/y"]
+        headings = analyze.experiment_headings(identifiers)
+        named = [(identifier, heading[2]) for identifier, heading in zip(identifiers, headings)]
+        self.assertEqual(named, [("2026-12-06_1510_p08a", True), ("2026-12-06_1510_P08A", False), ("files-1", False),
+                                 ("Experiment-4", False), ("events", False), ("a--b", False), ("-x", False),
+                                 ("x y", False), ("", False), ("the_room", True), ("files-a", True), ("x/y", False)])
+        self.assertEqual(headings[0], ("`2026-12-06_1510_p08a`", "2026-12-06_1510_p08a", True))
+        self.assertEqual(headings[1], ("Experiment 2", "experiment-2", False))
+        anchors = [anchor for _, anchor, _ in headings]
+        self.assertEqual(len(set(anchors)), len(anchors))
+
+    def test_the_experiments_table_links_each_section(self):
+        # Experiments whose ids give anchors of every kind: plain, the same but for case, a repeated
+        # heading's numbered anchor, one with a hyphen at its end. Each table's link is the anchor
+        # GitHub and VS Code each give its section's heading first, counted over every heading.
+        identifiers = ["2026-12-06_1510_p08a", "2026-12-06_1510_P08A", "files-1", "p08a-", "plain_one"]
+        folders = []
+        for number, identifier in enumerate(identifiers):
+            folder = self.copy_of(self.made, f"anchor_{number}")
+            path = os.path.join(folder, "config.json")
+            with open(path, encoding="utf-8") as file:
+                config = json.load(file)
+            config["id"] = identifier
+            with open(path, "w", newline="\n", encoding="utf-8") as file:
+                json.dump(config, file)
+            folders.append(folder)
+        out = os.path.join(self.folder, "anchors")
+        run_main([*folders, "--out", out])
+        report = report_of(out)
+        headings = heading_texts(report)
+        texts = [text for _, text in headings]
+        for anchors in (github_anchors(texts), code_anchors(texts)):
+            # Every heading's anchor the rule's, but where a repeated part's is numbered.
+            for (level, text), anchor in zip(headings, anchors):
+                if level < 3:
+                    self.assertEqual(anchor, analyze.heading_anchor(text), text)
+            _, _, rows = table_after(report, "## Experiments")
+            self.assertEqual(len(rows), len(identifiers))
+            for number, (row, identifier) in enumerate(zip(rows, identifiers), start=1):
+                link = re.fullmatch(r"\[(.+)\]\(#(.+)\)", row[0])
+                self.assertEqual(held_text(link.group(1), in_table=True), identifier)
+                section = anchors.index(link.group(2))
+                level, text = headings[section]
+                self.assertEqual(level, 2)
+                if text == identifier:
+                    self.assertIn(f"\n## `{identifier}`\n", report)
+                else:
+                    # A heading of its place, the id under it.
+                    self.assertEqual(text, f"Experiment {number}")
+                    self.assertIn(f"\n## Experiment {number}\n\n{analyze.literal(identifier)}\n\n", report)
+        self.assertEqual([text for level, text in headings if level == 2 and text.startswith("Experiment ")],
+                         ["Experiment 2", "Experiment 3", "Experiment 4"])
+
+    def test_the_headings(self):
+        # `#` the title, `##` the summary's parts, each experiment and the loose recordings, `###` an
+        # experiment's parts, each of these the report's own words.
+        headings = heading_texts(self.report)
+        self.assertEqual(headings[0], (1, "Propeller analysis"))
+        identifiers = [self.made.id, self.base.id]
+        for level, text in headings[1:]:
+            if level == 2:
+                self.assertTrue(text in ("Inputs", "Experiments", "Loose recordings") or text in identifiers, text)
+            else:
+                self.assertEqual(level, 3, text)
+                self.assertIn(text, analyze.REPORT_HEADINGS)
+        self.assertEqual([text for level, text in headings if level == 2],
+                         ["Experiments", self.made.id, self.base.id, "Loose recordings"])
+
+    def test_a_table_of_more_than_40_rows_is_folded(self):
+        # Inside <details>, its summary naming the table and its rows, a blank line either side of
+        # the table so that it is read as Markdown; 40 rows are not folded.
+        header = ["Point", "Speed (RPM)"]
+        for count, folded in ((40, False), (41, True)):
+            rows = [[f"`{number}`", str(number)] for number in range(count)]
+            table = analyze.table_markdown("The dwells and the silences", header, rows, numeric=(1,))
+            lines = table.split("\n")
+            if folded:
+                self.assertEqual(lines[:3], ["<details>", f"<summary>The dwells and the silences: {count} rows</summary>",
+                                             ""])
+                self.assertEqual(lines[-2:], ["", "</details>"])
+                lines = lines[3:-2]
+            self.assertEqual(lines[:2], ["| Point | Speed (RPM) |", "|---|---:|"])
+            self.assertEqual(len(lines), 2 + count)
+        self.assertEqual(analyze.table_markdown("a < b & c", header, [["x", "1"]] * 41).split("\n")[1],
+                         "<summary>a &lt; b &amp; c: 41 rows</summary>")
+        # Five sweeps: 47 dwells and silences, folded in the report; its 11 zeros, each sweep's zero
+        # after the next one's zero before, are not.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "five_sweeps"), quiet_setup(sweeps=5))
+        kinds = [window.kind for window in made.windows]
+        self.assertEqual((kinds.count("dwell") + 2, sum(1 for kind in kinds if kind.startswith("zero"))), (47, 11))
+        out = os.path.join(self.folder, "five_sweeps_report")
+        run_main([made.folder, "--out", out])
+        report = report_of(out)
+        self.assertIn("\n### The dwells and the silences\n\nThe analyzer's values, from telemetry.csv and the WAV files; "
+                      "a dry run's speed is points.csv's, simulated.", report)
+        self.assertIn("\n\n<details>\n<summary>The dwells and the silences: 47 rows</summary>\n\n| Point |", report)
+        self.assertEqual(report.count("<details>"), 1)
+        _, _, rows = table_after(report, "### The dwells and the silences")
+        self.assertEqual(len(rows), 47)
+        _, _, rows = table_after(report, "### The zeros")
+        self.assertEqual(len(rows), 11)
+
+    def test_an_earlier_report_html_is_left_as_it_was(self):
+        # An earlier analyzer's report in the output folder: never written, and said once.
+        out = os.path.join(self.folder, "earlier")
+        os.makedirs(out)
+        earlier = os.path.join(out, "report.html")
+        with open(earlier, "wb") as file:
+            file.write(b"<!doctype html><p>an earlier analyzer's report</p>\n")
+        status, printed = run_main([*self.inputs, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertTrue(os.path.isfile(earlier))
+        with open(earlier, "rb") as file:
+            self.assertEqual(file.read(), b"<!doctype html><p>an earlier analyzer's report</p>\n")
+        said = [line for line in printed.split("\n") if "report.html" in line]
+        self.assertEqual(said, [f"{earlier}: an earlier analyzer's report, left as it was; this one's is report.md"])
+        self.assertTrue(os.path.exists(os.path.join(out, "report.md")))
+        # Without one, nothing is said of it.
+        self.assertNotIn("report.html", self.printed)
 
 
 class FakeCommandLine(Temporary):
@@ -5019,10 +5914,13 @@ ENCODING_CHECK = ("-X", "warn_default_encoding", "-W", "error::EncodingWarning",
                   "-W", "ignore::EncodingWarning:matplotlib.font_manager")
 
 #: **Every `/` the two programs join by hand**, as (the program, the function, the expression):
-#: each a name inside an experiment or a pack, never a path on disk. Such a name keeps its `/`,
-#: as index.csv and the ZIP format have it; fake_experiment's `on_disk` and the analyzer's Folder
-#: split it into parts for os.path.join.
+#: each a name inside an experiment or a pack, or a link inside report.md, never a path on disk.
+#: Such a name keeps its `/`, as index.csv and the ZIP format have it; fake_experiment's `on_disk`
+#: and the analyzer's Folder split it into parts for os.path.join. A link from report.md to a
+#: chart, `charts/<name>`, is a URL's path, whose `/` is the same on every system; the chart's own
+#: path on disk is os.path.join's.
 SLASHES_JOINED_BY_HAND = {
+    ("analyze.py", "add", 'f"{CHARTS_FOLDER}/{name}"'),
     ("analyze.py", "expected_audio_name", 'f"vibration/{stem}.wav"'),
     ("analyze.py", "expected_audio_name", 'f"audio/{stem}_{position}.wav"'),
     ("analyze.py", "scan_pack", 'folder + "/"'),
@@ -5134,8 +6032,12 @@ class AnySystem(Temporary):
             self.assertTrue(on_windows[name] == data, name)
         tables = here[os.path.join("analysis", "experiments.csv")]
         self.assertIn("проба".encode("utf-8"), tables)
-        for name in ("analysis.json", "report.html"):
-            self.assertNotIn(b"\r\n", here[os.path.join("analysis", name)], name)
+        # The text files written with `newline="\n"`: analysis.json, report.md and every SVG chart.
+        charts = [name for name in here if name.startswith(os.path.join("analysis", "charts", ""))]
+        self.assertTrue(charts and all(name.endswith(".svg") for name in charts), charts)
+        for name in [os.path.join("analysis", "analysis.json"), os.path.join("analysis", "report.md")] + charts:
+            self.assertNotIn(b"\r\n", here[name], name)
+            self.assertIn(b"\n", here[name], name)
 
     def test_printing_on_another_code_page(self):
         # Both programs as on Windows with their output in a file: PYTHONIOENCODING cp1252, a code
@@ -5162,8 +6064,7 @@ class AnySystem(Temporary):
         self.assertEqual(status, 0, said.decode("utf-8", errors="replace"))
         self.assertIn("2026-12-06_1510_проба: the board's numbers trusted".encode("utf-8"), printed)
         self.assertEqual(said, b"")
-        with open(os.path.join(out, "report.html"), encoding="utf-8") as file:
-            self.assertIn("Δ thrust against the base, проба", file.read())
+        self.assertIn("Δ thrust against the base, проба", report_of(out))
         # Standard error too: an input named in Cyrillic and missing, which the analyzer says
         # there, in UTF-8, where cp1252 would have written `\u043d` and the like for each letter.
         missing = os.path.join(place, "нет.zip")
@@ -5197,6 +6098,10 @@ class AnySystem(Temporary):
                                    flags=ENCODING_CHECK)
         self.assertEqual((status, said.decode("utf-8", errors="replace")), (0, ""))
         status, _, said = run_tool("analyze.py", [pack, "--out", os.path.join(place, "analysis")], flags=ENCODING_CHECK)
+        self.assertEqual((status, said.decode("utf-8", errors="replace")), (0, ""))
+        # And its charts as PNG.
+        status, _, said = run_tool("analyze.py", [pack, "--out", os.path.join(place, "png"), "--png"],
+                                   flags=ENCODING_CHECK)
         self.assertEqual((status, said.decode("utf-8", errors="replace")), (0, ""))
 
     def test_the_output_refused_by_another_case_of_its_name(self):
@@ -5346,7 +6251,7 @@ class AnySystem(Temporary):
         out = os.path.join(place, "analysis")
         status, printed = run_main([card, "--out", out])
         self.assertEqual(status, analyze.EXIT_PASSED, printed)
-        for name in ("experiments.csv", "report.html"):
+        for name in ("experiments.csv", "report.md"):
             with open(os.path.join(out, name), encoding="utf-8") as file:
                 self.assertIn("card_?", file.read(), name)
         with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
@@ -5361,10 +6266,12 @@ class AnySystem(Temporary):
         made = fake_experiment.make_reset_experiment(place, dataclasses.replace(setup, base=base.id), 4, 30_000_000)
         pack = fake_experiment.write_pack(os.path.join(place, "pack.zip"), [base.folder, made.folder])
         out = os.path.join(place, "analysis")
-        written = analyze.write_outputs(analyze.analyze([pack]), out)
+        written, charts = analyze.write_outputs(analyze.analyze([pack]), out)
         with zipfile.ZipFile(pack) as archive:
             members = archive.namelist()
-        for names in (base.files, made.files, members, written, os.listdir(out), os.listdir(place)):
+        self.assertTrue(charts)
+        for names in (base.files, made.files, members, written, charts, os.listdir(out),
+                      os.listdir(os.path.join(out, analyze.CHARTS_FOLDER)), os.listdir(place)):
             folded = {}
             for name in names:
                 folded.setdefault(name.casefold(), []).append(name)

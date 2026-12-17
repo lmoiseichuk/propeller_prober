@@ -2,40 +2,52 @@
 //!
 //! **What the board's report holds in memory** (src/results.rs; protocol.md, "The report"): the
 //! report runs on the card's thread beside the Wi-Fi, with internal RAM only, so `results::write`
-//! must hold one segment of rows, the sums of each settled target and the base's settled points,
-//! never a whole file. This binary's allocator counts every byte allocated and freed, and keeps
-//! the most ever held at once, which std lets a program do by naming a `#[global_allocator]` of its
-//! own: each report is measured from after its inputs are built -- the two points.csv texts and
-//! the two config.json's facts -- to the most it held while it wrote into `std::io::sink()`, which
+//! must hold one line, one row and the summary's running counts, never a whole file: nothing grows
+//! with the rows. This binary's allocator counts every byte allocated and freed, and keeps the most
+//! ever held at once, which std lets a program do by naming a `#[global_allocator]` of its own:
+//! each report is measured from after its inputs are built -- the points.csv and events.csv texts
+//! and config.json's facts -- to the most it held while it wrote into `std::io::sink()`, which
 //! keeps nothing.
 //!
-//! **The shapes**: the largest experiment the check allows -- 60 points a leg, the down leg offset
-//! by half a step, ten sweeps -- against a base of the same shape, under 72 KB; protocol.md's 100 mm
-//! example against a base of its shape, under 40 KB; ten sweeps each turned early at another
-//! point, their down legs from each turn with a step and an offset off the up leg's grid, so that
-//! the distinct targets pass `TARGETS_MOST`, under 92 KB; and the largest damaged as a hand-edited
-//! file may be, against a base damaged alike, under 98 KB: every zero without its window, so that
-//! no zero ends a segment and the zero line holds its most, twice a leg's dwells and one; one row
-//! longer than a line the report reads; 200 rows flagged `in_range`; and a header padded with
-//! empty columns. Each limit sits a little above what the shape measures, so that a change that
-//! holds more is seen here first.
+//! **The shapes**: protocol.md's 100 mm example, one sweep; the largest the check allows -- 60
+//! points a leg, the down leg offset by half a step, ten sweeps; 10,000 dwell rows, past anything a
+//! run plans; and the largest damaged as a hand-edited file may be: a header padded with empty
+//! columns to the longest line the report reads (`results::LONGEST_ROW`), a row longer than that, a
+//! flags cell of many words, a quoted cell run past its row's end, a last line cut short, and an
+//! events.csv of a thousand warning codes, some longer than a code the report keeps. Each limit
+//! sits a little above what the shape measures, so that a change that holds more is seen here
+//! first.
 //!
-//! **The peaks set the firmware's guard on the free heap**: the firmware is to write the report
-//! only with the greatest of them and 32 KB free -- its own 4 KB buffers to read and to write, and
-//! room for the rest -- rounded up to 16 KB, and never under 128 KB. The test holds the bound's
-//! peak and the damaged file's to that guard: a peak past 96 KB needs a larger one.
+//! **Also measured, the facts' reading, as report.rs's `read_facts` holds it**: before
+//! `results::write` begins, and with none of its memory held, the firmware reads config.json
+//! through config.rs's `read_limited` -- `take` and `read_to_end` into a `Vec` of its own -- and
+//! takes the facts by the crate's `results::read_facts`, which keeps the few members the report
+//! reads, at most `results::FACTS_MOST_VALUES` values of them, and reads every other through. All
+//! of that is measured here, from before the bytes are read, for a config.json of the board's,
+//! about 6 KB with every device member in it, for one padded to the 16 KB the board reads at most,
+//! for one of the board's after a run of many stops, its stop records filling those 16 KB, and for
+//! one a hand has given kept members of the most values read: the `Vec`, which `read_to_end` grows
+//! by doubling, is most of it, and some 330 bytes are kept through the write. Parsed whole, the
+//! 16 KB file would take some 118 KB. **Not covered**: a text kept whole that a hand has made
+//! kilobytes long, as a description of 12 KB, kept through the write (report.rs says so).
+//!
+//! **The peaks set the firmware's guard on the free heap** (firmware/src/report.rs,
+//! `LEAST_FREE_HEAP_BYTES`): the greatest of the peaks and 32 KB -- report.rs's own three 4 KB
+//! buffers and the rest -- rounded up to 16 KB, never under 32 KB. The damaged file's write is the
+//! greatest, so the guard is 64 KB: the test holds each peak and 32 KB under it.
 //!
 //! The counting is global, so the measurements run one after another in a single test.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::io;
+use std::io::{self, Cursor, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use experiment::json::{self, Json};
 use experiment::points::{self, MOST_POINTS_IN_A_LEG};
-use experiment::results::{self, Base, Source};
+use experiment::results::{self, Inputs, Written};
 use experiment::{
-    Excursions, Flag, Flags, Leg, Means, Point, PointNumbers, PointsRow, Window, WindowKind,
+    EventsRow, EventsRowKind, Excursions, Flags, Leg, Means, Point, PointNumbers, PointsRow,
+    Window, WindowKind,
 };
 
 // --- the allocator that counts --------------------------------------------------------------------
@@ -96,6 +108,18 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+/// **The most `work` held at once, and what it still held at its end**, in bytes, above what was
+/// held when it began: what a reading keeps once it is done.
+fn measured_and_kept(work: impl FnOnce()) -> (usize, usize) {
+    let before = HELD.load(Ordering::SeqCst);
+    PEAK.store(before, Ordering::SeqCst);
+    work();
+    (
+        PEAK.load(Ordering::SeqCst) - before,
+        HELD.load(Ordering::SeqCst) - before,
+    )
+}
+
 /// **The most `work` held at once**, in bytes, above what was held when it began.
 fn measured(work: impl FnOnce()) -> usize {
     let before = HELD.load(Ordering::SeqCst);
@@ -109,49 +133,32 @@ fn measured(work: impl FnOnce()) -> usize {
 /// One second, in µs.
 const SECOND_US: i64 = 1_000_000;
 
-/// The experiment's id and its base's.
+/// The experiment's id.
 const ID: &str = "2026-12-06_1510_p08a";
-const BASE_ID: &str = "2026-12-06_1420_base01";
 
-/// **One sweep as the board runs it**: its up targets to the top it reaches, and its down leg
-/// from that top.
-struct Sweep {
-    up: Vec<f32>,
-    down: Vec<f32>,
-}
+/// **The guard the firmware's report.rs begins a report with**, `LEAST_FREE_HEAP_BYTES`: the
+/// greatest of the peaks below and 32 KB, rounded up to 16 KB, never under 32 KB.
+const GUARD_BYTES: usize = 64 * 1024;
 
-/// **A sweep that climbs to its planned top.**
-fn planned(numbers: &PointNumbers) -> Sweep {
+/// **The largest config.json the board reads**, the firmware's config.rs `LARGEST_FILE`: report.rs
+/// reads at most a byte more, and a larger file is unreadable there.
+const LARGEST_CONFIG_BYTES: usize = 16 * 1024;
+
+/// **What report.rs holds beside `results::write`**: its 4 KB buffers to read points.csv and
+/// events.csv and to write results.json, and room for the rest.
+const BESIDE_BYTES: usize = 32 * 1024;
+
+/// **A sweep's two legs**, as the board runs them, from its five numbers.
+fn legs(numbers: &PointNumbers) -> (Vec<f32>, Vec<f32>) {
     match points::legs(numbers) {
-        Ok(legs) => Sweep {
-            up: legs.up,
-            down: legs.down,
-        },
-        Err(too_many) => panic!("{too_many:?}"),
-    }
-}
-
-/// **A sweep turned early** at its `points`-th up point: its down leg from that point, as a rule
-/// turning the leg makes it (points.rs, `down_leg`).
-fn turned(numbers: &PointNumbers, points: usize) -> Sweep {
-    let full = planned(numbers);
-    let up = full.up[..points].to_vec();
-    let top = up[points - 1];
-    match points::down_leg(numbers, top) {
-        Ok(down) => Sweep { up, down },
+        Ok(legs) => (legs.up, legs.down),
         Err(too_many) => panic!("{too_many:?}"),
     }
 }
 
 /// **A window's row as the board prints it, every column filled**, so that each row is as long
 /// as a real one: about 200 bytes.
-fn row(
-    kind: WindowKind,
-    start_us: i64,
-    cell_mean: f64,
-    rpm: Option<f64>,
-    flags: Flags,
-) -> PointsRow {
+fn row(kind: WindowKind, start_us: i64, rpm: Option<f64>, flags: Flags) -> PointsRow {
     PointsRow {
         window: Window {
             kind,
@@ -163,7 +170,7 @@ fn row(
         means: Means {
             samples: 99,
             thrust_g: Some(23.904_17),
-            cell_mean: Some(cell_mean),
+            cell_mean: Some(1_250_003.4),
             cell_deviation: Some(41.373_2),
             rpm,
             supply_v: Some(8.986_25),
@@ -194,82 +201,49 @@ fn row(
     }
 }
 
-/// **points.csv of a run of `sweeps`**: the silence, the zero before, each sweep's up leg, its zero
-/// at the turn, its down leg and its zero after -- which the next sweep starts from -- and the
-/// silence after, a window every 15 s. A leg turned early carries `in_range` at its zero.
-fn points_csv(sweeps: &[Sweep], turns: bool) -> String {
+/// **points.csv of a run of `sweeps` sweeps of these legs**: the silence, the zero before, each
+/// sweep's up leg, its zero at the turn, its down leg and its zero after, and the silence after, a
+/// window every 15 s; at most `dwells` dwells in all, the run cut there.
+fn points_csv(up: &[f32], down: &[f32], sweeps: u32, dwells: usize) -> String {
     let mut rows = Vec::new();
     let mut start_us = 0;
-    let mut next = |kind: WindowKind, rpm: Option<f64>, flags: Flags| {
+    let mut written = 0;
+    let mut next = |kind: WindowKind, rpm: Option<f64>| {
         start_us += 15 * SECOND_US;
-        // The cell's count falls as the thrust climbs: a mean of 7 digits, printed to 0.1.
-        let cell_mean = match rpm {
-            Some(rpm) => 1_250_000.0 - rpm * 3.7,
-            None => 1_250_003.4,
-        };
-        rows.push(row(kind, start_us, cell_mean, rpm, flags));
+        rows.push(row(kind, start_us, rpm, Flags::none()));
     };
-    next(WindowKind::Silence, None, Flags::none());
+    next(WindowKind::Silence, None);
     next(
         WindowKind::ZeroBefore {
             sweep: 1,
             attempt: 1,
         },
         None,
-        Flags::none(),
     );
-    for (place, sweep) in sweeps.iter().enumerate() {
-        let number = place as u32 + 1;
-        for (index, target) in sweep.up.iter().enumerate() {
-            let point = Point {
-                sweep: number,
-                attempt: 1,
-                leg: Leg::Up,
-                index: index as u32 + 1,
-                target_rpm: *target,
+    for sweep in 1..=sweeps {
+        for (leg, targets) in [(Leg::Up, up), (Leg::Down, down)] {
+            for (index, target) in targets.iter().enumerate() {
+                if written >= dwells {
+                    break;
+                }
+                written += 1;
+                let point = Point {
+                    sweep,
+                    attempt: 1,
+                    leg,
+                    index: index as u32 + 1,
+                    target_rpm: *target,
+                };
+                next(WindowKind::Dwell(point), Some(*target as f64 + 2.4));
+            }
+            let zero = match leg {
+                Leg::Up => WindowKind::ZeroTurn { sweep, attempt: 1 },
+                Leg::Down => WindowKind::ZeroAfter { sweep, attempt: 1 },
             };
-            next(
-                WindowKind::Dwell(point),
-                Some(*target as f64 + 2.4),
-                Flags::none(),
-            );
+            next(zero, None);
         }
-        let turn_flags = match turns {
-            true => Flags::of(&[Flag::InRange]),
-            false => Flags::none(),
-        };
-        next(
-            WindowKind::ZeroTurn {
-                sweep: number,
-                attempt: 1,
-            },
-            None,
-            turn_flags,
-        );
-        for (index, target) in sweep.down.iter().enumerate() {
-            let point = Point {
-                sweep: number,
-                attempt: 1,
-                leg: Leg::Down,
-                index: index as u32 + 1,
-                target_rpm: *target,
-            };
-            next(
-                WindowKind::Dwell(point),
-                Some(*target as f64 - 1.7),
-                Flags::none(),
-            );
-        }
-        next(
-            WindowKind::ZeroAfter {
-                sweep: number,
-                attempt: 1,
-            },
-            None,
-            Flags::none(),
-        );
     }
-    next(WindowKind::SilenceAfter, None, Flags::none());
+    next(WindowKind::SilenceAfter, None);
     let mut text = PointsRow::csv_header();
     text.push('\n');
     for row in &rows {
@@ -279,67 +253,161 @@ fn points_csv(sweeps: &[Sweep], turns: bool) -> String {
     text
 }
 
-/// **A config.json's facts**: protocol.md's parameters, the bench's calibration, a description of
-/// the longest a line takes.
-fn facts(id: &str, kind: &str, base: Option<&str>) -> results::Facts {
-    let base = match base {
-        Some(base) => format!("\"{base}\""),
-        None => "null".to_string(),
-    };
+/// **events.csv of a run**: a line said every few seconds, a warning among every fifth.
+fn events_csv(lines: usize) -> String {
+    let mut text = EventsRow::csv_header();
+    text.push('\n');
+    for number in 0..lines {
+        let (kind, line) = match number % 5 {
+            0 => (
+                EventsRowKind::Warning,
+                format!("warning time_us={number} code=card_slow text=a write took 612 ms"),
+            ),
+            _ => (
+                EventsRowKind::Event,
+                format!(
+                    "event time_us={number} kind=point text=sweep 1, up leg, point 3, 5000 RPM"
+                ),
+            ),
+        };
+        let row = EventsRow {
+            time_us: number as i64,
+            client: None,
+            kind,
+            text: line,
+        };
+        text.push_str(&row.csv_row());
+        text.push('\n');
+    }
+    text
+}
+
+/// **A config.json of the board's**, a description of the longest a line takes, padded to `bytes`
+/// with members the report does not read, as the device's are: a short text or a number each.
+fn config_json(bytes: usize) -> String {
     let description = "d".repeat(200);
-    let text = format!(
-        r#"{{"kind": "{kind}", "direction": "normal", "id": "{id}", "name": "p08a", "state": "done",
+    let start = format!(
+        r#"{{"kind": "propeller", "direction": "normal", "id": "{ID}", "name": "p08a", "state": "done",
   "dry_run": "no", "firmware": "0.9.0", "description": "{description}",
-  "room_temperature_c": 21.5, "started": "2026-12-06T15:10:00+01:00",
-  "finished": "2026-12-06T18:10:00+01:00",
-  "supply": {{"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": 8979}},
-  "parameters": {{"pole_pairs": 7, "kv": 2900, "throttle_margin": 1.2, "cell_rating_g": 100,
-    "counts_per_gram": 412.5, "moving_mass_g": 45, "range_percent": 90, "force_limit_percent": 110,
-    "power_soft_percent": 75, "power_hard_limit_w": 40}},
-  "charger_current_ma": {{"5": 3000, "9": 3000, "12": 3000, "15": 3000, "20": 3000}},
-  "esc": {{"settings": "coast,no_sine_start"}},
+  "started": "2026-12-06T15:10:00+01:00", "finished": "2026-12-06T18:10:00+01:00",
   "propeller": {{"id": "p08a", "diameter_mm": 100, "blades": 2, "material": "PLA",
     "weighed_mass_g": 3.021, "strength_limit_rpm": 14853.07}},
-  "sweep": {{"start_rpm": 1000, "top_rpm": 6900, "step_up_rpm": 100, "step_down_rpm": 100,
-    "down_offset_rpm": 50, "dwell_s": 10, "sweeps": 10, "speed_cap_rpm": 7107}},
-  "base": {base}, "stops": []}}"#
+  "sweep": {{"start_rpm": 3000, "top_rpm": 14000, "step_up_rpm": 1000, "step_down_rpm": 1000,
+    "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 10, "speed_cap_rpm": 14420}},
+  "base": "2026-12-06_1420_base01",
+  "stops": [{{"time_us": 1234567890123, "reason": "watch_thrust", "value": "-48"}}],
+  "device": {{"#
     );
-    match json::parse(&text) {
+    let mut text = start;
+    let mut number = 0;
+    // The device's members: a name and a value each, a text or a number, about 30 bytes.
+    while text.len() + 40 < bytes {
+        match number % 2 {
+            0 => text.push_str(&format!("\"member_{number}\": \"a setting\", ")),
+            _ => text.push_str(&format!("\"member_{number}\": {}, ", 1000 + number)),
+        }
+        number += 1;
+    }
+    text.push_str("\"last\": null}}");
+    text
+}
+
+/// **A config.json of the board's after a run of many stops**: [`config_json`]'s 6 KB, its one
+/// stop record made as many as reach `bytes`, as the board writes them, one for each stop.
+fn config_with_stops(bytes: usize) -> String {
+    let one = r#"{"time_us": 1234567890123, "reason": "watch_thrust", "value": "-48"}"#;
+    let text = config_json(6 * 1024);
+    let room = bytes - text.len();
+    let records = room / (one.len() + 2);
+    text.replace(
+        &format!("\"stops\": [{one}]"),
+        &format!("\"stops\": [{}]", vec![one; records + 1].join(", ")),
+    )
+}
+
+/// **A config.json only a hand makes, its kept members at the bound**: [`config_json`]'s 6 KB, its
+/// propeller given small members until the members the report keeps hold
+/// `results::FACTS_MOST_VALUES` values, the most it reads.
+fn config_at_the_bound() -> String {
+    let text = config_json(6 * 1024);
+    let kept =
+        |text: &str, most: usize| json::parse_members(text, &results::FACT_MEMBERS, most).is_ok();
+    // The values the board's own members keep, the most a reading of them passes.
+    let mut own = 0;
+    while !kept(&text, own) {
+        own += 1;
+    }
+    let members: Vec<String> = (0..results::FACTS_MOST_VALUES - own)
+        .map(|number| format!("\"m{number}\": {number}"))
+        .collect();
+    let crowded = text.replace(
+        "\"propeller\": {",
+        &format!("\"propeller\": {{{}, ", members.join(", ")),
+    );
+    assert!(kept(&crowded, results::FACTS_MOST_VALUES));
+    assert!(!kept(&crowded, results::FACTS_MOST_VALUES - 1));
+    crowded
+}
+
+/// **A config.json only a hand makes, its description of `characters`**, in place of the line's
+/// worth the board keeps at most.
+fn config_with_description(characters: usize) -> String {
+    config_json(2_000).replace(&"d".repeat(200), &"d".repeat(characters))
+}
+
+/// A config.json's facts.
+fn facts_of(text: &str) -> results::Facts {
+    match json::parse(text) {
         Ok(Json::Object(top)) => results::facts(&top),
         other => panic!("{other:?}"),
     }
 }
 
-/// **An experiment's files and its base's**, as `write` takes them.
-fn sources<'a>(experiment_csv: &'a str, base_csv: &'a str) -> (Source<&'a [u8]>, Source<&'a [u8]>) {
-    let experiment = Source {
-        id: ID.to_string(),
-        facts: Ok(facts(ID, "propeller", Some(BASE_ID))),
-        points: experiment_csv.as_bytes(),
-        base: Base::Recorded,
+/// **A config.json's facts read as report.rs's `read_facts` reads them**: the file's bytes through
+/// `take` and `read_to_end` into a `Vec` of their own, at most a byte more than
+/// [`LARGEST_CONFIG_BYTES`], as config.rs's `read_limited` reads them -- `read_to_end` grows its
+/// `Vec` as it goes, so the `Vec` may hold more room than the file has bytes -- then the crate's
+/// `results::read_facts`, which keeps the members the report reads and reads the rest through. A
+/// `Cursor` stands for the file on the card, whose bytes take none of the board's memory until
+/// they are read.
+fn read_facts(file: &[u8]) -> results::Facts {
+    let mut bytes = Vec::new();
+    if let Err(error) = Cursor::new(file)
+        .take(LARGEST_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+    {
+        panic!("{error}");
+    }
+    assert!(bytes.len() <= LARGEST_CONFIG_BYTES, "{} bytes", bytes.len());
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(error) => panic!("{error}"),
     };
-    let base = Source {
-        id: BASE_ID.to_string(),
-        facts: Ok(facts(BASE_ID, "baseline", None)),
-        points: base_csv.as_bytes(),
-        base: Base::None,
-    };
-    (experiment, base)
+    match results::read_facts(text) {
+        Ok(facts) => facts,
+        Err(why) => panic!("{why}"),
+    }
 }
 
-/// **One report's peak**: the inputs built first, then `write` measured, its counts kept.
-fn peak_of(experiment_csv: &str, base_csv: &str) -> (usize, results::Written) {
-    let (experiment, base) = sources(experiment_csv, base_csv);
+/// **The most a report of these files holds**, from after its inputs are built, and what it
+/// answered.
+fn peak_of(points: &str, events: &str) -> (usize, Written) {
+    let facts = facts_of(&config_json(2_000));
+    let inputs = Inputs {
+        facts: Ok(facts),
+        points: Cursor::new(points.as_bytes()),
+        events: Ok(Cursor::new(events.as_bytes())),
+        card_bytes: Ok(412_000_000),
+    };
     let mut written = None;
     let peak = measured(|| {
         written = match results::write(
             io::sink(),
-            experiment,
-            Some(base),
-            Some("2026-12-06T18:10:00+01:00"),
-            "test",
+            inputs,
+            Some("2026-12-06T18:10:05+01:00"),
+            "0.9.0",
         ) {
-            Ok(counts) => Some(counts),
+            Ok(written) => Some(written),
             Err(problem) => panic!("{}", problem.words()),
         };
     });
@@ -349,202 +417,202 @@ fn peak_of(experiment_csv: &str, base_csv: &str) -> (usize, results::Written) {
     }
 }
 
-/// **One report's notes**, the report written again into memory, unmeasured: its last member,
-/// read alone, as the whole document holds more values than `json::parse` takes.
-fn notes_of(experiment_csv: &str, base_csv: &str) -> Vec<String> {
-    let (experiment, base) = sources(experiment_csv, base_csv);
-    let mut out = Vec::new();
-    if let Err(problem) = results::write(&mut out, experiment, Some(base), None, "test") {
-        panic!("{}", problem.words());
-    }
-    let text = match String::from_utf8(out) {
-        Ok(text) => text,
-        Err(error) => panic!("{error}"),
+/// **The largest damaged as a hand may leave it**: the header padded with empty columns to the
+/// longest line the report reads, a row longer than that, a flags cell of many words, a quoted cell
+/// run past its row's end, and the last line cut short.
+fn damaged(printed: &str) -> String {
+    let mut lines = printed.lines();
+    let header = match lines.next() {
+        Some(header) => header.to_string(),
+        None => panic!("no header"),
     };
-    let opening = "\n \"notes\": ";
-    let list = match text.rfind(opening) {
-        Some(at) => text[at + opening.len()..].trim_end(),
-        None => panic!("no notes in {text}"),
-    };
-    // The list, without the document's closing brace after it.
-    let list = match list.strip_suffix('}') {
-        Some(list) => list,
-        None => panic!("the notes are not last: {list}"),
-    };
-    let mut notes = Vec::new();
-    match json::parse(list) {
-        Ok(Json::Array(items)) => {
-            for item in items {
-                match item {
-                    Json::Text(note) => notes.push(note),
-                    other => panic!("a note that is not a text: {other:?}"),
-                }
+    let padded = format!(
+        "{header}{}",
+        ",".repeat(results::LONGEST_ROW - header.len())
+    );
+    let mut text = format!("{padded}\n");
+    for (number, line) in lines.enumerate() {
+        match number % 97 {
+            // A row longer than the report reads.
+            3 => text.push_str(&format!("{line}{}\n", "9".repeat(results::LONGEST_ROW + 1))),
+            // Many words in its flags: the dwell's flags cell is the tenth.
+            5 => {
+                let words = "unsettled;in_range;a_new_word;".repeat(60);
+                let mut cells: Vec<String> = line.split(',').map(str::to_string).collect();
+                cells[9] = words;
+                text.push_str(&cells.join(","));
+                text.push('\n');
+            }
+            // A quote that never closes.
+            7 => text.push_str(&format!("\"{line}\n")),
+            _ => {
+                text.push_str(line);
+                text.push('\n');
             }
         }
-        other => panic!("{other:?}"),
     }
-    notes
+    // The last line cut by a reset.
+    text.push_str("1,1,up,9,dwell,3000,0,1");
+    text
 }
 
-/// **A points.csv damaged as a hand-edited file may be**, from one the board wrote: every zero's
-/// `start_us` emptied, so that no zero has a window and every dwell waits on the zero line for a
-/// zero after that never comes; the first 200 dwells flagged `in_range`; the 300th dwell's flags
-/// cell 100,000 bytes long; and the header padded with empty columns to 4,096 bytes, the longest
-/// line the report reads.
-fn damaged(printed: &str) -> String {
-    let mut lines = Vec::new();
-    let mut dwells = 0;
-    for (place, line) in printed.lines().enumerate() {
-        if place == 0 {
-            lines.push(format!("{line}{}", ",".repeat(4096 - line.len())));
-            continue;
-        }
-        // The board quotes no cell, so its cells are its commas' pieces: the kind the fifth,
-        // `start_us` the seventh, the flags the tenth.
-        let mut cells: Vec<String> = Vec::new();
-        for cell in line.split(',') {
-            cells.push(cell.to_string());
-        }
-        match cells[4].as_str() {
-            "zero_before" | "zero_turn" | "zero_after" => cells[6] = String::new(),
-            "dwell" => {
-                dwells += 1;
-                if dwells <= 200 {
-                    cells[9] = "in_range".to_string();
-                }
-                if dwells == 300 {
-                    cells[9] = "x".repeat(100_000);
-                }
-            }
-            _ => {}
-        }
-        lines.push(cells.join(","));
+/// **events.csv damaged alike**: a thousand warnings of a code each, some of them longer than the
+/// report keeps, and a stop with no reason.
+fn damaged_events() -> String {
+    let mut text = EventsRow::csv_header();
+    text.push('\n');
+    for number in 0..1000 {
+        let code = match number % 3 {
+            0 => format!("code_{number}_{}", "x".repeat(100)),
+            _ => format!("code_{number}"),
+        };
+        let row = EventsRow {
+            time_us: number,
+            client: None,
+            kind: EventsRowKind::Warning,
+            text: format!("warning time_us={number} code={code} text=no such warning"),
+        };
+        text.push_str(&row.csv_row());
+        text.push('\n');
     }
-    let mut text = lines.join("\n");
+    let stop = EventsRow {
+        time_us: 1001,
+        client: None,
+        kind: EventsRowKind::Stop,
+        text: "stop time_us=1001".to_string(),
+    };
+    text.push_str(&stop.csv_row());
     text.push('\n');
     text
 }
 
-/// **The four shapes, measured one after another**: the largest under 72 KB, the example under
-/// 40 KB, the turned shape at the bound under 92 KB, and the largest damaged under 98 KB, the last
-/// two within the firmware's guard on the free heap.
 #[test]
 fn the_report_holds_little_in_memory() {
-    // The largest: 1,000 to 6,900 RPM in steps of 100 -- 60 up -- and the down leg half a step
-    // below them, 59 points, ten sweeps: 1,190 dwells at 119 targets.
-    let largest = PointNumbers {
-        start_rpm: 1000.0,
-        top_rpm: 6900.0,
-        step_up_rpm: 100.0,
-        step_down_rpm: 100.0,
-        down_offset_rpm: Some(50.0),
-    };
-    let one = planned(&largest);
-    assert_eq!(
-        (one.up.len(), one.down.len()),
-        (MOST_POINTS_IN_A_LEG, MOST_POINTS_IN_A_LEG - 1)
-    );
-    let mut sweeps = Vec::new();
-    for _ in 0..10 {
-        sweeps.push(planned(&largest));
-    }
-    let largest_csv = points_csv(&sweeps, false);
-    let (peak, written) = peak_of(&largest_csv, &largest_csv);
-    assert_eq!((written.dwells, written.base_dwells), (1190, 1190));
-    assert_eq!(written.points, 6 * 119);
-    assert_eq!(written.deltas, 6 * 119);
-    assert_eq!(written.notes, 0);
-    eprintln!(
-        "the largest, {} bytes of points.csv a side, its results.json {} bytes: peak {peak} bytes",
-        largest_csv.len(),
-        written.bytes
-    );
-    assert!(peak < 72 * 1024, "the largest held {peak} bytes");
-
-    // protocol.md's 100 mm example: 3,000 to 14,000 RPM, 12 up and 11 down, one sweep.
+    // protocol.md's 100 mm example: 12 points up and 11 down, one sweep.
     let example = PointNumbers {
         start_rpm: 3000.0,
-        top_rpm: 14_000.0,
+        top_rpm: 14000.0,
         step_up_rpm: 1000.0,
         step_down_rpm: 1000.0,
         down_offset_rpm: Some(500.0),
     };
-    let example_csv = points_csv(&[planned(&example)], false);
-    let (peak, written) = peak_of(&example_csv, &example_csv);
-    assert_eq!((written.dwells, written.points), (23, 6 * 23));
-    eprintln!(
-        "the example, {} bytes of points.csv, its results.json {} bytes: peak {peak} bytes",
-        example_csv.len(),
-        written.bytes
-    );
-    assert!(peak < 40 * 1024, "the example held {peak} bytes");
+    let (up, down) = legs(&example);
+    let (peak, written) = peak_of(&points_csv(&up, &down, 1, usize::MAX), &events_csv(60));
+    eprintln!("the 100 mm example, one sweep: {peak} bytes");
+    assert_eq!((written.dwells, written.notes), (23, 0));
+    assert!(peak < 12 * 1024, "the example held {peak} bytes");
+    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
 
-    // Turned: 1,000 to 6,900 RPM in steps of 100 up, 99 down with an offset of 49, each of ten
-    // sweeps turned at another of its up points, 51 to 60, so that each down leg has targets of
-    // its own: far more than the bound, which keeps the first TARGETS_MOST.
-    let turned_numbers = PointNumbers {
+    // The largest the check allows: 60 points up, 59 down at half a step off them, ten sweeps.
+    let largest = PointNumbers {
         start_rpm: 1000.0,
-        top_rpm: 6900.0,
-        step_up_rpm: 100.0,
-        step_down_rpm: 99.0,
-        down_offset_rpm: Some(49.0),
+        top_rpm: 1000.0 + 59.0 * 200.0,
+        step_up_rpm: 200.0,
+        step_down_rpm: 200.0,
+        down_offset_rpm: Some(100.0),
     };
-    let mut sweeps = Vec::new();
-    let mut targets: Vec<f32> = Vec::new();
-    for points in 51..=60 {
-        let sweep = turned(&turned_numbers, points);
-        for target in sweep.up.iter().chain(sweep.down.iter()) {
-            if !targets.contains(target) {
-                targets.push(*target);
-            }
-        }
-        sweeps.push(sweep);
-    }
-    assert!(targets.len() > results::TARGETS_MOST);
-    let turned_csv = points_csv(&sweeps, true);
-    let (peak, written) = peak_of(&turned_csv, &turned_csv);
-    assert_eq!(written.points, 6 * results::TARGETS_MOST as u32);
-    assert_eq!(written.notes, 2);
-    eprintln!(
-        "turned, {} distinct targets, {} bytes of points.csv a side, its results.json {} bytes: \
-         peak {peak} bytes at the bound of {}",
-        targets.len(),
-        turned_csv.len(),
-        written.bytes,
-        results::TARGETS_MOST
-    );
-    assert!(peak < 92 * 1024, "the bound held {peak} bytes");
-    assert!(
-        peak + 32 * 1024 <= 128 * 1024,
-        "the bound's peak, {peak} bytes, and 32 KB pass the firmware's 128 KB guard on the free \
-         heap: raise the guard, or bring the peak down"
-    );
+    let (up, down) = legs(&largest);
+    assert_eq!((up.len(), down.len()), (MOST_POINTS_IN_A_LEG, 59));
+    let largest_csv = points_csv(&up, &down, 10, usize::MAX);
+    let (peak, written) = peak_of(&largest_csv, &events_csv(3000));
+    eprintln!("the largest the check allows, ten sweeps: {peak} bytes");
+    assert_eq!((written.dwells, written.notes), (1190, 0));
+    assert!(peak < 12 * 1024, "the largest held {peak} bytes");
+    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
 
-    // The largest, damaged, against a base damaged alike: the zero line holds at most its bound
-    // of dwells, the long row is never held, the flagged rows past 64 are counted, and the
-    // padded header holds no more than the board's. The most of these shapes: the zero line's
-    // room grows from a leg's to its bound, the old room held beside the new while it moves.
-    let damaged_csv = damaged(&largest_csv);
-    let (peak, written) = peak_of(&damaged_csv, &damaged_csv);
-    assert_eq!((written.dwells, written.base_dwells), (1189, 1189));
-    assert_eq!(written.points, 6 * 119);
-    assert_eq!(
-        notes_of(&damaged_csv, &damaged_csv),
-        [
-            "the base's points.csv holds a line longer than 4096 bytes: left out",
-            "points.csv holds a line longer than 4096 bytes: left out",
-            "136 more flagged rows past the first 64 are left out of flagged",
-        ]
-    );
-    eprintln!(
-        "damaged, {} bytes of points.csv a side, its results.json {} bytes: peak {peak} bytes",
-        damaged_csv.len(),
-        written.bytes
-    );
-    assert!(peak < 98 * 1024, "the damaged held {peak} bytes");
+    // 10,000 dwell rows: as many as nothing plans, held no more than the example's.
+    let many = points_csv(&up, &down, 100, 10_000);
+    let (peak, written) = peak_of(&many, &events_csv(20_000));
+    eprintln!("10,000 dwell rows: {peak} bytes");
+    assert_eq!(written.dwells, 10_000);
+    assert!(peak < 12 * 1024, "10,000 dwells held {peak} bytes");
+    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
+
+    // The largest damaged, with events.csv damaged alike: the notes say what was left out.
+    let (peak, written) = peak_of(&damaged(&largest_csv), &damaged_events());
+    let damaged_peak = peak;
+    eprintln!("the largest, damaged: {peak} bytes");
+    // The last line cut, the long lines, the rows that do not read, the warnings left out.
+    assert_eq!(written.notes, 4, "{written:?}");
+    assert!(written.dwells < 1190, "{written:?}");
+    assert!(peak < 32 * 1024, "the damaged held {peak} bytes");
+    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
+
+    // The facts' reading in report.rs, from before the bytes are read: a config.json of the
+    // board's, about 6 KB, then one padded to the 16 KB the board reads at most. Each holds its
+    // bytes' `Vec` as `read_to_end` grew it -- the last doubling holds the old room beside the new
+    // -- and the few members kept: about 12 KB and 24 KB.
+    for (bytes, most) in [(6 * 1024, 14 * 1024), (LARGEST_CONFIG_BYTES, 28 * 1024)] {
+        let config = config_json(bytes);
+        assert!(
+            config.len() <= LARGEST_CONFIG_BYTES,
+            "{} bytes",
+            config.len()
+        );
+        let mut taken = None;
+        let peak = measured(|| taken = Some(read_facts(config.as_bytes())));
+        eprintln!(
+            "the facts of a {} byte config.json: {peak} bytes",
+            config.len()
+        );
+        assert_eq!(taken, Some(facts_of(&config)));
+        assert!(peak < most, "the facts' reading held {peak} bytes");
+        assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
+    }
+
+    // The board's own after a run of many stops, its stop records filling the 16 KB the board
+    // reads, then one only a hand makes, the members the report keeps holding the most values it
+    // reads: each read at about 24 KB and 21 KB, the records and the device's members read
+    // through, and some 330 bytes kept through the write.
+    for (what, config, most) in [
+        (
+            "the board's own, stops to 16 KB",
+            config_with_stops(LARGEST_CONFIG_BYTES - 64),
+            28 * 1024,
+        ),
+        (
+            "by hand, its kept members at the bound",
+            config_at_the_bound(),
+            24 * 1024,
+        ),
+    ] {
+        assert!(
+            config.len() <= LARGEST_CONFIG_BYTES,
+            "{what}: {} bytes",
+            config.len()
+        );
+        let mut taken = None;
+        let (peak, kept) = measured_and_kept(|| taken = Some(read_facts(config.as_bytes())));
+        eprintln!(
+            "the facts of {what}, {} bytes: {peak} bytes, {kept} kept",
+            config.len()
+        );
+        assert_eq!(taken, Some(facts_of(&config)));
+        assert!(peak < most, "{what}: the facts' reading held {peak} bytes");
+        assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
+        assert!(kept < 1024, "{what}: the facts kept {kept} bytes");
+    }
+
+    // **What the guard does not cover**: a text kept whole, which only a hand makes long -- the
+    // board's own are a line or less. A description of 12 KB is read at some 47 KB, under the
+    // guard, as nothing else of the report is held yet; but its 12 KB stay through the write,
+    // beside the damaged file's peak and report.rs's three 4 KB buffers -- within the guard, yet
+    // past the 32 KB it keeps for the rest. report.rs says so beside the guard.
+    let config = config_with_description(12 * 1024);
     assert!(
-        peak + 32 * 1024 <= 128 * 1024,
-        "the damaged file's peak, {peak} bytes, and 32 KB pass the firmware's 128 KB guard on the \
-         free heap: raise the guard, or bring the peak down"
+        config.len() <= LARGEST_CONFIG_BYTES,
+        "{} bytes",
+        config.len()
     );
+    let mut taken = None;
+    let (peak, kept) = measured_and_kept(|| taken = Some(read_facts(config.as_bytes())));
+    eprintln!(
+        "the facts of a 12 KB description by hand, {} bytes: {peak} bytes, {kept} kept",
+        config.len()
+    );
+    assert_eq!(taken, Some(facts_of(&config)));
+    assert!(peak < 52 * 1024, "the facts' reading held {peak} bytes");
+    assert!(kept < 13 * 1024, "the facts kept {kept} bytes");
+    assert!(kept + damaged_peak + 3 * 4096 <= GUARD_BYTES);
+    assert!(kept + damaged_peak + BESIDE_BYTES > GUARD_BYTES);
 }

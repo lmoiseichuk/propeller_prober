@@ -16,7 +16,8 @@ more parts, the wake's pressure sensor and the vibration sensor under the motor,
 [plugs](doc/assembly.md#the-plugs-between-the-tower-and-the-perfboard) join it and the base to
 the electronics. Each speed of a sweep is held for a dwell, 10 s by default; the board averages
 thrust, power and speed over every dwell, records the sound and the vibration, measures the sound's
-level, and compares the experiment with a base, any saved experiment
+level, and writes each run's summary, which its results page draws with basic charts; the host's
+analyzer compares the experiment with its base, any saved experiment
 ([the base](doc/protocol.md#the-base)).
 
 ![The stand from the side](doc/stand_overview.svg)

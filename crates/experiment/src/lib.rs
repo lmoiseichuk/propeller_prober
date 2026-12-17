@@ -27,7 +27,7 @@
 //! | [`draft`] | the setup's fields, each checked, set all or none, shown back | Commands, `experiment new`, `set`; The base |
 //! | [`check`] | the findings: refusals, warnings and notes, from the draft and the board; the setup page's limits and the thrusts at which the range rule and the force stop act; a base's conditions from its config.json, set beside today's, and the codes in which two experiments' differ | Points, the findings table; The base |
 //! | [`settle`] | the settle test: the 0.5 s mean within ±0.5 % for 2 s, or 15 s | Steps |
-//! | [`turning`] | the range rule, the power rule's soft limit (also from `f64` numbers, for the report), two unsettled points | The range rule; The supply |
+//! | [`turning`] | the range rule, the power rule's soft limit (also from `f64` numbers, as config.json's text gives them), two unsettled points | The range rule; The supply |
 //! | [`supply`] | the supply from the voltage the INA226 measures: the stand's range and an arming's limits from the voltage at rest, its speed cap and throttle ceiling, the charger's current from its table, the settings as the trigger's guide and a voltage's label, the watch on the trigger's switches that puts their map on the screen, and the guard that ends an experiment when the supply moves from its voltage | The supply; The screen |
 //! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
 //! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
@@ -35,8 +35,8 @@
 //! | [`plant`] | a simulated motor, for the tests and the dry run | (the dry run, proposed beside it) |
 //! | [`record`] | the telemetry line and its CSV row, the points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment fields | Telemetry and status lines; The CSV files; Other lines |
 //! | [`files`] | folder and file names, an experiment's id and the test of one, README.txt, CSV quoting, the passphrase's redaction, cutting a file back to its last line, a moment dated and read back | Data files; Audio; Vibration; config.json |
-//! | [`points_csv`] | points.csv read back a line at a time: its header by name, each row's kind, place, window, flags and means | The CSV files |
-//! | [`results`] | the board's report, results.json, streamed from points.csv and config.json alone: config.json's facts and the head, the zero line, the settled points and their ranges, the deltas to the base, the room, the zeros, the turned rows | The report; Analysis; The base |
+//! | [`points_csv`] | points.csv read back a line at a time: its header by name, each row's kind, place, window, flags and means; the cells of a CSV line, events.csv's too | The CSV files |
+//! | [`results`] | the board's report, results.json: the run's summary -- its duration, its points planned and recorded, its flags, the card space it takes, each quantity's least and greatest, the best thrust per watt, the room, the stops and warnings -- and every dwell, streamed from points.csv, config.json, events.csv and the folder's size | The report |
 //! | [`json`] | the JSON reader and writer, and an experiment's own config.json members | config.json |
 //! | [`members`] | the device's config.json members the device page edits: their table, each one's form, range and help, the check of a typed value, the microphones' buses as the board takes them and the fixed buses in their place, and Retry by id's refusal of other buses, offsets or axes than an experiment ran with | config.json; Commands, `config`; After a stop or a reset |
 //! | [`axes`] | the vibration sensor's axes in the stand's: config.json's text read by the one rule, a right-handed set only, written back without spaces, a sample turned into the stand's axes, and stand.md's axes, the board's fallback | config.json; Vibration |

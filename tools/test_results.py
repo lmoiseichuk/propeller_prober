@@ -6,50 +6,54 @@
 
     python3 -B -m unittest tools/test_results.py               # from the repository's root
 
-crates/experiment's `results::write` is the code the board runs at an experiment's end and on
-`report id=`; its example, `cargo run --example results`, runs it on the desktop over a folder. Each
-test here makes fake experiments (tools/fake_experiment.py) on a card in a temporary folder --
-`<card>/experiments/<id>/`, as the board lays them out -- runs the example on the experiment's
-folder, which finds its base beside it as the board does, and then the analyzer, whose check of
-results.json works the whole document out again from its own functions (analyze.py's
-`expected_results`) and compares every number. **The firmware's own file work writes it too**:
-crates/firmware_host's example, `cargo run --example report -- <card folder> <id>`, runs the
-firmware's report.rs on the same card, and its results.json must be the crate example's byte for
-byte, `made` null and `made_by` `host` in both. Each shape must pass with nothing left unchecked:
+crates/experiment's `results::write` is the code the board runs at an experiment's end and on `report
+id=`: the run's summary and every dwell, format 2. Its example, `cargo run --example results`, runs it
+on the desktop over a folder. Each test here makes fake experiments (tools/fake_experiment.py) on a
+card in a temporary folder -- `<card>/experiments/<id>/`, as the board lays them out -- runs the
+example on the experiment's folder, and then the analyzer, whose check of results.json works the
+whole document out again from the same files (analyze.py's `expected_results`) and compares every
+member. **The firmware's own file work writes it too**: crates/firmware_host's example, `cargo run
+--example report -- <card folder> <id>`, runs the firmware's report.rs on the same card, and its
+results.json must be the crate example's byte for byte, `made` null and `made_by` `host` in both.
+**And the results page draws it**: report.js, run in JavaScriptCore on tools/pages_js's fake
+document, reads and draws every results.json the examples write, its table opened, without a
+failure, a NaN, an `undefined` or a `null` shown, a row for each dwell and no summary line a dash
+where the document holds its member. Each shape must pass, every member compared:
 
-1. three sweeps and three microphones, one dwell `unsettled`, one `aborted` and one `in_range`,
-   against a baseline of other points, 3,500 to 6,500 RPM in steps of 1,500, so that the deltas are
-   interpolated and the experiment's 3,000 and 7,000 RPM have no base at either end; then against
-   the same base named for the report (`--base`, the firmware's `base=<id>`), and against none
-   (`--no-base`, `base=-`), `command` the source of both;
-2. a reset in the zero at the turn, and one in the first sweep's down leg, where boot 1's last zero
-   and boot 2's first differ, so that a zero line drawn across the reset would show; then Retry by
-   id in a second boot, the `attempt` column written, once with boot 2's clock going back from boot
-   1's and once running on past it;
-3. a dry run against a dry-run base;
+1. three sweeps and three microphones, one dwell `unsettled`, one `aborted` and one `in_range`, the
+   base its config.json names on the card beside it and never read;
+2. a reset and Retry by id, a retried sweep's attempt 2, its clock going back from boot 1's or
+   running on past it;
+3. a dry run, every row's `dry_run` counted under `other`;
 4. no cell, one microphone and no ESC telemetry;
 5. one sweep with no silence after;
 6. a room 4 dB louder in the silence after;
-7. a base config.json names that the card lacks: no deltas, `found` false;
-8. points.csv reckoned from protocol.md's zero line (`zero_rule="line"`), whose results.json must be
-   the last-zero board's, byte for byte, as the report takes thrust from the cell's means;
-9. a cell never calibrated against a base whose cell is, so that each side's thrust is reckoned
-   with its own calibration;
-10. 171 distinct targets on each side, past the 160 the board keeps, so that its points and its
-    deltas, the base's interpolated between its kept points alone, are held to the analyzer's at
-    the same bound.
+7. points.csv reckoned from protocol.md's zero line, its own thrust copied;
+8. a cell never calibrated, so no thrust and no g/W;
+9. 171 distinct targets, every dwell written;
+10. a run of its silence alone, as every run that is not a dry run while real runs are off;
+11. a run with a stop and warnings in its events.csv, an aborted dwell among its rows;
+12. 10,000 dwell rows, timed, the examples' memory held to a small run's;
+13. a points.csv without its optional column `esc_temperature_c`, its range null and a note;
+14. the experiment read from a ZIP pack, the folder's size from the pack's members;
+15. the end of a run, its report's event, a warning and a line said while it wrote added to
+    events.csv after the report read it, which `card_bytes` and the warnings agree with all the same;
+16. a config.json the board cannot read -- a byte that is not UTF-8, a file past the 16 KB a
+    config.json may have, more than 4,096 values, more than 16 levels, and config.json.new alone --
+    each written the same by both writers, the board's note in both, the analyzer's reference reading
+    it by the board's rule;
+17. long and broken rows: an events.csv warning of 4,250 bytes, read; in events.csv and in
+    points.csv, a row longer than the longest the board reads and one whose quote never closes,
+    passed over by both;
+18. a down step unlike the up step, each leg's points planned by its own.
 
-Two folders whose config.json the board cannot read -- a byte that is not UTF-8, and a file past
-the 16 KB a config.json may have -- are written the same by both writers, the board's note in both;
-the analyzer, which reads such a file another way, does not check them. Nor does it check a folder
-whose config.json, without its id, names the experiment's own folder in capitals as its base, a
-link in its place as the board's FAT, which tells no case apart, would open it: neither writer reads
-it, both note it as not on the card, the same bytes, where the analyzer would follow the link. Then
-one delta changed in the crate's results.json is named by the analyzer. Each example is built
-once, with `cargo build --example results` and `cargo build --example report`, wherever
-CARGO_TARGET_DIR puts it: cargo's own report of what it built names the executable. Each class's
-folders are removed afterwards.
+Then a number copied and one worked out, each changed in the crate's results.json, are named by the
+analyzer, as are members missing, one the format does not have and members out of the format's
+order. Each example is built once, with `cargo build --example results` and `cargo build --example
+report`, wherever CARGO_TARGET_DIR puts it: cargo's own report of what it built names the
+executable. Each class's folders are removed afterwards.
 """
+import csv
 import dataclasses
 import json
 import os
@@ -57,17 +61,77 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "pages_js"))
 import analyze  # noqa: E402  (this folder's, loaded after the path is set)
+import bundle  # noqa: E402  (tools/pages_js's: the pages' scripts as one)
 import fake_experiment  # noqa: E402
+import jsc  # noqa: E402  (tools/pages_js's: JavaScriptCore)
 
 #: The repository's crates: the one whose example writes results.json, and the one whose example
-#: runs the firmware's own report.rs on a card's folder.
-CRATES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crates")
+#: runs the firmware's own report.rs on a card's folder; and the board's pages.
+CRATES = os.path.join(os.path.dirname(TOOLS), "crates")
 CRATE = os.path.join(CRATES, "experiment")
 FIRMWARE_HOST = os.path.join(CRATES, "firmware_host")
+PAGES = os.path.join(os.path.dirname(TOOLS), "firmware", "pages")
+
+#: **The results page's drawing of a results.json**, run in JavaScriptCore (`%s` the document's text
+#: as a JSON string): report.js's `readResults` and `drawReport` into an element of the fake
+#: document, every `<details>` opened, as a click opens it, so that the table of dwells is made;
+#: then the page's text, the rows of every table's body, and the summary's lines.
+DRAW = """(() => {
+  const results = module_report.readResults(%s);
+  const container = document.createElement("div");
+  module_report.drawReport(container, results);
+  const walk = (element, found) => {
+    for (const child of element.children) {
+      if (typeof child !== "string") {
+        found.push([child, element]);
+        walk(child, found);
+      }
+    }
+    return found;
+  };
+  for (const [element] of walk(container, [])) {
+    if (element.tagName === "DETAILS") {
+      element.open = true;
+      element.fire("toggle");
+    }
+  }
+  const rows = walk(container, []).filter(([element, parent]) => element.tagName === "TR" && parent.tagName === "TBODY");
+  return JSON.stringify({ text: container.textContent, rows: rows.length,
+    lines: module_report.summaryLines(results).map((line) => [line.term, line.text]) });
+})()"""
+
+#: **The summary's lines and the members they show**: a line must not be a dash, or say none, where
+#: the document's summary holds a value for its member.
+SUMMARY_LINES = {"Run": "duration_s", "Points": "points", "Card": "card_bytes", "g/W": "best_grams_per_watt",
+                 "Flags": "flags", "Stops": "stops", "Warnings": "warnings"}
+RANGE_LINES = {"Speed": "rpm", "Thrust": "thrust_g", "Power": "power_w", "Power less idle": "power_less_idle_w",
+               "Current": "current_a", "Supply": "supply_v", "ESC": "esc_temperature_c",
+               "Top microphone": "sound_top_dba", "Plane microphone": "sound_plane_dba",
+               "Bottom microphone": "sound_bottom_dba"}
+
+
+def page_context():
+    """**The board's pages' scripts in JavaScriptCore**, on tools/pages_js's fake document."""
+    context = jsc.Context()
+    with open(os.path.join(TOOLS, "pages_js", "prelude.js")) as file:
+        context.evaluate(file.read(), "prelude.js")
+    context.evaluate(bundle.bundle(PAGES), "bundle.js")
+    return context
+
+#: **The most each example may hold for 10,000 dwell rows beyond what it holds for 1,000**, in kB
+#: of resident memory: 9,000 rows more are about 1.8 MB of points.csv, so a writer that held its
+#: rows would pass this.
+MORE_MEMORY_KB = 1024
+
+#: **The longest each example may take for 10,000 dwell rows** on the desktop, in s, a debug build.
+LONGEST_S = 60.0
 
 
 def build_example(crate=CRATE, name="results"):
@@ -86,37 +150,63 @@ def build_example(crate=CRATE, name="results"):
     raise RuntimeError(f"cargo built no {name} example")
 
 
-def firmware_arguments(folder, options):
-    """**The firmware example's arguments** for an experiment's folder and the crate example's
-    options: the card's folder, which holds `experiments/`, the experiment's id, and the base as the
-    console's `report` takes it, `base=<id>` or `base=-`."""
-    arguments = [os.path.dirname(os.path.dirname(folder)), os.path.basename(folder)]
-    words = list(options)
-    while words:
-        word = words.pop(0)
-        if word == "--no-base":
-            arguments.append("base=-")
-        elif word == "--base" and words:
-            arguments.append("base=" + os.path.basename(words.pop(0)))
-        else:
-            raise ValueError(f"{word}: the firmware's report takes no such option")
-    return arguments
+def run_measured(arguments, scratch):
+    """**A program run, timed and its memory watched**: (exit status, standard output, standard
+    error, seconds, the most resident memory it held in kB, None where it could not be read). The
+    peak is the kernel's own high-water mark, /proc/<pid>/status's VmHWM, read every millisecond
+    while the program runs, and only once it is the program -- before its `exec` the child is a copy
+    of this process, whose memory is not the program's. Each reading is the most so far, so the last
+    one before the end is the program's peak, to within what a millisecond adds."""
+    out_path = os.path.join(scratch, "out.txt")
+    error_path = os.path.join(scratch, "error.txt")
+    program = os.path.basename(arguments[0])[:15]
+    peak_kb = None
+    started = time.monotonic()
+    with open(out_path, "w") as out, open(error_path, "w") as error:
+        child = subprocess.Popen(arguments, stdout=out, stderr=error)
+        while child.poll() is None:
+            fields = {}
+            try:
+                with open(f"/proc/{child.pid}/status") as status:
+                    for line in status:
+                        name, _, value = line.partition(":")
+                        fields[name] = value.strip()
+            except OSError:
+                pass
+            if fields.get("Name") == program and "VmHWM" in fields:
+                reading = int(fields["VmHWM"].split()[0])
+                peak_kb = reading if peak_kb is None else max(peak_kb, reading)
+            time.sleep(0.001)
+    seconds = time.monotonic() - started
+    with open(out_path) as out, open(error_path) as error:
+        return child.returncode, out.read(), error.read(), seconds, peak_kb
 
 
-def baseline_of_other_points(setup, **changes):
-    """**The base of the first shape**: a baseline of one sweep, 3,500 to 6,500 RPM in steps of
-    1,500, down offset 750, so that the experiment's lowest and highest points lie outside it."""
-    return dataclasses.replace(fake_experiment.baseline_setup(setup), sweeps=1, flags={}, start_rpm=3500,
-                               top_rpm=6500, step_up_rpm=1500, step_down_rpm=1500, down_offset_rpm=750, **changes)
+def rows_of(path):
+    """A CSV file's rows, its header first."""
+    with open(path, newline="", encoding="utf-8") as file:
+        return list(csv.reader(file))
+
+
+def write_rows(path, rows):
+    """A CSV file written as the board writes one: commas, LF ends, RFC 4180's quotes where needed."""
+    with open(path, "w", newline="", encoding="utf-8") as file:
+        csv.writer(file, lineterminator="\n").writerows(rows)
+
+
+def events_row(time_us, kind, line):
+    """An events.csv row of the board's: its time, no client, its kind, the line said."""
+    return [str(time_us), "", kind, line]
 
 
 class Shapes(unittest.TestCase):
-    """**Each shape's results.json passes the analyzer's check**, every number compared."""
+    """**Each shape's results.json passes the analyzer's check**, every member compared."""
 
     @classmethod
     def setUpClass(cls):
         cls.example = build_example()
         cls.firmware_example = build_example(FIRMWARE_HOST, "report")
+        cls.page = page_context()
         cls.folder = tempfile.mkdtemp(prefix="results_test_")
 
     @classmethod
@@ -127,38 +217,58 @@ class Shapes(unittest.TestCase):
         """A card of its own for a shape: the folder fake experiments are made in, its `experiments`."""
         return os.path.join(self.folder, name, "experiments")
 
-    def write_results(self, folder, *options):
+    def write_results(self, folder):
         """**Both examples run on a folder**: the crate's, then the firmware's report.rs through
         crates/firmware_host's, on the same card, which must write the same results.json byte for
         byte -- the crate's taken away first, so that the firmware's is its own. What the crate's
         printed; a failure stops the test with its words."""
-        completed = subprocess.run([self.example, folder, *options], capture_output=True, text=True)
+        completed = subprocess.run([self.example, folder], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         path = os.path.join(folder, "results.json")
         with open(path, "rb") as file:
             crates = file.read()
         os.remove(path)
-        arguments = firmware_arguments(folder, options)
+        arguments = [os.path.dirname(os.path.dirname(folder)), os.path.basename(folder)]
         firmware = subprocess.run([self.firmware_example, *arguments], capture_output=True, text=True)
         self.assertEqual(firmware.returncode, 0, firmware.stderr)
+        self.assertTrue(firmware.stdout.startswith(f"{os.path.basename(folder)}: results.json written, "),
+                        firmware.stdout)
         with open(path, "rb") as file:
             self.assertTrue(file.read() == crates, f"{path}: the firmware's results.json is not the crate's")
+        self.assert_drawn(crates.decode("ascii"))
         return completed.stdout
 
-    def checked(self, made, *others):
-        """**The analyzer's check of the experiment's results.json**, its base and any others among
-        the inputs: the check's outcome, after the folder's own problems are asserted none."""
-        analysis = analyze.analyze([made.folder] + [other.folder for other in others])
-        by_id = {experiment.id: (experiment, outcome) for experiment, outcome in analysis.experiments}
-        experiment, outcome = by_id[made.id]
-        self.assertEqual(experiment.problems, [])
+    def assert_drawn(self, text):
+        """**The results page draws a results.json**, report.js in JavaScriptCore (DRAW): nothing
+        thrown, as `evaluate` raises what the script threw; no NaN, `undefined` or `null` in the page's
+        text; a row of the table for each dwell; and no summary line a dash, or none, where the
+        document's summary holds its member -- a member renamed on one side alone shows so."""
+        drawn = json.loads(self.page.evaluate(DRAW % json.dumps(text), "draw"))
+        for word in ("NaN", "undefined", "null"):
+            self.assertNotIn(word, drawn["text"])
+        document = json.loads(text)
+        self.assertEqual(drawn["rows"], len(document["dwells"]["rows"]))
+        lines = dict(drawn["lines"])
+        summary = document["summary"]
+        for term, member in SUMMARY_LINES.items():
+            if summary[member] is not None:
+                self.assertNotIn(lines.get(term), (None, "-", "not counted"), term)
+        for term, member in RANGE_LINES.items():
+            if summary["ranges"][member]["min"] is not None:
+                self.assertNotIn(lines.get(term), (None, "-", "none"), term)
+
+    def checked(self, made, problems=()):
+        """**The analyzer's check of the experiment's results.json**: the check's outcome, after the
+        folder's own problems are asserted the ones given, none by default."""
+        analysis = analyze.analyze([made.folder])
+        experiment, outcome = analysis.experiments[0]
+        self.assertEqual(experiment.problems, list(problems))
         return outcome["results"]
 
     def assert_passed(self, results):
-        """Every number compared and agreeing, nothing left unchecked."""
+        """Every member compared and agreeing."""
         words = [analyze.results_words(entry) for entry in results["disagreements"]]
         self.assertEqual(words, [])
-        self.assertEqual(results["not_checked"], [])
         self.assertEqual(results["verdict"], "passed")
         self.assertGreater(results["compared"], 0)
 
@@ -167,43 +277,40 @@ class Shapes(unittest.TestCase):
         with open(os.path.join(made.folder, "results.json")) as file:
             return json.load(file)
 
-    def test_three_sweeps_against_a_base_of_other_points(self):
+    def test_three_sweeps_their_flags_and_a_base_never_read(self):
         card = self.card("three_sweeps")
         setup = fake_experiment.Setup(sweeps=3, flags={(1, "up", 2): "unsettled", (2, "down", 3): "aborted",
                                                        (1, "up", 5): "in_range"})
-        base = fake_experiment.make_experiment(card, baseline_of_other_points(setup))
+        base = fake_experiment.make_experiment(card, fake_experiment.baseline_setup(setup))
         made = fake_experiment.make_experiment(card, dataclasses.replace(setup, base=base.id))
         printed = self.write_results(made.folder)
-        self.assertIn(f"against the base {base.id}", printed)
-        results = self.checked(made, base)
-        self.assert_passed(results)
-        self.assertEqual(results["base"], base.id)
+        self.assertIn("27 dwells, 0 notes", printed)
+        self.assert_passed(self.checked(made))
         document = self.document(made)
-        notes = [row[7] for row in document["deltas"]["rows"]]
-        self.assertIn("no_base", notes)
-        targets = {row[0] for row in document["deltas"]["rows"] if row[7] == "no_base"}
-        self.assertEqual(targets, {3000, 7000})
-        self.assertEqual([entry["flag"] for entry in document["flagged"]], ["in_range"])
+        self.assertEqual(document["format"], "propeller_prober results 2")
+        self.assertEqual(document["experiment"]["base"], base.id)
+        summary = document["summary"]
+        self.assertEqual(summary["points"], {"planned": 27, "recorded": 27, "settled": 25, "unsettled": 1,
+                                             "aborted": 1})
+        self.assertEqual((summary["flags"]["in_range"], summary["flags"]["other"]), (1, 0))
+        self.assertEqual(summary["ranges"]["rpm"]["dwells"], 26)
+        self.assertEqual((summary["stops"], summary["warnings"]), ({}, {"card_slow": 1}))
+        self.assertIsNotNone(summary["best_grams_per_watt"])
+        self.assertEqual(len(document["dwells"]["rows"]), 27)
         self.assertEqual(document["notes"], [])
-        # The same base named for the report, as `report id=<id> base=<id>` names one, `command` its
-        # source; then none, as `base=-`: both writers again, byte for byte, and the analyzer's check.
-        self.write_results(made.folder, "--base", base.folder)
-        named = self.document(made)["base"]
-        self.assertEqual((named["id"], named["source"], named["found"]), (base.id, "command", True))
-        self.assert_passed(self.checked(made, base))
-        self.write_results(made.folder, "--no-base")
-        document = self.document(made)
-        self.assertEqual((document["base"]["id"], document["base"]["source"]), (None, "command"))
-        self.assertEqual(document["deltas"]["rows"], [])
-        self.assert_passed(self.checked(made, base))
+        # The base beside it on the card changes nothing: removed, the report is the same.
+        with open(os.path.join(made.folder, "results.json"), "rb") as file:
+            with_base = file.read()
+        shutil.rmtree(base.folder)
+        self.write_results(made.folder)
+        with open(os.path.join(made.folder, "results.json"), "rb") as file:
+            self.assertEqual(file.read(), with_base)
 
     def test_a_reset_and_retry_by_id(self):
         # Boot 1 runs the silence, the zero before and the five up points, and resets in the zero at
-        # the turn (7 windows completed); or runs on through the zero at the turn and the first
-        # down point, and resets in the second (9), so that boot 1's last zero, the zero at the
-        # turn, is not boot 2's first, the retry's zero before, and a line drawn across the reset
-        # would move the down point's thrust. Retry by id runs sweep 1 again as attempt 2, 30 s into
-        # boot 2, its clock going back from boot 1's, or 600 s into it, running on past boot 1's.
+        # the turn (7 windows completed); or runs on through the first down point and resets in the
+        # second (9). Retry by id runs sweep 1 again as attempt 2, 30 s into boot 2, its clock going
+        # back from boot 1's, or 600 s into it, running on past boot 1's.
         for completed, retry_s in ((7, 30), (7, 600), (9, 30)):
             with self.subTest(completed=completed, retry_s=retry_s):
                 card = self.card(f"reset_{completed}_{retry_s}")
@@ -211,20 +318,20 @@ class Shapes(unittest.TestCase):
                                                              retry_s * 1_000_000)
                 self.write_results(made.folder)
                 self.assert_passed(self.checked(made))
-                attempts = {(row[0], row[1]) for row in self.document(made)["dwells"]["rows"]}
-                self.assertEqual(attempts, {(1, 1), (1, 2), (2, 1)})
+                rows = self.document(made)["dwells"]["rows"]
+                self.assertEqual({(row[0], row[1]) for row in rows}, {(1, 1), (1, 2), (2, 1)})
+                recorded = self.document(made)["summary"]["points"]["recorded"]
+                self.assertEqual(recorded, len(rows))
+                self.assertGreater(recorded, 18)
 
-    def test_a_dry_run_against_a_dry_run_base(self):
+    def test_a_dry_run(self):
         card = self.card("dry_run")
-        setup = fake_experiment.Setup(dry_run=True, microphones=("bottom",))
-        base = fake_experiment.make_experiment(card, dataclasses.replace(fake_experiment.baseline_setup(setup),
-                                                                         dry_run=True))
-        made = fake_experiment.make_experiment(card, dataclasses.replace(setup, base=base.id))
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(dry_run=True, microphones=("bottom",)))
         self.write_results(made.folder)
-        self.assert_passed(self.checked(made, base))
+        self.assert_passed(self.checked(made))
         document = self.document(made)
         self.assertIs(document["experiment"]["dry_run"], True)
-        self.assertIs(document["base"]["dry_run"], True)
+        self.assertEqual(document["summary"]["flags"]["other"], document["summary"]["points"]["recorded"])
 
     def test_no_cell_one_microphone_and_no_esc_telemetry(self):
         card = self.card("no_cell")
@@ -232,16 +339,21 @@ class Shapes(unittest.TestCase):
                                                                            esc_telemetry=False))
         self.write_results(made.folder)
         self.assert_passed(self.checked(made))
-        document = self.document(made)
-        self.assertEqual(document["zeros"], [])
-        self.assertTrue(all(row[6] is None for row in document["dwells"]["rows"]))
+        summary = self.document(made)["summary"]
+        for quantity in ("thrust_g", "esc_temperature_c", "sound_top_dba"):
+            self.assertEqual(summary["ranges"][quantity], {"min": None, "max": None, "dwells": 0}, quantity)
+        self.assertIsNone(summary["best_grams_per_watt"])
+        self.assertEqual(summary["room"]["top"], {"before_dba": None, "after_dba": None, "floor_dba": None,
+                                                  "changed": None})
 
     def test_one_sweep_without_the_silence_after(self):
         card = self.card("no_silence_after")
         made = fake_experiment.make_experiment(card, fake_experiment.Setup(closing_silence=False))
         self.write_results(made.folder)
         self.assert_passed(self.checked(made))
-        self.assertEqual(self.document(made)["room"]["silences"], 1)
+        room = self.document(made)["summary"]["room"]
+        self.assertTrue(all(levels["after_dba"] is None and levels["changed"] is None for levels in room.values()))
+        self.assertTrue(all(levels["floor_dba"] == levels["before_dba"] for levels in room.values()))
 
     def test_a_room_four_db_louder(self):
         card = self.card("louder_room")
@@ -249,149 +361,456 @@ class Shapes(unittest.TestCase):
         made = fake_experiment.make_experiment(card, fake_experiment.Setup(room_change_db=changes))
         self.write_results(made.folder)
         self.assert_passed(self.checked(made))
-        self.assertEqual(self.document(made)["room"]["changed"], list(fake_experiment.POSITIONS))
+        room = self.document(made)["summary"]["room"]
+        self.assertEqual([room[position]["changed"] for position in fake_experiment.POSITIONS], [True] * 3)
+        self.assertEqual(self.document(made)["summary"]["warnings"], {"card_slow": 1, "room_changed": 1})
 
-    def test_a_base_the_card_lacks(self):
-        card = self.card("base_missing")
-        missing = "2026-12-06_1420_base01"
-        made = fake_experiment.make_experiment(card, fake_experiment.Setup(base=missing))
-        printed = self.write_results(made.folder)
-        self.assertIn(f"the base {missing} is not beside it", printed)
+    def test_a_board_reckoning_from_the_zero_line(self):
+        # A board printing each row from protocol.md's zero line: its own thrust, copied.
+        made = fake_experiment.make_experiment(self.card("zero_line"), fake_experiment.Setup(sweeps=2,
+                                                                                            zero_rule="line"))
+        self.write_results(made.folder)
         self.assert_passed(self.checked(made))
-        base = self.document(made)["base"]
-        self.assertEqual((base["id"], base["source"], base["found"]), (missing, "config.json", False))
-        self.assertEqual(self.document(made)["deltas"]["rows"], [])
 
-    def test_the_zero_line_board_gives_the_same_results(self):
-        # Two boards, one printing each row from the last zero, one from protocol.md's zero line:
-        # their points.csv differ in thrust and the idle draw, and their reports not at all.
-        last = fake_experiment.make_experiment(self.card("zero_last"), fake_experiment.Setup(sweeps=2))
-        line = fake_experiment.make_experiment(self.card("zero_line"),
-                                               fake_experiment.Setup(sweeps=2, zero_rule="line"))
-        with open(os.path.join(last.folder, "points.csv")) as first, open(os.path.join(line.folder,
-                                                                                       "points.csv")) as second:
-            self.assertNotEqual(first.read(), second.read())
-        self.write_results(last.folder)
-        self.write_results(line.folder)
-        self.assert_passed(self.checked(line))
-        with open(os.path.join(last.folder, "results.json"), "rb") as first, open(
-                os.path.join(line.folder, "results.json"), "rb") as second:
-            self.assertEqual(first.read(), second.read())
-
-    def test_an_uncalibrated_cell_against_a_calibrated_base(self):
-        # Each side's thrust is reckoned with its own calibration: none for the experiment's cell,
-        # never calibrated, and the base's own for the base's dwells and its points.
+    def test_a_cell_never_calibrated(self):
         card = self.card("uncalibrated")
-        setup = fake_experiment.Setup(sweeps=2, calibrated=False)
-        base = fake_experiment.make_experiment(card, fake_experiment.baseline_setup(
-            dataclasses.replace(setup, calibrated=True)))
-        made = fake_experiment.make_experiment(card, dataclasses.replace(setup, base=base.id))
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(sweeps=2, calibrated=False))
         self.write_results(made.folder)
-        self.assert_passed(self.checked(made, base))
+        self.assert_passed(self.checked(made))
         document = self.document(made)
-        self.assertTrue(all(row[6] is None for row in document["dwells"]["rows"]))
-        self.assertTrue(all(row[6] is not None for row in document["base"]["dwells"]["rows"]))
+        self.assertTrue(all(row[6] is None and row[13] is None for row in document["dwells"]["rows"]))
+        self.assertIsNone(document["summary"]["best_grams_per_watt"])
 
-    def test_past_the_bound_of_targets(self):
-        # The base 1,000 to 5,250 RPM in steps of 50 up, its down leg 25 off them: 86 targets up and
-        # 85 down, 171 in all; the experiment the same 12 RPM higher; one microphone, to keep the
-        # folders small. The board keeps the first 160 targets of each in points.csv's order, the
-        # up leg's and the down leg's first 74, and says so. Each of the experiment's points below
-        # 1,550 RPM lies between two of the base's up points, 50 RPM apart, which the base's kept
-        # points alone give, where its down points left out, 1,025 to 1,525, would put one 25 RPM
-        # nearer.
-        card = self.card("past_the_bound")
-        setup = fake_experiment.Setup(start_rpm=1012, top_rpm=5262, step_up_rpm=50, step_down_rpm=50,
-                                      down_offset_rpm=25, microphones=("bottom",))
-        base = fake_experiment.make_experiment(card, fake_experiment.baseline_setup(
-            dataclasses.replace(setup, start_rpm=1000, top_rpm=5250)))
-        made = fake_experiment.make_experiment(card, dataclasses.replace(setup, base=base.id))
+    def test_many_targets_every_dwell_written(self):
+        # 1,012 to 5,262 RPM in steps of 50 up, the down leg 25 off them: 171 distinct targets, past
+        # the 160 an earlier report kept, every dwell written.
+        card = self.card("many_targets")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(
+            start_rpm=1012, top_rpm=5262, step_up_rpm=50, step_down_rpm=50, down_offset_rpm=25,
+            microphones=("bottom",)))
         self.write_results(made.folder)
-        self.assert_passed(self.checked(made, base))
+        self.assert_passed(self.checked(made))
         document = self.document(made)
-        self.assertEqual(len(document["points"]["thrust_g"]), analyze.RESULTS_TARGETS_MOST)
-        words = "settled dwells at more than 160 distinct targets: the 11 past them are left out"
-        self.assertEqual([note.startswith(words) for note in document["notes"]], [False, True])
-        self.assertTrue(document["notes"][0].startswith("the base's " + words))
+        self.assertEqual(len(document["dwells"]["rows"]), 171)
+        # 86 points up, past the 60 a leg may have: no plan the board would make, none counted.
+        self.assertIsNone(document["summary"]["points"]["planned"])
+
+    def test_a_run_of_its_silence_alone(self):
+        # As every run that is not a dry run while real runs are off: its silence recorded, then
+        # ended; its config.json plans a sweep that never ran.
+        card = self.card("silence_alone")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(sweeps=0, closing_silence=False))
+        path = os.path.join(made.folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config["sweep"]["sweeps"] = 1
+        config["state"] = "ended"
+        with open(path, "w") as file:
+            json.dump(config, file, indent=2)
+        self.write_results(made.folder)
+        self.assert_passed(self.checked(made))
+        document = self.document(made)
+        summary = document["summary"]
+        self.assertEqual(summary["points"], {"planned": 9, "recorded": 0, "settled": 0, "unsettled": 0, "aborted": 0})
+        self.assertTrue(all(span == {"min": None, "max": None, "dwells": 0} for span in summary["ranges"].values()))
+        self.assertIsNone(summary["best_grams_per_watt"])
+        self.assertEqual(document["dwells"]["rows"], [])
+        self.assertTrue(all(levels["before_dba"] is not None and levels["after_dba"] is None
+                            for levels in summary["room"].values()))
+
+    def test_a_stop_and_warnings(self):
+        # Sweep 1's fourth up dwell aborted by a stop at its force limit; the ESC's replies failing
+        # twice before it; events.csv holds each line, in time order.
+        card = self.card("stop_and_warnings")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(flags={(1, "up", 4): "aborted"}))
+        path = os.path.join(made.folder, "events.csv")
+        rows = rows_of(path)
+        dwell = [window for window in made.windows if (window.kind, window.leg, window.index) == ("dwell", "up", 4)][0]
+        stop_us = dwell.end_us - 1
+        added = [events_row(dwell.start_us + 10, "warning",
+                            f"warning time_us={dwell.start_us + 10} code=bad_replies text=12 % failed, in a second"),
+                 events_row(dwell.start_us + 20, "warning",
+                            f"warning time_us={dwell.start_us + 20} code=bad_replies text=11 % failed"),
+                 events_row(stop_us, "stop", f"stop time_us={stop_us} reason=force_limit value=110.5")]
+        body = sorted(rows[1:] + added, key=lambda row: int(row[0]))
+        write_rows(path, [rows[0]] + body)
+        self.write_results(made.folder)
+        self.assert_passed(self.checked(made))
+        summary = self.document(made)["summary"]
+        self.assertEqual(summary["stops"], {"force_limit": 1})
+        # In the order each first came: the fake's slow write after the second up dwell, then the
+        # replies failing in the fourth.
+        self.assertEqual(list(summary["warnings"].items()), [("card_slow", 1), ("bad_replies", 2)])
+        self.assertEqual(summary["points"]["aborted"], 1)
+
+    def many_dwells(self, name, count):
+        """**A fake run whose points.csv holds `count` dwell rows**, the fake's own dwells repeated,
+        each with a place of its own and a thrust of its own, between its silence and its zero
+        before and its other zeros and the silence after."""
+        made = fake_experiment.make_experiment(self.card(name), fake_experiment.Setup(microphones=("bottom",)))
+        path = os.path.join(made.folder, "points.csv")
+        rows = rows_of(path)
+        header, body = rows[0], rows[1:]
+        dwells = [row for row in body if row[header.index("kind")] == "dwell"]
+        many = []
+        for number in range(count):
+            row = list(dwells[number % len(dwells)])
+            row[header.index("sweep")] = str(number // 1000 + 1)
+            row[header.index("index")] = str(number % 1000 + 1)
+            row[header.index("thrust_g")] = f"{1 + number / 10_000:.6f}"
+            many.append(row)
+        others = [row for row in body if row[header.index("kind")] != "dwell"]
+        write_rows(path, [header] + others[:2] + many + others[2:])
+        return made
+
+    def test_ten_thousand_dwell_rows(self):
+        # 10,000 dwell rows, past anything a run plans, points.csv about 2 MB: both examples write
+        # them within LONGEST_S, holding no more memory than for 1,000 rows but MORE_MEMORY_KB, and
+        # the analyzer's check of the file passes.
+        made = self.many_dwells("ten_thousand", 10_000)
+        fewer = self.many_dwells("one_thousand", 1_000)
+        self.assertGreater(os.path.getsize(os.path.join(made.folder, "points.csv")), 1_500_000)
+        scratch = os.path.join(self.folder, "measured")
+        os.makedirs(scratch, exist_ok=True)
+        measured = {}
+        for name, folder in (("1,000", fewer.folder), ("10,000", made.folder)):
+            card_folder = os.path.dirname(os.path.dirname(folder))
+            for example, arguments in ((self.example, [folder]),
+                                       (self.firmware_example, [card_folder, os.path.basename(folder)])):
+                status, _, error, seconds, peak_kb = run_measured([example, *arguments], scratch)
+                self.assertEqual(status, 0, error)
+                measured[(name, os.path.basename(example))] = (round(seconds, 3), peak_kb)
+        print(f"\n(dwell rows, example): (s, peak kB): {measured}", file=sys.stderr)
+        for example in (self.example, self.firmware_example):
+            seconds, peak_kb = measured[("10,000", os.path.basename(example))]
+            _, fewer_kb = measured[("1,000", os.path.basename(example))]
+            self.assertLess(seconds, LONGEST_S, example)
+            if peak_kb is None or fewer_kb is None:
+                continue
+            self.assertLess(peak_kb - fewer_kb, MORE_MEMORY_KB, f"{example}: {peak_kb} kB against {fewer_kb}")
+        self.write_results(made.folder)
+        experiment = analyze.Experiment(analyze.Folder(made.folder))
+        self.assert_passed(analyze.check_results(experiment))
+        document = self.document(made)
+        self.assertEqual(len(document["dwells"]["rows"]), 10_000)
+        self.assertEqual(document["summary"]["points"]["recorded"], 10_000)
+        self.assertEqual(document["summary"]["ranges"]["thrust_g"]["max"], 1.9999)
+
+    def test_a_points_csv_without_its_optional_column(self):
+        # The ESC's temperature, a column an older points.csv may lack: its range null, a note, the
+        # rest as it was; the analyzer names the column missing as a problem with the folder.
+        card = self.card("optional_column")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup())
+        path = os.path.join(made.folder, "points.csv")
+        rows = rows_of(path)
+        place = rows[0].index("esc_temperature_c")
+        write_rows(path, [row[:place] + row[place + 1:] for row in rows])
+        self.write_results(made.folder)
+        results = self.checked(made, ["points.csv lacks the column(s) protocol.md gives it: esc_temperature_c"])
+        self.assert_passed(results)
+        document = self.document(made)
+        self.assertEqual(document["summary"]["ranges"]["esc_temperature_c"], {"min": None, "max": None, "dwells": 0})
+        self.assertEqual(document["notes"], ["points.csv has no column esc_temperature_c: no range of it"])
+
+    def test_from_a_pack(self):
+        # The folder's results.json, then the folder packed as the board's `GET /pack` packs it: the
+        # analyzer reads the pack's members, their sizes the folder's.
+        card = self.card("packed")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
+        self.write_results(made.folder)
+        pack = fake_experiment.write_pack(os.path.join(self.folder, "packed.zip"), [made.folder])
+        analysis = analyze.analyze([pack])
+        experiment, outcome = analysis.experiments[0]
+        self.assertEqual(experiment.problems, [])
+        self.assert_passed(outcome["results"])
+        compared = [entry for entry in outcome["results"]["comparisons"] if entry["quantity"] == "card_bytes"]
+        self.assertEqual([entry["verdict"] for entry in compared], ["agrees"])
+
+    def test_the_end_of_a_run_adds_its_report_to_events_csv(self):
+        # The board counts the folder and reads events.csv's stops and warnings as it writes the
+        # report; the run's end then adds the report's event to events.csv, and the lines said while
+        # it wrote before that, a warning among them: the analyzer's count is larger by those rows,
+        # and card_bytes and the warnings agree with the files as they were before them.
+        card = self.card("run_end")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
+        self.write_results(made.folder)
+        path = os.path.join(made.folder, "events.csv")
+        rows = rows_of(path)
+        end_us = int(rows[-1][0]) + 2_000_000
+        said = (f"event time_us={end_us} kind=report text={made.id}: results.json written, 9 dwells, in 312 ms; the "
+                "card's thread kept 7810 bytes of its stack")
+        client_us = end_us - 200_000
+        warning_us = end_us - 100_000
+        write_rows(path, rows + [events_row(client_us, "client", f"event time_us={client_us} kind=client text=browser2 "
+                                                                  "joined"),
+                                 events_row(warning_us, "warning", f"warning time_us={warning_us} code=card_low "
+                                                                   "text=0.9 GB left on the card"),
+                                 events_row(end_us, "event", said)])
+        results = self.checked(made)
+        self.assert_passed(results)
+        entry = [entry for entry in results["comparisons"] if entry["quantity"] == "card_bytes"][0]
+        self.assertEqual(entry["reason"], "the folder's bytes before a run's end added its report's rows to events.csv")
+        # The warning said while the report was written is in events.csv, not in results.json.
+        self.assertEqual(self.document(made)["summary"]["warnings"], {"card_slow": 1})
+        self.assertEqual(analyze.event_codes(analyze.Experiment(analyze.Folder(made.folder)))[1],
+                         [["card_slow", 1], ["card_low", 1]])
+        # One byte off is named, whatever events.csv gained.
+        document = self.document(made)
+        document["summary"]["card_bytes"] += 1
+        with open(os.path.join(made.folder, "results.json"), "w") as file:
+            json.dump(document, file)
+        results = self.checked(made)
+        self.assertEqual(results["verdict"], "failed")
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                         [("results.json: summary", "card_bytes")])
 
     def test_a_config_json_the_board_cannot_read(self):
-        # A byte that is not UTF-8 inside a key, and a file past the 16 KB a config.json may have:
-        # both writers read config.json as the board does, so that they note the same and write the
-        # same bytes, every member of config.json `null`. The analyzer reads such a file another way,
-        # the byte replaced and no bound, so its check is left out here.
+        # A byte that is not UTF-8 inside a key; a file past the 16 KB a config.json may have; 4,200
+        # small values in 11 KB, past the 4,096 the board's reader takes; members nested 20 levels
+        # deep, past its 16; a propeller of 200 members more, past the 128 values the report keeps
+        # of the members it reads; and config.json missing, config.json.new alone, which the board
+        # never reads. Both writers read config.json as the board does, so that they note the same and
+        # write the same bytes, every member of config.json `null`; the analyzer's reference reads
+        # it by the same rule, and its check passes. Its own analysis reads the file its own way.
         card = self.card("config_unreadable")
-        for name, note in (("not_text", "config.json unreadable: it is not text"),
-                           ("too_large", "config.json unreadable: larger than the 16384 bytes one may have")):
+        for name, ending, problems in (
+                ("not_text", "it is not text", []),
+                ("too_large", "larger than the 16384 bytes one may have", []),
+                ("many_values", "too many values for a config.json", []),
+                ("too_deep", "nested too deeply for a config.json", []),
+                ("kept_values", f"kept members hold more than {analyze.RESULTS_FACTS_MOST_VALUES} values", []),
+                ("only_new", "No such file or directory (os error 2)",
+                 ["config.json is missing: config.json.new read in its place, as a power cut came between its write "
+                  "and its rename"])):
             with self.subTest(name=name):
                 made = fake_experiment.make_experiment(card, fake_experiment.Setup(name=name,
                                                                                    microphones=("bottom",)))
                 path = os.path.join(made.folder, "config.json")
                 with open(path, "rb") as file:
                     raw = file.read()
+                config = json.loads(raw)
                 if name == "not_text":
                     # Just after the first key's opening quote.
                     at = raw.index(b'"') + 1
                     raw = raw[:at] + b"\xff" + raw[at:]
-                else:
-                    config = json.loads(raw)
+                elif name == "too_large":
                     config["padding"] = "x" * (16 * 1024)
                     raw = json.dumps(config, indent=2).encode("ascii")
-                with open(path, "wb") as file:
-                    file.write(raw)
+                elif name == "many_values":
+                    config["padding"] = [0] * 4200
+                    raw = json.dumps(config, indent=2).encode("ascii").replace(b"\n    0", b"0")
+                elif name == "too_deep":
+                    nested = 0
+                    for _ in range(20):
+                        nested = [nested]
+                    config["padding"] = nested
+                    raw = json.dumps(config, indent=2).encode("ascii")
+                elif name == "kept_values":
+                    config["propeller"].update({f"m{number}": number for number in range(200)})
+                    raw = json.dumps(config, indent=2).encode("ascii")
+                if name == "only_new":
+                    os.rename(path, path + ".new")
+                else:
+                    with open(path, "wb") as file:
+                        file.write(raw)
+                    self.assertLessEqual(len(raw), 16 * 1024 if name != "too_large" else len(raw))
                 self.write_results(made.folder)
                 document = self.document(made)
-                self.assertEqual(document["notes"], [note])
+                self.assertEqual(len(document["notes"]), 1, document["notes"])
+                note = document["notes"][0]
+                self.assertTrue(note.startswith("config.json unreadable: ") and note.endswith(ending), note)
                 self.assertIsNone(document["experiment"]["id"])
+                self.assertIsNone(document["summary"]["points"]["planned"])
+                self.assertIsNone(document["summary"]["duration_s"])
+                self.assert_passed(self.checked(made, problems))
 
-    def test_its_own_folder_in_capitals_is_never_its_base(self):
-        # config.json without its id, so that nothing in it says the base is the experiment itself,
-        # and its base the folder's own name in capitals, linked to the folder as FAT finds it: both
-        # writers leave it unread, `found` false, the same note, the same bytes.
-        card = self.card("own_folder_base")
+    def test_long_and_broken_rows_are_read_as_the_board_reads_them(self):
+        # events.csv's rows past the fake's own, in time order: a `config` warning naming every
+        # parameter refused, 4,250 bytes, past the 4,096 an earlier report read and within the
+        # longest it reads now; a warning longer than that, passed over; and a warning whose quoted
+        # text never closes, then one more. The board reads a line at a time, so the quote is left
+        # out with its line alone, where Python's csv would carry it on and swallow the next row.
+        # points.csv gains two dwell rows the board leaves out: one longer than the longest row,
+        # an empty cell past its columns making it so, and, last, one whose quote never closes,
+        # which Python's csv would read to the file's end.
+        card = self.card("long_rows")
         made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
-        path = os.path.join(made.folder, "config.json")
-        with open(path) as file:
+        path = os.path.join(made.folder, "events.csv")
+        rows = rows_of(path)
+        last_us = int(rows[-1][0])
+        start = f"warning time_us={last_us + 1} code=config text="
+        long_line = start + "refused: " + "x" * (4250 - len(start) - 9)
+        longer = f"warning time_us={last_us + 2} code=too_long text=" + "y" * analyze.RESULTS_LONGEST_ROW
+        write_rows(path, rows + [events_row(last_us + 1, "warning", long_line),
+                                 events_row(last_us + 2, "warning", longer)])
+        with open(path, "a") as file:
+            file.write(f'{last_us + 3},,warning,"warning time_us={last_us + 3} code=open text=a quote, never closed\n')
+            file.write(f"{last_us + 4},,warning,warning time_us={last_us + 4} code=after text=the next row\n")
+        points_path = os.path.join(made.folder, "points.csv")
+        points = rows_of(points_path)
+        header = points[0]
+        dwell = [row for row in points[1:] if row[header.index("kind")] == "dwell"][0]
+        too_long = list(dwell)
+        too_long[header.index("index")] = "98"
+        too_long.append(" " * analyze.RESULTS_LONGEST_ROW)
+        write_rows(points_path, points + [too_long])
+        open_quote = list(dwell)
+        open_quote[header.index("index")] = "99"
+        open_quote[header.index("flags")] = '"unsettled'
+        with open(points_path, "a") as file:
+            file.write(",".join(open_quote) + "\n")
+        printed = self.write_results(made.folder)
+        self.assertIn(" 4 notes", printed)
+        # The analyzer's own reading of the damaged points.csv may find problems of its own: the
+        # check of results.json is the one asked about here.
+        experiment = analyze.Experiment(analyze.Folder(made.folder))
+        self.assert_passed(analyze.check_results(experiment))
+        document = self.document(made)
+        self.assertEqual(document["summary"]["warnings"], {"card_slow": 1, "config": 1, "after": 1})
+        self.assertEqual(document["summary"]["points"]["recorded"], 9)
+        self.assertEqual(document["notes"], [
+            f"points.csv holds a line longer than {analyze.RESULTS_LONGEST_ROW} bytes: left out",
+            "points.csv holds a row whose quoted cell runs past the line's end: left out",
+            f"events.csv holds a line longer than {analyze.RESULTS_LONGEST_ROW} bytes: left out",
+            "events.csv holds a row whose quoted cell runs past the line's end: left out"])
+
+    def test_hand_made_cells_and_numbers_read_as_the_board_reads_them(self):
+        # Cells only a hand puts in points.csv, each a number to Python and none to Rust: digits
+        # with an underscore, Arabic-Indic digits, full-width digits, and a number or a leg after
+        # U+001F, which Python's strip() trims and Rust's trim() keeps. In config.json, a device's
+        # member of 4,400 digits, past the 4,300 Python's int() reads, which the board reads as a
+        # number like any other, and a propeller's diameter of 2⁵³ + 1, which the board copies as
+        # the double it reads, 2⁵³. Both writers agree, and so does the analyzer's check.
+        card = self.card("hand_made")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
+        points_path = os.path.join(made.folder, "points.csv")
+        points = rows_of(points_path)
+        header = points[0]
+        dwells = [row for row in points[1:] if row[header.index("kind")] == "dwell"]
+        separator = chr(0x1F)
+        for row, column, text in ((dwells[0], "thrust_g", "1_0"),
+                                  (dwells[1], "power_w", chr(0x661) + chr(0x662)),
+                                  (dwells[2], "current_a", chr(0xFF11) + chr(0xFF12)),
+                                  (dwells[3], "supply_v", separator + "8.9"),
+                                  (dwells[4], "leg", separator + "up")):
+            row[header.index(column)] = text
+        write_rows(points_path, points)
+        config_path = os.path.join(made.folder, "config.json")
+        with open(config_path) as file:
             config = json.load(file)
-        shouted = made.id.upper()
-        self.assertNotEqual(shouted, made.id)
-        del config["id"]
-        config["base"] = shouted
-        with open(path, "w") as file:
-            json.dump(config, file, indent=2)
-        os.symlink(made.id, os.path.join(card, shouted))
+        config["propeller"]["diameter_mm"] = 2 ** 53 + 1
+        # json.dumps writes no integer past 4,300 digits either: the member goes in as text.
+        raw = json.dumps(config, indent=2)
+        raw = raw[:raw.rindex("}")].rstrip() + ',\n  "device_padding": 1' + "0" * 4400 + "\n}\n"
+        self.assertLessEqual(len(raw), 16 * 1024)
+        with open(config_path, "w") as file:
+            file.write(raw)
+        self.write_results(made.folder)
+        experiment = analyze.Experiment(analyze.Folder(made.folder))
+        self.assert_passed(analyze.check_results(experiment))
+        document = self.document(made)
+        self.assertEqual(document["experiment"]["propeller"]["diameter_mm"], 2 ** 53)
+        rows = document["dwells"]["rows"]
+        columns = document["dwells"]["columns"]
+        self.assertIsNone(rows[0][columns.index("thrust_g")])
+        self.assertIsNone(rows[1][columns.index("power_w")])
+        self.assertIsNone(rows[2][columns.index("current_a")])
+        self.assertIsNone(rows[4][columns.index("leg")])
+        self.assertEqual(document["summary"]["ranges"]["supply_v"]["dwells"], len(rows) - 1)
+
+    def test_a_down_step_unlike_the_up_step(self):
+        # 3,000 to 7,000 RPM in steps of 1,000 up, five points; 6,500 down in steps of 500, eight:
+        # each leg planned by its own step, by the crate and by the analyzer alike.
+        card = self.card("down_step")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(step_down_rpm=500, microphones=("bottom",)))
+        self.write_results(made.folder)
+        self.assert_passed(self.checked(made))
+        points = self.document(made)["summary"]["points"]
+        self.assertEqual((points["planned"], points["recorded"]), (13, 13))
+
+    def test_the_members_named_and_in_the_formats_order(self):
+        # results.json without `made_by` and `notes`, with a member the format does not have, and
+        # its dwells before its summary: each named, though the values of the board's own members
+        # are never compared.
+        card = self.card("members")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
         self.write_results(made.folder)
         document = self.document(made)
-        base = document["base"]
-        self.assertEqual((base["id"], base["source"], base["found"]), (shouted, "config.json", False))
-        self.assertEqual(document["deltas"]["rows"], [])
-        self.assertEqual(document["notes"], [f"the base {shouted} is not on the card: no deltas"])
+        changed = {"format": document["format"], "made": "not the board's clock", "experiment": document["experiment"],
+                   "dwells": document["dwells"], "summary": document["summary"], "extra": {"head": 1}}
+        with open(os.path.join(made.folder, "results.json"), "w") as file:
+            json.dump(changed, file)
+        results = self.checked(made)
+        self.assertEqual(results["verdict"], "failed")
+        self.assertEqual(sorted((entry["where"], entry["quantity"], entry["reason"])
+                                for entry in results["disagreements"]),
+                         [("results.json: document", "extra", "a member the format does not have"),
+                          ("results.json: document", "made_by", "results.json lacks this member"),
+                          ("results.json: document", "members", "results.json's members are not in the format's order"),
+                          ("results.json: document", "notes", "results.json lacks this member")])
 
-    def test_a_delta_changed_is_named(self):
-        card = self.card("changed_delta")
-        setup = fake_experiment.Setup(sweeps=2, microphones=("bottom",))
-        base = fake_experiment.make_experiment(card, baseline_of_other_points(setup))
-        made = fake_experiment.make_experiment(card, dataclasses.replace(setup, base=base.id))
+    def test_a_number_changed_is_named(self):
+        # A dwell's speed, copied from points.csv, moved by its last bit; and its g/W, worked out, by
+        # a ten-thousandth: each named by its row and its column. Within the printing, g/W agrees.
+        card = self.card("changed_number")
+        made = fake_experiment.make_experiment(card, fake_experiment.Setup(microphones=("bottom",)))
         self.write_results(made.folder)
-        self.assert_passed(self.checked(made, base))
-        # The thrust delta at 3,500 RPM, its row on a line of its own, moved by a tenth of a gram.
         path = os.path.join(made.folder, "results.json")
         with open(path) as file:
-            lines = file.read().split("\n")
+            text = file.read()
+        lines = text.split("\n")
+        rpm = analyze.DWELL_COLUMNS.index("rpm")
+        ratio = analyze.DWELL_COLUMNS.index("grams_per_watt")
         for number, line in enumerate(lines):
-            if line.startswith("[3500, ") and '"thrust_g"' in line:
+            if line.startswith("[1, 1, \"up\", 2, "):
                 comma = line.endswith(",")
                 row = json.loads(line.rstrip(","))
-                row[5] += 0.1
+                row[rpm] = float.fromhex(float(row[rpm]).hex()) * (1 + 2 ** -52)
+                row[ratio] *= 1.0 + 1e-4
                 lines[number] = json.dumps(row) + ("," if comma else "")
                 break
         else:
-            self.fail("no thrust delta at 3,500 RPM")
+            self.fail("no second up dwell")
         with open(path, "w") as file:
             file.write("\n".join(lines))
-        results = self.checked(made, base)
+        results = self.checked(made)
         self.assertEqual(results["verdict"], "failed")
-        named = [(entry["where"], entry["quantity"]) for entry in results["disagreements"]]
-        self.assertEqual(named, [("results.json: deltas, thrust_g at 3500 RPM", "delta")])
+        label = "sweep 1, up leg, point 2 (4000 RPM)"
+        self.assertEqual(sorted((entry["where"], entry["quantity"]) for entry in results["disagreements"]),
+                         [(f"results.json: dwells, {label}", "grams_per_watt"),
+                          (f"results.json: dwells, {label}", "rpm")])
+
+
+class Formats(unittest.TestCase):
+    """**Another format**: an earlier firmware's results.json is a note, never checked; one of no
+    format this analyzer knows is refused, not compared."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.mkdtemp(prefix="results_formats_")
+        cls.made = fake_experiment.make_experiment(os.path.join(cls.folder, "card"),
+                                                   fake_experiment.Setup(microphones=("bottom",)))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
+    def test_an_earlier_format_is_a_note(self):
+        with open(os.path.join(self.made.folder, "results.json"), "w") as file:
+            json.dump({"format": "propeller_prober results 1", "head": {}, "points": {}}, file)
+        experiment, outcome = analyze.analyze([self.made.folder]).experiments[0]
+        self.assertIsNone(outcome["results"])
+        self.assertIn(f"results.json: made by an earlier firmware: report id={self.made.id} makes it again",
+                      experiment.notes)
+        self.assertEqual(experiment.problems, [])
+
+    def test_another_format_is_refused(self):
+        with open(os.path.join(self.made.folder, "results.json"), "w") as file:
+            json.dump({"format": "propeller_prober results 3"}, file)
+        _, outcome = analyze.analyze([self.made.folder]).experiments[0]
+        self.assertEqual(outcome["results"]["verdict"], "not run")
+        self.assertEqual(outcome["results"]["refused_part"], "format")
+        self.assertIn("not \"propeller_prober results 2\"", outcome["results"]["refused"])
 
 
 if __name__ == "__main__":

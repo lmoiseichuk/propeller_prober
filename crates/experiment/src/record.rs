@@ -321,7 +321,7 @@ impl PointsRow {
             flag_words(self.flags, ";"),
             significant(means.thrust_g),
             // The cell's mean count to 0.1 count, never six significant digits: a count of a
-            // million or more would lose its units digit, and the report's zero line is a
+            // million or more would lose its units digit, and the analyzer's zero line is a
             // difference of these means, so each must keep the count itself.
             decimals(means.cell_mean, TENTHS),
             significant(means.cell_deviation),
@@ -467,13 +467,14 @@ fn first_word(line: &str) -> &str {
     }
 }
 
-/// **A field's value in a line**, `None` when the line has no such field.
+/// **A field's value in a line**, `None` when the line has no such field: an events.csv row's
+/// time here, and the report's stop reasons and warning codes (results.rs), read by this one rule.
 ///
 /// Only the fields before a `text=` or `description=` are looked at, as those take the rest of
 /// the line, spaces and all (protocol.md, "Transport", the Lines row): a note whose text says
 /// `time_us=5` does not move its row. The answer is a slice of `line`, not a copy: the *lifetime*
 /// `'a` says that it borrows from the line, so it lives as long as the line does.
-fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+pub fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     // `skip(1)` passes over the line's name; each word after it is `key=value`.
     for word in line.split(' ').skip(1) {
         if word.starts_with("text=") || word.starts_with("description=") {

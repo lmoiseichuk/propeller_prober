@@ -18,11 +18,12 @@ each file's header and format; the verdict, never "trusted" when a number could 
 dry run marked in every output, and a name holding `dry_` not taken for one; missing parts giving
 empty columns and no error; the room, compared between the silence and the silence after, its
 floor drawn and a change past 3 dB flagged, said and checked; the report folder's files, and an
-output folder that would overwrite an input refused; the board's report, results.json, worked out
-from the board's view of an experiment and its base and held to the half unit of each number it
-printed, g/W over the power less the idle draw, the settled points' ranges across the sweeps and
-the head's limits at the experiment's voltage. Each class makes its folders in a temporary folder
-of its own and removes it afterwards.
+output folder that would overwrite an input refused; the board's report, results.json, its
+summary and its dwells worked out again from the same files and held to them -- counts, words and
+copied numbers equal, worked-out numbers to the half unit of the sixth digit printed -- and the
+analyzer's own numbers beside it, g/W over the power less the idle draw, the settled points' ranges
+across the sweeps, the zeros' spreads and the head's limits at the experiment's voltage. Each class
+makes its folders in a temporary folder of its own and removes it afterwards.
 """
 import copy
 import csv
@@ -99,15 +100,37 @@ def tone(frequency_hz, amplitude, seconds=1.0, rate_hz=48_000):
     return numpy.round(amplitude * numpy.sin(2.0 * math.pi * frequency_hz * times)).astype(numpy.int64)
 
 
-def results_json_text(document, unknown=None):
-    """**A results.json as the board prints one**: numbers to six significant digits, as
-    points.csv's means are, whole ones as integers, a `Decimal` exactly as it is written, words as JSON
-    in plain ASCII, each table row on a line of its own. A `NotChecked` of the analyzer's reference,
-    a number it cannot vouch for, is printed as `unknown`, which the check must not judge."""
+def as_document(reference):
+    """**The analyzer's reference in the board's shape**: its `stops` and `warnings`, lists of
+    [code, count], as the objects results.json holds, in the same order; the board's own members,
+    which the reference lacks, in their places -- `made` null, `made_by` `host`, `notes` empty --
+    unless the document already names them; any other member after them, as it is."""
+    document = copy.deepcopy(reference)
+    summary = document.get("summary")
+    if isinstance(summary, dict):
+        for name in ("stops", "warnings"):
+            if isinstance(summary.get(name), list):
+                summary[name] = {code: count for code, count in summary[name]}
+    own = {"made": None, "made_by": "host", "notes": []}
+    shaped = {}
+    for name in analyze.RESULTS_MEMBERS:
+        if name in document:
+            shaped[name] = document[name]
+        elif name in own:
+            shaped[name] = own[name]
+    for name, value in document.items():
+        if name not in shaped:
+            shaped[name] = value
+    return shaped
+
+
+def results_json_text(document):
+    """**A results.json as the board prints one**: each float the shortest text that reads back as
+    it, as the board prints a number it copied -- a number it works out is then exact too, within
+    its printing -- whole ones as integers, a `Decimal` exactly as it is written, words as JSON in
+    plain ASCII, each dwell on a line of its own."""
 
     def printed(value):
-        if isinstance(value, analyze.NotChecked):
-            value = unknown
         if value is None:
             return "null"
         if isinstance(value, bool):
@@ -117,7 +140,7 @@ def results_json_text(document, unknown=None):
         if isinstance(value, decimal.Decimal):
             return str(value)
         if isinstance(value, float):
-            return fake_experiment.six_significant_digits(value)
+            return repr(value)
         if isinstance(value, str):
             return json.dumps(value)
         if isinstance(value, list):
@@ -126,48 +149,38 @@ def results_json_text(document, unknown=None):
             return "[" + joiner.join(printed(item) for item in value) + "]"
         return "{" + ", ".join(f"{json.dumps(name)}: {printed(item)}" for name, item in value.items()) + "}"
 
-    return printed(document) + "\n"
+    return printed(as_document(document)) + "\n"
 
 
-def write_results(folder, document, unknown=None):
+def write_results(folder, document):
     """results.json written into an experiment's folder from a document of the reference's shape."""
     with open(os.path.join(folder, "results.json"), "w") as file:
-        file.write(results_json_text(document, unknown))
-
-
-def unplaced(experiment, chosen, placement):
-    """**A light copy of an analysed experiment, the rows `chosen(row)` picks placed in no boot**,
-    as when its boots cannot be told apart. The copy's rows are new objects, so the experiment's own
-    placement is left as it was; their numbers are shared, and only read, as `board_view` copies them
-    before drawing the zero line."""
-    copied = copy.copy(experiment)
-    copied.rows = []
-    for row in experiment.rows:
-        row_copy = copy.copy(row)
-        if chosen(row):
-            row_copy.segment, row_copy.placement = None, placement
-        copied.rows.append(row_copy)
-    return copied
+        file.write(results_json_text(document))
 
 
 def members_compared(document):
-    """**How many members the check compares** in a document of the reference's shape, the base
-    recorded: every member but a table's keys, a flagged row once, the base's id, kind, name and dry
-    run, and the board's own members, which the reference lacks."""
+    """**How many members the check compares** in a passing document of the reference's shape:
+    the document's members' order; the experiment's every member, its propeller's and its sweep's
+    each; the summary's members' order and each of its members, a range three, a microphone's room
+    four, a code of the stops or the warnings one and their order one more; every dwell's member but
+    its four keys; and none of the board's own, whose values the check does not compare."""
 
     def leaves(value):
         if isinstance(value, dict):
             return sum(leaves(item) for item in value.values())
         return 1
 
-    count = leaves(document["experiment"]) + len(document["head"]) + 4
-    for rows in (document["base"]["dwells"]["rows"], document["dwells"]["rows"]):
-        count += len(rows) * (len(analyze.DWELL_COLUMNS) - 4)
-    for quantity, _ in analyze.DELTA_QUANTITIES:
-        count += len(document["points"][quantity]) * (len(analyze.POINT_COLUMNS) - 1)
-    count += len(document["deltas"]["rows"]) * (len(analyze.DELTA_COLUMNS) - 2)
-    count += 2 * len(document["zeros"]) + len(document["flagged"])
-    count += 2 + 5 * len(document["room"]["positions"])
+    summary = document["summary"]
+    # The document's order, then the summary's.
+    count = 1 + 1
+    count += leaves(document["experiment"])
+    count += 1 + len(summary["points"]) + len(summary["flags"]) + 1
+    count += 3 * len(summary["ranges"])
+    count += len(summary["best_grams_per_watt"]) if summary["best_grams_per_watt"] is not None else 1
+    count += 4 * len(summary["room"])
+    for name in ("stops", "warnings"):
+        count += len(summary[name]) + 1 if summary[name] is not None else 1
+    count += len(document["dwells"]["rows"]) * (len(analyze.DWELL_COLUMNS) - 4)
     return count
 
 
@@ -2105,12 +2118,13 @@ class BaseInterpolation(unittest.TestCase):
 
 class BoardResults(Temporary):
     """**The board's report, results.json, held to the analyzer's reference** (protocol.md, "The
-    report"): `expected_results` works the whole document out from the board views of an
-    experiment and its base -- points.csv's numbers, the zero line through them, the boot placement
-    and nothing else of telemetry.csv or the WAV files -- and `check_results` compares a folder's
-    results.json with it. The analyzer's own new numbers are here too: g/W over the power less the
-    idle draw, the ranges across the sweeps, the deltas of the power less idle, the zeros' spreads
-    and the head's limits at the experiment's voltage."""
+    report"): `expected_results` works the run's summary and its dwells out again from the same
+    files the board made them from -- points.csv as printed, config.json, events.csv and the
+    folder's files' sizes -- and `check_results` compares a folder's results.json with it: counts,
+    words and copied numbers equal, worked-out numbers within half a unit in the sixth significant
+    digit printed. The analyzer's own numbers, which the board no longer works out, are here too:
+    g/W over the power less the idle draw, the ranges across the sweeps, the deltas of the power
+    less idle, the zeros' spreads and the head's limits at the experiment's voltage."""
 
     @classmethod
     def setUpClass(cls):
@@ -2129,7 +2143,7 @@ class BoardResults(Temporary):
         by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
         cls.experiment = by_id[cls.made.id]
         cls.base_experiment = by_id[cls.base.id]
-        cls.reference = analyze.expected_results(cls.experiment, cls.base_experiment)
+        cls.reference = analyze.expected_results(cls.experiment)
         # A copy of the experiment's folder, analysed once, for the results.json the tests write:
         # each is checked in place, without the folder analysed again.
         cls.checks = os.path.join(cls.folder, "checks", cls.made.id)
@@ -2152,12 +2166,11 @@ class BoardResults(Temporary):
         cls.retried = fake_experiment.make_reset_experiment(os.path.join(cls.folder, "retried"), quiet_setup(sweeps=2),
                                                             4, 30_000_000)
 
-    def checked(self, document=None, unknown=None, with_base=True):
-        """**results.json written from `document` (the reference by default) and checked**, the base
-        among the inputs or not: (the experiment, its results.json check)."""
-        write_results(self.checks, self.reference if document is None else document, unknown)
-        by_id = dict(self.check_by_id) if with_base else {self.made.id: self.check_experiment}
-        return self.check_experiment, analyze.check_results(self.check_experiment, by_id)
+    def checked(self, document=None):
+        """**results.json written from `document` (the reference by default) and checked**: (the
+        experiment, its results.json check)."""
+        write_results(self.checks, self.reference if document is None else document)
+        return self.check_experiment, analyze.check_results(self.check_experiment)
 
     def dwell_row(self, document, sweep, leg, index):
         """A dwell's row of a document's `dwells`, by its keys."""
@@ -2315,10 +2328,13 @@ class BoardResults(Temporary):
         crosses = [point for point in drawn if point[3]]
         # The speed, the mean weighted by good replies, to a whisker of the target.
         self.assertEqual([(round(point[0]), point[2]) for point in crosses], [(4500, 3)])
-        # The flagged rows in results.json, in file order, a flag an entry.
-        flagged = analyze.expected_results(experiment)["flagged"]
-        self.assertEqual([(entry["flag"], entry["sweep"], entry["index"], entry["target_rpm"]) for entry in flagged],
-                         [("in_range", 1, 5, 7000), ("in_range", 2, 5, 7000), ("near_power", 2, 5, 7000)])
+        # results.json's summary counts the dwells carrying each: two turned by the range rule, one
+        # by the power rule, one unsettled, one aborted, and the first top dwell throttle-limited.
+        flags = analyze.expected_results(experiment)["summary"]["flags"]
+        self.assertEqual(flags, {"unsettled": 1, "aborted": 1, "throttle_limited": flags["throttle_limited"],
+                                 "in_range": 2, "near_power": 1, "zero_drift": 0, "card_error": 0,
+                                 "room_changed": 0, "other": 0})
+        self.assertGreaterEqual(flags["throttle_limited"], 1)
 
     def test_the_deltas_carry_the_power_less_idle(self):
         deltas = [entry for entry in analyze.base_deltas(self.experiment, self.base_experiment)
@@ -2341,16 +2357,12 @@ class BoardResults(Temporary):
         spreads = analyze.zero_spreads(self.experiment)
         self.assertEqual([(row.label, round(spread * 412.5, 9)) for row, spread in spreads],
                          [("sweep 1, the zero after", 9.0), ("sweep 2, the zero after", 5.0)])
-        zeros = self.reference["zeros"]
-        self.assertEqual([(entry["sweep"], entry["attempt"], entry["drift"]) for entry in zeros],
-                         [(1, 1, False), (2, 1, False)])
-        self.assertAlmostEqual(zeros[0]["spread_g"], 9.0 / 412.5, delta=1e-12)
+        self.assertEqual([(row.sweep, row.attempt) for row, _ in spreads], [(1, 1), (2, 1)])
 
     def test_no_zeros_without_a_calibration(self):
         made = fake_experiment.make_experiment(os.path.join(self.folder, "uncalibrated"), quiet_setup(calibrated=False))
         experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         self.assertEqual(analyze.zero_spreads(experiment), [])
-        self.assertEqual(analyze.expected_results(experiment)["zeros"], [])
         self.assertFalse(any(entry["quantity"] == "flags (zero_drift)" for entry in outcome["comparisons"]))
 
     def test_a_calibration_and_no_zero_with_a_cell_mean(self):
@@ -2369,8 +2381,6 @@ class BoardResults(Temporary):
         self.assertEqual([(entry["points_csv"], entry["recomputed"], entry["verdict"]) for entry in entries],
                          [(False, False, "agrees")])
         self.assertEqual(outcome["verdict"], "passed")
-        self.assertEqual(analyze.expected_results(experiment)["zeros"],
-                         [{"sweep": 1, "attempt": 1, "spread_g": None, "drift": False}])
 
     def test_zeros_exactly_a_tenth_of_a_gram_apart_have_not_drifted(self):
         # The zeros 111,559 and 111,600 counts, 41 apart: at 410 counts per gram exactly 0.1 g, which
@@ -2390,8 +2400,9 @@ class BoardResults(Temporary):
         entries = [entry for entry in outcome["comparisons"] if entry["quantity"] == "flags (zero_drift)"]
         self.assertEqual([(entry["points_csv"], entry["recomputed"], entry["verdict"]) for entry in entries],
                          [(False, False, "agrees")])
-        zeros = analyze.expected_results(experiment)["zeros"]
-        self.assertEqual([(entry["spread_g"], entry["drift"]) for entry in zeros], [(0.1, False)])
+        spreads = analyze.zero_spreads(experiment)
+        self.assertEqual([spread for _, spread in spreads], [0.1])
+        self.assertFalse(spreads[0][1] > analyze.ZERO_DRIFT_G)
 
     def test_the_zeros_begin_again_at_a_retry_s_zero_before(self):
         # Attempt 2's zeros are a list of their own: attempt 1's zero before, moved 100 counts above
@@ -2400,12 +2411,13 @@ class BoardResults(Temporary):
         zeros = [row for row in experiment.rows if row.kind.startswith("zero") and row.has_window()]
         self.assertEqual([(row.sweep, row.attempt, row.kind) for row in zeros[:4]],
                          [(1, 1, "zero_before"), (1, 2, "zero_before"), (1, 2, "zero_turn"), (1, 2, "zero_after")])
-        zeros[0].board["cell_mean"] = zeros[1].board["cell_mean"] + 100.0
-        entry = analyze.expected_results(experiment)["zeros"][0]
-        self.assertEqual((entry["sweep"], entry["attempt"], entry["drift"]), (1, 2, False))
-        own = [row.board["cell_mean"] for row in zeros[1:4]]
+        zeros[0].recomputed["cell_mean"] = zeros[1].recomputed["cell_mean"] + 100.0
+        row, spread = analyze.zero_spreads(experiment)[0]
+        self.assertEqual((row.sweep, row.attempt), (1, 2))
+        own = [row.recomputed["cell_mean"] for row in zeros[1:4]]
         self.assertEqual(max(own) - min(own), 9.0)
-        self.assertAlmostEqual(entry["spread_g"] * 412.5, 9.0, delta=1e-9)
+        self.assertAlmostEqual(spread * 412.5, 9.0, delta=1e-9)
+        self.assertFalse(spread > analyze.ZERO_DRIFT_G)
 
     def test_the_zero_after_begins_the_next_sweep_s_zeros(self):
         # Sweep 1's zero after, moved 60 counts above the zero before in points.csv, is sweep 2's
@@ -2414,18 +2426,18 @@ class BoardResults(Temporary):
         zeros = [row for row in experiment.rows if row.kind.startswith("zero") and row.has_window()]
         self.assertEqual([(row.sweep, row.kind) for row in zeros],
                          [(1, "zero_before"), (1, "zero_turn"), (1, "zero_after"), (2, "zero_turn"), (2, "zero_after")])
-        zeros[2].board["cell_mean"] = zeros[0].board["cell_mean"] + 60.0
-        entry = analyze.expected_results(experiment)["zeros"][1]
-        self.assertEqual((entry["sweep"], entry["attempt"]), (2, 1))
-        self.assertAlmostEqual(entry["spread_g"] * 412.5, 56.0, delta=1e-9)
-        self.assertIs(entry["drift"], True)
+        zeros[2].recomputed["cell_mean"] = zeros[0].recomputed["cell_mean"] + 60.0
+        row, spread = analyze.zero_spreads(experiment)[1]
+        self.assertEqual((row.sweep, row.attempt), (2, 1))
+        self.assertAlmostEqual(spread * 412.5, 56.0, delta=1e-9)
+        self.assertTrue(spread > analyze.ZERO_DRIFT_G)
 
     def test_a_negative_calibration_s_spread(self):
         # Bring-up allows a calibration of either sign (the crate's window.rs): a spread is over its
         # size, so that a drift is past 0.1 g whichever the sign.
         experiment = analyze.analyze([self.two.folder]).experiments[0][0]
         experiment.config["parameters"]["counts_per_gram"] = -412.5
-        self.assertAlmostEqual(analyze.expected_results(experiment)["zeros"][0]["spread_g"], 9.0 / 412.5, delta=1e-12)
+        self.assertAlmostEqual(analyze.zero_spreads(experiment)[0][1], 9.0 / 412.5, delta=1e-12)
 
     def head(self, change=None):
         """head_numbers for the experiment's config.json, changed first by `change(config)`."""
@@ -2589,32 +2601,13 @@ class BoardResults(Temporary):
         self.assertEqual(status, analyze.EXIT_PASSED, printed)
         self.assertIn("wrote report.html", printed)
 
-    def test_the_f32_rounding_a_board_must_not_print(self):
-        # counts_per_gram 412.0703 and kv 2503.6 at 8,986 mV, each from its JSON text as a double:
-        # a board working them through single precision prints 44.7627 g and 22497.4 RPM, each
-        # past half a unit in the sixth digit; the doubles print 44.7628 and 22497.3.
-        folder = self.copy_of(self.made, "f32")
-        experiment = analyze.analyze([folder]).experiments[0][0]
-        experiment.config["parameters"].update(counts_per_gram=412.0703, kv=2503.6)
-        for row in experiment.rows:
-            if row.kind.startswith("zero"):
-                row.board["cell_mean"] = 153152.5
-            elif row.label == SECOND_POINT:
-                row.board["cell_mean"] = 134707.1
-        reference = analyze.expected_results(experiment)
-        self.assertAlmostEqual(reference["head"]["supply_top_rpm"], 22497.3496, delta=1e-9)
-        thrust = self.dwell_row(reference, 1, "up", 2)[analyze.DWELL_COLUMNS.index("thrust_g")]
-        self.assertAlmostEqual(thrust, 18445.4 / 412.0703, delta=1e-12)
-        experiment.names.add("results.json")
-        cases = (("44.7628", "22497.3", "passed"), ("44.7627", "22497.3", "failed"), ("44.7628", "22497.4", "failed"))
-        for printed_thrust, printed_top, verdict in cases:
-            document = copy.deepcopy(reference)
-            thrust_column = analyze.DWELL_COLUMNS.index("thrust_g")
-            self.dwell_row(document, 1, "up", 2)[thrust_column] = decimal.Decimal(printed_thrust)
-            document["head"]["supply_top_rpm"] = decimal.Decimal(printed_top)
-            write_results(folder, document)
-            results = analyze.check_results(experiment, {})
-            self.assertEqual(results["verdict"], verdict, (printed_thrust, printed_top))
+    def test_the_head_s_numbers_from_their_text_as_doubles(self):
+        # kv 2503.6 at 8,986 mV, from its JSON text as a double: 22497.3496 RPM, where single
+        # precision would print 22497.4 to six digits.
+        def worn(config):
+            config["parameters"].update(kv=2503.6)
+
+        self.assertAlmostEqual(self.head(worn)["supply_top_rpm"], 22497.3496, delta=1e-9)
 
     def test_dry_run_is_config_json_s_member_alone(self):
         self.assertIs(analyze.dry_run_member("yes"), True)
@@ -2624,12 +2617,16 @@ class BoardResults(Temporary):
         for other in (None, "", "Yes", 1, "maybe"):
             self.assertIsNone(analyze.dry_run_member(other), other)
         self.assertIs(self.reference["experiment"]["dry_run"], False)
-        self.assertIs(self.reference["base"]["dry_run"], False)
         # Without the member, null: README.txt and the flags, which find_dry_run falls back on, are
-        # not results.json's to read.
+        # not results.json's to read. The reference reads config.json from the file, as the board.
         folder = self.copy_of(self.made, "no_dry_run_member")
+        path = os.path.join(folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        del config["dry_run"]
+        with open(path, "w") as file:
+            json.dump(config, file, indent=2)
         experiment = analyze.analyze([folder]).experiments[0][0]
-        del experiment.config["dry_run"]
         self.assertIsNone(analyze.expected_results(experiment)["experiment"]["dry_run"])
         dry = fake_experiment.make_experiment(os.path.join(self.folder, "dry"), quiet_setup(dry_run=True, cell=False))
         self.assertIs(analyze.expected_results(analyze.analyze([dry.folder]).experiments[0][0])["experiment"]["dry_run"],
@@ -2638,94 +2635,121 @@ class BoardResults(Temporary):
     def test_a_room_four_db_quieter(self):
         made = fake_experiment.make_experiment(os.path.join(self.folder, "quieter"),
                                                quiet_setup(room_change_db={"bottom": -4.0}))
-        room = analyze.expected_results(analyze.analyze([made.folder]).experiments[0][0])["room"]
-        self.assertEqual((room["silences"], room["changed"]), (2, ["bottom"]))
-        self.assertIs(room["positions"]["bottom"]["changed"], True)
-        self.assertAlmostEqual(room["positions"]["bottom"]["change_db"], -4.0, delta=0.002)
+        room = analyze.expected_results(analyze.analyze([made.folder]).experiments[0][0])["summary"]["room"]
+        self.assertEqual([room[position]["changed"] for position in analyze.POSITIONS], [None, None, True])
+        bottom = room["bottom"]
+        self.assertAlmostEqual(bottom["after_dba"] - bottom["before_dba"], -4.0, delta=0.002)
 
     def test_exactly_three_db_is_no_change(self):
         # points.csv's silence at 40.000 dB(A) and silence after at 43.000 at the bottom microphone:
-        # a change of exactly 3.0 dB, which is not past 3 dB.
-        experiment = analyze.analyze([self.two.folder]).experiments[0][0]
-        for row in experiment.rows:
-            if row.kind == "silence":
-                row.board["sound_bottom_dba"] = 40.0
-            elif row.kind == "silence_after":
-                row.board["sound_bottom_dba"] = 43.0
-        room = analyze.expected_results(experiment)["room"]
-        self.assertEqual(room["positions"]["bottom"]["change_db"], 3.0)
-        self.assertIs(room["positions"]["bottom"]["changed"], False)
-        self.assertEqual(room["changed"], [])
+        # a change of exactly 3.0 dB, which is not past 3 dB. Written into the file, which the
+        # reference reads as the board reads it.
+        folder = self.copy_of(self.two, "three_db")
 
-    # --- the board view and the reference -------------------------------------------------------
+        def levels(rows):
+            header = rows[0]
+            for row in rows[1:]:
+                if row[header.index("kind")] == "silence":
+                    row[header.index("sound_bottom_dba")] = "40.000"
+                elif row[header.index("kind")] == "silence_after":
+                    row[header.index("sound_bottom_dba")] = "43.000"
+            return rows
 
-    def test_the_board_view_holds_points_csv_s_numbers_alone(self):
-        view = analyze.board_view(self.experiment)
-        self.assertEqual(view.telemetry.count, 0)
+        rewrite_rows(os.path.join(folder, "points.csv"), levels)
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        room = analyze.expected_results(experiment)["summary"]["room"]
+        self.assertEqual((room["bottom"]["before_dba"], room["bottom"]["after_dba"]), (40.0, 43.0))
+        self.assertIs(room["bottom"]["changed"], False)
+        self.assertAlmostEqual(room["bottom"]["floor_dba"], 10.0 * math.log10((1e4 + 10.0 ** 4.3) / 2.0), delta=1e-12)
+
+    # --- the reference ---------------------------------------------------------------------------
+
+    def test_the_reference_holds_points_csv_s_numbers_as_printed(self):
+        # Every dwell's numbers as points.csv printed them, read as doubles, its g/W their quotient:
+        # nothing of telemetry.csv, the WAV files or the analyzer's own zero line.
         with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
-            printed = list(csv.DictReader(file))
-        self.assertEqual(len(view.rows), len(printed))
-        for row, own, text in zip(view.rows, self.experiment.rows, printed):
-            self.assertEqual(row.recomputed, own.board, row.label)
-            for quantity in analyze.QUANTITIES:
-                self.assertEqual(row.recomputed[quantity], analyze.whole_number(text[quantity])
-                                 if analyze.QUANTITIES[quantity][1] == "count" else analyze.number(text[quantity]),
-                                 f"{row.label} {quantity}")
-            self.assertEqual((row.segment, row.candidates, row.placement), (own.segment, own.candidates, own.placement))
-            self.assertFalse(row.worked_out)
-            self.assertFalse(any(name.endswith("_unweighted_db") for name in row.derived), row.label)
-            self.assertNotIn("throttle", row.recomputed)
-        # The experiment's own rows keep the analyzer's numbers from the files.
-        dwell = [row for row in self.experiment.rows if row.label == SECOND_POINT][0]
-        self.assertIn("throttle", dwell.recomputed)
-        self.assertIn("sound_top_unweighted_db", dwell.derived)
-        # results.json's dwells: the speed, power and levels as printed, thrust from the zero line.
+            printed = [row for row in csv.DictReader(file) if row["kind"] == "dwell"]
         columns = analyze.DWELL_COLUMNS
-        row = self.dwell_row(self.reference, 1, "up", 2)
-        text = [line for line in printed if line["kind"] == "dwell" and line["leg"] == "up" and line["index"] == "2"
-                and line["sweep"] == "1"][0]
-        for name in ("rpm", "power_w", "sound_top_dba", "sound_plane_dba", "sound_bottom_dba"):
-            self.assertEqual(row[columns.index(name)], float(text[name]), name)
-        self.assertEqual(row[columns.index("flags")], text["flags"])
+        rows = self.reference["dwells"]["rows"]
+        self.assertEqual(len(rows), len(printed))
+        for row, text in zip(rows, printed):
+            for name in ("target_rpm", "rpm", "thrust_g", "power_w", "power_less_idle_w", "current_a",
+                         "sound_top_dba", "sound_plane_dba", "sound_bottom_dba"):
+                self.assertEqual(row[columns.index(name)], float(text[name]), name)
+            thrust, less_idle = row[columns.index("thrust_g")], row[columns.index("power_less_idle_w")]
+            self.assertEqual(row[columns.index("grams_per_watt")], thrust / less_idle)
+            self.assertEqual(row[columns.index("flags")], text["flags"])
+            self.assertEqual(row[:4], [int(text["sweep"]), 1, text["leg"], int(text["index"])])
+        # The analyzer's own thrust, from the zero line through the zeros that drifted, is another.
+        dwell = [row for row in self.experiment.rows if row.label == SECOND_POINT][0]
+        copied = self.dwell_row(self.reference, 1, "up", 2)[columns.index("thrust_g")]
+        self.assertNotEqual(dwell.derived["thrust_zero_line_g"], copied)
+        self.assertEqual(dwell.board["thrust_g"], copied)
 
     def test_the_reference_s_shape(self):
         reference = self.reference
-        self.assertEqual(list(reference), ["format", "experiment", "head", "base", "dwells", "points", "deltas", "zeros",
-                                           "room", "flagged"])
-        self.assertEqual(reference["format"], "propeller_prober results 1")
-        dwells = sum(1 for window in self.made.windows if window.kind == "dwell")
-        self.assertEqual(len(reference["dwells"]["rows"]), dwells)
-        self.assertEqual(len(reference["base"]["dwells"]["rows"]),
-                         sum(1 for window in self.base.windows if window.kind == "dwell"))
-        self.assertEqual((reference["base"]["id"], reference["base"]["source"], reference["base"]["found"]),
-                         (self.base.id, "config.json", True))
-        # Six quantities, each with its settled points: sweep 2's unsettled 6,500 RPM leaves one.
-        self.assertEqual([name for name in reference["points"] if name != "columns"],
-                         [quantity for quantity, _ in analyze.DELTA_QUANTITIES])
-        thrust = {row[0]: row for row in reference["points"]["thrust_g"]}
-        self.assertEqual(thrust[6500][5:], [1, 1])
-        self.assertEqual(thrust[3000][5:], [2, 2])
-        self.assertIsNotNone(thrust[3000][3])
-        self.assertEqual([(entry["flag"], entry["sweep"], entry["target_rpm"]) for entry in reference["flagged"]],
-                         [("in_range", 1, 7000)])
-        # The board's own members are not the reference's.
+        self.assertEqual(list(reference), ["format", "experiment", "summary", "dwells"])
+        self.assertEqual(reference["format"], "propeller_prober results 2")
+        self.assertEqual(list(reference["summary"]), ["duration_s", "points", "flags", "card_bytes", "ranges",
+                                                      "best_grams_per_watt", "room", "stops", "warnings"])
+        self.assertEqual(list(reference["summary"]["ranges"]), list(analyze.RESULTS_RANGED))
+        self.assertEqual(list(reference["summary"]["flags"]), list(analyze.RESULTS_COUNTED_FLAGS) + ["other"])
+        self.assertEqual(list(reference["summary"]["room"]), list(analyze.POSITIONS))
+        self.assertEqual(reference["experiment"]["base"], self.base.id)
+        self.assertEqual(len(reference["dwells"]["rows"]), sum(1 for window in self.made.windows
+                                                               if window.kind == "dwell"))
         for name in ("made", "made_by", "notes"):
             self.assertNotIn(name, reference)
-        for name in ("conditions", "warnings"):
-            self.assertNotIn(name, reference["base"])
-        # Every value is JSON's, the reference vouching for each.
         json.dumps(reference)
 
-    # --- check_results --------------------------------------------------------------------------
+    def test_the_summary_worked_out_by_hand(self):
+        # Two sweeps of 5 points up and 4 down, sweep 2's first down dwell unsettled and sweep 1's
+        # top turned by the range rule; the fake's slow write its one warning; no stop.
+        summary = self.reference["summary"]
+        self.assertEqual(summary["points"], {"planned": 18, "recorded": 18, "settled": 17, "unsettled": 1,
+                                             "aborted": 0})
+        self.assertEqual((summary["flags"]["in_range"], summary["flags"]["unsettled"], summary["flags"]["other"]),
+                         (1, 1, 0))
+        # config.json's times, written to the second: the windows' span from Start, cut to a second.
+        span_s = math.floor((self.made.windows[-1].end_us - fake_experiment.START_US) / 1e6)
+        self.assertEqual(summary["duration_s"], float(span_s))
+        # Every file of the folder, its audio/ too.
+        total = 0
+        for walked, _, names in os.walk(self.made.folder):
+            total += sum(os.path.getsize(os.path.join(walked, name)) for name in names)
+        self.assertEqual(summary["card_bytes"], total)
+        # The ranges and the best g/W over the dwells as printed.
+        with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
+            printed = [row for row in csv.DictReader(file) if row["kind"] == "dwell"]
+        speeds = [float(row["rpm"]) for row in printed]
+        self.assertEqual(summary["ranges"]["rpm"], {"min": min(speeds), "max": max(speeds), "dwells": 18})
+        ratios = [float(row["thrust_g"]) / float(row["power_less_idle_w"]) for row in printed
+                  if "unsettled" not in row["flags"]]
+        self.assertEqual(summary["best_grams_per_watt"]["grams_per_watt"], max(ratios))
+        levels = [float(row["sound_top_dba"]) for row in printed]
+        self.assertEqual(summary["ranges"]["sound_top_dba"], {"min": min(levels), "max": max(levels), "dwells": 18})
+        # The room from the two silences as printed, at each microphone.
+        silences = {}
+        with open(os.path.join(self.made.folder, "points.csv"), newline="") as file:
+            for row in csv.DictReader(file):
+                if row["kind"] in ("silence", "silence_after"):
+                    silences[row["kind"]] = row
+        for position in analyze.POSITIONS:
+            room = summary["room"][position]
+            quantity = f"sound_{position}_dba"
+            self.assertEqual((room["before_dba"], room["after_dba"], room["changed"]),
+                             (float(silences["silence"][quantity]), float(silences["silence_after"][quantity]), False))
+        self.assertEqual((summary["stops"], summary["warnings"]), ([], [["card_slow", 1]]))
+
+    # --- check_results ----------------------------------------------------------------------------
 
     def test_the_reference_written_as_results_json_passes(self):
         experiment, results = self.checked()
         self.assertEqual(experiment.problems, [])
         self.assertEqual(results["disagreements"], [])
-        self.assertEqual(results["unchecked"], 0)
+        self.assertTrue(all(entry["verdict"] in ("agrees", "disagrees") for entry in results["comparisons"]))
         self.assertEqual(results["verdict"], "passed")
         self.assertEqual(results["compared"], members_compared(self.reference))
-        self.assertEqual(results["base"], self.base.id)
 
     def test_the_verdict_in_every_output(self):
         folder = self.copy_of(self.made, "outputs")
@@ -2752,78 +2776,87 @@ class BoardResults(Temporary):
             page = file.read()
         self.assertIn("<h3>The board's report</h3>", page)
         self.assertIn("results.json agrees.</strong>", page)
+        # The analyzer's own analysis, as it was.
         self.assertIn("<th class=\"number\">g/W less idle</th>", page)
         self.assertIn("<dt>Limits at the experiment&#x27;s voltage</dt>", page)
-        self.assertIn("so under load it was higher by the supply&#x27;s sag", page)
+        self.assertIn("Δ less idle (W)", page)
 
-    def test_a_number_a_ten_thousandth_off_is_named(self):
+    def test_a_number_worked_out_and_a_number_copied_are_named(self):
+        # g/W, worked out, a ten-thousandth off; the speed, copied, a bit of its last place off.
         document = copy.deepcopy(self.reference)
         row = self.dwell_row(document, 1, "up", 2)
-        row[analyze.DWELL_COLUMNS.index("thrust_g")] *= 1.0 + 1e-4
+        row[analyze.DWELL_COLUMNS.index("grams_per_watt")] *= 1.0 + 1e-4
+        speed = analyze.DWELL_COLUMNS.index("rpm")
+        row[speed] = math.nextafter(row[speed], math.inf)
         _, results = self.checked(document)
         self.assertEqual(results["verdict"], "failed")
-        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
-                         [(f"results.json: dwells, {SECOND_POINT}", "thrust_g")])
-        words = analyze.results_words(results["disagreements"][0])
-        self.assertIn(SECOND_POINT, words)
-        self.assertIn("thrust_g", words)
+        self.assertEqual(sorted((entry["where"], entry["quantity"]) for entry in results["disagreements"]),
+                         [(f"results.json: dwells, {SECOND_POINT}", "grams_per_watt"),
+                          (f"results.json: dwells, {SECOND_POINT}", "rpm")])
+        words = [analyze.results_words(entry) for entry in results["disagreements"]]
+        self.assertTrue(all(SECOND_POINT in line for line in words))
         # A failure is the exit status 1.
         folder = self.copy_of(self.made, "ten_thousandth_exit")
         write_results(folder, document)
-        status, printed = run_main([folder, self.base.folder, "--out", os.path.join(self.folder, "failed_report")])
+        status, printed = run_main([folder, "--out", os.path.join(self.folder, "failed_report")])
         self.assertEqual(status, analyze.EXIT_FAILED)
-        self.assertIn(f"results.json: dwells, {SECOND_POINT}: thrust_g", printed)
+        self.assertIn(f"results.json: dwells, {SECOND_POINT}: grams_per_watt", printed)
 
     def test_a_change_within_the_printing_passes(self):
-        # Written in full, 2e-7 of the value off: inside half a unit in the sixth significant digit.
+        # Worked-out numbers written in full, 2e-7 of the value off, or to six digits: inside half a
+        # unit in the sixth significant digit.
         document = copy.deepcopy(self.reference)
         row = self.dwell_row(document, 1, "up", 2)
-        column = analyze.DWELL_COLUMNS.index("thrust_g")
+        column = analyze.DWELL_COLUMNS.index("grams_per_watt")
         row[column] = decimal.Decimal(repr(row[column] * (1.0 + 2e-7)))
-        document["head"]["soft_limit_w"] = decimal.Decimal("20.21851")
+        document["summary"]["duration_s"] = decimal.Decimal(f"{document['summary']['duration_s']:.3f}")
+        floor = document["summary"]["room"]["bottom"]["floor_dba"]
+        document["summary"]["room"]["bottom"]["floor_dba"] = decimal.Decimal(fake_experiment.six_significant_digits(floor))
         _, results = self.checked(document)
         self.assertEqual(results["verdict"], "passed",
                          [analyze.results_words(entry) for entry in results["disagreements"]])
 
-    def test_whole_numbers_equal_and_the_ceiling_within_a_step(self):
-        for change, verdict in (({"throttle_max": 665}, "passed"), ({"throttle_max": 663}, "passed"),
-                                ({"throttle_max": 666}, "failed"), ({"charger_current_ma": 3001}, "failed"),
-                                ({"supply_voltage_mv": 8987}, "failed")):
-            document = copy.deepcopy(self.reference)
-            document["head"].update(change)
-            _, results = self.checked(document)
-            self.assertEqual(results["verdict"], verdict, change)
-        # A count of 100,000 or more prints without a point, and is still held to its half unit.
-        self.assertEqual(analyze.results_agree("rpm", 104125, 104125.4)[0], "agrees")
-        self.assertEqual(analyze.results_agree("rpm", 104125, 104125.6)[0], "disagrees")
-        self.assertEqual(analyze.results_agree("sweeps", 3, 3.0)[0], "agrees")
-        self.assertEqual(analyze.results_agree("sweeps", decimal.Decimal("3.00000"), 3)[0], "agrees")
-        # A whole-number member is equal or not, where half a unit in its sixth digit would let a
-        # fraction or, past a million, a whole step through.
-        self.assertEqual(analyze.results_agree("sweeps", decimal.Decimal("1.000004"), 1)[0], "disagrees")
-        self.assertEqual(analyze.results_agree("target_rpm", 1_000_001, 1_000_000)[0], "disagrees")
-        self.assertEqual(analyze.results_agree("rpm", 1_000_001, 1_000_000.0)[0], "agrees")
-        self.assertEqual(analyze.results_agree("change_db", decimal.Decimal("0.00000"), 4e-6)[0], "agrees")
-        self.assertEqual(analyze.results_agree("change_db", decimal.Decimal("0.00000"), 6e-6)[0], "disagrees")
-        self.assertEqual(analyze.results_agree("thrust_g", True, 1.0)[0], "disagrees")
-        self.assertEqual(analyze.results_agree("changed", 1, True)[0], "disagrees")
+    def test_how_each_member_is_compared(self):
+        agree = analyze.results_agree
+        # A whole number equal, however long.
+        self.assertEqual(agree("card_bytes", 431980544, 431980544)[0], "agrees")
+        self.assertEqual(agree("card_bytes", 431980545, 431980544)[0], "disagrees")
+        self.assertEqual(agree("recorded", 10 ** 30, 10 ** 30)[0], "agrees")
+        # A number copied the very double, whatever its printing.
+        self.assertEqual(agree("rpm", decimal.Decimal("3000.50"), 3000.5)[0], "agrees")
+        self.assertEqual(agree("rpm", 3001, 3001.0)[0], "agrees")
+        self.assertEqual(agree("rpm", decimal.Decimal("3000.500001"), 3000.5)[0], "disagrees")
+        self.assertEqual(agree("min", decimal.Decimal("4.49939"), 4.49939)[0], "agrees")
+        # A number worked out within half a unit in its sixth digit: 4.63586 is good to 0.000005.
+        self.assertEqual(agree("grams_per_watt", decimal.Decimal("4.63586"), 4.635858)[0], "agrees")
+        self.assertEqual(agree("grams_per_watt", decimal.Decimal("4.63587"), 4.635858)[0], "disagrees")
+        self.assertEqual(agree("floor_dba", decimal.Decimal("36.2440"), 36.244004)[0], "agrees")
+        self.assertEqual(agree("duration_s", decimal.Decimal("887.000"), 887.0004)[0], "agrees")
+        self.assertEqual(agree("duration_s", decimal.Decimal("887.000"), 887.0006)[0], "disagrees")
+        # Words and booleans equal; a boolean is no number, nor a number a boolean.
+        self.assertEqual(agree("leg", "up", "up")[0], "agrees")
+        self.assertEqual(agree("changed", True, True)[0], "agrees")
+        self.assertEqual(agree("changed", 1, True)[0], "disagrees")
+        self.assertEqual(agree("thrust_g", True, 1.0)[0], "disagrees")
+        self.assertEqual(agree("planned", None, None)[0], "agrees")
+        self.assertEqual(agree("planned", 9, None)[0], "disagrees")
 
     def test_a_missing_row_and_an_extra_row_are_named(self):
         document = copy.deepcopy(self.reference)
-        document["points"]["thrust_g"] = [row for row in document["points"]["thrust_g"] if row[0] != 3000]
-        extra = list(self.dwell_row(document, 1, "up", 1))
+        document["dwells"]["rows"] = [row for row in document["dwells"]["rows"] if row[:4] != [1, 1, "up", 1]]
+        extra = list(self.dwell_row(document, 1, "up", 2))
         extra[3] = 9
         document["dwells"]["rows"].append(extra)
         _, results = self.checked(document)
         self.assertEqual(sorted((entry["where"], entry["reason"]) for entry in results["disagreements"]),
-                         [("results.json: dwells, sweep 1, up leg, point 9 (3000 RPM)",
-                           "in results.json, not in the analyzer's reference"),
-                          ("results.json: points, thrust_g at 3000 RPM",
-                           "in the analyzer's reference, not in results.json")])
+                         [("results.json: dwells, sweep 1, up leg, point 1 (3000 RPM)",
+                           "in the analyzer's reference, not in results.json"),
+                          ("results.json: dwells, sweep 1, up leg, point 9 (4000 RPM)",
+                           "in results.json, not in the analyzer's reference")])
 
     def test_rows_are_matched_by_occurrence_and_by_what_their_keys_are(self):
         keys = ("sweep", "attempt", "leg", "index")
-        # A base written before the attempt column, its sweep retried, has two rows with the same
+        # A file written before the attempt column, its sweep retried, has two rows with the same
         # keys: each is matched by its occurrence, the first with the first.
         rows = [{"sweep": 1, "attempt": 1, "leg": "up", "index": 1, "thrust_g": 1.0},
                 {"sweep": 1, "attempt": 1, "leg": "up", "index": 1, "thrust_g": 2.0}]
@@ -2844,113 +2877,292 @@ class BoardResults(Temporary):
                           ("results.json: dwells, sweep True, up leg, point 2 (4000 RPM)",
                            "in results.json, not in the analyzer's reference")])
 
-    def test_each_table_s_rows_in_the_format_s_shape(self):
-        # The dwells' rows are arrays of the table's columns, the zeros and the flagged rows objects:
-        # a row of the other shape is named, whatever it holds.
-        changes = {
-            "dwells": lambda document: document["dwells"].update(
-                rows=[dict(zip(analyze.DWELL_COLUMNS, row)) for row in document["dwells"]["rows"]]),
-            "zeros": lambda document: document.update(
-                zeros=[[entry[name] for name in ("sweep", "attempt", "spread_g", "drift")]
-                       for entry in document["zeros"]]),
-            "flagged": lambda document: document.update(
-                flagged=[list(entry.values()) for entry in document["flagged"]]),
-        }
-        reasons = {"dwells": f"a row that is not {len(analyze.DWELL_COLUMNS)} cells, as the table's columns are",
-                   "zeros": "an entry that is not an object, as the format's are",
-                   "flagged": "an entry that is not an object, as the format's are"}
-        for part, change in changes.items():
-            document = copy.deepcopy(self.reference)
-            change(document)
-            _, results = self.checked(document)
-            self.assertEqual(results["verdict"], "failed", part)
-            shape = [entry["where"] for entry in results["disagreements"]
-                     if entry["quantity"] == "row" and entry["reason"] == reasons[part]]
-            rows = self.reference["dwells"]["rows"] if part == "dwells" else self.reference[part]
-            self.assertEqual(shape, [f"results.json: {part}"] * len(rows), part)
-
-    def test_rows_out_of_the_format_s_order_are_named(self):
-        # Each table in the reference's order, which is the format's: the same rows reversed are
-        # named once a table, at the first pair out of it.
+    def test_dwells_in_the_format_s_shape_and_order(self):
+        # Each row an array of the table's columns: a row of another shape is named, whatever it holds.
         document = copy.deepcopy(self.reference)
-        document["points"]["thrust_g"].reverse()
+        document["dwells"]["rows"] = [dict(zip(analyze.DWELL_COLUMNS, row)) for row in document["dwells"]["rows"]]
+        _, results = self.checked(document)
+        shape = [entry["where"] for entry in results["disagreements"] if entry["quantity"] == "row"
+                 and entry["reason"] == f"a row that is not {len(analyze.DWELL_COLUMNS)} cells, as the table's columns are"]
+        self.assertEqual(shape, ["results.json: dwells"] * len(self.reference["dwells"]["rows"]))
+        # The rows in file order: reversed, named once, at the first pair out of it.
+        document = copy.deepcopy(self.reference)
         document["dwells"]["rows"].reverse()
-        document["deltas"]["rows"].reverse()
-        document["zeros"].reverse()
         _, results = self.checked(document)
         self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
-                         [("results.json: dwells", "rows"), ("results.json: points", "thrust_g"),
-                          ("results.json: deltas", "rows"), ("results.json: zeros", "zeros")])
-        self.assertTrue(all(entry["reason"].startswith("its rows are not in the format's order: ")
-                            for entry in results["disagreements"]))
-        self.assertTrue(results["disagreements"][1]["reason"].endswith(
-            "thrust_g at 7000 RPM comes before thrust_g at 6500 RPM"))
-        # Two deltas at one speed, thrust's and power's at 4,000 RPM over the same dwells: tied, as
-        # two speeds a board's sums may round a bit apart from the analyzer's are, so either order.
+                         [("results.json: dwells", "rows")])
+        self.assertTrue(results["disagreements"][0]["reason"].startswith("its rows are not in the format's order: "))
+        # The columns the format's, named once otherwise.
         document = copy.deepcopy(self.reference)
-        rows = document["deltas"]["rows"]
-        thrust = [position for position, row in enumerate(rows) if row[0] == 4000 and row[2] == "thrust_g"][0]
-        self.assertEqual(rows[thrust + 1][:3], [4000, rows[thrust][1], "power_w"])
-        rows[thrust], rows[thrust + 1] = rows[thrust + 1], rows[thrust]
+        document["dwells"]["columns"] = list(analyze.DWELL_COLUMNS[:-1]) + ["flagged"]
         _, results = self.checked(document)
-        self.assertEqual(results["verdict"], "passed")
-        self.assertTrue(analyze.speeds_tied(3000.11, 3000.11 + 4.6e-13))
-        self.assertFalse(analyze.speeds_tied(3000.11, 3000.12))
-        # A table in file order keeps it at one speed too: only one sorted by speed takes a tie
-        # either way.
-        from types import SimpleNamespace
+        self.assertIn(("results.json: dwells", "columns"),
+                      [(entry["where"], entry["quantity"]) for entry in results["disagreements"]])
 
-        def disagreements(**options):
-            check = analyze.ResultsComparison(SimpleNamespace(id="tied"))
-            check.rows("dwells", ["sweep", "rpm"], [[2, 3000], [1, 3000]], [[1, 3000.0], [2, 3000.0]],
-                       ("sweep", "rpm"), ("sweep",), lambda row: f"sweep {row['sweep']}", **options)
-            return [entry["reason"] for entry in check.entries if entry["verdict"] == "disagrees"]
+    def test_the_summary_s_members_each_named(self):
+        cases = {
+            "lacks": (lambda summary: summary.pop("ranges"), ("ranges", "results.json lacks this member")),
+            "beyond": (lambda summary: summary.update(deltas=[]), ("deltas", "a member the format does not have")),
+            "flag beyond": (lambda summary: summary["flags"].update(dry_run=1),
+                            ("flags.dry_run", "a member the format does not have")),
+            "a range's least": (lambda summary: summary["ranges"]["rpm"].update(min=1.0), ("ranges.rpm.min", "")),
+            "a count": (lambda summary: summary["points"].update(planned=19), ("points.planned", "")),
+            "the room": (lambda summary: summary["room"]["bottom"].update(changed=True), ("room.bottom.changed",
+                                                                                       "not the same")),
+        }
+        for name, (change, expected) in cases.items():
+            document = copy.deepcopy(self.reference)
+            change(document["summary"])
+            _, results = self.checked(document)
+            self.assertEqual([(entry["quantity"], entry["reason"]) for entry in results["disagreements"]], [expected],
+                             name)
+        # No best g/W where the reference has one: each of its members named.
+        document = copy.deepcopy(self.reference)
+        document["summary"]["best_grams_per_watt"] = None
+        _, results = self.checked(document)
+        self.assertEqual(len(results["disagreements"]), len(self.reference["summary"]["best_grams_per_watt"]))
+        self.assertTrue(all(entry["quantity"].startswith("best_grams_per_watt.") for entry in results["disagreements"]))
 
-        self.assertEqual(disagreements(), ["its rows are not in the format's order: sweep 2 comes before sweep 1"])
-        self.assertEqual(disagreements(by_speed=True), [])
-
-    def test_config_json_s_whole_numbers_copied_whole(self):
-        # A stop's ten-digit times, copied from config.json: printed to six significant digits, or
-        # 4 ms off, they are not config.json's.
-        folder = self.copy_of(self.made, "stops")
+    def test_the_stops_and_the_warnings_in_their_order(self):
+        # A stop and two codes of warnings beside the fake's slow write, in events.csv's time order.
+        folder = self.copy_of(self.made, "codes")
+        path = os.path.join(folder, "events.csv")
+        with open(path, newline="") as file:
+            rows = list(csv.reader(file))
+        last_us = int(rows[-1][0])
+        rows += [[str(last_us + 1), "", "warning", f"warning time_us={last_us + 1} code=bad_replies text=12 %"],
+                 [str(last_us + 2), "", "stop", f"stop time_us={last_us + 2} reason=client value=browser1"],
+                 [str(last_us + 3), "", "warning", f"warning time_us={last_us + 3} code=bad_replies text=11 %"],
+                 [str(last_us + 4), "", "stop", f"stop time_us={last_us + 4} value=-"]]
+        with open(path, "w", newline="") as file:
+            csv.writer(file, lineterminator="\n").writerows(rows)
         experiment = analyze.analyze([folder]).experiments[0][0]
         experiment.names.add("results.json")
-        experiment.config["stops"] = [{"time_us": 1800001234, "reason": "watch_thrust", "value": "-48", "sweep": 1,
-                                       "attempt": 1, "leg": "up", "point": 3, "inspected_us": 1830004321}]
+        reference = analyze.expected_results(experiment)
+        self.assertEqual(reference["summary"]["stops"], [["client", 1], ["-", 1]])
+        self.assertEqual(reference["summary"]["warnings"], [["card_slow", 1], ["bad_replies", 2]])
+        write_results(folder, reference)
+        self.assertEqual(analyze.check_results(experiment)["verdict"], "passed")
+        for change, expected in (
+                (lambda summary: summary.update(warnings=[["bad_replies", 2], ["card_slow", 1]]),
+                 [("warnings", "its codes are not in the order they first came in events.csv")]),
+                (lambda summary: summary.update(stops=[["client", 1]]),
+                 [("stops.-", "in events.csv, not in results.json")]),
+                (lambda summary: summary.update(stops=[["client", 1], ["-", 1], ["force_limit", 1]]),
+                 [("stops.force_limit", "in results.json, not in events.csv")]),
+                (lambda summary: summary.update(stops=[["client", 2], ["-", 1]]), [("stops.client", "")]),
+                (lambda summary: summary.update(warnings=None),
+                 [("warnings", "results.json has none where events.csv has codes")])):
+            document = copy.deepcopy(reference)
+            change(document["summary"])
+            write_results(folder, document)
+            results = analyze.check_results(experiment)
+            self.assertEqual([(entry["quantity"], entry["reason"]) for entry in results["disagreements"]], expected)
+        # Without events.csv, none: an object there, however empty, is named.
+        os.remove(path)
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        experiment.names.add("results.json")
+        reference = analyze.expected_results(experiment)
+        self.assertEqual((reference["summary"]["stops"], reference["summary"]["warnings"]), (None, None))
+        document = copy.deepcopy(reference)
+        document["summary"]["stops"] = []
+        write_results(folder, document)
+        results = analyze.check_results(experiment)
+        self.assertEqual([(entry["quantity"], entry["reason"]) for entry in results["disagreements"]],
+                         [("stops", "results.json has codes where events.csv has none")])
+
+    def test_the_folder_s_bytes_as_they_are_and_before_the_run_s_end(self):
+        folder = self.copy_of(self.made, "bytes")
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        experiment.names.add("results.json")
+        reference = analyze.expected_results(experiment)
+        write_results(folder, reference)
+        self.assertEqual(analyze.check_results(experiment)["verdict"], "passed")
+        self.assertEqual(analyze.appended_after_report(experiment), [])
+        # The run's end: a command and a warning said while the report was written, then the
+        # report's event, added to events.csv after the board counted the folder and read its
+        # stops and warnings; and a line said 5 s before the report, which the board would have
+        # read had it been on the card.
+        path = os.path.join(folder, "events.csv")
+        with open(path, newline="") as file:
+            rows = list(csv.reader(file))
+        end_us = int(rows[-1][0]) + 10_000_000
+        event = (f"event time_us={end_us} kind=report text={self.made.id}: results.json written, 18 dwells, in 412 ms; "
+                 "the card's thread kept 7810 bytes of its stack")
+        added = [[str(end_us - 5_000_000), "", "warning", f"warning time_us={end_us - 5_000_000} code=hx711_late text=x"],
+                 [str(end_us - 300_000), "browser1", "command", "status"],
+                 [str(end_us - 200_000), "", "warning", f"warning time_us={end_us - 200_000} code=card_low text=y"],
+                 [str(end_us), "", "event", event]]
+        with open(path, "w", newline="") as file:
+            csv.writer(file, lineterminator="\n").writerows(rows + added)
+        buffer = io.StringIO()
+        csv.writer(buffer, lineterminator="\n").writerows(added)
+        sizes = [len(line.encode("ascii")) + 1 for line in buffer.getvalue().splitlines()]
+        # Read again, as events.csv now holds more: each run of last rows from the report's writing
+        # on, by the line it begins at -- the header is line 0, so the rows read are lines 1 on.
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        first = len(rows) + 1
+        self.assertEqual(analyze.appended_after_report(experiment),
+                         [(first, sizes[1] + sizes[2] + sizes[3]), (first + 1, sizes[2] + sizes[3]),
+                          (first + 2, sizes[3])])
+        # The board's count, before the last three rows, the warning said while it wrote among
+        # them: agrees.
+        document = copy.deepcopy(reference)
+        document["summary"]["card_bytes"] = reference["summary"]["card_bytes"] + sizes[0]
+        document["summary"]["warnings"] = [["card_slow", 1], ["hx711_late", 1]]
+        write_results(folder, document)
+        results = analyze.check_results(experiment)
+        self.assertEqual(results["verdict"], "passed", [analyze.results_words(entry) for entry in results["disagreements"]])
+        # The warnings as the file holds them now agree too, as a report made again counts them.
+        document["summary"]["warnings"] = [["card_slow", 1], ["hx711_late", 1], ["card_low", 1]]
+        write_results(folder, document)
+        self.assertEqual(analyze.check_results(experiment)["verdict"], "passed")
+        # Before the old lines too: no count the board could have made, named.
+        document["summary"]["card_bytes"] = reference["summary"]["card_bytes"]
+        document["summary"]["warnings"] = [["card_slow", 1]]
+        write_results(folder, document)
+        results = analyze.check_results(experiment)
+        self.assertEqual([(entry["quantity"], entry["reason"]) for entry in results["disagreements"]],
+                         [("card_bytes", "neither the folder's bytes nor those before a run's end added its report's "
+                                         "rows to events.csv"),
+                          ("warnings.hx711_late", "in events.csv, not in results.json"),
+                          ("warnings.card_low", "in events.csv, not in results.json")])
+
+    def test_the_board_s_reading_of_its_files(self):
+        # A line's cells as the crate's points_csv.rs reads them: a text quoted for its commas and
+        # quotes, a cell missing at the end, anything after a closing quote kept, a quote that never
+        # closes, which no cell carries on to the next line.
+        cells = analyze.board_cells
+        self.assertEqual(cells('12,,warning,"warning code=x text=a, ""b"""'),
+                         (["12", "", "warning", 'warning code=x text=a, "b"'], True))
+        self.assertEqual(cells(""), ([""], True))
+        self.assertEqual(cells("a,"), (["a", ""], True))
+        self.assertEqual(cells('"ab"cd,e"f'), (["abcd", 'e"f'], True))
+        self.assertEqual(cells('1,"open'), (["1"], False))
+        # Its lines: LF ends, a CR before one dropped, a cut last line and one past the longest left
+        # out, each kept line numbered by its place in the file.
+        longest = "x" * analyze.RESULTS_LONGEST_ROW
+        data = f"h\r\n{longest}\n{longest}x\n\xff\ncut".encode("latin-1")
+        self.assertEqual(analyze.board_lines(data), [(0, "h"), (1, longest), (3, "\ufffd")])
+        # config.json as the board reads it: an object of at most 16 KB, 4,096 values and 16 levels,
+        # in UTF-8, with no NaN and no half of a surrogate pair; config.json.new never; a name given
+        # twice its last value.
+        folder = os.path.join(self.folder, "board_config")
+        os.makedirs(folder, exist_ok=True)
+
+        def read(data, name="config.json"):
+            for old in ("config.json", "config.json.new"):
+                if os.path.exists(os.path.join(folder, old)):
+                    os.remove(os.path.join(folder, old))
+            with open(os.path.join(folder, name), "wb") as file:
+                file.write(data)
+            return analyze.board_config(analyze.Experiment(analyze.Folder(folder)))
+
+        self.assertEqual(read(b'{"id": "x", "sweep": {"sweeps": 1}, "id": "y"}'), {"id": "y", "sweep": {"sweeps": 1}})
+        self.assertEqual(read(b'{"id": "x"}', "config.json.new"), {})
+        many = ", ".join(["0"] * (analyze.CONFIG_MOST_VALUES - 3))
+        self.assertEqual(read(f'{{"a": [{many}], "b": 1}}'.encode("ascii"))["b"], 1)
+        self.assertEqual(read(f'{{"a": [{many}, 0], "b": 1}}'.encode("ascii")), {})
+        # The object a level, each list another: 16 read, 17 refused.
+        deep = "[" * (analyze.CONFIG_DEEPEST - 1) + "]" * (analyze.CONFIG_DEEPEST - 1)
+        self.assertIn("a", read(f'{{"a": {deep}}}'.encode("ascii")))
+        self.assertEqual(read(f'{{"a": [{deep}]}}'.encode("ascii")), {})
+        # A name given twice counts twice: 4,096 values but for the second "b", which makes 4,097.
+        self.assertEqual(read(f'{{"a": [{many}], "b": 1, "b": 2}}'.encode("ascii")), {})
+        # 16 KB read, a byte more refused; a whole surrogate pair is one character.
+        start, end = b'{"a": "\\ud83d\\ude00", "b": "', b'"}'
+        filled = start + b"x" * (analyze.CONFIG_LARGEST_BYTES - len(start) - len(end)) + end
+        self.assertEqual(len(filled), analyze.CONFIG_LARGEST_BYTES)
+        self.assertEqual(read(filled)["a"], "\U0001f600")
+        for unreadable in (b'{"a": NaN}', b'{"a": "\\ud83d"}', b'{"\\ude00": 1}', b'{"a": "\xff"}', b"[1]",
+                           b'{"a": 1,}', filled[:-2] + b'x"}'):
+            self.assertEqual(read(unreadable), {}, unreadable[:40])
+
+    def test_the_crate_s_rules_line_for_line(self):
+        # The run's moments, read as the crate's files.rs reads them.
+        read = analyze.unix_ms_from_iso_8601
+        self.assertEqual(read("1970-01-01T00:00:00Z"), 0)
+        self.assertEqual(read("2026-12-06T15:10:02+01:00"), read("2026-12-06T09:10:02-05:00"))
+        self.assertEqual(read("2026-12-06T15:10:02+01:00") - read("2026-12-06T14:10:02Z"), 0)
+        self.assertEqual(read("2024-02-29T00:00:00Z") + 86_400_000, read("2024-03-01T00:00:00Z"))
+        for text in ("2026-02-29T00:00:00Z", "2026-12-06T24:00:00Z", "2026-12-06 15:10:02Z", "2026-12-06T15:10:02z",
+                     "2026-12-06T15:10:02+01:60", "2026-12-06T15:10:02", "２０２６-12-06T15:10:02Z", None, 7):
+            self.assertIsNone(read(text), text)
+        self.assertIsNotNone(read("0000-03-01T00:00:00Z"))
+        self.assertEqual(analyze.duration_seconds({"started": "2026-12-06T15:10:02+01:00",
+                                                   "finished": "2026-12-06T15:24:49+01:00"}), 887.0)
+        self.assertIsNone(analyze.duration_seconds({"started": "2026-12-06T15:10:02+01:00"}))
+        # The dwells planned, by points.rs's legs.
+        def planned(sweep):
+            return analyze.planned_dwells({"sweep": sweep})
+
+        example = {"start_rpm": 3000, "top_rpm": 14000, "step_up_rpm": 1000, "step_down_rpm": 1000,
+                   "down_offset_rpm": 500, "sweeps": 1}
+        self.assertEqual(planned(example), 23)
+        self.assertEqual(planned(dict(example, sweeps=3)), 69)
+        self.assertEqual(planned(dict(example, sweeps=3.0)), 69)
+        self.assertEqual(planned(dict(example, down_offset_rpm=None)), 23)
+        self.assertEqual(planned(dict(example, start_rpm=3000.0000001)), 23)
+        for unreadable in (dict(example, sweeps=2.5), dict(example, sweeps=-1), dict(example, top_rpm="14000"),
+                           dict(example, start_rpm=1000, step_up_rpm=100), dict(example, step_up_rpm=0)):
+            self.assertIsNone(planned(unreadable), unreadable)
+        self.assertEqual(planned(dict(example, sweeps=analyze.LARGEST_U32)), analyze.LARGEST_U32)
+        # A line's field, before its text.
+        self.assertEqual(analyze.line_field("stop time_us=3 reason=force_limit value=1", "reason"), "force_limit")
+        self.assertIsNone(analyze.line_field("warning time_us=4 text=a code=x", "code"))
+        self.assertEqual(analyze.line_field("warning time_us=4 code= text=a", "code"), "")
+
+    def test_config_json_s_whole_numbers_copied_whole(self):
+        # A whole number copied from config.json, ten digits long as a hand may make one: printed
+        # to six significant digits, or 4,000 off, it is not config.json's.
+        folder = self.copy_of(self.made, "whole_numbers")
+        path = os.path.join(folder, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config["propeller"]["diameter_mm"] = 1800001234
+        with open(path, "w") as file:
+            json.dump(config, file, indent=2)
+        experiment = analyze.analyze([folder]).experiments[0][0]
+        experiment.names.add("results.json")
         reference = analyze.expected_results(experiment)
         for printed, verdict in ((1800001234, "passed"), (decimal.Decimal("1.80000e9"), "failed"),
                                  (1800005234, "failed")):
             document = copy.deepcopy(reference)
-            document["experiment"]["stops"][0]["time_us"] = printed
+            document["experiment"]["propeller"]["diameter_mm"] = printed
             write_results(folder, document)
-            results = analyze.check_results(experiment, {})
+            results = analyze.check_results(experiment)
             self.assertEqual(results["verdict"], verdict, printed)
             if verdict == "failed":
                 self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
-                                 [("results.json: experiment", "stops")])
+                                 [("results.json: experiment", "propeller.diameter_mm")])
+        # A decimal copied is the same double, never within a printing: the propeller's weighed mass.
+        document = copy.deepcopy(reference)
+        document["experiment"]["propeller"]["weighed_mass_g"] = decimal.Decimal("3.0210001")
+        write_results(folder, document)
+        results = analyze.check_results(experiment)
+        self.assertEqual([entry["quantity"] for entry in results["disagreements"]], ["propeller.weighed_mass_g"])
 
     def test_numbers_past_a_double_s_range_are_named(self):
         # A number of results.json past a double's range, as a decimal or as an integer token, and a
         # key or a column name that is a list: each a disagreement named, never an error.
         document = copy.deepcopy(self.reference)
-        document["head"]["soft_limit_w"] = decimal.Decimal("1e400")
-        document["head"]["force_thrust_g"] = 10 ** 400
+        document["summary"]["duration_s"] = decimal.Decimal("1e400")
+        document["summary"]["card_bytes"] = 10 ** 400
         self.dwell_row(document, 1, "up", 2)[0] = [1]
         self.dwell_row(document, 1, "down", 1)[3] = 10 ** 400
-        document["base"]["dwells"]["columns"] = [["sweep"]] + list(analyze.DWELL_COLUMNS[1:])
         _, results = self.checked(document)
         self.assertEqual(results["verdict"], "failed")
         named = [(entry["where"], entry["quantity"], entry["reason"]) for entry in results["disagreements"]]
-        for member in ("soft_limit_w", "force_thrust_g"):
-            self.assertIn(("results.json: head", member, "results.json's number is beyond a double's range"), named)
+        self.assertIn(("results.json: summary", "duration_s", "results.json's number is beyond a double's range"), named)
+        self.assertIn(("results.json: summary", "card_bytes",
+                       "neither the folder's bytes nor those before a run's end added its report's rows to events.csv"),
+                      named)
         for label in ("sweep [1], up leg, point 2 (4000 RPM)", f"sweep 1, down leg, point {10 ** 400} (6500 RPM)"):
             self.assertIn((f"results.json: dwells, {label}", "row", "in results.json, not in the analyzer's reference"),
                           named)
-        self.assertIn(("results.json: base.dwells", "columns", "results.json's columns are not the format's"), named)
-        entry = [entry for entry in results["disagreements"] if entry["quantity"] == "soft_limit_w"][0]
-        self.assertIn("soft_limit_w: results.json 1E+400, the analyzer 20.2185", analyze.results_words(entry))
+        entry = [entry for entry in results["disagreements"] if entry["quantity"] == "duration_s"][0]
+        self.assertIn("duration_s: results.json 1E+400", analyze.results_words(entry))
         self.assertEqual(analyze.number_agrees(decimal.Decimal("1e400"), 1.0), (False, None))
-        self.assertFalse(analyze.same_json(10 ** 400, 1.0))
 
     def test_a_baseline_s_propeller_printed_whole_or_null(self):
         # A baseline has no propeller: config.json's member is null, and results.json's copy has
@@ -2965,7 +3177,7 @@ class BoardResults(Temporary):
             document = copy.deepcopy(reference)
             document["experiment"]["propeller"] = propeller
             write_results(folder, document)
-            results = analyze.check_results(experiment, {})
+            results = analyze.check_results(experiment)
             self.assertEqual(results["verdict"], "passed", propeller)
         # A propeller's results.json with no propeller member at all lacks it.
         document = copy.deepcopy(self.reference)
@@ -2974,15 +3186,33 @@ class BoardResults(Temporary):
         self.assertEqual([(entry["quantity"], entry["reason"]) for entry in results["disagreements"]],
                          [("propeller", "results.json lacks this member")])
 
-    def test_another_format_is_refused(self):
-        document = dict(self.reference, format="propeller_prober results 2")
+    def test_the_base_named_is_copied_never_read(self):
+        # config.json's base, as its text: another id is named; the base itself is never opened, so
+        # removed from the inputs or not, the check is the same.
+        document = copy.deepcopy(self.reference)
+        document["experiment"]["base"] = "2026-12-06_1400_other"
+        _, results = self.checked(document)
+        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
+                         [("results.json: experiment", "base")])
+
+    def test_another_format_is_refused_and_an_earlier_one_noted(self):
+        document = dict(self.reference, format="propeller_prober results 3")
         experiment, results = self.checked(document)
         self.assertEqual(results["verdict"], "not run")
         self.assertEqual(results["comparisons"], [])
-        self.assertIn("results.json's format is \"propeller_prober results 2\", not \"propeller_prober results 1\"",
+        self.assertIn("results.json's format is \"propeller_prober results 3\", not \"propeller_prober results 2\"",
                       results["refused"])
         self.assertEqual(experiment.problems, [])
         self.assertIn("Not compared:", analyze.results_html(results))
+        # An earlier firmware's: a note, never checked.
+        folder = self.copy_of(self.made, "earlier")
+        with open(os.path.join(folder, "results.json"), "w") as file:
+            json.dump({"format": "propeller_prober results 1", "head": {}, "base": {}}, file)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertIsNone(outcome["results"])
+        self.assertIn(f"results.json: made by an earlier firmware: report id={self.made.id} makes it again",
+                      experiment.notes)
+        self.assertEqual(experiment.problems, [])
         # A file that is not JSON at all, or holds NaN, is a problem with the folder.
         for name, text in (("not_json", "{\"format\": "), ("nan", "{\"format\": NaN}\n")):
             folder = self.copy_of(self.made, name)
@@ -2993,58 +3223,12 @@ class BoardResults(Temporary):
             self.assertTrue(any(problem.startswith("results.json could not be read as JSON")
                                 for problem in experiment.problems), name)
 
-    def test_a_base_not_among_the_inputs_is_not_checked(self):
-        experiment, results = self.checked(with_base=False)
-        reason = f"the base {self.base.id} is not among the inputs"
-        self.assertEqual(results["disagreements"], [])
-        self.assertEqual(results["verdict"], "partly checked")
-        unchecked = [entry for entry in results["comparisons"] if entry["verdict"] == "not checked"]
-        self.assertEqual(sorted(entry["where"] for entry in unchecked),
-                         sorted(["results.json: base"] * 3 + ["results.json: base.dwells", "results.json: deltas"]))
-        self.assertTrue(all(entry["reason"] == reason for entry in unchecked))
-        self.assertIn(reason, analyze.results_html(results))
-        # On the command line: said, and the exit status of a check partly done.
-        folder = self.copy_of(self.made, "base_absent")
-        write_results(folder, self.reference)
-        status, printed = run_main([folder, "--out", os.path.join(self.folder, "base_absent_report")])
-        self.assertEqual(status, analyze.EXIT_PARTLY_CHECKED)
-        self.assertIn(reason, printed)
-
-    def test_a_base_compared_against_is_the_one_named(self):
-        # Compared against no base: one not among the inputs, or one results.json did not find,
-        # where its config.json names one all the same. The page says so, never naming that base.
-        _, results = self.checked(with_base=False)
-        self.assertIsNone(results["base"])
-        unfound = analyze.expected_results(self.experiment)
-        self.assertEqual((unfound["base"]["id"], unfound["base"]["found"]), (self.base.id, False))
-        _, results = self.checked(unfound, with_base=False)
-        self.assertEqual(results["verdict"], "passed")
-        self.assertIsNone(results["base"])
-        page = analyze.results_html(results)
-        self.assertIn("with no base", page)
-        self.assertNotIn(self.base.id, page)
-
-    def test_the_base_s_identity(self):
-        # With its source config.json, base.id must be the base config.json names: another id is
-        # named, though that base, not among the inputs, leaves the rest of the base not checked.
-        document = copy.deepcopy(self.reference)
-        document["base"]["id"] = "2026-12-06_1400_other"
-        _, results = self.checked(document)
-        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
-                         [("results.json: base", "id")])
-        # The source is config.json or command, nothing else.
-        document["base"]["id"] = self.reference["base"]["id"]
-        document["base"]["source"] = "card"
-        _, results = self.checked(document)
-        self.assertEqual([(entry["where"], entry["quantity"]) for entry in results["disagreements"]],
-                         [("results.json: base", "source")])
-
     def test_a_report_not_compared_in_check_csv_and_on_the_console(self):
         # Another format: a row of check.csv of its own, `where` beginning "results.json:". A file
         # that is not JSON: a problem with the folder, its row and its line once each.
         made = fake_experiment.make_experiment(os.path.join(self.folder, "refused"), quiet_setup())
         out = os.path.join(self.folder, "refused_report")
-        for text, expected in (("{\"format\": \"propeller_prober results 2\"}\n",
+        for text, expected in (("{\"format\": \"propeller_prober results 3\"}\n",
                                 [["results.json: format", "format", "not run"]]),
                                ("{\"format\": NaN}\n", [["files", "file", "problem"]])):
             with open(os.path.join(made.folder, "results.json"), "w") as file:
@@ -3064,9 +3248,9 @@ class BoardResults(Temporary):
                 file.write("{\"format\": \"propel")
         experiment, outcome = analyze.analyze([folder]).experiments[0]
         self.assertEqual(experiment.problems, [])
-        for name in ("results.json.new", "report.html.new"):
-            self.assertIn(f"{name}: the board's report was cut by a reset; report id={self.made.id} makes it again",
-                          experiment.notes)
+        self.assertIn(f"results.json.new: the board's report was cut by a reset; report id={self.made.id} makes it "
+                      "again", experiment.notes)
+        self.assertIn("report.html.new: a report page a reset cut; this firmware writes no report.html", experiment.notes)
         self.assertIsNone(outcome["results"])
         # Any other .new is still a file a reset cut.
         with open(os.path.join(folder, "events.csv.new"), "w") as file:
@@ -3074,107 +3258,24 @@ class BoardResults(Temporary):
         experiment, _ = analyze.analyze([folder]).experiments[0]
         self.assertEqual(experiment.problems, ["events.csv.new: a file a reset cut while it was written"])
 
-    def test_a_dwell_placed_in_no_boot_is_not_checked(self):
-        # A dwell, and a base's, that no boot can be named for: its own zero-line numbers, and every
-        # point and delta that pools it, are not checked; what does not pool it is. A board that
-        # wrote anything there still passes the rest.
-        folder = self.copy_of(self.made, "unplaced")
-        analysis = analyze.analyze([folder, self.base.folder])
-        by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
-        experiment, base = by_id[self.made.id], by_id[self.base.id]
-        placement = "the boots cannot be told apart: made so for this test"
-        for row in experiment.rows + base.rows:
-            if row.kind == "dwell" and row.leg == "up" and row.index == 2 and row.sweep == 1:
-                row.segment, row.placement = None, placement
-        reference = analyze.expected_results(experiment, base)
-        columns = analyze.DWELL_COLUMNS
-        row = self.dwell_row(reference, 1, "up", 2)
-        for name in ("thrust_g", "power_less_idle_w", "grams_per_watt"):
-            self.assertIsInstance(row[columns.index(name)], analyze.NotChecked, name)
-            self.assertEqual(row[columns.index(name)].reason, placement)
-        for name in ("rpm", "power_w", "sound_bottom_dba"):
-            self.assertIsInstance(row[columns.index(name)], float, name)
-        points = {row[0]: row for row in reference["points"]["thrust_g"]}
-        self.assertTrue(all(isinstance(value, analyze.NotChecked) for value in points[4000][2:5]))
-        self.assertEqual(points[4000][5:], [2, 2])
-        self.assertTrue(all(isinstance(value, float) for value in points[3000][2:5]))
-        self.assertIsInstance({row[0]: row for row in reference["points"]["power_w"]}[4000][2], float)
-        # The deltas: the experiment's 4,000 RPM pools it, its base value from the base's 3,500 and
-        # 4,250; 4,500, 5,000 and 5,500 take the base's 5,000, which pools the base's own; 3,500 and
-        # 6,000 neither. Columns: target, speed, quantity, value, base value, delta, %, note.
-        deltas = {(row[0], row[2]): row for row in reference["deltas"]["rows"]}
-        for quantity in ("thrust_g", "power_less_idle_w"):
-            own = deltas[(4000, quantity)]
-            self.assertEqual([isinstance(value, analyze.NotChecked) for value in own[3:7]], [True, False, True, True])
-            for target in (4500, 5000, 5500):
-                taken = deltas[(target, quantity)]
-                self.assertEqual([isinstance(value, analyze.NotChecked) for value in taken[3:7]],
-                                 [False, True, True, True], (quantity, target))
-            for target in (3500, 6000):
-                self.assertTrue(all(isinstance(value, float) for value in deltas[(target, quantity)][3:7]), target)
-        self.assertTrue(all(isinstance(value, float) for value in deltas[(4500, "power_w")][3:7]))
-        # Written with nonsense where the analyzer cannot vouch: nothing disagrees.
-        write_results(folder, reference, unknown=-12345.0)
-        experiment.names.add("results.json")
-        results = analyze.check_results(experiment, by_id)
-        self.assertEqual(results["disagreements"], [])
-        self.assertEqual(results["verdict"], "partly checked")
-        self.assertTrue(any(placement in reason for reason in results["not_checked"]))
-
-        # How far the doubt reaches. An unsettled dwell is pooled nowhere: placed nowhere, it leaves
-        # the 6,500 RPM point, whose one settled dwell is sweep 1's, checked.
-        view = unplaced(self.experiment,
-                        lambda row: (row.kind, row.sweep, row.leg, row.index) == ("dwell", 2, "down", 1), placement)
-        unsettled = analyze.expected_results(view)
-        self.assertIsInstance(self.dwell_row(unsettled, 2, "down", 1)[columns.index("thrust_g")], analyze.NotChecked)
-        points = {row[0]: row for row in unsettled["points"]["thrust_g"]}
-        self.assertIsInstance(points[6500][2], float)
-        self.assertEqual(points[6500][5:], [1, 1])
-        # A point outside the base's range whose dwells are placed nowhere: its value not checked, and
-        # no base value, delta or percentage, which a board must leave null.
-        view = unplaced(self.experiment, lambda row: row.kind == "dwell" and row.target_rpm == 3000, placement)
-        rows = analyze.expected_results(view, self.base_experiment)["deltas"]["rows"]
-        deltas = {(row[0], row[2]): row for row in rows}
-        self.assertIsInstance(deltas[(3000, "thrust_g")][3], analyze.NotChecked)
-        self.assertEqual(deltas[(3000, "thrust_g")][4:8], [None, None, None, "no_base"])
-        # A zero after placed nowhere: the line through it is unknown, though its numbers are known.
-        view = unplaced(self.experiment, lambda row: (row.kind, row.sweep) == ("zero_turn", 1), placement)
-        thrust = self.dwell_row(analyze.expected_results(view), 1, "up", 2)[columns.index("thrust_g")]
-        self.assertIsInstance(thrust, analyze.NotChecked)
-        self.assertIn("the zero after it could not be placed in a boot", thrust.reason)
-        # Without a cell, a dwell placed nowhere has no thrust and so no g/W to doubt: none, as the
-        # board prints none; its power less idle is still not checked.
-        made = fake_experiment.make_experiment(os.path.join(self.folder, "unplaced_no_cell"), quiet_setup(cell=False))
-        experiment = analyze.analyze([made.folder]).experiments[0][0]
-        view = unplaced(experiment, lambda row: row.label == SECOND_POINT, placement)
-        row = self.dwell_row(analyze.expected_results(view), 1, "up", 2)
-        self.assertEqual((row[columns.index("thrust_g")], row[columns.index("grams_per_watt")]), (None, None))
-        self.assertIsInstance(row[columns.index("power_less_idle_w")], analyze.NotChecked)
-
-    def test_a_reset_whose_boots_cannot_all_be_placed(self):
-        # Retry 47.5 s into boot 2 (as in Boots): placed by its retry, every number checks. Without
-        # the boot and retry rows in events.csv, attempt 2's zero before is one two boots' lines
-        # could hold: the zero line of every dwell reckoned from it is not checked, nor the points
-        # pooling those dwells, and a board's correct file still has nothing that disagrees.
+    def test_a_reset_whose_boots_cannot_all_be_placed_is_checked_whole(self):
+        # Retry 47.5 s into boot 2 (as in Boots). Without the boot and retry rows in events.csv,
+        # attempt 2's zero before is one two boots' lines could hold: the analyzer's own zero line
+        # cannot be drawn through it, but results.json copies points.csv's numbers, which need no
+        # boot, and every member is checked still.
         made = fake_experiment.make_reset_experiment(os.path.join(self.folder, "reset"), quiet_setup(), 4, 47_500_000)
-        experiment, _ = analyze.analyze([made.folder]).experiments[0]
-        write_results(made.folder, analyze.expected_results(experiment))
-        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
-        self.assertEqual(outcome["results"]["verdict"], "passed")
         rewrite_rows(os.path.join(made.folder, "events.csv"), without_boot_rows)
-        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        experiment, _ = analyze.analyze([made.folder]).experiments[0]
         zero = [row for row in experiment.rows if row.label == "sweep 1, attempt 2, the zero before"][0]
         self.assertIsNone(zero.segment)
+        write_results(made.folder, analyze.expected_results(experiment))
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
         results = outcome["results"]
         self.assertEqual(results["disagreements"], [])
-        self.assertEqual(results["verdict"], "partly checked")
-        unchecked = [entry for entry in results["comparisons"] if entry["verdict"] == "not checked"]
+        self.assertEqual(results["verdict"], "passed")
         self.assertTrue(any(entry["where"] == "results.json: dwells, sweep 1, attempt 2, up leg, point 1 (3000 RPM)"
-                            and entry["quantity"] == "thrust_g" for entry in unchecked))
-        self.assertTrue(all("could not be placed in a boot" in entry["reason"] for entry in unchecked))
-        # The dwells of attempt 1, in boot 1, are checked still.
-        self.assertTrue(any(entry["where"] == f"results.json: dwells, {SECOND_POINT}" and entry["quantity"] == "thrust_g"
-                            and entry["verdict"] == "agrees" for entry in results["comparisons"]))
+                            and entry["quantity"] == "thrust_g" and entry["verdict"] == "agrees"
+                            for entry in results["comparisons"]))
 
 
 if __name__ == "__main__":

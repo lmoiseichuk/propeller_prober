@@ -321,6 +321,160 @@ fn a_name_given_twice_keeps_the_last_value_in_the_first_place() {
     assert_eq!(json::member(&members, "a"), Some(&json::number("3")));
 }
 
+/// **What `parse` keeps of a text's members of these names**: its top-level object's members of
+/// those names, in their order; `None` for a value that is not an object; its mistake as it is.
+fn kept_by_parse(text: &str, names: &[&str]) -> Result<Option<Vec<(String, Json)>>, String> {
+    match json::parse(text) {
+        Ok(Json::Object(members)) => {
+            let mut kept = Vec::new();
+            for (name, value) in members {
+                if names.contains(&name.as_str()) {
+                    kept.push((name, value));
+                }
+            }
+            Ok(Some(kept))
+        }
+        Ok(_) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// **`parse_members` reads as `parse` reads**: the same members of the names asked for, a name
+/// given twice its last value, `None` for a value that is not an object, and every mistake in a
+/// member it reads through the same words at the same place -- a comma too many, an escape, half
+/// a surrogate pair, a control character, a number, a word, a colon, a name, text after the end
+/// -- and the same bounds, a level or a value past them inside a member read through.
+#[test]
+fn parse_members_reads_as_parse_does() {
+    let names = ["a", "c"];
+    let deep = |levels: usize| {
+        format!(
+            "{{\"skip\": {}{}, \"a\": 1}}",
+            "[".repeat(levels),
+            "]".repeat(levels)
+        )
+    };
+    // The object and the list are two values of their own.
+    let many = |zeros: usize| format!("{{\"skip\": [{}], \"a\": 1}}", vec!["0"; zeros].join(","));
+    let mut texts = vec![
+        "{\"a\": 1, \"b\": {\"x\": [1, 2, {\"y\": \"z\"}]}, \"c\": \"t\\u00e9\", \"a\": [3]}"
+            .to_string(),
+        "{\"b\": \"\\ud83d\\ude00 \\\" \\\\ \\/ \\b\\f\\n\\r\\t\", \"c\": {\"a\": 9}}".to_string(),
+        "{}".to_string(),
+        " { \"a\" : true , \"skip\" : null } ".to_string(),
+        "[1, {\"a\": 2}]".to_string(),
+        "\"a\"".to_string(),
+        "-12.5e3".to_string(),
+        "null".to_string(),
+    ];
+    let mistakes = [
+        "{\"skip\": {\"a\": 1,}, \"a\": 1}",
+        "{\"skip\": \"\\x\", \"a\": 1}",
+        "{\"skip\": \"\\ud83d\", \"a\": 1}",
+        "{\"skip\": \"\\ude00\"}",
+        "{\"skip\": \"\\u12\"}",
+        "{\"skip\": \"two\nlines\"}",
+        "{\"skip\": 01}",
+        "{\"skip\": 1.}",
+        "{\"skip\": -}",
+        "{\"skip\": 1e+}",
+        "{\"skip\": tru}",
+        "{\"skip\": [1 2]}",
+        "{\"skip\": {\"k\" 1}}",
+        "{\"skip\": {1: 2}}",
+        "{\"skip\": \"open",
+        "{\"skip\": [",
+        "{\"a\": 1} x",
+        "{\"a\": 1,}",
+        "[1, 2,]",
+        "",
+    ];
+    for text in mistakes {
+        texts.push(text.to_string());
+    }
+    for levels in [json::DEEPEST - 1, json::DEEPEST] {
+        texts.push(deep(levels));
+    }
+    for zeros in [json::MOST_VALUES - 3, json::MOST_VALUES - 2] {
+        texts.push(many(zeros));
+    }
+    let mut refused = 0;
+    for text in &texts {
+        let expected = kept_by_parse(text, &names);
+        if expected.is_err() {
+            refused += 1;
+        }
+        assert_eq!(
+            json::parse_members(text, &names, usize::MAX),
+            expected,
+            "{text}"
+        );
+    }
+    // Every mistake, the level past the deepest and the value past the most are refused.
+    assert_eq!(refused, mistakes.len() + 2);
+    assert_eq!(
+        json::parse_members(&texts[0], &names, usize::MAX),
+        Ok(Some(vec![
+            ("a".to_string(), parsed("[3]")),
+            ("c".to_string(), Json::Text("t\u{e9}".to_string()))
+        ]))
+    );
+}
+
+/// **`parse_members` keeps at most so many values**: every value of the members kept counted, an
+/// object's and a list's own among them and a name given twice each time; the bound reached is
+/// read, one value past it refused at the start of the member that passes it, with nothing of
+/// that member copied; and a mistake inside a member past the bound is the mistake, as `parse`
+/// words it, not the bound.
+#[test]
+fn parse_members_keeps_at_most_so_many_values() {
+    let names = ["a", "c"];
+    // `a` holds four values, the list and its three zeros, `c` one; `skip` is read through and
+    // never counted against the bound.
+    let text = "{\"a\": [0,0,0], \"skip\": [0,0,0,0,0,0], \"c\": 1}";
+    assert_eq!(
+        json::parse_members(text, &names, 5),
+        Ok(Some(vec![
+            ("a".to_string(), parsed("[0,0,0]")),
+            ("c".to_string(), parsed("1"))
+        ]))
+    );
+    // A single-line text's column is its byte's place, counted from 1.
+    let at_c = text.rfind('1').map(|place| place + 1);
+    assert_eq!(
+        json::parse_members(text, &names, 4),
+        Err(format!(
+            "line 1, column {}: kept members hold more than 4 values",
+            at_c.unwrap_or(0)
+        ))
+    );
+    let at_a = text.find('[').map(|place| place + 1);
+    assert_eq!(
+        json::parse_members(text, &names, 3),
+        Err(format!(
+            "line 1, column {}: kept members hold more than 3 values",
+            at_a.unwrap_or(0)
+        ))
+    );
+
+    // A name given twice: both of its values counted, the last one kept.
+    let twice = "{\"a\": [0,0], \"a\": 1}";
+    assert_eq!(
+        json::parse_members(twice, &names, 4),
+        Ok(Some(vec![("a".to_string(), parsed("1"))]))
+    );
+    assert!(json::parse_members(twice, &names, 3).is_err());
+
+    // A mistake inside a kept member is said as `parse` says it, past the bound or not.
+    let broken = "{\"a\": [0, 0, 0, tru]}";
+    for most in [1, usize::MAX] {
+        assert_eq!(
+            json::parse_members(broken, &names, most),
+            Err(json::parse(broken).err().unwrap_or_default())
+        );
+    }
+}
+
 /// **Members by name**: found, set in place, put after another, made when missing.
 #[test]
 fn members_are_found_set_and_made_by_name() {
@@ -1166,6 +1320,8 @@ fn json_keeps_its_signatures() {
     use experiment::json::{ExperimentMembers, Place, Resumption, Sensors, Supply};
     let _: [usize; 3] = [json::MOST_VALUES, json::DEEPEST, json::LINE_WIDTH];
     let _: fn(&str) -> Result<Json, String> = json::parse;
+    let _: fn(&str, &[&str], usize) -> Result<Option<Vec<(String, Json)>>, String> =
+        json::parse_members;
     let _: fn(&str) -> bool = json::is_number;
     let _: fn(&str) -> Json = json::number;
     let _: for<'a, 'b> fn(&'a [(String, Json)], &'b str) -> Option<&'a Json> = json::member;

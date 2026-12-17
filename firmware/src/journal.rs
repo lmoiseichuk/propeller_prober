@@ -67,8 +67,6 @@ use experiment::json::{self, ExperimentMembers, Json};
 // The three members the board reads itself, as it records with them: Retry by id compares them
 // (`experiment::members::resume_refusal`, named in full there, beside its local `members`).
 use experiment::members::InUse;
-// Which base a report is against: the run's end takes the one its config.json names.
-use experiment::results::Base;
 use experiment::sequence;
 use experiment::supply;
 use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
@@ -539,9 +537,9 @@ impl Journal {
     }
 
     /// **The report, the run's last file** (protocol.md, "The report"; crate::report): results.json
-    /// written on the card's thread against the base the experiment's config.json names, dated
-    /// `made`, then `event kind=report` said there, with the words of what came of it and the
-    /// least of its stack the card's thread has had free ([`stack_kept_bytes`]). Sent through
+    /// written on the card's thread, the run's summary and every dwell, dated `made`, then `event
+    /// kind=report` said there, with the words of what came of it and the least of its stack the
+    /// card's thread has had free ([`stack_kept_bytes`]). Sent through
     /// [`Journal::send`], counted, so that [`Journal::card_idle`] waits for it: the folder stays
     /// open meanwhile, and the event, said into the tap's channel, becomes events.csv's last row
     /// (sequencer.rs, `Run::close`). Never said through `to_waiting`: a slow browser must not hold
@@ -554,7 +552,7 @@ impl Journal {
                 false => report::not_written_text(&id, &ReportRefused { code: "no_card", text: "no card mounted".to_string() }),
                 true => {
                     let started = Instant::now();
-                    match report::write(&id, &Base::Recorded, made, env!("FIRMWARE_VERSION")) {
+                    match report::write(&id, made, env!("FIRMWARE_VERSION")) {
                         Ok(written) => report::written_text(&id, &written, started.elapsed().as_millis()),
                         Err(refused) => report::not_written_text(&id, &refused),
                     }

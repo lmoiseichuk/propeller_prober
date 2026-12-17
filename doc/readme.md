@@ -92,9 +92,9 @@ analyzer corrects the wake's reading for the room's pressure ([why](protocol.md#
 **Against thrust, not only speed.** Designs compare fairly at equal thrust: one quieter at a given
 speed that needs more speed for the same thrust is no better ([analysis.md](analysis.md)).
 
-**The base.** Any saved experiment can be the base, its points copied or not: the report draws both
-against measured RPM, so they compare by eye, and each delta takes the base's value interpolated at
-the point's measured RPM, never extrapolated ([the base](protocol.md#the-base)).
+**The base.** Any saved experiment can be the base, its points copied or not: the analyzer's report
+draws both against measured RPM, so they compare by eye, and each delta takes the base's value
+interpolated at the point's measured RPM, never extrapolated ([the base](protocol.md#the-base)).
 
 **Across diameters** a bias stays, the stand's largest at 50 mm: the wake's push on the motor's top,
 the seat's floor and the cell's beam, which cancels only between designs that load the disc alike.

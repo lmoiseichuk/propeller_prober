@@ -120,7 +120,7 @@
         <label for="setup-base-pick">Base</label>
         <span class="help" role="button" tabindex="0" aria-controls="help-base" aria-expanded="false" aria-label="What the base is">?</span>
         <select id="setup-base-pick"><option value="">None</option></select>
-        <p id="help-base" class="help-text" hidden>Any saved experiment can be the base, the motor alone or another propeller. Its start, top, steps and down offset come into the sweep, so that the two measure at the same speeds; the report draws both on the same charts, with the differences at each point. The board's check sets its conditions beside today's -- the date, the room, the supply, the firmware, pole_pairs, kv and the ESC's settings -- and warns of each that differs. None: no base, the points as they are.</p>
+        <p id="help-base" class="help-text" hidden>Any saved experiment can be the base, the motor alone or another propeller. Its start, top, steps and down offset come into the sweep, so that the two measure at the same speeds; the host's analyzer draws both on the same charts, with the differences at each point, and the results page links to the base's own report. The board's check sets its conditions beside today's -- the date, the room, the supply, the firmware, pole_pairs, kv and the ESC's settings -- and warns of each that differs. None: no base, the points as they are.</p>
       </div>
       <p id="setup-base-about" class="hint"></p>
       <p id="setup-copy-message" role="status"></p>
@@ -353,9 +353,10 @@
 </section>
 
 <!-- Results: js/views/results.js reads the experiment's results.json from the card and
-     js/report.js draws it into results-report; with none yet, Make the report; with one, Again
-     against another base or none, and the file to save. The report reaches the page over HTTP, so
-     it shows with the WebSocket closed; the two commands wait for it. -->
+     js/report.js draws it into results-report: the run's summary, the basic charts and every
+     dwell; with none yet, Make the report; with one, the file to save, and the base its
+     config.json names as a link to that experiment's results. The report reaches the page over
+     HTTP, so it shows with the WebSocket closed; Make the report waits for it. -->
 <section id="view-results" class="view" data-view="results" aria-labelledby="results-title" hidden>
   <h1 id="results-title" tabindex="-1">Results</h1>
   <p id="results-note" role="status">Reading the report ...</p>
@@ -363,11 +364,6 @@
     <p class="actions">
       <button type="button" id="results-make" hidden>Make the report</button>
       <button type="button" id="results-read" hidden>Read again</button>
-      <button type="button" id="results-again" hidden>Again against</button>
-      <select id="results-base" aria-label="The base to make the report again against" hidden>
-        <option value="">its own base</option>
-        <option value="-">no base</option>
-      </select>
     </p>
     <p id="results-held" class="hint" hidden></p>
     <p id="results-message" role="status"></p>
@@ -375,6 +371,7 @@
       <a id="results-json" href="/files/" download>results.json, saved</a>
       <a id="results-files" href="/experiments">Its files and its pack</a>
     </p>
+    <p id="results-base" hidden>Its base: <a id="results-base-link" href="/results/">its results</a>. The host's analyzer compares the two.</p>
   </div>
   <div id="results-report"></div>
 </section>

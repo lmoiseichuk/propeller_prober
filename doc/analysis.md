@@ -261,7 +261,7 @@ mean of its settled dwells, legs and attempts pooled, and the range the least an
 those, with two sweeps or more. **Thrust per watt** (g/W), in the report's table of the dwells and
 the analyzer's own points.csv, is the zero line's thrust over the zero line's power less the ESC's
 idle draw, where that power is above zero ([readme.md](readme.md#comparing-propellers)). **The
-head's numbers**, as the board's report is designed to carry them, come from config.json alone,
+head's numbers**, the analyzer's own, the board's report carrying none, come from config.json alone,
 in the report's facts ("Supply" and "Limits at the experiment's voltage") and analysis.json's
 `head`: the experiment's voltage V, `supply.voltage_mv`, or `setting_v` × 1000 in an older file;
 the motor's unloaded top speed, kv × V; the charger's current, the table's entry at the setting,
@@ -282,24 +282,29 @@ rules and A-weighting filter, and trusts the board's numbers when every mean agr
 or 0.001 of its unit near zero, and every level within 0.01 dB, a failure naming the dwell and the
 quantity. It runs on [the first baseline](bringup.md#the-first-baseline) and after every firmware
 change; the filter is checked once against IEC 61672-1's tolerances. **The board's report**,
-results.json ([the report](protocol.md#the-report), which the board writes), is checked
-whenever a folder holds one. The analyzer works the whole document out again from its **board
-view** of the experiment and of its base: every row's numbers as points.csv printed them, the zero
-line drawn again through them, each window's boot as telemetry.csv's clock placed it, and nothing
-else of telemetry.csv or the WAV files. It compares every member: a number within half a unit in
-the sixth significant digit results.json printed, whatever its JSON token; a whole number, a word or
-a boolean equal; the throttle ceiling within a step; rows matched by their keys, each in the
-format's shape and order, two settled points or deltas at one mean speed in either order, a row on
-one side only named; the settled points and the deltas at the first 160 distinct targets of the
-settled dwells alone, on either side, as the board keeps no more. A dwell that no boot can be named
-for, or whose zero none can, is not checked for its zero-line numbers, nor are the settled points
-and deltas that pool it; a base the card held that is not among the inputs leaves its parts not
-checked; the base's conditions and warnings are the board's own, never compared. The file gets a
-verdict of its own, in experiments.csv
-(`results_json`), analysis.json (`results_check`), check.csv (a row per comparison, its `where`
-beginning `results.json:`, its `points_csv` column results.json's value) and the report, and a
-disagreement makes the exit status 1. A results.json.new or report.html.new, a report a reset cut,
-is a note, not a problem with the folder: `report id=<id>` makes it again. **The room** comes from
+results.json ([the report](protocol.md#the-report), which the board writes: the run's summary and
+every dwell), is checked whenever a folder holds one. The analyzer works the whole document out
+again from the files the board read -- points.csv's numbers as it printed them, config.json,
+events.csv's stops and warnings, and the sizes of the folder's files -- and from nothing else of
+telemetry.csv or the WAV files, each read by the board's own rules: config.json alone, never its
+`.new`, as the board's reader takes it, and points.csv and events.csv a line at a time, a line
+longer than the board reads or a quote run past a line's end left out. It compares every member
+but the values of `made`, `made_by` and `notes`, the board's own: a whole number, a word, a boolean
+or a null equal; a number the board copied, from points.csv or config.json, the very double; one it
+worked out -- the duration, a thrust per watt, a room's floor -- within half a unit in the sixth
+significant digit it printed, whatever its JSON token; the document's members and the summary's by
+name and in the format's order, one missing, one the format does not have or one out of its place
+a disagreement; the stops' and the warnings' codes each with its count, and their order; the
+dwells matched by sweep, attempt, leg and index, each row in the format's shape and order, a row on
+one side only named. `card_bytes`, and the stops and the warnings, agree with the files as they
+are, or as they were before a run's end added its report's own rows to events.csv.
+The file gets a verdict of its own, in experiments.csv (`results_json`), analysis.json
+(`results_check`), check.csv (a row per comparison, its `where` beginning `results.json:`, its
+`points_csv` column results.json's value) and the report, and a disagreement makes the exit
+status 1. A results.json an earlier firmware wrote, in its earlier format, is a note, not checked,
+and one of a format the analyzer does not know is not compared, with a row saying so; a
+results.json.new or report.html.new, a report a reset cut, is a note, not a problem with the
+folder: `report id=<id>` makes results.json again; report.html is not written by this firmware. **The room** comes from
 points.csv's two silence rows: each microphone's floor and its change between the silences, from the
 analyzer's own levels, drawn on the sound charts as a dotted line and listed in a table, with a
 banner when the two are more than 3 dB apart. It checks the board's `room_changed` flag against
@@ -320,7 +325,8 @@ nothing about the room.
 | The room: each microphone's floor and its change between the silences | the `room_changed` flag and warning, the floors in `event kind=done`, config.json's `room_noise` | the flag checked; the floor and the change from its own levels, in the report |
 | The watch | in real time | its headroom, from points.csv |
 | Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; each axis's mean in g; spectra and orders |
-| Deltas to the base, means across sweeps, basic charts; ZIP packs | the results and experiments pages | the same with intervals; read |
+| The run's summary -- the points, each quantity's least and greatest, the best g/W, the room, the card's space, the stops and the warnings -- with basic charts against the speed and every dwell; ZIP packs | results.json and the results page ([the report](protocol.md#the-report)); the experiments page | checked member by member; read |
+| Deltas to the base, each point's mean and range across the sweeps, the base drawn beside the experiment | — | yes, in its report |
 | [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
 
 ## References

@@ -51,8 +51,8 @@ pub const TELEMETRY_CSV: &str = "telemetry.csv";
 pub const POINTS_CSV: &str = "points.csv";
 pub const EVENTS_CSV: &str = "events.csv";
 
-/// **The board's report** (protocol.md, "The report"): its numbers, made from points.csv and
-/// config.json by results.rs, and the page that draws them.
+/// **The board's report** (protocol.md, "The report"): the run's summary and its dwells, made from
+/// points.csv, config.json and events.csv by results.rs, and the page that draws them.
 pub const RESULTS_JSON: &str = "results.json";
 pub const REPORT_HTML: &str = "report.html";
 
@@ -316,10 +316,10 @@ pub fn folder(id: &str) -> String {
 
 /// **Whether `text` has the shape of an experiment's id**: its date and time, then its name --
 /// `<YYYY-MM-DD>_<HHMM>_<name>`, or `<YYYY-MM-DD>_<HHMM>_dry_<name>` for a dry run, the name by
-/// draft.rs's rule ([`is_name`]). The one test of an id the board is
-/// given: a base `set` names, and one its report is asked against. Such a text holds no `/`, no
-/// `.` and nothing outside ASCII, so a folder named by it is always one of `experiments/`'s own,
-/// never a path that leads elsewhere.
+/// draft.rs's rule ([`is_name`]). The one test of an id the board is given: a base `set` names,
+/// and the experiment `report id=` names. Such a text holds no `/`, no `.` and nothing outside
+/// ASCII, so a folder named by it is always one of `experiments/`'s own, never a path that leads
+/// elsewhere.
 pub fn is_experiment_id(text: &str) -> bool {
     // `b"..."` is a byte string, the same characters as bytes; `d` stands for any digit.
     const DATE_AND_TIME: &[u8] = b"dddd-dd-dd_dddd_";

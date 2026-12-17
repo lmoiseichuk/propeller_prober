@@ -36,18 +36,20 @@ experiments.csv is its output, and is left out. For each experiment it:
    must say, and the floor then held at neither end. An experiment with the silence alone, as a
    firmware before the silence after wrote it, has that silence's level as its floor;
 5. **checks the board's report**, results.json, when the folder holds one (protocol.md, "The
-   report"): the whole document is worked out again by the analyzer's own functions from its
-   **board view** of each experiment -- every row's numbers as points.csv printed them, the zero
-   line drawn again through them, each window's boot as telemetry.csv's clock placed it and nothing
-   else from telemetry.csv or the WAV files -- and from config.json's head numbers, and every member
-   compared: a number within half a unit in the sixth significant digit results.json printed, a
-   whole number, a word or a boolean equal, the throttle ceiling within one step, each table's rows
-   matched by their keys and held to the format's shape and order, the settled points and the
-   deltas at the first 160 distinct targets alone, as the board keeps no more. A dwell that cannot
-   be placed in a boot, or whose zero cannot, is not checked for its zero-line numbers, nor are the
-   settled points and deltas that pool it; a base not among the inputs leaves its parts not
-   checked. The file gets a verdict of its own; a results.json.new or report.html.new, a report a
-   reset cut, is a note.
+   report"): the run's summary and its dwells, format 2, worked out again from the same files the
+   board made them from, each read by the board's own rules -- points.csv as printed, config.json,
+   events.csv's stops and warnings, and the folder's files' sizes, a pack's members' under the
+   experiment's folder -- and every member compared but the values of `made`, `made_by` and
+   `notes`, the board's own: counts, words and numbers copied from points.csv or config.json equal,
+   numbers worked out (the duration, g/W, the room's floor) within half a unit in the sixth
+   significant digit results.json printed, the members named and in the format's order, the dwells
+   matched row for row by their keys and held to the file's order. At a run's end the report counts
+   the folder and reads events.csv before the report's own event and the rows said while it was
+   written reach events.csv: so a folder's size that much less, and stops and warnings counted
+   without those rows, agree too. The file gets a verdict of its own; one of format 1, an earlier
+   firmware's, is a note, as is a results.json.new or report.html.new, a report a reset cut:
+   `report id=<id>` makes results.json again; report.html is not written by this firmware. The
+   deltas, the settled points and every other analysis are the analyzer's own, below.
 
 It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
 holding it): report.html, self-contained, its charts inline SVG; points.csv, one row per window of
@@ -111,8 +113,8 @@ firmware.
 Exit status: 0 when every check passed and no file has a problem; 1 when the report names a
 disagreement, of points.csv's or of results.json's, a file problem or an input it could not read;
 2 for a command-line mistake (argparse's own status, and an output folder refused); 3 when nothing
-disagrees and no file has a problem, but a number, of points.csv's or of results.json's, could not
-be checked; 4 when there was nothing to analyze.
+disagrees and no file has a problem, but a number of points.csv's could not be checked, or a
+results.json could not be compared at all; 4 when there was nothing to analyze.
 """
 import argparse
 import copy
@@ -140,7 +142,7 @@ from matplotlib import pyplot  # noqa: E402  (pyplot after the backend is chosen
 from matplotlib.lines import Line2D  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -360,32 +362,77 @@ DRY_RUN_WORDS = "the motor was never driven; speeds are simulated, every other r
 
 #: The format results.json names in its `format` member: a file naming another is refused, never
 #: compared, as its members may mean something else.
-RESULTS_FORMAT = "propeller_prober results 1"
-#: **The columns of results.json's tables**, in the format's order: a row of `dwells` (and of
-#: `base.dwells`) per dwell row of points.csv, a row of `points` per settled point of each
-#: quantity, a row of `deltas` per settled point and quantity.
+RESULTS_FORMAT = "propeller_prober results 2"
+#: **An earlier firmware's format**, the deep report the board no longer makes: never compared, a
+#: note that `report id=<id>` makes the file again.
+EARLIER_RESULTS_FORMAT = "propeller_prober results 1"
+#: **The columns of results.json's `dwells`**, in the format's order: a row per dwell row of
+#: points.csv.
 DWELL_COLUMNS = ("sweep", "attempt", "leg", "index", "target_rpm", "rpm", "thrust_g", "power_w", "power_less_idle_w",
-                 "sound_top_dba", "sound_plane_dba", "sound_bottom_dba", "grams_per_watt", "flags")
+                 "current_a", "sound_top_dba", "sound_plane_dba", "sound_bottom_dba", "grams_per_watt", "flags")
+#: **The columns of analysis.json's settled points**: each quantity's target, mean speed and mean
+#: value, its range across the sweeps, and the sweeps and dwells pooled ([`settled_table`]).
 POINT_COLUMNS = ("target_rpm", "rpm", "value", "low", "high", "sweeps", "dwells")
-DELTA_COLUMNS = ("target_rpm", "rpm", "quantity", "value", "base_value", "delta", "delta_percent", "note")
-#: **The members results.json holds as whole numbers**, compared as equal numbers, never by the
-#: printing's half unit: a six-digit number of 100,000 or more prints without a point and reads as
-#: an integer, so the token's type cannot say which is which. `throttle_max` is one too, compared
-#: within [`THROTTLE_STEPS_APART`].
-WHOLE_MEMBERS = ("sweep", "attempt", "index", "target_rpm", "sweeps", "dwells", "silences", "charger_current_ma",
-                 "supply_voltage_mv", "supply_setting_v")
-#: **How far the head's throttle ceiling may sit from the analyzer's**: one DShot step, as the board
-#: works it in single precision (motor.rs's `ceiling`) and the analyzer in double.
-THROTTLE_STEPS_APART = 1
+#: **The quantities of the summary's `ranges`**, in the format's order: points.csv's columns.
+RESULTS_RANGED = ("rpm", "thrust_g", "power_w", "power_less_idle_w", "current_a", "supply_v", "sound_top_dba",
+                  "sound_plane_dba", "sound_bottom_dba", "esc_temperature_c")
+#: **points.csv's flags the summary counts**, in protocol.md's order; any other word, `dry_run`
+#: among them, is counted under `other`.
+RESULTS_COUNTED_FLAGS = ("unsettled", "aborted", "throttle_limited", "in_range", "near_power", "zero_drift",
+                         "card_error", "room_changed")
+#: **The members results.json works out**, compared within half a unit in the sixth significant
+#: digit printed; every other number is a whole one, equal, or one copied from points.csv or
+#: config.json, the very double.
+WORKED_OUT_MEMBERS = ("duration_s", "grams_per_watt", "floor_dba")
 #: The half unit of a printed 0: six significant digits print it as 0.00000.
 PRINTED_ZERO_HALF_UNIT = 5e-6
-#: **The most distinct settled targets results.json keeps** (crates/experiment, `results::TARGETS_MOST`):
-#: the board keeps the sums of the first this many, in points.csv's order, and leaves the further
-#: targets' points, ranges and deltas out, with a note, so that a leg turned early at many points,
-#: its down step off the up leg's grid, cannot fill its memory.
-RESULTS_TARGETS_MOST = 160
-#: The flags results.json's `flagged` lists, a leg turned by the range rule or the power rule.
-TURN_FLAGS = ("in_range", "near_power")
+#: **The most codes the board keeps** of the stops' reasons, and of the warnings', and the longest
+#: one, in bytes (the crate's `results::LISTED_MOST` and `CODE_LONGEST`); a further or a longer one
+#: is left out with a note.
+RESULTS_LISTED_MOST = 64
+RESULTS_CODE_LONGEST = 64
+#: The code of a stop or a warning whose line names none: protocol.md's word for no value.
+RESULTS_NO_CODE = "-"
+#: **The longest line the board's report reads**, in bytes (the crate's `results::LONGEST_ROW`): the
+#: board's longest line, 4,200 bytes, its quotes doubled in events.csv, with its time, client and
+#: kind; a longer line of points.csv or events.csv is passed over, by the board and by the reference.
+RESULTS_LONGEST_ROW = 8 * 1024 + 256
+#: **The largest config.json the board reads** (the firmware's config.rs `LARGEST_FILE`), and the
+#: most values and the deepest nesting its reader takes (the crate's json.rs `MOST_VALUES` and
+#: `DEEPEST`): a file past any of them is unreadable to the board, its report's members null.
+CONFIG_LARGEST_BYTES = 16 * 1024
+CONFIG_MOST_VALUES = 4096
+CONFIG_DEEPEST = 16
+#: **config.json's members the board's report keeps** (the crate's `results::FACT_MEMBERS`), and the
+#: most values it keeps of them (`results::FACTS_MOST_VALUES`), each counted as
+#: [`CONFIG_MOST_VALUES`] counts them, a name given twice each time: past it, the file is unreadable
+#: to the report. Its own config.json keeps 31.
+RESULTS_FACT_MEMBERS = ("id", "kind", "name", "description", "dry_run", "state", "direction", "firmware", "started",
+                        "finished", "propeller", "sweep", "base")
+RESULTS_FACTS_MOST_VALUES = 128
+#: **The white space the board's reader trims from a cell** (Rust's `str::trim`, Unicode's
+#: White_Space): the analyzer's own `str.strip()` trims the separators U+001C to U+001F too.
+BOARD_WHITE_SPACE = "".join(chr(code) for code in (0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+                                                   *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F,
+                                                   0x3000))
+#: **A finite number's text as Rust's `f64` reads one**: a sign, ASCII digits with a point and an
+#: exponent, either optional -- never Python's underscores or another script's digits, which its
+#: float() reads. An infinity or a NaN, which Rust reads too, is no value to the board either.
+BOARD_FINITE_NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+#: **A whole number's text as Rust's `i64` reads one**: a sign and ASCII digits.
+BOARD_INTEGER = re.compile(r"[+-]?[0-9]+")
+#: **The top-level and the summary's members of results.json**, in the format's order.
+RESULTS_MEMBERS = ("format", "made", "made_by", "experiment", "summary", "dwells", "notes")
+RESULTS_SUMMARY_MEMBERS = ("duration_s", "points", "flags", "card_bytes", "ranges", "best_grams_per_watt", "room",
+                           "stops", "warnings")
+#: **The board's report's own files**, which `card_bytes` leaves out, at the experiment folder's top.
+REPORT_FILES = ("results.json", "report.html", "results.json.new", "report.html.new")
+#: **How long before its report's writing began a line may have been said** and still come after
+#: the board counted the folder: the main loop's pass that sends the report's job, and the job's
+#: start, take far less.
+REPORT_EVENT_SLACK_US = 1_000_000
+#: The most points a leg may have (the crate's `points::MOST_POINTS_IN_A_LEG`): more is refused.
+MOST_POINTS_IN_A_LEG = 60
 
 # --- the head's numbers (crates/experiment and firmware/src) -------------------------------------------
 
@@ -468,6 +515,10 @@ class Folder:
         with open(os.path.join(self.path, *name.split("/")), "rb") as file:
             return file.read()
 
+    def size(self, name):
+        """A file's size in bytes, from its directory entry."""
+        return os.path.getsize(os.path.join(self.path, *name.split("/")))
+
 
 class Packed:
     """**An experiment's files inside a ZIP pack**, under its folder's prefix."""
@@ -487,6 +538,10 @@ class Packed:
 
     def read(self, name):
         return self.archive.read(self.prefix + name)
+
+    def size(self, name):
+        """A member's size in bytes, as the pack's directory gives it, the bytes the card held."""
+        return self.archive.getinfo(self.prefix + name).file_size
 
 
 class LooseRecording:
@@ -829,26 +884,34 @@ class PointsRow:
     """**One points.csv row**: its window, the board's numbers as printed, and what the analyzer
     finds for the same window."""
 
-    def __init__(self, number_in_file, row, header):
+    def __init__(self, number_in_file, row, header, board_rules=False):
+        """`board_rules`: the cells read as the board's report reads them ([`board_points_rows`]) --
+        white space trimmed as Rust trims it, numbers as Rust reads them -- for the reference
+        results.json is checked against; else as the analyzer reads them."""
+        if board_rules:
+            spaces, read_number, read_whole, read_microseconds = BOARD_WHITE_SPACE, board_number, board_whole_number, \
+                board_whole_i64
+        else:
+            spaces, read_number, read_whole, read_microseconds = None, number, whole_number, whole_number
         self.number = number_in_file
         self.row = row
-        self.kind = row.get("kind", "").strip()
-        self.sweep = whole_number(row.get("sweep"))
-        attempt = whole_number(row.get("attempt"))
+        self.kind = row.get("kind", "").strip(spaces)
+        self.sweep = read_whole(row.get("sweep"))
+        attempt = read_whole(row.get("attempt"))
         # The crate's `attempt` column (decision D3) is optional: without it, every sweep's first.
         self.attempt = attempt if attempt is not None else (1 if self.sweep is not None else None)
-        self.leg = row.get("leg", "").strip() or None
-        self.index = whole_number(row.get("index"))
-        self.target_rpm = number(row.get("target_rpm"))
-        self.start_us = whole_number(row.get("start_us"))
-        self.end_us = whole_number(row.get("end_us"))
+        self.leg = row.get("leg", "").strip(spaces) or None
+        self.index = read_whole(row.get("index"))
+        self.target_rpm = read_number(row.get("target_rpm"))
+        self.start_us = read_microseconds(row.get("start_us"))
+        self.end_us = read_microseconds(row.get("end_us"))
         self.flags = [word for word in row.get("flags", "").split(";") if word.strip()]
         self.board = {}
         for quantity, (_, how, _) in QUANTITIES.items():
             if quantity in header:
-                self.board[quantity] = whole_number(row.get(quantity)) if how == "count" else number(row.get(quantity))
+                self.board[quantity] = read_whole(row.get(quantity)) if how == "count" else read_number(row.get(quantity))
         self.columns = [quantity for quantity in QUANTITIES if quantity in header]
-        self.unchecked_columns = {name: number(row.get(name)) for name in UNCHECKED_COLUMNS if name in header}
+        self.unchecked_columns = {name: read_number(row.get(name)) for name in UNCHECKED_COLUMNS if name in header}
         self.recomputed = {}
         self.derived = {}
         #: The run of telemetry.csv's lines -- one boot's -- the window was placed in; None when it
@@ -1527,11 +1590,15 @@ def check_files(experiment):
         # A file is written as <name>.new and renamed once whole: one left over was cut by a reset.
         if name == "config.json.new" and experiment.config_source == "config.json.new":
             continue
-        if name in (RESULTS_JSON + ".new", REPORT_HTML + ".new"):
+        if name == RESULTS_JSON + ".new":
             # The board's report is made again from the files at any time, so its cut copy is no
             # data lost: a note, not a problem with the folder.
             experiment.notes.append(f"{name}: the board's report was cut by a reset; report id={experiment.id} makes it "
                                     "again")
+            continue
+        if name == REPORT_HTML + ".new":
+            # No data either; this firmware writes no report.html, so nothing makes it again.
+            experiment.notes.append(f"{name}: a report page a reset cut; this firmware writes no report.html")
             continue
         if name.endswith(".new"):
             experiment.problems.append(f"{name}: a file a reset cut while it was written")
@@ -2289,14 +2356,17 @@ def chart_value(row, quantity, experiment):
 # --- the room (doc/protocol.md, Steps: the silence and the silence after) -------------------------------
 
 
-def silence_rows(experiment):
+def silence_rows(experiment, rows=None):
     """**The two silences' rows**, as a pair (before, after): the first `silence` row with a
     window, the silence before the sweeps, and the last `silence_after` row with a window, the
     silence after them -- the last, as a retry records again one whose files a reset lost. Either
-    is None when points.csv has none, as a firmware before the silence after writes no such row."""
+    is None when points.csv has none, as a firmware before the silence after writes no such row.
+    From the analyzer's own rows, or from `rows` given, as the board's report reads them."""
     before = None
     after = None
-    for row in experiment.rows:
+    if rows is None:
+        rows = experiment.rows
+    for row in rows:
         if not row.has_window():
             continue
         if row.kind == "silence" and before is None:
@@ -2568,8 +2638,8 @@ def analyze(paths, base=None, zero_rule="last"):
                        "in double-precision arithmetic, after an odd extension of the file's first half second",
         "nominal_db": NOMINAL_DB, "base": base, "zero_rule": zero_rule, "room_change_db": ROOM_CHANGE_DB,
         "results_format": RESULTS_FORMAT,
-        "results_tolerance": "half a unit in the sixth significant digit results.json printed, × (1 + 1e-9), + 1e-12; "
-                             "whole numbers equal; throttle_max within 1 step",
+        "results_tolerance": "a number worked out within half a unit in the sixth significant digit results.json "
+                             "printed, × (1 + 1e-9), + 1e-12; whole numbers, words and copied numbers equal",
     }
     inputs = find_inputs(paths)
     analysis.problems += inputs.problems
@@ -2607,14 +2677,13 @@ def analyze(paths, base=None, zero_rule="last"):
     for experiment, _ in analysis.experiments:
         if experiment.base and experiment.base != experiment.id:
             experiment.base_experiment = seen.get(experiment.base)
-    # The board's report, once every experiment is placed in its boots: its base may be any of them.
+    # The board's report, from each experiment's own files alone.
     for experiment, outcome in analysis.experiments:
         try:
-            outcome["results"] = check_results(experiment, seen)
+            outcome["results"] = check_results(experiment)
         except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
-            outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "unchecked": 0,
-                                  "not_checked": [], "comparisons": [], "base": None,
-                                  "refused": "the analyzer failed on results.json"}
+            outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [],
+                                  "refused": "the analyzer failed on results.json", "refused_part": None}
             experiment.problems.append("the analyzer failed on results.json: " + traceback.format_exc(limit=3))
     for recording in inputs.recordings:
         try:
@@ -2805,7 +2874,7 @@ def chart_groups(experiment, quantity, base_experiment=None):
 
 
 # The quantities set against the base, each with its unit; thrust and the two powers get a
-# percentage too. results.json's settled points and deltas take the same six, in this order.
+# percentage too. analysis.json's settled points take the same six, in this order.
 DELTA_QUANTITIES = ((("thrust_g", "g"), ("power_w", "W"), ("power_less_idle_w", "W"))
                     + tuple((f"sound_{position}_dba", "dB") for position in POSITIONS))
 
@@ -2878,9 +2947,9 @@ def settled_ranges(experiment, quantity):
 
 
 def settled_table(experiment, quantity):
-    """**One quantity's settled points with their ranges**, as results.json's `points` rows and
-    analysis.json's `settled` give them: [target, mean speed, mean value, low, high, sweeps,
-    dwells] per point, in [`settled_points`]'s order."""
+    """**One quantity's settled points with their ranges**, as analysis.json's `settled` gives
+    them: [target, mean speed, mean value, low, high, sweeps, dwells] per point, in
+    [`settled_points`]'s order."""
     ranges = settled_ranges(experiment, quantity)
     rows = []
     for target, speed, value in settled_points(experiment, quantity):
@@ -2902,20 +2971,6 @@ def interpolated(points, speed):
             return below_value + share * (above_value - below_value)
     # A base of one point: the speed can only be that point's.
     return points[0][2]
-
-
-def interpolation_targets(points, speed):
-    """**The targets of the base's points [`interpolated`] takes its value from** at `speed`: the
-    pair either side, or the one point; none outside the range. Line for line its search, so that a
-    doubt about one of the base's points reaches exactly the deltas it is in."""
-    if not points or speed < points[0][1] or speed > points[-1][1]:
-        return []
-    for (below_target, below_speed, _), (above_target, above_speed, _) in zip(points, points[1:]):
-        if below_speed <= speed <= above_speed:
-            if above_speed == below_speed:
-                return [below_target]
-            return [below_target, above_target]
-    return [points[0][0]]
 
 
 #: The DShot throttle's full scale: throttle ÷ 1999 is the share of the supply the ESC gives the motor.
@@ -3106,8 +3161,8 @@ def charger_current(table, setting_v):
 
 
 def head_numbers(experiment):
-    """**results.json's head** (protocol.md, "The report"), from the experiment's own config.json
-    alone, at its kept voltage V: `supply.voltage_mv`, else an older file's `setting_v` × 1000
+    """**The head's numbers**, the report's facts of the supply and the limits, from the experiment's
+    own config.json alone, at its kept voltage V: `supply.voltage_mv`, else an older file's `setting_v` × 1000
     (supply.rs's `kept_voltage_mv`). Each number from its JSON text as a float; a member missing or
     of another type gives None for what needs it.
 
@@ -3231,19 +3286,17 @@ def base_of(experiment, by_id):
     return None
 
 
-def base_deltas(experiment, base_experiment, kept=None, base_kept=None):
+def base_deltas(experiment, base_experiment):
     """**Each settled point against the base** (protocol.md, "The base"): the base's value at the point's
     mean speed, interpolated, and the difference in g, W and dB, with a percentage for thrust and power;
     `no_base` where the point's speed is outside the base's settled range. One dict per point and
-    quantity, the experiment's points in speed order; empty without a base. `kept` and `base_kept`
-    are the targets each side's points are taken at, as results.json keeps them ([`kept_targets`]);
-    None, every target, as the analyzer's own report takes them."""
+    quantity, the experiment's points in speed order; empty without a base."""
     if base_experiment is None:
         return []
     rows = []
     for quantity, unit in DELTA_QUANTITIES:
-        base_points = kept_points(settled_points(base_experiment, quantity), base_kept)
-        for target, speed, value in kept_points(settled_points(experiment, quantity), kept):
+        base_points = settled_points(base_experiment, quantity)
+        for target, speed, value in settled_points(experiment, quantity):
             base_value = interpolated(base_points, speed)
             entry = {"experiment": experiment.id, "base": base_experiment.id, "target_rpm": target, "rpm": speed,
                      "quantity": quantity, "unit": unit, "value": value, "base_value": base_value, "delta": None,
@@ -3370,42 +3423,7 @@ def experiment_charts(experiment, base_experiment, counter):
     return charts
 
 
-# --- the board's report: results.json, as the analyzer's functions give it from the board's view ------
-
-
-def board_view(experiment):
-    """**The experiment as the board sees it at its run's end** (protocol.md, "The report"): a
-    light copy whose rows' numbers are points.csv's own, as printed, and whose zero line is drawn
-    again through them by [`zero_line`], so that each function the analyzer draws with gives what
-    the board, working from points.csv and config.json alone, must write in results.json.
-
-    Each window keeps the boot telemetry.csv's clock placed it in (`segment`, `candidates`,
-    `placement`), which says which zeros a dwell lies between, and which dwells and zeros no boot can
-    be named for; nothing else of telemetry.csv or the WAV files is left in it: no line, no throttle,
-    no level or unweighted level of the analyzer's. The experiment itself is left as it was."""
-    # copy.copy makes a new object that shares the old one's members: config.json, the list of
-    # files and the placement lists are shared and only read; the rows and their two dicts of
-    # numbers are new, so the zero line drawn below never reaches the experiment's own.
-    view = copy.copy(experiment)
-    view.telemetry = Telemetry([], [])
-    rows = []
-    for row in experiment.rows:
-        copied = copy.copy(row)
-        copied.recomputed = dict(row.board)
-        copied.derived = {}
-        copied.worked_out = False
-        rows.append(copied)
-    view.rows = rows
-    zero_line(view)
-    return view
-
-
-def as_whole(value):
-    """A number as results.json prints it when it is whole, as an integer: `3000` for 3000.0, the
-    target as points.csv printed it; any other value as it is."""
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return value
+# --- the board's report: results.json, worked out again from the same files ------------------------------
 
 
 def dry_run_member(value):
@@ -3421,202 +3439,21 @@ def dry_run_member(value):
 
 def copied_number(value):
     """A number copied from config.json as it is, an integer staying one; None for anything else,
-    an integer past a double's range among them, as [`json_number`] reads none there."""
+    an integer past a double's range among them, as [`json_number`] reads none there. An integer
+    past 2⁵³, where doubles skip whole numbers, as the double the board reads it as and copies."""
     if json_number(value) is None:
         return None
+    if isinstance(value, int) and abs(value) > 2 ** 53:
+        return float(value)
     return value
-
-
-def named_base(experiment):
-    """**The base config.json names**: its `base` text, None for none, an empty text, or the
-    experiment's own id, as an experiment is never its own base (protocol.md, "The base")."""
-    named = json_text(experiment.config.get("base"))
-    if not named or named == experiment.id:
-        return None
-    return named
-
-
-def doubtful_dwells(view):
-    """**The dwells of a board view whose zero line the analyzer cannot vouch for**: one placed in
-    no boot, or reckoned from a zero placed in none, whose zeros the board, pairing them in file
-    order, may take otherwise. {row number: {quantity: the reason}}, for `thrust_g` and
-    `power_less_idle_w`."""
-    doubts = {}
-    for row in view.rows:
-        if row.kind != "dwell":
-            continue
-        for quantity, derived in ZERO_LINE_VALUES.items():
-            value = row.derived.get(derived)
-            if isinstance(value, NotChecked):
-                doubts.setdefault(row.number, {})[quantity] = value.reason
-    return doubts
-
-
-def doubtful_targets(view):
-    """**The settled points that pool a doubtful dwell** ([`doubtful_dwells`]), by quantity and
-    target: {quantity: {target: the reason}}. Their means and ranges cannot be checked, nor the
-    deltas that take them, in the experiment or in its base."""
-    doubts = doubtful_dwells(view)
-    targets = {}
-    for row in view.rows:
-        if not is_settled(row) or row.number not in doubts:
-            continue
-        for quantity, reason in doubts[row.number].items():
-            words = f"{row.label} is pooled here, and {reason}"
-            targets.setdefault(quantity, {}).setdefault(row.target_rpm, words)
-    return targets
-
-
-def results_dwell_rows(view):
-    """**results.json's dwell rows**: every `dwell` row of points.csv, in file order, its keys and
-    flags as printed, its speed, powers and levels as points.csv printed them, its thrust and power
-    less idle from the zero line ([`chart_value`]) and its g/W the one over the other; a doubtful
-    dwell's three zero-line numbers a `NotChecked` ([`doubtful_dwells`])."""
-    doubts = doubtful_dwells(view)
-    rows = []
-    for row in view.rows:
-        if row.kind != "dwell":
-            continue
-        doubt = doubts.get(row.number, {})
-        values = {"sweep": row.sweep, "attempt": row.attempt, "leg": row.leg, "index": row.index,
-                  "target_rpm": as_whole(row.target_rpm), "rpm": chart_value(row, "rpm", view)}
-        for quantity in ("thrust_g", "power_w", "power_less_idle_w") + tuple(f"sound_{position}_dba"
-                                                                             for position in POSITIONS):
-            if quantity in doubt:
-                values[quantity] = NotChecked(doubt[quantity])
-            else:
-                values[quantity] = chart_value(row, quantity, view)
-        values["grams_per_watt"] = row.derived.get("grams_per_watt")
-        values["flags"] = row.row.get("flags", "")
-        rows.append([values[column] for column in DWELL_COLUMNS])
-    return rows
-
-
-def kept_targets(view):
-    """**The settled targets results.json keeps**: the first [`RESULTS_TARGETS_MOST`] distinct targets
-    of the settled dwells ([`is_settled`]), in points.csv's order, as the board's report keeps the
-    sums of no more; a set, for the look-ups. A settled dwell without a speed or a value still
-    claims its target's place, as the board's does."""
-    kept = set()
-    for row in view.rows:
-        if len(kept) >= RESULTS_TARGETS_MOST:
-            break
-        if is_settled(row):
-            kept.add(row.target_rpm)
-    return kept
-
-
-def kept_points(points, kept):
-    """**Settled points at kept targets only** ([`kept_targets`]), in their order; all of them when
-    `kept` is None, as the analyzer's own report keeps every target."""
-    if kept is None:
-        return points
-    return [point for point in points if point[0] in kept]
-
-
-def results_points(view):
-    """**results.json's `points`**: each quantity's settled points with their ranges
-    ([`settled_table`]), at the targets the board keeps ([`kept_targets`]); a point pooling a
-    doubtful dwell has its mean, low and high unknown."""
-    doubtful = doubtful_targets(view)
-    kept = kept_targets(view)
-    points = {"columns": list(POINT_COLUMNS)}
-    for quantity, _ in DELTA_QUANTITIES:
-        rows = []
-        for target, speed, value, low, high, sweeps, dwells in settled_table(view, quantity):
-            if target not in kept:
-                continue
-            reason = doubtful.get(quantity, {}).get(target)
-            if reason is not None:
-                value = low = high = NotChecked(reason)
-            rows.append([as_whole(target), speed, value, low, high, sweeps, dwells])
-        points[quantity] = rows
-    return points
-
-
-def results_deltas(view, base_view):
-    """**results.json's deltas**: [`base_deltas`]'s rows, none without a base, each side's points at
-    the targets the board keeps ([`kept_targets`]), so that a base past the bound is interpolated
-    between its kept points alone. A point pooling a doubtful dwell has its value unknown, and a
-    delta whose base value is interpolated from such a point of the base's
-    ([`interpolation_targets`]) its base value; either leaves the delta and its percentage unknown."""
-    if base_view is None:
-        return []
-    doubtful = doubtful_targets(view)
-    base_doubtful = doubtful_targets(base_view)
-    kept = kept_targets(view)
-    base_kept = kept_targets(base_view)
-    base_points = {quantity: kept_points(settled_points(base_view, quantity), base_kept)
-                   for quantity, _ in DELTA_QUANTITIES}
-    units = dict(DELTA_QUANTITIES)
-    rows = []
-    for entry in base_deltas(view, base_view, kept, base_kept):
-        quantity = entry["quantity"]
-        value, base_value = entry["value"], entry["base_value"]
-        delta, percent = entry["delta"], entry["delta_percent"]
-        reason = doubtful.get(quantity, {}).get(entry["target_rpm"])
-        if reason is not None:
-            value = NotChecked(reason)
-        for target in interpolation_targets(base_points[quantity], entry["rpm"]):
-            base_reason = base_doubtful.get(quantity, {}).get(target)
-            if base_reason is not None:
-                base_value = NotChecked(f"the base's settled point at {format_number(target)} RPM: {base_reason}")
-                reason = reason or base_value.reason
-                break
-        if reason is not None and entry["base_value"] is not None:
-            delta = NotChecked(reason)
-            if units[quantity] in ("g", "W"):
-                percent = NotChecked(reason)
-        rows.append([as_whole(entry["target_rpm"]), entry["rpm"], quantity, value, base_value, delta, percent,
-                     entry["note"]])
-    return rows
-
-
-def results_zeros(view):
-    """**results.json's zeros** ([`zero_spreads`]): each zero after's sweep and attempt, the spread of
-    its sweep's zeros in g, None when none has a cell mean, and whether it drifted, strictly over
-    0.1 g. None at all without a usable `counts_per_gram`."""
-    entries = []
-    for row, spread in zero_spreads(view):
-        if isinstance(spread, NotChecked):
-            drift = spread
-        else:
-            drift = spread is not None and spread > ZERO_DRIFT_G
-        entries.append({"sweep": row.sweep, "attempt": row.attempt, "spread_g": spread, "drift": drift})
-    return entries
-
-
-def results_room(view):
-    """**results.json's room** ([`room_floor`] on points.csv's printed levels): the silences there
-    are, each microphone's levels in them, their floor, the change after less before, whether it is
-    past 3 dB either way, and the microphones whose room changed."""
-    room = room_floor(view)
-    positions = {}
-    for position, levels in room["positions"].items():
-        positions[position] = {"before_dba": levels["before_db"], "after_dba": levels["after_db"],
-                               "floor_dba": levels["floor_db"], "change_db": levels["change_db"],
-                               "changed": levels["changed"]}
-    return {"silences": room["silences"], "positions": positions, "changed": list(room["changed"])}
-
-
-def results_flagged(view):
-    """**results.json's flagged**: each row of any kind flagged `in_range` or `near_power`, a flag
-    an entry, in file order; a zero row carries `in_range` when a leg turned outside a dwell."""
-    entries = []
-    for row in view.rows:
-        for flag in row.flags:
-            if flag in TURN_FLAGS:
-                entries.append({"flag": flag, "kind": row.kind, "sweep": row.sweep, "attempt": row.attempt,
-                                "leg": row.leg, "index": row.index, "target_rpm": as_whole(row.target_rpm)})
-    return entries
 
 
 def results_experiment(config):
     """**results.json's experiment**: config.json's members copied one by one, each None where it
-    is missing or of another type, `dry_run` as a boolean ([`dry_run_member`]), `stops` whole."""
+    is missing or of another type, `dry_run` as a boolean ([`dry_run_member`]), the base it names
+    as its text, never read."""
     propeller = member_object(config, "propeller")
     sweep = member_object(config, "sweep")
-    stops = config.get("stops")
     copied = {}
     for name in ("id", "kind", "name", "description"):
         copied[name] = json_text(config.get(name))
@@ -3631,49 +3468,612 @@ def results_experiment(config):
     copied["sweep"] = {name: copied_number(sweep.get(name))
                        for name in ("start_rpm", "top_rpm", "step_up_rpm", "step_down_rpm", "down_offset_rpm", "dwell_s",
                                     "sweeps", "speed_cap_rpm")}
-    copied["stops"] = stops if isinstance(stops, list) else None
+    copied["base"] = json_text(config.get("base"))
     return copied
 
 
-def results_base(experiment, base_experiment, base_view):
-    """**results.json's base**, but for the board's own conditions and warnings: the base config.json
-    names, found when it is among the inputs, or another named in its place (`command`, as `report
-    ... base=` names one); its kind, name and dry run from its config.json, and its dwell rows."""
-    named = named_base(experiment)
-    if base_experiment is not None and base_experiment.id != named:
-        identifier, source = base_experiment.id, "command"
+def as_u32(value):
+    """**A whole number as the board reads one into a `u32`**: from 0 to 2³² − 1; None for
+    anything else, as the crate's points.csv reader has it."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= LARGEST_U32:
+        return value
+    return None
+
+
+def ratio_of(thrust_g, less_idle_w):
+    """**g/W as results.json works it out** (the crate's `results::grams_per_watt`): points.csv's
+    thrust over its power less idle, only where that power is above 0 and the quotient a number;
+    None else. points.csv's own numbers, never the analyzer's zero line."""
+    if thrust_g is None or less_idle_w is None or not less_idle_w > 0:
+        return None
+    ratio = thrust_g / less_idle_w
+    return ratio if math.isfinite(ratio) else None
+
+
+def unix_ms_from_iso_8601(text):
+    """**A moment in ISO 8601 back to Unix milliseconds**, line for line the crate's
+    `files::unix_ms_from_iso_8601`: `YYYY-MM-DDTHH:MM:SS` then `Z` or `±HH:MM`, ASCII digits only,
+    the hour, the minute and the second in range and the date one the calendar has; None for any
+    other text. The offset is taken off, so that two moments compare whatever zone each is in."""
+    if not isinstance(text, str):
+        return None
+    data = text.encode("utf-8")
+    if len(data) < 19:
+        return None
+    moment, zone = data[:19], data[19:]
+
+    def digits(part):
+        if not part or not all(48 <= byte <= 57 for byte in part):
+            return None
+        return int(part.decode("ascii"))
+
+    if zone == b"Z":
+        offset_min = 0
+    elif len(zone) == 6 and zone[3:4] == b":" and zone[0:1] in (b"+", b"-"):
+        hours, minutes = digits(zone[1:3]), digits(zone[4:6])
+        if hours is None or minutes is None or minutes > 59:
+            return None
+        offset_min = (hours * 60 + minutes) * (1 if zone[0:1] == b"+" else -1)
     else:
-        identifier, source = named, "config.json"
-    base_config = base_experiment.config if base_experiment is not None else {}
-    return {"id": identifier, "source": source, "found": base_experiment is not None,
-            "kind": json_text(base_config.get("kind")), "name": json_text(base_config.get("name")),
-            "dry_run": dry_run_member(base_config.get("dry_run")),
-            "dwells": {"columns": list(DWELL_COLUMNS),
-                       "rows": results_dwell_rows(base_view) if base_view is not None else []}}
+        return None
+    for place, separator in ((4, b"-"), (7, b"-"), (10, b"T"), (13, b":"), (16, b":")):
+        if moment[place:place + 1] != separator:
+            return None
+    numbers = [digits(moment[start:end]) for start, end in ((0, 4), (5, 7), (8, 10), (11, 13), (14, 16), (17, 19))]
+    if any(number is None for number in numbers):
+        return None
+    year, month, day, hour, minute, second = numbers
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    days = days_from_civil(year, month, day)
+    if civil_from_days(days) != (year, month, day):
+        return None
+    local_s = days * 86_400 + hour * 3600 + minute * 60 + second
+    return (local_s - offset_min * 60) * 1000
 
 
-def expected_results(experiment, base_experiment=None):
-    """**The whole results.json the board must write** (protocol.md, "The report"), as the analyzer's
-    own functions give it from the two experiments' board views ([`board_view`]): the format's
-    executable reference. Every member but the board's own -- `made`, `made_by`, `notes`, and the
-    base's `conditions` and `warnings` -- in the format's order; numbers as unrounded floats, the
-    printing being the board's, and None for none. A number the analyzer cannot vouch for, a
-    doubtful dwell's zero line and what pools it, is a `NotChecked` in its place, with the reason.
+def days_from_civil(year, month, day):
+    """Days since 1970-01-01 of a civil date, Howard Hinnant's algorithm, as the crate's files.rs
+    counts them: a date the calendar lacks counts on into another, which tells it apart."""
+    year = year - 1 if month <= 2 else year
+    era = year // 400
+    year_of_era = year % 400
+    month_from_march = month - 3 if month > 2 else month + 9
+    day_of_year = (153 * month_from_march + 2) // 5 + day - 1
+    day_of_era = year_of_era * 365 + year_of_era // 4 - year_of_era // 100 + day_of_year
+    return era * 146_097 + day_of_era - 719_468
 
-    `base_experiment` is the base among the inputs, or None: no base, none found, no deltas."""
-    view = board_view(experiment)
-    base_view = board_view(base_experiment) if base_experiment is not None else None
+
+def civil_from_days(days):
+    """The civil date (year, month, day) of days since 1970-01-01, the inverse of
+    [`days_from_civil`]."""
+    shifted = days + 719_468
+    era = shifted // 146_097
+    day_of_era = shifted % 146_097
+    year_of_era = (day_of_era - day_of_era // 1_460 + day_of_era // 36_524 - day_of_era // 146_096) // 365
+    day_of_year = day_of_era - (365 * year_of_era + year_of_era // 4 - year_of_era // 100)
+    month_from_march = (5 * day_of_year + 2) // 153
+    day = day_of_year - (153 * month_from_march + 2) // 5 + 1
+    month = month_from_march + 3 if month_from_march < 10 else month_from_march - 9
+    year = year_of_era + era * 400 + (1 if month <= 2 else 0)
+    return year, month, day
+
+
+def duration_seconds(config):
+    """**How long the run took**, in s: config.json's `finished` less its `started`, as the crate's
+    `results::duration_s` reads them; None when either is missing or is no such moment."""
+    started = unix_ms_from_iso_8601(config.get("started"))
+    finished = unix_ms_from_iso_8601(config.get("finished"))
+    if started is None or finished is None:
+        return None
+    return (finished - started) / 1000.0
+
+
+def as_single(value):
+    """**A double narrowed to the nearest single**, as Rust's `as f32` narrows it: past a single's
+    range an infinity, never an error."""
+    with numpy.errstate(over="ignore"):
+        return float(numpy.float32(value))
+
+
+def planned_dwells(config):
+    """**The dwells the sweep in config.json plans** (the crate's `results::planned_dwells`, by
+    `points::legs`, as `Plan::dwells` counts them): each leg's points from the five numbers, each
+    narrowed to a single first, times the sweeps; a down offset that is not a number is the down
+    step. None when the sweep cannot be read: a number missing, the sweeps not a whole number from
+    0, or a leg past the 60 points the check allows. As many as a `u32` holds at most."""
+    sweep = member_object(config, "sweep")
+    numbers = [json_number(sweep.get(name)) for name in ("start_rpm", "top_rpm", "step_up_rpm", "step_down_rpm")]
+    sweeps = json_number(sweep.get("sweeps"))
+    if any(number is None for number in numbers) or sweeps is None:
+        return None
+    if not sweeps.is_integer() or sweeps < 0 or sweeps > LARGEST_U32:
+        return None
+    start, top, step_up, step_down = (as_single(number) for number in numbers)
+    offset = json_number(sweep.get("down_offset_rpm"))
+    offset = step_down if offset is None else as_single(offset)
+    # The up leg: the points below the top, the start and a step higher each time, then the top.
+    below_top = 0
+    while start + below_top * step_up < top:
+        below_top += 1
+        if below_top + 1 > MOST_POINTS_IN_A_LEG:
+            return None
+    # The down leg: the top less the offset, then a step lower each time, at or above the start.
+    first = top - offset
+    down = 0
+    while first - down * step_down >= start:
+        down += 1
+        if down > MOST_POINTS_IN_A_LEG:
+            return None
+    return min((below_top + 1 + down) * int(sweeps), LARGEST_U32)
+
+
+def line_field(line, key):
+    """**A field's value in a line**, line for line the crate's `record::field`: the words after the
+    line's name, up to a `text=` or a `description=`, which take the rest of the line; None for a
+    line without the field."""
+    for word in line.split(" ")[1:]:
+        if word.startswith("text=") or word.startswith("description="):
+            return None
+        name, equals, value = word.partition("=")
+        if equals and name == key:
+            return value
+    return None
+
+
+# --- the board's own reading of its files, for the reference (the crate's results.rs and json.rs) -----
+
+
+def board_lines(data):
+    """**A CSV file's lines as the board's report reads them** (the crate's `results::Lines`):
+    (number, text) for each whole line, `number` its place among the file's lines from 0, the
+    header's; a line ends at LF, a CR before the LF dropped; a last line without its LF, which a
+    reset cut, left out; a line longer than [`RESULTS_LONGEST_ROW`] bytes, its CR counted, passed
+    over; bytes that are not UTF-8 read with the replacement character."""
+    lines = []
+    pieces = data.split(b"\n")
+    # The last piece follows the last LF: empty for a file that ends with one, else a cut line.
+    for number, raw in enumerate(pieces[:-1]):
+        if len(raw) > RESULTS_LONGEST_ROW:
+            continue
+        if raw.endswith(b"\r"):
+            raw = raw[:-1]
+        lines.append((number, raw.decode("utf-8", errors="replace")))
+    return lines
+
+
+def board_cells(line):
+    """**A line's cells as the board's report reads them**, line for line the crate's
+    `points_csv::Cells`: a cell that begins with `"` runs to the next lone `"`, a doubled one
+    standing for one quote, then anything up to the comma, as Python's lenient reader keeps it; any
+    other cell runs to the comma. (cells, readable): `readable` False when a quoted cell runs past
+    the line's end, `cells` then those read before it. One line alone: a quote never carries a cell
+    on to the next line, as Python's csv would carry it."""
+    cells = []
+    rest = line
+    while True:
+        if not rest.startswith('"'):
+            comma = rest.find(",")
+            if comma < 0:
+                cells.append(rest)
+                return cells, True
+            cells.append(rest[:comma])
+            rest = rest[comma + 1:]
+            continue
+        cell = []
+        quoted = True
+        place = 1
+        ended = False
+        while place < len(rest):
+            character = rest[place]
+            if character == '"' and quoted:
+                if rest[place + 1:place + 2] == '"':
+                    cell.append('"')
+                    place += 2
+                    continue
+                quoted = False
+            elif character == "," and not quoted:
+                ended = True
+                break
+            else:
+                cell.append(character)
+            place += 1
+        if ended:
+            cells.append("".join(cell))
+            rest = rest[place + 1:]
+            continue
+        if quoted:
+            return cells, False
+        cells.append("".join(cell))
+        return cells, True
+
+
+def board_table(experiment, name):
+    """**A CSV file read as the board's report reads it**: (header, rows), the header's names
+    trimmed, from its first line [`board_lines`] gives, and each later line that is not blank and
+    reads ([`board_cells`]) as (number, row), the row a dict by the header's names, the later of a
+    name given twice, a cell the row lacks empty. None for a file that is not there, cannot be read
+    or has no whole line."""
+    if name not in experiment.names:
+        return None
+    try:
+        data = experiment.files.read(name)
+    except OSError:
+        return None
+    lines = board_lines(data)
+    if not lines:
+        return None
+    header = [cell.strip() for cell in board_cells(lines[0][1])[0]]
+    rows = []
+    for number, line in lines[1:]:
+        cells, readable = board_cells(line)
+        # Blank: every cell read, and none holding more than white space, as `,,,` or nothing.
+        if readable and not any(cell.strip() for cell in cells):
+            continue
+        if not readable:
+            continue
+        row = {}
+        for place, column in enumerate(header):
+            row[column] = cells[place] if place < len(cells) else ""
+        rows.append((number, row))
+    return header, rows
+
+
+def board_points_rows(experiment):
+    """**points.csv's rows as the board's report reads them** ([`board_table`]), each a
+    [`PointsRow`] by the board's rules: the rows its report is made from, which may not be the
+    analyzer's own -- a line past the board's longest, or a quote run past a line's end, is the
+    board's to pass over, and a cell's number is Rust's."""
+    table = board_table(experiment, "points.csv")
+    if table is None:
+        return []
+    header, rows = table
+    return [PointsRow(number, row, header, board_rules=True) for number, row in rows]
+
+
+def board_number(text):
+    """**A cell's number as the board's report reads it** (the crate's `points_csv::number`): the
+    cell trimmed of [`BOARD_WHITE_SPACE`] alone, then None for an empty cell, `-`, a text Rust's
+    `f64` does not read ([`BOARD_FINITE_NUMBER`]), and an infinity or a NaN."""
+    if text is None:
+        return None
+    text = str(text).strip(BOARD_WHITE_SPACE)
+    if text == "" or text == "-" or not BOARD_FINITE_NUMBER.fullmatch(text):
+        return None
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def board_whole_number(text):
+    """**A cell's whole number as the board's report reads it**: a number with no fraction
+    ([`board_number`]), as an int."""
+    value = board_number(text)
+    if value is None or not value.is_integer():
+        return None
+    return int(value)
+
+
+def board_whole_i64(text):
+    """**A window's microseconds as the board's report reads them** (the crate's
+    `points_csv::whole_i64`): the cell's integer, every digit, when it fits an `i64`; else a number
+    with no fraction below 2⁶³ in size."""
+    if text is None:
+        return None
+    trimmed = str(text).strip(BOARD_WHITE_SPACE)
+    if BOARD_INTEGER.fullmatch(trimmed) and -2 ** 63 <= int(trimmed) < 2 ** 63:
+        return int(trimmed)
+    value = board_number(trimmed)
+    if value is None or not value.is_integer() or abs(value) >= 2.0 ** 63:
+        return None
+    return int(value)
+
+
+class JsonPairs(list):
+    """**An object as json reads it for [`board_config`]**: its (name, value) pairs in the file's
+    order, a name given twice there twice, as the board's reader counts its values."""
+
+
+def board_config(experiment):
+    """**config.json as the board's report reads it**, so that the reference copies what the board
+    copies: config.json alone, never config.json.new; at most [`CONFIG_LARGEST_BYTES`]; UTF-8;
+    strict JSON, NaN and the infinities refused; one object; at most [`CONFIG_MOST_VALUES`] values,
+    every value counted, an object's and a list's own and a name given twice among them, and
+    [`CONFIG_DEEPEST`] levels, one for each object or list; and no half of a surrogate pair, which
+    the board refuses. A name given twice keeps its last value, as the board's reader keeps it. {}
+    for a file the board cannot read, every member of results.json's experiment then null, as the
+    board writes them, with its note."""
+    if "config.json" not in experiment.names:
+        return {}
+    try:
+        data = experiment.files.read("config.json")
+    except OSError:
+        return {}
+    if len(data) > CONFIG_LARGEST_BYTES:
+        return {}
+    try:
+        tree = json.loads(data.decode("utf-8"), object_pairs_hook=JsonPairs, parse_constant=refuse_constant,
+                          parse_int=board_integer)
+    except (ValueError, RecursionError):
+        # A UnicodeDecodeError is a ValueError, as json's own JSONDecodeError is.
+        return {}
+    if not isinstance(tree, JsonPairs):
+        return {}
+    # Every value counted and every level measured, a list of (value, depth) still to look at
+    # rather than a call for each, so that no nesting deepens Python's own stack.
+    values = 0
+    pending = [(tree, 0)]
+    while pending:
+        value, depth = pending.pop()
+        values += 1
+        if values > CONFIG_MOST_VALUES:
+            return {}
+        if isinstance(value, JsonPairs):
+            if depth + 1 > CONFIG_DEEPEST:
+                return {}
+            for name, item in value:
+                if has_surrogate(name):
+                    return {}
+                pending.append((item, depth + 1))
+        elif isinstance(value, list):
+            if depth + 1 > CONFIG_DEEPEST:
+                return {}
+            for item in value:
+                pending.append((item, depth + 1))
+        elif isinstance(value, str) and has_surrogate(value):
+            return {}
+    # The members the report keeps, at most so many values of them, a name given twice each time.
+    if sum(values_in(item) for name, item in tree if name in RESULTS_FACT_MEMBERS) > RESULTS_FACTS_MOST_VALUES:
+        return {}
+    return as_dicts(tree)
+
+
+def board_integer(text):
+    """**An integer's text as the board reads it**: int(), or past the digits Python's int() takes,
+    the double its text reads as, an infinity past a double's range, as Rust reads it; json would
+    refuse the whole file."""
+    try:
+        return int(text)
+    except ValueError:
+        return float(text)
+
+
+def values_in(value):
+    """**The values a JSON value holds**, itself among them, as the board's reader counts them: an
+    object's and a list's own, and each inside, a name given twice each time ([`JsonPairs`])."""
+    count = 0
+    pending = [value]
+    while pending:
+        value = pending.pop()
+        count += 1
+        if isinstance(value, JsonPairs):
+            pending.extend(item for _, item in value)
+        elif isinstance(value, list):
+            pending.extend(value)
+    return count
+
+
+def has_surrogate(text):
+    """Whether a text holds half of a surrogate pair, which json reads from a lone `\\ud83d` and the
+    board's reader refuses: a whole pair json reads as one character beyond the first 65,536."""
+    for character in text:
+        if 0xD800 <= ord(character) <= 0xDFFF:
+            return True
+    return False
+
+
+def as_dicts(value):
+    """**[`JsonPairs`] made dicts**, inside lists too: a name given twice its last value in its
+    first place, as the board's reader keeps it, which dict() of the pairs does."""
+    if isinstance(value, JsonPairs):
+        return {name: as_dicts(item) for name, item in dict(value).items()}
+    if isinstance(value, list):
+        return [as_dicts(item) for item in value]
+    return value
+
+
+def event_codes(experiment, before=None):
+    """**The stops' reasons and the warnings' codes, counted** (the crate's `results::event_code`
+    and `Codes`): from events.csv's rows of kind `stop` and `warning` as the board reads them
+    ([`board_table`]), a stop's `reason=` and a warning's `code=`, `-` for a line with none; each
+    list in the order its codes first came, at most 64 codes of at most 64 bytes, a further one left
+    out. With `before`, the rows before events.csv's line of that number alone, as a run's end read
+    the file before it added its report's rows. (stops, warnings), each a list of [code, count];
+    (None, None) when events.csv is not there, cannot be read, or has no `kind` and `text` to read."""
+    table = board_table(experiment, "events.csv")
+    if table is None:
+        return None, None
+    header, rows = table
+    if "kind" not in header or "text" not in header:
+        return None, None
+    lists = {"stop": [], "warning": []}
+    for number, row in rows:
+        if before is not None and number >= before:
+            break
+        kind = (row.get("kind") or "").strip()
+        if kind not in lists:
+            continue
+        code = line_field(row.get("text") or "", "reason" if kind == "stop" else "code")
+        code = RESULTS_NO_CODE if code is None else code
+        kept = lists[kind]
+        for entry in kept:
+            if entry[0] == code:
+                entry[1] += 1
+                break
+        else:
+            if len(code.encode("utf-8")) <= RESULTS_CODE_LONGEST and len(kept) < RESULTS_LISTED_MOST:
+                kept.append([code, 1])
+    return lists["stop"], lists["warning"]
+
+
+def folder_bytes(experiment):
+    """**The bytes of the experiment's files that count in `card_bytes`**: every file under its
+    folder, its subfolders' too -- a pack's members under its prefix -- but the report's own at its
+    top, results.json, report.html and their `.new`."""
+    total = 0
+    for name in experiment.names:
+        if name in REPORT_FILES:
+            continue
+        total += experiment.files.size(name)
+    return total
+
+
+def appended_after_report(experiment):
+    """**What events.csv may have gained after the board read it for its report**: a run's end
+    writes its report, then its `event kind=report` and any line said while it wrote -- a warning
+    among them -- reach events.csv, as its last rows, after the report counted the folder and read
+    the file's stops and warnings. For the last `results.json written` event of this experiment's:
+    each run of events.csv's last rows that ends with that event's row or after it and holds only
+    rows from the report's writing on -- its event's time less its duration and a second -- as
+    (the number of its first line, its bytes), the file's lines numbered from 0, the header's, as
+    [`board_lines`] numbers them. An empty list when events.csv holds no such event, as when no
+    run's end wrote one; a report made again by `report id=` read the files as they are."""
+    if "events.csv" not in experiment.names:
+        return []
+    try:
+        data = experiment.files.read("events.csv")
+    except OSError:
+        return []
+    starts = []
+    times = []
+    report_line = None
+    offset = 0
+    lines = data.split(b"\n")
+    for number, raw in enumerate(lines):
+        if number == len(lines) - 1:
+            break
+        starts.append(offset)
+        offset += len(raw) + 1
+        text = raw.decode("utf-8", errors="replace")
+        try:
+            cells = next(csv.reader([text]))
+        except (csv.Error, StopIteration):
+            cells = []
+        times.append(whole_number(cells[0]) if cells else None)
+        if number == 0 or len(cells) < 4 or cells[2].strip() != "event":
+            continue
+        said = cells[3]
+        if line_field(said, "kind") != "report" or " text=" not in said:
+            continue
+        if said.split(" text=", 1)[1].startswith(f"{experiment.id}: results.json written"):
+            report_line = number
+    if report_line is None or times[report_line] is None:
+        return []
+    said = next(csv.reader([lines[report_line].decode("utf-8", errors="replace")]))[3]
+    took = re.search(r", in (\d+) ms(;|$)", said)
+    took_us = int(took.group(1)) * 1000 if took else 0
+    since_us = times[report_line] - took_us - REPORT_EVENT_SLACK_US
+    first = report_line
+    while first - 1 >= 1 and times[first - 1] is not None and times[first - 1] >= since_us:
+        first -= 1
+    return [(number, len(data) - starts[number]) for number in range(first, report_line + 1)]
+
+
+def results_dwell_rows(rows):
+    """**results.json's dwell rows** (the crate's `dwell_row`): every `dwell` row of points.csv as
+    the board reads the file ([`board_points_rows`]), in file order, its keys as the board reads
+    them, its numbers as points.csv printed them, its g/W worked out from them, its flags as
+    printed."""
+    dwells = []
+    for row in rows:
+        if row.kind != "dwell":
+            continue
+        dwells.append([value for _, value in dwell_values(row)])
+    return dwells
+
+
+def dwell_values(row):
+    """A dwell row's values in [`DWELL_COLUMNS`]' order, each with its column's name."""
+    sweep = as_u32(row.sweep)
+    attempt = as_u32(whole_number(row.row.get("attempt")))
+    if attempt is None:
+        attempt = 1 if sweep is not None else None
+    values = {"sweep": sweep, "attempt": attempt, "leg": row.leg if row.leg in ("up", "down") else None,
+              "index": as_u32(row.index), "target_rpm": row.target_rpm}
+    for name in ("rpm", "thrust_g", "power_w", "power_less_idle_w", "current_a", "sound_top_dba", "sound_plane_dba",
+                 "sound_bottom_dba"):
+        values[name] = row.board.get(name)
+    values["grams_per_watt"] = ratio_of(values["thrust_g"], values["power_less_idle_w"])
+    values["flags"] = row.row.get("flags", "")
+    return [(name, values[name]) for name in DWELL_COLUMNS]
+
+
+def results_summary(experiment, config, rows):
+    """**results.json's summary, worked out again** from points.csv as printed, config.json,
+    events.csv and the folder's files, each read as the board reads it -- `config` is
+    [`board_config`]'s, `rows` [`board_points_rows`]'s: the counts, the ranges over the dwells not
+    aborted, the best g/W of the settled ones, the room from the two silences, the stops and the
+    warnings."""
+    counts = {"planned": planned_dwells(config), "recorded": 0, "settled": 0, "unsettled": 0, "aborted": 0}
+    flags = {flag: 0 for flag in RESULTS_COUNTED_FLAGS}
+    flags["other"] = 0
+    ranges = {quantity: {"min": None, "max": None, "dwells": 0} for quantity in RESULTS_RANGED}
+    best = None
+    for row in rows:
+        if row.kind != "dwell":
+            continue
+        counts["recorded"] += 1
+        unsettled = "unsettled" in row.flags
+        aborted = "aborted" in row.flags
+        counts["unsettled"] += 1 if unsettled else 0
+        counts["aborted"] += 1 if aborted else 0
+        counts["settled"] += 1 if not unsettled and not aborted else 0
+        for flag in RESULTS_COUNTED_FLAGS:
+            if flag in row.flags:
+                flags[flag] += 1
+        if any(word not in RESULTS_COUNTED_FLAGS for word in row.flags):
+            flags["other"] += 1
+        if not aborted:
+            for quantity, span in ranges.items():
+                value = row.board.get(quantity)
+                if value is None:
+                    continue
+                span["min"] = value if span["min"] is None or value < span["min"] else span["min"]
+                span["max"] = value if span["max"] is None or value > span["max"] else span["max"]
+                span["dwells"] += 1
+        if unsettled or aborted:
+            continue
+        values = dict(dwell_values(row))
+        ratio = values["grams_per_watt"]
+        if ratio is not None and (best is None or ratio > best["grams_per_watt"]):
+            best = {"grams_per_watt": ratio, "sweep": values["sweep"], "attempt": values["attempt"],
+                    "leg": values["leg"], "index": values["index"], "rpm": values["rpm"],
+                    "thrust_g": values["thrust_g"], "power_less_idle_w": values["power_less_idle_w"]}
+    before, after = silence_rows(experiment, rows)
+    room = {}
+    for position in POSITIONS:
+        quantity = f"sound_{position}_dba"
+        before_db = before.board.get(quantity) if before is not None else None
+        after_db = after.board.get(quantity) if after is not None else None
+        changed = None
+        if before_db is not None and after_db is not None:
+            # Strictly more: exactly 3 dB is not a change, as the crate's ROOM_CHANGE_DB.
+            changed = abs(after_db - before_db) > ROOM_CHANGE_DB
+        room[position] = {"before_dba": before_db, "after_dba": after_db,
+                          "floor_dba": energy_mean_db([before_db, after_db]), "changed": changed}
+    stops, warnings = event_codes(experiment)
+    return {"duration_s": duration_seconds(config), "points": counts, "flags": flags,
+            "card_bytes": folder_bytes(experiment), "ranges": ranges, "best_grams_per_watt": best, "room": room,
+            "stops": stops, "warnings": warnings}
+
+
+def expected_results(experiment):
+    """**The whole results.json the board must write** (protocol.md, "The report"), worked out
+    again by the analyzer from the experiment's points.csv as printed, its config.json, its
+    events.csv and its files' sizes, each read by the board's own rules -- config.json by
+    [`board_config`], the CSV files by [`board_table`] -- and not as the analyzer reads them for
+    its own analysis: the format's executable reference. Every member but the board's own, `made`,
+    `made_by` and `notes`, in the format's order; numbers as floats, the printing being the board's,
+    whole ones as ints, and None for none. `stops` and `warnings` are lists of [code, count] in the
+    order the codes first came, as the board's objects keep them; they and `card_bytes` are the
+    files as they are now, which the check widens by what a run's end may have added to events.csv
+    after its report ([`appended_after_report`])."""
+    config = board_config(experiment)
+    rows = board_points_rows(experiment)
     return {
         "format": RESULTS_FORMAT,
-        "experiment": results_experiment(experiment.config),
-        "head": head_numbers(experiment),
-        "base": results_base(experiment, base_experiment, base_view),
-        "dwells": {"columns": list(DWELL_COLUMNS), "rows": results_dwell_rows(view)},
-        "points": results_points(view),
-        "deltas": {"columns": list(DELTA_COLUMNS), "rows": results_deltas(view, base_view)},
-        "zeros": results_zeros(view),
-        "room": results_room(view),
-        "flagged": results_flagged(view),
+        "experiment": results_experiment(config),
+        "summary": results_summary(experiment, config, rows),
+        "dwells": {"columns": list(DWELL_COLUMNS), "rows": results_dwell_rows(rows)},
     }
 
 
@@ -3688,8 +4088,8 @@ def is_json_number(value):
 
 def printed_half_unit(printed):
     """**Half a unit in the sixth significant digit of a number as results.json printed it**, its
-    numbers having six significant digits as points.csv's means do: 4.37091 → 0.000005, 26059.4 →
-    0.05, 104125 → 0.5; a printed 0, which six significant digits make 0.00000, 0.000005.
+    worked-out numbers having six significant digits as points.csv's means do: 4.37091 → 0.000005,
+    26059.4 → 0.05, 104125 → 0.5; a printed 0, which six significant digits make 0.00000, 0.000005.
     `Decimal.adjusted()` is the power of ten of the first significant digit, read from the printed
     text itself, so a number's own rounding never moves it."""
     exact = printed if isinstance(printed, decimal.Decimal) else decimal.Decimal(printed)
@@ -3716,37 +4116,13 @@ def number_agrees(printed, reference):
     return abs(value - reference) <= allowed, allowed
 
 
-def same_json(board, reference):
-    """**Whether results.json's copy of a member is config.json's**, member for member: objects
-    with the same names, lists as long, words and booleans equal; config.json's whole numbers equal,
-    as a copy keeps every digit of them (a stop's ten-digit `time_us` among them), and its decimals
-    within the printing's half unit."""
-    if isinstance(reference, dict):
-        if not isinstance(board, dict) or set(board) != set(reference):
-            return False
-        return all(same_json(board[name], reference[name]) for name in reference)
-    if isinstance(reference, list):
-        if not isinstance(board, list) or len(board) != len(reference):
-            return False
-        return all(same_json(item, expected) for item, expected in zip(board, reference))
-    if isinstance(reference, bool) or reference is None:
-        return board is reference
-    if isinstance(reference, str):
-        return board == reference
-    if isinstance(reference, int):
-        # Compared as decimals, exactly, whatever the length of either.
-        return is_json_number(board) and decimal.Decimal(board) == reference
-    if isinstance(reference, float):
-        return is_json_number(board) and number_agrees(board, reference)[0]
-    return False
-
-
 def results_agree(member, board, reference):
-    """**How the check compares one member** of results.json with the analyzer's: a number
-    within half a unit in the sixth significant digit results.json printed, whatever its token; the
-    whole-number members ([`WHOLE_MEMBERS`]) equal; `throttle_max` within a step; words, booleans and
-    nulls equal; a copied list or object member for member. Returns (verdict, difference, allowed,
-    reason)."""
+    """**How the check compares one member** of results.json with the analyzer's: a whole number
+    (an int of the reference's) equal; a number worked out ([`WORKED_OUT_MEMBERS`]) within half a
+    unit in the sixth significant digit results.json printed, whatever its token; any other number,
+    copied from points.csv or config.json, the very double; words, booleans and nulls equal; an
+    object's members each on its own ([`ResultsComparison.members`]), never here. Returns (verdict,
+    difference, allowed, reason)."""
     if reference is None:
         if board is None:
             return "agrees", None, None, ""
@@ -3768,18 +4144,14 @@ def results_agree(member, board, reference):
         if value is None:
             return "disagrees", None, None, "results.json's number is beyond a double's range"
         difference = value - float(reference)
-        if member in WHOLE_MEMBERS:
-            allowed = 0.0
-            agrees = difference == 0.0
-        elif member == "throttle_max":
-            allowed = float(THROTTLE_STEPS_APART)
-            agrees = abs(difference) <= allowed
-        else:
+        if isinstance(reference, int):
+            agrees, allowed = decimal.Decimal(board) == reference, 0.0
+        elif member in WORKED_OUT_MEMBERS:
             agrees, allowed = number_agrees(board, float(reference))
+        else:
+            agrees, allowed = value == reference, 0.0
         return ("agrees" if agrees else "disagrees"), difference, allowed, ""
-    if same_json(board, reference):
-        return "agrees", None, None, ""
-    return "disagrees", None, None, "not the same as config.json's"
+    return "disagrees", None, None, "not a value the format has here"
 
 
 def label_number(value):
@@ -3819,33 +4191,42 @@ class ResultsComparison:
         self.entries = []
 
     def add(self, part, row, member, board, reference, verdict=None, reason=None):
-        """One comparison: by [`results_agree`], or with `verdict` and `reason` given."""
+        """One comparison: by [`results_agree`], or with `verdict` and `reason` given. Every member
+        is worked out again from the files, so each comparison agrees or disagrees: none is left
+        unchecked."""
         where = f"results.json: {part}" + (f", {row}" if row else "")
         entry = {"experiment": self.experiment.id, "where": where, "row": None, "quantity": member, "points_csv": board,
                  "recomputed": reference, "difference": None, "allowed": None, "verdict": "agrees", "reason": "",
                  "by_design": False}
-        if isinstance(reference, NotChecked):
-            entry.update({"recomputed": None, "verdict": "not checked", "reason": reference.reason})
-        elif verdict is not None:
+        if verdict is not None:
             entry.update({"verdict": verdict, "reason": reason or ""})
         else:
-            # The rule is the member's own name: "sweeps" in "sweep.sweeps".
+            # The rule is the member's own name: "grams_per_watt" in "best_grams_per_watt.grams_per_watt".
             found, difference, allowed, words = results_agree(member.rsplit(".", 1)[-1], board, reference)
             entry.update({"verdict": found, "difference": difference, "allowed": allowed, "reason": words})
         self.entries.append(entry)
 
-    def not_checked(self, part, row, member, reason):
-        self.add(part, row, member, None, NotChecked(reason))
+    def order(self, part, board, names):
+        """**An object's members in the format's order**: one comparison, of the order of the
+        format's `names` that results.json holds with the format's own. A member missing, and one
+        the format does not have, are each named apart, by the caller."""
+        held = [name for name in board if name in names]
+        expected = [name for name in names if name in board]
+        if held == expected:
+            self.add(part, None, "members (order)", held, expected, "agrees")
+        else:
+            self.add(part, None, "members", held, expected, "disagrees",
+                     "results.json's members are not in the format's order")
 
-    def members(self, part, board, reference, prefix=""):
+    def members(self, part, board, reference, prefix="", strict=False):
         """**An object's members**, each compared; an object inside one member by member, named
-        `outer.inner`. A member results.json lacks is named; one it has beyond them is not looked at,
-        as the board's own (`made`, `notes`, the base's conditions) are not compared. An object
-        printed as null, as a baseline's propeller may be, has each of its members null."""
+        `outer.inner`. A member results.json lacks is named; with `strict`, so is one it has beyond
+        them, the format's summary having no member of its own, where `experiment` may carry more.
+        An object printed as null, as a baseline's propeller may be, has each of its members null."""
         if board is None:
             for name, expected in reference.items():
                 if isinstance(expected, dict):
-                    self.members(part, None, expected, f"{prefix}{name}.")
+                    self.members(part, None, expected, f"{prefix}{name}.", strict)
                 else:
                     self.add(part, None, prefix + name, None, expected)
             return
@@ -3854,11 +4235,49 @@ class ResultsComparison:
             return
         for name, expected in reference.items():
             if isinstance(expected, dict) and name in board:
-                self.members(part, board[name], expected, f"{prefix}{name}.")
+                self.members(part, board[name], expected, f"{prefix}{name}.", strict)
             elif name not in board:
                 self.add(part, None, prefix + name, None, expected, "disagrees", "results.json lacks this member")
             else:
                 self.add(part, None, prefix + name, board[name], expected)
+        if strict:
+            for name in board:
+                if name not in reference:
+                    self.add(part, None, prefix + name, board[name], None, "disagrees",
+                             "a member the format does not have")
+
+    def codes(self, part, member, board, reference):
+        """**A summary's stops or warnings**: an object of each code's count, in the order the codes
+        first came, against the reference's list of [code, count]; null against none. Each count is
+        a comparison of its own, the order one more, and a code on one side only is named."""
+        if reference is None or board is None or not isinstance(board, dict):
+            if reference is None and board is None:
+                self.add(part, None, member, None, None)
+            elif reference is None:
+                self.add(part, None, member, board, None, "disagrees", "results.json has codes where events.csv has none")
+            elif board is None:
+                self.add(part, None, member, None, dict(reference), "disagrees",
+                         "results.json has none where events.csv has codes")
+            else:
+                self.add(part, None, member, board, dict(reference), "disagrees", "results.json has no such object")
+            return
+        expected = dict(reference)
+        for code, count in reference:
+            if code in board:
+                self.add(part, None, f"{member}.{code}", board[code], count)
+            else:
+                self.add(part, None, f"{member}.{code}", None, count, "disagrees",
+                         "in events.csv, not in results.json")
+        for code in board:
+            if code not in expected:
+                self.add(part, None, f"{member}.{code}", board[code], None, "disagrees",
+                         "in results.json, not in events.csv")
+        order = [code for code in board if code in expected]
+        if order != [code for code, _ in reference if code in board]:
+            self.add(part, None, member, list(board), [code for code, _ in reference], "disagrees",
+                     "its codes are not in the order they first came in events.csv")
+        else:
+            self.add(part, None, f"{member} (order)", list(board), [code for code, _ in reference], "agrees")
 
     def columns(self, part, board_columns, columns):
         """A table's columns, named once when they are not the format's."""
@@ -3866,17 +4285,14 @@ class ResultsComparison:
             self.add(part, None, "columns", board_columns, list(columns), "disagrees",
                      "results.json's columns are not the format's")
 
-    def rows(self, part, board_columns, board_rows, reference_rows, columns, keys, label, table="rows",
-             objects=False, by_speed=False):
+    def rows(self, part, board_columns, board_rows, reference_rows, columns, keys, label, table="rows"):
         """**A table's rows matched by their keys** and, among rows with the same keys, by their
         order: each other column compared, a row on one side only named, and the rows both sides
-        hold in the format's order -- the reference's -- or the first pair out of it named; with
-        `by_speed`, for a table sorted by speed, two rows whose speeds are tied ([`speeds_tied`]) in
-        either order. `board_columns` are results.json's own (checked apart, by [`columns`]): the
-        rows are read by the names it gives. Each row is an array of the table's columns, as the
-        format gives its tables, or with `objects` an object, as it gives the zeros and the flagged
-        rows: a row of the other shape is named. `label(row)` names a row by its members; `table`
-        names the table when results.json has none."""
+        hold in the format's order -- the reference's, the file's -- or the first pair out of it
+        named. `board_columns` are results.json's own (checked apart, by [`columns`]): the rows are
+        read by the names it gives. Each row is an array of the table's columns: a row of another
+        shape is named. `label(row)` names a row by its members; `table` names the table when
+        results.json has none."""
         if not isinstance(board_rows, list):
             self.add(part, None, table, board_rows, None, "disagrees", "results.json has no such table")
             return
@@ -3885,30 +4301,22 @@ class ResultsComparison:
                                                                          for name in board_columns) else []
         board = []
         for cells in board_rows:
-            if objects and isinstance(cells, dict):
-                board.append(cells)
-            elif not objects and isinstance(cells, list) and len(cells) == len(names):
+            if isinstance(cells, list) and len(cells) == len(names):
                 board.append(dict(zip(names, cells)))
-            elif objects:
-                self.add(part, None, "row", cells, None, "disagrees",
-                         "an entry that is not an object, as the format's are")
             else:
                 self.add(part, None, "row", cells, None, "disagrees",
                          f"a row that is not {len(names)} cells, as the table's columns are")
         reference = [dict(zip(columns, cells)) for cells in reference_rows]
         board_keyed = keyed_rows(board, keys)
         reference_keyed = keyed_rows(reference, keys)
-        # The format's order -- dwells, zeros and flagged rows in file order, points by mean speed,
-        # deltas by speed then quantity -- is the reference's: the rows on both sides come in it, a
-        # row on one side only left to the naming below. Each pair of neighbours in results.json in
-        # the reference's order, so that the first pair out of it is the one named.
+        # The rows on both sides in the reference's order, a row on one side only left to the
+        # naming below: each pair of neighbours in results.json in that order, so that the first
+        # pair out of it is the one named.
         shared = [key for key in reference_keyed if key in board_keyed]
         place = {key: position for position, key in enumerate(shared)}
         matched = [key for key in board_keyed if key in place]
         for first, second in zip(matched, matched[1:]):
             if place[first] < place[second]:
-                continue
-            if by_speed and speeds_tied(reference_keyed[first].get("rpm"), reference_keyed[second].get("rpm")):
                 continue
             self.add(part, None, table, None, None, "disagrees",
                      f"its rows are not in the format's order: {label(board_keyed[first])} comes before "
@@ -3930,17 +4338,6 @@ class ResultsComparison:
                          "in results.json, not in the analyzer's reference")
 
 
-def speeds_tied(first, second):
-    """**Whether two of the reference's mean speeds are one but for their sums' last bits**, which
-    Python's compensated `sum` and the board's plain one may round apart, so that the two sides sort
-    the pair either way: as when one quantity's mean speed leaves out a dwell that lacks it, whose
-    speed is the others' mean. Within 1e-9 of the speed, as the comparison of numbers allows for its
-    own arithmetic."""
-    if not isinstance(first, float) or not isinstance(second, float):
-        return False
-    return abs(first - second) <= 1e-9 * max(abs(first), abs(second)) + 1e-12
-
-
 def keyed_rows(rows, keys):
     """**Rows by their keys and occurrence**: (the keys' values..., 1) for the first row with those
     keys, 2 for the second, so that a row repeated on both sides matches its own repetition; each
@@ -3955,22 +4352,13 @@ def keyed_rows(rows, keys):
 
 
 def results_row_label(row):
-    """**A row of results.json named as its window is**: "sweep 1, up leg, point 2 (4000 RPM)" for
-    a dwell, "sweep 1, the zero after" for a zero; its `kind` "dwell" unless it names one. Each
+    """**A row of results.json named as its window is**: "sweep 1, up leg, point 2 (4000 RPM)"; each
     member as either side holds it, a number read as one and anything else left out of the
     arithmetic `window_label` does."""
     target = label_number(row.get("target_rpm"))
     attempt = label_number(row.get("attempt"))
-    kind = row.get("kind") if isinstance(row.get("kind"), str) else "dwell"
-    return window_label(kind, row.get("sweep"), attempt if isinstance(attempt, int) else None, row.get("leg"),
+    return window_label("dwell", row.get("sweep"), attempt if isinstance(attempt, int) else None, row.get("leg"),
                         row.get("index"), target if isinstance(target, (int, float)) else None)
-
-
-def point_label(quantity, row):
-    """A settled point or a delta named by its quantity and target: "thrust_g at 3000 RPM"."""
-    target = label_number(row.get("target_rpm"))
-    shown_target = format_number(target) if isinstance(target, (int, float)) else str(target)
-    return f"{quantity} at {shown_target} RPM"
 
 
 def refuse_constant(name):
@@ -3978,27 +4366,40 @@ def refuse_constant(name):
     raise ValueError(f"{name} is not a JSON number")
 
 
-def check_results(experiment, by_id):
+def codes_equal(board, reference):
+    """**Whether results.json's stops or warnings are the reference's**: the same codes, in the same
+    order, with the same counts; null against none. `reference` is a list of [code, count]."""
+    if reference is None or board is None:
+        return reference is None and board is None
+    if not isinstance(board, dict) or list(board) != [code for code, _ in reference]:
+        return False
+    for code, count in reference:
+        value = board[code]
+        if not is_json_number(value) or decimal.Decimal(value) != count:
+            return False
+    return True
+
+
+def check_results(experiment):
     """**The check of the board's report** (protocol.md, "The report"), when the folder holds
-    results.json: the file read, another `format` refused with a sentence, its base found by its
-    `base.id` among the inputs (`by_id`), and every member compared with [`expected_results`] by
-    [`results_agree`], tables row by row by their keys ([`ResultsComparison`]).
+    results.json: the file read, an earlier firmware's format 1 a note, another format refused with
+    a sentence, and every member compared with [`expected_results`] by [`results_agree`], the dwells
+    row by row by their keys ([`ResultsComparison`]): counts, words and copied numbers equal,
+    worked-out numbers within half a unit in the sixth significant digit printed; the document's
+    members and the summary's by name, in the format's order, the values of `made`, `made_by` and
+    `notes`, the board's own, not compared. `card_bytes`, and the stops and the warnings, agree with
+    the files as they are, or as they were before a run's end added its report's rows to events.csv
+    ([`appended_after_report`]).
 
-    **The base**: `base.id` must be config.json's when `source` is config.json; a `command` base
-    and `found` are taken as given, as the analyzer cannot see the card. A base found on the card
-    that is not among the inputs leaves its kind, name and dry run, its dwells and the deltas not
-    checked, with the reason. `conditions` and `warnings` are the board's own, never compared.
-
-    Returns None without results.json, else a dict: `verdict` (passed, failed, partly checked, or
-    not run when nothing could be compared), `compared`, `disagreements`, `unchecked`,
-    `not_checked` (each reason once), `comparisons` (check.csv's rows), `base` (the id of the base
-    it was compared against, None when none was), `refused` (the sentence, for a file that could not
-    be compared at all) and `refused_part`: "file" for one that could not be read as JSON, a problem
-    with the folder that the problems already name, "format" for another format."""
+    Returns None without results.json, or with one of format 1, which the experiment's notes say;
+    else a dict: `verdict` (passed, failed, or not run when nothing could be compared), `compared`,
+    `disagreements`, `comparisons` (check.csv's rows), `refused` (the sentence, for a file that
+    could not be compared at all) and `refused_part`: "file" for one that could not be read as
+    JSON, a problem with the folder that the problems already name, "format" for another format."""
     if RESULTS_JSON not in experiment.names:
         return None
-    outcome = {"verdict": "not run", "compared": 0, "disagreements": [], "unchecked": 0, "not_checked": [],
-               "comparisons": [], "base": None, "refused": None, "refused_part": None}
+    outcome = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [], "refused": None,
+               "refused_part": None}
     try:
         text = experiment.files.read(RESULTS_JSON).decode("utf-8")
         # Decimals kept as printed, `Decimal("4.37091")`, so that each number's half unit is the one
@@ -4010,117 +4411,94 @@ def check_results(experiment, by_id):
         outcome["refused_part"] = "file"
         return outcome
     named_format = document.get("format") if isinstance(document, dict) else None
+    if named_format == EARLIER_RESULTS_FORMAT:
+        experiment.notes.append(f"results.json: made by an earlier firmware: report id={experiment.id} makes it again")
+        return None
     if named_format != RESULTS_FORMAT:
         shown_format = f"\"{named_format}\"" if isinstance(named_format, str) else "not named"
         outcome["refused"] = (f"results.json's format is {shown_format}, not \"{RESULTS_FORMAT}\": made by another "
                               "firmware, so not compared")
         outcome["refused_part"] = "format"
         return outcome
-    base_part = document.get("base") if isinstance(document.get("base"), dict) else {}
-    base_id = base_part.get("id") if isinstance(base_part.get("id"), str) else None
-    found = base_part.get("found") is True
-    base_experiment = by_id.get(base_id) if found and base_id else None
-    # A base the card held and the analyzer was not given: its parts cannot be compared.
-    absent = f"the base {base_id or '(no id)'} is not among the inputs" if found and base_experiment is None else None
-    # The base compared against: none when results.json found none, or it is not among the inputs.
-    outcome["base"] = base_id if base_experiment is not None else None
-    reference = expected_results(experiment, base_experiment)
+    reference = expected_results(experiment)
     check = ResultsComparison(experiment)
 
-    for part in ("experiment", "head"):
-        if part in document:
-            check.members(part, document[part], reference[part])
-        else:
-            check.add(part, None, part, None, reference[part], "disagrees", "results.json lacks this member")
-    # The base's identity, by the table's rule.
-    source = base_part.get("source")
-    if source == "config.json":
-        check.add("base", None, "id", base_part.get("id"), named_base(experiment))
-    elif source != "command":
-        check.add("base", None, "source", source, "config.json", "disagrees", "neither config.json nor command")
-    for name in ("kind", "name", "dry_run"):
-        if absent:
-            check.not_checked("base", None, name, absent)
-        elif name not in base_part:
-            check.add("base", None, name, None, reference["base"][name], "disagrees", "results.json lacks this member")
-        else:
-            check.add("base", None, name, base_part[name], reference["base"][name])
-
-    def table(part, board_table, reference_rows, columns, keys, label, by_speed=False):
-        """A table of results.json's shape, {"columns": [...], "rows": [...]}, its columns then its rows."""
-        board_table = board_table if isinstance(board_table, dict) else {}
-        check.columns(part, board_table.get("columns"), columns)
-        check.rows(part, board_table.get("columns"), board_table.get("rows"), reference_rows, columns, keys, label,
-                   by_speed=by_speed)
-
-    dwell_keys = ("sweep", "attempt", "leg", "index")
-    if absent:
-        check.not_checked("base.dwells", None, "rows", absent)
+    # The document's members, by name and in the format's order: the board's own, `made`,
+    # `made_by` and `notes`, must be there, though their values are not compared.
+    check.order("document", document, RESULTS_MEMBERS)
+    for name in ("made", "made_by", "notes"):
+        if name not in document:
+            check.add("document", None, name, None, None, "disagrees", "results.json lacks this member")
+    for name in document:
+        if name not in RESULTS_MEMBERS:
+            check.add("document", None, name, document[name], None, "disagrees", "a member the format does not have")
+    if "experiment" in document:
+        check.members("experiment", document["experiment"], reference["experiment"])
     else:
-        table("base.dwells", base_part.get("dwells"), reference["base"]["dwells"]["rows"], DWELL_COLUMNS, dwell_keys,
-              results_row_label)
-    table("dwells", document.get("dwells"), reference["dwells"]["rows"], DWELL_COLUMNS, dwell_keys, results_row_label)
-    # The settled points: a table per quantity under one list of columns.
-    points = document.get("points") if isinstance(document.get("points"), dict) else {}
-    check.columns("points", points.get("columns"), POINT_COLUMNS)
-    for quantity, _ in DELTA_QUANTITIES:
-        check.rows("points", points.get("columns"), points.get(quantity), reference["points"][quantity], POINT_COLUMNS,
-                   ("target_rpm",), lambda row, quantity=quantity: point_label(quantity, row), table=quantity,
-                   by_speed=True)
-    if absent:
-        check.not_checked("deltas", None, "rows", absent)
+        check.add("experiment", None, "experiment", None, reference["experiment"], "disagrees",
+                  "results.json lacks this member")
+    summary = document.get("summary")
+    expected = reference["summary"]
+    if not isinstance(summary, dict):
+        check.add("summary", None, "summary", summary, None, "disagrees", "results.json has no such object")
+        summary = {}
     else:
-        table("deltas", document.get("deltas"), reference["deltas"]["rows"], DELTA_COLUMNS, ("target_rpm", "quantity"),
-              lambda row: point_label(row.get("quantity"), row), by_speed=True)
-    # The zeros and the flagged rows are lists of objects, whose members are their columns.
-    zero_columns = ("sweep", "attempt", "spread_g", "drift")
-    zero_rows = [[entry[name] for name in zero_columns] for entry in reference["zeros"]]
-    check.rows("zeros", list(zero_columns), document.get("zeros"), zero_rows, zero_columns, ("sweep", "attempt"),
-               lambda row: results_row_label(dict(row, kind="zero_after")), table="zeros", objects=True)
-    flag_columns = ("flag", "kind", "sweep", "attempt", "leg", "index", "target_rpm")
-    flag_rows = [[entry[name] for name in flag_columns] for entry in reference["flagged"]]
-    check.rows("flagged", list(flag_columns), document.get("flagged"), flag_rows, flag_columns, flag_columns,
-               lambda row: f"{row.get('flag')}: {results_row_label(row)}", table="flagged", objects=True)
-    # Every member of a flagged row is a key: each one matched is one comparison made, and agrees.
-    flagged = document.get("flagged") if isinstance(document.get("flagged"), list) else []
-    board_flags = keyed_rows([entry for entry in flagged if isinstance(entry, dict)], flag_columns)
-    for key, entry in keyed_rows([dict(zip(flag_columns, cells)) for cells in flag_rows], flag_columns).items():
-        if key in board_flags:
-            check.add("flagged", f"{entry['flag']}: {results_row_label(entry)}", "flag", entry["flag"], entry["flag"])
-    # The room: its counts and list, then each microphone's levels, by position.
-    room = document.get("room") if isinstance(document.get("room"), dict) else {}
-    for name in ("silences", "changed"):
-        if name in room:
-            check.add("room", None, name, room[name], reference["room"][name])
+        check.order("summary", summary, RESULTS_SUMMARY_MEMBERS)
+    for name in summary:
+        if name not in expected:
+            check.add("summary", None, name, summary[name], None, "disagrees", "a member the format does not have")
+    for name in ("duration_s", "points", "flags", "ranges", "best_grams_per_watt", "room"):
+        if name not in summary:
+            check.add("summary", None, name, None, expected[name], "disagrees", "results.json lacks this member")
+        elif isinstance(expected[name], dict):
+            check.members("summary", summary[name], expected[name], f"{name}.", strict=True)
         else:
-            check.add("room", None, name, None, reference["room"][name], "disagrees", "results.json lacks this member")
-    positions = room.get("positions") if isinstance(room.get("positions"), dict) else {}
-    for position, levels in reference["room"]["positions"].items():
-        if position in positions:
-            check.members("room", positions[position], levels, f"positions.{position}.")
+            check.add("summary", None, name, summary[name], expected[name])
+    # What a run's end may have added to events.csv after its report read the files: each
+    # candidate run of last rows, (its first line, its bytes).
+    appended = appended_after_report(experiment)
+    # The folder's bytes: as they are, or less what a run's end added to events.csv after its report.
+    board_bytes = summary.get("card_bytes")
+    counted = expected["card_bytes"]
+    allowed = [counted - added for _, added in appended]
+    verdict, difference, _, reason = results_agree("card_bytes", board_bytes, counted)
+    if verdict == "disagrees" and is_json_number(board_bytes):
+        if decimal.Decimal(board_bytes) in allowed:
+            verdict, reason = "agrees", "the folder's bytes before a run's end added its report's rows to events.csv"
         else:
-            check.add("room", None, f"positions.{position}", None, levels, "disagrees",
-                      "in the analyzer's reference, not in results.json")
-    for position in positions:
-        if position not in reference["room"]["positions"]:
-            check.add("room", None, f"positions.{position}", positions[position], None, "disagrees",
-                      "in results.json, not in the analyzer's reference")
+            reason = "neither the folder's bytes nor those before a run's end added its report's rows to events.csv"
+    check.add("summary", None, "card_bytes", board_bytes, counted, verdict, reason)
+    check.entries[-1]["difference"] = difference
+    # The stops and the warnings: events.csv's as it is, or as it was before a run's end added its
+    # report's rows -- a warning said while the report was written among them. The codes are held
+    # to the count they equal, else to the file as it is, each difference named.
+    for place, name in enumerate(("stops", "warnings")):
+        if name not in summary:
+            check.add("summary", None, name, None, expected[name], "disagrees", "results.json lacks this member")
+            continue
+        held = expected[name]
+        if not codes_equal(summary[name], held):
+            for first, _ in appended:
+                earlier = event_codes(experiment, before=first)[place]
+                if codes_equal(summary[name], earlier):
+                    held = earlier
+                    break
+        check.codes("summary", name, summary[name], held)
+    dwells = document.get("dwells") if isinstance(document.get("dwells"), dict) else {}
+    check.columns("dwells", dwells.get("columns"), DWELL_COLUMNS)
+    check.rows("dwells", dwells.get("columns"), dwells.get("rows"), reference["dwells"]["rows"], DWELL_COLUMNS,
+               ("sweep", "attempt", "leg", "index"), results_row_label)
 
     entries = check.entries
     disagreements = [entry for entry in entries if entry["verdict"] == "disagrees"]
-    compared = [entry for entry in entries if entry["verdict"] in ("agrees", "disagrees")]
-    unchecked = [entry for entry in entries if entry["verdict"] == "not checked"]
     if disagreements:
         verdict = "failed"
-    elif not compared:
+    elif not entries:
         verdict = "not run"
-    elif unchecked:
-        verdict = "partly checked"
     else:
         verdict = "passed"
-    outcome.update({"verdict": verdict, "compared": len(compared), "disagreements": disagreements,
-                    "unchecked": len(unchecked), "comparisons": entries,
-                    "not_checked": sorted(set(f"{entry['quantity']}: {entry['reason']}" for entry in unchecked))})
+    outcome.update({"verdict": verdict, "compared": len(entries), "disagreements": disagreements,
+                    "comparisons": entries})
     return outcome
 
 
@@ -4142,8 +4520,6 @@ def results_value_words(value):
 
 def results_words(entry):
     """**A comparison of results.json in words**, naming its part, row and member."""
-    if entry["verdict"] == "not checked":
-        return f"{entry['where']}: {entry['quantity']} not checked: {entry['reason']}"
     words = (f"{entry['where']}: {entry['quantity']}: results.json {results_value_words(entry['points_csv'])}, the "
              f"analyzer {results_value_words(entry['recomputed'])}")
     if entry["difference"] is not None:
@@ -4169,7 +4545,8 @@ def cell(value):
 
 def results_cell(value):
     """A value of results.json, or of the analyzer's reference, for a CSV cell: a number as
-    results.json printed it, a list or an object (a table row, `stops`) as JSON, else as `cell`."""
+    results.json printed it, a list or an object (a table row, the codes of the stops and the
+    warnings) as JSON, else as `cell`."""
     if isinstance(value, decimal.Decimal):
         return str(value)
     if isinstance(value, (list, dict)):
@@ -4556,7 +4933,7 @@ def experiment_html(experiment, outcome, summary, base_experiment, counter):
         recorded = str(experiment.parameters.get("microphones", "?")).split(",")
     sensors.append("microphones: " + ", ".join(str(position) for position in recorded))
     facts.append(("Sensors", "; ".join(sensors)))
-    # The head's numbers, as results.json's head holds them, from config.json alone.
+    # The head's numbers, the supply and the limits at the experiment's voltage, from config.json alone.
     head = head_numbers(experiment)
     facts.append(("Supply", supply_words(head)))
     facts.append(("Limits at the experiment's voltage", limits_words(head)))
@@ -4749,44 +5126,33 @@ def results_summary_words(results):
         return f"not compared: {results['refused']}"
     words = {"passed": "agrees with the analyzer's reference",
              "failed": f"{len(results['disagreements'])} disagreement(s)",
-             "partly checked": f"partly checked: {results['unchecked']} member(s) could not be checked",
              "not run": "nothing could be compared"}.get(results["verdict"], results["verdict"])
     return f"{words}, {results['compared']} members compared"
 
 
 def results_html(results):
-    """**The board's report, checked**: results.json's verdict, its disagreements and what could
-    not be checked, with why; nothing when the folder holds no results.json."""
+    """**The board's report, checked**: results.json's verdict and its disagreements; nothing when
+    the folder holds no results.json."""
     if results is None:
         return ""
     parts = ["<h3>The board's report</h3>"]
     verdict = results["verdict"]
     compared = results["compared"]
-    against = (f"against the base {escape(results['base'])}" if results.get("base") else "with no base")
     if results.get("refused"):
         parts.append(f"<p class=\"status none\"><strong>Not compared:</strong> {escape(results['refused'])}.</p>")
     elif verdict == "passed":
         parts.append(f"<p class=\"status good\"><span aria-hidden=\"true\">✓</span> <strong>results.json agrees.</strong> "
-                     f"All {compared} of its members compared agree with the analyzer's own functions fed the numbers "
-                     f"points.csv printed, {against}: numbers within half a unit in the sixth significant digit it "
-                     "printed, whole numbers, words and booleans equal, the throttle ceiling within a step.</p>")
+                     f"All {compared} of its members compared agree with the analyzer's own working of the same "
+                     "points.csv, config.json, events.csv and files: counts, words and copied numbers equal, worked-out "
+                     "numbers within half a unit in the sixth significant digit it printed.</p>")
     elif verdict == "failed":
         parts.append(f"<p class=\"status bad\"><span aria-hidden=\"true\">✗</span> <strong>{len(results['disagreements'])} "
-                     f"of {compared} members of results.json disagree</strong> with the analyzer's own functions fed "
-                     f"the numbers points.csv printed, {against}:</p>")
+                     f"of {compared} members of results.json disagree</strong> with the analyzer's own working of the "
+                     "same files:</p>")
         parts.append(list_html([results_words(entry) for entry in results["disagreements"]]))
-    elif verdict == "partly checked":
-        parts.append(f"<p class=\"status partial\"><span aria-hidden=\"true\">◐</span> <strong>results.json partly "
-                     f"checked.</strong> The {compared} members compared agree, {against}, but {results['unchecked']} "
-                     "could not be checked. Why:</p>")
     else:
         parts.append("<p class=\"status none\"><strong>Not run:</strong> no member of results.json could be "
                      "compared.</p>")
-    if results["not_checked"] and verdict != "passed":
-        if verdict == "partly checked":
-            parts.append(list_html(results["not_checked"]))
-        else:
-            parts.append("<p class=\"small\">Not checked: " + escape("; ".join(results["not_checked"])) + ".</p>")
     return "".join(parts)
 
 
@@ -4925,7 +5291,6 @@ def report_html(analysis, summaries):
             # The board's report: its own verdict, a dash when the folder holds no results.json.
             report_words = {"passed": "<span class=\"good\">✓ agrees</span>",
                             "failed": "<span class=\"bad\">✗ disagrees</span>",
-                            "partly checked": "<span class=\"partial\">◐ partly checked</span>",
                             "not run": "not compared"}
             report = report_words.get(summary["results_json"], "—")
             files = ("<span class=\"good\">✓</span>" if not summary["file_problems"]
@@ -5010,12 +5375,12 @@ def main(arguments=None):
     for experiment, outcome in analysis.experiments:
         problems = len(experiment.problems)
         verdict = outcome.get("verdict")
-        # The board's report counts as points.csv does: a disagreement fails, a member not checked
+        # The board's report counts as points.csv does: a disagreement fails, a file not compared
         # leaves the analysis partly checked.
         results = outcome.get("results")
         results_verdict = results["verdict"] if results else None
         failed = failed or problems > 0 or verdict == "failed" or results_verdict == "failed"
-        partly = partly or verdict in ("partly checked", "not run") or results_verdict in ("partly checked", "not run")
+        partly = partly or verdict in ("partly checked", "not run") or results_verdict == "not run"
         if options.quiet:
             continue
         disagreements = len(outcome.get("disagreements", []))
@@ -5053,9 +5418,6 @@ def main(arguments=None):
             print(f"  results.json: {results_summary_words(results)}")
             for entry in results["disagreements"]:
                 print(f"    {results_words(entry)}")
-            if results_verdict == "partly checked":
-                for reason in results["not_checked"]:
-                    print(f"    not checked: {reason}")
         for problem in experiment.problems:
             print(f"  {problem}")
     if not options.quiet:

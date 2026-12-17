@@ -71,9 +71,10 @@
 //! published, and [`changes`] tells it when there is a new one.
 
 use core::ffi::{c_void, CStr};
+use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -118,6 +119,16 @@ pub const MOUNT_POINT: &str = "/card";
 /// The same, as the C string ESP-IDF's calls take. `c"..."` is a literal of
 /// type `&CStr`: the text with its terminating zero byte.
 const MOUNT_POINT_C: &CStr = c"/card";
+
+/// **FatFs's drive for the mounted card**, its number in FatFs's own paths
+/// (`0:/experiments`), for the listings that go round ESP-IDF's VFS
+/// ([`folder_bytes`]); [`NO_DRIVE`] while nothing is mounted. Set and cleared
+/// by the mount and the unmount on the card's thread and read there: an atomic
+/// only so that a `static` may change, as Rust allows no plain mutable one.
+static DRIVE: AtomicU8 = AtomicU8::new(NO_DRIVE);
+
+/// No drive: FatFs's own answer for a card it does not know, 0xFF.
+const NO_DRIVE: u8 = u8::MAX;
 
 /// SDMMC slot 0, the one with the card's IO-MUX pins.
 const SLOT: i32 = sys::SDMMC_HOST_SLOT_0 as i32;
@@ -250,16 +261,18 @@ const PROBE_FILE: &str = "card_probe.tmp";
 /// The card thread's stack: FatFs, the SD driver and the jobs' own work,
 /// the Wi-Fi's start among them (crate::wifi), whose `event` line says how
 /// much of this it left free, and the report (crate::report), the deepest
-/// of them: about 14 KB at its worst, summed from the stack frames this
-/// image's functions set up -- the experiment crate's `results::write`
-/// 6.6 KB of it, a float printed to six exact digits 2.9 KB more, under a
-/// dwell's row -- where 16 KB left too little for an interrupt's saved
-/// registers and what the code may still grow by. 24 KB, internal RAM.
-/// The sum leaves out FatFs's and the SD driver's own frames below a
-/// report's reads and writes: each report's `event` says the least of this
-/// the thread has had free since the boot, which bring-up checks
-/// (bringup.md, "The first baseline").
-const STACK_BYTES: usize = 24 * 1024;
+/// of them: 8,288 bytes at its worst, summed from the stack frames this
+/// image's functions set up, from the thread's start through `report`'s job
+/// -- the experiment crate's `results::write` 3,168 of it, a float printed
+/// to six exact digits 2,432 more, under a dwell's row -- and about 0.6 KB
+/// more for an interrupt's saved registers and the save areas of the
+/// floating-point and the P4's other coprocessors, which leaves some 7 KB of
+/// 16 KB. Internal RAM. The paths through FatFs and the SD driver below a
+/// report's reads and writes, and the parse of its config.json, are
+/// shallower. Each report's `event` says the least of this the thread has had
+/// free since the boot, which bring-up checks (bringup.md, "The first
+/// baseline").
+const STACK_BYTES: usize = 16 * 1024;
 
 // --- what the card is ------------------------------------------------------------
 
@@ -439,6 +452,9 @@ impl Card {
             return self.state;
         }
         self.handle = handle;
+        // SAFETY: `handle` is the structure the mount just gave, registered with
+        // FatFs's disk layer until the unmount; the call only looks it up.
+        DRIVE.store(unsafe { sys::ff_diskio_get_pdrv_card(handle) }, Ordering::Release);
         // The first reading scans the FAT; later ones are FatFs's own count.
         let scan_started = Instant::now();
         let space = read_space();
@@ -468,6 +484,7 @@ impl Card {
         // call unmounts FatFs, shuts slot 0 down (never the host while the
         // C6's slot 1 is in use: "The shared host") and frees the structure,
         // so it is forgotten right after.
+        DRIVE.store(NO_DRIVE, Ordering::Release);
         let result = unsafe { sys::esp_vfs_fat_sdcard_unmount(MOUNT_POINT_C.as_ptr(), self.handle) };
         self.handle = core::ptr::null_mut();
         self.space = None;
@@ -620,6 +637,92 @@ impl Drop for Card {
 /// A path on the card: `path("config.json")` is "/card/config.json".
 pub fn path(relative: &str) -> String {
     format!("{MOUNT_POINT}/{relative}")
+}
+
+/// **The bytes of every file under a folder of the card**, `relative` to its
+/// root, its subfolders' too, each counted when `counted` takes its path inside
+/// the folder, `/` between the parts: the experiment crate's
+/// `results::counted_on_card` for a report's `card_bytes` (crate::report).
+///
+/// **FatFs's own listing of each folder** (`f_readdir`), whose every entry
+/// carries its size, so that a folder is read through once. `std::fs` would
+/// ask ESP-IDF's VFS for each file's size by its path, and FatFs finds a name
+/// by reading its folder from the start: for the thousands of recordings of a
+/// long run, the square of that, minutes of card reads at a run's end, where
+/// this takes one read of each folder's entries. A list of the folders still to
+/// list rather than a call for each, so that no depth of folders deepens the
+/// card thread's stack. On the card's thread, as every card job is: FatFs locks
+/// the volume itself for each call. Why not, in words that name the folder: no
+/// card mounted, or FatFs's error.
+pub fn folder_bytes(relative: &str, counted: fn(&str) -> bool) -> Result<u64, String> {
+    let drive = DRIVE.load(Ordering::Acquire);
+    if drive == NO_DRIVE {
+        return Err(format!("{relative}: no card mounted"));
+    }
+    // FatFs's description of one entry, its name of up to 255 bytes among it:
+    // on the heap, off the card thread's stack, one for the whole walk.
+    let mut entry: Box<sys::FILINFO> = Box::default();
+    let mut total: u64 = 0;
+    // Each folder still to list, by its path inside `relative`, empty for
+    // `relative` itself.
+    let mut pending: Vec<String> = vec![String::new()];
+    // `while let` runs while `pop` answers a folder, the last one pushed.
+    while let Some(inside) = pending.pop() {
+        let listed = match inside.is_empty() {
+            true => relative.to_string(),
+            false => format!("{relative}/{inside}"),
+        };
+        // FatFs's path: the drive's number, a colon, then the path from the
+        // volume's root.
+        let path = match CString::new(format!("{drive}:/{listed}")) {
+            Ok(path) => path,
+            Err(_) => return Err(format!("{listed}: a name holding a zero byte")),
+        };
+        let mut folder = sys::FF_DIR::default();
+        // SAFETY: `folder` is FatFs's structure for an open folder, on this
+        // stack, and `path` a C string alive across the call: FatFs fills the
+        // one and only reads the other.
+        let opened = unsafe { sys::f_opendir(&mut folder, path.as_ptr()) };
+        if opened != sys::FRESULT_FR_OK {
+            return Err(format!("{listed}: FatFs could not open it (error {opened})"));
+        }
+        let mut problem = None;
+        loop {
+            // SAFETY: `folder` is open, and closed below; `entry` is a FILINFO
+            // that FatFs writes whole, its name ended by a zero byte.
+            let read = unsafe { sys::f_readdir(&mut folder, &mut *entry) };
+            if read != sys::FRESULT_FR_OK {
+                problem = Some(format!("{listed}: FatFs could not read it (error {read})"));
+                break;
+            }
+            // An empty name is the folder's end.
+            if entry.fname[0] == 0 {
+                break;
+            }
+            // SAFETY: FatFs ended the name with a zero byte within its 256.
+            let name = unsafe { CStr::from_ptr(entry.fname.as_ptr()) }.to_string_lossy();
+            let named = match inside.is_empty() {
+                true => name.to_string(),
+                false => format!("{inside}/{name}"),
+            };
+            // `fattrib` holds the entry's attributes, a bit each: AM_DIR's
+            // marks a folder, listed in its turn.
+            if (entry.fattrib & sys::AM_DIR as u8) != 0 {
+                pending.push(named);
+                continue;
+            }
+            if counted(&named) {
+                total = total.saturating_add(entry.fsize as u64);
+            }
+        }
+        // SAFETY: the folder opened above, closed once, whatever the listing
+        // found; its answer adds nothing to a listing already read.
+        unsafe { sys::f_closedir(&mut folder) };
+        if let Some(problem) = problem {
+            return Err(problem);
+        }
+    }
+    Ok(total)
 }
 
 // --- ESP-IDF's structures, filled in ---------------------------------------------------

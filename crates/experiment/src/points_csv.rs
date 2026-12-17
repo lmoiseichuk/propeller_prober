@@ -2,9 +2,9 @@
 //!
 //! **points.csv read back** (protocol.md, "The CSV files"), for the board's report (results.rs):
 //! the header's columns by name, then each row's kind, sweep, attempt, leg, index, target, window
-//! and flags, and the eleven numbers the report is made from. The board prints points.csv a row at
-//! a time (record.rs) and keeps none of it in memory; its report reads the file back the same way,
-//! a line at a time, so this module takes one line and answers one row.
+//! and flags, and the numbers the report's summary and its dwells are made from. The board prints
+//! points.csv a row at a time (record.rs) and keeps none of it in memory; its report reads the
+//! file back the same way, a line at a time, so this module takes one line and answers one row.
 //!
 //! **As the host's analyzer reads the file** (tools/analyze.py: `read_csv`, `number`,
 //! `whole_number`, `PointsRow`), so that the board's report and the analyzer's check of it start
@@ -12,12 +12,15 @@
 //!
 //! - **columns are found by name**: their order does not matter, a column the report does not
 //!   read is passed over, and a column named twice is read where it was named last. Every one of
-//!   [`REQUIRED`] must be there, and the error names each one missing. `attempt`, the crate's own
-//!   column, may be missing, as in a file written before it: every row with a sweep is then its
-//!   attempt 1, as is a row whose `attempt` cell is empty;
+//!   [`REQUIRED`] must be there, and the error names each one missing. [`OPTIONAL`]'s may be
+//!   missing, as in a file written before them: `attempt`, the crate's own column, without which
+//!   every row with a sweep is its attempt 1, as is a row whose `attempt` cell is empty;
+//!   `cell_mean`, which the report no longer reads; and `esc_temperature_c`, whose values are then
+//!   none, which the report says in a note;
 //! - **a cell is unquoted by RFC 4180**, as files.rs's `csv_field` quotes one, though the board
 //!   quotes none: a cell that begins with `"` runs to the next lone `"`, a doubled one standing for
-//!   one quote. A row cut short has its missing cells empty;
+//!   one quote. A row cut short has its missing cells empty. The same reading of cells ([`cells`])
+//!   serves events.csv, whose text the board does quote;
 //! - **an empty cell is no value, and so is a number that does not read**, or is not finite, or is
 //!   `-`, a line's "no value": never an error, as a damaged row must not stop the report. A whole
 //!   number may be written as one, `1.0`, as the analyzer reads it;
@@ -33,7 +36,7 @@ use crate::types::{Flag, Flags, Leg, RowKind};
 
 /// **The columns the report reads**, in record.rs's order (protocol.md, "The CSV files"): a
 /// points.csv without one of them cannot give the report's numbers.
-pub const REQUIRED: [&str; 18] = [
+pub const REQUIRED: [&str; 17] = [
     "sweep",
     "leg",
     "index",
@@ -43,7 +46,6 @@ pub const REQUIRED: [&str; 18] = [
     "end_us",
     "flags",
     "thrust_g",
-    "cell_mean",
     "rpm",
     "supply_v",
     "current_a",
@@ -54,10 +56,12 @@ pub const REQUIRED: [&str; 18] = [
     "sound_bottom_dba",
 ];
 
-/// The optional column: a retried sweep's attempt, the crate's own beside protocol.md's.
-const ATTEMPT: &str = "attempt";
+/// **The columns read when they are there**: a retried sweep's attempt, the crate's own beside
+/// protocol.md's; the cell's mean, read as the row's, which the report no longer needs; and the
+/// ESC's temperature, whose range the report gives, and says it cannot when the column is missing.
+pub const OPTIONAL: [&str; 3] = ["attempt", "cell_mean", "esc_temperature_c"];
 
-/// **What each field of a row is**, by its place in [`REQUIRED`], then `attempt`: where
+/// **What each field of a row is**, by its place in [`REQUIRED`], then in [`OPTIONAL`]: where
 /// [`Header`] keeps each field's column, and a row its cell, so that each cell is matched to its
 /// field once, as the row is read.
 const SWEEP: usize = 0;
@@ -69,19 +73,20 @@ const START: usize = 5;
 const END: usize = 6;
 const FLAGS: usize = 7;
 const THRUST: usize = 8;
-const CELL_MEAN: usize = 9;
-const RPM: usize = 10;
-const SUPPLY: usize = 11;
-const CURRENT: usize = 12;
-const POWER: usize = 13;
-const POWER_LESS_IDLE: usize = 14;
-const SOUND_TOP: usize = 15;
-const SOUND_PLANE: usize = 16;
-const SOUND_BOTTOM: usize = 17;
-const ATTEMPT_FIELD: usize = 18;
+const RPM: usize = 9;
+const SUPPLY: usize = 10;
+const CURRENT: usize = 11;
+const POWER: usize = 12;
+const POWER_LESS_IDLE: usize = 13;
+const SOUND_TOP: usize = 14;
+const SOUND_PLANE: usize = 15;
+const SOUND_BOTTOM: usize = 16;
+const ATTEMPT_FIELD: usize = 17;
+const CELL_MEAN: usize = 18;
+const ESC_TEMPERATURE: usize = 19;
 
-/// The fields a row has: [`REQUIRED`]'s and `attempt`.
-const FIELDS: usize = 19;
+/// The fields a row has: [`REQUIRED`]'s and [`OPTIONAL`]'s.
+const FIELDS: usize = 20;
 
 /// **points.csv's header, read**: for each field the report reads, the column it is in.
 ///
@@ -90,7 +95,7 @@ const FIELDS: usize = 19;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     /// **Each field's column**, its place among the header's cells, by the field's place in
-    /// [`REQUIRED`], then [`ATTEMPT_FIELD`]'s, `None` when the file lacks the optional `attempt`.
+    /// [`REQUIRED`], then in [`OPTIONAL`], `None` for an optional column the file lacks.
     /// An array of [`FIELDS`] places whatever the header's width, rather than a list with an entry
     /// for every column: a header padded with thousands of empty columns, as a hand-edited file
     /// may be, holds no more memory than the board's own while the report reads.
@@ -122,7 +127,8 @@ pub struct Row {
     /// cell as printed, `unsettled;dry_run`.
     pub flags: Flags,
     pub flags_text: String,
-    /// The means the report is made from, as points.csv printed them.
+    /// The means the report is made from, as points.csv printed them; `cell_mean` and
+    /// `esc_temperature_c` none in a file without their columns.
     pub thrust_g: Option<f64>,
     pub cell_mean: Option<f64>,
     pub rpm: Option<f64>,
@@ -132,11 +138,13 @@ pub struct Row {
     pub power_less_idle_w: Option<f64>,
     /// Each microphone's level, in dB(A), in `Position::ALL`'s order: top, plane, bottom.
     pub sound_dba: [Option<f64>; 3],
+    /// The ESC's temperature, in °C, from its telemetry.
+    pub esc_temperature_c: Option<f64>,
 }
 
 impl Header {
     /// **The header from points.csv's first line**: each column by its name, trimmed; an error
-    /// naming every one of [`REQUIRED`] the line lacks, `points.csv lacks the columns cell_mean,
+    /// naming every one of [`REQUIRED`] the line lacks, `points.csv lacks the columns thrust_g,
     /// rpm`.
     pub fn read(line: &str) -> Result<Header, String> {
         // `[None; FIELDS]` is an array of FIELDS copies of `None`: no field found yet.
@@ -219,7 +227,17 @@ impl Header {
                 number(text(&cells, SOUND_PLANE)),
                 number(text(&cells, SOUND_BOTTOM)),
             ],
+            esc_temperature_c: number(text(&cells, ESC_TEMPERATURE)),
         })
+    }
+
+    /// **Whether the file has a column**, one of [`REQUIRED`]'s, which every header read has, or
+    /// of [`OPTIONAL`]'s, which it may lack; `false` for a name the report does not read.
+    pub fn has_column(&self, name: &str) -> bool {
+        match field_of(name) {
+            Some(field) => self.columns[field].is_some(),
+            None => false,
+        }
     }
 
     /// **The field read from the header's column at `place`**, if any: a search of the
@@ -278,14 +296,17 @@ pub fn is_blank(line: &str) -> bool {
     true
 }
 
-/// The field a header's name stands for, if the report reads it.
+/// The field a header's name stands for, if the report reads it: a search of the two lists, kept
+/// as `for` loops.
 fn field_of(name: &str) -> Option<usize> {
-    if name == ATTEMPT {
-        return Some(ATTEMPT_FIELD);
-    }
     for (field, required) in REQUIRED.iter().enumerate() {
         if name == *required {
             return Some(field);
+        }
+    }
+    for (place, optional) in OPTIONAL.iter().enumerate() {
+        if name == *optional {
+            return Some(REQUIRED.len() + place);
         }
     }
     None
@@ -344,10 +365,17 @@ fn flags_of(text: &str) -> Flags {
     flags
 }
 
+/// **A line's cells, one at a time** ([`Cells`]): points.csv's, and events.csv's for the report's
+/// stops and warnings, read by the one rule.
+pub fn cells(line: &str) -> Cells<'_> {
+    Cells::new(line)
+}
+
 /// **A line's cells, one at a time**, unquoted by RFC 4180: an *iterator*, so that a row is read
-/// without a list of its cells being made. `'a` is the line's lifetime: a cell that needed no
-/// unquoting is lent straight from the line.
-struct Cells<'a> {
+/// without a list of its cells being made. Each item is a cell, borrowed or owned (`Cow`), or why
+/// the line cannot be read: a quoted cell that runs past its end. `'a` is the line's lifetime: a
+/// cell that needed no unquoting is lent straight from the line.
+pub struct Cells<'a> {
     /// What is left of the line after the cells handed out.
     rest: &'a str,
     /// Set once the last cell is handed out: a line always has at least one, empty or not.

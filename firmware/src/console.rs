@@ -48,8 +48,6 @@ use std::time::Instant;
 // (crates/experiment's axes.rs), named by the `config` warning that says so.
 use experiment::axes::FIXED_AXES;
 use experiment::members;
-// Which base `report` writes against: config.json's, one named, or none.
-use experiment::results::Base;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
@@ -115,10 +113,9 @@ const USB_ONLY: [&str; 8] = ["arm", "disarm", "speed", "throttle", "record", "ze
 /// watch's four rules, as the experiment crate's `WatchRule` words them.
 const TRIP_USAGE: &str = "rule=<watch_thrust|watch_power|watch_sound|watch_speed>";
 
-/// **`report`'s arguments**, for `help` and its `syntax` error: the
-/// experiment, and the base when not the one its config.json names, `-` for
-/// none.
-const REPORT_USAGE: &str = "id=<id> [base=<id>|-]";
+/// **`report`'s argument**, for `help` and its `syntax` error: the
+/// experiment, and nothing else -- no base, as the report reads none.
+const REPORT_USAGE: &str = "id=<id>";
 
 /// The words of `experiment_running`, the refusal of a command an
 /// experiment's run does not let through: a client's, or BOOT's hold.
@@ -2076,7 +2073,7 @@ static COMMANDS: [Command<Stand>; 31] = [
     command(
         "report",
         REPORT_USAGE,
-        "an experiment's results.json written again from its points.csv and config.json, against the base its config.json names, another, or none",
+        "an experiment's results.json written again, the run's summary and every dwell, from its points.csv, config.json and events.csv",
         report_command,
     ),
     command("clients", "", "the live clients", clients),
@@ -3262,30 +3259,28 @@ fn trip(stand: &mut Stand, rest: &str) {
     stand.sequencer.trip(rule);
 }
 
-/// **`report id=<id> [base=<id>|-]`** (protocol.md, "Commands", "The
-/// report"): an experiment's results.json written again, on the card's
-/// thread, from its points.csv and config.json (crate::report), against the
-/// base its config.json names, the one named, or none for `-`. Outside an
-/// experiment only ([`refused_in_an_experiment`]). Refused in this order:
-/// anything but `id=` and an optional `base=`, `syntax`; an id that is not an
-/// experiment's, or a base that is neither one nor `-`, or the experiment
-/// itself in any case of its letters, `bad_argument`; the card busy, a
-/// download from it, or less internal RAM free than a report may take,
-/// `busy`; no card mounted, `no_card`. Then the job is sent, and answers when
-/// it has written the file, or why not.
+/// **`report id=<id>`** (protocol.md, "Commands", "The report"): an
+/// experiment's results.json written again, on the card's thread, from its
+/// points.csv, config.json and events.csv and the size of its folder
+/// (crate::report): the run's summary and every dwell, and no base, which the
+/// report reads none of. Outside an experiment only
+/// ([`refused_in_an_experiment`]). Refused in this order: anything but `id=`,
+/// `base=` among it, `syntax`; an id that is not an experiment's,
+/// `bad_argument`; the card busy, a download from it, or less internal RAM
+/// free than a report may take, `busy`; no card mounted, `no_card`. Then the
+/// job is sent, and answers when it has written the file, or why not.
 fn report_command(stand: &mut Stand, rest: &str) {
-    // Exactly `id=`, and `base=` once if at all, in either order: a slice
-    // pattern names each list it takes, `[("id", id)]` one pair whose key is
-    // `id`, and `|` joins the patterns of one arm, which bind the same names.
+    // Exactly `id=`: a slice pattern names the one list it takes, `[("id",
+    // id)]`, one pair whose key is `id`; any other field, `base=` an earlier
+    // firmware took among them, is a syntax error like a word it never knew.
     let asked = match lines::fields(rest) {
         Some(fields) => match fields.as_slice() {
-            [("id", id)] => Some((*id, None)),
-            [("id", id), ("base", base)] | [("base", base), ("id", id)] => Some((*id, Some(*base))),
+            [("id", id)] => Some(*id),
             _ => None,
         },
         None => None,
     };
-    let Some((id, base_word)) = asked else {
+    let Some(id) = asked else {
         lines::error("report", "syntax", &format!("report {REPORT_USAGE}"));
         return;
     };
@@ -3295,21 +3290,6 @@ fn report_command(stand: &mut Stand, rest: &str) {
         lines::error("report", "bad_argument", &format!("{id} is not an experiment's id: <YYYY-MM-DD>_<HHMM>_<name>"));
         return;
     }
-    let base = match base_word {
-        None => Base::Recorded,
-        Some("-") => Base::None,
-        // Its own id in other letters too: the card's FAT tells no case apart,
-        // so `..._P08A` would open the experiment's own folder.
-        Some(base) if base.eq_ignore_ascii_case(id) => {
-            lines::error("report", "bad_argument", "an experiment is not its own base: base=- reports against none");
-            return;
-        }
-        Some(base) if experiment::files::is_experiment_id(base) => Base::Named(base.to_string()),
-        Some(base) => {
-            lines::error("report", "bad_argument", &format!("{base} is not an experiment's id, nor - for no base"));
-            return;
-        }
-    };
     if let Some(why) = card_busy(stand) {
         lines::error("report", "busy", why);
         return;
@@ -3347,7 +3327,7 @@ fn report_command(stand: &mut Stand, rest: &str) {
     // the card's thread never runs it, so that the flag cannot stay up.
     let reporting = Reporting;
     send_card_job(stand, "report", "no_card", move |card| {
-        report_on_card(card, &id, &base, made);
+        report_on_card(card, &id, made);
         // Down only now, after the job's last line: an experiment started
         // from here on opens a tap that no line of this report reaches.
         drop(reporting);
@@ -3373,7 +3353,7 @@ impl Drop for Reporting {
 /// event reaches no events.csv: `report` runs outside an experiment, so no
 /// folder is open, and a rebuilt report's times belong to no run of the
 /// experiment's.
-fn report_on_card(card: &mut Card, id: &str, base: &Base, made: Option<String>) {
+fn report_on_card(card: &mut Card, id: &str, made: Option<String>) {
     // An eject queued before this job may have unmounted the card since the
     // command was answered.
     if !card.mounted() {
@@ -3387,7 +3367,7 @@ fn report_on_card(card: &mut Card, id: &str, base: &Base, made: Option<String>) 
         return;
     }
     let started = Instant::now();
-    let outcome = report::write(id, base, made, env!("FIRMWARE_VERSION"));
+    let outcome = report::write(id, made, env!("FIRMWARE_VERSION"));
     let duration_ms = started.elapsed().as_millis();
     web::release_card();
     // The least the card's thread has had free of its stack, the report's

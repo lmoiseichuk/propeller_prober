@@ -2,12 +2,14 @@
 //!
 //! **points.csv read back** (src/points_csv.rs; protocol.md, "The CSV files"), as the board's
 //! report reads it and the host's analyzer does: the header's columns by name, whatever their
-//! order, a missing one named; the `attempt` column optional, every row with a sweep its attempt
-//! 1 without it; a row printed by record.rs read back to the values it was printed from; a cell
-//! quoted by RFC 4180, an empty cell, a word where a number should be, a row cut short; and a line
-//! of nothing but commas, blank.
+//! order, a missing one named; the optional columns -- `attempt`, every row with a sweep its
+//! attempt 1 without it, `cell_mean` and `esc_temperature_c`, none without them; a row printed by
+//! record.rs read back to the values it was printed from; a cell quoted by RFC 4180, an empty cell,
+//! a word where a number should be, a row cut short; a line of nothing but commas, blank; and the
+//! cells of an events.csv row, read by the same rule.
 
 use experiment::points_csv::{self, Header, Row};
+use experiment::results;
 use experiment::{
     Excursions, Flag, Flags, Leg, Means, Point, PointsRow, RowKind, Window, WindowKind,
 };
@@ -41,6 +43,7 @@ fn a_dwells_row() -> PointsRow {
             sound_top_dba: Some(68.5),
             sound_plane_dba: None,
             sound_bottom_dba: Some(66.9),
+            esc_temperature_c: Some(41.5),
             ..Means::default()
         },
         watch: Excursions::default(),
@@ -92,6 +95,7 @@ fn a_row_the_board_printed_reads_back() {
     assert_eq!(row.power_w, Some(3.01929));
     assert_eq!(row.power_less_idle_w, Some(2.55108));
     assert_eq!(row.sound_dba, [Some(68.5), None, Some(66.9)]);
+    assert_eq!(row.esc_temperature_c, Some(41.5));
 }
 
 /// **A zero's row and a silence's**: no leg, index or target; a silence no sweep and so no attempt.
@@ -116,7 +120,7 @@ fn a_zeros_row_and_a_silences() {
 }
 
 /// **The header's names**: the columns found by name in any order, others passed over, the
-/// required ones protocol.md's and record.rs's.
+/// required and the optional ones protocol.md's and record.rs's.
 #[test]
 fn the_header_is_read_by_name() {
     assert_eq!(
@@ -131,7 +135,6 @@ fn the_header_is_read_by_name() {
             "end_us",
             "flags",
             "thrust_g",
-            "cell_mean",
             "rpm",
             "supply_v",
             "current_a",
@@ -142,9 +145,16 @@ fn the_header_is_read_by_name() {
             "sound_bottom_dba",
         ]
     );
-    // Every required column is one record.rs prints.
-    for name in points_csv::REQUIRED {
-        assert!(PointsRow::COLUMNS.contains(&name), "{name}");
+    assert_eq!(
+        points_csv::OPTIONAL,
+        ["attempt", "cell_mean", "esc_temperature_c"]
+    );
+    // Every column read is one record.rs prints.
+    for name in points_csv::REQUIRED
+        .iter()
+        .chain(points_csv::OPTIONAL.iter())
+    {
+        assert!(PointsRow::COLUMNS.contains(name), "{name}");
     }
     // The columns turned round, one the report does not read among them, and spaces around a name.
     let mut names: Vec<&str> = points_csv::REQUIRED.to_vec();
@@ -191,8 +201,11 @@ fn a_name_given_twice_and_a_padded_header() {
     assert_eq!(row.rpm, Some(4321.0));
     assert_eq!(row.target_rpm, Some(8500.0));
     let printed = PointsRow::csv_header();
-    let padded = format!("{printed}{}", ",".repeat(4096 - printed.len()));
-    assert_eq!(padded.len(), 4096);
+    let padded = format!(
+        "{printed}{}",
+        ",".repeat(results::LONGEST_ROW - printed.len())
+    );
+    assert_eq!(padded.len(), results::LONGEST_ROW);
     let header = match Header::read(&padded) {
         Ok(header) => header,
         Err(why) => panic!("{why}"),
@@ -215,8 +228,8 @@ fn a_missing_column_is_named() {
         kept.join(",")
     };
     assert_eq!(
-        Header::read(&without(&["cell_mean"])),
-        Err("points.csv lacks the column cell_mean".to_string())
+        Header::read(&without(&["rpm"])),
+        Err("points.csv lacks the column rpm".to_string())
     );
     assert_eq!(
         Header::read(&without(&["sound_bottom_dba", "kind", "flags"])),
@@ -236,8 +249,63 @@ fn a_missing_column_is_named() {
         ),
         Ok(_) => panic!("an empty header read"),
     }
-    // `attempt` is the crate's own, never required.
-    assert!(Header::read(&without(&["attempt"])).is_ok());
+    // The optional columns, never required: the file has them or not, which the header says;
+    // their cells are then none.
+    let header = match Header::read(&without(&["attempt", "cell_mean", "esc_temperature_c"])) {
+        Ok(header) => header,
+        Err(why) => panic!("{why}"),
+    };
+    for name in points_csv::OPTIONAL {
+        assert!(!header.has_column(name), "{name}");
+        assert!(the_boards_header().has_column(name), "{name}");
+    }
+    for name in points_csv::REQUIRED {
+        assert!(header.has_column(name), "{name}");
+    }
+    assert!(!header.has_column("wake_pa"));
+    let mut cells: Vec<&str> = Vec::new();
+    let printed = a_dwells_row().csv_row();
+    for (place, cell) in printed.split(',').enumerate() {
+        if !["attempt", "cell_mean", "esc_temperature_c"].contains(&PointsRow::COLUMNS[place]) {
+            cells.push(cell);
+        }
+    }
+    let row = read(&header, &cells.join(","));
+    assert_eq!(
+        (row.attempt, row.cell_mean, row.esc_temperature_c),
+        (Some(1), None, None)
+    );
+    assert_eq!(row.rpm, Some(8502.4));
+}
+
+/// **A line's cells, by the rule a row's are read with**, an events.csv row's among them: a text
+/// quoted for its commas and its quotes, a cell missing at the end, and a quote that never closes.
+#[test]
+fn a_lines_cells() {
+    let cells = |line: &str| -> Vec<Result<String, String>> {
+        let mut cells = Vec::new();
+        for cell in points_csv::cells(line) {
+            cells.push(match cell {
+                Ok(cell) => Ok(cell.to_string()),
+                Err(why) => Err(why),
+            });
+        }
+        cells
+    };
+    assert_eq!(
+        cells("12,,warning,\"warning code=x text=a, \"\"b\"\"\""),
+        [
+            Ok("12".to_string()),
+            Ok(String::new()),
+            Ok("warning".to_string()),
+            Ok("warning code=x text=a, \"b\"".to_string())
+        ]
+    );
+    assert_eq!(cells(""), [Ok(String::new())]);
+    assert_eq!(cells("a,"), [Ok("a".to_string()), Ok(String::new())]);
+    let unclosed = cells("1,\"open");
+    assert_eq!(unclosed.len(), 2);
+    assert!(unclosed[1].is_err());
 }
 
 /// **A row the board printed, without its second cell**, the attempt: as a file written before
@@ -357,9 +425,12 @@ fn a_blank_line_holds_nothing_but_commas_and_spaces() {
 /// **points_csv.rs's interface, held still** (tests/types.rs says how).
 #[test]
 fn points_csv_keeps_its_signatures() {
-    let _: [&str; 18] = points_csv::REQUIRED;
+    let _: [&str; 17] = points_csv::REQUIRED;
+    let _: [&str; 3] = points_csv::OPTIONAL;
     let _: fn(&str) -> Result<Header, String> = Header::read;
     let _: fn(&Header, &str) -> Result<Row, String> = Header::row;
+    let _: fn(&Header, &str) -> bool = Header::has_column;
+    let _: fn(&str) -> points_csv::Cells<'_> = points_csv::cells;
     let _: fn(&Row) -> Option<(i64, i64)> = Row::window;
     let _: fn(&Row) -> Option<f64> = Row::middle_us;
     let _: fn(&str) -> bool = points_csv::is_blank;
@@ -383,5 +454,6 @@ fn points_csv_keeps_its_signatures() {
         power_w: None::<f64>,
         power_less_idle_w: None::<f64>,
         sound_dba: [None::<f64>; 3],
+        esc_temperature_c: None::<f64>,
     };
 }

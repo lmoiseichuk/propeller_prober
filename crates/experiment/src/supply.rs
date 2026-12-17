@@ -411,7 +411,7 @@ const THROTTLE_FULL_SCALE: u32 = 1999;
 /// **The speed cap an arming sets**, `speed_cap_rpm`, from the one the sequence orders -- the
 /// experiment's top × 1.03 (sequence.rs, `SPEED_CAP_SHARE`): rounded up to a whole RPM, never down,
 /// or the top's own target would be refused as above the cap, and never below 0. motor.rs sets the
-/// cap so at each arming, and the report's head works the throttle ceiling from it.
+/// cap so at each arming, and the host analyzer's head works the throttle ceiling from it.
 ///
 /// `max(0.0)` answers 0 for a negative cap, and for one that is not a number, as `max` takes the
 /// number when one of the two is not; `as u32` turns the float into a whole number, saturating, so
@@ -445,7 +445,7 @@ pub fn throttle_ceiling(speed_cap_rpm: f32, throttle_margin: f32, kv: f32, volts
 /// table's smallest whole number, the safe one for a voltage near no setting, a charger the label
 /// does not describe; `None` when it holds none, and the parameter keeps its own, 3,000 mA by
 /// default. The firmware's config.rs asks it at the setting the voltage at rest is near
-/// ([`matching_setting`]), and the report at the experiment's `supply.setting_v`.
+/// ([`matching_setting`]), and the host analyzer's head at the experiment's `supply.setting_v`.
 ///
 /// A whole number is a JSON number whose text `parse::<u32>` reads: `3000`, never `3000.0` or
 /// `-1`.

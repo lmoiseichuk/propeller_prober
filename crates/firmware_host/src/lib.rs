@@ -67,7 +67,8 @@ pub mod boot_button;
 #[path = "../../../firmware/src/report.rs"]
 pub mod report;
 
-/// **The firmware's drivers, as far as config.rs reaches into them**: the card's paths alone.
+/// **The firmware's drivers, as far as config.rs and report.rs reach into them**: the card's paths,
+/// and the bytes of a folder of it.
 pub mod drivers {
     /// **The card, stood in for by a folder**: where the firmware's card.rs answers a file's path
     /// on the microSD card, mounted at `/card`, [`path`](card::path) answers it in a folder of the
@@ -166,6 +167,14 @@ pub mod drivers {
                 Some(folder) => format!("{}/{relative}", folder.display()),
                 None => panic!("no TestCard held: card::path({relative}) has no card to answer on"),
             })
+        }
+
+        /// **The bytes of every file under a folder of the card**, `relative` to its root, those
+        /// `counted` takes, as the firmware's `card::folder_bytes` counts them through FatFs's
+        /// own listing: here the experiment crate's count of a folder on the desktop,
+        /// `results::folder_bytes`, by the same rule of what counts, on this thread's card.
+        pub fn folder_bytes(relative: &str, counted: fn(&str) -> bool) -> Result<u64, String> {
+            experiment::results::folder_bytes(Path::new(&path(relative)), counted)
         }
     }
 }

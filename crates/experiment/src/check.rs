@@ -400,7 +400,7 @@ pub fn limits(setup: &Setup, parameters: &RunParameters, board: &Board) -> Limit
 
 /// **The thrusts at which the range rule turns an up leg and the force stop stops the motor**,
 /// lifting and pushing, each `None` where it cannot be known: [`Limits`]' four, which the setup
-/// page shows and the report's head gives.
+/// page shows and the host analyzer's head gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThrustLimits {
     pub range_thrust_g: Option<f64>,
@@ -437,11 +437,11 @@ pub fn thrust_limits(parameters: &RunParameters, weighed_mass_g: Option<f32>) ->
     )
 }
 
-/// **The four thrusts from `f64` numbers**, for the board's report, which reads each parameter
-/// from config.json's text as an `f64` (results.rs), any of them possibly missing: a rule without
-/// its percentage, the rating or the moving mass has neither of its thrusts. The share of the
-/// rating is multiplied before it is divided, as turning.rs works the range rule's load, so that
-/// the defaults' 90 % of 100 g is exactly 90 g; the two forms differ only by the `f32` rounding of
+/// **The four thrusts from `f64` numbers**, as config.json's text gives each parameter, any of
+/// them possibly missing, the form the host analyzer's head follows: a rule without its
+/// percentage, the rating or the moving mass has neither of its thrusts. The share of the rating
+/// is multiplied before it is divided, as turning.rs works the range rule's load, so that the
+/// defaults' 90 % of 100 g is exactly 90 g; the two forms differ only by the `f32` rounding of
 /// their inputs.
 pub fn thrust_limits_f64(
     range_percent: Option<f64>,
@@ -843,8 +843,8 @@ fn down_leg_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
 }
 
 /// **A base whose conditions differ from today's**: each condition a warning of its own, so that
-/// the page marks it; compared only where both are known, by [`differing_conditions`], the rule
-/// the board's report shares. While the board still reads them, a note says so; when it could not
+/// the page marks it; compared only where both are known, by [`differing_conditions`]. While the
+/// board still reads them, a note says so; when it could not
 /// read them, a warning says why, and nothing is compared.
 fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
     // The draft names a base and the board holds its read: both, or nothing to say.
@@ -890,9 +890,9 @@ fn base_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
 /// its RPM range when they are not the same. A condition either side does not know is never a
 /// difference.
 ///
-/// **One rule for the setup's check and the board's report**: the check sets today's conditions
-/// against the base's and words each code, saying "today"; the report sets a past experiment's
-/// against its base's and keeps the codes alone, which its page words with the two values.
+/// **The rule of the setup's check**, apart from its words: the check sets today's conditions
+/// against the base's and words each code, saying "today"; any other caller may set a past
+/// experiment's against its base's and keep the codes alone.
 pub fn differing_conditions(experiment: &Conditions, base: &Conditions) -> Vec<&'static str> {
     let mut codes = Vec::new();
     if let (Some(experiment_ms), Some(base_ms)) = (experiment.date_unix_ms, base.date_unix_ms) {

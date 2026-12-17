@@ -16,9 +16,11 @@
 //!
 //! The reader is strict RFC 8259 -- no comments, no comma before a closing bracket -- and bounded
 //! whatever the bytes: at most [`MOST_VALUES`] values, [`DEEPEST`] levels deep; a mistake is
-//! answered with its line and column. The writer indents by two spaces, keeps an object or a list
-//! on one line when it fits in [`LINE_WIDTH`], writes plain ASCII with every other character
-//! escaped, and ends the file with a newline.
+//! answered with its line and column. [`parse_members`] reads a file by the same rules but keeps
+//! only its top-level members of some names, for the board's report, which may not hold a large
+//! file's whole tree. The writer indents by two spaces, keeps an object or a list on one line when
+//! it fits in [`LINE_WIDTH`], writes plain ASCII with every other character escaped, and ends the
+//! file with a newline.
 //!
 //! **An experiment's config.json** holds the device's keys with the values it ran with, then the
 //! members protocol.md's table adds -- `kind`, `id`, `name`, `state`, `firmware`, `description`,
@@ -200,6 +202,37 @@ pub fn parse(text: &str) -> Result<Json, String> {
     }
 }
 
+/// **A text's top-level object, its members of the names given alone**: read as [`parse`] reads
+/// the whole text -- the same grammar, the same bounds on the values and the depth, the same
+/// mistake at the same place, each value counted -- but every member of another name, and every
+/// value inside it, read through and dropped as it goes, its strings never copied. `Ok(None)` for
+/// a text that is one JSON value but not an object. A name given twice keeps its last value, as
+/// [`parse`] keeps it.
+///
+/// **At most `most_kept` values kept**, counted as [`parse`] counts them -- an object's and a
+/// list's own among them, a name given twice each time -- each kept member read through first,
+/// copying nothing, and refused at its start, `kept members hold more than <n> values`, before any
+/// of it is copied. The one way [`parse`] and this reader differ.
+///
+/// **Why**: the board's report reads a few members of an experiment's config.json
+/// (results.rs, `read_facts`), whose device members can make it 16 KB; parsed whole, such a
+/// file's tree is several times its text, more internal RAM than a report may take beside the
+/// Wi-Fi. Read this way, it holds the text and the members kept, a few hundred bytes, and never
+/// more than `most_kept` values of them, whatever a hand has put in the file.
+pub fn parse_members(
+    text: &str,
+    names: &[&str],
+    most_kept: usize,
+) -> Result<Option<Vec<(String, Json)>>, String> {
+    let mut reader = Reader::new(text);
+    let members = reader.top_members(names, most_kept)?;
+    reader.skip_space();
+    match reader.peek() {
+        None => Ok(members),
+        Some(_) => Err(reader.fail("more text after the value that should end the file")),
+    }
+}
+
 /// Whether a text is one JSON number, such as `-12.5e3`.
 pub fn is_number(text: &str) -> bool {
     let mut reader = Reader::new(text);
@@ -286,13 +319,10 @@ impl<'a> Reader<'a> {
     }
 
     fn value(&mut self) -> Result<Json, String> {
-        self.values += 1;
-        if self.values > MOST_VALUES {
-            return Err(self.fail("too many values for a config.json"));
-        }
+        self.count_value()?;
         self.skip_space();
         match self.peek() {
-            Some(b'{') => self.object(),
+            Some(b'{') => Ok(Json::Object(self.object(None)?)),
             Some(b'[') => self.array(),
             Some(b'"') => Ok(Json::Text(self.string()?)),
             Some(b't') => self.literal("true", Json::Bool(true)),
@@ -304,6 +334,34 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// **One more value**, refused past [`MOST_VALUES`]: every value counts, kept or read through,
+    /// an object's and a list's own among them, so that both readings refuse the same text.
+    fn count_value(&mut self) -> Result<(), String> {
+        self.values += 1;
+        match self.values > MOST_VALUES {
+            true => Err(self.fail("too many values for a config.json")),
+            false => Ok(()),
+        }
+    }
+
+    /// **The top value, for [`parse_members`]**: an object's members of `names` alone, every other
+    /// member read through; any other value read through, and `None`. The top value is the first
+    /// counted, so it is counted here after the space before it, where [`Reader::value`] counts it
+    /// before: the first of all is never past the most.
+    fn top_members(
+        &mut self,
+        names: &[&str],
+        most_kept: usize,
+    ) -> Result<Option<Vec<(String, Json)>>, String> {
+        self.skip_space();
+        if self.peek() != Some(b'{') {
+            self.skip_value()?;
+            return Ok(None);
+        }
+        self.count_value()?;
+        Ok(Some(self.object(Some((names, most_kept)))?))
+    }
+
     /// One level deeper, refused past [`DEEPEST`].
     fn enter(&mut self) -> Result<(), String> {
         self.depth += 1;
@@ -313,16 +371,21 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn object(&mut self) -> Result<Json, String> {
+    /// **An object's members**, the reader on its `{`: every member, or with `only`, the members
+    /// of those names alone, at most so many values of them ([`parse_members`]), each other
+    /// member's value read through and dropped.
+    fn object(&mut self, only: Option<(&[&str], usize)>) -> Result<Vec<(String, Json)>, String> {
         self.enter()?;
         // The `{`.
         self.at += 1;
         let mut members: Vec<(String, Json)> = Vec::new();
+        // The values kept so far, against `only`'s bound.
+        let mut kept_values = 0;
         self.skip_space();
         if self.peek() == Some(b'}') {
             self.at += 1;
             self.depth -= 1;
-            return Ok(Json::Object(members));
+            return Ok(members);
         }
         loop {
             self.skip_space();
@@ -335,12 +398,42 @@ impl<'a> Reader<'a> {
                 return Err(self.fail("expected ':' after a member's name"));
             }
             self.at += 1;
-            let value = self.value()?;
-            // A name given twice: the last value counts, in the first one's place, as most JSON
-            // readers do.
-            match position(&members, &key) {
-                Some(index) => members[index].1 = value,
-                None => members.push((key, value)),
+            // `contains` takes a reference to an item of the list, a `&&str` here.
+            let kept = match only {
+                None => true,
+                Some((names, most_kept)) => {
+                    let is_kept = names.contains(&key.as_str());
+                    if is_kept {
+                        // Read through first, copying nothing, to count the member's values;
+                        // then back to exactly where the reading through began, before any space,
+                        // as `value` counts a value before it passes the space: a member past
+                        // the bound is refused at its first character, and any other is read
+                        // again below, this time kept. A mistake inside it is found by the
+                        // reading through, the same words at the same place.
+                        let (start, values_before) = (self.at, self.values);
+                        self.skip_value()?;
+                        kept_values += self.values - values_before;
+                        self.at = start;
+                        self.values = values_before;
+                        if kept_values > most_kept {
+                            self.skip_space();
+                            let words = format!("kept members hold more than {most_kept} values");
+                            return Err(self.fail(&words));
+                        }
+                    }
+                    is_kept
+                }
+            };
+            if kept {
+                let value = self.value()?;
+                // A name given twice: the last value counts, in the first one's place, as most
+                // JSON readers do.
+                match position(&members, &key) {
+                    Some(index) => members[index].1 = value,
+                    None => members.push((key, value)),
+                }
+            } else {
+                self.skip_value()?;
             }
             self.skip_space();
             match self.peek() {
@@ -353,7 +446,7 @@ impl<'a> Reader<'a> {
             }
         }
         self.depth -= 1;
-        Ok(Json::Object(members))
+        Ok(members)
     }
 
     fn array(&mut self) -> Result<Json, String> {
@@ -388,27 +481,14 @@ impl<'a> Reader<'a> {
         self.at += 1;
         let mut text: Vec<u8> = Vec::new();
         loop {
-            let byte = match self.peek() {
-                Some(byte) => byte,
-                None => return Err(self.fail("a string runs to the end of the text")),
-            };
-            match byte {
-                b'"' => {
-                    self.at += 1;
-                    break;
-                }
-                b'\\' => {
-                    self.at += 1;
-                    self.escape(&mut text)?;
-                }
-                0x00..=0x1F => {
-                    return Err(self.fail(
-                        "a control character in a string: write it as an escape, such as \\n",
-                    ))
-                }
-                _ => {
-                    text.push(byte);
-                    self.at += 1;
+            match self.string_step()? {
+                StringStep::End => break,
+                StringStep::Byte(byte) => text.push(byte),
+                StringStep::Character(character) => {
+                    // A char is up to four bytes in UTF-8; `encode_utf8` writes them into the
+                    // array and answers the part used.
+                    let mut buffer = [0u8; 4];
+                    text.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
                 }
             }
         }
@@ -420,33 +500,54 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The escape after a backslash, added to `text` as UTF-8.
-    fn escape(&mut self, text: &mut Vec<u8>) -> Result<(), String> {
+    /// **One step through a string**, its opening quote passed: a byte copied as it is, a
+    /// character an escape gives, or the closing quote, each taken; a mistake at its place.
+    fn string_step(&mut self) -> Result<StringStep, String> {
+        let byte = match self.peek() {
+            Some(byte) => byte,
+            None => return Err(self.fail("a string runs to the end of the text")),
+        };
+        match byte {
+            b'"' => {
+                self.at += 1;
+                Ok(StringStep::End)
+            }
+            b'\\' => {
+                self.at += 1;
+                Ok(StringStep::Character(self.escape()?))
+            }
+            0x00..=0x1F => {
+                Err(self
+                    .fail("a control character in a string: write it as an escape, such as \\n"))
+            }
+            _ => {
+                self.at += 1;
+                Ok(StringStep::Byte(byte))
+            }
+        }
+    }
+
+    /// The character an escape stands for, the reader just after its backslash.
+    fn escape(&mut self) -> Result<char, String> {
         let byte = match self.peek() {
             Some(byte) => byte,
             None => return Err(self.fail("the text ends inside an escape")),
         };
         self.at += 1;
-        let character =
-            match byte {
-                b'"' => '"',
-                b'\\' => '\\',
-                b'/' => '/',
-                b'b' => '\u{8}',
-                b'f' => '\u{c}',
-                b'n' => '\n',
-                b'r' => '\r',
-                b't' => '\t',
-                b'u' => self.unicode_escape()?,
-                _ => return Err(self.fail(
-                    "an unknown escape: \\\" \\\\ \\/ \\b \\f \\n \\r \\t or \\u and four digits",
-                )),
-            };
-        // A char is up to four bytes in UTF-8; `encode_utf8` writes them into the array and
-        // answers the part used.
-        let mut buffer = [0u8; 4];
-        text.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-        Ok(())
+        match byte {
+            b'"' => Ok('"'),
+            b'\\' => Ok('\\'),
+            b'/' => Ok('/'),
+            b'b' => Ok('\u{8}'),
+            b'f' => Ok('\u{c}'),
+            b'n' => Ok('\n'),
+            b'r' => Ok('\r'),
+            b't' => Ok('\t'),
+            b'u' => self.unicode_escape(),
+            _ => Err(self.fail(
+                "an unknown escape: \\\" \\\\ \\/ \\b \\f \\n \\r \\t or \\u and four digits",
+            )),
+        }
     }
 
     /// `\uXXXX`, or a pair of them for a character beyond the first 65,536 (UTF-16's
@@ -492,10 +593,20 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
-    /// A number, kept as its text: `-`, then `0` or digits not starting with 0, then a fraction
-    /// and an exponent, each optional.
+    /// A number, kept as its text.
     fn number(&mut self) -> Result<Json, String> {
         let start = self.at;
+        self.skip_number()?;
+        // Only ASCII was taken, so this is text.
+        match std::str::from_utf8(&self.bytes[start..self.at]) {
+            Ok(text) => Ok(Json::Number(text.to_string())),
+            Err(_) => Err(self.fail("not a number")),
+        }
+    }
+
+    /// **A number read through**: `-`, then `0` or digits not starting with 0, then a fraction
+    /// and an exponent, each optional.
+    fn skip_number(&mut self) -> Result<(), String> {
         if self.peek() == Some(b'-') {
             self.at += 1;
         }
@@ -521,11 +632,7 @@ impl<'a> Reader<'a> {
             }
             self.digits();
         }
-        // Only ASCII was taken, so this is text.
-        match std::str::from_utf8(&self.bytes[start..self.at]) {
-            Ok(text) => Ok(Json::Number(text.to_string())),
-            Err(_) => Err(self.fail("not a number")),
-        }
+        Ok(())
     }
 
     fn digits(&mut self) {
@@ -536,14 +643,130 @@ impl<'a> Reader<'a> {
 
     /// `true`, `false` or `null`.
     fn literal(&mut self, word: &str, value: Json) -> Result<Json, String> {
+        self.skip_literal(word)?;
+        Ok(value)
+    }
+
+    /// `true`, `false` or `null` read through.
+    fn skip_literal(&mut self, word: &str) -> Result<(), String> {
         match self.bytes[self.at..].starts_with(word.as_bytes()) {
             true => {
                 self.at += word.len();
-                Ok(value)
+                Ok(())
             }
             false => Err(self.fail("expected a value")),
         }
     }
+
+    // --- reading through, keeping nothing (`parse_members`) ---------------------------------------
+    //
+    // The same grammar as the readers above, step for step, each value counted and each level
+    // entered as they count and enter it, so that a text one refuses the other refuses with the
+    // same words at the same place; but nothing is copied: a name or a text is stepped through
+    // by `string_step`, a number by `skip_number`.
+
+    /// **A value read through**, counted as [`Reader::value`] counts one. Each level costs two
+    /// calls on the stack, this and [`Reader::skip_object`] or [`Reader::skip_array`], as a value
+    /// parsed whole does ([`DEEPEST`]).
+    fn skip_value(&mut self) -> Result<(), String> {
+        self.count_value()?;
+        self.skip_space();
+        match self.peek() {
+            Some(b'{') => self.skip_object(),
+            Some(b'[') => self.skip_array(),
+            Some(b'"') => self.skip_string(),
+            Some(b't') => self.skip_literal("true"),
+            Some(b'f') => self.skip_literal("false"),
+            Some(b'n') => self.skip_literal("null"),
+            Some(b'-' | b'0'..=b'9') => self.skip_number(),
+            Some(_) => Err(self.fail("expected a value")),
+            None => Err(self.fail("the text ends where a value was expected")),
+        }
+    }
+
+    /// An object read through, as [`Reader::object`] reads one.
+    fn skip_object(&mut self) -> Result<(), String> {
+        self.enter()?;
+        // The `{`.
+        self.at += 1;
+        self.skip_space();
+        if self.peek() == Some(b'}') {
+            self.at += 1;
+            self.depth -= 1;
+            return Ok(());
+        }
+        loop {
+            self.skip_space();
+            if self.peek() != Some(b'"') {
+                return Err(self.fail("expected a member's name in double quotes"));
+            }
+            self.skip_string()?;
+            self.skip_space();
+            if self.peek() != Some(b':') {
+                return Err(self.fail("expected ':' after a member's name"));
+            }
+            self.at += 1;
+            self.skip_value()?;
+            self.skip_space();
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b'}') => {
+                    self.at += 1;
+                    break;
+                }
+                _ => return Err(self.fail("expected ',' or '}' after a member")),
+            }
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    /// A list read through, as [`Reader::array`] reads one.
+    fn skip_array(&mut self) -> Result<(), String> {
+        self.enter()?;
+        // The `[`.
+        self.at += 1;
+        self.skip_space();
+        if self.peek() == Some(b']') {
+            self.at += 1;
+            self.depth -= 1;
+            return Ok(());
+        }
+        loop {
+            self.skip_value()?;
+            self.skip_space();
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b']') => {
+                    self.at += 1;
+                    break;
+                }
+                _ => return Err(self.fail("expected ',' or ']' after an item")),
+            }
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    /// A string read through, as [`Reader::string`] reads one, its escapes checked and dropped.
+    fn skip_string(&mut self) -> Result<(), String> {
+        self.at += 1;
+        loop {
+            match self.string_step()? {
+                StringStep::End => return Ok(()),
+                // `|` joins two patterns: a byte or a character, either dropped.
+                StringStep::Byte(_) | StringStep::Character(_) => {}
+            }
+        }
+    }
+}
+
+/// **One step through a string** ([`Reader::string_step`]): its closing quote, a byte as it is in
+/// the text, or the character an escape stands for.
+enum StringStep {
+    End,
+    Byte(u8),
+    Character(char),
 }
 
 // --- writing JSON -------------------------------------------------------------------------------

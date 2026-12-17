@@ -80,9 +80,9 @@ pub fn soft_limit_w(parameters: &RunParameters, voltage_v: f64) -> f64 {
     )
 }
 
-/// **The soft limit, in W, from `f64` numbers**: the rule of [`soft_limit_w`] for the board's
-/// report, which reads each parameter from config.json's text as an `f64` (results.rs), where the
-/// run's rule takes the firmware's `f32` parameters. One formula: the charger's power at the
+/// **The soft limit, in W, from `f64` numbers**: the rule of [`soft_limit_w`] as config.json's
+/// text gives each parameter, the form the host analyzer's head follows, where the run's rule takes
+/// the firmware's `f32` parameters. One formula: the charger's power at the
 /// voltage, `power_soft_percent` of it, capped at [`SOFT_CAP_SHARE`] of `power_hard_limit_w`, in
 /// that order, so that the two forms differ only by the `f32` rounding of their inputs.
 pub fn soft_limit_w_f64(

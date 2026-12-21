@@ -21,6 +21,7 @@ pub mod hx711;
 pub mod ili9341;
 pub mod ina226;
 pub mod microphone;
+pub mod microphone_verdict;
 pub mod qmi8658;
 pub mod sdp810;
 pub mod sht45;

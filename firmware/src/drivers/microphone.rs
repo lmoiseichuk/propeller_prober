@@ -34,7 +34,10 @@
 //! filter, the levels and the verdict from nothing. An INMP441 sends zeros
 //! for 2¹⁸ SCK cycles, 85 ms, after its clock starts: the first 100 ms of
 //! every start are its start-up ([`START_UP_US`]), never judged nor recorded
-//! (a recording asked inside them begins after them). All three run whether a microphone is
+//! (a recording asked inside them begins after them). Its output then wanders
+//! far from zero for seconds, one sign for a second at a time, which the
+//! A-weighted levels never hear and the verdict takes for a live microphone
+//! ([`microphone_verdict`]). All three run whether a microphone is
 //! plugged in or not; an empty socket reads zeros and [`probe`] says so.
 //!
 //! ## One sample
@@ -45,6 +48,23 @@
 //! reliably 0, so they are dropped. [`sample_from_word`] shifts the word right
 //! by 8, keeping the sign. In the WAV file a sample is three bytes, low first:
 //! those are the word's bytes 1, 2 and 3, copied as they are.
+//!
+//! **Every sample's lowest bit is 0, read as the INMP441's own last bit**,
+//! not as the bus read one SCK late. In six recordings of three modules,
+//! 576,000 samples, bit 0 was never set and bit 1 was set in half of them.
+//! Read one SCK late, bit 0 would be SD in the first SCK after the microphone
+//! lets go of it (its datasheet: "SD immediately tri-states after the LSB is
+//! output"), within a period of the release, while the lead's tens of
+//! picofarads against the pull-down's tens of kΩ hold the last bit's level
+//! for the order of a microsecond, three periods: bit 0 would copy bit 1, and
+//! be set in half the samples too. Read as it is, bit 0 is the microphone's
+//! last bit, which it then always sends as 0. That is an inference from the
+//! bits, not a measurement of the line: a build with `bit_shift` false is the
+//! board's own test of it. Read late would also put every level 6 dB high; a
+//! sound level meter in the same room, 54 to 57 dB(A) against those
+//! recordings' 58 to 60, cannot tell, as the INMP441's sensitivity alone is
+//! ±3 dB. Read one SCK early, the samples would never be negative
+//! ([`microphone_verdict`] says what the probe makes of that).
 //!
 //! ## The thread
 //!
@@ -103,9 +123,16 @@ use esp_idf_svc::hal::i2s::I2s;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
+use super::microphone_verdict::{self, Health};
 use crate::psram::Block;
 use crate::wav;
 use crate::weighting::AWeighting;
+
+// Whether the microphone is there, the verdict on a second of samples
+// ([`Health`], [`Verdict`]), lives in microphone_verdict.rs, which needs no
+// ESP-IDF and is tested on the desktop. `pub use` makes `Verdict` this
+// module's too: `microphone::Verdict` names it for the recorder as before.
+pub use super::microphone_verdict::Verdict;
 
 // --- the numbers ---------------------------------------------------------------
 
@@ -212,84 +239,6 @@ pub fn level_db(mean_square: f64) -> Option<f32> {
     match mean_square > 0.0 {
         true => Some(10.0 * (mean_square as f32).log10() + NOMINAL_DB),
         false => None,
-    }
-}
-
-// --- is the microphone there -----------------------------------------------------
-
-/// **What a second of samples says about the microphone.**
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Verdict {
-    /// Samples that vary and take both signs: a microphone hearing. Its own
-    /// noise, 33 dB(A) SPL, is about 270 counts RMS, so a live microphone's
-    /// samples are almost never exactly 0.
-    Live,
-    /// **At least half the samples exactly 0**, `others` of them not: an
-    /// empty socket, a broken lead or SD core, or L/R not tied to GND (the
-    /// microphone then talks in the right slot). With the pull-down, an
-    /// empty socket reads only zeros; a lead open at its far end may pick up
-    /// a few ones from the clocks beside it, hence "at least half".
-    Zeros { others: u32 },
-    /// Every sample the same value, not 0: SD held, as −1 for a line held
-    /// high.
-    Stuck(i32),
-    /// Samples that vary but never change sign: the microphone's own 3.7 Hz
-    /// high-pass leaves no constant part, so a sound always takes both. One
-    /// sign only is the data read a bit early, the idle bit in front.
-    OneSigned,
-}
-
-/// A second's samples, summarised as they come, for a [`Verdict`].
-#[derive(Clone, Copy)]
-struct Health {
-    samples: u32,
-    zeros: u32,
-    first: i32,
-    all_equal: bool,
-    positive: bool,
-    negative: bool,
-}
-
-impl Health {
-    const fn new() -> Health {
-        Health { samples: 0, zeros: 0, first: 0, all_equal: true, positive: false, negative: false }
-    }
-
-    /// One more sample.
-    #[inline]
-    fn add(&mut self, sample: i32) {
-        if self.samples == 0 {
-            self.first = sample;
-        }
-        self.samples += 1;
-        if sample == 0 {
-            self.zeros += 1;
-        }
-        if sample != self.first {
-            self.all_equal = false;
-        }
-        if sample > 0 {
-            self.positive = true;
-        }
-        if sample < 0 {
-            self.negative = true;
-        }
-    }
-
-    /// What the samples so far say. With none, zeros: nothing was heard.
-    fn verdict(&self) -> Verdict {
-        // At least half exactly 0: a socket with nothing in it, give or take
-        // a few ones picked up from the clocks.
-        if self.zeros * 2 >= self.samples {
-            return Verdict::Zeros { others: self.samples - self.zeros };
-        }
-        if self.all_equal {
-            return Verdict::Stuck(self.first);
-        }
-        match self.positive && self.negative {
-            true => Verdict::Live,
-            false => Verdict::OneSigned,
-        }
     }
 }
 
@@ -621,21 +570,8 @@ pub fn probe_text(status: &Status, now_us: i64) -> Option<String> {
             return Some(format!("{rate:.1} frames a second, not {RATE_HZ}: its clock"));
         }
     }
-    match status.verdict {
-        None => Some("no whole second judged yet: probe again in a second".to_string()),
-        Some(Verdict::Live) => None,
-        Some(Verdict::Zeros { others: 0 }) => {
-            Some("only zeros for 1 s: unplugged, its lead or SD core broken, or L/R not tied to GND".to_string())
-        }
-        Some(Verdict::Zeros { others }) => Some(format!(
-            "zeros but for {others} samples in 1 s: its SD core open, the lead picking up the clocks"
-        )),
-        Some(Verdict::Stuck(-1)) => Some("-1 on every sample for 1 s: SD held high".to_string()),
-        Some(Verdict::Stuck(value)) => Some(format!("{value} on every sample for 1 s: SD stuck, or the module dead")),
-        Some(Verdict::OneSigned) => {
-            Some("samples of one sign only for 1 s: the data read a bit early, the slot's format".to_string())
-        }
-    }
+    // The samples themselves last: their sentences are microphone_verdict.rs's.
+    microphone_verdict::problem(status.verdict)
 }
 
 /// An ESP-IDF error code as its name.
@@ -1572,7 +1508,9 @@ mod tests {
         assert!((level - (93.979 - 19.148)).abs() < 0.02);
     }
 
-    /// **The verdicts**: zeros, zeros with a few ones, stuck, one-signed, live.
+    /// **The verdicts**: zeros, zeros with a few ones, stuck, an early read,
+    /// live of one sign or both. crates/firmware_host holds them to the
+    /// board's own recordings too (tests/microphone_verdict.rs).
     #[test]
     fn verdicts() {
         let judge = |samples: &[i32]| {
@@ -1588,7 +1526,9 @@ mod tests {
         picked_up[9_000] = -3;
         assert_eq!(judge(&picked_up), Verdict::Zeros { others: 2 });
         assert_eq!(judge(&[-1; 48_000]), Verdict::Stuck(-1));
-        assert_eq!(judge(&[5, 7, 0, 3]), Verdict::OneSigned);
+        assert_eq!(judge(&[5, 7, 0, 3]), Verdict::Live);
+        assert_eq!(judge(&[-5, -7, 0, -3]), Verdict::Live);
+        assert_eq!(judge(&[5, 7_000_000, 0, 3]), Verdict::EarlyRead);
         assert_eq!(judge(&[5, -7, 0, 3]), Verdict::Live);
         assert_eq!(judge(&[]), Verdict::Zeros { others: 0 });
     }
@@ -1619,6 +1559,26 @@ mod tests {
         assert_eq!(stream.status().verdict, Some(Verdict::Live));
         let now = stream.status().last_buffer_us.unwrap_or(0) + 5_000;
         assert_eq!(probe_text(stream.status(), now), None);
+    }
+
+    /// **A microphone still settling is live**: after its start an INMP441's
+    /// samples sit on an offset far larger than the room's sound, below zero
+    /// for whole seconds (microphone_verdict.rs); the probe passes it, and
+    /// not the same sound read one SCK early.
+    #[test]
+    fn a_settling_microphone_is_live() {
+        let settling = |index: u64| -150_000 + tone(440.0, 3_000.0)(index) + ((index * 7919) % 601) as i32 - 300;
+        let mut stream = started_stream();
+        feed(&mut stream, 0, 120, None, &settling);
+        assert_eq!(stream.status().verdict, Some(Verdict::Live));
+        let now = stream.status().last_buffer_us.unwrap_or(0) + 5_000;
+        assert_eq!(probe_text(stream.status(), now), None);
+        // Read one SCK early: the microphone's 24 bits one place lower, its
+        // last lost, and the idle 0 before its first on top.
+        let early = |index: u64| ((settling(index) as u32 & 0x00FF_FFFF) >> 1) as i32;
+        let mut stream = started_stream();
+        feed(&mut stream, 0, 120, None, &early);
+        assert_eq!(stream.status().verdict, Some(Verdict::EarlyRead));
     }
 
     /// **A lost buffer is counted, once, within the frame clock's window**,
@@ -1776,7 +1736,7 @@ mod tests {
     }
 
     /// **The probe's other sentences**: never started, a start error, a
-    /// stopped bus, a wrong clock, a wrong rate, stuck, one-signed.
+    /// stopped bus, a wrong clock, a wrong rate, stuck, read early.
     #[test]
     fn probe_sentences() {
         let never = Status::new();
@@ -1800,8 +1760,8 @@ mod tests {
         stuck.verdict = Some(Verdict::Stuck(-1));
         assert_eq!(probe_text(&stuck, 1_505_000).as_deref(), Some("-1 on every sample for 1 s: SD held high"));
         let mut early = status;
-        early.verdict = Some(Verdict::OneSigned);
-        assert!(probe_text(&early, 1_505_000).expect("one-signed").starts_with("samples of one sign only"));
+        early.verdict = Some(Verdict::EarlyRead);
+        assert!(probe_text(&early, 1_505_000).expect("read early").starts_with("no sample negative for 1 s"));
     }
 
     /// **`blocks_after`**: a reader that looked at block 30 gets 31 onwards,

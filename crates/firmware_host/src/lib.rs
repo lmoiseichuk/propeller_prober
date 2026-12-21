@@ -11,7 +11,9 @@
 //! button's 5 s hold; tests/report.rs report.rs's, the board's results.json written on the card;
 //! tests/aht20.rs the AHT20's frame, its self-test's verdict and the CRC-8 it shares with the
 //! SHT45, drivers/aht20_frame.rs and drivers/crc8.rs; tests/bmp280_search.rs
-//! drivers/bmp280_search.rs's, which of its two addresses the BMP280 answers at. examples/report.rs
+//! drivers/bmp280_search.rs's, which of its two addresses the BMP280 answers at;
+//! tests/microphone_verdict.rs drivers/microphone_verdict.rs's, what a second of a microphone's
+//! samples says about it, against the board's own recordings too. examples/report.rs
 //! runs report.rs on a card's folder, for tools/test_results.py. Nothing here goes into the board's
 //! image.
 //!
@@ -27,9 +29,9 @@
 //! `crate::parameters` is firmware/src/parameters.rs, included the same way, and
 //! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
 //! else it and parameters.rs use comes from crates/experiment, as it does in the firmware.
-//! report.rs uses config.rs's bounded read and the same card; captive.rs, boot_button.rs and
-//! bmp280_search.rs use nothing but the standard library; aht20_frame.rs uses crc8.rs, both
-//! drivers' files, compiled at this crate's root.
+//! report.rs uses config.rs's bounded read and the same card; captive.rs, boot_button.rs,
+//! bmp280_search.rs and microphone_verdict.rs use nothing but the standard library; aht20_frame.rs
+//! uses crc8.rs, both drivers' files, compiled at this crate's root.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
 // `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
@@ -71,7 +73,7 @@ pub mod boot_button;
 #[path = "../../../firmware/src/report.rs"]
 pub mod report;
 
-// Three of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
+// Four of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's
 // `super::crc8` is then this crate's `crc8`, as it is the firmware's `drivers::crc8` there.
 #[rustfmt::skip]
@@ -85,6 +87,10 @@ pub mod aht20_frame;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/drivers/bmp280_search.rs"]
 pub mod bmp280_search;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/drivers/microphone_verdict.rs"]
+pub mod microphone_verdict;
 
 /// **The firmware's drivers, as far as config.rs and report.rs reach into them**: the card's paths,
 /// and the bytes of a folder of it.

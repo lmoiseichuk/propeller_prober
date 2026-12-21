@@ -12,16 +12,37 @@
 //! 3,072 bytes each (4,096 characters of base64, within a line's 4,200), then
 //! `file_end bytes=<n> crc32=<hex>`: the CRC-32 of IEEE 802.3, the one
 //! Python's `zlib.crc32` computes, so the host can check what it got.
+//!
+//! **Each piece waits for the host, and leaves the core a tick.** On USB
+//! the lines go to the driver itself ([`lines::emit_piece`]), and a piece
+//! the host takes nothing of for 500 ms stops the file with `stalled`, where
+//! the console's usual path would have dropped bytes from its middle and
+//! said nothing. After each piece the card's thread sleeps one tick: the
+//! board runs on one core, and a file of a few hundred pieces sent back to
+//! back kept the idle task from running for the task watchdog's 3 s, which
+//! restarted the board in the middle of a 10 s recording's file.
 
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::drivers::card::MOUNT_POINT;
 use crate::lines;
 
 /// Bytes a `file_data` line carries.
 const PIECE: usize = 3072;
+
+/// **The card's thread's sleep after each piece**: one FreeRTOS tick at
+/// this firmware's 1 kHz. std's `sleep` is ESP-IDF's `usleep`, which waits
+/// asleep, in `vTaskDelay`, from a whole tick up, and spins below one; so
+/// this is the shortest sleep that lets the tasks under the card's thread's
+/// priority 5 run, the idle task, which feeds the task watchdog, among
+/// them. `usleep` sleeps whole ticks until the time asked has passed, so a
+/// call that begins part-way through a tick sleeps into the next one too:
+/// one to two milliseconds a piece, against the 20 ms a piece's 4 KB line
+/// took on the wire on the bench (288,512 bytes in 1.9 s).
+const PAUSE: Duration = Duration::from_millis(1);
 
 /// Why a file command was refused: its error code and its words.
 pub type Refusal = (&'static str, String);
@@ -72,7 +93,8 @@ pub fn list(folder: &str) -> Result<usize, Refusal> {
 }
 
 /// `file get path=<path>`: the file in `file_data` lines, then `file_end`.
-/// Answers its size and CRC-32.
+/// Answers its size and CRC-32, or `stalled` when the host stopped taking
+/// the lines.
 pub fn get(path: &str) -> Result<(u64, u32), Refusal> {
     let full = resolve(path)?;
     let mut file = match fs::File::open(&full) {
@@ -102,15 +124,35 @@ pub fn get(path: &str) -> Result<(u64, u32), Refusal> {
         }
         crc.add(&piece[..filled]);
         total += filled as u64;
-        lines::say!("file_data index={index} data={}", terminal::base64::encode(&piece[..filled]));
+        let line = format!("file_data index={index} data={}", terminal::base64::encode(&piece[..filled]));
+        match lines::emit_piece(&line) {
+            Ok(()) => {}
+            Err(lines::Stalled) => return Err(stalled(path, index)),
+        }
         index += 1;
+        std::thread::sleep(PAUSE);
         if filled < PIECE {
             break;
         }
     }
     let value = crc.value();
-    lines::say!("file_end bytes={total} crc32={value:08x}");
+    match lines::emit_piece(&format!("file_end bytes={total} crc32={value:08x}")) {
+        Ok(()) => {}
+        Err(lines::Stalled) => return Err(stalled(path, index)),
+    }
     Ok((total, value))
+}
+
+/// The refusal of a `file get` whose host stopped taking its lines, after
+/// `sent` pieces had gone whole.
+fn stalled(path: &str, sent: u32) -> Refusal {
+    (
+        "stalled",
+        format!(
+            "{path}: the USB console took nothing for {} ms, so the file stopped after {sent} whole pieces",
+            lines::USB_STALL_MS
+        ),
+    )
 }
 
 /// `file delete path=<path>`: a file, or a folder with all it holds; never

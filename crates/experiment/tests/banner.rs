@@ -240,6 +240,16 @@ fn a_refused_speed_says_what_the_motor_answered() {
         ..facts
     };
     assert!(banner::banner(&other).starts_with("The motor refused the speed: speed answered busy"));
+    let no_lowest_steady = BannerFacts {
+        why: WaitReason::SpeedRefused {
+            time_us: 12_000_000,
+            code: "no_lowest_steady".to_string(),
+        },
+        ..other
+    };
+    assert!(banner::banner(&no_lowest_steady).starts_with(
+        "The motor refused the speed: motor.lowest_steady_rpm is not set at 9,000 RPM"
+    ));
 }
 
 /// **banner.rs's interface, held still** (tests/types.rs says how): the stopped page's sentence.

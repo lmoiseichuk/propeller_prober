@@ -7,6 +7,7 @@
 //! **Refused:** a top above the propeller's strength limit; in a baseline, a top above 23,000
 //! RPM, the highest a planned propeller uses, or above 90 % of `supply_top_rpm`; no clock; no
 //! card; less free space than the experiment plus 64 MB; `pole_pairs` or the calibration not set;
+//! the motor's lowest steady speed not set, from which the speed loop's spin-up starts the motor;
 //! over 60 points in a leg; a field out of range.
 //!
 //! **Warned:** a top above `supply_top_rpm`; a start below 1.2 times the motor's lowest steady
@@ -19,8 +20,9 @@
 //! baseline or under 0.3 g with a propeller.
 //!
 //! **A dry run** -- a rehearsal in which the motor never turns, proposed beside protocol.md --
-//! **waives two refusals, each then a note**: the calibration and `pole_pairs`, which bring-up
-//! has not set before the cell and the motor are in. Every other refusal stands.
+//! **waives three refusals, each then a note**: the calibration, `pole_pairs` and the lowest
+//! steady speed, which bring-up has not set before the cell and the motor are in. Every other
+//! refusal stands.
 //!
 //! **Where protocol.md's table is silent, the check says so in its own words**, each a proposal:
 //! a propeller without a diameter has no strength limit, and is refused (`no_diameter`); a start
@@ -744,12 +746,31 @@ fn supply_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
     }
 }
 
-/// **The start and the motor's lowest steady speed**: a start below 1.2 times it is warned.
+/// **The start and the motor's lowest steady speed**: not set, refused, as the speed loop's
+/// spin-up starts the motor from rest toward it and `speed` is refused without it -- a run would
+/// arm, zero, and stop at its first point; a note in a dry run, whose speed is simulated, as
+/// `pole_pairs` is. Set, a start below 1.2 times it is warned.
 fn steady_findings(setup: &Setup, board: &Board, findings: &mut Vec<Finding>) {
     let lowest_steady_rpm = match board.lowest_steady_rpm {
         Some(lowest_steady_rpm) => lowest_steady_rpm,
-        // Not measured yet at bring-up: nothing to compare with.
-        None => return,
+        None => {
+            let (level, waived) = match setup.dry_run {
+                true => (
+                    Level::Note,
+                    ": waived in a dry run, whose speed is simulated",
+                ),
+                false => (Level::Refusal, ""),
+            };
+            findings.push(Finding {
+                level,
+                code: "no_lowest_steady",
+                text: format!(
+                    "motor.lowest_steady_rpm is not set, and the motor's start from rest needs \
+                     it{waived}"
+                ),
+            });
+            return;
+        }
     };
     let lowest_start_rpm = START_OVER_LOWEST_STEADY * lowest_steady_rpm;
     let start_rpm = setup.points.start_rpm;

@@ -14,6 +14,12 @@
 //! printed with nobody's asking goes to the USB console alone. The browsers'
 //! copies go to [`crate::web`], which queues them and never waits.
 //!
+//! **On USB a line goes out whole** ([`usb_line`]): the line and its end in
+//! one write, under std's lock on stdout, so that no other line, the
+//! firmware's or one of ESP-IDF's own log lines, lands inside it. A file's
+//! pieces ([`emit_piece`]) go to the driver instead, and wait for the host
+//! rather than lose a byte.
+//!
 //! **The tap** ([`open_tap`]): while an experiment's folder is open, every
 //! line sent here and every command a client sends also becomes a row of the
 //! experiment's events.csv (protocol.md, "The CSV files"; crate::journal),
@@ -22,12 +28,15 @@
 
 use std::cell::Cell;
 use std::fmt;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Mutex, MutexGuard};
 
+use esp_idf_svc::hal::delay::TickType;
+use esp_idf_svc::sys;
 use experiment::EventsRow;
 
+use crate::channels::{self, Receiver, SyncSender};
 use crate::web::{self, Recipients};
 
 /// Microseconds since boot: the time every line carries.
@@ -99,7 +108,7 @@ pub fn emit_reply(line: &str) {
 /// A line to its clients, and to the open experiment's events.csv.
 fn send(line: &str, recipients: Recipients, broadcast: bool) {
     if recipients.usb {
-        println!("{line}");
+        usb_line(line);
     }
     web::post(recipients, line, MAY_WAIT.with(|cell| cell.get()));
     if TAP_OPEN.load(Ordering::Acquire) {
@@ -143,6 +152,187 @@ macro_rules! say {
 // use` makes it a path, `lines::say!`, for the rest of the crate.
 pub(crate) use say;
 
+// --- the USB console's writes -------------------------------------------------
+//
+// **How a line reaches the host.** Rust's `println!` writes into std's
+// stdout, a `LineWriter` behind one lock for every thread of the program,
+// and the `LineWriter` hands each line to ESP-IDF's VFS with `write`. The
+// VFS has the USB Serial/JTAG driver behind it (garden's terminal installs
+// it at boot, with a transmit ring of 256 bytes), and passes it the line
+// one byte at a time, each byte with ESP-IDF's rule for a host that has
+// stopped reading (usb_serial_jtag_vfs.c, `usbjtag_tx_char_via_driver`): a
+// byte that finds the ring full waits up to 50 ms for room, and when that
+// wait runs out, it and every byte after it are dropped at once, without a
+// wait, until one finds room again. The `write` still answers that it wrote
+// them all. A host that pauses for 50 ms, its own buffers of a few KB full,
+// therefore loses the middle of whatever line is going out, silently.
+//
+// ESP-IDF's own log lines, from its C components, go through the same VFS
+// `write`, which holds a lock of its own for the whole of one call: so a
+// line written in one call is never split by one of theirs, but a line in
+// two calls can be. `println!` makes two calls of a line longer than its
+// buffer's 1,024 bytes, the line and then its end.
+
+/// **How long a piece of a file waits for the host to take some of it**,
+/// in ms: a host that has taken nothing for this long has stopped reading,
+/// and the file stops there ([`emit_piece`]). The host's buffers hold a few
+/// KB, tens of ms at the console's speed, so a host paused for less than
+/// this loses nothing; and a main-loop line waits behind a stalled piece
+/// for at most this, once.
+pub const USB_STALL_MS: u64 = 500;
+
+/// [`USB_STALL_MS`] in FreeRTOS ticks, as the driver takes its waits.
+/// `TickType::new_millis` is a `const fn`, so the compiler works it out.
+const USB_STALL_TICKS: sys::TickType_t = TickType::new_millis(USB_STALL_MS).ticks();
+
+/// **Bytes handed to the driver at a time**: one USB packet's worth, 64,
+/// which any transmit ring holds. The driver answers when the whole part is
+/// in its ring, or with nothing when the wait ran out.
+const USB_PART: usize = 64;
+
+/// **Set while the host holds the start of a line without its end**: a
+/// piece that stalled part-way. The next USB line then starts with a line
+/// end of its own, so that it is not read as the rest of the cut one.
+///
+/// **Cleared only once that line end is in the driver's ring**, not when a
+/// line merely tries to send it. The first line after a stall is the
+/// `error file code=stalled` reply, written while the host still takes
+/// nothing: through the VFS, its 50 ms rule would drop the line end with
+/// the reply, and the line after it would then run into the cut one.
+/// Read and written only under std's lock on stdout, as every USB line is
+/// written, so a load and a store never race another thread's.
+static USB_LINE_CUT: AtomicBool = AtomicBool::new(false);
+
+/// **The USB console stopped taking a line**: what [`emit_piece`] answers
+/// when the host took nothing of it for [`USB_STALL_MS`].
+pub struct Stalled;
+
+/// **A line to the USB console in one write**: the line and its end
+/// together, so that the VFS's lock keeps ESP-IDF's log lines out of it,
+/// under std's lock on stdout, which every other line of the firmware, and
+/// garden's `say!`, takes too.
+fn usb_line(line: &str) {
+    let mut stdout = std::io::stdout().lock();
+    // A guard clause: a cut line is ended first, straight to the driver
+    // ([`end_cut_line`]), and while the host takes not even that, this line
+    // is dropped. The VFS would drop it too, ring full, after its 50 ms wait;
+    // and any of it that got in would run into the cut line.
+    if USB_LINE_CUT.load(Ordering::Acquire) {
+        // Whatever std still holds goes before the line end, in order.
+        let _ = stdout.flush();
+        if !end_cut_line() {
+            return;
+        }
+        USB_LINE_CUT.store(false, Ordering::Release);
+    }
+    let mut whole = Vec::with_capacity(line.len() + 1);
+    whole.extend_from_slice(line.as_bytes());
+    // The VFS turns this into CR LF, as ESP-IDF's console setting asks.
+    whole.push(b'\n');
+    // One `write_all` of bytes that end in a line end: std's `LineWriter`
+    // hands them to the VFS in one `write`, its own buffer being empty.
+    // A write that fails is not worth a panic, as `println!` would make
+    // of it: the line is lost either way, and the board runs on.
+    let _ = stdout.write_all(&whole);
+}
+
+/// **A cut line's end, CR LF, straight to the driver**, without waiting:
+/// whether the driver took it. No wait, because any thread's line comes
+/// here, the main loop's among them, and while the host is gone a wait
+/// would be paid by every line. Only [`usb_line_patiently`] sets
+/// [`USB_LINE_CUT`], and only with the driver installed, so the driver is
+/// there to take it.
+fn end_cut_line() -> bool {
+    let end: &[u8] = &b"\r\n"[..];
+    // SAFETY: the driver copies the two bytes into its ring before it
+    // returns and keeps no pointer to them; `cast` turns the byte pointer
+    // into the `const void *` its C signature takes.
+    let taken = unsafe { sys::usb_serial_jtag_write_bytes(end.as_ptr().cast(), end.len(), 0) };
+    taken > 0
+}
+
+/// **A piece of a file**, a `file_data` or `file_end` line (files.rs), to
+/// the client that asked, as any reply. **On USB from a card job it waits
+/// for the host instead of losing bytes** ([`usb_line_patiently`]), and
+/// answers [`Stalled`] when the host took nothing for [`USB_STALL_MS`]; the
+/// caller then stops the file. events.csv takes neither line (the
+/// experiment crate's rule), so a piece goes to no tap.
+pub fn emit_piece(line: &str) -> Result<(), Stalled> {
+    let recipients = reply_to();
+    let patient = MAY_WAIT.with(|cell| cell.get());
+    let written = match (recipients.usb, patient) {
+        (true, true) => usb_line_patiently(line),
+        (true, false) => {
+            usb_line(line);
+            Ok(())
+        }
+        (false, _) => Ok(()),
+    };
+    web::post(recipients, line, patient);
+    written
+}
+
+/// **A line to the USB console with no byte lost**: straight to the
+/// driver, past the VFS and its 50 ms rule, a packet's worth at a time, each
+/// part waiting up to [`USB_STALL_TICKS`] for room in the ring. Under std's
+/// lock on stdout, so the firmware's other lines wait for this one whole.
+///
+/// **ESP-IDF's own log lines do not take that lock**, and one printed while
+/// a piece goes out can land between two of its parts; the host then finds
+/// the piece unreadable, names it, and fails the file (tools/console.py).
+/// They are rare once the board has started: the Wi-Fi's events.
+fn usb_line_patiently(line: &str) -> Result<(), Stalled> {
+    // SAFETY: reads the driver's own record of whether it was installed.
+    let installed = unsafe { sys::usb_serial_jtag_is_driver_installed() };
+    // A guard clause: without the driver the VFS writes to the hardware
+    // itself, and that is all there is.
+    if !installed {
+        usb_line(line);
+        return Ok(());
+    }
+    let mut stdout = std::io::stdout().lock();
+    // Whatever std still holds of an unfinished line goes first, so that
+    // the bytes reach the host in the order they were written.
+    let _ = stdout.flush();
+    // The driver writes bytes as they are, with no CR added, so the line
+    // ends as the VFS would end it: CR LF. `&[..]` makes each a slice, the
+    // type every part has.
+    let cut_waiting = USB_LINE_CUT.load(Ordering::Acquire);
+    let start: &[u8] = match cut_waiting {
+        true => &b"\r\n"[..],
+        false => &[],
+    };
+    let end: &[u8] = &b"\r\n"[..];
+    // The parts in order: the end of a cut line before, if one is waiting,
+    // then the line a packet's worth at a time, then its own end.
+    // `chunks` cuts a slice into slices of at most that many bytes, and
+    // `chain` runs one iterator after another.
+    let parts = std::iter::once(start).chain(line.as_bytes().chunks(USB_PART)).chain(std::iter::once(end));
+    let mut begun = false;
+    for part in parts {
+        // The driver refuses an empty part, with an error in the log.
+        if part.is_empty() {
+            continue;
+        }
+        // SAFETY: the driver copies the part into its ring before it
+        // returns and keeps no pointer to it; `cast` turns the byte pointer
+        // into the `const void *` its C signature takes.
+        let taken = unsafe { sys::usb_serial_jtag_write_bytes(part.as_ptr().cast(), part.len(), USB_STALL_TICKS) };
+        if taken <= 0 {
+            // Nothing taken in the whole wait. The host holds a line
+            // without its end when part of this one went, or when the cut
+            // line before it is still waiting for the end that did not go:
+            // either way, the next line starts by ending it.
+            USB_LINE_CUT.store(begun || cut_waiting, Ordering::Release);
+            return Err(Stalled);
+        }
+        begun = true;
+    }
+    // Every part went, a waiting line end among them.
+    USB_LINE_CUT.store(false, Ordering::Release);
+    Ok(())
+}
+
 // --- the experiment's events.csv ----------------------------------------------
 
 /// **Rows a channel holds before the main loop takes them**: it takes them
@@ -177,7 +367,7 @@ fn lock_tap() -> MutexGuard<'static, Option<SyncSender<EventsRow>>> {
 /// `sync_channel` makes a channel of a fixed size, whose `try_send` answers
 /// at once whether there was room: [`emit`] never waits on it.
 pub fn open_tap() -> Receiver<EventsRow> {
-    let (sender, receiver) = mpsc::sync_channel(TAP_ROWS);
+    let (sender, receiver) = channels::sync_channel(TAP_ROWS);
     *lock_tap() = Some(sender);
     TAP_LOST.store(0, Ordering::Relaxed);
     TAP_OPEN.store(true, Ordering::Release);

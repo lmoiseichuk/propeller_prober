@@ -5,12 +5,12 @@
 """The host's analyzer, a first cut: check the board's numbers, draw them, keep them.
 
     tools/analyze.py experiments/2026-12-06_1510_p08a             # a folder copied from the card
-    tools/analyze.py pack_of_2_experiments.zip --out analysis      # a pack from the experiments page
+    tools/analyze.py pack_of_2_experiments.zip --open              # a pack: pack_of_2_experiments_analysis/, opened
     tools/analyze.py card/ --base 2026-12-06_1420_base01           # every experiment under a folder
     tools/analyze.py manual/31_bottom.wav manual.zip               # loose recordings: levels, spectra
     tools/analyze.py experiments/ --zero-rule line                 # points.csv held to the zero line
-    tools/analyze.py pack.zip --png                                # the charts as PNG, for a viewer without SVG
-    uv run tools/analyze.py pack.zip --out analysis                # any system: uv brings the libraries
+    tools/analyze.py pack.zip --png --out analysis                 # the charts as PNG, into analysis/
+    uv run tools/analyze.py pack.zip                               # any system: uv brings the libraries
 
 doc/analysis.md's analyzer ("The analyzer"), the part the starter's milestone 9 asks for. It takes
 folders copied from the card, the experiments page's ZIP packs and loose WAV files, in any mix and
@@ -21,7 +21,8 @@ experiments.csv is its output, and is left out. For each experiment it:
 
 1. **checks the files**: each CSV file's header against protocol.md's columns, every column named
    when one is missing or unknown; every file index.csv names is there, every recording there is
-   in it, each row agrees with its file's name and with points.csv's window;
+   in it, each row agrees with its file's name and with points.csv's window; README.txt names
+   format version 1, the only one the analyzer reads;
 2. **checks the board's numbers** (analysis.md, "The analyzer"): each window's means in points.csv
    worked out again from telemetry.csv by protocol.md's window rules ("Analysis"), each
    microphone's A-weighted level again from its WAV file through the board's own filter
@@ -73,15 +74,27 @@ experiments.csv is its output, and is left out. For each experiment it:
    the point's value, none where its thrust or power turns back and two stretches of it do -- with
    verdicts -- louder, quieter, mixed, the same, or no difference beyond the sweeps' scatter -- and
    headlines that join loudness and efficiency; a baseline compared at equal speed alone, a dry run
-   not at all; and, with two experiments or more that turned, all of them drawn together.
+   not at all; a level within 3 dB of its room's floor, the energy mean of the two silences' levels,
+   only a bound, so that a delta against a base there is at least what it reads, one at this
+   experiment's floor at most, and with both there nothing; and, with two experiments or more that
+   turned, all of them drawn together.
 
-It writes one folder (--out, `analysis` by default, never an input's folder, one inside it or one
-holding it, whatever the case of its name): report.md, in GitHub-flavoured Markdown for any Markdown
-viewer, a text from an input in it literal, and beside it in charts/ each of its charts a file of
-its own, SVG, or PNG at 150 dots an inch with --png, which report.md links; points.csv, one row per
+It writes one folder (--out; by default the first input's name less its .zip or .wav, each run of
+characters a shell would need quoted one `_`, `_and_<n>_more` for the other inputs, and
+`_analysis`, in the folder it runs in, as `pack_analysis` for pack.zip; never an input's folder,
+one inside it or one holding it, whatever the case of its name; a line says when it replaces an
+analysis of other experiments there, and how to keep each): report.md,
+in GitHub-flavoured Markdown for any Markdown viewer, a text from an input in it literal, and
+beside it in charts/ each of its charts a file of its own, SVG, or PNG at 150 dots an inch with
+--png, which report.md links; report.html, the same report for a browser, made from report.md
+(tools/analyzer/report_html.py), each chart's size read from its file, offline and without a
+script, which --open opens and whose absolute path the last lines give, with the system's command
+that opens it when no browser starts from the terminal; points.csv, one row per
 window of every experiment, the board's numbers beside the analyzer's; experiments.csv, one row per
-experiment; check.csv, one row per comparison and per file problem, results.json's among them;
-recordings.csv, each WAV file's levels; deltas.csv, each settled point against its base; tones.csv,
+experiment; check.csv, one row per comparison and per file problem, results.json's among them, and
+the zero each number of points.csv was held to; recordings.csv, each WAV file's levels; deltas.csv,
+each settled point against its base, a dry run's points with a note and no number, against a
+baseline the thrust in grams alone, as comparisons.csv gives the thrust and g/W there; tones.csv,
 the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
 point's spectra and the base's beside them; bands.csv, each recorded window's levels and bands at
 each microphone; point_bands.csv, each settled point's; point_spectra.csv, each settled point's
@@ -89,8 +102,8 @@ spectrum and its base's nearest point's; comparisons.csv, each point against its
 axis; verdicts.csv, each verdict; analysis.json, every number with the analyzer's version and
 settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
 prints is UTF-8 too, whatever the system's own code page. A file there that it does not write is
-left as it is: an earlier run's chart in charts/, which report.md does not link, or an earlier
-analyzer's report.html, which it says it left. The paths in them are as the system joins them, a
+left as it is: an earlier run's chart in charts/, which report.md does not link. The paths in them
+are as the system joins them, a
 backslash between the folders on Windows. Between versions of numpy, scipy and matplotlib, which
 uv.lock pins by the Python's version (doc/analysis.md, "The analyzer"), a number written in full
 precision can differ in its last digits, and a chart be laid out a fraction of a point apart.
@@ -110,12 +123,14 @@ lines could hold, a missing file or column -- each named with its reason. *Not r
 be compared. A column empty in points.csv and in the files alike (a part that was missing) is
 counted apart, never as a number compared.
 
-**Which zero points.csv is reckoned from** is the one thing protocol.md and the engine's design say
-differently: protocol.md runs thrust, the idle draw and the wake from a zero line straight between
-the zeros either side of a window, while the design (decision D2) writes each row at once against the
-last zero, as its crate prints it. The check follows the design by default and protocol.md with
-`--zero-rule line`; the charts and tables always draw the zero line, and the wake there is also given
-corrected for the room's pressure, × 966 ÷ p (protocol.md, "Analysis"). **Three window rules come
+**Which zero points.csv is reckoned from**: the board writes each row at once against the last zero
+before its window (the engine's decision D2, protocol.md's points.csv), and a board holding each
+leg's rows until its closing zero would write them from the zero line straight between the zeros
+either side. By default, `--zero-rule auto`, the check works the numbers a zero changes out under
+both rules first and holds points.csv to the one they all agree with, the last zero where both or
+neither do, and says which in the experiment's section; `--zero-rule last` or `line` holds every
+experiment to that one. The charts and tables always draw the zero line, and the wake there is
+also given corrected for the room's pressure, × 966 ÷ p (protocol.md, "Analysis"). **Three window rules come
 from the crate's window.rs, as protocol.md does not state them**: a telemetry line's speed counts
 from one period after the start, as protocol.md says of its `wake_pa`; an HX711 sample and an
 INA226 result count "by the end" with the end included; an ESC packet counts inside
@@ -151,12 +166,18 @@ or a filter started afresh at each window would make the check exact there, a ch
 firmware.
 
 Exit status: 0 when every check passed and no file has a problem; 1 when the report names a
-disagreement, of points.csv's or of results.json's, a file problem or an input it could not read,
-or when an output could not be written, as a CSV file a spreadsheet holds open on Windows, the
-folder then part this run's and part an earlier one's; 2 for a command-line mistake (argparse's
-own status, and an output folder refused); 3 when nothing disagrees and no file has a problem, but
-a number of points.csv's could not be checked, or a results.json could not be compared at all; 4
-when there was nothing to analyze.
+disagreement, of points.csv's or of results.json's, a file problem or an input it could not read --
+a ZIP file cut short while it was downloaded, an empty one, or one whose directory a download or a
+copy damaged, among them, said in words that say to download it again, even with nothing else to
+analyze -- or when an output could not be written, as a CSV file a spreadsheet holds open on
+Windows, the folder then part this run's and part an earlier one's; 2 for a command-line mistake
+(argparse's own status, an output folder refused, and a Python without numpy, scipy or matplotlib,
+told to run the analyzer through uv); 3 when nothing disagrees and no file has a problem, but a
+number of points.csv's could not be checked, or a results.json could not be compared at all; 4
+when there was nothing to analyze. The last line printed says the status in words, and what made a
+1, or for a 0 with loose recordings alone that no board's number was there to check; an experiment
+whose base is not among the inputs is said on standard error, with what to do. A path beginning
+`~/` that the shell left as typed, as inside quotes, is read from the home folder.
 """
 import argparse
 import copy
@@ -169,18 +190,49 @@ import io
 import json
 import math
 import os
+import pathlib
+import platform
 import re
 import string
 import struct
 import sys
 import traceback
 import unicodedata
+import webbrowser
 import zipfile
 
-import numpy
-from scipy import signal
 
-import matplotlib
+def run_through_uv(why):
+    """**Run by a Python that cannot run the analyzer**, as the computer's own `python3` without
+    uv's libraries: what to type instead, in place of Python's traceback, and exit status 2, a
+    command-line mistake. Only the standard library and the oldest Python's syntax here: it runs
+    before anything else is imported."""
+    if hasattr(sys.stderr, "reconfigure"):  # Python 3.7 and later
+        sys.stderr.reconfigure(errors="replace")
+    print(f"{why}, so it cannot run the analyzer. Run the analyzer through uv, which brings its own Python and "
+          "libraries, in the repository's folder:\n"
+          "    uv run --locked --python 3.13 tools/analyze.py <pack.zip> --open\n"
+          "and, if the setup has not said Ready on this computer, first:\n"
+          "    uv run --python 3.13 tools/setup_host.py\n"
+          "exit status 2: a command-line mistake: the analyzer runs through uv, as doc/operator.md says",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+# Run as a program by a Python the analyzer cannot use: said in words. Imported, as by the tests, the
+# error is raised as it is.
+if sys.version_info < (3, 10) and __name__ == "__main__":
+    run_through_uv(f"this Python, {sys.executable}, is {sys.version.split()[0]}, where the analyzer needs 3.10 or "
+                   "later")
+try:
+    import numpy
+    from scipy import signal
+
+    import matplotlib
+except ImportError as missing:
+    if __name__ != "__main__":
+        raise
+    run_through_uv(f"{missing.name or 'a library'} is not installed for this Python, {sys.executable}")
 
 matplotlib.use("Agg")  # no screen: every chart is drawn into a file of its own, SVG or PNG
 from matplotlib import patheffects, pyplot  # noqa: E402  (pyplot after the backend is chosen)
@@ -191,8 +243,15 @@ from matplotlib.patches import Rectangle  # noqa: E402
 from matplotlib.textpath import TextToPath  # noqa: E402
 from matplotlib.ticker import MaxNLocator  # noqa: E402
 
+# The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
+# folder first on its path, so that they load wherever the analyzer is run from.
+from analyzer import report_html  # noqa: E402
+# The setup's rule for the command that opens a file with the system's own program, which the last
+# lines give when no browser starts from here: one rule, the setup's, for both.
+from setup_host import is_wsl, open_command  # noqa: E402
+
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -210,11 +269,18 @@ BUS_VOLTS_PER_STEP = 0.001_25
 SHUNT_VOLTS_PER_STEP = 0.000_002_5
 #: **Which zero points.csv's thrust, idle draw and wake are reckoned from.** "last": the last zero
 #: before the window, each row written as its window ends (the engine design's decision D2, which
-#: the crate prints and the design review says the check should follow). "line": protocol.md's
-#: zero line, straight from the zero before to the zero after, which a board holding each leg's rows
-#: until its closing zero would print. The analyzer works out both; this says which one the check
-#: holds points.csv to.
+#: the crate prints and protocol.md's points.csv states). "line": the zero line, straight from the
+#: zero before to the zero after, which a board holding each leg's rows until its closing zero
+#: would print. The analyzer works out both; this says which one the check holds points.csv to.
 ZERO_RULES = ("last", "line")
+#: **The zero rule the check finds for itself**, the command line's default: points.csv's numbers
+#: that a zero changes are compared under both rules first, and the check holds the file to the one
+#: they all agree with, "last" when both do or neither does ([`zero_rule_trial`]).
+AUTO_ZERO_RULE = "auto"
+ZERO_RULE_CHOICES = (AUTO_ZERO_RULE,) + ZERO_RULES
+#: **The numbers a zero rule changes**: a dwell's thrust, its power less the idle draw and its wake,
+#: each reckoned from the zero the rule takes.
+ZERO_QUANTITIES = ("thrust_g", "power_less_idle_w", "wake_pa")
 
 #: The SDP810 is calibrated at 966 hPa: in a room at p hPa it reads p ÷ 966 of the true pressure,
 #: so the analyzer multiplies by 966 ÷ p (protocol.md, "Analysis", the wake's pressure).
@@ -374,6 +440,19 @@ AXIS_ARTICLES = {"thrust_g": "a thrust", "power_w": "an electrical power", "rpm"
 #: point's x, at two speeds and two levels, and no one of them is the base's value there.
 NO_BASE = "no_base"
 BASE_TURNS_BACK = "base_turns_back"
+#: **A level within this many dB of its room's floor is a bound, not a level** (analysis.md,
+#: "Comparisons and verdicts"): the floor, the energy mean of the silences' levels, is the room and
+#: the microphones' own noise, and a level that close to it is mostly that noise, the propeller's or
+#: the drive's own sound somewhere below it. Exactly 3 dB above is a level, as the backgrounds'
+#: corrections of doc/analysis.md ("Acoustics", Levels) begin there.
+FLOOR_MARGIN_DB = 3.0
+#: **comparisons.csv's notes for a level at its floor**, the delta still given: `base_at_floor`, the
+#: base's level within 3 dB of the base's floor, so the delta is a lower bound ("at least"); the
+#: experiment's own, `experiment_at_floor`, an upper bound ("at most"); both, `both_at_floor`, no
+#: bound at all.
+BASE_AT_FLOOR = "base_at_floor"
+EXPERIMENT_AT_FLOOR = "experiment_at_floor"
+BOTH_AT_FLOOR = "both_at_floor"
 #: **The levels the comparisons and the verdicts take**, each at every microphone and at their mean.
 COMPARED_LEVELS = ("a_weighted_db", "unweighted_db", "above_18khz_db")
 #: Each level's words in a sentence, a table and a legend.
@@ -382,6 +461,10 @@ LEVEL_WORDS = {"a_weighted_db": "A-weighted", "unweighted_db": "unweighted", "ab
 #: idle; at equal thrust the power, g/W and the speed; at equal power the thrust, g/W and the speed.
 COMPARED_LOADS = {"rpm": ("thrust_g", "power_w", "grams_per_watt"), "thrust_g": ("power_w", "grams_per_watt", "rpm"),
                   "power_w": ("thrust_g", "grams_per_watt", "rpm")}
+#: **The loads given in their own units alone against a baseline**, either side, with no percentage
+#: in comparisons.csv, analysis.json or deltas.csv: a baseline makes no thrust, so a share of its
+#: thrust, or of its g/W, is a share of the cell's noise, and would say nothing.
+BASELINE_UNITS_ALONE = ("thrust_g", "grams_per_watt")
 #: Each load's words and unit.
 LOAD_WORDS = {"thrust_g": ("thrust", "g"), "power_w": ("electrical power", "W"), "grams_per_watt": ("g/W less idle", "g/W"),
               "rpm": ("speed", "RPM")}
@@ -488,6 +571,12 @@ TELEMETRY_NUMBERS = tuple(name for name in TELEMETRY_KEYS if name not in ("state
 EXPECTED_FILES = ("README.txt", "config.json", "index.csv", "telemetry.csv", "points.csv", "events.csv")
 #: The board's report (protocol.md, "The report"): the run's summary and every dwell.
 RESULTS_JSON = "results.json"
+#: **README.txt's format version** (protocol.md, "Data files"; the crate's files.rs): its line
+#: "propeller_prober experiment <id>, format version <n>", the first or, in a dry run, the second.
+#: The analyzer reads format version 1, the only one the board has written: a README.txt naming
+#: another, or none, is a file problem, as that folder's files may mean something else.
+README_FORMAT_VERSION = "1"
+README_FORMAT_LINE = re.compile(r"^propeller_prober experiment .*, format version (\S+)\s*$")
 
 #: **A folder or a pack's folder is an experiment when it holds one of these**, whatever else it
 #: holds: its config.json may be missing, or still config.json.new after a power cut.
@@ -503,6 +592,29 @@ DRY_RUN_ID = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}_dry_")
 #: a command-line mistake (argparse's own); nothing disagrees but some numbers were not checked;
 #: nothing to analyze.
 EXIT_PASSED, EXIT_FAILED, EXIT_USAGE, EXIT_PARTLY_CHECKED, EXIT_NOTHING = 0, 1, 2, 3, 4
+#: **Each exit status in words**, the last line the analyzer prints, so that a student need not look
+#: the number up ([`exit_words`] adds what made a 1).
+EXIT_WORDS = {EXIT_PASSED: "every check passed, the board's numbers trusted",
+              EXIT_FAILED: "something needs looking at",
+              EXIT_USAGE: "a command-line mistake, said above",
+              EXIT_PARTLY_CHECKED: "nothing disagrees, but some numbers could not be checked, so the board's numbers "
+                                   "are not trusted",
+              EXIT_NOTHING: "nothing to analyze"}
+#: **A 0 with no experiment among the inputs**, loose recordings alone: no board's number was read.
+EXIT_WORDS_RECORDINGS_ALONE = "every recording read; no experiment, so no board's number to check"
+#: **A ZIP file's first four bytes**, its first member's local header: a file named .zip that starts
+#: with them but has no whole directory at its end was cut short, as a download stopped part way
+#: leaves it ([`find_inputs`]).
+ZIP_SIGNATURE = b"PK\x03\x04"
+#: **The default output folder** ([`default_output_folder`]): the first input's name less its
+#: extension, `_and_<n>_more` for the other inputs, and this, in the folder the analyzer runs in, so
+#: that each pack's analysis keeps a folder of its own and no run overwrites another's unasked.
+OUTPUT_FOLDER_ENDING = "_analysis"
+#: The name for an input whose own name is empty, as a system's root is.
+OUTPUT_FOLDER_FALLBACK = "input"
+#: **deltas.csv's note for a dry run**, on either side: nothing turned, so a point is listed, never
+#: set against the base, as the comparisons do (analysis.md, "Comparisons and verdicts").
+DRY_RUN_NOTE = "dry_run"
 
 # --- the charts' colours (the data-visualization palette's light ones) --------------------------------
 
@@ -531,9 +643,10 @@ DRY_RUN_WORDS = "the motor was never driven; speeds are simulated, every other r
 #: chart by its path, `charts/<name>`.
 REPORT_FILE = "report.md"
 CHARTS_FOLDER = "charts"
-#: **An earlier analyzer's report**, one page with every chart inside it: never written now, and,
-#: when the output folder holds one, left as it is and said so.
-EARLIER_REPORT_FILE = "report.html"
+#: **The report for a browser**, always beside report.md, made from it alone
+#: ([`analyzer.report_html`]): the same words, tables and charts, the charts the same files in
+#: charts/, so that a double-click opens it offline in any system's browser.
+REPORT_HTML_FILE = "report.html"
 #: **The charts' formats**, one a run: SVG, its text kept as text, sharp at any size and small, by
 #: default; PNG with --png, at this many dots an inch, for a viewer that cannot show SVG.
 SVG, PNG = "svg", "png"
@@ -789,7 +902,9 @@ class LooseRecording:
 
 class Inputs:
     """**Everything found in the paths given**: experiments' files, loose recordings, the bases
-    the packs' index.json files name, what could not be read, and what was left out."""
+    the packs' index.json files name, what could not be read, and what was left out. `unreadable`
+    counts the inputs there but unreadable, a ZIP file cut short among them, which make the exit
+    status 1 even when nothing else was found."""
 
     def __init__(self):
         self.experiments = []
@@ -798,20 +913,64 @@ class Inputs:
         self.problems = []
         self.notes = []
         self.archives = []
+        self.unreadable = 0
 
     def close(self):
         for archive in self.archives:
             archive.close()
 
 
+def starts_as_zip(path):
+    """**Whether a file begins as a ZIP file does**, with [`ZIP_SIGNATURE`], or, named .zip, holds no
+    more than a part of it, as a download that stopped at once leaves it, empty or two bytes long:
+    asked of a file that zipfile cannot read as one, whose directory at its end is missing, it tells
+    a pack cut short while it was downloaded from a file that never was a pack."""
+    try:
+        with open(path, "rb") as file:
+            start = file.read(len(ZIP_SIGNATURE))
+    except OSError:
+        return False
+    if start == ZIP_SIGNATURE:
+        return True
+    return path.lower().endswith(".zip") and len(start) < len(ZIP_SIGNATURE) and ZIP_SIGNATURE.startswith(start)
+
+
+def cut_zip_words(path):
+    """**A ZIP file cut short, in plain words**, with what to do: the experiments page's pack is
+    whole on the card, and only its copy here was cut."""
+    return f"{path} is a ZIP file that is not whole, cut short while downloading: download it again"
+
+
+def damaged_zip_words(path, error):
+    """**A ZIP file whole in length that zipfile cannot read**, its directory damaged in a download
+    or a copy, in plain words, with what to do and zipfile's own reason after."""
+    return (f"{path} is a ZIP file that cannot be read, damaged while downloading or copying: download it again "
+            f"({error})")
+
+
+def home_expanded(path):
+    """**A path typed with a ~ the shell left as it is**, as one inside quotes, "~/Downloads/pack
+    (1).zip", or typed in a shell that never reads it, taken from the home folder, as it was meant;
+    any other path as it is, and one that exists as typed too, as a folder named ~ would."""
+    if path == "~" or path.startswith("~/") or path.startswith("~" + os.sep):
+        if not os.path.exists(path):
+            return os.path.expanduser(path)
+    return path
+
+
 def find_inputs(paths):
-    """**Find every experiment and loose recording** in folders, ZIP packs and WAV files."""
+    """**Find every experiment and loose recording** in folders, ZIP packs and WAV files. A file that
+    begins as a ZIP file and is not a whole one is a pack cut short while it was downloaded, said in
+    words that say what to do, and counted as an input that could not be read."""
     inputs = Inputs()
     for path in paths:
         if os.path.isdir(path):
             walk_folder(path, inputs)
         elif os.path.isfile(path) and zipfile.is_zipfile(path):
             scan_pack(path, inputs)
+        elif os.path.isfile(path) and starts_as_zip(path):
+            inputs.problems.append(cut_zip_words(path))
+            inputs.unreadable += 1
         elif os.path.isfile(path) and path.lower().endswith(".wav"):
             inputs.recordings.append(LooseRecording(path, os.path.basename(path), lambda path=path: read_file(path)))
         elif os.path.exists(path):
@@ -849,6 +1008,10 @@ def walk_folder(top, inputs):
                 inputs.recordings.append(LooseRecording(path, name, lambda path=path: read_file(path)))
             elif name.lower().endswith(".zip") and zipfile.is_zipfile(path):
                 scan_pack(path, inputs)
+            elif name.lower().endswith(".zip") and starts_as_zip(path):
+                # A pack downloaded into the folder and cut short: said, as one given alone is.
+                inputs.problems.append(cut_zip_words(path))
+                inputs.unreadable += 1
 
 
 def scan_pack(path, inputs):
@@ -858,7 +1021,8 @@ def scan_pack(path, inputs):
     try:
         archive = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError) as error:
-        inputs.problems.append(f"{path}: not a readable ZIP pack ({error})")
+        inputs.problems.append(damaged_zip_words(path, error))
+        inputs.unreadable += 1
         return
     inputs.archives.append(archive)
     # Each member by its name with `/` between its folders, as the ZIP format has it: a pack zipped
@@ -1330,9 +1494,12 @@ class Experiment:
         propeller = self.config.get("propeller")
         self.propeller = propeller.get("id") if isinstance(propeller, dict) else None
         self.readme_first_line = ""
+        # README.txt's lines, for its format version ([`check_files`]); none without the file.
+        self.readme_lines = None
         if "README.txt" in self.names:
             text = files.read("README.txt").decode("utf-8", errors="replace")
-            self.readme_first_line = text.splitlines()[0] if text.splitlines() else ""
+            self.readme_lines = text.splitlines()
+            self.readme_first_line = self.readme_lines[0] if self.readme_lines else ""
         self.parameters = self.config.get("parameters") if isinstance(self.config.get("parameters"), dict) else {}
         self.points_header, points = self.read_table("points.csv")
         self.rows = [PointsRow(position + 1, row, self.points_header) for position, row in enumerate(points)]
@@ -1797,6 +1964,8 @@ class Analysis:
         self.notes = []
         self.settings = {}
         self.inputs = []
+        # The inputs there but unreadable ([`Inputs`]).
+        self.unreadable = 0
         self.made = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
@@ -1817,12 +1986,35 @@ def expected_audio_name(row, position):
     return f"audio/{stem}_{position}.wav"
 
 
+def readme_format_version(lines):
+    """**The format version README.txt names** (protocol.md, "Data files"): the version of its line
+    "propeller_prober experiment <id>, format version <n>", the first such line; None when no line
+    names one, as in a README.txt that is not the board's."""
+    for line in lines:
+        found = README_FORMAT_LINE.match(line)
+        if found is not None:
+            return found.group(1)
+    return None
+
+
 def check_files(experiment):
-    """**index.csv against the files present**, and the files protocol.md's folder holds."""
+    """**index.csv against the files present**, the files protocol.md's folder holds, and the format
+    README.txt names: version 1 is the only one the analyzer reads, so a README.txt naming another,
+    or none, is a problem with the folder, as its files may mean something else."""
     for name in EXPECTED_FILES:
         # config.json read from config.json.new is named once, where it was read.
         if name not in experiment.names and not (name == "config.json" and experiment.config_source):
             experiment.problems.append(f"{name} is missing")
+    if experiment.readme_lines is not None:
+        version = readme_format_version(experiment.readme_lines)
+        if version is None:
+            experiment.problems.append(f"README.txt names no format version, where the board's names format version "
+                                       f"{README_FORMAT_VERSION}: a folder the board did not write, or a README.txt "
+                                       "changed since")
+        elif version != README_FORMAT_VERSION:
+            experiment.problems.append(f"README.txt says format version {version}, where this analyzer reads format "
+                                       f"version {README_FORMAT_VERSION}: the folder's files may mean something else, "
+                                       "and need an analyzer that reads that format")
     indexed = set()
     windows = {}
     for row in experiment.rows:
@@ -2257,22 +2449,13 @@ def not_checked_entry(experiment, row, quantity, reason):
     return compare(experiment, row, quantity, row.board.get(quantity), NotChecked(reason))
 
 
-def analyze_experiment(experiment, zero_rule="last"):
-    """**One experiment, whole**: its files checked, each window placed in its boot, worked out
-    again and compared, the zero line drawn through its zeros, its levels and vibration read from
-    their files, and the verdict. With `zero_rule` "line", a dwell's thrust, idle draw and wake are
-    held to the zero line, and a boot's rows are taken as written in any order."""
-    result = {"comparisons": [], "recordings": []}
-    check_files(experiment)
-    if not experiment.rows:
-        experiment.problems.append("points.csv has no rows: nothing to check")
+def recompute_windows(experiment, result):
+    """**Every window's means worked out again from telemetry.csv** ([`recompute_window`]), each row
+    against the last zero of its own boot before it, as the board reckons it (decision D2), its
+    boot as [`place_rows`] placed it: each row's `recomputed` and `worked_out`, and in `result`'s
+    comparisons each window's `throttle_limited` flag held to its lines. [`analyze_experiment`]
+    runs it, and [`zero_rule_trial`] on a copy of the experiment ([`trial_copy`])."""
     telemetry = experiment.telemetry
-    if telemetry.count == 0:
-        experiment.problems.append("telemetry.csv has no lines: no mean can be checked")
-    for row in experiment.rows:
-        if not row.has_window():
-            experiment.problems.append(f"points.csv row {row.number}: no window (start_us and end_us)")
-    place_rows(experiment, ordered=(zero_rule == "last"))
     missing_telemetry = experiment.missing_columns.get("telemetry.csv", [])
 
     # Every window from telemetry.csv, in points.csv's order, which is the order the windows ended:
@@ -2338,6 +2521,104 @@ def analyze_experiment(experiment, zero_rule="last"):
         last_zero_segment = row.segment
         last_zero_end_us = row.end_us
 
+
+#: **A dwell's numbers from the zero line** ([`zero_line`]), by the quantity of points.csv each
+#: stands in for under the rule "line".
+ZERO_LINE_HELD = (("thrust_g", "thrust_zero_line_g"), ("power_less_idle_w", "power_less_idle_zero_line_w"),
+                  ("wake_pa", "wake_zero_line_pa"))
+
+
+def zero_rule_counts(experiment, rule):
+    """**points.csv's numbers that a zero changes, held to one rule**: how many of
+    [`ZERO_QUANTITIES`] are compared and how many of them disagree, each window's as the check
+    would take it under `rule`, a dwell's from the zero line under "line" where the files give a
+    value ([`ZERO_LINE_HELD`]), every other row as worked out against the last zero."""
+    compared = 0
+    disagreeing = 0
+    line_values = dict(ZERO_LINE_HELD)
+    for row in experiment.rows:
+        for quantity in ZERO_QUANTITIES:
+            if quantity not in row.columns or quantity not in row.recomputed:
+                continue
+            value = row.recomputed[quantity]
+            if rule == "line" and row.kind == "dwell" and row.has_window() and not isinstance(value, NotChecked):
+                value = row.derived.get(line_values[quantity])
+            entry = compare(experiment, row, quantity, row.board.get(quantity), value)
+            if entry["verdict"] in ("agrees", "disagrees"):
+                compared += 1
+            if entry["verdict"] == "disagrees":
+                disagreeing += 1
+    return {"compared": compared, "disagree": disagreeing}
+
+
+def trial_copy(experiment):
+    """**A copy of an experiment for a trial** ([`zero_rule_trial`]): its files, config.json and
+    telemetry.csv's columns shared, as nothing a trial does writes them; its rows made again from
+    points.csv's cells as read, and its notes and problems its own, so that whatever the trial
+    finds, the experiment itself is left as it was. `copy.copy` copies the object alone, each of its
+    members the very same object as the original's, until one is set again, as these are."""
+    trial = copy.copy(experiment)
+    trial.rows = [PointsRow(row.number, row.row, experiment.points_header) for row in experiment.rows]
+    trial.notes = []
+    trial.problems = []
+    trial.boot_starts = set()
+    return trial
+
+
+def zero_rule_trial(experiment):
+    """**Which zero points.csv was reckoned from** (protocol.md, Steps and points.csv): the numbers a
+    zero changes ([`ZERO_QUANTITIES`]) worked out again from telemetry.csv and compared under each
+    rule, on a copy of the experiment ([`trial_copy`]), so that the trial leaves the experiment
+    itself as it was and reads no recording. The board writes each row against the last zero
+    (decision D2); a board holding each leg's rows until its closing zero would write them from the
+    zero line. The rows are placed in their boots once, as the board writes them, in the order their
+    windows ended, and the same numbers held to each rule: a row that order cannot place, as a board
+    writing a leg's closing zero first might leave across a reset, is compared under neither, and the
+    check under the rule found then places the rows by that rule's own order.
+
+    Returns {"option": "auto", "used": the rule the check then holds points.csv to, "found": "last"
+    or "line" when only that rule's numbers all agree, "both" when both rules' do, "neither" when
+    neither's do, "none" when no number a zero changes could be compared; "last" and "line": each
+    rule's {"compared", "disagree"} ([`zero_rule_counts`])}. "both", "neither" and "none" use "last",
+    as the board writes it."""
+    trial = trial_copy(experiment)
+    place_rows(trial, ordered=True)
+    recompute_windows(trial, {"comparisons": []})
+    zero_line(trial)
+    counts = {rule: zero_rule_counts(trial, rule) for rule in ZERO_RULES}
+    last, line = counts["last"], counts["line"]
+    if last["compared"] == 0 and line["compared"] == 0:
+        found = "none"
+    elif last["disagree"] == 0 and line["disagree"] == 0:
+        found = "both"
+    elif last["disagree"] == 0:
+        found = "last"
+    elif line["disagree"] == 0:
+        found = "line"
+    else:
+        found = "neither"
+    used = "line" if found == "line" else "last"
+    return {"option": AUTO_ZERO_RULE, "used": used, "found": found, "last": last, "line": line}
+
+
+def analyze_experiment(experiment, zero_rule="last"):
+    """**One experiment, whole**: its files checked, each window placed in its boot, worked out
+    again and compared, the zero line drawn through its zeros, its levels and vibration read from
+    their files, and the verdict. With `zero_rule` "line", a dwell's thrust, idle draw and wake are
+    held to the zero line, and a boot's rows are taken as written in any order."""
+    result = {"comparisons": [], "recordings": []}
+    check_files(experiment)
+    if not experiment.rows:
+        experiment.problems.append("points.csv has no rows: nothing to check")
+    telemetry = experiment.telemetry
+    if telemetry.count == 0:
+        experiment.problems.append("telemetry.csv has no lines: no mean can be checked")
+    for row in experiment.rows:
+        if not row.has_window():
+            experiment.problems.append(f"points.csv row {row.number}: no window (start_us and end_us)")
+    place_rows(experiment, ordered=(zero_rule == "last"))
+    recompute_windows(experiment, result)
+
     # zero_drift, judged at each zero after over its sweep's zeros, as the board judges it
     # ([`zero_spreads`]): past 0.1 g the row must carry the flag; a zero of its sweep not worked out
     # leaves the judgement unknown; no zero of the sweep with the cell's mean is no drift.
@@ -2396,8 +2677,7 @@ def analyze_experiment(experiment, zero_rule="last"):
         for row in experiment.rows:
             if row.kind != "dwell" or not row.has_window():
                 continue
-            for quantity, derived in (("thrust_g", "thrust_zero_line_g"), ("power_less_idle_w", "power_less_idle_zero_line_w"),
-                                      ("wake_pa", "wake_zero_line_pa")):
+            for quantity, derived in ZERO_LINE_HELD:
                 # Only where the files give a value: a NotChecked stays one.
                 if not isinstance(row.recomputed.get(quantity), NotChecked):
                     row.recomputed[quantity] = row.derived.get(derived)
@@ -3993,9 +4273,83 @@ def comparison_verdict(entries, sweeps):
     # The deltas nearest 0 and furthest from it, as a verdict of one sign names its range.
     nearest = min(deltas, key=abs)
     furthest = max(deltas, key=abs)
+    # `bound` and `floor_points` are a level's at its room's floor ([`floor_verdict`]): none here.
     return {"points": len(entries), "x_low": min(xs), "x_high": max(xs), "mean_delta": sum(deltas) / len(deltas),
             "least_delta": min(deltas), "greatest_delta": max(deltas), "nearest_delta": nearest,
-            "furthest_delta": furthest, "scatter_known": scatter_known, "one_sweep": sweeps < 2, "sign": sign}
+            "furthest_delta": furthest, "scatter_known": scatter_known, "one_sweep": sweeps < 2, "sign": sign,
+            "bound": None, "floor_points": 0}
+
+
+def level_floor(experiment, value_of):
+    """**A level's room floor** (doc/analysis.md, "Acoustics", the room's floor): the energy mean of
+    the level in the two silences, `value_of` giving it for a window, as for a dwell
+    ([`level_of`]); the one silence's with one; None when neither silence has it."""
+    before, after = silence_rows(experiment)
+    return energy_mean_db([value_of(row) for row in (before, after) if row is not None])
+
+
+def mark_floors(rows, own_floor, base_floor):
+    """**Each point whose level lies within 3 dB of its room's floor**, either side ([`FLOOR_MARGIN_DB`]):
+    its row's note `base_at_floor`, `experiment_at_floor` or `both_at_floor`, the delta still given.
+    Returns each compared row's note, "" for a level above both floors, in the order
+    [`compare_points`] gives its entries: the rows with a base value."""
+    notes = []
+    for row in rows:
+        if row["base_value"] is None:
+            continue
+        base_at = base_floor is not None and row["base_value"] - base_floor < FLOOR_MARGIN_DB
+        own_at = own_floor is not None and row["value"] - own_floor < FLOOR_MARGIN_DB
+        if base_at and own_at:
+            row["note"] = BOTH_AT_FLOOR
+        elif base_at:
+            row["note"] = BASE_AT_FLOOR
+        elif own_at:
+            row["note"] = EXPERIMENT_AT_FLOOR
+        notes.append(row["note"])
+    return notes
+
+
+def floor_verdict(entries, notes, sweeps):
+    """**A level's verdict where some of its points lie at a room's floor** (doc/analysis.md,
+    "Comparisons and verdicts"): (the verdict, why there is none). A point at a floor gives only a
+    bound: against a base at its floor, the delta is at least what it reads, as the base's own sound
+    lies somewhere below; at this experiment's floor, at most; with both, nothing.
+
+    - Points above both floors judge the verdict alone, as [`comparison_verdict`] does, the others
+      left out and counted in `floor_points`.
+    - With none, every point at the base's floor alone, and every delta above 0: louder, `bound`
+      "lower", each delta a lower bound -- a propeller with a tone above 18 kHz against a base
+      with nothing there is louder by at least what it reads, never by exactly that. Every point at
+      this experiment's floor alone, every delta below 0: quieter, `bound` "upper".
+    - Else no verdict, and why: the bounds say nothing either way.
+
+    (None, None) without a point, for [`missing_verdict_words`] to say why."""
+    if not entries:
+        return None, None
+    exact = [entry for entry, note in zip(entries, notes) if note == ""]
+    if exact:
+        verdict = comparison_verdict(exact, sweeps)
+        verdict["floor_points"] = len(entries) - len(exact)
+        return verdict, None
+    kinds = set(notes)
+    margin = f"{FLOOR_MARGIN_DB:g} dB"
+    if kinds == {BASE_AT_FLOOR}:
+        verdict = comparison_verdict(entries, sweeps)
+        if verdict["sign"] == "above":
+            verdict["bound"] = "lower"
+            return verdict, None
+        return None, (f"the base lies within {margin} of its room's floor at every point, its level there only a "
+                      "bound, and this experiment is not louder at every one")
+    if kinds == {EXPERIMENT_AT_FLOOR}:
+        verdict = comparison_verdict(entries, sweeps)
+        if verdict["sign"] == "below":
+            verdict["bound"] = "upper"
+            return verdict, None
+        return None, (f"this experiment lies within {margin} of its room's floor at every point, its level there only "
+                      "a bound, and it is not quieter at every one")
+    if kinds == {BOTH_AT_FLOOR}:
+        return None, f"both lie within {margin} of their rooms' floors at every point, neither with a level of its own"
+    return None, f"at every point one side or both lie within {margin} of their room's floor, their levels only bounds"
 
 
 def interpolation_along(points, x):
@@ -4100,7 +4454,8 @@ def compare_with_base(experiment, base_experiment, points):
       A-weighted, the unweighted and the above-18-kHz levels at each microphone and at the
       microphones' energy mean over those both have ([`positions_mean`]); each band, unweighted and
       A-weighted, and each tone, by its order of the shaft, at each microphone; and each axis's
-      loads ([`COMPARED_LOADS`]), with a percentage.
+      loads ([`COMPARED_LOADS`]), with a percentage, but for the thrust and g/W against a baseline
+      ([`BASELINE_UNITS_ALONE`]).
     - **The verdicts** ([`comparison_verdict`]), per axis, of each level at each microphone and the
       mean, and of each load, a level without one saying why ([`missing_verdict_words`]); and **the
       headlines** ([`headline_words`]).
@@ -4169,10 +4524,11 @@ def compare_with_base(experiment, base_experiment, points):
                 own_points = settled_along(experiment, axis, value_of)
                 base_points = settled_along(base_experiment, axis, value_of)
                 compared, entries, sweeps = compare_points(own_points, base_points, False, axis)
+                # A point within 3 dB of a room's floor, either side's, is a bound ([`floor_verdict`]).
+                notes = mark_floors(compared, level_floor(experiment, value_of), level_floor(base_experiment, value_of))
                 keep(axis, quantity, position, compared)
-                verdict = comparison_verdict(entries, sweeps)
-                why = None
-                if verdict is None:
+                verdict, why = floor_verdict(entries, notes, sweeps)
+                if verdict is None and why is None:
                     why = missing_verdict_words(experiment, base_experiment, axis, position, theirs, own_points,
                                                 base_points, compared)
                 comparison["verdicts"].append({"axis": axis, "quantity": quantity, "position": position,
@@ -4189,9 +4545,12 @@ def compare_with_base(experiment, base_experiment, points):
                                                 axis)
                 keep(axis, f"tone_{name}_db", position, compared)
         for quantity in COMPARED_LOADS[axis]:
+            # Against a baseline, the thrust and g/W in their own units alone, as deltas.csv gives the
+            # thrust: a share of a baseline's thrust, the cell's noise, would say nothing.
+            percent = not (baseline and quantity in BASELINE_UNITS_ALONE)
             compared, entries, sweeps = compare_points(settled_along(experiment, axis, load_of(experiment, quantity)),
                                                        settled_along(base_experiment, axis,
-                                                                     load_of(base_experiment, quantity)), True, axis)
+                                                                     load_of(base_experiment, quantity)), percent, axis)
             keep(axis, quantity, None, compared)
             # The load's verdict judged in its own unit, its sweeps' scatter too; its numbers in %.
             percent_entries = []
@@ -4380,7 +4739,7 @@ def level_verdict_words(verdict, unit="dB", why=None):
         return f"not compared: {why}"
     if verdict["sign"] == "same":
         # Every delta exactly 0: no scatter needed to judge it.
-        return "the same at every point"
+        return "the same at every point" + floor_points_words(verdict, "; ")
     if verdict["sign"] == "within":
         words = "no difference beyond the sweeps' scatter"
     elif verdict["sign"] == "above":
@@ -4392,7 +4751,28 @@ def level_verdict_words(verdict, unit="dB", why=None):
         least = signed_words(verdict["least_delta"], 2)
         greatest = signed_words(verdict["greatest_delta"], 2)
         words = f"mixed, from {least} to {greatest} {unit}"
-    return words + scatter_words(verdict)
+    return words + bound_words(verdict, ", by at least each delta: ") + scatter_words(verdict) + floor_points_words(
+        verdict, "; ")
+
+
+def bound_words(verdict, opening):
+    """**Why a verdict's deltas are bounds**, after `opening` ([`floor_verdict`]): the base, or this
+    experiment, within 3 dB of its room's floor at every point; nothing where they are deltas of
+    levels above both floors."""
+    if verdict.get("bound") == "lower":
+        return f"{opening}the base lies within {FLOOR_MARGIN_DB:g} dB of its room's floor"
+    if verdict.get("bound") == "upper":
+        return f"{opening}this experiment lies within {FLOOR_MARGIN_DB:g} dB of its room's floor"
+    return ""
+
+
+def floor_points_words(verdict, opening):
+    """**The points a verdict left out**, as at a room's floor ([`floor_verdict`]), after `opening`;
+    nothing when it left none out."""
+    count = verdict.get("floor_points", 0)
+    if not count:
+        return ""
+    return f"{opening}{count} point{'' if count == 1 else 's'} within {FLOOR_MARGIN_DB:g} dB of a room's floor left out"
 
 
 def axis_value_words(value, axis):
@@ -4438,17 +4818,20 @@ def loudness_words(verdict):
     mean = verdict["mean_delta"]
     near = verdict["nearest_delta"]
     far = verdict["furthest_delta"]
+    # A bound's "at least" first, the floor's words and the points left out after.
+    least = "at least " if verdict.get("bound") else ""
+    after = bound_words(verdict, ", as ") + floor_points_words(verdict, ", ")
     if verdict["sign"] == "same":
-        return "the same on the microphones' mean at every point"
+        return "the same on the microphones' mean at every point" + after
     if verdict["sign"] == "above":
-        return f"{size_words(mean)} dB(A) louder on the microphones' mean ({range_words(near, far)})"
+        return f"{least}{size_words(mean)} dB(A) louder on the microphones' mean ({range_words(near, far)}){after}"
     if verdict["sign"] == "below":
-        return f"{size_words(mean)} dB(A) quieter on the microphones' mean ({range_words(near, far)})"
+        return f"{least}{size_words(mean)} dB(A) quieter on the microphones' mean ({range_words(near, far)}){after}"
     if verdict["sign"] == "mixed":
         return (f"mixed on the microphones' mean, from {signed_words(verdict['least_delta'], 2)} to "
-                f"{signed_words(verdict['greatest_delta'], 2)} dB(A), {signed_words(mean)} on average")
+                f"{signed_words(verdict['greatest_delta'], 2)} dB(A), {signed_words(mean)} on average{after}")
     return (f"no louder or quieter on the microphones' mean beyond the sweeps' scatter, {signed_words(mean)} dB(A) on "
-            "average")
+            f"average{after}")
 
 
 def load_words(entry, quantity, in_units=False):
@@ -4520,17 +4903,21 @@ def above_hearing_words(verdict, why=None):
     mean = verdict["mean_delta"]
     near = verdict["nearest_delta"]
     far = verdict["furthest_delta"]
+    # A bound's "at least" ([`floor_verdict`]): a base with nothing above 18 kHz, its floor alone, makes
+    # a propeller with a tone there louder by at least what it reads, never by exactly that.
+    least = "at least " if verdict.get("bound") else ""
+    after = bound_words(verdict, ", as ") + floor_points_words(verdict, ", ")
     if verdict["sign"] == "same":
-        words = "Above 18 kHz: the same at every point."
+        words = f"Above 18 kHz: the same at every point{after}."
     elif verdict["sign"] == "above":
-        words = f"Above 18 kHz: louder by {size_words(mean)} dB ({range_words(near, far)})."
+        words = f"Above 18 kHz: louder by {least}{size_words(mean)} dB ({range_words(near, far)}){after}."
     elif verdict["sign"] == "below":
-        words = f"Above 18 kHz: quieter by {size_words(mean)} dB ({range_words(near, far)})."
+        words = f"Above 18 kHz: quieter by {least}{size_words(mean)} dB ({range_words(near, far)}){after}."
     elif verdict["sign"] == "mixed":
         words = (f"Above 18 kHz: mixed, from {signed_words(verdict['least_delta'], 2)} to "
-                 f"{signed_words(verdict['greatest_delta'], 2)} dB, {signed_words(mean)} on average.")
+                 f"{signed_words(verdict['greatest_delta'], 2)} dB, {signed_words(mean)} on average{after}.")
     else:
-        words = f"Above 18 kHz: no difference beyond the sweeps' scatter, {signed_words(mean)} dB on average."
+        words = f"Above 18 kHz: no difference beyond the sweeps' scatter, {signed_words(mean)} dB on average{after}."
     return words
 
 
@@ -4578,7 +4965,9 @@ def headline_words(comparison, axis):
     if axis == "thrust_g":
         power = load_verdict_of(comparison, axis, "power_w")
         if power is not None and power["percent"] is not None:
-            headline["short"] = (f"{signed_words(loud['mean_delta'])} dB(A), "
+            # A bound's direction before it: at least a rise, at most a fall ([`floor_verdict`]).
+            bound = {"lower": "at least ", "upper": "at most "}.get(loud.get("bound"), "")
+            headline["short"] = (f"{bound}{signed_words(loud['mean_delta'])} dB(A), "
                                  f"{signed_words(power['percent']['mean_delta'])} % W")
     return headline
 
@@ -4626,14 +5015,27 @@ def analyze_loose(recording):
 
 def check_experiment(experiment, zero_rule):
     """**One experiment's check and its board's report** ([`analyze_experiment`], [`check_results`]),
-    a defect in the analyzer said among its problems, never a crash: its outcome."""
+    a defect in the analyzer said among its problems, never a crash: its outcome. With the zero rule
+    "auto", the rule is found first ([`zero_rule_trial`]) and the check held to it, as it would be
+    were that rule given; the outcome's `zero_rule` says which, and what each rule found."""
+    rule = zero_rule
+    chosen = {"option": zero_rule, "used": zero_rule, "found": None, "last": None, "line": None}
+    if zero_rule == AUTO_ZERO_RULE:
+        try:
+            chosen = zero_rule_trial(experiment)
+        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+            chosen = {"option": zero_rule, "used": "last", "found": None, "last": None, "line": None}
+            experiment.problems.append("the analyzer failed on the zero rule's trial, and holds points.csv to the last "
+                                       "zero: " + traceback.format_exc(limit=3))
+        rule = chosen["used"]
     try:
-        outcome = analyze_experiment(experiment, zero_rule)
+        outcome = analyze_experiment(experiment, rule)
     except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
         outcome = {"comparisons": [], "recordings": [], "verdict": "not run", "compared": 0, "both_empty": 0,
                    "unchecked": 0, "disagreements": [], "not_checked": [], "windows": len(experiment.rows),
                    "windows_worked_out": 0, "missing_columns": [], "room": None}
         experiment.problems.append("the analyzer failed on this experiment: " + traceback.format_exc(limit=3))
+    outcome["zero_rule"] = chosen
     # The board's report, from the experiment's own files alone.
     try:
         outcome["results"] = check_results(experiment)
@@ -4716,10 +5118,13 @@ def release_readings(experiments, read, waiting):
         experiment.sound_readings = kept
 
 
-def analyze(paths, base=None, zero_rule="last"):
-    """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings."""
-    if zero_rule not in ZERO_RULES:
-        raise ValueError(f"the zero rule is {' or '.join(ZERO_RULES)}, not {zero_rule}")
+def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
+    """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings. The
+    zero rule "auto", the command line's default too, finds each experiment's ([`zero_rule_trial`]);
+    "last" or "line" holds every experiment to that one."""
+    if zero_rule not in ZERO_RULE_CHOICES:
+        raise ValueError(f"the zero rule is {', '.join(ZERO_RULE_CHOICES[:-1])} or {ZERO_RULE_CHOICES[-1]}, not "
+                         f"{zero_rule}")
     analysis = Analysis()
     analysis.inputs = list(paths)
     analysis.settings = {
@@ -4735,6 +5140,7 @@ def analyze(paths, base=None, zero_rule="last"):
     inputs = find_inputs(paths)
     analysis.problems += inputs.problems
     analysis.notes += inputs.notes
+    analysis.unreadable = inputs.unreadable
     seen = {}
     experiments = []
     for files in inputs.experiments:
@@ -5525,10 +5931,21 @@ def base_deltas(experiment, base_experiment):
     """**Each settled point against the base** (protocol.md, "The base"): the base's value at the point's
     mean speed, interpolated, and the difference in g, W and dB, with a percentage for thrust and power;
     `no_base` where the point's speed is outside the base's settled range. One dict per point and
-    quantity, the experiment's points in speed order; empty without a base."""
+    quantity, the experiment's points in speed order; empty without a base. As the comparisons rule
+    (doc/analysis.md, "Comparisons and verdicts"): **a dry run**, either side, is set against nothing,
+    as nothing turned, so each of its settled points is one dict, its quantity, unit and values none,
+    its note `dry_run`; and **against a baseline**, either side, the thrust has no percentage, as a
+    share of a baseline's thrust, the cell's noise, would say nothing."""
     if base_experiment is None:
         return []
     rows = []
+    if experiment.dry_run or base_experiment.dry_run:
+        for target, speed, _ in settled_points(experiment, "rpm"):
+            rows.append({"experiment": experiment.id, "base": base_experiment.id, "target_rpm": target, "rpm": speed,
+                         "quantity": "", "unit": "", "value": None, "base_value": None, "delta": None,
+                         "delta_percent": None, "note": DRY_RUN_NOTE})
+        return rows
+    baseline = experiment.kind == "baseline" or base_experiment.kind == "baseline"
     for quantity, unit in DELTA_QUANTITIES:
         base_points = settled_points(base_experiment, quantity)
         for target, speed, value in settled_points(experiment, quantity):
@@ -5540,11 +5957,21 @@ def base_deltas(experiment, base_experiment):
                 entry["note"] = "no_base"
             else:
                 entry["delta"] = value - base_value
-                if unit in ("g", "W") and base_value != 0:
+                if unit in ("g", "W") and base_value != 0 and not (baseline and quantity in BASELINE_UNITS_ALONE):
                     entry["delta_percent"] = 100.0 * (value - base_value) / abs(base_value)
             rows.append(entry)
     rows.sort(key=lambda entry: (entry["rpm"], [name for name, _ in DELTA_QUANTITIES].index(entry["quantity"])))
     return rows
+
+
+def dry_run_words(experiment, base_experiment):
+    """**Why a dry run is set against nothing**, the experiment or its base, in Markdown, as the
+    comparisons say it: nothing turned. None when neither is one."""
+    if experiment.dry_run:
+        return "This experiment is a dry run: nothing turned"
+    if base_experiment.dry_run:
+        return f"The base, {literal(base_experiment.id)}, is a dry run: nothing turned"
+    return None
 
 
 def deltas_markdown(experiment, base_experiment):
@@ -5555,6 +5982,12 @@ def deltas_markdown(experiment, base_experiment):
     deltas = base_deltas(experiment, base_experiment)
     if not deltas:
         return ""
+    dry = dry_run_words(experiment, base_experiment)
+    if dry is not None:
+        # deltas.csv lists each point with its note, and no number: here, the reason alone.
+        return "\n\n".join(["### Against the base", f"**Not compared:** {dry}, so no point is set against the base."])
+    # Against a baseline, the thrust in grams alone: no column of its percentage.
+    baseline = experiment.kind == "baseline" or base_experiment.kind == "baseline"
     by_target = {}
     for entry in deltas:
         by_target.setdefault((entry["rpm"], entry["target_rpm"]), {})[entry["quantity"]] = entry
@@ -5570,6 +6003,9 @@ def deltas_markdown(experiment, base_experiment):
             else:
                 row += [shown(entry["value"], places), shown(entry["base_value"], places),
                         shown(entry["delta"], places), shown(entry["delta_percent"], 1)]
+            if baseline and quantity == "thrust_g":
+                # The thrust's percentage, the last of its four cells, has no column against a baseline.
+                row.pop()
         # The power less the ESC's idle draw: its delta beside the power's, in W and %.
         entry = entries.get("power_less_idle_w")
         if entry is None:
@@ -5587,14 +6023,18 @@ def deltas_markdown(experiment, base_experiment):
             else:
                 row.append(shown(entry["delta"], 2))
         rows.append(row)
-    simulated = " Its speeds, or the base's, are a dry run's, simulated." if experiment.dry_run or base_experiment.dry_run else ""
     header = ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Base (g)", "Δ thrust (g)", "Δ thrust (%)", "Power (W)",
               "Base (W)", "Δ power (W)", "Δ power (%)", "Δ less idle (W)", "Δ less idle (%)"]
+    if baseline:
+        header.remove("Δ thrust (%)")
     header += [f"Δ {position} (dB)" for position in POSITIONS]
     words = (f"The base, {literal(base_experiment.id)}, at each settled point's mean speed, interpolated between its "
              "own two nearest settled points; \"no base\" outside its range, as nothing is extrapolated. Each point "
              "is the mean of its legs and sweeps; \"less idle\" is the electrical power less the ESC's idle draw, "
-             f"from the zero line.{simulated}")
+             "from the zero line.")
+    if baseline:
+        words += (" Against a baseline, the thrust in grams alone: a baseline makes no thrust, and a share of its "
+                  "thrust, the cell's noise, would say nothing.")
     return "\n\n".join(["### Against the base", words,
                         table_markdown("Against the base", header, rows, numeric=tuple(range(0, len(header))))])
 
@@ -7779,6 +8219,26 @@ def write_csv(path, header, rows):
             writer.writerow(row)
 
 
+#: **An SVG chart's size**, as matplotlib writes it on its root element, in points.
+SVG_SIZE = re.compile(r"<svg\b[^>]*?\bwidth=\"([0-9.]+)pt\"[^>]*?\bheight=\"([0-9.]+)pt\"")
+
+
+def chart_pixels(content):
+    """**A chart's size in CSS pixels**, (width, height), from its file's content ([`chart_content`]):
+    an SVG's points × 4/3, as a browser shows a point; a PNG's pixels, from its header; None for
+    anything else, or no content."""
+    if isinstance(content, bytes):
+        # A PNG: its signature, then the IHDR chunk, whose first eight bytes are its width and height.
+        if content[:8] == b"\x89PNG\r\n\x1a\n" and content[12:16] == b"IHDR":
+            return struct.unpack(">II", content[16:24])
+        return None
+    if isinstance(content, str):
+        found = SVG_SIZE.search(content[:2000])
+        if found is not None:
+            return (round(float(found.group(1)) * 4 / 3), round(float(found.group(2)) * 4 / 3))
+    return None
+
+
 def write_chart(path, content):
     """**One chart's file** ([`chart_content`]): an SVG's text in UTF-8 with LF line ends on every
     system, as report.md is, what UTF-8 cannot carry written `?`; a PNG's bytes as they are."""
@@ -7792,9 +8252,10 @@ def write_chart(path, content):
 
 def write_outputs(analysis, folder, chart_format=SVG):
     """**Write the report folder** (doc/analysis.md, "The analyzer"): the CSV tables, analysis.json,
-    and report.md with its charts in charts/, each a file of its own in `chart_format`, SVG or PNG.
-    Returns (the names of the files written at the folder's top, report.md's first; the charts'
-    names in charts/, in the report's order)."""
+    and report.md with its charts in charts/, each a file of its own in `chart_format`, SVG or PNG,
+    and report.html beside it, made from it ([`analyzer.report_html`]). Returns (the names of the
+    files written at the folder's top, report.md's first; the charts' names in charts/, in the
+    report's order)."""
     os.makedirs(folder, exist_ok=True)
     present_ids = {experiment.id for experiment, _ in analysis.experiments}
     summaries = [experiment_summary(experiment, outcome, present_ids) for experiment, outcome in analysis.experiments]
@@ -7804,29 +8265,35 @@ def write_outputs(analysis, folder, chart_format=SVG):
     write_csv(os.path.join(folder, "experiments.csv"), summary_header,
               [[cell(summary[name]) for name in summary_header] for summary in summaries])
     # A dry run is marked in every table: a row read alone still says whose speeds are simulated.
+    # The last column, `zero_rule`, the zero each of points.csv's numbers was held to, "last" or
+    # "line" (the rule given, or the one "auto" found); empty for a file's problem and for
+    # results.json's rows, which no zero changes.
     check_header = ["experiment", "dry_run", "speeds", "where", "quantity", "points_csv", "recomputed", "difference",
-                    "allowed", "verdict", "reason"]
+                    "allowed", "verdict", "reason", "zero_rule"]
     check_rows = []
     for experiment, outcome in analysis.experiments:
         marks = [cell(experiment.dry_run), "simulated" if experiment.dry_run else "measured"]
+        rule = (outcome.get("zero_rule") or {}).get("used") or ""
         for problem in experiment.problems:
-            check_rows.append([experiment.id] + marks + ["files", "file", "", "", "", "", "problem", problem])
+            check_rows.append([experiment.id] + marks + ["files", "file", "", "", "", "", "problem", problem, ""])
         for entry in outcome.get("comparisons", []):
             check_rows.append([entry["experiment"]] + marks + [entry["where"], entry["quantity"], cell(entry["points_csv"]),
                                                                cell(entry["recomputed"]), cell(entry["difference"]),
-                                                               cell(entry["allowed"]), entry["verdict"], entry["reason"]])
+                                                               cell(entry["allowed"]), entry["verdict"], entry["reason"],
+                                                               rule])
         # results.json's comparisons after points.csv's: `where` begins "results.json:", and the
         # points_csv column holds results.json's value. Another format is a row of its own; a file
         # that could not be read as JSON is already a problem's row above.
         results = outcome.get("results") or {}
         if results.get("refused_part") == "format":
             check_rows.append([experiment.id] + marks + ["results.json: format", "format", "", "", "", "", "not run",
-                                                         results["refused"]])
+                                                         results["refused"], ""])
         for entry in results.get("comparisons", []):
             check_rows.append([entry["experiment"]] + marks + [entry["where"], entry["quantity"],
                                                                results_cell(entry["points_csv"]),
                                                                results_cell(entry["recomputed"]), cell(entry["difference"]),
-                                                               cell(entry["allowed"]), entry["verdict"], entry["reason"]])
+                                                               cell(entry["allowed"]), entry["verdict"], entry["reason"],
+                                                               ""])
     write_csv(os.path.join(folder, "check.csv"), check_header, check_rows)
     recording_header = ["experiment", "dry_run", "file", "position", "window", "frames", "seconds", "rate_hz", "bits",
                         "channels", "a_weighted_db", "unweighted_db", "peak_dbfs", "offset_db", "a_weighted_less_offset_db",
@@ -7899,9 +8366,20 @@ def write_outputs(analysis, folder, chart_format=SVG):
         write_chart(os.path.join(charts_folder, name), content)
     with open(os.path.join(folder, REPORT_FILE), "w", encoding="utf-8", errors="replace", newline="\n") as file:
         file.write(report)
-    written = [REPORT_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
-               "loudest_spectra.csv", "bands.csv", "point_bands.csv", "point_spectra.csv", "comparisons.csv",
-               "verdicts.csv", "analysis.json"]
+    # report.html beside it, made from report.md's text, so that the two say the same; its links
+    # reach their headings by the same anchors, and each chart has its size, from its own file.
+    contents = dict(charts.files)
+
+    def chart_size(target):
+        # A link `charts/<name>`, a URL's path, whose `/` is the same on every system.
+        folder, _, name = target.partition("/")
+        return chart_pixels(contents.get(name)) if folder == CHARTS_FOLDER else None
+
+    with open(os.path.join(folder, REPORT_HTML_FILE), "w", encoding="utf-8", errors="replace", newline="\n") as file:
+        file.write(report_html.render(report, heading_anchor, chart_size))
+    written = [REPORT_FILE, REPORT_HTML_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv",
+               "deltas.csv", "tones.csv", "loudest_spectra.csv", "bands.csv", "point_bands.csv", "point_spectra.csv",
+               "comparisons.csv", "verdicts.csv", "analysis.json"]
     return written, [name for name, _ in charts.files]
 
 
@@ -7945,7 +8423,7 @@ def verdict_document(verdict):
         return None
     document = {}
     for name in ("points", "x_low", "x_high", "mean_delta", "least_delta", "greatest_delta", "scatter_known", "one_sweep",
-                 "sign"):
+                 "sign", "bound", "floor_points"):
         document[name] = verdict[name]
     return document
 
@@ -8029,7 +8507,9 @@ def analysis_document(analysis, summaries):
                       "windows": outcome.get("windows"), "windows_worked_out": outcome.get("windows_worked_out"),
                       "missing_columns": outcome.get("missing_columns", []),
                       "disagreements": outcome.get("disagreements", []), "not_checked": outcome.get("not_checked", []),
-                      "comparisons": outcome.get("comparisons", [])},
+                      "comparisons": outcome.get("comparisons", []),
+                      # The zero points.csv was held to, and, under "auto", what each rule found.
+                      "zero_rule": outcome.get("zero_rule")},
             "files": {"problems": experiment.problems, "notes": experiment.notes, "count": len(experiment.names)},
             "room": outcome.get("room"),
             "deltas": base_deltas(experiment, base_of(experiment, by_id)),
@@ -8581,6 +9061,12 @@ def comparison_markdown(experiment, outcome, base_experiment):
         whose = "this experiment is" if experiment.kind == "baseline" else f"the base, {base}, is"
         words += (f" As {whose} a baseline, the two are compared at equal speed only: a baseline makes no thrust, and "
                   "its sound at a speed is the drive's, a background.")
+    if any(row["note"] in (BASE_AT_FLOOR, EXPERIMENT_AT_FLOOR, BOTH_AT_FLOOR) for row in comparison["rows"]):
+        # Said where it happens: a level at its room's floor, as a base silent above 18 kHz is.
+        words += (f" A level within {FLOOR_MARGIN_DB:g} dB of its room's floor, the energy mean of its two silences' "
+                  "levels, is mostly the room's and the microphones' own noise, and only a bound: a delta against a "
+                  "base there is at least what it reads, one of this experiment's there at most, and with both there "
+                  "says nothing; such points are left out of a verdict that has others.")
     parts.append(words)
     headlines = []
     for axis in COMPARISON_AXES:
@@ -8656,8 +9142,13 @@ def comparison_markdown(experiment, outcome, base_experiment):
                 row += ["no base", shown(None)]
             elif entry["note"] == BASE_TURNS_BACK:
                 row += ["turns back", shown(None)]
+            elif entry["note"] == BOTH_AT_FLOOR:
+                row += [shown(entry["base_value"], 2), "both at floor"]
             else:
-                row += [shown(entry["base_value"], 2), shown_delta(entry["delta"], 2)]
+                # A delta against a base at its floor is at least what it reads, one at this
+                # experiment's floor at most ([`floor_verdict`]).
+                bound = {BASE_AT_FLOOR: "≥ ", EXPERIMENT_AT_FLOOR: "≤ "}.get(entry["note"], "")
+                row += [shown(entry["base_value"], 2), bound + shown_delta(entry["delta"], 2)]
         for axis in COMPARISON_AXES:
             if axis not in axes:
                 continue
@@ -8677,6 +9168,11 @@ def comparison_markdown(experiment, outcome, base_experiment):
         for row in point_rows:
             if "turns back" in row:
                 missing_words += " and \"turns back\" where two stretches of its thrust or power hold the point's"
+                break
+        for row in point_rows:
+            if any(cell.startswith(("≥ ", "≤ ")) or cell == "both at floor" for cell in row):
+                missing_words += (", \"≥\" before a delta against a base at its room's floor, \"≤\" before one at this "
+                                  "experiment's, \"both at floor\" where both are")
                 break
         loads_words = "in % but the speed's, in RPM"
         if in_units:
@@ -9318,6 +9814,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(list_markdown(reasons))
     elif reasons:
         parts.append("Not checked: " + "; ".join(literal(reason) for reason in reasons) + ".")
+    # Under the zero rule "auto", the zero the check found for itself.
+    parts.append(zero_rule_words(outcome.get("zero_rule")))
     both_empty = outcome.get("both_empty", 0)
     parts.append((f"{both_empty} cells are empty in points.csv and in the files alike, a part that was missing: "
                   "consistent, and not counted as numbers compared. " if both_empty else "")
@@ -9471,6 +9969,36 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     return "\n\n".join(part for part in parts if part)
 
 
+def zero_rule_words(chosen):
+    """**Which zero the check held points.csv's thrust, idle draw and wake to**, in a paragraph of
+    the experiment's own, under the zero rule "auto" ([`zero_rule_trial`]): what each rule found and
+    which one the check took. Nothing for a rule given on the command line, which the footer names,
+    or for a trial that failed, which the files' problems name."""
+    if not chosen or chosen.get("option") != AUTO_ZERO_RULE or chosen.get("found") is None:
+        return ""
+    last, line = chosen["last"], chosen["line"]
+    found = chosen["found"]
+    opening = "**The zero:** points.csv's thrust, idle draw and wake"
+    if found == "last":
+        return (f"{opening} agree reckoned against the last zero before each window, as the board writes them; "
+                f"against the zero line, {line['disagree']} of the {line['compared']} would disagree.")
+    if found == "line":
+        # This board wrote them from the zero line, so "as the board writes them" is not said of the last
+        # zero here: that is the engine's decision D2, which this board's numbers do not follow.
+        return (f"{opening} agree reckoned against the zero line, straight between the zeros either side, as this "
+                f"board wrote them, and are held to it; against the last zero before each window, the engine's "
+                f"decision D2, {last['disagree']} of the {last['compared']} would disagree.")
+    if found == "both":
+        return (f"{opening} agree reckoned either way, against the last zero before each window or the zero line "
+                "between the zeros either side, and are held against the last zero, as the board writes them.")
+    if found == "neither":
+        return (f"{opening} agree under neither zero, and are held against the last zero before each window, as the "
+                f"board writes them: {last['disagree']} of the {last['compared']} disagree there, and against the zero "
+                f"line {line['disagree']} of the {line['compared']} would.")
+    return (f"{opening}: none could be compared, so nothing tells the two zeros apart; held against the last zero "
+            "before each window, as the board writes them.")
+
+
 def results_summary_words(results):
     """**results.json's verdict in a few words**, for the command line."""
     if results.get("refused"):
@@ -9609,7 +10137,10 @@ def report_markdown(analysis, summaries, charts):
         parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading))
     parts.append(loose_markdown(analysis, charts))
     zero_words = {"last": "against the last zero before each window (the engine's decision D2)",
-                  "line": "against the zero line, straight between the zeros either side (`protocol.md`, Steps)"}
+                  "line": "against the zero line, straight between the zeros either side (`protocol.md`, Steps)",
+                  AUTO_ZERO_RULE: "against the zero they agree with, as each experiment's section says: the last zero "
+                                  "before each window (the engine's decision D2), as the board writes them, where both "
+                                  "rules or neither agree, or the zero line, straight between the zeros either side"}
     # The footer, under a rule.
     parts.append("---")
     parts.append("The check: a mean agrees within 0.01 % or 0.001 of its unit near zero, widened by half the last digit "
@@ -9707,30 +10238,189 @@ def print_in_utf8():
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+def default_output_folder(paths):
+    """**The output folder when --out is not given** (doc/analysis.md, "The analyzer"): the first
+    input's name less a .zip or .wav extension, `_and_<n>_more` when there are other inputs, then
+    `_analysis`, in the folder the analyzer runs in: `pack.zip` gives `pack_analysis`, and `card/
+    pack.zip` gives `card_and_1_more_analysis`. Each run of characters a shell would need quoted --
+    spaces, brackets, quotes and the like, all but letters, digits, `_`, `.` and `-` of any script --
+    is one `_`, none at either end, so that the folder is typed as it is: `pack_of_2_experiments
+    (1).zip`, a browser's second download, gives `pack_of_2_experiments_1_analysis`. So each pack
+    keeps an analysis of its own; a line says when a run replaces an analysis of other experiments
+    there ([`replaced_words`]). A name the system gives as `.` or `..`, or none, as a root's, is read
+    from the folder's full path; with none still, `input`."""
+    first = paths[0]
+    name = os.path.basename(os.path.normpath(first))
+    if name in ("", ".", ".."):
+        name = os.path.basename(os.path.abspath(first))
+    stem, extension = os.path.splitext(name)
+    if extension.lower() in (".zip", ".wav") and stem:
+        name = stem
+    # One form of each accented letter (macOS writes a name's é as e and an accent, which \w alone
+    # does not take), then \w, any script's letters and digits and `_`, kept with `.` and `-`.
+    name = "_".join(part for part in re.split(r"[^\w.-]+", unicodedata.normalize("NFC", name)) if part)
+    if not name:
+        name = OUTPUT_FOLDER_FALLBACK
+    if len(paths) > 1:
+        name += f"_and_{len(paths) - 1}_more"
+    return name + OUTPUT_FOLDER_ENDING
+
+
+def analysed_names(document):
+    """**What an analysis was of**, from its analysis.json's document: each experiment's id and each
+    loose recording's file name, sorted; None when the document does not say."""
+    if not isinstance(document, dict):
+        return None
+    experiments = document.get("experiments")
+    recordings = document.get("loose_recordings")
+    if not isinstance(experiments, list) or not isinstance(recordings, list):
+        return None
+    names = []
+    for entry in experiments:
+        summary = entry.get("summary") if isinstance(entry, dict) else None
+        if not isinstance(summary, dict) or "experiment" not in summary:
+            return None
+        names.append(str(summary["experiment"]))
+    for entry in recordings:
+        if not isinstance(entry, dict) or "name" not in entry:
+            return None
+        names.append(str(entry["name"]))
+    return sorted(names)
+
+
+def earlier_analysis(out):
+    """**What the analysis an output folder holds already was of** ([`analysed_names`]), read from
+    its analysis.json before this run writes over it: None when the folder holds no analysis.json,
+    an empty list when it cannot be read or does not say."""
+    path = os.path.join(out, "analysis.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as file:
+            document = json.load(file)
+    except (OSError, ValueError):
+        return []
+    return analysed_names(document) or []
+
+
+def replaced_words(out, earlier, analysis):
+    """**A line saying an output folder's earlier analysis was replaced**, when it was of other
+    experiments or recordings, whatever the inputs were called: every pack of a base and a propeller
+    is `pack_of_2_experiments.zip`, and the same pack may be typed `./pack.zip`. None when there was
+    none, or it was of these very ones, as a run again is. It ends with how to keep each."""
+    if earlier is None:
+        return None
+    names = sorted([experiment.id for experiment, _ in analysis.experiments]
+                   + [str(record.get("name")) for record in analysis.recordings])
+    if earlier == names:
+        return None
+    keep = "; to keep each analysis, give each run a folder of its own with --out"
+    if not earlier:
+        return f"{out} held an earlier analysis, now replaced by this one{keep}"
+    # A handful named, the rest counted: a folder of a hundred loose recordings is not listed.
+    shown = earlier if len(earlier) <= 4 else earlier[:3] + [f"{len(earlier) - 3} more"]
+    return f"{out} held the analysis of {joined_words(shown)}, now replaced by this one{keep}"
+
+
+def absent_base_words(experiment):
+    """**An experiment whose base is not among the inputs, in plain words**, with what to do: tick the
+    base with it on the experiments page, so that its pack holds both, or add the base's own pack
+    or folder; with --base, name a base among the inputs. None when its base is there, or it has
+    none."""
+    if not experiment.base or experiment.base == experiment.id or experiment.base_experiment is not None:
+        return None
+    if experiment.base_source == "--base":
+        return (f"{experiment.id}'s base {experiment.base} is not among the inputs: add its pack or folder, or give "
+                "--base the id of an experiment among them")
+    return (f"{experiment.id}'s base {experiment.base} is not among the inputs: tick it with {experiment.id} on the "
+            "experiments page, or add its pack or folder")
+
+
+def exit_words(status, analysis=None):
+    """**The exit status in words** ([`EXIT_WORDS`]), the run's last line: for a 1, what made it, each
+    named above and in the report -- the board's numbers disagreeing, results.json disagreeing, the
+    folders' files' problems and the inputs' -- when `analysis` is given; for a 0 with no
+    experiment, that no board's number was there to check ([`EXIT_WORDS_RECORDINGS_ALONE`])."""
+    words = EXIT_WORDS[status]
+    if status == EXIT_PASSED and analysis is not None and not analysis.experiments:
+        return EXIT_WORDS_RECORDINGS_ALONE
+    if status != EXIT_FAILED or analysis is None:
+        return words
+    details = []
+    disagreeing = sum(1 for _, outcome in analysis.experiments if outcome.get("verdict") == "failed")
+    if disagreeing:
+        details.append(f"the board's numbers disagree in {disagreeing} experiment(s)")
+    reports = sum(1 for _, outcome in analysis.experiments if (outcome.get("results") or {}).get("verdict") == "failed")
+    if reports:
+        details.append(f"results.json disagrees in {reports} experiment(s)")
+    problems = sum(len(experiment.problems) for experiment, _ in analysis.experiments)
+    if problems:
+        details.append(f"{problems} problem(s) with the experiments' files")
+    if analysis.problems:
+        details.append(f"{len(analysis.problems)} problem(s) with the inputs")
+    if details:
+        words += ": " + joined_words(details) + ", each named above and in the report"
+    return words
+
+
+def open_in_browser(path):
+    """**report.html opened in the system's browser** (--open), as a file's URL: whether a browser
+    took it. A computer with no browser to start, as one reached over SSH, takes none, and the
+    report's path printed above is then opened by hand."""
+    try:
+        return bool(webbrowser.open(pathlib.Path(path).absolute().as_uri()))
+    except (webbrowser.Error, OSError, ValueError):
+        return False
+
+
+class Parser(argparse.ArgumentParser):
+    """**argparse's parser, its mistakes ending as every run does**: argparse's usage and message,
+    then the exit status in words, the last line, and status 2."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\nexit status {EXIT_USAGE}: {EXIT_WORDS[EXIT_USAGE]}\n")
+
+
 def main(arguments=None):
     # Before anything prints: argparse's own help and errors too.
     print_in_utf8()
-    parser = argparse.ArgumentParser(
+    parser = Parser(
         description="Check, draw and keep propeller_prober experiments.",
         epilog="Exit status: 0 every check passed; 1 a disagreement, a file problem, an unreadable input or an "
                "output not written; "
-               "2 a command-line mistake; 3 nothing disagrees, but some numbers could not be checked; "
-               "4 nothing to analyze.")
+               "2 a command-line mistake, or a Python without the analyzer's libraries; 3 nothing disagrees, but "
+               "some numbers could not be checked; 4 nothing to analyze. The last line printed says it in words.")
     parser.add_argument("inputs", nargs="+", help="experiment folders, folders holding them, ZIP packs, WAV files")
     parser.add_argument("--base", help="the base, by id, for every experiment but itself; else each one's own")
-    parser.add_argument("--zero-rule", choices=ZERO_RULES, default="last",
-                        help="points.csv's thrust, idle draw and wake against the last zero (the engine's decision "
-                             "D2, the default) or protocol.md's zero line between the zeros either side")
-    parser.add_argument("--out", default="analysis",
-                        help="the folder to write into (default: analysis): report.md, its charts in charts/, the CSV "
-                             "tables and analysis.json; never an input's folder, one inside it or one holding it")
+    parser.add_argument("--zero-rule", choices=ZERO_RULE_CHOICES, default=AUTO_ZERO_RULE,
+                        help="which zero points.csv's thrust, idle draw and wake are held against: auto, the default, "
+                             "checks each experiment under both and takes the one its numbers agree with, last when "
+                             "both or neither do; last, the last zero before each window, as the board writes them "
+                             "(the engine's decision D2); line, the zero line between the zeros either side")
+    parser.add_argument("--out",
+                        help="the folder to write into (default: the first input's name and _analysis, in the folder "
+                             "the analyzer runs in, as pack_analysis for pack.zip): report.md and report.html, the "
+                             "charts in charts/, the CSV tables and analysis.json; never an input's folder, one inside "
+                             "it or one holding it")
     parser.add_argument("--png", action="store_true",
                         help="write each chart as a PNG file, 150 dots an inch, for a viewer that cannot show SVG; "
                              "without it, each chart is an SVG file; either way in charts/, which report.md links")
+    parser.add_argument("--open", action="store_true",
+                        help="open report.html in the system's browser once it is written")
     parser.add_argument("--quiet", action="store_true", help="print nothing but errors")
     options = parser.parse_args(arguments)
-    refusal = output_refusal(options.out, options.inputs)
+    # A ~ the shell left as typed, inside quotes, is the home folder ([`home_expanded`]).
+    options.inputs = [home_expanded(path) for path in options.inputs]
+    out = options.out
+    if out is None:
+        out = default_output_folder(options.inputs)
+    else:
+        out = home_expanded(out)
+    refusal = output_refusal(out, options.inputs)
     if refusal:
+        if options.out is None:
+            refusal += ": name another folder with --out"
         # argparse's own way out: the message, and exit status 2.
         parser.error(refusal)
     analysis = analyze(options.inputs, base=options.base, zero_rule=options.zero_rule)
@@ -9738,17 +10428,28 @@ def main(arguments=None):
         for problem in analysis.problems:
             print(problem, file=sys.stderr)
         print("nothing to analyze: no experiment and no WAV file in the inputs", file=sys.stderr)
+        # An input that is there but could not be read is the input's fault, as a pack cut short is:
+        # 1, as the epilog says, where an input holding nothing is 4.
+        if analysis.unreadable:
+            print(f"exit status {EXIT_FAILED}: {EXIT_WORDS[EXIT_FAILED]}: an input could not be read, as said above",
+                  file=sys.stderr)
+            return EXIT_FAILED
+        print(f"exit status {EXIT_NOTHING}: {EXIT_WORDS[EXIT_NOTHING]}", file=sys.stderr)
         return EXIT_NOTHING
     chart_format = PNG if options.png else SVG
+    # What the folder held before, read before it is written over.
+    earlier = earlier_analysis(out)
     try:
-        written, charts = write_outputs(analysis, options.out, chart_format)
+        written, charts = write_outputs(analysis, out, chart_format)
     except OSError as error:
         # A file the folder holds that cannot be written: on Windows, one open in another program,
         # as a spreadsheet holds a CSV file. Said, not raised: the folder is then part this run's
         # and part an earlier one's.
-        print(f"{options.out}: not all written, the folder part this run's and part an earlier one's: {error}; "
+        print(f"{out}: not all written, the folder part this run's and part an earlier one's: {error}; "
               f"a file open in another program, as a CSV file in a spreadsheet, cannot be written on Windows: close "
               f"it and run again", file=sys.stderr)
+        print(f"exit status {EXIT_FAILED}: {EXIT_WORDS[EXIT_FAILED]}: the output folder is not all written",
+              file=sys.stderr)
         return EXIT_FAILED
     failed = bool(analysis.problems)
     partly = False
@@ -9800,6 +10501,13 @@ def main(arguments=None):
                 print(f"    {results_words(entry)}")
         for problem in experiment.problems:
             print(f"  {problem}")
+    status = EXIT_PASSED
+    if failed:
+        status = EXIT_FAILED
+    elif partly:
+        status = EXIT_PARTLY_CHECKED
+    report = os.path.abspath(os.path.join(out, REPORT_HTML_FILE))
+    opened = open_in_browser(report) if options.open else False
     if not options.quiet:
         for record in analysis.recordings:
             level = record.get("a_weighted_db")
@@ -9807,17 +10515,28 @@ def main(arguments=None):
             print(f"{record.get('file')}: {shown_level}")
         for problem in analysis.problems:
             print(problem)
-        # An earlier analyzer's report, which this one never writes: left as it is, and said so.
-        earlier = os.path.join(options.out, EARLIER_REPORT_FILE)
-        if os.path.exists(earlier):
-            print(f"{earlier}: an earlier analyzer's report, left as it was; this one's is {REPORT_FILE}")
-        print(f"wrote {', '.join(written)} into {options.out}, and {len(charts)} chart(s), "
-              f"{chart_format.upper()}, into {os.path.join(options.out, CHARTS_FOLDER)}")
-    if failed:
-        return EXIT_FAILED
-    if partly:
-        return EXIT_PARTLY_CHECKED
-    return EXIT_PASSED
+        # Each experiment whose base is missing, with what to do: said where a student looks, as
+        # the report alone would leave the deltas' absence unexplained until it is read.
+        for experiment, _ in analysis.experiments:
+            missing = absent_base_words(experiment)
+            if missing is not None:
+                print(missing, file=sys.stderr)
+        replaced = replaced_words(out, earlier, analysis)
+        if replaced is not None:
+            print(replaced)
+        print(f"wrote {', '.join(written)} into {out}, and {len(charts)} chart(s), "
+              f"{chart_format.upper()}, into {os.path.join(out, CHARTS_FOLDER)}")
+        if not options.open:
+            print(f"the report, to open in a browser: {report}")
+        elif opened:
+            print(f"the report, opened in the browser: {report}")
+        else:
+            # As over SSH, or in WSL without a Linux browser: the system's own command, the path quoted.
+            print(f"the report, not opened, as no browser starts from this terminal: {report}")
+            system = platform.system()
+            print(f"open it with: {open_command(system, system == 'Linux' and is_wsl(platform.release()), report)}")
+        print(f"exit status {status}: {exit_words(status, analysis)}")
+    return status
 
 
 if __name__ == "__main__":

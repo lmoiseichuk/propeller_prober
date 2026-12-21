@@ -8,16 +8,22 @@
 //! not. The console's `probe` command prints only the sentences, so a stand
 //! whose parts are all well answers with nothing but its `ok`.
 
+pub mod aht20;
+pub mod aht20_frame;
 pub mod bmp280;
-pub mod bno055;
+pub mod bmp280_search;
 pub mod bus;
 pub mod card;
+pub mod crc8;
 pub mod dshot;
+pub mod dshot_reply;
 pub mod esc_telemetry;
+pub mod esc_telemetry_packet;
 pub mod hx711;
 pub mod ili9341;
 pub mod ina226;
 pub mod microphone;
+pub mod microphone_verdict;
 pub mod qmi8658;
 pub mod sdp810;
 pub mod sht45;

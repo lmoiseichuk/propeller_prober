@@ -23,7 +23,7 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | INA226 module, CJMCU-226 type | INA226 | 1 | R010 replaces R100 on the module: 10 mΩ, 1 %, size 2512, 0.5 W or more |
 | differential pressure sensor, Sensirion SDP810-500Pa | SDP810 | 1 | the version with tube barbs, at address 0x25: not the SDP800, which has no barbs, nor the SDP811, at 0x26 |
 | silicone tube, 4 mm bore (4 × 6 mm) | | about 0.6 m | from the SDP810's P- barb out of the cage to its hood; the bore [Sensirion's guide](https://sensirion.com/media/documents/C3059EE6/667E9FD4/DP_AN_Engineering_Guide_V1.0.pdf) recommends for its barbs |
-| DFRobot SEN0253, Gravity 10DOF (BNO055 and BMP280), with its 4-pin lead | SEN0253 | 1 | on 3.3 V; the BMP280 read, the BNO055 asleep |
+| AHT20 and BMP280 module, four pins: VCC (or VDD or VIN), GND, SCL and SDA | AHT20_BMP280 | 1 | on 3.3 V; the BMP280 read for the room's pressure, at 0x76 or 0x77 as the module's strap sets, the AHT20 only probed; its pull-ups, if any, measured in [stage 6](#6-the-ina226) ([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)) |
 | SHT45 breakout | SHT45 | 1 | its pull-ups cut if it has them |
 | 4-core flexible lead, unshielded, about Ø3.5 mm | | about 1 m | the SDP810's lead, to the tower's I2C plug, and the SHT45's, to I2C column 2: no shield, which would add to a bus's capacitance ([pinmap.md](pinmap.md#the-sdp810)) |
 | HX711 module | HX711 | 1 | one supply pin, VCC |
@@ -40,7 +40,7 @@ The names are the ones [pinmap.md](pinmap.md) and the wiring drawings use.
 | perfboard, about 90 × 150 mm | | 1 | its wires reach the IO board's pins as Dupont jumper wires |
 | 2.8-inch 240 × 320 SPI display, ILI9341, no touch, with an SD socket (LCDwiki's MSP2806 type) | DISPLAY | 1 | 3.3 V only: no regulator fitted, its VCC feeds the panel; the SD socket unused |
 | 10 kΩ resistor, and a 1 µF ceramic capacitor | RESET_RESISTOR, RESET_CAPACITOR | 1 each | the display's power-on reset, at its header |
-| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 48 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SHT45's lead |
+| Dupont jumper wires, 2.54 mm, female at the IO board's end | | about 48 | from the perfboard and the display's header to the IO board's pins; four, cut, end the SHT45's lead, and four go to the AHT20 and BMP280 module, cut and soldered to its pads, or female at both ends onto a header it came with fitted |
 | propeller adapter: collet, 2 mm bore, with its nut and washer | | 1 | the E-flite EFLM1920; or the MECCANIXITY 2 mm × 4.7 mm, a pack of two (Amazon B0D17G2S44); or the short Hyperion HP-ADAP-20S-P (M5, 23 mm); not a prop saver or a set screw, which slip or sit off centre |
 | printed parts, ASA | | 1 set | the base with the holder, the support and the three lockers, the ribbon's clip and groove; the motor seat, as drawn ([a first idea](stand.md#the-motor-on-the-cell)); the channel's pin; the cage wall with its feet; the lid; the wake probe, its tray and post in one piece, and the sleeve for its P+ barb, if wanted ([stand.md](stand.md#the-holder-the-cell-and-the-support)); a small hood for the P- tube's end, closed towards the cage and open on the far side, so that the tube sees the room's pressure but no draught: never a cap, which makes the reading zero; the SHT45's slot, open above and below ([stand.md](stand.md#overview)); the electronics' tray, with four short posts for the IO board and four, 31.6 mm taller, for the perfboard; the display's stand, an A-frame open at both ends, its face tilted back 30 degrees; for [calibrating the cell](bringup.md#calibrating-the-load-cell), a rest, a column standing on the base under the seat's floor, clear of the probe, with a boss on its top that enters the floor's opening, and a light pan, a propeller's hub ([stand.md](stand.md#the-propeller-mount)) rising in a cup over the nut, the weight standing on its flat top, which has a hole for the nut driver |
 | M3 brass heat-set inserts and M3 × 10 screws | | 16 each | 2 the seat on the cell's free end, 8 the electronics' tray, 4 the display on its stand, 2 the stand on the perfboard |
@@ -252,7 +252,11 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
 1. Replace the module's R100 with the R010, with hot air or an iron on each end.
 2. Wire the heavy lead from the trigger's output to IN+ ([Power](pinmap.md#power)), then
    [pinmap.md's INA226 section](pinmap.md#the-ina226): the VBS wire, the I2C leads to the board,
-   and last the heavy lead from IN- onto the ESC's LiPo+.
+   and last the heavy lead from IN- onto the ESC's LiPo+. Before its SDA and SCL go on, measure
+   the module's pull-ups: the board on a computer's USB, the charger out, and only the module's
+   VCC and GND on column 3, read SDA's voltage to GND, then its current to GND on the meter's mA
+   range; the voltage divided by the current is the pull-up, none fitted where SDA reads near
+   0 V. SCL the same.
 3. With the cage off, thread a 4-core lead up through the post's top into the tray and solder it
    to the SDP810's pins as [pinmap.md's SDP810 section](pinmap.md#the-sdp810) lists, SDA and SCL on
    cores that do not touch, the barbs covered against flux. Screw the part to the tray, barbs up,
@@ -263,14 +267,23 @@ nothing makes the motor turn: that begins in [bringup.md](bringup.md).
    wall ([stand.md](stand.md#the-holder-the-cell-and-the-support)): the lead's end for the tower's
    I2C plug in stage 7, the tube's end under its hood. P+ closed by a fingertip, a gentle suck on
    that end holds. Leave the part whole: no barb cut, nothing taken off.
-5. Lay the SEN0253 on the perfboard where the display's stand will shade it, in the air through the
-   stand's open ends, its own lead on I2C column 1. Solder a 4-core lead to the SHT45's breakout,
-   set the breakout in its slot ([stand.md](stand.md#overview)) and plug the lead's four jumper
-   ends onto column 2 ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)).
+5. Read the AHT20 and BMP280 module's printed pin names against
+   [pinmap.md's table](pinmap.md#the-aht20-the-bmp280-and-the-sht45). Solder a cut jumper to each
+   of its four pads, its header left off, or, where it came with the header fitted, plug a jumper
+   female at both ends onto each pin. Measure its pull-ups as the INA226's in step 2, its VCC and
+   GND alone on column 1: powered, as an ohmmeter from SDA to VCC would read through the module's
+   regulator, where it has one, and not the pull-ups behind it. Lay it on the perfboard where the
+   display's stand will shade it, in the air through the stand's open ends, its SDA and SCL on
+   column 1 too. Solder a 4-core lead to the SHT45's breakout, set the breakout in its slot
+   ([stand.md](stand.md#overview)) and plug the lead's four jumper ends onto column 2.
 
 - **Check:** with everything unplugged, IN+ to IN- reads as the meter's probes touching each other,
   and so does the trigger's OUT+ to the ESC's LiPo+; LiPo+ to LiPo- still climbs, never a short.
 - **Check:** a strip of paper passes between the probe and the support, the cell and all it carries.
+- **Check:** on each line, the two modules' pull-ups together, in parallel, 1.75 kΩ or more: one
+  alone where the other has none, R1 × R2 ÷ (R1 + R2) for both; 3.5 kΩ or more each always
+  passes, 4.7 or 10 kΩ being usual. Less, and the lower ones come off, or the bus sinks more than
+  its 3 mA ([why](pinmap.md#the-aht20-the-bmp280-and-the-sht45)).
 - **Tip:** the shunt's value goes into config.json in [bringup.md](bringup.md#the-ina226s-shunt).
 
 ## 7. The HX711, the load cell and the vibration sensor

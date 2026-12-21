@@ -17,7 +17,7 @@ the stable toolchain.
 | Group | Source files | Test files |
 |---|---|---|
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
-| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs, tests/supply.rs |
+| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs, src/speed_loop.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs, tests/supply.rs, tests/speed_loop.rs |
 | C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
 | D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/axes.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/axes.rs, tests/banner.rs |
 | E, the report | src/points_csv.rs, src/results.rs; examples/results.rs | tests/points_csv.rs, tests/results.rs, tests/results_memory.rs, tests/whole_run.rs |
@@ -387,16 +387,16 @@ value shown taken back unchanged.
 | `fn differing_conditions(&Conditions, &Conditions) -> Vec<&'static str>` | the codes of the conditions in which an experiment differs from its base, in `Conditions`' order, by the check's rules (over 30 days, over 5 °C, over 10 % of the base's voltage, a text or number not the same), a condition either side does not know never one: the setup's check words each with "today" |
 
 Tests: each refusal and each warning from a minimal case, a field just outside its range
-included; the counts in the reply; a dry run's two waived refusals (calibration, `pole_pairs`) as
-notes, every other refusal standing; the example's limits (26,059, 14,853 and 17,304 RPM, 135 and
-155 g), each following the top and the parameters, and `-` for one that cannot be known; a base's
-conditions from a full config.json, an older one with `setting_v`, members missing or unreadable,
-texts no line could carry, a file that is not an experiment's, dates with offsets east and west and
-across midnight, damaged dates; each base warning at its edge from such a file; `base_reading` and
-`base_unread`; and the `item condition` lines. The four thrusts on their own, a rule without its
-percentage, a propeller of half a gram counted pushing, and their two forms agreeing within `f32`
-precision over a sweep of typed values; the differing conditions' codes at each edge and in their
-order.
+included; the counts in the reply; a dry run's three waived refusals (calibration, `pole_pairs`,
+the lowest steady speed, `no_lowest_steady`) as notes, every other refusal standing; the example's
+limits (26,059, 14,853 and 17,304 RPM, 135 and 155 g), each following the top and the parameters,
+and `-` for one that cannot be known; a base's conditions from a full config.json, an older one
+with `setting_v`, members missing or unreadable, texts no line could carry, a file that is not an
+experiment's, dates with offsets east and west and across midnight, damaged dates; each base
+warning at its edge from such a file; `base_reading` and `base_unread`; and the `item condition`
+lines. The four thrusts on their own, a rule without its percentage, a propeller of half a gram
+counted pushing, and their two forms agreeing within `f32` precision over a sweep of typed values;
+the differing conditions' codes at each edge and in their order.
 
 ## B, the run's rules
 
@@ -502,6 +502,41 @@ id's refusal and its words, and an older experiment resuming exactly where its s
 The speed cap rounded up; the throttle ceiling's worked example, its edges and its rounding, and
 motor.rs's own expression to the step over a sweep of caps, margins, kv and voltages; the charger's
 current by setting, else the smallest, numbers that are not whole passed over.
+
+### src/speed_loop.rs (protocol.md, "States", the spin-up; "Limits", `no_rotation`; "Parameters")
+
+The speed loop that the firmware's motor.rs keeps and runs once a pass with the speed of the ESC's
+latest reply: `from_open_loop` when `speed` leaves the open loop, `pass` after, which answers a
+`Step`, a `GiveUp` being motor.rs's `no_rotation` stop. motor.rs keeps the target, maps the
+firmware's parameters into `LoopParameters`, and sets the loop `off` at every arming, stop,
+`throttle` and `speed rpm=0`: that glue has no host test, only the firmware's build.
+
+| Item | Meaning |
+|---|---|
+| `FLOOR_SHARE = 0.5`, `FLOOR_ELECTRICAL_RPM = 3_000.0`, `CEILING_SHARE = 2.0` (`f32`); `HOLD_US = 100_000`, `TIMEOUT_US = 2_000_000` (`i64`); `MEDIAN_OF: usize = 5` | the band, from half the speed aimed at, never below 3,000 electrical RPM ÷ `pole_pairs`, to twice it; the latest reply in it at every pass for 0.1 s; the spin-up given up after 2 s; the hand-over's set point the median of the hold's last five replies |
+| `struct LoopParameters { feed_forward, kp, ki, ramp_up_rpm_per_s, ramp_down_rpm_per_s: f32, throttle_max: u32 }` | the firmware's parameters of those names, read each pass |
+| `enum Step { Throttle { throttle: u16, limited: bool }, Keep, GiveUp { waited_ms: i64 } }` | a pass's answer: a throttle and its `throttle_limited`; no fresh reply, the throttle kept; the spin-up's timeout, ms since its first pass |
+| `fn needs_spin_up(rpm: Option<f32>, lowest_steady_rpm: f32, speed_cap_rpm: u32) -> bool` | from the open loop, a spin-up with no speed known, one below the lowest steady speed, or one above the speed cap |
+| `fn start_throttle(feed_forward: f32, aim_rpm: f32, throttle_max: u32) -> u16` | `feed_forward` × the speed aimed at, rounded, at least 1, at most the ceiling |
+| `fn band(aim_rpm: f32, pole_pairs: u32) -> (f32, f32)` | the band's floor and ceiling, in RPM |
+| `fn integrates(wanted: f32, ceiling: f32, rpm: f32) -> bool` | the loop's integral grows only with its throttle above 1 and below the ceiling and the motor reporting a speed |
+| `SpeedLoop::off()`, `from_open_loop(rpm: Option<f32>, target_rpm: f32, lowest_steady_rpm: f32, pole_pairs: u32, speed_cap_rpm: u32)`, `set_point_rpm() -> f32`, `spinning_up() -> bool`, `pass(now_us: i64, rpm: Option<f32>, elapsed_s: f32, target_rpm: f32, &LoopParameters) -> Step` | the loop: off; entered at the motor's speed, or with a spin-up toward the lower of the lowest steady speed and the target, its aim and band fixed then, its throttle under each pass's ceiling, its timeout counted from its first pass; the set point, 0 while spinning up; a pass, the spin-up's while there is one, at its hand-over the set point the median and the integral the throttle held less `feed_forward` × it, then the ramps and the PI |
+
+Tests, through `SpeedLoop` as motor.rs drives it, on the bench's own starts, 2,900 kv at 9.132 V,
+6 pole pairs, 1,800 RPM the lowest steady speed, `kp` 0.07 and `ki` 0.5: the start throttle 136,
+83 at 15 V, held between 1 and the ceiling, 226 at a target of 3,000 when the lowest steady speed is
+mistyped 18,000, 113 toward a target of 1,500; a ceiling lowered mid-spin-up holding it, and the
+hand-over taking the throttle held; a spin-up needed at rest, with no reply, at 1,703 RPM and above
+the speed cap, not from 1,800 to the cap; through the loop's failed start the throttle 136 and the
+set point 0 in every pass and the timeout at 2 s; manual throttle 140's speeds handed over at 200 ms,
+the loop's throttle at the set point the start throttle; a garbled reply read twice at the hand-over
+leaving the set point at the true speed; manual throttle 100's at 850 ms, its garbled line no
+hand-over; manual throttle 60's, AM32's open loop for 2.45 s, timed out at 2 s, and still with the
+lowest steady speed at 300 or 400 RPM; the timeout from the first pass; zeros never a start; a pass
+with no reply and a garbled reply each starting the hold again, the median the new run's alone; the
+band's edges; the integral held at no speed, at the ceiling and at 1, and a stalled motor's throttle
+not climbing; the loop's ramps, PI, kept throttle, ceiling and floor of 1 as before; and a whole start
+on a model of the bench's motor, with no bump at the hand-over and 3,000 RPM within 0.5 % by 3 s.
 
 ### src/window.rs (protocol.md, "Analysis", "Steps")
 

@@ -4,14 +4,15 @@
 # tools/analyze.py, the fake experiment, tools/fake_experiment.py, and their tests. The first
 # `uv run` brings a Python this file allows and the libraries below, at the versions uv.lock
 # pins: one lock for every system, so that every computer on the same Python runs the same
-# versions (README.md, "The analyzer on any computer"). Nothing in the firmware's build reads
-# this file or uv.lock.
+# versions (README.md, "The analyzer on any computer"). tools/setup_host.py checks a computer and
+# installs all of it once, with `uv sync --locked --python 3.13` (doc/operator.md). Nothing in the
+# firmware's build reads this file or uv.lock.
 
 [project]
 name = "propeller-prober-host-tools"
-# This environment's own version. The analyzer's is analyze.py's VERSION, which analysis.json
-# and the report carry.
-version = "0.1.0"
+# This environment's own version, raised when the libraries below change. The analyzer's is
+# analyze.py's VERSION, which analysis.json and the report carry.
+version = "0.2.0"
 description = "The host's analyzer of propeller_prober's experiments, its fake experiments and their tests"
 # The oldest Python the whole suite passed on, 3.10, to the newest uv.lock has wheels for, 3.15:
 # on a later one, uv would build numpy, scipy and matplotlib from their sources, which needs
@@ -23,13 +24,24 @@ requires-python = ">=3.10,<3.16"
 # uv.lock): numpy for the arrays and scipy for the board's A-weighting filter and Welch's spectra,
 # each its first release with Python 3.10 wheels for Linux, macOS (Intel and Apple silicon) and
 # Windows; matplotlib for the report's charts, drawn by its Agg backend into SVG, from 3.6.0, the
-# first with the colour maps' `resampled` that the noise map uses.
+# first with the colour maps' `resampled` that the noise map uses. MOSQITO, for the psychoacoustic
+# models (doc/analysis.md, "Psychoacoustics"), from 1.2.1, its latest release, the one checked
+# with numpy 2. It is installed with the rest although the analyzer does not use it yet, so that
+# an environment set up once, with internet, stays whole when the psychoacoustics arrive: the
+# stand's Wi-Fi has no internet to fetch it then.
 dependencies = [
     "numpy>=1.21.3",
     "scipy>=1.7.3",
     "matplotlib>=3.6.0",
+    "mosqito>=1.2.1",
 ]
 
 [tool.uv]
 # Scripts run from tools/, not a package: nothing is built or installed but the libraries.
 package = false
+# MOSQITO needs pyuff, for files of a format the analyzer never reads, and names no version of it.
+# pyuff 2.5.3 is its last release for Python 3.10 (2.5.4 and later need 3.11, 2.6 and later
+# 3.13), so without this bound uv.lock would hold three pyuffs and split its set for Python 3.12
+# and later in two. Held at 2.5.3, uv.lock keeps one set for 3.10, one for 3.11 and one for 3.12
+# and later, the sets doc/analysis.md names.
+constraint-dependencies = ["pyuff>=2.5.3,<2.5.4"]

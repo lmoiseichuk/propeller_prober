@@ -19,9 +19,11 @@
 //! 3. About 30 µs later the ESC drives its answer: 21 bits at 5/4 of the
 //!    frame's rate, GCR-coded, a level change for each one-bit. The receive
 //!    channel's done interrupt ([`on_received`]) notes how many symbols came.
-//! 4. Before the next frame, this module's thread decodes them ([`decode`]):
-//!    the period of one electrical revolution in µs, as a 9-bit mantissa and
-//!    a 3-bit exponent, and a checksum.
+//! 4. Before the next frame, this module's thread decodes them ([`decode`],
+//!    dshot_reply.rs): the period of one electrical revolution in µs, as a
+//!    9-bit mantissa and a 3-bit exponent, and a checksum. A period shorter
+//!    than any motor's, which AM32 sends after a restart from the motor's
+//!    start to its first commutation, is a good reply with no speed.
 //!
 //! ## Holding the line low
 //!
@@ -43,6 +45,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
 use esp_idf_svc::sys::{self, esp, EspError};
+
+use super::dshot_reply::{self, Reply};
 
 /// The pin, row 52 of the IO board.
 pub const GPIO: i32 = 52;
@@ -106,14 +110,16 @@ pub struct Shared {
     pub good_replies: AtomicU32,
     pub bad_replies: AtomicU32,
     /// The sum of the electrical speeds the good replies reported since the
-    /// main loop last took it, for a line's mean, and how many there were.
+    /// main loop last took it, for a line's mean, and how many there were:
+    /// those with a speed, a still motor's 0 included, never an
+    /// [`Reply::Unmeasured`] one.
     pub electrical_rpm_sum: AtomicU32,
     pub electrical_rpm_count: AtomicU32,
     /// Good replies in a row, up to now: the main loop arms on a steady run
     /// of them (AM32 stops answering for about 0.3 s while it plays its armed
     /// tune, which comes about a second into the frames).
     pub in_a_row: AtomicU32,
-    /// The latest good reply's electrical speed.
+    /// The electrical speed of the latest good reply that carried one.
     pub electrical_rpm: AtomicU32,
     /// Milliseconds since boot of the latest good reply, and of the latest
     /// reporting a speed above zero.
@@ -319,96 +325,19 @@ pub fn command_pending() -> bool {
     LINE.command_frames.load(Ordering::Acquire) > 0
 }
 
-/// GCR's 5-bit codes back to their nibbles; 0xFF is no code.
-const GCR_NIBBLE: [u8; 32] = {
-    let mut table = [0xFFu8; 32];
-    let codes = [0x19, 0x1B, 0x12, 0x13, 0x1D, 0x15, 0x16, 0x17, 0x1A, 0x09, 0x0A, 0x0B, 0x1E, 0x0D, 0x0E, 0x0F];
-    let mut nibble = 0;
-    // A `while` loop, because `for` is not allowed in a constant's initialiser.
-    while nibble < 16 {
-        table[codes[nibble]] = nibble as u8;
-        nibble += 1;
-    }
-    table
-};
-
-/// What a reply said.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Reply {
-    /// The electrical speed, in electrical revolutions a minute; 0 for a
-    /// motor that does not turn.
-    Speed(u32),
-    Invalid,
-}
-
-/// Decode a reply from its received symbols.
-///
-/// Each level is held for a whole number of the reply's bits: the symbols'
-/// durations, rounded to bits, rebuild the 21 levels, the first low. The line
-/// rests high after the last, so a last run of highs reaches into the rest
-/// and is cut at 21. A level change marks a one: XOR with the levels shifted
-/// by one gives the 20 GCR bits, four codes of five, each a nibble; the four
-/// nibbles are 12 bits of data and a checksum.
+/// **Decode a reply from its received symbols** (dshot_reply.rs, which
+/// unpacks each word's two levels and says why a reply may carry no speed):
+/// the words' raw values copied out of the RMT's union, 256 bytes on the
+/// line thread's 6 KB stack.
 pub fn decode(symbols: &[sys::rmt_symbol_word_t], bit_ticks: f32) -> Reply {
-    let mut levels: u32 = 0;
-    let mut count: u32 = 0;
-    'symbols: for word in symbols {
+    let mut words = [0u32; RECEIVE_SYMBOLS];
+    let mut count = 0;
+    for symbol in symbols.iter().take(RECEIVE_SYMBOLS) {
         // SAFETY: every bit pattern of the union is a valid u32.
-        let value = unsafe { word.val };
-        let halves = [(value & 0x7FFF, (value >> 15) & 1), ((value >> 16) & 0x7FFF, value >> 31)];
-        for (ticks, level) in halves {
-            // A zero duration is the end of the reception.
-            if ticks == 0 {
-                break 'symbols;
-            }
-            let bits = ((ticks as f32 / bit_ticks) + 0.5) as u32;
-            for _ in 0..bits.max(1) {
-                if count == 21 {
-                    // Only a last run of highs may reach past 21: the rest.
-                    match level {
-                        1 => break 'symbols,
-                        _ => return Reply::Invalid,
-                    }
-                }
-                levels = (levels << 1) | level;
-                count += 1;
-            }
-        }
-    }
-    // The last highs ran into the rest: fill them in.
-    while count < 21 {
-        levels = (levels << 1) | 1;
+        words[count] = unsafe { symbol.val };
         count += 1;
     }
-    // The first level is low, the start.
-    if levels >> 20 != 0 {
-        return Reply::Invalid;
-    }
-    let gcr = (levels ^ (levels >> 1)) & 0xF_FFFF;
-    let mut value: u32 = 0;
-    for shift in [15, 10, 5, 0] {
-        let nibble = GCR_NIBBLE[((gcr >> shift) & 0x1F) as usize];
-        if nibble == 0xFF {
-            return Reply::Invalid;
-        }
-        value = (value << 4) | nibble as u32;
-    }
-    // The checksum: the four nibbles XORed together give 0xF.
-    let mut sum = value ^ (value >> 8);
-    sum ^= sum >> 4;
-    if sum & 0x0F != 0x0F {
-        return Reply::Invalid;
-    }
-    let data = value >> 4;
-    // All ones: the motor is still.
-    if data == 0x0FFF {
-        return Reply::Speed(0);
-    }
-    let period_us = (data & 0x1FF) << (data >> 9);
-    if period_us == 0 {
-        return Reply::Invalid;
-    }
-    Reply::Speed(60_000_000 / period_us)
+    dshot_reply::decode(&words[..count], bit_ticks)
 }
 
 /// The line's RMT channels and encoders.
@@ -595,6 +524,16 @@ impl Line {
                     LINE.last_turning_ms.store(now, Ordering::Release);
                     LINE.turning_replies.fetch_add(1, Ordering::Release);
                 }
+            }
+            // Whole and with its checksum right, so the line is well, but no
+            // speed (dshot_reply.rs): counted good, and kept out of the
+            // speed's mean, the latest speed and the turning replies, which
+            // would otherwise take AM32's 2 µs placeholder for 30,000,000
+            // electrical RPM.
+            Reply::Unmeasured => {
+                LINE.in_a_row.fetch_add(1, Ordering::Relaxed);
+                LINE.good_replies.fetch_add(1, Ordering::Relaxed);
+                LINE.last_good_ms.store(machine::uptime_ms(), Ordering::Release);
             }
             Reply::Invalid => {
                 LINE.in_a_row.store(0, Ordering::Relaxed);

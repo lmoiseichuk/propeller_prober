@@ -55,20 +55,22 @@ Every part is drawn roughly as it looks (the IO board with the FireBeetle
 seated on it, the green HX711 module, the round microphone boards, the bar
 load cell, the motor's bell from above, the SDP810 from its side, barbs up as
 it stands in the cage, the purple vibration sensor from above as it hangs parts
-down under the motor's seat, its back up and its axes as they lie, the black
-SEN0253 with its Gravity connector, the SHT45's breakout in its slot, the
-motor's servo connector, each lamp's green LED and its resistor beside the part
-the lamp shows, the display from its back, where its header and the parts
-soldered at it are) with its pads in their physical order, and placed where it
-sits. Three differ from the bench, as the whole drawing's subtitle says: the IO
-board is drawn beside the perfboard, not under it as it is built, the SEN0253
-by the I2C block, not under the display's stand, and the display flat, not on
-its stand: the drawing shows wires, not the stack. Two in the cage differ too,
-as its notes say: the SDP810, drawn from its side, and the vibration sensor,
-drawn beside the motor whose seat it hangs under, where the motor would hide
-it. Two outlines follow the parts: a circle, the cage, centred on the
-motor's axis, round every part in it, and a rectangle, the perfboard, round
-every part on it, the plugs at its edge facing the cage. A socket is drawn
+down under the motor's seat, its back up and its axes as they lie, the AHT20
+and BMP280 module with its two chips and its header, the SHT45's breakout in
+its slot, the motor's servo connector, each lamp's green LED and its resistor
+beside the part the lamp shows, the display from its back, where its header and
+the parts soldered at it are) with its pads in their physical order, but the
+AHT20 and BMP280 module's, a placeholder until the module in hand gives its
+own, and placed where it sits. Three differ from the bench, as the whole
+drawing's subtitle says: the IO board is drawn beside the perfboard, not under
+it as it is built, the AHT20 and BMP280 module by the I2C block, not under the
+display's stand, and the display flat, not on its stand: the drawing shows
+wires, not the stack. Two in the cage differ too, as its notes say: the SDP810,
+drawn from its side, and the vibration sensor, drawn beside the motor whose
+seat it hangs under, where the motor would hide it. Two outlines follow the
+parts: a circle, the cage, centred on the motor's axis, round every part in it,
+and a rectangle, the perfboard, round every part on it, the plugs at its edge
+facing the cage. A socket is drawn
 with its plug in it, and the motor's plug as its two halves joined, each pin
 straight through, with an end on either face. Wires are polylines in the
 table's colours, supply wires thicker and heavy leads thicker still; they
@@ -368,9 +370,8 @@ CELL_SOCKET_PADS = (("E+", "E-", "S+", "S-"),)
 # to the LED, and the LED's anode, +, and cathode, -.
 LAMP_RESISTOR_PADS = (("1",), ("2",))
 LED_PADS = (("+",), ("-",))
-# The display's header, pin 1 to pin 9, and the prints of a Gravity module's connector.
+# The display's header, pin 1 to pin 9.
 DISPLAY_PADS = (("VCC", "GND", "CS", "RESET", "DC", "SDI", "SCK", "LED", "SDO"),)
-GRAVITY_PRINTS = {"VCC": "+", "GND": "−", "SCL": "C", "SDA": "D"}
 
 PARTS = [
     Part("P4", "p4", [P4_IO_ROWS + P4_IO_COLUMNS[1:]] + list(P4_PORTS.values()) +
@@ -423,9 +424,12 @@ PARTS = [
     Part("MIC_BOTTOM_LAMP_RESISTOR", "chip_resistor", LAMP_RESISTOR_PADS, "cage", "1.5 kΩ"),
     Part("SDP810_LAMP", "led", LED_PADS, "cage", "green"),
     Part("SDP810_LAMP_RESISTOR", "chip_resistor", LAMP_RESISTOR_PADS, "cage", "1.5 kΩ"),
-    # The room's air: the SEN0253 on the perfboard and the SHT45 in its slot beside it, out of
-    # the electronics' box.
-    Part("SEN0253", "gravity", [("VCC", "GND", "SCL", "SDA")], "perfboard", "BMP280, BNO055"),
+    # The room's air: the AHT20 and BMP280 module on the perfboard and the SHT45 in its slot
+    # beside it, out of the electronics' box. The module's header is drawn VCC, GND, SCL, SDA, a
+    # placeholder: makers order its four pins in their own ways, so its own order replaces this
+    # once the module in hand gives it (assembly.md reads its printed names).
+    Part("AHT20_BMP280", "air_module", [("VCC", "GND", "SCL", "SDA")], "perfboard",
+         "the room's pressure"),
     Part("SHT45", "breakout", [("VCC", "GND", "SCL", "SDA")], "bench", "in its slot"),
     # The display stands on the perfboard; its reset resistor and capacitor are soldered at its
     # header and drawn there, after it, so that they lie on it, lettered in its silkscreen's white.
@@ -1395,35 +1399,36 @@ def build_imu(part, frame_at):
     return sketch
 
 
-def build_gravity(part, frame_at):
-    """A DFRobot Gravity module, the SEN0253 here (a BNO055 and a BMP280), seen from above: a
-    black board with two large mounting holes at one end and the Gravity connector, cream, at
-    the other, its four pins printed +, −, C and D for VCC, GND, SCL and SDA; the pin header
-    along one long edge, not used; the chips between."""
+def build_air_module(part, frame_at):
+    """An AHT20 and BMP280 module, seen from above: a small board with a mounting hole at one
+    end and its four header pins in a row at the other, each printed with its name; between
+    them the AHT20, a 3 mm square with its opening, and the BMP280, a 2 by 2.5 mm metal lid with
+    its vent hole, each named under it. Makers print the pins' names and order them in their
+    own ways: the page's table names them as such modules print them."""
     g = GRID
     names = edge_pads(part, 0)
     frame = Frame(frame_at[0], frame_at[1], 16 * g, 12 * g, frame_at[2])
-    sketch = Sketch(part.ref, "gravity", frame)
-    sketch.box(0, 0, 14.6 * g, 12 * g, "#1b1d20", "#000000", 1.2, 5, body=True)
-    for v in (2.2 * g, 9.8 * g):
-        sketch.disc(2.2 * g, v, 1.5 * g, "#d4a650", "#9c7426", 1)
-        sketch.disc(2.2 * g, v, 0.85 * g, "#ffffff")
-    sketch.box(5.2 * g, 4.2 * g, 7.8 * g, 6.8 * g, "#2b2e33", "#000000", 0.8, 1)     # the BNO055
-    sketch.box(4.0 * g, 7.6 * g, 5.4 * g, 9.0 * g, "#e9ebee", radius=1)             # the BMP280
-    for index in range(7):
-        u = 4.4 * g + index * 1.3 * g
-        sketch.box(u, 10.7 * g, u + 1.0 * g, 11.7 * g, "#3a3d42", "#5b6168", 0.6, 1)
-    # The Gravity connector, its four pins leaving the board's end, each printed as the board
-    # prints it.
-    sketch.box(11.2 * g, 2.2 * g, 14.2 * g, 9.8 * g, "#f6ecd2", "#b9a77c", 1, 1.5)
-    for name, v in zip(names, spread(len(names), 6 * g, 2 * g)):
-        sketch.pad(name, 16 * g, v, "E", pin_from=(14.0 * g, v))
-        sketch.write(10.2 * g, v, GRAVITY_PRINTS.get(name, name), 8.5, SILK, "bold",
-                     keep_clear=False)
-    cx, cy = frame.point(6.6 * g, 2.0 * g)
+    sketch = Sketch(part.ref, "air_module", frame)
+    sketch.box(0, 0, 14.6 * g, 12 * g, "#1f4f8f", "#0d2a52", 1.2, 4, body=True)
+    sketch.disc(2.0 * g, 2.0 * g, 1.1 * g, GOLD, GOLD_DARK, 1)
+    sketch.disc(2.0 * g, 2.0 * g, 0.6 * g, "#ffffff")
+    sketch.box(4.0 * g, 3.0 * g, 7.0 * g, 6.0 * g, "#2b2e33", "#000000", 0.8, 1)     # the AHT20
+    sketch.disc(5.5 * g, 4.5 * g, 0.55 * g, "#c9cdd2")
+    sketch.box(8.0 * g, 3.4 * g, 10.0 * g, 5.9 * g, "#c9cdd2", "#5b6168", 0.8, 1)    # the BMP280
+    sketch.disc(8.5 * g, 3.9 * g, 0.22 * g, "#3a3d42")
+    sketch.write(5.5 * g, 7.0 * g, "AHT20", 6, SILK, keep_clear=False)
+    sketch.write(9.0 * g, 7.0 * g, "BMP280", 6, SILK, keep_clear=False)
+    places = spread(len(names), 6 * g, 2 * g)
+    for name, v in zip(names, places):
+        sketch.disc(13.4 * g, v, 0.5 * g, GOLD, GOLD_DARK, 1)
+        sketch.pad(name, 16 * g, v, "E", pin_from=(13.4 * g, v), label=name,
+                   label_at=(11.6 * g, v), label_size=7)
+    # The pins' legs beyond the board are closed to wires, as on the SHT45's breakout.
+    sketch.bodies.append(frame.rect(14.6 * g, places[0] - 0.6 * g, 15.4 * g, places[-1] + 0.6 * g))
+    cx, cy = frame.point(6.0 * g, 9.3 * g)
     sketch.write_at(cx, cy, part.ref, 9.5, "#ffffff", "bold", keep_clear=False)
-    cx, cy = frame.point(6.6 * g, 3.3 * g)
-    sketch.write_at(cx, cy, part.words, 6.5, "#c8ccd1", keep_clear=False)
+    cx, cy = frame.point(6.0 * g, 10.6 * g)
+    sketch.write_at(cx, cy, part.words, 6.5, "#c8d4e6", keep_clear=False)
     return sketch
 
 
@@ -1884,7 +1889,7 @@ BUILDERS = {
     "step_down": build_step_down, "charger": build_charger, "computer": build_computer,
     "diode": build_diode, "voltmeter": build_voltmeter, "socket": build_socket,
     "servo_connector": build_servo_connector, "led": build_led,
-    "imu": build_imu, "gravity": build_gravity, "breakout": build_breakout,
+    "imu": build_imu, "air_module": build_air_module, "breakout": build_breakout,
     "display": build_display, "resistor": build_resistor, "chip_resistor": build_chip_resistor,
     "ceramic": build_ceramic,
 }
@@ -1956,13 +1961,13 @@ LAYOUT = {
     "SDP810_LAMP_RESISTOR": (700, 750, 270),
     "SDP810_LAMP": (810, 750, 270),
     # the perfboard's top: the trigger under the charger with its voltmeter, the INA226 by
-    # the P4's I2C block, the SEN0253 under it, whose wires reach column 1 from under the
-    # block, the ESC with its capacitor by the cage, and the Mini360 and its diode by the
-    # P4's power block
+    # the P4's I2C block, the AHT20 and BMP280 module under it, whose wires reach column 1
+    # from under the block, the ESC with its capacitor by the cage, and the Mini360 and its
+    # diode by the P4's power block
     "PD_TRIGGER": (1680, 380, 90),
     "VOLTMETER": (1780, 340, 180),
     "INA226": (1970, 420, 180),
-    "SEN0253": (1970, 600, 0),
+    "AHT20_BMP280": (1970, 600, 0),
     "ESC": (1570, 880, 0),
     "CAPACITOR": (1830, 900, 0),
     "MINI360": (1940, 880, 0),
@@ -2884,9 +2889,10 @@ class Bench:
                    "tools/wiring.py from doc/pinmap.md.")
         subtitle = ("propeller_prober: the wiring", "The bench seen from above, not to scale: "
                     "each part drawn roughly as it looks and placed where it sits, but the IO "
-                    "board, drawn beside the perfboard it sits under, the SEN0253, drawn by the "
-                    "I2C block, not under the display's stand, and the display, drawn flat from "
-                    "its back; each wire is one row of a table in pinmap.md.")
+                    "board, drawn beside the perfboard it sits under, the AHT20 and BMP280 "
+                    "module, drawn by the I2C block, not under the display's stand, and the "
+                    "display, drawn flat from its back; each wire is one row of a table in "
+                    "pinmap.md.")
         result = [(self.pictures.get("", "wiring.svg"),
                    drawing(self, caption, subtitle), caption)]
         sections = []

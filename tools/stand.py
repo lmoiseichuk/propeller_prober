@@ -245,7 +245,7 @@ RIBBON_APART = 30.0         # the least distance from the phase leads and the ce
 # ---- the room's air: an SHT45 breakout upright in a printed slot of its own, open above and below, out of the
 #      electronics' box on the long side the I2C block is on, at the perfboard's height: beside the ESC, the shunt and
 #      the Mini360, never above them in their rising warm air; its own lead to the I2C block's column 2 (doc/pinmap.md,
-#      The SEN0253 and the SHT45).
+#      The AHT20, the BMP280 and the SHT45).
 SHT45_ALONG = 50.0          # the slot's middle along that side, in from the perfboard's edge facing the cage
 SHT45_SLOT = (16.0, 10.0)   # the slot seen from above: along the side, and out from it (estimates)
 
@@ -265,6 +265,9 @@ JUMPERS = (2.5, 14.0, 8.0, 5.0)     # over the IO board's top: its pins' plastic
                                     # 5 mm radius and 3 mm straight) and room to spare, under the perfboard (estimates)
 DISPLAY = (50.0, 4.4, 4.0)  # the display module in landscape: its height, its thickness without the header (LCDwiki's
                             # MSP2806), and the A-frame's face beyond it, top and bottom
+AIR_MODULE = (16.0, 3.0)    # the AHT20 and BMP280 module flat on the perfboard under the A-frame's ridge, seen from
+                            # the side: its length and its height, the chips on its board (estimates until the module
+                            # in hand is measured)
 EYES = (400.0, 700.0)       # a seated person's eyes over the bench and away from the display (estimates)
 
 # ---- the pictures
@@ -2139,8 +2142,8 @@ def draw_electronics(view, g, sheet):
     """The electronics beside the cage, seen from the side as the stand is: the tray on the bench with its posts,
     the IO board on the short ones and the P4 board on it, the perfboard on the tall ones with a socket at its edge
     facing the cage, and on its far end the display's A-frame, the display on the face towards the seated person
-    and the SEN0253 under it.  Returns points for the labels: the display, the SEN0253, the perfboard's far end and
-    the P4 board."""
+    and the AHT20 and BMP280 module under it.  Returns points for the labels: the display, the module, the
+    perfboard's far end and the P4 board."""
     near, far = g["perfboard_x"]
     margin = ELECTRONICS_TRAY[2]
     floor = -BASE_THICKNESS + ELECTRONICS_TRAY[0]
@@ -2162,8 +2165,8 @@ def draw_electronics(view, g, sheet):
     sheet.add(view.box((near, far), g["perfboard"], "perfboard"),
               view.box((near + 1, near + 6), (g["perfboard"][1], g["perfboard"][1] + 7), "steel"))
     # The A-frame: its face, the display's height and DISPLAY[2] more top and bottom, tilted back g["tilt"] from
-    # vertical towards the cage; its back leg the same; 3 mm thick.  The display lies on the face, the SEN0253
-    # on the perfboard under the ridge.
+    # vertical towards the cage; its back leg the same; 3 mm thick.  The display lies on the face, the AHT20 and
+    # BMP280 module on the perfboard under the ridge.
     face = DISPLAY[0] + 2 * DISPLAY[2]
     tilt = math.radians(g["tilt"])
     base = g["perfboard"][1]
@@ -2173,7 +2176,8 @@ def draw_electronics(view, g, sheet):
     out = (math.cos(tilt), math.sin(tilt))      # the face's outward normal, towards the seated person
     sheet.add(view.shape([(foot, base), ridge, (back, base), (back + 3.5, base), (ridge[0], ridge[1] - 4.0),
                           (foot - 3.5, base)], "fixed"))
-    sheet.add(view.box((ridge[0] - 16, ridge[0] + 16), (base, base + 4), "steel"))
+    sheet.add(view.box((ridge[0] - AIR_MODULE[0] / 2, ridge[0] + AIR_MODULE[0] / 2), (base, base + AIR_MODULE[1]),
+                       "steel"))
     up = (-math.sin(tilt), math.cos(tilt))      # along the face, from its foot to the ridge
     start = (foot + DISPLAY[2] * up[0], base + DISPLAY[2] * up[1])
     end = (start[0] + DISPLAY[0] * up[0], start[1] + DISPLAY[0] * up[1])
@@ -2186,8 +2190,8 @@ def draw_electronics(view, g, sheet):
         corners.append((start[0] + along * up[0] + depth * out[0], start[1] + along * up[1] + depth * out[1]))
     sheet.add(view.shape(corners, "glass"))
     centre = middle((start[0], end[0])) + thick * out[0], middle((start[1], end[1])) + thick * out[1]
-    return {"display": view(*centre), "sen0253": view(ridge[0] + 10, base + 2), "perfboard": view(far - 10, base),
-            "p4": view(middle(board_edges), top - 4)}
+    return {"display": view(*centre), "air_module": view(ridge[0] + AIR_MODULE[0] / 4, base + AIR_MODULE[1] / 2),
+            "perfboard": view(far - 10, base), "p4": view(middle(board_edges), top - 4)}
 
 
 # ============================================================== the pictures
@@ -2230,8 +2234,8 @@ def draw_overview(g):
     sheet.label(24, 506, ["base, clamped to the bench"], [view(-120, -5)])
     sheet.label(598, 232, ["three microphones, on the", "wall's inside, on the side", "facing the electronics"],
                 [view(inner, z) for _, z in g["microphones"]])
-    sheet.label(805, 366, ["the display on its", "printed stand, the", "SEN0253 under it"],
-                [points["display"], points["sen0253"]], css="small")
+    sheet.label(805, 352, ["the display on its", "printed stand, the", "AHT20 and BMP280", "module under it"],
+                [points["display"], points["air_module"]], css="small")
     sheet.label(805, 420, ["the perfboard, on", "four posts"], [points["perfboard"]], css="small")
     sheet.label(805, 454, ["the P4 board, on the tray"], [points["p4"]], css="small")
     middle_x = g["perfboard_x"][0] - 14

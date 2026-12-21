@@ -41,7 +41,6 @@
 //! while a recording, a zero, an average or a listen keeps it quiet.
 
 use core::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 // stand.md's axes, which the vibration files are written in while config.json's cannot be taken
@@ -57,6 +56,7 @@ use terminal::Command;
 use crate::boot_button::{Hold, Showing};
 use crate::cache_guard;
 use crate::cell::{self, Cell};
+use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::display::{self, BootHeldShown, CodesShown, IdleShown, Shown, SwitchesShown};
 use crate::files;
@@ -551,7 +551,7 @@ impl Stand {
         // is that thread's next job, and in one folder alone.
         let config_waiting = match card_jobs.as_ref() {
             Some(jobs) => {
-                let (reply, waiting) = mpsc::channel();
+                let (reply, waiting) = channels::channel();
                 let sent = jobs.send(move |card| {
                     let loaded = read_config(card);
                     let recovered = match loaded.is_some() {
@@ -1519,7 +1519,7 @@ impl Stand {
             count => Some(sum / count),
         };
         let (target_rpm, set_point_rpm) = match speed {
-            true => (Some(self.motor.target_rpm), Some(self.motor.set_point_rpm)),
+            true => (Some(self.motor.target_rpm), Some(self.motor.set_point_rpm())),
             false => (None, None),
         };
         // Each sample's fields together, or none of them.
@@ -1531,9 +1531,9 @@ impl Stand {
             Some(result) => (Some(result.time_us), Some(result.bus_raw), Some(result.shunt_raw)),
             None => (None, None, None),
         };
-        let (esc_time_us, esc_temperature_c, esc_voltage_mv, esc_current_ma) = match packet {
-            Some(packet) => (Some(packet.time_us), Some(packet.temperature_c), Some(packet.voltage_mv), Some(packet.current_ma)),
-            None => (None, None, None, None),
+        let (esc_time_us, esc_temperature_c) = match packet {
+            Some(packet) => (Some(packet.time_us), Some(packet.temperature_c)),
+            None => (None, None),
         };
         self.telemetry_sequence = self.telemetry_sequence.wrapping_add(1);
         let record = Telemetry {
@@ -1553,8 +1553,13 @@ impl Stand {
             ina226_shunt_raw,
             esc_time_us,
             esc_temperature_c,
-            esc_voltage_mv,
-            esc_current_ma,
+            // **Always `-`**: the ESC's own voltage and current are not
+            // measurements on this stand (drivers/esc_telemetry_packet.rs),
+            // and the INA226 measures both. The keys stay, so that the line's
+            // format and telemetry.csv's columns do not change; `get` shows
+            // what the ESC sent.
+            esc_voltage_mv: None,
+            esc_current_ma: None,
             wake_pa: tower_values.wake_pa,
             vibration_mg: tower_values.vibration_mg,
             // The experiment's recording in progress, the silence the first.
@@ -2011,7 +2016,7 @@ const LISTEN_US: i64 = 2_500_000;
 static COMMANDS: [Command<Stand>; 31] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
-    command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
+    command("speed", "rpm=<target>", "the speed loop's target, through the ramps, from rest after a spin-up (USB)", speed),
     command("throttle", "value=<n>", "open-loop throttle, 0 to throttle_manual_max (USB)", throttle),
     command(
         "record",
@@ -2153,7 +2158,8 @@ fn speed(stand: &mut Stand, rest: &str) {
         lines::error("speed", "syntax", "speed rpm=<target>");
         return;
     };
-    match stand.motor.speed(target, &stand.parameters) {
+    // The spin-up from rest takes its throttle from config.json's lowest steady speed.
+    match stand.motor.speed(target, &stand.parameters, stand.config.lowest_steady_rpm()) {
         Ok(()) => lines::ok("speed", &format!("rpm={target:.0}")),
         Err((code, text)) => lines::error("speed", code, &text),
     }
@@ -2483,7 +2489,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         esc_answers.push((cell::PART, cell::probe()));
     }
     // The bus's, on its own thread.
-    let (reply, answers) = mpsc::channel();
+    let (reply, answers) = channels::channel();
     let bus_wanted = only.as_deref().is_none_or(|name| BUS_PARTS.contains(&name));
     match bus_wanted {
         true => {
@@ -2514,7 +2520,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         esc_answers.push((CARD_PART, Some(why.to_string())));
     }
     if !card_held && only.as_deref().is_none_or(|name| name == CARD_PART) {
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = channels::channel();
         let sent = match stand.card_jobs.as_ref() {
             Some(jobs) => jobs.send(move |card| {
                 let _ = reply.send(card.probe());
@@ -2605,7 +2611,7 @@ fn scan(stand: &mut Stand, _rest: &str) {
         lines::error("scan", "busy", "a scan is running");
         return;
     }
-    let (reply, addresses) = mpsc::channel();
+    let (reply, addresses) = channels::channel();
     if stand.probes.send(Request::Scan { reply }).is_err() {
         lines::error("scan", "busy", "the bus's thread has gone");
         return;
@@ -2729,6 +2735,12 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
     let shared = readings::lock();
     let room = shared.room;
     let supply_mv = shared.supply_mv(lines::now_us());
+    // The ESC's latest packet's voltage and current as it sent them, which
+    // the telemetry line leaves out (drivers/esc_telemetry_packet.rs).
+    let (esc_voltage_mv, esc_current_ma) = match shared.esc {
+        Some(packet) => (Some(packet.voltage_mv), Some(packet.current_ma)),
+        None => (None, None),
+    };
     drop(shared);
     let text = match name {
         "supply_mv" => Maybe(supply_mv.map(|millivolts| millivolts.round() as i64)).to_string(),
@@ -2741,6 +2753,8 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "room_pressure_pa" => Fixed(room.pressure_pa, 0).to_string(),
         "room_temperature_c" => Fixed(room.temperature_c, 2).to_string(),
         "room_humidity_percent" => Fixed(room.humidity_percent, 1).to_string(),
+        "esc_voltage_mv" => Maybe(esc_voltage_mv).to_string(),
+        "esc_current_ma" => Maybe(esc_current_ma).to_string(),
         "firmware" => env!("FIRMWARE_VERSION").to_string(),
         "uptime_s" => (lines::now_us() / 1_000_000).to_string(),
         "reset_reason" => restart::reset_reason_name().to_string(),
@@ -2819,7 +2833,7 @@ fn save(stand: &mut Stand, _rest: &str) {
     let parameters = stand.parameters.clone();
     let kv_source = stand.config.kv_source();
     // The file as written comes back on its own channel, for the board's copy.
-    let (written, waiting) = mpsc::channel();
+    let (written, waiting) = channels::channel();
     let sent = send_card_job(stand, "save", "no_card", move |card| {
         if !card.mounted() {
             lines::error("save", "no_card", "no card mounted: the parameters hold until a restart");
@@ -2941,7 +2955,7 @@ fn set_member(stand: &mut Stand, arguments: &str) {
     }
     let asker = lines::reply_to();
     let name = name.to_string();
-    let (written, waiting) = mpsc::channel();
+    let (written, waiting) = channels::channel();
     let sent = send_card_job(stand, "config set", "no_card", move |card| {
         if !card.mounted() {
             lines::error("config set", "no_card", "no card mounted: config.json is on the card");
@@ -3122,7 +3136,7 @@ fn card_mount(stand: &mut Stand) {
     // A newly mounted card's config.json is read, as at boot, before any
     // `save` may write it (take_config applies it).
     if let Some(jobs) = stand.card_jobs.as_ref() {
-        let (reply, waiting) = mpsc::channel();
+        let (reply, waiting) = channels::channel();
         let sent = jobs.send(move |card| {
             let _ = reply.send(BootRead { loaded: read_config(card), recovered: None });
         });

@@ -343,16 +343,21 @@ impl Config {
     }
 
     /// **The motor's lowest steady speed**, config.json's
-    /// `motor.lowest_steady_rpm`, measured at bring-up: `experiment check`
-    /// warns of a start below 1.2 times it. `None` until the file holds it as
-    /// a number.
+    /// `motor.lowest_steady_rpm`, measured at bring-up: the speed loop's
+    /// spin-up from rest aims at it, and `speed` above zero is refused without
+    /// it; `experiment check` refuses a real run without it and warns of a
+    /// start below 1.2 times it. Held to the rule `config set` holds a typed
+    /// one to, 100 to 50,000 RPM, so that a file edited by hand cannot reach
+    /// the motor with a speed `config set` would refuse -- 0 or less would turn
+    /// the spin-up off. `None` until the file holds such a number.
     pub fn lowest_steady_rpm(&self) -> Option<f32> {
-        let section = match member(&self.top, "motor") {
-            Some(Json::Object(section)) => section,
-            _ => return None,
-        };
-        match member(section, "lowest_steady_rpm") {
-            Some(Json::Number(text)) => finite_number(text),
+        let name = "motor.lowest_steady_rpm";
+        match self.at_path(name) {
+            Some(Json::Number(text)) => match members::check(name, text) {
+                Ok(Value::Number(kept)) => finite_number(&kept),
+                // A number the rule refuses: none.
+                _ => None,
+            },
             _ => None,
         }
     }

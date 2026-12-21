@@ -41,8 +41,12 @@ together; the report in Markdown, report.md, every
 text from an input in it literal, by its rule on the raw text, its charts each a file of its own in
 charts/, standalone SVG or PNG with --png, safely named, each linked once and an earlier run's
 never, a base's id drawn in their legends as it is, the same bytes from two runs, the experiments
-table's links the anchors GitHub and VS Code make of its headings, a long table folded, and an
-earlier report.html left as it was; and both programs as they run on Windows and macOS: the same
+table's links the anchors GitHub and VS Code make of its headings, a long table folded; report.html
+beside it, made from it, its tags its own, every link reaching its heading, every text from an
+input literal; the report's path printed, --open, the default output folder named after its input,
+plain words for a pack cut short, an absent base and the exit status; the zero rule found for each
+experiment; deltas.csv as the comparisons rule for a dry run and a baseline; README.txt's format
+version; a level at its room's floor a bound; and both programs as they run on Windows and macOS: the same
 bytes with Windows' defaults for open(), printing on another code page, no text file in the
 system's own encoding, the output refused by another case of its name, no two names differing only
 in case, no `/` joined into a path by hand, and matplotlib's Agg backend. Each class makes its
@@ -55,10 +59,12 @@ import csv
 import dataclasses
 import datetime
 import decimal
+import html.parser
 import io
 import json
 import math
 import os
+import pathlib
 import re
 import shutil
 import string
@@ -241,6 +247,21 @@ def read_text(path):
 def report_of(folder):
     """**The report in an output folder**: report.md's text."""
     return read_text(os.path.join(folder, analyze.REPORT_FILE))
+
+
+def page_of(folder, report):
+    """**report.html as the renderer makes it** from `report` with the charts' sizes read from the
+    output folder's charts/ ([`analyze.chart_pixels`]), as the analyzer writes it there."""
+
+    def chart_size(target):
+        path = os.path.join(folder, *target.split("/"))
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as file:
+            data = file.read()
+        return analyze.chart_pixels(data if path.endswith(".png") else data.decode("utf-8"))
+
+    return analyze.report_html.render(report, analyze.heading_anchor, chart_size)
 
 
 def chart_files(folder):
@@ -1069,7 +1090,7 @@ class MissingParts(Temporary):
         analysis = analyze.analyze([made.folder])
         experiment, outcome = analysis.experiments[0]
         written, charts = analyze.write_outputs(analysis, os.path.join(self.folder, name))
-        self.assertEqual(len(written), 14)
+        self.assertEqual(len(written), 15)
         self.assertTrue(charts)
         return experiment, outcome
 
@@ -1142,8 +1163,10 @@ class ReportFolder(Temporary):
         for row in rows:
             if row["note"] == "no_base":
                 self.assertEqual(row["delta"], "")
+        # Against a baseline, the thrust in grams alone, as the comparisons give it: a share of the
+        # baseline's thrust, the cell's noise, would say nothing.
         thrust = [row for row in compared if row["quantity"] == "thrust_g"]
-        self.assertTrue(thrust and all(row["delta_percent"] != "" for row in thrust))
+        self.assertTrue(thrust and all(row["delta"] != "" and row["delta_percent"] == "" for row in thrust))
         # The power less the ESC's idle draw beside the power, each in W with its percentage.
         for quantity in ("power_w", "power_less_idle_w"):
             power = [row for row in compared if row["quantity"] == quantity]
@@ -1203,8 +1226,9 @@ class ReportFolder(Temporary):
 
     def test_the_folder_s_files(self):
         self.assertEqual(self.status, 0)
-        self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.md", "charts", "points.csv", "experiments.csv",
-                                                              "check.csv", "recordings.csv", "deltas.csv", "tones.csv",
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(["report.md", "report.html", "charts", "points.csv",
+                                                              "experiments.csv", "check.csv", "recordings.csv",
+                                                              "deltas.csv", "tones.csv",
                                                               "loudest_spectra.csv", "bands.csv", "point_bands.csv",
                                                               "point_spectra.csv", "comparisons.csv", "verdicts.csv",
                                                               "analysis.json"]))
@@ -2306,7 +2330,7 @@ class BaseInterpolation(unittest.TestCase):
 
     def experiment(self, rows, identifier="x"):
         from types import SimpleNamespace
-        return SimpleNamespace(id=identifier, rows=rows, dry_run=False)
+        return SimpleNamespace(id=identifier, rows=rows, dry_run=False, kind="propeller")
 
     def test_linear_between_the_nearest_two(self):
         points = [(3000, 3000.0, 2.0), (4500, 4500.0, 5.0), (6000, 6000.0, 11.0)]
@@ -3013,6 +3037,11 @@ class BoardResults(Temporary):
             results_rows = [row for row in csv.DictReader(file) if row["where"].startswith("results.json:")]
         self.assertEqual(len(results_rows), members_compared(self.reference))
         self.assertEqual({row["verdict"] for row in results_rows}, {"agrees"})
+        # No zero changes results.json's numbers: its rows name none, points.csv's the one held to.
+        with open(os.path.join(out, "check.csv"), newline="", encoding="utf-8") as file:
+            rules = {(row["where"].startswith("results.json:"), row["zero_rule"]) for row in csv.DictReader(file)
+                     if row["where"] != "files"}
+        self.assertEqual(rules, {(True, ""), (False, "last")})
         report = report_of(out)
         self.assertIn("\n### The board's report\n", report)
         self.assertIn("\n✓ **results.json agrees.** ", report)
@@ -6158,7 +6187,13 @@ class Comparisons(Temporary):
         self.assertEqual(header, ["experiment", "base", "axis", "quantity", "position", "points", "x_low", "x_high",
                                   "mean_delta", "least_delta", "greatest_delta", "scatter_known", "words"])
         self.assertEqual(len(rows), 3 * 3 * 4)
-        self.assertEqual({row["scatter_known"] for row in rows}, {"yes"})
+        self.assertEqual({row["scatter_known"] for row in rows if row["quantity"] != "above_18khz_db"}, {"yes"})
+        # Above 18 kHz both lie at their rooms' floors, the fake's sound reaching 15 kHz: no verdict.
+        above = [row for row in rows if row["quantity"] == "above_18khz_db"]
+        self.assertEqual(len(above), 3 * 4)
+        self.assertEqual({(row["points"], row["scatter_known"], row["words"]) for row in above},
+                         {("0", "", "not compared: both lie within 3 dB of their rooms' floors at every point, neither "
+                                    "with a level of its own")})
         # A row's numbers, the equal-thrust A-weighted mean's: the words exactly, the numbers to 1e-9.
         mean = [row for row in rows if (row["axis"], row["quantity"], row["position"]) ==
                 ("thrust_g", "a_weighted_db", analyze.MEAN_POSITION)]
@@ -6215,7 +6250,8 @@ class Comparisons(Temporary):
             self.assertEqual(each["above_18khz"], self.comparison["headlines"][name]["above_18khz"], name)
         self.assertEqual(list(axis["verdicts"][0]), ["quantity", "position", "words", "verdict"])
         self.assertEqual(list(axis["verdicts"][0]["verdict"]), ["points", "x_low", "x_high", "mean_delta", "least_delta",
-                                                                "greatest_delta", "scatter_known", "one_sweep", "sign"])
+                                                                "greatest_delta", "scatter_known", "one_sweep", "sign",
+                                                                "bound", "floor_points"])
         self.assertEqual([load["quantity"] for load in axis["loads"]], ["power_w", "grams_per_watt", "rpm"])
         # A load's percentages its numbers alone, its sign and scatter its verdict's in its unit.
         self.assertEqual(list(axis["loads"][0]["percent"]), ["points", "x_low", "x_high", "mean_delta", "least_delta",
@@ -7201,8 +7237,7 @@ class MarkdownReport(Temporary):
     run's chart never; each SVG standalone and opaque, or a PNG at 150 dots an inch with --png; a
     base's id drawn in the legends as it is, whatever it holds; the same bytes from two runs; the
     experiments table's links the anchors GitHub and VS Code make of its headings; a table of more
-    than 40 rows folded; every line ending with a newline and none with a space; and an earlier
-    report.html left as it was."""
+    than 40 rows folded; and every line ending with a newline and none with a space."""
 
     @classmethod
     def setUpClass(cls):
@@ -7841,23 +7876,957 @@ class MarkdownReport(Temporary):
         _, _, rows = table_after(report, "### The zeros")
         self.assertEqual(len(rows), 11)
 
-    def test_an_earlier_report_html_is_left_as_it_was(self):
-        # An earlier analyzer's report in the output folder: never written, and said once.
+
+class PageTags(html.parser.HTMLParser):
+    """**report.html read back**, as a browser's parser reads it: every tag opened, in order, and
+    whether each closed in its turn; each heading's id; each link's target and image's source; and
+    each text, with whether it lies inside a code span."""
+
+    #: Tags HTML writes without an end.
+    VOID = ("meta", "img", "hr", "br", "link", "input")
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.tags = []
+        self.open = []
+        self.balanced = True
+        self.ids = []
+        self.links = []
+        self.sources = []
+        self.texts = []
+        self.feed(page)
+        self.close()
+        if self.open:
+            self.balanced = False
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        self.tags.append(tag)
+        if tag not in self.VOID:
+            self.open.append(tag)
+        if re.fullmatch(r"h[1-6]", tag) and "id" in attributes:
+            self.ids.append(attributes["id"])
+        if tag == "a":
+            self.links.append(attributes.get("href"))
+        if tag == "img":
+            self.sources.append(attributes.get("src"))
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        if not self.open or self.open[-1] != tag:
+            self.balanced = False
+            return
+        self.open.pop()
+
+    def handle_data(self, data):
+        self.texts.append((data, "code" in self.open))
+
+
+#: **The tags report.html may hold**: the renderer's own, and none from an input.
+PAGE_TAGS = {"html", "head", "meta", "title", "style", "body", "main", "nav", "section", "h1", "h2", "h3", "h4", "h5",
+             "h6", "p", "ul", "li", "blockquote", "div", "table", "thead", "tbody", "tr", "th", "td", "details",
+             "summary", "hr", "code", "strong", "em", "a", "img"}
+
+
+class ReportPage(Temporary):
+    """**report.html, the report for a browser** (doc/analysis.md, "The analyzer"; tools/analyzer/
+    report_html.py): always written beside report.md and made from it alone; its tags balanced and its
+    own, none from an input; every link of report.md's reaching a heading's id, the anchors GitHub
+    gives, every chart a file in charts/; no script and nothing from the network; every text from an
+    input literal; the same bytes from the same report.md; and each construct of the Markdown the
+    analyzer writes rendered as CommonMark renders it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = quiet_setup(tones_db=TONES_DB, sweeps=5)
+        cls.base = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, cls.printed = run_main([cls.made.folder, cls.base.folder, "--out", cls.out])
+        cls.report = report_of(cls.out)
+        cls.page = read_text(os.path.join(cls.out, analyze.REPORT_HTML_FILE))
+
+    def test_written_beside_report_md(self):
+        self.assertEqual(self.status, analyze.EXIT_PASSED)
+        self.assertTrue(self.page.startswith("<!doctype html>\n<html lang=\"en\">\n"))
+        self.assertTrue(self.page.endswith("</html>\n"))
+        self.assertEqual(self.page, page_of(self.out, self.report))
+        self.assertIn(f"wrote report.md, report.html, points.csv,", self.printed)
+
+    def test_each_chart_s_box_reserved_at_its_own_size(self):
+        # Each chart's width and height its SVG's, points × 4/3 in CSS pixels, read here from the file
+        # by ElementTree, so that a browser keeps its place before it loads it.
+        images = re.findall(r'<img src="([^"]+)" alt="[^"]*" width="([0-9]+)" height="([0-9]+)" loading="lazy">',
+                            self.page)
+        self.assertEqual([source for source, _, _ in images], image_links(self.report))
+        for source, width, height in images:
+            root = ElementTree.parse(os.path.join(self.out, *source.split("/"))).getroot()
+            points = [float(root.get(name).removesuffix("pt")) for name in ("width", "height")]
+            self.assertEqual((int(width), int(height)), tuple(round(value * 4 / 3) for value in points), source)
+        # A PNG's pixels from its header; nothing else has a size.
+        header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 1131, 503) + b"\x08\x06"
+        self.assertEqual(analyze.chart_pixels(header), (1131, 503))
+        svg = '<svg xmlns:xlink="x" width="543.1pt" height="241.5pt" viewBox="0 0 543.1 241.5"'
+        self.assertEqual(analyze.chart_pixels(svg), (724, 322))
+        for other in (None, b"GIF89a", "<svg width=\"100%\">", ""):
+            self.assertIsNone(analyze.chart_pixels(other), other)
+
+    def test_a_code_span_keeps_its_heading_s_size_and_an_id_whole(self):
+        # An experiment's heading is its id as a code span: sized relative to the heading, its weight
+        # the heading's, not the shorthand's fixed size and normal weight; and broken inside a word
+        # only where a line has no room (break-word), never in every column of a narrow table.
+        rule = re.search(r"\ncode \{([^}]*)\}", analyze.report_html.STYLE).group(1)
+        self.assertNotRegex(rule, r"(^|[;\s])font:")
+        self.assertRegex(rule, r"font-size: [0-9.]+em;")
+        self.assertNotIn("font-weight", rule)
+        self.assertIn("overflow-wrap: break-word;", rule)
+        self.assertNotIn("anywhere", rule)
+
+    def test_its_tags_balanced_and_its_own(self):
+        parsed = PageTags(self.page)
+        self.assertTrue(parsed.balanced)
+        self.assertLessEqual(set(parsed.tags), PAGE_TAGS)
+        # A long table and the spectra per point folded, as in report.md.
+        self.assertEqual(parsed.tags.count("details"), self.report.count("<details>"))
+        self.assertEqual(parsed.tags.count("table"), len(re.findall(r"\n\|[-:|]+\|\n", self.report)))
+        # Nothing runs and nothing loads from elsewhere.
+        for word in ("<script", "javascript:", "http:", "https:", "url(", "@import", "<link", "<iframe"):
+            self.assertNotIn(word, self.page.lower(), word)
+
+    def test_every_link_reaches_its_heading_and_every_chart_its_file(self):
+        parsed = PageTags(self.page)
+        # Each heading's id the anchor GitHub gives it: the rule's, a repeated one numbered.
+        texts = [text for _, text in heading_texts(self.report)]
+        self.assertEqual(parsed.ids, github_anchors(texts))
+        self.assertEqual(len(set(parsed.ids)), len(parsed.ids))
+        anchors = re.findall(r"\]\(#([^)]+)\)", self.report)
+        self.assertEqual(len(anchors), 2)
+        for anchor in anchors:
+            self.assertIn(anchor, parsed.ids)
+            self.assertIn(f"#{anchor}", parsed.links)
+        # Every chart report.md links, as an image and a link to it at full size, a file in charts/.
+        self.assertEqual(parsed.sources, image_links(self.report))
+        for source in parsed.sources:
+            self.assertIn(source, parsed.links)
+            self.assertTrue(os.path.isfile(os.path.join(self.out, *source.split("/"))), source)
+        # The contents link each `##` heading.
+        seconds = [anchor for (level, _), anchor in zip(heading_texts(self.report), parsed.ids) if level == 2]
+        contents = self.page[self.page.index("<nav"):self.page.index("</nav>")]
+        self.assertEqual(re.findall(r"href=\"#([^\"]+)\"", contents), seconds)
+
+    def test_the_same_bytes_from_the_same_report(self):
+        out = os.path.join(self.folder, "again")
+        run_main([self.made.folder, self.base.folder, "--out", out])
+        made = re.compile(r", made [^ ]+: ")
+        self.assertEqual(made.sub(", made <made>: ", read_text(os.path.join(out, analyze.REPORT_HTML_FILE))),
+                         made.sub(", made <made>: ", self.page))
+
+    def test_an_earlier_report_html_is_replaced(self):
+        # report.html is this analyzer's own again: an earlier one in the folder is written over,
+        # and nothing is said of it.
         out = os.path.join(self.folder, "earlier")
         os.makedirs(out)
-        earlier = os.path.join(out, "report.html")
-        with open(earlier, "wb") as file:
+        with open(os.path.join(out, "report.html"), "wb") as file:
             file.write(b"<!doctype html><p>an earlier analyzer's report</p>\n")
-        status, printed = run_main([*self.inputs, "--out", out])
+        status, printed = run_main([self.made.folder, "--out", out])
         self.assertEqual(status, analyze.EXIT_PASSED)
-        self.assertTrue(os.path.isfile(earlier))
-        with open(earlier, "rb") as file:
-            self.assertEqual(file.read(), b"<!doctype html><p>an earlier analyzer's report</p>\n")
-        said = [line for line in printed.split("\n") if "report.html" in line]
-        self.assertEqual(said, [f"{earlier}: an earlier analyzer's report, left as it was; this one's is report.md"])
-        self.assertTrue(os.path.exists(os.path.join(out, "report.md")))
-        # Without one, nothing is said of it.
-        self.assertNotIn("report.html", self.printed)
+        self.assertEqual(read_text(os.path.join(out, "report.html")), page_of(out, report_of(out)))
+        self.assertNotIn("earlier analyzer", printed)
+
+    def test_each_construct_as_commonmark_renders_it(self):
+        # Every construct report.md holds, in a Markdown made by hand, and the HTML CommonMark and
+        # GitHub's tables make of it (markdown-it-py's, checked by hand), the page's own additions
+        # aside: the contents, the sections, the tables' boxes and alignments, the links around charts.
+        markdown = "\n".join([
+            "# Propeller analysis", "", "The lead, `a ``b`` c`` d` and ` x ` and `  `.", "",
+            "## Experiments", "",
+            "| A | B | `C\\|D` |", "|---|---:|:---:|", "| [`x-1`](#x-1) | 1.5 | `a\\|b` |", "| *y* | **2** |", "",
+            "## `x-1`", "", "> **Dry run:** the motor\n>\n> Marked by: `README.txt`.", "",
+            "- **Kind:** `propeller`", "- second", "-", "", "**Notes:**", "", "* `a note`", "",
+            "### Files", "", "Two\nlines with 3 \\* 4 and a \\_ b < c & d.", "",
+            "**Thrust.** A caption.", "", "![The \\_title\\_](charts/x_01_thrust.svg)", "",
+            "<details>", "<summary>a &lt; b &amp; c: 41 rows</summary>", "", "| A |", "|---|", "| 1 |", "",
+            "</details>", "", "### Files", "", "---", "", "The footer."])
+        page = analyze.report_html.render(markdown, analyze.heading_anchor)
+        body = page[page.index("<main>"):]
+        sized = analyze.report_html.render(markdown, analyze.heading_anchor,
+                                           lambda target: (724, 322) if target == "charts/x_01_thrust.svg" else None)
+        self.assertIn('<img src="charts/x_01_thrust.svg" alt="The _title_" width="724" height="322" loading="lazy">',
+                      sized)
+        self.assertEqual(sized.replace(' width="724" height="322"', ""), page)
+        for expected in (
+                '<h1 id="propeller-analysis">Propeller analysis</h1>',
+                # A run of one backtick closed by the next run of one alone, the longer runs inside it held.
+                "<p>The lead, <code>a ``b`` c`` d</code> and <code>x</code> and <code>  </code>.</p>",
+                '<h2 id="experiments">Experiments</h2>',
+                '<th>A</th>', '<th class="right">B</th>', '<th class="centre"><code>C|D</code></th>',
+                '<td><a href="#x-1"><code>x-1</code></a></td>', '<td class="right">1.5</td>',
+                '<td class="centre"><code>a|b</code></td>',
+                # A row short of cells gets empty ones.
+                '<tr><td><em>y</em></td><td class="right"><strong>2</strong></td><td class="centre"></td></tr>',
+                '<h2 id="x-1"><code>x-1</code></h2>',
+                "<blockquote>\n<p><strong>Dry run:</strong> the motor</p>\n<p>Marked by: <code>README.txt</code>.</p>"
+                "\n</blockquote>",
+                "<ul>\n<li><strong>Kind:</strong> <code>propeller</code></li>\n<li>second</li>\n<li></li>\n</ul>",
+                "<p><strong>Notes:</strong></p>\n<ul>\n<li><code>a note</code></li>\n</ul>",
+                '<h3 id="files">Files</h3>', "<p>Two\nlines with 3 * 4 and a _ b &lt; c &amp; d.</p>",
+                "<p><strong>Thrust.</strong> A caption.</p>",
+                '<p class="chart"><a href="charts/x_01_thrust.svg"><img src="charts/x_01_thrust.svg" alt="The _title_" '
+                'loading="lazy"></a></p>',
+                "<details>\n<summary>a &lt; b &amp; c: 41 rows</summary>",
+                # A repeated heading numbered as GitHub numbers it.
+                '<h3 id="files-1">Files</h3>', "</section>\n<hr>\n<p>The footer.</p>"):
+            self.assertIn(expected, body)
+        # The `##` headings each a section; the contents after the lead.
+        self.assertEqual(body.count("<section>"), 2)
+        self.assertIn("The lead", page[:page.index("<nav")])
+        self.assertIn('<li><a href="#x-1">x-1</a></li>', page)
+
+    def test_a_link_or_an_image_elsewhere_is_left_as_text(self):
+        # report.md holds none, but were one there it would never be followed: its Markdown as text.
+        page = analyze.report_html.render("# T\n\n[a](http://example.com) ![b](../x.svg) [c](javascript:x)\n",
+                                          analyze.heading_anchor)
+        self.assertNotIn("<a ", page)
+        self.assertNotIn("<img", page)
+        self.assertIn("[a](http://example.com) ![b](../x.svg) [c](javascript:x)", page)
+
+    def test_hostile_text_comes_out_literal(self):
+        # An experiment whose name, description, id and base hold HTML, entities and Markdown: in
+        # report.html every one of them is text inside a code span, never a tag of its own, and the
+        # page's tags are the renderer's alone.
+        folder = self.copy_of(self.made, "hostile")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        hostile = "<script>alert(1)</script> & \"x\" | *y* <b>"
+        config.update(name=hostile, description=hostile + " " + HOSTILE_DESCRIPTION, id=HOSTILE_ID,
+                      base=HOSTILE_BASE_ID)
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+        out = os.path.join(self.folder, "hostile_report")
+        run_main([folder, "--out", out])
+        page = read_text(os.path.join(out, analyze.REPORT_HTML_FILE))
+        parsed = PageTags(page)
+        self.assertTrue(parsed.balanced)
+        self.assertLessEqual(set(parsed.tags), PAGE_TAGS)
+        self.assertNotIn("script", parsed.tags)
+        self.assertNotIn("<script", page)
+        self.assertIn("<code>" + html.escape(hostile) + "</code>", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot; | *y* &lt;b&gt;", page)
+        # Each text from an input, wherever it is, inside a code span: the name, the id and the base.
+        for text in (hostile, one_line_as_written(HOSTILE_ID), one_line_as_written(HOSTILE_BASE_ID)):
+            held = [inside for data, inside in parsed.texts if text in data]
+            self.assertTrue(held and all(held), text)
+        for part in HOSTILE_PARTS:
+            outside = "".join(data for data, inside in parsed.texts if not inside)
+            self.assertNotIn(part, outside, part)
+
+
+class StudentCommandLine(Temporary):
+    """**The command line as a student meets it** (doc/analysis.md, "The analyzer"): the report's
+    absolute path printed, and --open handing report.html to the system's browser; the output folder
+    named after the input when --out is not given, and a line when it replaces another input's
+    analysis; plain words for a ZIP file cut short, an absent base and the exit status."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = quiet_setup()
+        cls.base = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
+        cls.pack = fake_experiment.write_pack(os.path.join(cls.folder, "pack.zip"), [cls.base.folder, cls.made.folder])
+
+    def run_caught(self, arguments):
+        """analyze.main with both its streams caught: (exit status, standard output, standard error)."""
+        printed, said = io.StringIO(), io.StringIO()
+        with redirect_stdout(printed), redirect_stderr(said):
+            try:
+                status = analyze.main(arguments)
+            except SystemExit as leaving:
+                status = leaving.code
+        return status, printed.getvalue(), said.getvalue()
+
+    def test_the_report_s_path_and_the_exit_status_last(self):
+        out = os.path.join(self.folder, "path")
+        status, printed, said = self.run_caught([self.pack, "--out", out])
+        self.assertEqual((status, said), (analyze.EXIT_PASSED, ""))
+        lines = printed.rstrip("\n").split("\n")
+        self.assertEqual(lines[-2], "the report, to open in a browser: "
+                                    + os.path.abspath(os.path.join(out, "report.html")))
+        self.assertEqual(lines[-1], "exit status 0: every check passed, the board's numbers trusted")
+        # A disagreement: what made the 1, in words.
+        folder = self.copy_of(self.made, "disagreeing")
+        rewrite_points(folder, lambda row: row.update(rpm="1") if is_second_point(row) else None)
+        status, printed, _ = self.run_caught([folder, "--out", os.path.join(self.folder, "disagreeing_report")])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        # The speed changed in points.csv disagrees with index.csv's too, a problem with the files.
+        self.assertEqual(printed.rstrip("\n").split("\n")[-1],
+                         "exit status 1: something needs looking at: the board's numbers disagree in 1 experiment(s) "
+                         "and 1 problem(s) with the experiments' files, each named above and in the report")
+        # --quiet: nothing at all.
+        status, printed, said = self.run_caught([self.pack, "--out", out, "--quiet"])
+        self.assertEqual((status, printed, said), (analyze.EXIT_PASSED, "", ""))
+
+    def test_open_hands_report_html_to_the_browser(self):
+        out = os.path.join(self.folder, "opened")
+        report = os.path.abspath(os.path.join(out, "report.html"))
+        expected = pathlib.Path(report).as_uri()
+        system = analyze.platform.system()
+        # Not opened: the system's own command to open it, the path quoted, as the setup gives it.
+        command = analyze.open_command(system, system == "Linux" and analyze.is_wsl(analyze.platform.release()), report)
+        self.assertIn(f'"{report}"', command)
+        for answer, words in ((True, f"the report, opened in the browser: {report}\n"),
+                              (False, f"the report, not opened, as no browser starts from this terminal: {report}\n"
+                                      f"open it with: {command}\n")):
+            with mock.patch.object(analyze.webbrowser, "open", return_value=answer) as opened:
+                status, printed, _ = self.run_caught([self.pack, "--out", out, "--open"])
+            self.assertEqual(status, analyze.EXIT_PASSED)
+            opened.assert_called_once_with(expected)
+            self.assertIn(words + "exit status 0: ", printed)
+        # A browser that fails to start is the same as none.
+        with mock.patch.object(analyze.webbrowser, "open", side_effect=analyze.webbrowser.Error("none")):
+            status, printed, _ = self.run_caught([self.pack, "--out", out, "--open"])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertIn(f"open it with: {command}\n", printed)
+        # Without --open, no browser is asked.
+        with mock.patch.object(analyze.webbrowser, "open") as opened:
+            self.run_caught([self.pack, "--out", out])
+        opened.assert_not_called()
+        # --quiet with --open: nothing printed, the browser asked all the same.
+        with mock.patch.object(analyze.webbrowser, "open", return_value=True) as opened:
+            status, printed, said = self.run_caught([self.pack, "--out", out, "--open", "--quiet"])
+        opened.assert_called_once_with(expected)
+        self.assertEqual((status, printed, said), (analyze.EXIT_PASSED, "", ""))
+
+    def test_the_default_output_folder(self):
+        # Each run of characters a shell would need quoted one `_`, none at either end; any script's
+        # letters kept, an accent written apart (as macOS writes a name) joined to its letter.
+        cases = ((["pack.zip"], "pack_analysis"), ([os.path.join("downloads", "pack (1).zip")], "pack_1_analysis"),
+                 (["pack_of_2_experiments (1).zip"], "pack_of_2_experiments_1_analysis"),
+                 (["a  b&c's [2].zip"], "a_b_c_s_2_analysis"), (["(1)"], "1_analysis"),
+                 (["2026-12-06_1510_пропеллер"], "2026-12-06_1510_пропеллер_analysis"),
+                 (["cafe\u0301.zip"], "caf\u00e9_analysis"), (["( ).zip"], "input_analysis"),
+                 ([os.path.join("card", "")], "card_analysis"), (["a.ZIP", "b.zip", "c"], "a_and_2_more_analysis"),
+                 ([os.path.join("manual", "31_bottom.WAV")], "31_bottom_analysis"),
+                 (["2026-12-06_1510_p08a"], "2026-12-06_1510_p08a_analysis"), (["run.v2"], "run.v2_analysis"),
+                 ([".zip"], ".zip_analysis"),
+                 (["."], os.path.basename(os.path.abspath(".")) + "_analysis"))
+        for paths, name in cases:
+            self.assertEqual(analyze.default_output_folder(paths), name, paths)
+        # A root has no name of its own.
+        root = os.path.abspath(os.sep)
+        self.assertEqual(analyze.default_output_folder([root]), "input_analysis")
+        # Run without --out in a folder of its own: the folder made there, after the pack.
+        place = os.path.join(self.folder, "default_place")
+        os.makedirs(place)
+        status, printed, said = run_tool("analyze.py", [self.pack], cwd=place)
+        self.assertEqual(status, analyze.EXIT_PASSED, said)
+        self.assertEqual(sorted(os.listdir(place)), ["pack_analysis"])
+        for name in ("report.md", "report.html", "analysis.json"):
+            self.assertTrue(os.path.isfile(os.path.join(place, "pack_analysis", name)), name)
+        # The path printed whole, as the folder's real name: a temporary folder's name may run through a
+        # link, as macOS's /var does to /private/var.
+        lines = [line for line in printed.decode("utf-8").split("\n") if line.startswith("the report, ")]
+        self.assertEqual(len(lines), 1)
+        shown_path = lines[0].split(": ", 1)[1]
+        self.assertTrue(os.path.isabs(shown_path))
+        self.assertTrue(os.path.samefile(shown_path, os.path.join(place, "pack_analysis", "report.html")))
+        # The folder the analyzer runs in, given as the input, would hold its own output: refused,
+        # with what to do.
+        status, _, said = run_tool("analyze.py", ["."], cwd=place)
+        self.assertEqual(status, analyze.EXIT_USAGE)
+        self.assertIn(b"name another folder with --out", said)
+
+    def test_a_line_when_another_input_s_analysis_is_replaced(self):
+        keep = "; to keep each analysis, give each run a folder of its own with --out\n"
+        out = os.path.join(self.folder, "replaced")
+        status, printed, _ = self.run_caught([self.pack, "--out", out])
+        self.assertNotIn("now replaced", printed)
+        # The same inputs again, or the same pack typed another way: a run again, nothing said.
+        for again in (self.pack, os.path.join(os.path.dirname(self.pack), ".", os.path.basename(self.pack)),
+                      os.path.relpath(self.pack)):
+            status, printed, _ = self.run_caught([again, "--out", out])
+            self.assertNotIn("now replaced", printed, again)
+        # Other experiments' analysis in the folder: said, naming what it was of, with how to keep each.
+        status, printed, _ = self.run_caught([self.made.folder, "--out", out])
+        self.assertIn(f"{out} held the analysis of {self.base.id} and {self.made.id}, now replaced by this one{keep}",
+                      printed)
+        # A pack of other experiments by the same name, as every pack of a base and a propeller is
+        # pack_of_2_experiments.zip: the same path, other experiments, said.
+        others = os.path.join(self.folder, "same_name")
+        os.makedirs(others)
+        second = fake_experiment.make_experiment(others, a_later_propeller(quiet_setup(base=self.base.id), "p09b", 1))
+        named = os.path.join(others, "pack_of_2_experiments.zip")
+        fake_experiment.write_pack(named, [self.base.folder, self.made.folder])
+        out = os.path.join(self.folder, "same_name_report")
+        self.run_caught([named, "--out", out])
+        fake_experiment.write_pack(named, [self.base.folder, second.folder])
+        status, printed, _ = self.run_caught([named, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertIn(f"{out} held the analysis of {self.base.id} and {self.made.id}, now replaced by this one{keep}",
+                      printed)
+        # Many named in part, the rest counted.
+        words = analyze.replaced_words("out", [f"{number}.wav" for number in range(6)],
+                                       SimpleNamespace(experiments=[], recordings=[]))
+        self.assertTrue(words.startswith("out held the analysis of 0.wav, 1.wav, 2.wav and 3 more, now replaced"),
+                        words)
+        # An analysis.json that cannot be read is still an earlier analysis.
+        with open(os.path.join(out, "analysis.json"), "w", encoding="utf-8") as file:
+            file.write("not JSON")
+        status, printed, _ = self.run_caught([self.made.folder, "--out", out])
+        self.assertIn(f"{out} held an earlier analysis, now replaced by this one{keep}", printed)
+
+    def test_a_zip_file_cut_short(self):
+        # A pack cut to part of its length, as a download stopped part way leaves it: plain words, and
+        # exit status 1, an input that could not be read, where an input holding nothing is 4.
+        with open(self.pack, "rb") as file:
+            data = file.read()
+        cut = os.path.join(self.folder, "cut.zip")
+        with open(cut, "wb") as file:
+            file.write(data[:len(data) // 2])
+        status, printed, said = self.run_caught([cut, "--out", os.path.join(self.folder, "cut_report")])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        self.assertIn(f"{cut} is a ZIP file that is not whole, cut short while downloading: download it again\n", said)
+        self.assertEqual(said.rstrip("\n").split("\n")[-1],
+                         "exit status 1: something needs looking at: an input could not be read, as said above")
+        # A download that stopped at once: empty, or the first bytes of the signature alone.
+        for name, start in (("empty.zip", b""), ("tiny.zip", b"PK")):
+            short = os.path.join(self.folder, name)
+            with open(short, "wb") as file:
+                file.write(start)
+            status, _, said = self.run_caught([short, "--out", os.path.join(self.folder, name + "_report")])
+            self.assertEqual(status, analyze.EXIT_FAILED, name)
+            self.assertIn(f"{short} is a ZIP file that is not whole, cut short while downloading: download it again\n",
+                          said)
+        # Whole in length, its directory damaged, as a copy may leave it: zipfile reads its end but
+        # not its directory. The same exit status, in words that say what to do. The directory's
+        # second record is the one damaged: from Python 3.14, is_zipfile checks the first record's
+        # signature as well as the end, and a file failing that is taken for one cut short.
+        damaged = os.path.join(self.folder, "damaged.zip")
+        end = data.rindex(b"PK\x05\x06")
+        directory = int.from_bytes(data[end + 16:end + 20], "little")
+        self.assertEqual(data[directory:directory + 4], b"PK\x01\x02")
+        second = data.index(b"PK\x01\x02", directory + 4)
+        with open(damaged, "wb") as file:
+            file.write(data[:second] + b"PK\x00\x00" + data[second + 4:])
+        self.assertTrue(zipfile.is_zipfile(damaged))
+        status, _, said = self.run_caught([damaged, "--out", os.path.join(self.folder, "damaged_report")])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        self.assertIn(f"{damaged} is a ZIP file that cannot be read, damaged while downloading or copying: download it "
+                      "again (", said)
+        self.assertEqual(said.rstrip("\n").split("\n")[-1],
+                         "exit status 1: something needs looking at: an input could not be read, as said above")
+        # In a folder beside an experiment: a problem with the inputs, the experiment analysed.
+        holder = os.path.join(self.folder, "holder")
+        os.makedirs(holder)
+        shutil.copyfile(cut, os.path.join(holder, "cut.zip"))
+        shutil.copytree(self.made.folder, os.path.join(holder, self.made.id))
+        out = os.path.join(self.folder, "holder_report")
+        status, printed, _ = self.run_caught([holder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_FAILED)
+        self.assertIn(analyze.literal(f"{os.path.join(holder, 'cut.zip')} is a ZIP file that is not whole, cut short "
+                                      "while downloading: download it again"), report_of(out))
+        # A file named .zip that never was one: nothing to analyze, 4, as before.
+        other = os.path.join(self.folder, "other.zip")
+        with open(other, "wb") as file:
+            file.write(b"not a pack")
+        status, _, said = self.run_caught([other, "--out", os.path.join(self.folder, "other_report")])
+        self.assertEqual(status, analyze.EXIT_NOTHING)
+        self.assertIn(f"{other}: not a folder, a ZIP pack or a WAV file\n", said)
+        self.assertTrue(said.endswith("exit status 4: nothing to analyze\n"))
+
+    def test_a_tilde_the_shell_left_is_the_home_folder(self):
+        # Typed inside quotes, "~/Downloads/pack (1).zip", the shell leaves the ~ as it is: the
+        # analyzer reads it as the home folder, for the input and for --out alike.
+        home = os.path.join(self.folder, "home")
+        os.makedirs(os.path.join(home, "Downloads"))
+        shutil.copyfile(self.pack, os.path.join(home, "Downloads", "pack (1).zip"))
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            status, printed, _ = self.run_caught([os.path.join("~", "Downloads", "pack (1).zip"), "--out",
+                                                  os.path.join("~", "analyses", "first")])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertTrue(os.path.isfile(os.path.join(home, "analyses", "first", "report.html")))
+        self.assertIn(os.path.join(home, "analyses", "first", "report.html"), printed)
+        # A path that exists as typed is kept, and one not found anywhere is said not found.
+        self.assertEqual(analyze.home_expanded(self.pack), self.pack)
+        self.assertEqual(analyze.home_expanded("~nobody"), "~nobody")
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            self.assertEqual(analyze.home_expanded("~/nowhere.zip"), os.path.join(home, "nowhere.zip"))
+
+    def test_the_exit_status_in_words(self):
+        # A command-line mistake and a refused folder end as every run does, with the words.
+        status, _, said = self.run_caught(["--no-such-option"])
+        self.assertEqual(status, analyze.EXIT_USAGE)
+        self.assertTrue(said.endswith("exit status 2: a command-line mistake, said above\n"), said)
+        status, _, said = self.run_caught([self.made.folder, "--out", self.made.folder])
+        self.assertEqual(status, analyze.EXIT_USAGE)
+        self.assertTrue(said.endswith("exit status 2: a command-line mistake, said above\n"), said)
+        # Loose recordings alone: no board's number, so none is said trusted.
+        wav = os.path.join(self.made.folder, "audio", sorted(os.listdir(os.path.join(self.made.folder, "audio")))[0])
+        status, printed, _ = self.run_caught([wav, "--out", os.path.join(self.folder, "loose_alone")])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertEqual(printed.rstrip("\n").split("\n")[-1],
+                         "exit status 0: every recording read; no experiment, so no board's number to check")
+        # Status 3, and a 1 made by results.json alone, each in its own words.
+        self.assertEqual(analyze.exit_words(analyze.EXIT_PARTLY_CHECKED),
+                         "nothing disagrees, but some numbers could not be checked, so the board's numbers are not "
+                         "trusted")
+        analysis = SimpleNamespace(experiments=[(SimpleNamespace(problems=[]), {"verdict": "passed",
+                                                                                "results": {"verdict": "failed"}})],
+                                   problems=[])
+        self.assertEqual(analyze.exit_words(analyze.EXIT_FAILED, analysis),
+                         "something needs looking at: results.json disagrees in 1 experiment(s), each named above and "
+                         "in the report")
+
+    def test_a_python_without_the_libraries_is_told_to_use_uv(self):
+        # Python's own site-packages left out (-S), as a computer's own python3 without numpy: what to
+        # type, not a traceback, and exit status 2.
+        status, printed, said = run_tool("analyze.py", ["pack.zip"], flags=("-S",))
+        said = said.decode("utf-8")
+        self.assertEqual((status, printed), (analyze.EXIT_USAGE, b""), said)
+        self.assertNotIn("Traceback", said)
+        self.assertIn("numpy is not installed for this Python", said)
+        self.assertIn("    uv run --locked --python 3.13 tools/analyze.py <pack.zip> --open\n", said)
+        self.assertTrue(said.endswith("exit status 2: a command-line mistake: the analyzer runs through uv, as "
+                                      "doc/operator.md says\n"), said)
+
+    def test_an_absent_base_said_once_per_experiment(self):
+        # Two propellers naming the baseline, which is not among the inputs: one line each on standard
+        # error, with what to do, and the exit status as without it.
+        second = fake_experiment.make_experiment(os.path.join(self.folder, "second"), a_later_propeller(
+            quiet_setup(base=self.base.id), "p09b", 1))
+        pack = fake_experiment.write_pack(os.path.join(self.folder, "without_base.zip"), [self.made.folder, second.folder])
+        status, _, said = self.run_caught([pack, "--out", os.path.join(self.folder, "without_base")])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        lines = said.rstrip("\n").split("\n")
+        self.assertEqual(sorted(lines), sorted(
+            f"{made}'s base {self.base.id} is not among the inputs: tick it with {made} on the experiments page, or "
+            "add its pack or folder" for made in (self.made.id, second.id)))
+        # Named with --base and absent: that option's words.
+        status, _, said = self.run_caught([self.made.folder, "--base", "nowhere", "--out",
+                                           os.path.join(self.folder, "base_nowhere")])
+        self.assertEqual(said, f"{self.made.id}'s base nowhere is not among the inputs: add its pack or folder, or give "
+                               "--base the id of an experiment among them\n")
+        # With the base among the inputs, nothing.
+        status, _, said = self.run_caught([self.pack, "--out", os.path.join(self.folder, "with_base")])
+        self.assertEqual(said, "")
+
+
+class ZeroRuleAuto(Temporary):
+    """**The zero rule found for each experiment** (`--zero-rule auto`, the default): the numbers a
+    zero changes compared under both rules, the check held to the one they all agree with, "last"
+    when both or neither do; said in the experiment's section, the footer and check.csv; a rule given
+    on the command line as before."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        drift = (40, 90)
+        cls.last = fake_experiment.make_experiment(os.path.join(cls.folder, "last"), quiet_setup(zero_drift_counts=drift))
+        cls.line = fake_experiment.make_experiment(os.path.join(cls.folder, "line"),
+                                                   quiet_setup(zero_drift_counts=drift, zero_rule="line"))
+
+    def test_each_board_s_rule_found(self):
+        for made, rule in ((self.last, "last"), (self.line, "line")):
+            experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+            chosen = outcome["zero_rule"]
+            self.assertEqual((chosen["option"], chosen["used"], chosen["found"]), ("auto", rule, rule), rule)
+            self.assertEqual(outcome["verdict"], "passed", rule)
+            other = "line" if rule == "last" else "last"
+            self.assertEqual(chosen[rule]["disagree"], 0)
+            self.assertGreater(chosen[other]["disagree"], 0)
+            self.assertEqual(chosen[rule]["compared"], chosen[other]["compared"])
+            # The same check as with that rule given, number for number.
+            _, given = analyze.analyze([made.folder], zero_rule=rule).experiments[0]
+            self.assertEqual([(entry["where"], entry["quantity"], entry["recomputed"]) for entry in outcome["comparisons"]],
+                             [(entry["where"], entry["quantity"], entry["recomputed"]) for entry in given["comparisons"]])
+
+    def test_said_in_the_report_and_check_csv(self):
+        out = os.path.join(self.folder, "line_report")
+        status, _ = run_main([self.line.folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        report = report_of(out)
+        found = re.findall(r"\n\*\*The zero:\*\* [^\n]+\n", report)
+        self.assertEqual(len(found), 1)
+        self.assertIn("agree reckoned against the zero line, straight between the zeros either side, as this board "
+                      "wrote them, and are held to it; against the last zero before each window, the engine's decision "
+                      "D2, ", found[0])
+        self.assertNotIn("as the board writes them", found[0])
+        self.assertIn("points.csv's thrust, idle draw and wake are held against the zero they agree with, as each "
+                      "experiment's section says", report)
+        _, rows = csv_rows(out, "check.csv")
+        self.assertEqual({row["zero_rule"] for row in rows if row["where"] != "files"}, {"line"})
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            document = json.load(file)
+        self.assertEqual(document["analyzer"]["settings"]["zero_rule"], "auto")
+        self.assertEqual(document["experiments"][0]["check"]["zero_rule"]["found"], "line")
+        # A rule given: no paragraph of its own, the footer's words for it, every row that rule's.
+        out = os.path.join(self.folder, "given_report")
+        status, _ = run_main([self.last.folder, "--out", out, "--zero-rule", "last"])
+        report = report_of(out)
+        self.assertNotIn("**The zero:**", report)
+        self.assertIn("points.csv's thrust, idle draw and wake are held against the last zero before each window (the "
+                      "engine's decision D2); the charts draw the zero line.", report)
+        _, rows = csv_rows(out, "check.csv")
+        self.assertEqual({row["zero_rule"] for row in rows}, {"last"})
+
+    def test_both_and_neither(self):
+        # No cell and no wake: the idle draw alone, its zeros alike, the same under both rules, held
+        # against the last zero.
+        bare = fake_experiment.make_experiment(os.path.join(self.folder, "bare"), quiet_setup(cell=False, wake=False))
+        _, outcome = analyze.analyze([bare.folder]).experiments[0]
+        self.assertEqual((outcome["zero_rule"]["found"], outcome["zero_rule"]["used"]), ("both", "last"))
+        self.assertGreater(outcome["zero_rule"]["line"]["compared"], 0)
+        self.assertIn("agree reckoned either way", analyze.zero_rule_words(outcome["zero_rule"]))
+        # A dwell's thrust changed: neither rule agrees, and the check holds the last zero's and fails.
+        folder = self.copy_of(self.last, "neither")
+        rewrite_points(folder, lambda row: row.update(thrust_g="99") if is_second_point(row) else None)
+        _, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertEqual((outcome["zero_rule"]["found"], outcome["zero_rule"]["used"]), ("neither", "last"))
+        self.assertEqual(outcome["verdict"], "failed")
+        self.assertIn("agree under neither zero", analyze.zero_rule_words(outcome["zero_rule"]))
+        # Nothing a zero changes compared: said, and held against the last zero.
+        nothing = {"option": "auto", "used": "last", "found": "none", "last": {"compared": 0, "disagree": 0},
+                   "line": {"compared": 0, "disagree": 0}}
+        self.assertIn("none could be compared, so nothing tells the two zeros apart",
+                      analyze.zero_rule_words(nothing))
+        # A rule given: no words of its own.
+        self.assertEqual(analyze.zero_rule_words({"option": "last", "used": "last", "found": None}), "")
+
+    def test_each_rule_found_counts_the_other_s(self):
+        # Each paragraph counts the other rule's numbers, or under neither both: each count its own.
+        counts = {"option": "auto", "last": {"compared": 38, "disagree": 3}, "line": {"compared": 37, "disagree": 12}}
+        opening = "**The zero:** points.csv's thrust, idle draw and wake"
+        self.assertEqual(analyze.zero_rule_words(dict(counts, found="last")),
+                         f"{opening} agree reckoned against the last zero before each window, as the board writes "
+                         "them; against the zero line, 12 of the 37 would disagree.")
+        self.assertEqual(analyze.zero_rule_words(dict(counts, found="line")),
+                         f"{opening} agree reckoned against the zero line, straight between the zeros either side, as "
+                         "this board wrote them, and are held to it; against the last zero before each window, the "
+                         "engine's decision D2, 3 of the 38 would disagree.")
+        self.assertEqual(analyze.zero_rule_words(dict(counts, found="neither")),
+                         f"{opening} agree under neither zero, and are held against the last zero before each window, "
+                         "as the board writes them: 3 of the 38 disagree there, and against the zero line 12 of the 37 "
+                         "would.")
+
+    def test_a_board_writing_each_leg_s_closing_zero_first_across_a_reset(self):
+        # Its rows out of the windows' order, and telemetry.csv split by a reset: the trial places the
+        # rows as the rule "line" does, and the check passes as with that rule given.
+        made = fake_experiment.make_reset_experiment(
+            os.path.join(self.folder, "zero_first_reset"),
+            quiet_setup(zero_drift_counts=(40, 90), zero_rule="line", zero_first=True), 13, 30_000_000)
+        experiment, auto = analyze.analyze([made.folder]).experiments[0]
+        self.assertGreater(len(experiment.telemetry.segments), 1)
+        _, given = analyze.analyze([made.folder], zero_rule="line").experiments[0]
+        self.assertEqual((auto["zero_rule"]["used"], auto["zero_rule"]["found"]), ("line", "line"))
+        self.assertEqual((auto["verdict"], auto["compared"]), ("passed", given["compared"]))
+        self.assertEqual(given["verdict"], "passed")
+
+    def test_the_trial_leaves_the_experiment_as_it_was(self):
+        # The trial reads a copy: the experiment's own problems and notes the same with it or without.
+        experiment = analyze.Experiment(analyze.Folder(self.line.folder))
+        before = (list(experiment.problems), list(experiment.notes), [row.recomputed for row in experiment.rows])
+        analyze.zero_rule_trial(experiment)
+        self.assertEqual((experiment.problems, experiment.notes, [row.recomputed for row in experiment.rows]), before)
+
+
+class DeltasAsCompared(Temporary):
+    """**deltas.csv as the comparisons rule** (doc/analysis.md, "Comparisons and verdicts"): a dry run,
+    either side, a point each with the note `dry_run` and no number; against a baseline, the thrust in
+    grams alone; the report's "Against the base" alike."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = quiet_setup()
+        cls.base = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
+        cls.dry = fake_experiment.make_experiment(cls.folder, a_later_propeller(setup, "dry1", 1, dry_run=True,
+                                                                                base=cls.made.id))
+        cls.on_dry = fake_experiment.make_experiment(cls.folder, a_later_propeller(setup, "p09b", 2, base=cls.dry.id))
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, _ = run_main([cls.made.folder, cls.base.folder, cls.dry.folder, cls.on_dry.folder, "--out", cls.out])
+        _, cls.rows = csv_rows(cls.out, "deltas.csv")
+        cls.report = report_of(cls.out)
+
+    def test_a_dry_run_either_side_is_a_note_and_no_number(self):
+        analysis = analyze.analyze([self.made.folder, self.dry.folder])
+        dry = [experiment for experiment, _ in analysis.experiments if experiment.id == self.dry.id][0]
+        targets = [target for target, _, _ in analyze.settled_points(dry, "rpm")]
+        for experiment in (self.dry.id, self.on_dry.id):
+            rows = [row for row in self.rows if row["experiment"] == experiment]
+            self.assertTrue(rows, experiment)
+            self.assertTrue(all(row["note"] == "dry_run" for row in rows), experiment)
+            for name in ("quantity", "unit", "value", "base_value", "delta", "delta_percent"):
+                self.assertEqual({row[name] for row in rows}, {""}, (experiment, name))
+        self.assertEqual([float(row["target_rpm"]) for row in self.rows if row["experiment"] == self.dry.id], targets)
+        for identifier in (self.dry.id, self.on_dry.id):
+            section = section_of(section_of(self.report, f"## `{identifier}`"), "### Against the base")
+            self.assertIn("**Not compared:** ", section)
+            self.assertNotIn("| Target (RPM) |", section)
+        self.assertIn("This experiment is a dry run: nothing turned, so no point is set against the base.",
+                      section_of(self.report, f"## `{self.dry.id}`"))
+        self.assertIn(f"The base, `{self.dry.id}`, is a dry run: nothing turned, so no point is set against the base.",
+                      section_of(self.report, f"## `{self.on_dry.id}`"))
+
+    def test_against_a_baseline_the_thrust_in_grams_alone(self):
+        rows = [row for row in self.rows if row["experiment"] == self.made.id and row["note"] == ""]
+        thrust = [row for row in rows if row["quantity"] == "thrust_g"]
+        power = [row for row in rows if row["quantity"] in ("power_w", "power_less_idle_w")]
+        self.assertTrue(thrust and power)
+        self.assertTrue(all(row["delta"] != "" and row["delta_percent"] == "" for row in thrust))
+        self.assertTrue(all(row["delta_percent"] != "" for row in power))
+        section = section_of(section_of(self.report, f"## `{self.made.id}`"), "### Against the base")
+        header, _, table = table_after(section, "### Against the base")
+        self.assertNotIn("Δ thrust (%)", header)
+        self.assertIn("Δ thrust (g)", header)
+        self.assertTrue(all(len(row) == len(header) for row in table))
+        self.assertIn("Against a baseline, the thrust in grams alone", section)
+        # Between two propellers, the thrust's percentage as before.
+        later = fake_experiment.make_experiment(os.path.join(self.folder, "propellers"), a_later_propeller(
+            quiet_setup(), "p10c", 3, base=self.made.id))
+        analysis = analyze.analyze([later.folder, self.made.folder])
+        experiment = [experiment for experiment, _ in analysis.experiments if experiment.id == later.id][0]
+        deltas = [entry for entry in analyze.base_deltas(experiment, experiment.base_experiment)
+                  if entry["quantity"] == "thrust_g" and entry["note"] == ""]
+        self.assertTrue(deltas and all(entry["delta_percent"] is not None for entry in deltas))
+        self.assertIn("Δ thrust (%)", analyze.deltas_markdown(experiment, experiment.base_experiment))
+        # A baseline against a propeller, the baseline on the experiment's side: grams alone too.
+        analysis = analyze.analyze([self.base.folder, self.made.folder], base=self.made.id)
+        baseline = [experiment for experiment, _ in analysis.experiments if experiment.id == self.base.id][0]
+        self.assertEqual((baseline.kind, baseline.base_experiment.kind), ("baseline", "propeller"))
+        deltas = [entry for entry in analyze.base_deltas(baseline, baseline.base_experiment)
+                  if entry["quantity"] == "thrust_g" and entry["note"] == ""]
+        self.assertTrue(deltas and all(entry["delta_percent"] is None for entry in deltas))
+        markdown = analyze.deltas_markdown(baseline, baseline.base_experiment)
+        self.assertIn("Δ thrust (g)", markdown)
+        self.assertNotIn("Δ thrust (%)", markdown)
+
+    def test_the_comparisons_give_a_baseline_s_thrust_and_g_w_in_their_units(self):
+        # comparisons.csv and analysis.json as deltas.csv: against a baseline, either side, the thrust
+        # and g/W with no percentage; the power keeps its own.
+        _, rows = csv_rows(self.out, "comparisons.csv")
+        loads = [row for row in rows if row["experiment"] == self.made.id and row["base"] == self.base.id
+                 and row["position"] == "" and row["note"] == ""]
+        for quantity, percent in (("thrust_g", False), ("grams_per_watt", False), ("power_w", True)):
+            chosen = [row for row in loads if row["quantity"] == quantity]
+            self.assertTrue(chosen and all(row["delta"] != "" for row in chosen), quantity)
+            self.assertEqual({row["delta_percent"] != "" for row in chosen}, {percent}, quantity)
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
+            document = json.load(file)
+        made = [entry for entry in document["experiments"] if entry["summary"]["experiment"] == self.made.id][0]
+        percents = {entry["quantity"]: entry["percent"] for entry in made["comparisons"]["axes"]["rpm"]["loads"]}
+        self.assertIsNone(percents["thrust_g"])
+        self.assertIsNone(percents["grams_per_watt"])
+        self.assertIsNotNone(percents["power_w"])
+        # The baseline on the experiment's side, and between two propellers the percentages as before.
+        analysis = analyze.analyze([self.base.folder, self.made.folder], base=self.made.id)
+        for experiment, outcome in analysis.experiments:
+            if experiment.id == self.base.id:
+                rows = [row for row in outcome["comparison"]["rows"]
+                        if row["quantity"] in ("thrust_g", "grams_per_watt") and row["delta"] is not None]
+                self.assertTrue(rows and all(row["delta_percent"] is None for row in rows))
+        later = fake_experiment.make_experiment(os.path.join(self.folder, "two_propellers"), a_later_propeller(
+            quiet_setup(), "p10c", 3, base=self.made.id))
+        analysis = analyze.analyze([later.folder, self.made.folder])
+        outcome = [outcome for experiment, outcome in analysis.experiments if experiment.id == later.id][0]
+        rows = [row for row in outcome["comparison"]["rows"]
+                if row["quantity"] == "thrust_g" and row["delta"] is not None]
+        self.assertTrue(rows and all(row["delta_percent"] is not None for row in rows))
+
+
+class ReadmeFormat(Temporary):
+    """**README.txt's format version** (protocol.md, "Data files"): 1 read, another or none a problem
+    with the folder that names it."""
+
+    def test_the_format_version(self):
+        made = fake_experiment.make_experiment(self.folder, quiet_setup())
+        self.assertEqual(analyze.readme_format_version(["DRY RUN: x", f"propeller_prober experiment {made.id}, format "
+                                                        "version 1", ""]), "1")
+        self.assertIsNone(analyze.readme_format_version(["propeller_prober experiment x", "format version 1"]))
+        experiment, _ = analyze.analyze([made.folder]).experiments[0]
+        self.assertEqual(experiment.problems, [])
+        cases = (("format version 2", "README.txt says format version 2, where this analyzer reads format version 1: the "
+                                      "folder's files may mean something else, and need an analyzer that reads that "
+                                      "format"),
+                 # The whole version, not its first digit.
+                 ("format version 10", "README.txt says format version 10, where this analyzer reads format version 1: "
+                                       "the folder's files may mean something else, and need an analyzer that reads "
+                                       "that format"),
+                 (None, "README.txt names no format version, where the board's names format version 1: a folder the "
+                        "board did not write, or a README.txt changed since"))
+        for number, (version, problem) in enumerate(cases):
+            folder = self.copy_of(made, f"version_{number}")
+            path = os.path.join(folder, "README.txt")
+            with open(path, encoding="utf-8") as file:
+                text = file.read()
+            if version is None:
+                text = text.replace(", format version 1", "")
+            else:
+                text = text.replace("format version 1", version)
+            with open(path, "w", newline="\n", encoding="utf-8") as file:
+                file.write(text)
+            out = os.path.join(self.folder, f"version_{number}_report")
+            status, _ = run_main([folder, "--out", out])
+            self.assertEqual(status, analyze.EXIT_FAILED)
+            experiment, _ = analyze.analyze([folder]).experiments[0]
+            self.assertEqual(experiment.problems, [problem])
+            self.assertIn(analyze.literal(problem), report_of(out))
+
+
+class LevelsAtTheFloor(Temporary):
+    """**A level within 3 dB of its room's floor is a bound** (doc/analysis.md, "Comparisons and
+    verdicts"): against a base at its floor a delta is at least what it reads, at this experiment's
+    floor at most, and with both there nothing; such points left out of a verdict with others; a
+    propeller with a tone above 18 kHz against a base with nothing there louder by at least what it
+    reads, never by exactly that."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = quiet_setup(sweeps=2, tones_db=TONES_DB)
+        cls.base = fake_experiment.make_experiment(cls.folder, setup)
+        cls.made = fake_experiment.make_experiment(cls.folder, a_later_propeller(setup, "p09b", 1, ultrasound_db=60.0,
+                                                                                 base=cls.base.id))
+        cls.same = fake_experiment.make_experiment(cls.folder, a_later_propeller(setup, "p10c", 2, base=cls.base.id))
+        cls.out = os.path.join(cls.folder, "report")
+        run_main([cls.made.folder, cls.same.folder, cls.base.folder, "--out", cls.out])
+        analysis = analyze.analyze([cls.made.folder, cls.same.folder, cls.base.folder])
+        cls.outcomes = {experiment.id: outcome for experiment, outcome in analysis.experiments}
+
+    def test_a_tone_above_18_khz_against_a_base_with_nothing_there(self):
+        comparison = self.outcomes[self.made.id]["comparison"]
+        for axis in comparison["axes"]:
+            verdict = analyze.verdict_of(comparison, axis, "above_18khz_db", analyze.MEAN_POSITION)
+            self.assertEqual((verdict["sign"], verdict["bound"], verdict["floor_points"]), ("above", "lower", 0), axis)
+            words = comparison["headlines"][axis]["above_18khz"]
+            self.assertRegex(words, r"^Above 18 kHz: louder by at least [0-9.]+ dB \(from \+[0-9.]+ to \+[0-9.]+\), as "
+                                    r"the base lies within 3 dB of its room's floor\.$")
+            self.assertNotRegex(words, r"louder by [0-9]")
+        rows = [row for row in comparison["rows"] if row["quantity"] == "above_18khz_db" and row["note"] != "no_base"]
+        self.assertTrue(rows and all(row["note"] == analyze.BASE_AT_FLOOR for row in rows))
+        # The A-weighted level stands well above both floors: judged as before.
+        verdict = analyze.verdict_of(comparison, "rpm", "a_weighted_db", analyze.MEAN_POSITION)
+        self.assertEqual((verdict["bound"], verdict["floor_points"]), (None, 0))
+        _, rows = csv_rows(self.out, "comparisons.csv")
+        self.assertIn("base_at_floor", {row["note"] for row in rows if row["experiment"] == self.made.id})
+        _, rows = csv_rows(self.out, "verdicts.csv")
+        words = [row["words"] for row in rows if row["experiment"] == self.made.id and row["quantity"] == "above_18khz_db"]
+        self.assertTrue(words and all(word.startswith("louder, by at least each delta: the base lies within 3 dB of its "
+                                                      "room's floor") for word in words), words)
+
+    def test_both_at_their_floors_say_nothing(self):
+        comparison = self.outcomes[self.same.id]["comparison"]
+        for axis in comparison["axes"]:
+            entry = analyze.verdict_entry(comparison, axis, "above_18khz_db", analyze.MEAN_POSITION)
+            self.assertIsNone(entry["verdict"])
+            self.assertEqual(entry["why"], "both lie within 3 dB of their rooms' floors at every point, neither with a "
+                                           "level of its own")
+            self.assertEqual(comparison["headlines"][axis]["above_18khz"],
+                             "Above 18 kHz: not compared, as both lie within 3 dB of their rooms' floors at every point, "
+                             "neither with a level of its own.")
+        self.assertIn("A level within 3 dB of its room's floor, the energy mean of its two silences' levels, is mostly "
+                      "the room's", section_of(report_of(self.out), f"## `{self.same.id}`"))
+
+    def test_each_side_held_to_its_own_floor(self):
+        # The same propeller, its room 30 dB louder in the silence after: its own floor rises past its
+        # slowest points, the base's stays. Those points are at this experiment's floor, never the
+        # base's, and the verdict, the same at every other point, leaves them out and says so.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "louder_room"), a_later_propeller(
+            quiet_setup(sweeps=2, tones_db=TONES_DB), "p11r", 3, room_change_db={"bottom": 30.0}, base=self.base.id))
+        analysis = analyze.analyze([made.folder, self.base.folder])
+        comparison = [outcome for experiment, outcome in analysis.experiments if experiment.id == made.id][0]["comparison"]
+        notes = [(row["target_rpm"], row["note"]) for row in comparison["rows"]
+                 if (row["axis"], row["quantity"], row["position"]) == ("rpm", "a_weighted_db", "bottom")]
+        self.assertEqual(notes, [(3000.0, analyze.EXPERIMENT_AT_FLOOR), (3500.0, analyze.EXPERIMENT_AT_FLOOR)]
+                         + [(float(target), "") for target in range(4000, 7001, 500)])
+        verdict = analyze.verdict_of(comparison, "rpm", "a_weighted_db", "bottom")
+        self.assertEqual((verdict["points"], verdict["floor_points"], verdict["sign"], verdict["x_low"] > 3900),
+                         (7, 2, "same", True))
+        self.assertEqual(analyze.level_verdict_words(verdict),
+                         "the same at every point; 2 points within 3 dB of a room's floor left out")
+        self.assertIn("the same on the microphones' mean at every point, 2 points within 3 dB of a room's floor left "
+                      "out", comparison["headlines"]["rpm"]["words"])
+
+    def test_the_margin_and_the_bounds(self):
+        # 3 dB above the floor exactly is a level; a hair less, the floor's.
+        rows = [{"value": 63.0, "base_value": 43.0, "note": ""}, {"value": 63.0, "base_value": 42.999, "note": ""},
+                {"value": 42.5, "base_value": 60.0, "note": ""}, {"value": 41.0, "base_value": 41.0, "note": ""},
+                {"value": 63.0, "base_value": None, "note": "no_base"}]
+        notes = analyze.mark_floors(rows, own_floor=40.0, base_floor=40.0)
+        self.assertEqual(notes, ["", analyze.BASE_AT_FLOOR, analyze.EXPERIMENT_AT_FLOOR, analyze.BOTH_AT_FLOOR])
+        self.assertEqual(rows[-1]["note"], "no_base")
+        self.assertEqual(analyze.mark_floors([dict(rows[0])], None, None), [""])
+        # Each delta beyond its scatter, 0.5 dB, so that a sign is judged.
+        entries = [(3000.0, 2.0, 0.5), (4000.0, 3.0, 0.5), (5000.0, -1.0, 0.5)]
+        # Points above both floors judge alone, the others counted.
+        verdict, why = analyze.floor_verdict(entries, ["", "", analyze.BASE_AT_FLOOR], 2)
+        self.assertEqual((verdict["points"], verdict["sign"], verdict["floor_points"], verdict["bound"], why),
+                         (2, "above", 1, None, None))
+        self.assertEqual(analyze.level_verdict_words(verdict), "louder; 1 point within 3 dB of a room's floor left out")
+        # Every point at the base's floor: louder by at least, only when every delta is above 0.
+        verdict, why = analyze.floor_verdict(entries[:2], [analyze.BASE_AT_FLOOR] * 2, 2)
+        self.assertEqual((verdict["sign"], verdict["bound"]), ("above", "lower"))
+        self.assertEqual(analyze.loudness_words(verdict), "at least 2.5 dB(A) louder on the microphones' mean (from +2.0 "
+                                                          "to +3.0), as the base lies within 3 dB of its room's floor")
+        verdict, why = analyze.floor_verdict(entries, [analyze.BASE_AT_FLOOR] * 3, 2)
+        self.assertIsNone(verdict)
+        self.assertIn("the base lies within 3 dB of its room's floor at every point", why)
+        # Every point at this experiment's floor: quieter by at least, only when every delta is below 0.
+        verdict, why = analyze.floor_verdict([(3000.0, -2.0, 0.5)], [analyze.EXPERIMENT_AT_FLOOR], 2)
+        self.assertEqual((verdict["sign"], verdict["bound"]), ("below", "upper"))
+        self.assertEqual(analyze.above_hearing_words(verdict), "Above 18 kHz: quieter by at least 2.0 dB (from -2.0 to "
+                                                               "-2.0), as this experiment lies within 3 dB of its room's "
+                                                               "floor.")
+        # Both, or a mix: nothing.
+        verdict, why = analyze.floor_verdict(entries[:2], [analyze.BASE_AT_FLOOR, analyze.EXPERIMENT_AT_FLOOR], 2)
+        self.assertIsNone(verdict)
+        self.assertIn("one side or both", why)
+        self.assertEqual(analyze.floor_verdict([], [], 2), (None, None))
+
+    def test_the_report_marks_each_bound(self):
+        # The A-weighted mean itself at a floor, one microphone so that it is that microphone's: a base
+        # whose room was 38 dB louder in the silence after, against a propeller 12 dB louder, "≥" in
+        # each point's cell and "at least" in the experiments table's headline; the mirror, this
+        # experiment's room the louder and it 12 dB quieter, "≤" and "at most"; both rooms louder,
+        # "both at floor" and no headline.
+        folder = os.path.join(self.folder, "marks")
+        normal = fake_experiment.make_experiment(folder, quiet_setup())
+        loud = fake_experiment.make_experiment(folder, a_later_propeller(quiet_setup(), "b38", 1,
+                                                                         room_change_db={"bottom": 38.0}))
+        louder = fake_experiment.make_experiment(folder, a_later_propeller(quiet_setup(), "p20a", 2, sound_db=12.0,
+                                                                           base=loud.id))
+        quieter = fake_experiment.make_experiment(folder, a_later_propeller(
+            quiet_setup(), "p21b", 3, sound_db=-12.0, room_change_db={"bottom": 38.0}, base=normal.id))
+        both = fake_experiment.make_experiment(folder, a_later_propeller(quiet_setup(), "p22c", 4,
+                                                                         room_change_db={"bottom": 38.0}, base=loud.id))
+        out = os.path.join(self.folder, "marks_report")
+        status, _ = run_main([made.folder for made in (normal, loud, louder, quieter, both)] + ["--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        report = report_of(out)
+        header, _, rows = table_after(report, "## Experiments")
+        short = {row[0]: row[header.index("At equal thrust")] for row in rows}
+        for made, words in ((louder, "at least +12.0 dB(A), 0.00 % W"), (quieter, "at most -12.0 dB(A), 0.00 % W"),
+                            (both, "—")):
+            self.assertEqual(short[f"[`{made.id}`](#{analyze.heading_anchor(made.id)})"], words, made.id)
+        # Each of the nine points at each of the three axes: its mark before its delta.
+        for made, mark, other in ((louder, r"≥ [0-9.]+", "≤"), (quieter, r"≤ -[0-9.]+", "≥"),
+                                  (both, r"both at floor", "≥")):
+            section = section_of(report, f"## `{made.id}`")
+            self.assertEqual(len(re.findall(r"\| " + mark + r" (?=\|)", section)), 27, made.id)
+            self.assertNotRegex(section, r"\| " + other + r" ", made.id)
+
+    def test_the_floor_the_silences_energy_mean(self):
+        rows = [SimpleNamespace(kind="silence", start_us=0, end_us=1, has_window=lambda: True, acoustics={"top": 50.0}),
+                SimpleNamespace(kind="silence_after", start_us=2, end_us=3, has_window=lambda: True,
+                                acoustics={"top": 40.0})]
+        experiment = SimpleNamespace(rows=rows)
+        self.assertAlmostEqual(analyze.level_floor(experiment, lambda row: row.acoustics["top"]),
+                               10.0 * math.log10((1e5 + 1e4) / 2.0), places=12)
+        self.assertEqual(analyze.level_floor(SimpleNamespace(rows=rows[:1]), lambda row: row.acoustics["top"]), 50.0)
+        self.assertIsNone(analyze.level_floor(SimpleNamespace(rows=[]), lambda row: 1.0))
 
 
 class FakeCommandLine(Temporary):
@@ -7970,14 +8939,14 @@ def windows_open(file, mode="r", buffering=-1, encoding=None, errors=None, newli
     return builtins.open(file, mode, buffering, encoding, errors, newline, closefd, opener)
 
 
-def run_tool(script, arguments, environment=None, flags=()):
+def run_tool(script, arguments, environment=None, flags=(), cwd=None):
     """**One of this folder's programs run on its own**, by the Python running the tests, with
-    Python's `flags` before the script: (exit status, what it printed, what it said on standard
-    error), as bytes, each into a file of its own, as a shell's `>` and `2>` put them. -B, so that
-    no compiled module is left in tools/."""
+    Python's `flags` before the script, in the folder `cwd` or this process's own: (exit status, what
+    it printed, what it said on standard error), as bytes, each into a file of its own, as a shell's
+    `>` and `2>` put them. -B, so that no compiled module is left in tools/."""
     with tempfile.TemporaryFile() as printed, tempfile.TemporaryFile() as said:
         status = subprocess.call([sys.executable, "-B", *flags, os.path.join(TOOLS, script), *arguments],
-                                 stdout=printed, stderr=said, env=environment)
+                                 stdout=printed, stderr=said, env=environment, cwd=cwd)
         printed.seek(0)
         said.seek(0)
         return status, printed.read(), said.read()
@@ -8111,7 +9080,7 @@ class AnySystem(Temporary):
         # The text files written with `newline="\n"`: analysis.json, report.md and every SVG chart.
         charts = [name for name in here if name.startswith(os.path.join("analysis", "charts", ""))]
         self.assertTrue(charts and all(name.endswith(".svg") for name in charts), charts)
-        for name in [os.path.join("analysis", "analysis.json"), os.path.join("analysis", "report.md")] + charts:
+        for name in [os.path.join("analysis", name) for name in ("analysis.json", "report.md", "report.html")] + charts:
             self.assertNotIn(b"\r\n", here[name], name)
             self.assertIn(b"\n", here[name], name)
 
@@ -8383,7 +9352,7 @@ class AnySystem(Temporary):
         # no more than open() does, so the two programs' source is read instead: every `/` joined
         # by hand is one of SLASHES_JOINED_BY_HAND, each a name inside an experiment or a pack.
         found = set()
-        for program in ("analyze.py", "fake_experiment.py"):
+        for program in ("analyze.py", "fake_experiment.py", os.path.join("analyzer", "report_html.py")):
             for function, expression in slashes_joined_by_hand(os.path.join(TOOLS, program)):
                 found.add((program, function, expression))
         self.assertEqual(found, SLASHES_JOINED_BY_HAND,

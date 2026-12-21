@@ -103,7 +103,6 @@
 use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use experiment::check::{self, BaseConditions, Board, Conditions};
@@ -120,6 +119,7 @@ use experiment::{
     SpeedSample, Telemetry, WaitReason, WatchRule, Window,
 };
 
+use crate::channels::{self, Receiver, TryRecvError};
 use crate::config::{self, Config};
 use crate::display::{self, RecordingShown, RunShown, Shown, StoppedShown};
 use crate::drivers::card::{self, Card};
@@ -141,8 +141,9 @@ use crate::web::{self, Recipients};
 /// so): nothing here arms the ESC for it, and motor.rs's `RunControl::arm_turning` refuses while
 /// it is off, a second lock below this module. On, such a run arms to turn the motor and drives it
 /// through its sweeps, its speeds to the ESC. A dry run goes the whole way either way, at zero
-/// throttle.
-pub const REAL_RUNS: bool = false;
+/// throttle. On since the first baseline on the motor alone, the owner's call once the cell was
+/// calibrated and the motor had turned and stopped on the bench.
+pub const REAL_RUNS: bool = true;
 
 /// **The sub-commands and their arguments**, for `help` and a `syntax` error.
 pub const USAGE: &str = "new kind=propeller|baseline | set <field>=<value> ... | draft | check | list | start | state | \
@@ -1169,7 +1170,7 @@ impl Sequencer {
         let Some(jobs) = card_ready(context, "set") else {
             return;
         };
-        let (reply, numbers) = mpsc::channel();
+        let (reply, numbers) = channels::channel();
         let wanted = base_id.clone();
         // `move` gives the closure its own `reply` and `wanted`: it runs later, on the card's
         // thread, long after this function has returned.
@@ -2031,7 +2032,10 @@ impl Run {
         match self.plant.as_mut() {
             Some(plant) => plant.speed(target_rpm),
             None => {
-                if let Err((code, text)) = live.motor.speed(target_rpm) {
+                // From rest the motor spins up first, toward the lower of the target and
+                // config.json's lowest steady speed: each leg's first point, after its zero, and
+                // the first after a Retry.
+                if let Err((code, text)) = live.motor.speed(target_rpm, live.config.lowest_steady_rpm()) {
                     self.speed_failed = Some(Refusal { code, text });
                 }
             }
@@ -2624,6 +2628,8 @@ fn sensors_at_start(room: &Room) -> Sensors {
     if room.pressure_pa.is_some() {
         room_sensors.push("BMP280".to_string());
     }
+    // The room's temperature is the SHT45's alone, never the AHT20's in its
+    // place (sensors.rs), so a temperature present names the SHT45.
     if room.temperature_c.is_some() {
         room_sensors.push("SHT45".to_string());
     }
@@ -3115,7 +3121,7 @@ fn ask_conditions(id: &str, context: &Context) -> Option<Receiver<Result<Conditi
     let Some(jobs) = card_ready(context, "set") else {
         return None;
     };
-    let (reply, answer) = mpsc::channel();
+    let (reply, answer) = channels::channel();
     let wanted = id.to_string();
     // `move` gives the closure its own `reply` and `wanted`: it runs later, on the card's thread.
     let sent = jobs.send(move |card: &mut Card| {

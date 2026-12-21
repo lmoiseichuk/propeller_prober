@@ -670,12 +670,15 @@ fn telemetry_column(name: &str) -> Option<&'static str> {
         "time_us" => "when the line closed",
         "state" => "the motor's state: idle, arming, armed, run or stopped",
         "target_rpm" => "the speed loop's target, in RPM, whole; empty while the loop is off",
-        "set_point_rpm" => "the target through the ramps, in RPM, whole",
+        "set_point_rpm" => {
+            "the target through the ramps, in RPM, whole; 0 while the motor spins up from rest"
+        }
         "throttle" => "the throttle, in DShot steps from 0 to 1999",
         "good_replies" => "the ESC's good replies in the line's period",
         "bad_replies" => "its failed replies in the period",
         "electrical_rpm" => {
-            "the good replies' mean electrical RPM: the shaft's RPM times config.json's pole_pairs"
+            "the mean electrical RPM of the good replies that carry a speed: the shaft's RPM times \
+             config.json's pole_pairs"
         }
         "cell_time_us" => "when the HX711's sample was ready; each sample is in one line only",
         "cell_raw" => "the sample, the HX711's 24-bit count",
@@ -687,8 +690,12 @@ fn telemetry_column(name: &str) -> Option<&'static str> {
         }
         "esc_time_us" => "when the ESC's telemetry packet arrived",
         "esc_temperature_c" => "its temperature, in degrees Celsius",
-        "esc_voltage_mv" => "its voltage, in mV, in 10 mV steps",
-        "esc_current_ma" => "its current, in mA, in 10 mA steps",
+        "esc_voltage_mv" => {
+            "always empty: the ESC's own voltage is not a measurement; the INA226's is"
+        }
+        "esc_current_ma" => {
+            "always empty: the ESC's own current is not a measurement; the INA226's is"
+        }
         "wake_pa" => "the SDP810's mean over the line's period, before its zero line, in Pa",
         "vibration_mg" => "the three axes' combined RMS over the period, each less its mean, in mg",
         "recording" => {

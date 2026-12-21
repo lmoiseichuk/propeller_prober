@@ -12,7 +12,7 @@ What the stand measures and how well, how propellers compare, sound, strength, s
 | Sound | three I2S MEMS microphones (INMP441 class) on the cage's wall, recorded through each dwell | spectra, one-third-octave bands, the A-weighted level |
 | Wake pressure | an SDP810-500Pa differential pressure sensor in the cage: its P+ barb open in the wake 15 mm from the axis, P- tubed out to still air outside the cage ([stand.md](stand.md#the-holder-the-cell-and-the-support)) | how one ring of the disc is loaded against the average, thrust over the disc's area ([analysis.md](analysis.md#thrust-and-efficiency)) |
 | Vibration | a QMI8658C six-axis sensor under the motor's seat, its accelerometer's three axes read about 1,880 times a second, band about 500 Hz ([pinmap.md](pinmap.md#the-qmi8658c)) | imbalance and the stand's modes, against the base ([analysis.md](analysis.md#vibration)) |
-| The room's air | the BMP280 of a SEN0253 under the screen, and an SHT45 in a slot of its own beside the electronics ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) | the air's density per dwell, and the wake probe's correction ([analysis.md](analysis.md#thrust-and-efficiency)) |
+| The room's air | the BMP280 of an AHT20 and BMP280 module under the screen, and an SHT45 in a slot of its own beside the electronics ([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)) | the air's density per dwell, and the wake probe's correction ([analysis.md](analysis.md#thrust-and-efficiency)) |
 
 Everything is static: still air, no forward speed; torque and shaft power are not measured. How
 each quantity is averaged over a dwell: [analysis](protocol.md#analysis).
@@ -221,6 +221,7 @@ driver's gap between transactions, everything the [first power-on](assembly.md#9
 - SDP8xx (Sensirion), datasheet linked from <https://sensirion.com/products/catalog/SDP810-500Pa>
 - QMI8658C (QST), datasheet linked from <https://www.lcsc.com/product-detail/C2842151.html>
 - BMP280 (Bosch Sensortec): <https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmp280-ds001.pdf>
+- AHT20 (Aosong), datasheet version 1.1: <https://cdn-learn.adafruit.com/assets/assets/000/091/676/original/AHT20-datasheet-2020-4-16.pdf>
 - SHT4x (Sensirion), datasheet linked from <https://sensirion.com/products/catalog/SHT45>
 - ILI9341 (Ilitek): <https://cdn-shop.adafruit.com/datasheets/ILI9341.pdf>
 - CIPM-2007, the density of moist air: Picard and others, Metrologia 45 (2008) 149-155: <https://doi.org/10.1088/0026-1394/45/2/004>

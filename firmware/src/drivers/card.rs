@@ -75,12 +75,13 @@ use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::ldo::{Adjustable, LdoChannel, LdoChannelConfig, LDO4};
 use esp_idf_svc::sys::{self, EspError};
+
+use crate::channels::{self, Sender};
 
 // --- what the build must have --------------------------------------------------
 
@@ -1233,7 +1234,7 @@ fn publish(card: &Card) {
 /// as the firmware runs. VO4's peripheral is moved into the thread, which
 /// makes the [`Card`] there.
 pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> io::Result<Jobs> {
-    let (sender, incoming) = mpsc::channel::<Job>();
+    let (sender, incoming) = channels::channel::<Job>();
     std::thread::Builder::new()
         .name("card".into())
         .stack_size(STACK_BYTES)

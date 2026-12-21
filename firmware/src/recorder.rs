@@ -59,7 +59,6 @@
 //! is refused while one runs, a listen too, and in an experiment.
 
 use std::path::Path;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Mutex, MutexGuard};
 
 // The fixed buses, in `POSITIONS`' order: the top on bus 1, the plane on 0, the
@@ -68,6 +67,7 @@ use std::sync::{Mutex, MutexGuard};
 use experiment::members::FIXED_BUSES;
 use experiment::{Position, RecordingsBack, SoundLevel, VibrationSummary};
 
+use crate::channels::{self, Receiver, TryRecvError};
 use crate::display::{self, Shown};
 use crate::drivers::card::{self, Card};
 use crate::drivers::microphone::{self, Microphone, Recorded, Refusal, Verdict};
@@ -453,7 +453,7 @@ impl Recorder {
         if vibration {
             names.push(vibration_file_name(id));
         }
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = channels::channel();
         let sent = jobs.send(move |card: &mut Card| {
             let _ = reply.send(look_for(card, &names));
         });
@@ -704,8 +704,8 @@ impl Recorder {
     fn save(&mut self, id: u32, window: Window, jobs: Option<&card::Jobs>) -> Stage {
         let Window { back, vibration_back, .. } = window;
         let recordings = Recordings { microphones: back, vibration: vibration_back };
-        let (hand_over, handed) = mpsc::channel::<Recordings>();
-        let (reply, answer) = mpsc::channel::<Saved>();
+        let (hand_over, handed) = channels::channel::<Recordings>();
+        let (reply, answer) = channels::channel::<Saved>();
         let sent = match jobs {
             Some(jobs) => jobs.send(move |card: &mut Card| save_files(card, id, handed, reply)),
             None => false,
@@ -719,7 +719,7 @@ impl Recorder {
         match hand_over.send(recordings) {
             Ok(()) => Stage::Saving { id, answer },
             // A send to a job that was dropped unrun hands the message back.
-            Err(mpsc::SendError(recordings)) => {
+            Err(channels::SendError(recordings)) => {
                 lines::warning("card", &format!("recording {id} not written: the card's thread stopped"));
                 self.give_back(recordings);
                 lines::say!("saved id={id} files=0 bytes=0");
@@ -776,7 +776,7 @@ impl Recorder {
         };
         let status = microphone::status(bus as u8);
         // Only a live microphone is heard: one that reads zeros, one value or
-        // one sign only is not, and a stopped bus has no verdict at all.
+        // a slot read early is not, and a stopped bus has no verdict at all.
         match status.verdict {
             Some(Verdict::Live) => {}
             _ => return None,
@@ -841,7 +841,7 @@ pub fn recordings_back(recordings: &Recordings) -> RecordingsBack {
         };
         let level_db = match recorded.verdict {
             Verdict::Zeros { .. } | Verdict::Stuck(_) => None,
-            Verdict::Live | Verdict::OneSigned => recorded.level_db,
+            Verdict::Live | Verdict::EarlyRead => recorded.level_db,
         };
         sound.push(SoundLevel { position, level_db, dropped_frames: recorded.dropped_frames });
     }
@@ -890,7 +890,7 @@ pub fn silent(position: &str) -> bool {
     };
     match microphone::status(bus as u8).verdict {
         Some(Verdict::Zeros { .. }) | Some(Verdict::Stuck(_)) => true,
-        Some(Verdict::Live) | Some(Verdict::OneSigned) | None => false,
+        Some(Verdict::Live) | Some(Verdict::EarlyRead) | None => false,
     }
 }
 
@@ -960,7 +960,7 @@ fn report(id: u32, window: &Window, verdicts: bool) {
                 "microphone_silent",
                 &format!("the {position} microphone read {value} on every sample of recording {id}: its SD line held"),
             ),
-            Verdict::Live | Verdict::OneSigned => {}
+            Verdict::Live | Verdict::EarlyRead => {}
         }
     }
 }
@@ -1000,7 +1000,7 @@ fn look_for(card: &mut Card, names: &[String]) -> Result<(), Refused> {
 
 /// **On the card's thread: `record`'s files written**, each in one write
 /// from its buffer, header and samples, then handed back with the count.
-fn save_files(card: &mut Card, id: u32, handed: Receiver<Recordings>, reply: mpsc::Sender<Saved>) {
+fn save_files(card: &mut Card, id: u32, handed: Receiver<Recordings>, reply: channels::Sender<Saved>) {
     // Sent right after the job was queued: here at once, or never.
     let Ok(recordings) = handed.recv() else {
         return;

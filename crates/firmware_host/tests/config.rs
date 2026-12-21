@@ -522,6 +522,27 @@ fn the_escs_settings_are_read_by_config_sets_rule() {
     assert_eq!(device("{}").esc_settings(), None);
 }
 
+/// **The motor's lowest steady speed is read by `config set`'s rule**, 100 to 50,000 RPM: the
+/// speed loop's spin-up from rest aims at it, and a file edited by hand to 0, a negative speed
+/// or one out of range would otherwise reach the motor -- 0 turns the spin-up off, and the loop
+/// would ramp from rest as it did before there was one. Any such value, a text or a value not
+/// set, is none, and `speed` above zero is refused.
+#[test]
+fn the_lowest_steady_speed_is_read_by_config_sets_rule() {
+    let lowest = |value: &str| {
+        device(&format!(r#"{{"motor": {{"lowest_steady_rpm": {value}}}}}"#)).lowest_steady_rpm()
+    };
+    assert_eq!(lowest("1800"), Some(1_800.0));
+    assert_eq!(lowest("100"), Some(100.0));
+    assert_eq!(lowest("50000"), Some(50_000.0));
+    assert_eq!(lowest("1.8e3"), Some(1_800.0));
+    for refused in ["0", "-1800", "99.9", "50001", "1e999", r#""1800""#, "null"] {
+        assert_eq!(lowest(refused), None, "{refused}");
+    }
+    assert_eq!(device("{}").lowest_steady_rpm(), None);
+    assert_eq!(device(r#"{"motor": 5}"#).lowest_steady_rpm(), None);
+}
+
 // --- config set's writer ------------------------------------------------------------------------
 
 /// Put a file on the test's card.

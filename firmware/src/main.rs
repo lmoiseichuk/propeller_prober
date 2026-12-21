@@ -8,8 +8,8 @@
 //!   experiment ([`sequencer`]) and its journal's decisions ([`journal`]),
 //!   the lines, about once a millisecond ([`console::Stand::pass`]);
 //! - **the bus's thread** ([`sensors`]), where it makes the internal I2C
-//!   bus: the INA226, the room's air, the BNO055's sleep and the probes of
-//!   them;
+//!   bus: the INA226, the room's air and the probes of them and of the
+//!   AHT20;
 //! - **the ESC telemetry pad's thread** ([`sensors`]);
 //! - **the DShot line's thread** ([`drivers::dshot`]), above every other,
 //!   paced by its own timer;
@@ -41,7 +41,10 @@
 //! running two cores clean. One core stays until two have been soaked on the
 //! stand's board. The priorities above decide alone what runs: the DShot
 //! line's first, the tower's, esp_hosted's, the microphones', the cell's,
-//! the main loop's.
+//! the main loop's. **So threads hand each other messages through
+//! [`channels`], never std's `mpsc`**, whose ends spin waiting for each
+//! other: on one core a higher thread spins for good on a lower one it has
+//! preempted half way through a message (channels.rs says how).
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
@@ -49,6 +52,7 @@ mod boot_button;
 mod cache_guard;
 mod captive;
 mod cell;
+mod channels;
 mod config;
 mod console;
 mod display;
@@ -213,7 +217,7 @@ fn main() {
         Err(error) => {
             lines::warning("i2c", &format!("the internal bus did not start: {error}"));
             // A sender nobody listens to: every probe of the bus then says so.
-            std::sync::mpsc::channel().0
+            channels::channel().0
         }
     };
 

@@ -18,9 +18,9 @@ it is clamped to the bench. The propeller turns 150 mm above the base, half-way 
 The holder, the cables and the microphones are all on one side: the side facing the electronics.
 The SHT45 stands among the electronics, upright in a printed slot of its own, 16 × 10 mm and open
 above and below, beside the perfboard on the I2C block's side, 95 mm from the cage; its lead to
-column 2 is cut to 200 mm ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)). There it reads the air
-the propeller draws within a few tenths of a degree, 0.1 % of its density, while it stands beside or
-below the ESC, the shunt and the Mini360, never above their warm air (estimates).
+column 2 is cut to 200 mm ([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)). There it
+reads the air the propeller draws within a few tenths of a degree, 0.1 % of its density, while it
+stands beside or below the ESC, the shunt and the Mini360, never above their warm air (estimates).
 
 ## The holder, the cell and the support
 

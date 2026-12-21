@@ -1,8 +1,16 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! The sensor threads: the internal I2C bus's owner, which runs the INA226,
-//! the room's air and the BNO055's sleep and answers probes of them, and the
+//! The sensor threads: the internal I2C bus's owner, which runs the INA226
+//! and the room's air and answers probes of them and of the AHT20, and the
 //! ESC telemetry pad's reader. Both publish into [`crate::readings`].
+//!
+//! **The AHT20 is probed, never read for the room**: under the display's
+//! stand it reads the electronics' warm air, so the room's temperature and
+//! humidity are the SHT45's alone, and without the SHT45 they are missing,
+//! as the `room_silent` warning says, never the AHT20's in their place
+//! ([`crate::drivers::aht20`]). An experiment's config.json relies on it:
+//! its `room_sensors` names the SHT45 whenever a temperature is present
+//! (sequencer.rs).
 //!
 //! **One thread owns the bus**, so no two transfers ever overlap and no lock
 //! is held across one; a probe asked from the console comes to it as a
@@ -11,7 +19,6 @@
 //! ([`crate::drivers::bus`], "Made on its owner's thread, pinned to one
 //! core").
 
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
@@ -19,15 +26,18 @@ use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::sys::EspError;
 
+use crate::channels::{self, Receiver, Sender};
 use crate::drivers::bmp280::{self, Bmp280};
+use crate::drivers::bmp280_search;
 use crate::drivers::bus::{self, Bus, Owner};
 use crate::drivers::esc_telemetry::{EscTelemetry, Received};
-use crate::drivers::{bno055, ina226, sht45};
+use crate::drivers::{aht20, ina226, sht45};
 use crate::lines;
 use crate::readings::{self, EscPacket, Ina226Result};
 
-/// The parts on the internal bus, by the names `probe` takes.
-pub const BUS_PARTS: [&str; 4] = ["ina226", "bmp280", "sht45", "bno055"];
+/// The parts on the internal bus, by the names `probe` takes. The AHT20
+/// last: its answer comes 80 ms after the others', its measurement's time.
+pub const BUS_PARTS: [&str; 4] = ["ina226", "bmp280", "sht45", "aht20"];
 
 /// What the console asks of the bus's owner; the answer goes back on `reply`.
 pub enum Request {
@@ -41,13 +51,16 @@ pub enum Request {
     Scan { reply: Sender<Vec<u8>> },
 }
 
-/// The part the board expects at an address of this bus, for `scan`.
+/// The part the board expects at an address of this bus, for `scan`, each
+/// address its driver's own: the BMP280 at both of the two its search looks
+/// at, whichever its module's strap sets.
 pub fn part_at(address: u8) -> &'static str {
+    // A constant in a pattern matches its value, as a literal would.
     match address {
-        0x40 => "ina226",
-        0x44 => "sht45",
-        0x76 => "bmp280",
-        0x28 => "bno055",
+        aht20::ADDRESS => "aht20",
+        ina226::ADDRESS => "ina226",
+        sht45::ADDRESS => "sht45",
+        _ if bmp280_search::ADDRESSES.contains(&address) => "bmp280",
         _ => "-",
     }
 }
@@ -92,7 +105,7 @@ pub fn spawn_bus<Controller: I2c>(
     scl: impl InputPin + OutputPin,
 ) -> Result<Sender<Request>, EspError> {
     bus::INTERNAL.claim(controller, sda, scl)?;
-    let (requests, incoming) = mpsc::channel();
+    let (requests, incoming) = channels::channel();
     // `move` hands `incoming` to the closure, which the thread calls with
     // the bus once it has made it.
     bus::spawn_owner(&bus::INTERNAL, &OWNER, move |bus| run_bus(bus, incoming))?;
@@ -126,6 +139,15 @@ pub fn spawn_esc_telemetry(mut pad: EscTelemetry) {
         .expect("the ESC telemetry thread");
 }
 
+/// **A probe waiting for the AHT20's measurement**: the other parts'
+/// answers, already found, the console's channel for the whole, and when the
+/// measurement started.
+struct Waiting {
+    answers: Vec<(&'static str, Option<String>)>,
+    reply: Sender<Vec<(&'static str, Option<String>)>>,
+    started_us: i64,
+}
+
 /// A part's health as the bus's owner last saw it, so that a warning is said
 /// once when it stops answering, not on every look.
 struct Health {
@@ -148,18 +170,25 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
     let mut ina226_resumed = false;
     let mut bmp280: Option<Bmp280> = None;
     let mut bmp280_health = Health::new();
+    // Why the BMP280 is not running, its last failed start or read in the
+    // words of its warning, for a probe; `None` until a start has failed.
+    let mut bmp280_problem: Option<String> = None;
     let mut sht45_health = Health::new();
     // Said once at the first failure, so that a missing part is named at boot.
     let mut ina226_warned = false;
     let mut bmp280_warned = false;
     let mut sht45_warned = false;
-    let mut bno055_asleep = false;
-    let mut bno055_tries = 0;
     let mut next_room_us = lines::now_us() + 200_000;
     let mut sht45_fetch_at_us: Option<i64> = None;
+    let mut waiting: Option<Waiting> = None;
 
+    // Each part reset by its own command, never by a general call, which
+    // would clear the INA226's calibration (pinmap.md).
     if let Err(error) = sht45::reset(&mut bus) {
         note_failure(&mut sht45_warned, "room_silent", &format!("SHT45 at 0x44 not answering: {error}"));
+    }
+    if let Err(error) = aht20::reset(&mut bus) {
+        lines::warning("i2c", &format!("AHT20 at 0x38 not answering: {error}"));
     }
 
     loop {
@@ -210,22 +239,6 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
             false => {}
         }
 
-        // The BNO055, once, after its start-up: to sleep.
-        if !bno055_asleep && bno055_tries < 3 && now >= bno055::START_UP_US + 50_000 {
-            bno055_tries += 1;
-            match bno055::suspend(&mut bus) {
-                Ok(true) => bno055_asleep = true,
-                Ok(false) => {
-                    bno055_tries = 3;
-                    lines::warning("i2c", "0x28 answers, but not as a BNO055: the SEN0253 is another module");
-                }
-                Err(error) if bno055_tries == 3 => {
-                    lines::warning("i2c", &format!("BNO055 at 0x28 not answering, left awake: {error}"));
-                }
-                Err(_) => {}
-            }
-        }
-
         // The room's air, once a second.
         if now >= next_room_us {
             // Behind by more than a period (a long probe): start again from now.
@@ -233,7 +246,7 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                 true => now + ROOM_PERIOD_US,
                 false => next_room_us + ROOM_PERIOD_US,
             };
-            read_bmp280(&mut bus, &mut bmp280, &mut bmp280_health, &mut bmp280_warned, now);
+            read_bmp280(&mut bus, &mut bmp280, &mut bmp280_health, &mut bmp280_warned, &mut bmp280_problem, now);
             match sht45::start(&mut bus) {
                 // Counted from the command, not from the top of this pass: the
                 // BMP280's read above took time of its own.
@@ -267,18 +280,37 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
             }
         }
 
-        // A probe, between measurements: never while the SHT45's is pending.
-        if sht45_fetch_at_us.is_none() {
+        // A waiting probe's last answer, the AHT20's, once its measurement
+        // is due. `take` empties `waiting` and hands over what it held;
+        // `finish_probe` gives it back while the part still measures.
+        if let Some(pending) = waiting.take() {
+            waiting = finish_probe(&mut bus, pending, now);
+        }
+
+        // A probe, between measurements: never while the SHT45's is pending,
+        // nor while a probe waits for the AHT20's.
+        if sht45_fetch_at_us.is_none() && waiting.is_none() {
             // A console that stopped waiting is no reason to stop the bus, so
             // a failed send of the answer is ignored.
             match requests.try_recv() {
                 Ok(Request::Probe { only, reply }) => {
-                    // The BNO055 is judged asleep only once it has been put to sleep.
-                    let bno055_due = bno055_asleep || bno055_tries >= 3;
-                    // The BMP280 is started at the first room read: before
-                    // that, no start has failed.
-                    let bmp280_tried = bmp280_health.answering || bmp280_health.retry_at_us > 0 || bmp280.is_some();
-                    let _ = reply.send(probe(&mut bus, &bmp280, only.as_deref(), bno055_due, bmp280_tried));
+                    let mut answers = probe(&mut bus, &bmp280, bmp280_problem.as_deref(), only.as_deref());
+                    // The AHT20's measurement started now, its answer sent
+                    // with the others' once it is read; a problem before
+                    // that is its answer at once.
+                    let aht20_wanted = only.as_deref().is_none_or(|name| name == "aht20");
+                    match aht20_wanted {
+                        true => match aht20::start(&mut bus) {
+                            None => waiting = Some(Waiting { answers, reply, started_us: lines::now_us() }),
+                            Some(problem) => {
+                                answers.push(("aht20", Some(problem)));
+                                let _ = reply.send(answers);
+                            }
+                        },
+                        false => {
+                            let _ = reply.send(answers);
+                        }
+                    }
                 }
                 Ok(Request::Scan { reply }) => {
                     let found: Vec<u8> = (0x08..=0x77).filter(|&address| bus.answers(address)).collect();
@@ -329,29 +361,35 @@ fn resume_ina226(bus: &mut Bus) -> Result<ina226::Start, esp_idf_svc::sys::EspEr
     }
 }
 
-/// Read the BMP280's latest pressure, starting it first when it is not running.
-fn read_bmp280(bus: &mut Bus, device: &mut Option<Bmp280>, health: &mut Health, warned: &mut bool, now: i64) {
+/// Read the BMP280's latest pressure, starting it first when it is not
+/// running. A failure is kept in `problem`, its warning's words, for a probe
+/// while it is not running.
+fn read_bmp280(bus: &mut Bus, device: &mut Option<Bmp280>, health: &mut Health, warned: &mut bool, problem: &mut Option<String>, now: i64) {
     if device.is_none() {
         if now < health.retry_at_us {
             return;
         }
-        match Bmp280::start(bus) {
-            Ok(bmp280::Start::Running(started)) => *device = Some(started),
-            Ok(bmp280::Start::WrongPart(chip)) => {
-                health.retry_at_us = now + RETRY_US;
-                note_failure(warned, "room_silent", &format!("0x76 answers chip id 0x{chip:02X}, not a BMP280"));
-                return;
+        let failure = match Bmp280::start(bus) {
+            Ok(bmp280::Start::Running(started)) => {
+                *device = Some(started);
+                None
             }
-            Err(error) => {
-                health.retry_at_us = now + RETRY_US;
-                note_failure(warned, "room_silent", &format!("BMP280 at 0x76 not answering: {error}"));
-                return;
+            Ok(bmp280::Start::WrongPart { address, chip }) => {
+                Some(format!("no BMP280 at 0x76 or 0x77: 0x{address:02X} answers chip id 0x{chip:02X}"))
             }
+            Err(error) => Some(format!("BMP280 not answering at 0x76 or 0x77: {error}")),
+        };
+        if let Some(text) = failure {
+            health.retry_at_us = now + RETRY_US;
+            note_failure(warned, "room_silent", &text);
+            *problem = Some(text);
+            return;
         }
     }
     let Some(running) = device.as_ref() else {
         return;
     };
+    let address = running.address();
     match running.read(bus) {
         Ok(Some(pressure_pa)) => {
             health.answering = true;
@@ -366,7 +404,9 @@ fn read_bmp280(bus: &mut Bus, device: &mut Option<Bmp280>, health: &mut Health, 
             health.retry_at_us = now + RETRY_US;
             readings::lock().room.pressure_pa = None;
             readings::lock().i2c_error = true;
-            note_failure(warned, "room_silent", &format!("BMP280 at 0x76: {error}"));
+            let text = format!("BMP280 at 0x{address:02X}: {error}");
+            note_failure(warned, "room_silent", &text);
+            *problem = Some(text);
         }
     }
 }
@@ -392,11 +432,11 @@ fn note_failure(warned: &mut bool, code: &str, problem: &str) {
     lines::warning(code, problem);
 }
 
-/// Probe the bus's parts, all or the one named.
-///
-/// Before the BNO055's start-up is over it has not been put to sleep yet, so
-/// `bno055_due` false skips its power mode: awake then is no problem.
-fn probe(bus: &mut Bus, bmp280: &Option<Bmp280>, only: Option<&str>, bno055_due: bool, bmp280_tried: bool) -> Vec<(&'static str, Option<String>)> {
+/// Probe the bus's parts, all or the one named, but the AHT20, whose
+/// measurement takes 80 ms: the bus's owner starts it after these and adds
+/// its answer once it is read ([`finish_probe`]). `bmp280_problem` is why
+/// the BMP280 is not running, `None` before its first start.
+fn probe(bus: &mut Bus, bmp280: &Option<Bmp280>, bmp280_problem: Option<&str>, only: Option<&str>) -> Vec<(&'static str, Option<String>)> {
     let mut answers = Vec::new();
     for name in BUS_PARTS {
         if only.is_some_and(|wanted| wanted != name) {
@@ -404,15 +444,43 @@ fn probe(bus: &mut Bus, bmp280: &Option<Bmp280>, only: Option<&str>, bno055_due:
         }
         let problem = match name {
             "ina226" => ina226::probe(bus),
-            "bmp280" => match bmp280 {
-                Some(device) => device.probe(bus),
-                None if !bmp280_tried => Some("not started yet: probe again in a second".to_string()),
-                None => Some("not running: it did not answer at its start".to_string()),
+            "bmp280" => match (bmp280, bmp280_problem) {
+                (Some(device), _) => device.probe(bus),
+                // Started at the first room read, 200 ms after boot.
+                (None, None) => Some("not started yet: probe again in a second".to_string()),
+                (None, Some(problem)) => Some(format!("not running, tried again each second: {problem}")),
             },
             "sht45" => sht45::probe(bus),
-            _ => bno055::probe(bus, bno055_due),
+            // Its measurement is started by the bus's owner after these.
+            "aht20" => continue,
+            // A part named in BUS_PARTS with no arm here: said, so that a
+            // probe never passes over it in silence.
+            _ => Some(format!("no self-test for {name} on this bus")),
         };
         answers.push((name, problem));
     }
     answers
+}
+
+/// **A waiting probe's AHT20, once its measurement is due**: its answer
+/// added and the whole sent to the console. The probe comes back, still
+/// waiting, while the measurement is not due or the part still measures,
+/// until [`aht20::MEASURE_LIMIT_US`] makes that its problem.
+fn finish_probe(bus: &mut Bus, waiting: Waiting, now: i64) -> Option<Waiting> {
+    let since_us = now - waiting.started_us;
+    if since_us < aht20::MEASURE_US {
+        return Some(waiting);
+    }
+    let problem = match aht20::fetch(bus) {
+        aht20::Fetched::Done(problem) => problem,
+        aht20::Fetched::Measuring if since_us < aht20::MEASURE_LIMIT_US => return Some(waiting),
+        aht20::Fetched::Measuring => Some(format!("still measuring {} ms after its start", aht20::MEASURE_LIMIT_US / 1000)),
+    };
+    // The struct taken apart into its fields: `answers` and `reply` move
+    // out, and `..` lets go of the rest.
+    let Waiting { mut answers, reply, .. } = waiting;
+    answers.push(("aht20", problem));
+    // A console that stopped waiting is no reason to stop the bus.
+    let _ = reply.send(answers);
+    None
 }

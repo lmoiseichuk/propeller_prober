@@ -21,8 +21,8 @@ white S-). Heavy leads are 0.5 mm² (20 AWG) or thicker.
 |---|---|---|
 | GPIO4 | the display's SPI clock (SCK) | DISPLAY.SCK |
 | GPIO5 | the display's SPI data out (MOSI) | DISPLAY.SDI |
-| GPIO7 | the internal bus's I2C data (SDA), 100 kHz | INA226.SDA, SEN0253.SDA, SHT45.SDA |
-| GPIO8 | the internal bus's I2C clock (SCL), 100 kHz | INA226.SCL, SEN0253.SCL, SHT45.SCL |
+| GPIO7 | the internal bus's I2C data (SDA), 100 kHz | INA226.SDA, AHT20_BMP280.SDA, SHT45.SDA |
+| GPIO8 | the internal bus's I2C clock (SCL), 100 kHz | INA226.SCL, AHT20_BMP280.SCL, SHT45.SCL |
 | GPIO20 | the HX711's data out (DT) | HX711.DT |
 | GPIO21 | the HX711's clock (SCK) | HX711.SCK |
 | GPIO22 | the tower's I2C data (SDA), 384 kHz | TOWER_I2C_SOCKET.SDA |
@@ -107,7 +107,9 @@ GPIO34 hears the ESC's telemetry pad, TLM: a 10-byte packet at 115200 baud, sent
 DShot frame sets its telemetry bit, which the firmware does once a telemetry line
 ([protocol.md](protocol.md#telemetry-and-status-lines)). It holds the ESC's temperature, which
 nothing else on the stand measures, and its voltage, current, consumption and speed, which the
-INA226 and the DShot replies measure finer. GPIO37 would pass the ROM's boot print to the pad, and
+INA226 and the DShot replies measure finer; the board keeps the temperature alone, as this ESC's
+voltage and current are not measurements ([protocol.md](protocol.md#the-escs-speed-and-packet)).
+GPIO37 would pass the ROM's boot print to the pad, and
 GPIO48 is on the card's supply, so neither takes it. AM32 drives the line only while it sends and holds
 it up with its own pull-up between packets, so GPIO34 takes no pull-up and puts no current into the
 pad of an unpowered ESC. Its return is a wire of its own, as the DShot signal's is.
@@ -133,7 +135,8 @@ pad of an unpowered ESC. Its return is a wire of its own, as the DShot signal's 
 The INA226 module sits in the ESC's supply lead: the current passes its shunt from IN+ to IN-, and
 VBS, joined to IN- on the module, reads the supply's voltage there. Its shunt is the R010 that
 replaces the module's R100 ([parts](assembly.md#parts)). Its logic, at 0x40, takes column 3 of the
-I2C block, nearest the board's edge, on the internal bus ([below](#the-sen0253-and-the-sht45)).
+I2C block, nearest the board's edge, on the internal bus
+([below](#the-aht20-the-bmp280-and-the-sht45)).
 
 | from | to | colour | note |
 |---|---|---|---|
@@ -166,29 +169,38 @@ ribbon behind TOWER_I2C_SOCKET's plug, on the tower's bus at 0x25 ([below](#the-
 | SDP810_LAMP_RESISTOR.2 | SDP810_LAMP.+ | red | end to end, under clear heat-shrink |
 | SDP810_LAMP.- | SDP810.GND | black | on the lead's GND core, beside the resistor |
 
-## The SEN0253 and the SHT45
+## The AHT20, the BMP280 and the SHT45
 
 ![The room's air sensors' wiring](wiring_air.svg)
 
-*The SEN0253, the SHT45 and the P4 in colour, the rest faded.*
+*The AHT20 and BMP280 module, the SHT45 and the P4 in colour, the rest faded.*
 
-The BMP280 of a DFRobot SEN0253, under the display's stand, and an SHT45 in its own slot beside the
-perfboard, out of the electronics' box ([stand.md](stand.md#overview)), read the room's air on the
-internal bus, each on its own column of the I2C block, 1 and 2. The BMP280 answers at 0x76, the
-SHT45 at 0x44; the BNO055, at 0x28, is kept asleep. Both take 3.3 V only: the SEN0253's pull-ups go
-to its VCC, and the SHT45 breakout's are cut. With the leads and the SEN0253's level shifter,
-150-450 pF (estimates, the top mostly its MOSFETs while they conduct), a line rises in 230-690 ns
-through the board's 2.2 kΩ (its R18 and R19) and the SEN0253's bus-side 10 kΩ, under the 1,000 ns of
-100 kHz, and sinks 2.2-2.5 mA, under UM10204's 3 mA; [bring-up](bringup.md#the-rooms-air) checks
-SCL. **This bus stays at 100 kHz**, and neither bus ever takes a general call, which would stop the
-SDP810's stream and clear the INA226's calibration: each part is reset by its own command.
+An AHT20 and BMP280 module, under the display's stand, and an SHT45 in its own slot beside the
+perfboard, out of the electronics' box ([stand.md](stand.md#overview)), share the internal bus, each
+on its own column of the I2C block, 1 and 2. The module's BMP280 reads the room's pressure at 0x76
+or 0x77, as the module's strap on its SDO pin sets: the firmware looks at both for its chip id,
+0x58, and `scan` shows which answers. Its AHT20, at 0x38, is only probed: under the stand it reads
+the electronics' warm air, so the room's temperature and humidity are the SHT45's, at 0x44
+([protocol.md](protocol.md#analysis)). Both take 3.3 V: the module at its VCC, where a regulator,
+if it has one, passes a little less, within both chips' ranges; the SHT45 breakout with its pull-ups
+cut. Each line's pull-ups are the board's 2.2 kΩ (its R18 and R19) and the modules' own, usually
+4.7 or 10 kΩ where they have any: the AHT20 and BMP280 module's, to the chips' supply, behind its
+regulator where it has one, and the INA226 module's, if it has them. A line sinks under UM10204's
+3 mA at 0.4 V while all of them together stay at 970 Ω or more, 2.9 V ÷ 3 mA: the two modules'
+together, in parallel, 1.75 kΩ or more beside the board's. Two of 4.7 kΩ make 1.1 kΩ in all and
+sink 2.6 mA, two of 10 kΩ 1.5 kΩ and 1.9 mA, none 2.2 kΩ and 1.3 mA; with the leads and jumpers,
+100-250 pF a line (estimates), a line rises in 100-470 ns, under the 1,000 ns of 100 kHz
+(computed). [Assembly](assembly.md#6-the-ina226) measures both modules' pull-ups, and
+[bring-up](bringup.md#the-rooms-air) checks SCL. **This bus stays at 100 kHz**, and neither bus
+ever takes a general call, which would stop the SDP810's stream and clear the INA226's
+calibration: each part is reset by its own command.
 
 | from | to | colour | note |
 |---|---|---|---|
-| P4.3V3 | SEN0253.VCC | red | I2C block, column 1; the module's + pin |
-| P4.GND | SEN0253.GND | black | I2C block, column 1; the module's - pin |
-| P4.GPIO7 | SEN0253.SDA | blue | I2C block, column 1, printed 7/D; the module's D pin |
-| P4.GPIO8 | SEN0253.SCL | yellow | I2C block, column 1, printed 8/C; the module's C pin |
+| P4.3V3 | AHT20_BMP280.VCC | red | I2C block, column 1; the module's VCC pin, printed VCC, VDD or VIN |
+| P4.GND | AHT20_BMP280.GND | black | I2C block, column 1 |
+| P4.GPIO7 | AHT20_BMP280.SDA | blue | I2C block, column 1, printed 7/D |
+| P4.GPIO8 | AHT20_BMP280.SCL | yellow | I2C block, column 1, printed 8/C |
 | P4.3V3 | SHT45.VCC | red | I2C block, column 2: the SHT45's own 4-core lead |
 | P4.GND | SHT45.GND | black | I2C block, column 2 |
 | P4.GPIO7 | SHT45.SDA | blue | I2C block, column 2, printed 7/D |

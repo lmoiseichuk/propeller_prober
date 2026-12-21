@@ -1,0 +1,104 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! The AHT20 of the AHT20 and BMP280 module, at 0x38, under the display's
+//! stand among the electronics (doc/pinmap.md, "The AHT20, the BMP280 and the
+//! SHT45"). **The board never reads it for the room**: where it sits it reads
+//! the electronics' warm air, and the room's temperature and humidity are the
+//! SHT45's alone (protocol.md, "Analysis", the room's air row). It is reset at
+//! boot and measured only for its self-test.
+//!
+//! What its datasheet asks (Aosong's AHT20, version 1.1, 5.4 and 5.5):
+//!
+//! - **the status** is one byte read from the part: the "0x71" the datasheet
+//!   sends for it is the part's address, 0x38, with the read bit. Bit 3 set
+//!   says its calibration is loaded; without it the board sends the
+//!   initialisation, 0xBE 0x08 0x00, and waits 10 ms.
+//! - **a measurement** starts with 0xAC 0x33 0x00 and takes 80 ms, bit 7 of
+//!   the status set until it is done; then seven bytes are read, the status,
+//!   the humidity and the temperature and their CRC (aht20_frame.rs).
+//! - **the soft reset**, 0xBA, restarts it as at power-on, within 20 ms: its
+//!   own command, as every part on the bus is reset by its own and never by
+//!   a general call (doc/pinmap.md).
+//!
+//! The self-test comes in two halves, [`start`] and, [`MEASURE_US`] later,
+//! [`fetch`], so that the bus's owner goes on with the INA226 while the part
+//! measures, rather than wait 80 ms for it.
+
+use std::time::Duration;
+
+use esp_idf_svc::sys::EspError;
+
+use super::aht20_frame;
+use super::bus::Bus;
+
+// The second half's outcome is the frame's file's, where the desktop tests
+// it; `pub use` makes it this module's name too, `aht20::Fetched`.
+pub use super::aht20_frame::Fetched;
+
+pub const ADDRESS: u8 = 0x38;
+
+const SOFT_RESET: u8 = 0xBA;
+const INITIALISE: [u8; 3] = [0xBE, 0x08, 0x00];
+const MEASURE: [u8; 3] = [0xAC, 0x33, 0x00];
+
+/// A measurement's duration in its datasheet: the result is first looked
+/// for this long after its start, in µs.
+pub const MEASURE_US: i64 = 80_000;
+
+/// A measurement still running this long after its start is a problem, in
+/// µs: two and a half times its duration.
+pub const MEASURE_LIMIT_US: i64 = 200_000;
+
+/// Reset it by its own command, as at power-on: ready again within 20 ms.
+///
+/// Called at boot, which the board reaches long after the 40 ms the part
+/// needs from power-on before its first command (5.4).
+pub fn reset(bus: &mut Bus) -> Result<(), EspError> {
+    bus.write(ADDRESS, &[SOFT_RESET])?;
+    std::thread::sleep(Duration::from_millis(20));
+    Ok(())
+}
+
+/// Its status byte.
+fn status(bus: &mut Bus) -> Result<u8, EspError> {
+    let mut byte = [0u8; 1];
+    bus.read(ADDRESS, &mut byte)?;
+    Ok(byte[0])
+}
+
+/// **The self-test's first half**: the part answers, has its calibration
+/// loaded, the initialisation sent first when it has not, and starts a
+/// measurement. `None` when the measurement runs: [`fetch`] it
+/// [`MEASURE_US`] later. Else what is wrong.
+pub fn start(bus: &mut Bus) -> Option<String> {
+    let first = match status(bus) {
+        Ok(byte) => byte,
+        Err(error) => return Some(format!("not answering at 0x38: {error}")),
+    };
+    if first & aht20_frame::CALIBRATED == 0 {
+        if let Err(error) = bus.write(ADDRESS, &INITIALISE) {
+            return Some(format!("status 0x{first:02X} without its calibration, and the initialisation refused: {error}"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        match status(bus) {
+            Ok(again) if again & aht20_frame::CALIBRATED != 0 => {}
+            Ok(again) => return Some(format!("status 0x{again:02X}: no calibration, even after its initialisation")),
+            Err(error) => return Some(format!("status unread after its initialisation: {error}")),
+        }
+    }
+    match bus.write(ADDRESS, &MEASURE) {
+        Ok(()) => None,
+        Err(error) => Some(format!("measurement not started: {error}")),
+    }
+}
+
+/// **The self-test's second half**: the measurement read, then judged
+/// ([`aht20_frame::judge`]): its CRC checked, and its temperature one a bench
+/// indoors can have, the electronics' warmth included.
+pub fn fetch(bus: &mut Bus) -> Fetched {
+    let mut bytes = [0u8; 7];
+    if let Err(error) = bus.read(ADDRESS, &mut bytes) {
+        return Fetched::Done(Some(format!("measurement unread: {error}")));
+    }
+    aht20_frame::judge(&bytes)
+}

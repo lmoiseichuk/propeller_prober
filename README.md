@@ -36,8 +36,9 @@ analyzer compares the experiment with its base, any saved experiment
 - **Wake pressure:** an SDP810-500Pa differential pressure sensor in the wake, its P- in still air.
 - **Vibration:** a QMI8658C six-axis sensor under the motor, its accelerometer read about 1,880
   times a second over I2C at 384 kHz, on a bus it shares with the SDP810.
-- **The room's air:** the BMP280 of a DFRobot SEN0253 under the screen, and an SHT45 in a slot of
-  its own beside the electronics, for the air's density.
+- **The room's air:** the BMP280 of an AHT20 and BMP280 module under the screen, and an SHT45 in a
+  slot of its own beside the electronics, for the air's density; the module's AHT20, in the
+  electronics' warm air there, is only probed.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Screen:** a 2.8-inch ILI9341 display, 320 by 240 pixels, on a printed stand over the perfboard.
@@ -71,8 +72,9 @@ off, and the board too unless a computer on its USB keeps it up.
 Each experiment is one folder on the card: its config.json with the setup, the telemetry, a row per
 dwell, the events, and a WAV file per dwell and microphone and one of the vibration
 ([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
-the host's analyzer turns it into report.md, for any Markdown viewer, offline, its charts in files
-beside it: thrust, power and each microphone's level against measured RPM beside the base, with
+the host's analyzer turns it into report.html, for any browser, and report.md, for any Markdown
+viewer, both offline, their charts in files beside them ([the operator's
+guide](doc/operator.md)): thrust, power and each microphone's level against measured RPM beside the base, with
 the differences; which propeller is louder at equal speed, equal thrust and equal electrical
 power, the headlines at equal thrust and at equal power joining loudness and efficiency; each
 settled point's A-weighted one-third-octave bands (both weightings in point_bands.csv), its level
@@ -91,13 +93,15 @@ following a run. Read [the rules](doc/readme.md#safety) before the first run.
 
 ## Status
 
-Being built, as of 2026-12-14. The electronics' own parts are wired and run on the firmware: the
-supply and the INA226, the room's air (the SEN0253's BMP280, its BNO055 asleep, and the SHT45), the
-ESC (bidirectional DShot and its telemetry pad), the display, the card with its files and
-recordings, and the bottom microphone. The tower's parts (the SDP810, the QMI8658C) and the load
-cell's HX711 are in the firmware, each warning once until it is wired. The Wi-Fi runs: the access
-point, the pages' server, the WebSocket console, the telnet console, downloads and ZIP packs, and
-a scan for a quieter channel.
+Being built, as of 2026-12-21. The electronics' own parts are wired and run on the firmware: the
+supply and the INA226, the room's air (the SHT45), the ESC (bidirectional DShot and its telemetry
+pad), the display, the card with its files and recordings, and the bottom microphone. The AHT20
+and BMP280 module, new under the screen for the room's pressure, is wired and in the firmware, not
+yet run on the board; its BMP280 takes a pressure offset of its own at its bring-up
+([bringup.md](doc/bringup.md#the-rooms-air)), the one before it, another chip's, set to 0 until
+then. The tower's parts (the SDP810, the QMI8658C) and the load cell's HX711 are in the firmware,
+each warning once until it is wired. The Wi-Fi runs: the access point, the pages' server, the
+WebSocket console, the telnet console, downloads and ZIP packs, and a scan for a quieter channel.
 
 The experiments: their setup (`experiment new`, `set`, `draft`, `check`, `list`) and their start,
 which today makes the experiment's folder and journal, records and saves its silence, and ends
@@ -123,11 +127,12 @@ sellers' listings, a few measurements and computation; what is still to measure 
 |---|---|
 | [doc/readme.md](doc/readme.md) | the design and the method: what is measured, the numbers to expect, resolution, comparing propellers, sound, printed-propeller strength, safety, risks, open questions |
 | [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the vibration sensor under the motor, the motor on the cell, the cage, the microphones' places, the SHT45's slot and the propeller mount, with the stand's dimensions and checks |
-| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the SEN0253 and the SHT45, the HX711, the vibration sensor, the microphones, the display, the host, grounds and levels |
+| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the AHT20 and BMP280 module and the SHT45, the HX711, the vibration sensor, the microphones, the display, the host, grounds and levels |
 | [doc/assembly.md](doc/assembly.md) | the parts list, the plugs that join the cage and the base to the electronics, and the build in stages, each with its steps and checks, to the first power-on |
 | [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the screen, the ESC's settings, calibration, the shunt, the wake probe, the room's air, first turns and stops, the pole count, the speed loop, the microphones, the vibration sensor, the tap test, the first baseline, the watch, the cage's effect |
 | [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the screen, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
 | [doc/analysis.md](doc/analysis.md) | the analysis: what an experiment collects, what the board computes and why only that, and what the host's analyzer computes from the ZIP packs: thrust and efficiency, acoustics, vibration, diagnostics, comparisons |
+| [doc/operator.md](doc/operator.md) | the operator's guide, for a student: installing the analyzer on a computer, getting an experiment off the stand, analysing it, reading its report, what to do when something goes wrong, keeping and sharing, updating |
 
 ### Where to look, for a review
 
@@ -162,14 +167,16 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
 with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
-draws the same on the board and in a desktop preview. Five of the firmware's files that need no
+draws the same on the board and in a desktop preview. Eight of the firmware's files that need no
 ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs,
-parameters.rs, captive.rs, boot_button.rs and report.rs there as they are, and checks config.json's
-rules -- the buses, offsets and axes an experiment's config.json records, read back as Retry by id
-reads them, the defaults a `save` writes, and `config set`'s writer -- the captive portal's DNS
-answer and redirect, the BOOT button's 5 s hold, and the board's report, results.json, written
-into a folder standing in for the card. The shared pieces come from the `garden` submodule:
-clone with `--recurse-submodules`, or run `git submodule update --init`.
+parameters.rs, captive.rs, boot_button.rs, report.rs, drivers/crc8.rs, drivers/aht20_frame.rs and
+drivers/bmp280_search.rs there as they are, and checks config.json's rules -- the buses, offsets
+and axes an experiment's config.json records, read back as Retry by id reads them, the defaults a
+`save` writes, and `config set`'s writer -- the captive portal's DNS answer and redirect, the BOOT
+button's 5 s hold, the board's report, results.json, written into a folder standing in for the
+card, the AHT20's measurement and its self-test's verdict, with the CRC-8 it shares with the
+SHT45, and which of its two addresses the BMP280 answers at. The shared pieces come from the
+`garden` submodule: clone with `--recurse-submodules`, or run `git submodule update --init`.
 
 ```
 tools/flash.sh <port>                    # build, then write the bootloader, the table and the app
@@ -178,7 +185,7 @@ telnet 192.168.71.1                      # the same console over the stand's Wi-
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
-cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report
+cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the
@@ -195,9 +202,9 @@ run's end.
 The port is the board's `/dev/serial/by-id/` path, and only a board named in `devices.list` at
 the repository's root is opened (garden's `devices.list.example` gives the format).
 
-**Where each tool runs.** The analyzer, tools/analyze.py, and the fake experiment,
-tools/fake_experiment.py, with their tests, are host tools on Windows, macOS and Linux alike
-([below](#the-analyzer-on-any-computer)); so is tools/privacy.py, wherever git is, on Windows in
+**Where each tool runs.** The analyzer, tools/analyze.py, the fake experiment,
+tools/fake_experiment.py, and the setup, tools/setup_host.py, with their tests, are host tools on
+Windows, macOS and Linux alike ([below](#the-analyzer-on-any-computer)); so is tools/privacy.py, wherever git is, on Windows in
 Python's UTF-8 mode (`uv run python -X utf8 tools/privacy.py`), as garden's checker reads each file
 in the system's own encoding. Everything else is used and checked on Linux only: the bench's
 flash.sh, board.sh, power.sh, console.py and portlock.py, which reach the board by its
@@ -209,39 +216,58 @@ cargo is installed, on any system.
 ### The analyzer on any computer
 
 The analyzer runs on Windows, macOS and Linux through [uv](https://docs.astral.sh/uv/), which
-brings Python, numpy, scipy and matplotlib at the first run, at the versions uv.lock pins, the same
-on every system for the same Python. Install uv once, with your system's line from
-[uv's installation page](https://docs.astral.sh/uv/getting-started/installation/):
+brings Python, numpy, scipy, matplotlib and [MOSQITO](https://github.com/Eomys/MoSQITo), for the
+psychoacoustics to come, at the versions uv.lock pins, the same on every system for the same
+Python. [The operator's guide](doc/operator.md) takes a student through it step by step. Install
+uv once, with your system's line from [uv's installation
+page](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal:
 
 ```
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # Windows
 curl -LsSf https://astral.sh/uv/install.sh | sh                                      # macOS and Linux
+wget -qO- https://astral.sh/uv/install.sh | sh                                       # Linux without curl
 ```
 
-Then clone the repository and, in its folder, run the analyzer on a pack, a folder or WAV files,
-and the tests:
+Then, in the repository's folder, a clone or a downloaded copy, run the setup until it says Ready:
+it checks the computer, installs the libraries with `uv sync --locked --python 3.13` and proves
+them, MOSQITO's loudness of a known tone and a fake experiment analysed from end to end among the
+proof. It needs the internet once; the analyzer then runs without it, as on the stand's Wi-Fi:
 
 ```
-uv run tools/analyze.py pack.zip --out analysis                            # report.md, its charts, CSV and JSON in analysis/
+uv run --python 3.13 tools/setup_host.py                                # check, install, prove: "Ready."
+uv run --locked --python 3.13 tools/analyze.py pack.zip --open          # report.html, report.md, charts, CSV and JSON in pack_analysis/
+```
+
+`--locked` keeps uv.lock as it is: plain `uv run` would write it again whenever pyproject.toml
+changed, a change git then refuses to pull over. `--python 3.13` gives every computer the same set
+of uv.lock's libraries, from the computer's own Python 3.13 or from one uv downloads once; there is
+no .python-version file. The developer's commands, the fake and the tests, may keep plain `uv run`:
+
+```
 uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
-uv run python -B -m unittest tools/test_analyze.py tools/test_results.py   # the analyzer's tests
+uv run python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py   # the tests
 ```
 
 The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
-firmware's host build, and WebKitGTK's JavaScriptCore library, for the results page's drawing,
-which Windows and macOS have not. With `-v`, unittest prints each skip's reason.
+firmware's host build, WebKitGTK's JavaScriptCore library, for the results page's drawing, which
+Windows and macOS have not, and an older Python than 3.10, for the setup's advice there. With `-v`,
+unittest prints each skip's reason.
 
-Without uv: Python 3.10 or later with numpy, scipy and matplotlib at the versions pyproject.toml
-names or later. Debian 12 and Ubuntu 24.04, and their later releases, have them as the system's
-packages; elsewhere they go into a virtual environment, whose own Python then runs the analyzer and
-the tests:
+Without uv: Python 3.10 or later with numpy, scipy, matplotlib and MOSQITO at the versions
+pyproject.toml names or later, and pyuff, which MOSQITO needs, before 2.5.4, as uv.lock holds it.
+Debian 12 and Ubuntu 24.04, and their later releases, have numpy, scipy and matplotlib as the
+system's packages, but not MOSQITO: a virtual environment that sees the system's packages takes
+MOSQITO beside them. Elsewhere everything goes into a virtual environment. Its own Python then runs
+the analyzer and the tests:
 
 ```
-sudo apt install python3-numpy python3-scipy python3-matplotlib     # Debian 12 or later, Ubuntu 24.04 or later
-python3 -m venv .venv                                               # elsewhere; on Windows, py -m venv .venv
-.venv/bin/pip install numpy scipy matplotlib                        # on Windows, .venv\Scripts\pip
-python3 tools/analyze.py pack.zip --out analysis                    # the analyzer; .venv/bin/python in place of python3
-python3 -B -m unittest tools/test_analyze.py tools/test_results.py  # its tests; .venv\Scripts\python on Windows
+sudo apt install python3-numpy python3-scipy python3-matplotlib python3-venv   # Debian 12 or later, Ubuntu 24.04 or later,
+python3 -m venv --system-site-packages .venv                                   # with the system's libraries,
+.venv/bin/pip install mosqito "pyuff<2.5.4"                                    # and MOSQITO beside them
+python3 -m venv .venv                                                          # elsewhere; on Windows, py -m venv .venv
+.venv/bin/pip install numpy scipy matplotlib mosqito "pyuff<2.5.4"             # on Windows, .venv\Scripts\pip
+.venv/bin/python tools/analyze.py pack.zip --open                              # the analyzer; .venv\Scripts\python on Windows
+.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py
 ```
 
 ## License

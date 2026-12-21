@@ -1,0 +1,270 @@
+# propeller_prober: the operator's guide
+
+For whoever analyses the stand's experiments on a computer: install the tools once, get an
+experiment off the stand, analyse it and read its report. The commands are typed in a terminal;
+each is the same on Linux and macOS, and Windows differs only where it says so. Running the stand
+itself is [protocol.md](protocol.md#using-the-stand); what the analyzer works out, and why, is
+[analysis.md](analysis.md#the-analyzer).
+
+## What you need
+
+- **A 64-bit computer**: Linux with glibc 2.27 or later (Ubuntu 18.04, Debian 10 or later
+  releases), macOS 12 or later (10.15 or later on an Intel Mac), or Windows 10 or 11. A 32-bit
+  system has no prebuilt libraries for the analyzer.
+- **About 1 GB free** for the tools, and room for the packs: about 103 MB a sweep each.
+- **The internet, once**, for the setup. The stand's own Wi-Fi has none: set up at home or on the
+  school's network before going to the stand. After that, everything runs without the internet.
+- **A terminal**: on Ubuntu, Terminal (Ctrl+Alt+T); on macOS, Terminal, in Applications, Utilities;
+  on Windows, PowerShell, from the Start menu.
+
+## Install uv
+
+uv brings Python and the libraries the analyzer needs (numpy, scipy, matplotlib and MOSQITO), at
+the versions the repository's uv.lock names, without touching the computer's own Python. Install it
+with the one line for your system:
+
+```
+curl -LsSf https://astral.sh/uv/install.sh | sh                                      # Linux and macOS
+wget -qO- https://astral.sh/uv/install.sh | sh                                       # Linux without curl
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # Windows
+```
+
+Ubuntu's desktop has wget and no curl; with neither, `sudo apt install curl` first. Ubuntu's own
+suggestion when `uv` is typed before it is installed, the astral-uv snap, works as well. Then
+**close the terminal and open a new one**, which finds uv: `uv --version` prints its version.
+
+## Get the repository
+
+Whoever looks after the stand says which of the two ways is yours.
+
+**A clone, with git**, which one command updates. Install git if `git --version` finds none
+(`sudo apt install git`; macOS offers its command-line tools at the first `git`; on Windows,
+`winget install --id Git.Git -e`). Then, with the repository's address, the HTTPS one its page shows
+under Code, ending in `propeller_prober.git`:
+
+```
+cd ~
+git clone <the repository's address> propeller_prober
+cd propeller_prober
+```
+
+A private repository asks for your GitHub name and, as the password, an access token, which
+GitHub's settings make (Settings, Developer settings, Personal access tokens); its owner first gives
+your account access.
+
+**A downloaded copy**, which needs no git: on the repository's page, Code, then Download ZIP. It
+lands in Downloads as `propeller_prober-main.zip`; unpack it in your home folder, where it becomes
+the folder `propeller_prober-main`, the one that holds README.md and tools/, and go there:
+
+```
+cd ~
+unzip ~/Downloads/propeller_prober-main.zip
+cd ~/propeller_prober-main
+```
+
+Without `unzip`, `python3 -m zipfile -e ~/Downloads/propeller_prober-main.zip ~` does the same.
+Safari unpacks it by itself into Downloads: then `mv ~/Downloads/propeller_prober-main ~` in its
+place. On Windows, in PowerShell, `Expand-Archive "$HOME\Downloads\propeller_prober-main.zip"
+-DestinationPath $HOME`, then `cd "$HOME\propeller_prober-main"`: Explorer's Extract All puts a
+second folder of the same name inside the first. To update it, you download a new copy
+([Update](#update)).
+
+Either way, keep it in a folder of your own: not in one that OneDrive, Dropbox, iCloud or Google
+Drive synchronises, which would upload the 250 MB of libraries and can lock their files, and on
+Windows with WSL, in the Linux home folder rather than on a Windows drive.
+
+## Set up
+
+In the repository's folder, which a new terminal is not in: go there first.
+
+```
+cd ~/propeller_prober                         # a downloaded copy: cd ~/propeller_prober-main
+uv run --python 3.13 tools/setup_host.py
+```
+
+It checks the computer, installs the libraries, then proves them: every library imported with its
+version, MOSQITO's loudness of a known tone (1 kHz at 40 dB SPL is 1 sone), and a fake experiment
+with its base analysed from end to end, without the internet, as on the stand. The first run
+downloads about 75 MB, and Python 3.13 too where the computer has none; a minute or two in all.
+Each line names a step, then `ok`, `note`, `warning` or `FIX`:
+
+```
+Python      ok       3.13.5 runs this script
+Repository  ok       ..., a git clone
+uv          ok       0.13.17 at ..., installed with its installer
+...
+MOSQITO     ok       a 1 kHz tone at 40 dB SPL is 1.006 sone, as it must be (1 within 2 %)
+Proof       ok       a fake experiment and its base written in 1.6 s, analysed offline in 6.2 s: ...
+Ready. Analyse a pack:
+    uv run --locked --python 3.13 tools/analyze.py <pack.zip> --open
+```
+
+At a `FIX` it stops: the lines under it say what is wrong and end with the command to run next, as
+the table below does. Run the setup again until it says **Ready.**, and again after every update.
+With `--check-only` it checks the computer and installs nothing; `--keep` keeps the proof's report
+for you to look at. It ends with exit status 0 when ready, 1 when something is to fix.
+
+Typed as `python3 tools/setup_host.py` before uv is installed, it says how to install uv; a Python
+older than 3.10, such as Ubuntu 20.04's, gets the same advice, as uv brings its own.
+
+## Get an experiment off the stand
+
+At the stand, with [the safety rules](readme.md#safety): run the experiment from the pages
+([protocol.md](protocol.md#using-the-stand)). Then either way:
+
+**Download a pack** over the stand's Wi-Fi: on the Experiments page, tick the experiment, which
+ticks its base too, and press Download ([how packs are made](protocol.md#download)). The file lands
+in Downloads: `<id>.zip` for one experiment, `pack_of_<n>_experiments.zip` for several, an id being
+the date, the time and the name, as `2026-12-06_1510_p08a`. It comes at about 1 MB a second, about 2
+minutes per 100 MB. A second download of the same name gets ` (1)` added, as
+`pack_of_2_experiments (1).zip`: a name with a space is typed in quotes after `~/`, as
+[Analyse](#analyse) shows. Safari unpacks a ZIP file into a folder by itself; the analyzer takes
+that folder as well.
+
+**Copy off the card**, faster for a large pack: on the Settings page, Eject the card; take it out
+and put it in a card reader on the computer; copy the experiment's folder and its base's from the
+card's `experiments/` folder (each `experiments/<id>/`) into a folder of yours. Copy, never move:
+the card keeps the originals. Put the card back and press Mount on the Settings page.
+
+## Analyse
+
+In the repository's folder, which a new terminal is not in, with the pack's path (drag the file into
+the terminal to type it):
+
+```
+cd ~/propeller_prober                         # a downloaded copy: cd ~/propeller_prober-main
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/pack_of_2_experiments.zip --open
+```
+
+A name with a space or a bracket, as a second download's ` (1)`, is typed in quotes, after the
+`~/`, which the shell reads as your home folder only outside them:
+
+```
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/"pack_of_2_experiments (1).zip" --open
+```
+
+On Windows, in PowerShell:
+
+```
+cd "$HOME\propeller_prober"                   # a downloaded copy: cd "$HOME\propeller_prober-main"
+uv run --locked --python 3.13 tools/analyze.py "$HOME\Downloads\pack_of_2_experiments (1).zip" --open
+```
+
+The results go into a folder named after the input, here `pack_of_2_experiments_analysis`, in the
+folder you are in, spaces and brackets made `_`: `pack_of_2_experiments (1).zip` gives
+`pack_of_2_experiments_1_analysis`. It holds report.html and report.md, the charts in charts/, the
+CSV tables and analysis.json. `--open` opens report.html in the browser.
+
+Every pack of a propeller and its base is named `pack_of_2_experiments.zip`, so the next one would
+go into the same folder and replace this analysis, which a line then says. Rename each pack after
+its experiment before analysing it, `mv ~/Downloads/pack_of_2_experiments.zip ~/Downloads/p08a.zip`
+giving `p08a_analysis`, or give `--out` a folder of your own.
+
+Several inputs go in one command: packs, folders copied from the card, the card's whole
+`experiments/` folder, or loose WAV files from its `manual/` folder. `--out <folder>` writes
+elsewhere, and `--png` draws the charts as PNG, for a viewer without SVG. `--locked` keeps uv.lock
+as it is, and `--python 3.13` uses the libraries the setup proved; it runs without the internet.
+
+## Read the terminal
+
+One line per experiment comes first, as `2026-12-06_1510_p08a: the board's numbers trusted, 209
+numbers compared, ...`: the analyzer worked the board's numbers out again from the recordings, and
+they agree. Instead of "trusted" it may say how many numbers disagree, "partly checked, not trusted"
+when some could not be worked out, or "not checked". Then where it wrote, the report's path, and,
+last, the exit status in words:
+
+| Exit status | Means |
+|---|---|
+| 0 | every check passed: the board's numbers are trusted |
+| 1 | something needs looking at: a number disagrees, a file has a problem, an input could not be read, or an output could not be written; each is named above it and in the report |
+| 2 | the command was mistyped, the output folder would overwrite an input, or the analyzer was typed with `python3` rather than through uv |
+| 3 | nothing disagrees, but some numbers could not be checked, so the board's numbers are not trusted |
+| 4 | nothing to analyze: no experiment and no WAV file in what was given |
+
+## Open the report
+
+`--open` opens report.html in the browser; where no browser starts from the terminal, as over SSH
+or in WSL, the analyzer prints the command that opens it. Without `--open`, open it by hand, from
+the repository's folder: `xdg-open pack_of_2_experiments_analysis/report.html` on Linux, `open
+pack_of_2_experiments_analysis/report.html` on macOS, `start
+pack_of_2_experiments_analysis\report.html` on Windows, and in WSL `explorer.exe .` in the analysis
+folder, which shows it in Windows; or double-click it in the file manager.
+report.md is the same report in Markdown, for GitHub, VS Code's preview (Ctrl+Shift+V) or any
+Markdown viewer. Both link the charts in charts/, so the folder stays together.
+
+## Read the first lines of the report
+
+- **The line under the title**: the analyzer's version, when it ran, and what it read.
+- **The experiments table**, one row each: its kind (a propeller or a baseline) and whether it was a
+  dry run; *The board's numbers*, ✓ trusted when every number the board wrote was worked out again
+  and agrees; *Files*, ✓ when every file is whole and as the format says; *The room*, steady, or
+  changed when the room was more than 3 dB louder or quieter after the sweeps than before; *Base*,
+  the experiment it is compared with, "(here)" when that was among the inputs; *At equal thrust*,
+  the headline in short.
+- **Which is louder**, for an experiment with its base: the headlines at equal thrust and at equal
+  power, which join loudness and efficiency, then the charts.
+
+Distrust what the report flags: numbers not trusted, a room that changed, a base absent. A dry run's
+speeds are simulated, and it is never compared. What each table and chart holds is
+[analysis.md](analysis.md#the-analyzer)'s.
+
+## When something goes wrong
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `uv: command not found`, Ubuntu's `Command 'uv' not found`, or on Windows `'uv' is not recognized` | uv is not installed, or this terminal was open before it was | open a new terminal; if that does not help, [install uv](#install-uv) (the astral-uv snap Ubuntu suggests works as well) |
+| `uv          warning ... this terminal does not find it yet` | uv is installed, but this terminal was open before it was | open a new terminal, or run the line under it, then the command again |
+| `Failed to spawn: tools/analyze.py`, with or without quotes around the name, or `` `--locked` has no effect when used outside of a project `` | the terminal is not in the repository's folder | `cd ~/propeller_prober` (a downloaded copy: `cd ~/propeller_prober-main`), then the command again |
+| `numpy is not installed for this Python`, or `No module named 'numpy'` | the analyzer was typed with `python3`, which lacks its libraries | the uv command under it: `uv run --locked --python 3.13 tools/analyze.py ...` |
+| uv's own `error:` before the setup's first line, naming a download, `dns error` or `No interpreter found for Python 3.13` | uv could not download Python 3.13: no internet | join a network with internet, then run the setup again |
+| `Python      FIX      3.8.20 runs this script` | the setup was started with an old Python | `uv run --python 3.13 tools/setup_host.py` |
+| `uv          FIX      not installed` | no uv | the lines under it: install uv, open a new terminal, run the setup again |
+| `Lock        FIX      this copy's pyproject.toml or uv.lock was changed`, or the analyzer's `needs to be updated, but --locked was provided` | the two files no longer match the libraries checked for them | a clone: `git checkout -- pyproject.toml uv.lock`; a downloaded copy: download a new one |
+| `Network     FIX` or `Install     FIX` with no internet | the libraries cannot be downloaded here, as on the stand's Wi-Fi | join a network with internet once, then run the setup again |
+| `Install     FIX      this network checks encrypted connections with a certificate of its own` | a school's network may look inside encrypted connections, which uv does not trust by itself | the command under it, which runs the setup with the computer's own certificates; or set up on another network |
+| `System      FIX` | this computer has no prebuilt libraries | another computer, as [What you need](#what-you-need) says |
+| `matplotlib  warning` | matplotlib cannot write its folder, so every analysis starts slower | the command under it |
+| `Folder      warning` | the repository is in a synchronised folder | move it to a folder of your own, then run the setup again |
+| `... is a ZIP file that is not whole`, or `that cannot be read` | the download stopped part way, or a copy damaged it | download the pack again |
+| `... base ... is not among the inputs` | the experiment's base was not in the pack | tick the base with the experiment on the Experiments page, or add its pack or folder to the command |
+| `the output folder ... is the input` or `lies inside the input` (exit status 2) | the results would overwrite what is analysed | give another folder with `--out` |
+| `not all written ... a file open in another program` (Windows) | a CSV file is open in a spreadsheet | close it, then run the analyzer again |
+| exit status 3 | some numbers could not be checked | the report names each, and why |
+| `...: not found`, then exit status 4 | no file or folder has that path | check it: drag the file into the terminal to type its path; a name with a space in quotes after `~/`, as [Analyse](#analyse) shows |
+| `not a folder, a ZIP pack or a WAV file`, or exit status 4 | the path holds no experiment | check the path: a pack, a folder from the card's `experiments/`, or WAV files |
+| `the report, not opened, as no browser starts from this terminal` | no browser this terminal can start, as over SSH or in WSL without a Linux browser | the `open it with:` command under it, or as [Open the report](#open-the-report) says |
+| `... held the analysis of ..., now replaced by this one` | the folder held an analysis of other experiments, as a pack of the same name leaves it | analyse that pack again to have its analysis back, renamed or with `--out` naming a folder of its own, as [Analyse](#analyse) says |
+| report.md shows as plain text without charts | the viewer does not draw Markdown | open report.html |
+
+## Keep and share
+
+Keep each pack beside its analysis: the pack is what was measured, and the same analyzer makes the
+same analysis from it again. Never add packs or analyses to the repository: they hold the
+experiments' ids, names and recordings, and git ignores ZIP files and `_analysis` folders at the
+repository's top. To share an analysis, zip its whole folder, report.html, report.md and charts/
+together. It holds the experiments' ids and names, and the line under the report's title holds the
+input's full path on your computer: share it only with those who may see them.
+
+## Update
+
+**A clone**: in the repository's folder, `git pull`, then run the setup again.
+
+**A downloaded copy**: every new copy unpacks into a folder of the same name,
+`propeller_prober-main`, so rename the old one first. Delete the old ZIP from Downloads, so that the
+new download keeps its name, download the new copy, then:
+
+```
+mv ~/propeller_prober-main ~/propeller_prober_old
+cd ~
+unzip ~/Downloads/propeller_prober-main.zip
+cd ~/propeller_prober-main
+uv run --python 3.13 tools/setup_host.py
+```
+
+Move your packs and `_analysis` folders from `~/propeller_prober_old` into the new folder with the
+file manager, and once the setup says Ready, delete the old folder: `rm -rf ~/propeller_prober_old`.
+On Windows, rename the old folder in the file manager and unpack as in [Get the
+repository](#get-the-repository).
+
+The setup installs whatever the update changed, which needs the internet if a library changed; when
+uv itself is too old, it says how to update it, in the way uv was installed.

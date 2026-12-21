@@ -38,8 +38,9 @@ to a firmware release; on a computer they rerun on old experiments.
 
 ## What the host computes
 
-Python 3 with numpy and scipy, and [MOSQITO](https://github.com/Eomys/MoSQITo), optional, for the
-psychoacoustic models; each number per dwell and microphone, drawn against speed, thrust and power.
+Python 3 with numpy, scipy and matplotlib, and [MOSQITO](https://github.com/Eomys/MoSQITo) for the
+psychoacoustic models, installed with them, its models design until built; each number per dwell
+and microphone, drawn against speed, thrust and power.
 
 ### Thrust and efficiency
 
@@ -322,8 +323,9 @@ speeds and two levels, so no base value is given there (`base_turns_back` in com
 back" in the report), and a note names the base's speeds where it falls; the charts join each
 experiment's points in the order of their targets, so that such a base is drawn turning back. A
 baseline, the experiment or its base, is compared at equal speed only: it makes no thrust, and its
-sound at a speed is the drive's, a background; its loads are then given in their own units, as a
-share of its thrust, the cell's noise, would say nothing; and its own section, as a dry run's, draws
+sound at a speed is the drive's, a background; its thrust and g/W are then given in their own units
+alone, in comparisons.csv and analysis.json too, as a share of its thrust, the cell's noise, would
+say nothing, and the headline gives its power in watts; and its own section, as a dry run's, draws
 nothing against thrust. A dry run, either side, is not compared: nothing turned. Each axis sets the
 loads beside the levels, each percentage 100 × the delta ÷ the base value's size: at equal speed the
 thrust, the power and g/W less idle; at equal thrust the power, g/W and the speed; at equal power
@@ -336,7 +338,15 @@ neighbours; else *louder* when every delta is above 0, *quieter* when every one 
 *mixed*, with the least and the greatest delta to a hundredth; with one sweep there is no scatter to
 judge by, and the verdict says so; *not compared*, with the reason found -- the base has no level at
 that microphone, one side has no settled point with a thrust, or with the level, or no point lies
-within the base's range -- where there is no point to judge. **The headlines**, on the microphones'
+within the base's range -- where there is no point to judge. **A level at its room's floor**, within
+3 dB of the energy mean of its experiment's two silences' levels, is mostly the room's and the
+microphones' own noise, and only a bound: a delta against a base at its floor is at least what it
+reads, one at this experiment's floor at most, and with both there says nothing; a verdict is
+judged on the points above both floors, the others left out and counted, and with none it is
+*louder by at least* when every point has the base alone at its floor and every delta above 0,
+*quieter by at least* when every point has this experiment alone at its floor and every delta below
+0, else *not compared*, saying why: a propeller with a tone above 18 kHz against a base with nothing
+there is louder by at least what it reads, never by exactly that. **The headlines**, on the microphones'
 mean of dB(A), join loudness and efficiency: at equal thrust, with the power, *quieter and more
 efficient*, *louder but more efficient*, *quieter but less efficient* or *louder and less
 efficient*; at equal power, with the thrust, *quieter and stronger*, *louder but stronger*, *quieter
@@ -372,29 +382,46 @@ apart beyond the scatter); *no difference* (every interval spans zero).
 ## The analyzer
 
 ```
-uv run tools/analyze.py INPUT ... [--base ID] [--zero-rule {last,line}] [--png] [--quiet] [--out FOLDER]
+uv run tools/analyze.py INPUT ... [--base ID] [--zero-rule {auto,last,line}] [--out FOLDER] [--png] [--open] [--quiet]
 ```
 
 A command-line Python program, run on Windows, macOS and Linux alike through uv, which brings
-Python, numpy, scipy and matplotlib at the versions uv.lock pins ([the
-README](../README.md#the-analyzer-on-any-computer)): one set for Python 3.10, one for 3.11 and one
-for 3.12 and later, between which a number written in full precision can differ in its last digits
-and a chart in the report be laid out a fraction of a point apart. Every text file it writes is
+Python, numpy, scipy, matplotlib and MOSQITO, its models design until built, at the versions uv.lock
+pins ([the README](../README.md#the-analyzer-on-any-computer)); run by a Python without them, as a
+computer's own `python3`, it says to run it through uv, exit status 2. uv.lock holds one set for
+Python 3.10, one for 3.11 and one for 3.12 and later, between which a number written in full
+precision can differ in its last digits and a chart in the report be laid out a fraction of a point
+apart. Every text file it writes is
 UTF-8 with LF line ends on each system, its paths as the system joins them, a backslash between the
 folders on Windows, and it prints in UTF-8 whatever the system's code page. It reads no file a
 computer adds to a folder it shows: macOS's .DS_Store and `._<name>`, Windows' Thumbs.db and
 desktop.ini. It takes ZIP packs, folders copied from the card and loose WAV files,
 such as bring-up's in manual/, of which it gives only spectra and levels, and for a vibration file
 each axis's mean in g, gravity's share, by which bring-up checks how the sensor lies, beside its RMS
-in mg and the samples lost; it finds each experiment by its config.json and its base by the pack's
-index (a missing base is named and its deltas left out), and writes into one folder report.md, in
-GitHub-flavoured Markdown for any Markdown viewer -- GitHub, GitLab, VS Code's preview, Obsidian,
-or a terminal as plain text -- every text from an input in it literal, never read as markup, and
-beside it in charts/ every chart above, each a file of its own, SVG, or PNG with `--png`, which
-report.md links; CSV tables per dwell and microphone, per point, per experiment, per comparison and
-per target; and analysis.json, every number with the analyzer's version and settings. A file there
-it does not write, an earlier run's chart or an earlier analyzer's report.html, is left as it is,
-and report.md links only this run's charts. **The loudest point and the noise across the run**
+in mg and the samples lost. It finds each experiment by its config.json, its README.txt naming
+format version 1, the only one the board has written, as another's files may mean something else,
+and its base by the pack's index: a missing base is named, on the terminal too with what to do --
+tick it with the experiment on the experiments page, or add its pack or folder -- and its deltas
+left out; a ZIP file cut short while it was downloaded, an empty one among them, or one whose
+directory a download or a copy damaged, is said so, to be downloaded again, exit status 1. A path
+beginning `~/` that the shell left as typed, as it does inside quotes, is read from the home
+folder. It writes into one folder, by default named after the first input, `pack_analysis` for
+pack.zip and `pack_and_2_more_analysis` for it and two more, in the folder it runs in, each run of
+characters a shell would need quoted one `_`, so that `pack_of_2_experiments (1).zip` gives
+`pack_of_2_experiments_1_analysis` (`--out` names another): report.md, in GitHub-flavoured Markdown
+for any Markdown viewer -- GitHub, GitLab, VS Code's preview, Obsidian, or a terminal as plain text
+-- every text from an input in it literal, never read as markup, and beside it in charts/ every
+chart above, each a file of its own, SVG, or PNG with `--png`, which report.md links; report.html,
+made from report.md, the same words, tables and charts for any browser, each chart's size read from
+its file, offline and with no script, which a double-click opens and `--open` opens in the system's
+browser; CSV tables per dwell and microphone, per point, per experiment, per comparison and per
+target; and analysis.json, every number with the analyzer's version and settings. A file there it
+does not write, an earlier run's chart, is left as it is, and report.md links only this run's
+charts; an analysis of other experiments or recordings the folder held is replaced, and a line
+names them and says how to keep each, as every pack of a base and a propeller has the same name.
+The last lines it prints give report.html's full path, with the system's command to open it when
+`--open` finds no browser to start, and the exit status in words, a command-line mistake's too.
+**The loudest point and the noise across the run**
 ([acoustics](#acoustics)) come in the report after each experiment's charts and deltas; in
 analysis.json, `loudest_point` (its dwell, loads and levels, its tones with the base's and the
 differences, its peaks, its base dwell and its notes) and `noise_map` (the microphones mapped and
@@ -423,8 +450,10 @@ unweighted (`z_<nominal>`) and A-weighted (`a_<nominal>`); point_bands.csv, a ro
 and microphone, its loads, levels, bands and tones; point_spectra.csv, each point's spectrum in
 1/24-octave bands, the base's nearest point within 5 % beside; comparisons.csv, a row per point,
 axis, quantity and microphone or the mean, `no_base` where the base has no value there, outside its
-range or at a microphone it lacks, and `base_turns_back` where two stretches of its thrust or power
-hold the point's; verdicts.csv, a row per axis, level and microphone or the mean, its words saying
+range or at a microphone it lacks, `base_turns_back` where two stretches of its thrust or power hold
+the point's, and `base_at_floor`, `experiment_at_floor` or `both_at_floor` where a level lies at its
+room's floor ([comparisons and verdicts](#comparisons-and-verdicts)); verdicts.csv, a row per axis,
+level and microphone or the mean, its words saying
 why a level is not compared; and analysis.json's `comparisons`, each experiment's base, each axis's
 headline and verdicts and the notes, and `bands`, the 31 bands' nominal and exact mid frequencies. A
 missing value is an empty cell or a null, never a NaN or an infinity. An SVG chart's numbers are
@@ -435,7 +464,10 @@ of its legs and sweeps, set against the base's value at its speed, interpolated 
 two nearest settled points, in g and %, in W and % for the electrical power and for the power less
 the ESC's idle draw, and in dB for each microphone, `no_base` outside the base's range; each
 percentage is 100 × the delta ÷ the base value's size, so that a pushing propeller's takes its
-delta's sign as a lifting one's does. analysis.json's `settled` gives each settled point its **range
+delta's sign as a lifting one's does. As the comparisons rule, a dry run, either side, is set against
+nothing, each of its settled points a row with the note `dry_run` and no number, and against a
+baseline, either side, the thrust has no percentage, as in comparisons.csv, since a share of a
+baseline's thrust, the cell's noise, would say nothing. analysis.json's `settled` gives each settled point its **range
 across the sweeps**: each sweep's value there is the mean of its settled dwells, legs and attempts
 pooled, and the range the least and the greatest of those, with two sweeps or more. **Thrust per
 watt** (g/W), in the report's table of the dwells and the analyzer's own points.csv, is the zero
@@ -458,7 +490,14 @@ in %; a dry run measures none, its speeds simulated from the kv it was given. **
 board's numbers** comes first: it recomputes the means and levels in points.csv from telemetry.csv
 and the WAV files, by the board's own window rules and A-weighting filter, and trusts the board's
 numbers when every mean agrees within 0.01 %, or 0.001 of its unit near zero, and every level within
-0.01 dB, a failure naming the dwell and the quantity. It runs on [the first
+0.01 dB, a failure naming the dwell and the quantity. It finds too **which zero** points.csv's
+thrust, idle draw and wake are reckoned from: the board writes each row against the last zero before
+its window ([points.csv](protocol.md#the-csv-files)), and a board holding a leg's rows until its
+closing zero would write them from the zero line between the zeros either side; `--zero-rule auto`,
+the default, works those numbers out under both and holds points.csv to the one they all agree
+with, the last zero where both or neither do, the experiment's section saying which and check.csv's
+`zero_rule` column too, while `--zero-rule last` or `line` holds every experiment to that one. It
+runs on [the first
 baseline](bringup.md#the-first-baseline) and after every firmware change; the filter is checked once
 against IEC 61672-1's tolerances. **The board's report**, results.json ([the
 report](protocol.md#the-report), which the board writes: the run's summary and every dwell), is
@@ -501,13 +540,13 @@ neither the silence rows nor the member, the report says nothing about the room.
 | Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
 | The room: each microphone's floor and its change between the silences | the `room_changed` flag and warning, the floors in `event kind=done`, config.json's `room_noise` | the flag checked; the floor and the change from its own levels, in the report |
 | The watch | in real time | its headroom, from points.csv |
-| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; each axis's mean in g; spectra and orders |
+| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; a loose file's means in g and spectra; an experiment's spectra and orders design |
 | The run's summary -- the points, each quantity's least and greatest, the best g/W, the room, the card's space, the stops and the warnings -- with basic charts against the speed and every dwell; ZIP packs | results.json and the results page ([the report](protocol.md#the-report)); the experiments page | checked member by member; read |
 | Deltas to the base, each point's mean and range across the sweeps, the base drawn beside the experiment | — | yes, in its report |
 | The loudest point's loads, levels, spectra and tones against the base's at equal speed; the noise across the run, every recorded window's spectrum in 1/24-octave bands | — | yes: the loudest point in its report, analysis.json, tones.csv and loudest_spectra.csv; the noise across the run in its report, analysis.json keeping only its microphones and its count of windows |
 | Each window's and each settled point's one-third-octave bands, Z and A, and level above 18 kHz; each point's spectrum and tones | — | yes: in its report, bands.csv, point_bands.csv and point_spectra.csv |
 | Each point against the base at equal speed, thrust and power; the verdicts, joining loudness and efficiency; the experiments together | — | yes: in its report, comparisons.csv, verdicts.csv and analysis.json's `comparisons` |
-| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | yes, MOSQITO optional |
+| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | the parts the rows above name, and of thrust and efficiency the thrust from the zero lines, g/W less idle, kv from a baseline and the head's numbers; the rest design, as each section says: thrust and efficiency's coefficients and motor model, the rest of acoustics and of comparisons, the cepstrum, psychoacoustics, an experiment's vibration and diagnostics; MOSQITO installed with numpy, scipy and matplotlib, its models design until built |
 
 ## References
 

@@ -48,6 +48,19 @@
 //!   ([`room_after_burst`]); otherwise after the next burst. While the
 //!   stream starts and keeps no sample, they also go after a poll that found
 //!   nothing, as its counter may then stand still for the gyroscope.
+//! - **Nor any work of the thread's own between two polls**: the status,
+//!   published once a second ([`Tower::publish`]), and a recording asked for
+//!   or overdue go in the same place, straight after a burst; the status only
+//!   after a burst that no wake's read or step follows, with room for
+//!   [`PUBLISH_CPU_US`], or after the first such burst once it is
+//!   [`PUBLISH_FORCED_US`] late. Between two polls a pause of that size lets
+//!   a step go unseen for as long, and its burst ends late, overtaken;
+//!   straight after a burst the next step is still most of a period away.
+//!   The bench's longest gap between transactions, 211-222 µs in every ten
+//!   seconds, and the telemetry lines flagged `vibration_lost` in one and the
+//!   same twentieth of the second, 26 of 68 in 413 s and all 5 with the motor
+//!   disarmed, were taken for the status, published then after whichever
+//!   transaction came first.
 //!
 //! ## The wake probe: an exact mean, a whole number of reads a line
 //!
@@ -201,6 +214,23 @@ const RECORDING_PATIENCE_US: i64 = 500_000;
 
 /// The status is published this often.
 const PUBLISH_US: i64 = 1_000_000;
+
+/// **What publishing the status may take**, for [`room_after_burst`], in µs.
+// ASSUMPTION: an estimate, not a measurement. The status touches no bus, but
+// its code runs once a second, so it is likely fetched from the flash anew
+// each time, through a cache that the faster loops have refilled since: the
+// bench's longest gap between transactions, 211-222 µs, when the status was
+// still counted in it, is taken for it, the gap itself included. A logic
+// analyser settles it: the pause after one burst each second (bringup.md).
+// From about 250 µs, the status costs samples even after a burst, at some
+// rates (computed with the simulation in the tests below).
+const PUBLISH_CPU_US: i64 = 200;
+
+/// The status waits for a burst with room for it this long at most; then it
+/// goes after the next burst, room or not, which still leaves the next step
+/// most of a period away. A probe's status a few milliseconds late changes
+/// nothing.
+const PUBLISH_FORCED_US: i64 = 20_000;
 
 /// At most one `wake_full_scale` or `vibration_full_scale` a second.
 const FULL_SCALE_WARNING_US: i64 = 1_000_000;
@@ -441,6 +471,23 @@ impl Counter {
 pub fn room_after_burst(age_us: i64, bus_us: i64, rule_us: i64) -> bool {
     let busy_us = bus_us + POLL_BUS_US + BURST_BUS_US + 3 * GAP_ALLOWANCE_US;
     age_us.saturating_add(busy_us) <= 2 * rule_us
+}
+
+/// **Whether the status is published straight after this burst**, at
+/// `now_us`, its step's earliest moment `age_us` ago: not before it is due at
+/// `due_us`; then after a burst with room for [`PUBLISH_CPU_US`], as if it
+/// were a transaction of that length; and once it is [`PUBLISH_FORCED_US`]
+/// late, after this burst whatever its room. Never between two polls, nor
+/// after a wake's read: the thread calls this only after a burst that no
+/// read or step of the wake follows ([`Tower::after_burst`]).
+pub fn publish_now(now_us: i64, due_us: i64, age_us: i64, rule_us: i64) -> bool {
+    if now_us < due_us {
+        return false;
+    }
+    if now_us >= due_us + PUBLISH_FORCED_US {
+        return true;
+    }
+    room_after_burst(age_us, PUBLISH_CPU_US, rule_us)
 }
 
 // --- the wake's schedule ---------------------------------------------------------
@@ -1131,25 +1178,27 @@ impl Tower {
     }
 
     /// **The loop**: while the vibration sensor streams, poll after poll with
-    /// no sleep, the wake's reads after bursts; otherwise each part's next
-    /// step when due, and sleep between.
+    /// no sleep, and everything else straight after a burst, the wake's reads,
+    /// the recording's requests and the status ([`Tower::after_burst`]);
+    /// otherwise each part's next step when due, the recording's requests and
+    /// the status after it, and sleep between.
     fn run(&mut self) -> ! {
         loop {
             let now = now_us();
-            self.take_request();
             match &self.qmi {
                 Qmi::Streaming(_) => self.stream_once(),
                 _ => {
+                    self.take_request();
                     self.qmi_step(now);
                     self.sdp_step(now);
                     self.sleep_until_due();
+                    let now = now_us();
+                    self.recording_patience(now);
+                    if now >= self.next_publish_us {
+                        self.next_publish_us = now + PUBLISH_US;
+                        self.publish();
+                    }
                 }
-            }
-            let now = now_us();
-            self.recording_patience(now);
-            if now >= self.next_publish_us {
-                self.next_publish_us = now + PUBLISH_US;
-                self.publish();
             }
         }
     }
@@ -1206,8 +1255,8 @@ impl Tower {
     // --- the vibration sensor, streaming ---
 
     /// **One poll**, and when it found a step, its burst, the sample kept or
-    /// dropped, and the wake's read or another transaction if one is due and
-    /// there is room.
+    /// dropped, and then the wake's read, the recording's requests and the
+    /// status, each when it is due and there is room ([`Tower::after_burst`]).
     fn stream_once(&mut self) {
         let polled = self.poll_and_burst();
         let now = now_us();
@@ -1216,8 +1265,9 @@ impl Tower {
                 self.check_silence(now);
                 // While the stream starts its counter may stand still, up to
                 // TURN_ON_SILENT_US for the gyroscope's turn-on, and no
-                // sample is kept anyway: the wake's reads and steps go on
-                // between polls then, rather than wait for a burst.
+                // sample is kept anyway: the wake's reads and steps, the
+                // recording's requests and the status go on between polls
+                // then, rather than wait for a burst.
                 if self.stream_starting() {
                     self.after_burst(now);
                 }
@@ -1226,6 +1276,10 @@ impl Tower {
             Polled::Sample { count, steps, axes, judged } => {
                 let burst_failed = axes.is_none();
                 self.take_sample(count, steps, axes, judged, now);
+                // The clock read again: the room after the burst is weighed
+                // at the moment it is used, after whatever the sample cost
+                // (the shared readings' lock, a recording's end, a warning).
+                let now = now_us();
                 match burst_failed {
                     true => self.transaction_failed(now),
                     false => self.after_burst(now),
@@ -1363,27 +1417,41 @@ impl Tower {
         }
     }
 
-    /// **After a burst**, the one place for any other transaction while the
-    /// vibration sensor streams: the wake's read when due, if the burst left
-    /// room for it; or the wake's start-up steps. While the stream starts
+    /// **After a burst**, the one place for anything else while the
+    /// vibration sensor streams: a recording asked for, or one whose window
+    /// has ended, looked at after every burst; then one thing at most: the
+    /// wake's read when due, if the burst left room for it, or the wake's
+    /// start-up steps; or else the status, once a second, when the burst left
+    /// room for it ([`publish_now`]). The wake goes first, as its reads keep
+    /// each line's mean exact and one overdue goes whatever the room; the
+    /// status, which can wait, never shares a burst with it, so that an
+    /// overdue read never follows the status's pause. While the stream starts
     /// ([`Tower::stream_starting`]) also after a poll that found nothing, as
     /// its counter may then stand still for a while. Until its first step
     /// there is no age to weigh the room by ([`Counter::age_us`]), so a read
-    /// goes only once it is [`READ_FORCED_US`] past its due time, about that
-    /// late.
+    /// goes once it is [`READ_FORCED_US`] past its due time and the status
+    /// once it is [`PUBLISH_FORCED_US`] late, about that late.
     fn after_burst(&mut self, now: i64) {
-        let (age, rule) = match &self.qmi {
-            Qmi::Streaming(stream) => (stream.counter.age_us(now), stream.counter.rule_us()),
-            _ => (i64::MAX, PROVISIONAL_RULE_US),
-        };
-        match &self.sdp {
+        // A few comparisons and a channel's `try_recv`, which never waits;
+        // a request taken, or a recording closed, now and then.
+        self.take_request();
+        self.recording_patience(now);
+        // The clock read again: the room is weighed at the moment the next
+        // transaction would start, after whatever those two cost.
+        let now = now_us();
+        let (age, rule) = self.age_and_rule(now);
+        // `true` when the wake had a transaction here.
+        let wake_went = match &self.sdp {
             Sdp::Streaming { due_us, .. } => {
                 let due = *due_us;
                 let open = now >= due - READ_EARLY_US;
                 let forced = now >= due + READ_FORCED_US;
-                if forced || (open && room_after_burst(age, SDP_READ_BUS_US, rule)) {
-                    self.sdp_read(now);
-                    self.last_return_us = now_us();
+                match forced || (open && room_after_burst(age, SDP_READ_BUS_US, rule)) {
+                    true => {
+                        self.sdp_read(now);
+                        true
+                    }
+                    false => false,
                 }
             }
             // Its start's steps, when due: after a burst with room for a
@@ -1393,11 +1461,38 @@ impl Tower {
             _ => {
                 let due = self.sdp_step_due();
                 let forced = now >= due + SDP_STEP_FORCED_US;
-                if now >= due && (forced || room_after_burst(age, SDP_COMMAND_BUS_US, rule)) {
-                    self.sdp_step(now);
-                    self.last_return_us = now_us();
+                match now >= due && (forced || room_after_burst(age, SDP_COMMAND_BUS_US, rule)) {
+                    true => {
+                        self.sdp_step(now);
+                        true
+                    }
+                    false => false,
                 }
             }
+        };
+        if wake_went {
+            self.last_return_us = now_us();
+            // The status waits for the next burst: the wake's next read, or
+            // its start's next step, is a millisecond or more away.
+            return;
+        }
+        if publish_now(now, self.next_publish_us, age, rule) {
+            self.next_publish_us = now + PUBLISH_US;
+            self.publish();
+            // The bus idles here on purpose, as it does for a wake's read,
+            // with the next step still most of a period away: not a gap
+            // between the stream's transactions.
+            self.last_return_us = now_us();
+        }
+    }
+
+    /// The newest step's age at `now` and the rule's constant, which the room
+    /// after a burst is weighed by; a stream that is not running leaves no
+    /// room ([`room_after_burst`] on an age of `i64::MAX`).
+    fn age_and_rule(&self, now: i64) -> (i64, i64) {
+        match &self.qmi {
+            Qmi::Streaming(stream) => (stream.counter.age_us(now), stream.counter.rule_us()),
+            _ => (i64::MAX, PROVISIONAL_RULE_US),
         }
     }
 
@@ -1778,6 +1873,13 @@ mod tests {
         /// An SDP810 read after a burst every this long (0: none), deferred
         /// as the thread defers it.
         read_every_us: f64,
+        /// The thread's status, a pause of `status_us` every `status_every_us`
+        /// (0: none): straight after a burst that no read follows, as
+        /// [`publish_now`] places it, or else after whichever transaction
+        /// comes first once it is due, a poll that found nothing included.
+        status_us: f64,
+        status_every_us: f64,
+        status_after_burst: bool,
         seconds: f64,
         seed: u64,
     }
@@ -1796,6 +1898,7 @@ mod tests {
         /// Kept with a count that is not the sample's own: must stay 0.
         kept_but_miscounted: u64,
         reads: u64,
+        statuses: u64,
     }
 
     /// **The tower's loop in simulation**: polls and bursts at the P4's bus
@@ -1838,6 +1941,10 @@ mod tests {
         counter.start_measuring();
         now += 150.0 + gap(&mut random);
         let mut next_read = setup.read_every_us;
+        // The first status once the period is measured, at a random moment
+        // of the period.
+        let mut next_status = 700_000.0 + random.next() * setup.period_us;
+        let status_between_polls = setup.status_every_us > 0.0 && !setup.status_after_burst;
         let end = setup.seconds * 1.0e6;
         while now < end {
             let call = now - setup.gap_us / 2.0;
@@ -1846,7 +1953,16 @@ mod tests {
             let returned = poll_end + setup.gap_us / 2.0;
             now = poll_end + gap(&mut random);
             let steps = match counter.poll(seen as u8, clock(call), clock(returned)) {
-                Seen::Same => continue,
+                Seen::Same => {
+                    // The status after whichever transaction comes first, a
+                    // poll that found nothing included: what the thread avoids.
+                    if status_between_polls && now >= next_status {
+                        outcome.statuses += 1;
+                        next_status = now + setup.status_every_us;
+                        now += setup.status_us;
+                    }
+                    continue;
+                }
                 Seen::Step { count, steps } => {
                     assert_eq!(count as i64, seen, "the extended count is the chip's");
                     steps
@@ -1880,13 +1996,33 @@ mod tests {
                 }
             }
             // The wake's read, as the thread decides it.
+            let mut read_went = false;
             if setup.read_every_us > 0.0 && burst_end >= next_read {
                 let age = counter.age_us(clock(burst_return));
                 if room_after_burst(age, SDP_READ_BUS_US, counter.rule_us()) || burst_end >= next_read + 1_000.0 {
                     next_read += setup.read_every_us;
                     outcome.reads += 1;
                     now += read_us + gap(&mut random);
+                    read_went = true;
                 }
+            }
+            // The status, as the thread places it: straight after a burst
+            // that no read follows, with room for it, or after the first
+            // such burst once it is late.
+            if setup.status_every_us > 0.0 && setup.status_after_burst && !read_went {
+                let age = counter.age_us(clock(burst_return));
+                if publish_now(clock(burst_return), clock(next_status), age, counter.rule_us()) {
+                    outcome.statuses += 1;
+                    next_status = burst_return + setup.status_every_us;
+                    now += setup.status_us;
+                }
+            }
+            // The status after whichever transaction comes first: here,
+            // after the burst and its read.
+            if status_between_polls && now >= next_status {
+                outcome.statuses += 1;
+                next_status = now + setup.status_every_us;
+                now += setup.status_us;
             }
         }
         outcome
@@ -1899,6 +2035,9 @@ mod tests {
             extra_us: 0.0,
             extra_chance: 0.0,
             read_every_us: 50_000.0 / 3.0,
+            status_us: 0.0,
+            status_every_us: 0.0,
+            status_after_burst: true,
             seconds: 3.0,
             seed: 1,
         }
@@ -1989,6 +2128,96 @@ mod tests {
             assert_eq!(total.kept_but_mixed, 0);
             assert_eq!(total.kept_but_miscounted, 0);
         }
+    }
+
+    /// **The status between two polls costs samples**: a pause of 200 µs once
+    /// a second after whichever transaction comes first drops a sample in some
+    /// of those seconds (about one in three, printed with `--nocapture`), as
+    /// the bench saw at the same moment of the second; never a mixed one.
+    #[test]
+    fn the_status_between_polls_drops_samples() {
+        let mut overtaken = 0;
+        let mut statuses = 0;
+        for seed in 1..=4 {
+            let setup = Setup {
+                status_us: 200.0,
+                status_every_us: 1.0e6,
+                status_after_burst: false,
+                seconds: 30.0,
+                seed,
+                ..base(1.0e6 / 1_797.0)
+            };
+            let outcome = simulate(setup);
+            assert_eq!(outcome.kept_but_mixed, 0, "{outcome:?}");
+            assert_eq!(outcome.lost_between, 0, "{outcome:?}");
+            overtaken += outcome.overtaken_measured;
+            statuses += outcome.statuses;
+        }
+        println!("the status between polls: {overtaken} samples dropped in {statuses} seconds");
+        assert!(overtaken > 0, "{overtaken} of {statuses}");
+    }
+
+    /// **The status after a burst costs none**: the same pause, placed by
+    /// [`publish_now`] after a burst that no read follows, drops nothing with
+    /// 25 µs between transactions or 35-39: up to 300 µs at either revision's
+    /// rate and the bench's, up to 200 µs anywhere from 1,790 to 1,885
+    /// samples/s (from 1,830 to 1,860, at 35 µs, 250 µs already costs
+    /// samples); the wake's reads still made, every status published. At
+    /// 1,880 samples/s and 35 µs the wake's reads are often overdue, and one
+    /// that followed the status straight away would cost a sample.
+    #[test]
+    fn the_status_after_a_burst_drops_nothing() {
+        // (rate, pause, seeds): 300 µs at the three rates, 200 across the range.
+        let mut cases = Vec::new();
+        for rate in [1_880.0, 1_793.6, 1_797.0] {
+            cases.push((rate, 300.0, 4));
+        }
+        let mut rate = 1_790.0;
+        while rate <= 1_885.0 {
+            cases.push((rate, 200.0, 2));
+            rate += 5.0;
+        }
+        for (gap, spread) in [(25.0, 0.0), (35.0, 4.0)] {
+            for (rate, status, seeds) in &cases {
+                for seed in 1..=*seeds {
+                    let setup = Setup {
+                        gap_us: gap,
+                        extra_us: spread,
+                        extra_chance: 1.0,
+                        status_us: *status,
+                        status_every_us: 1.0e6,
+                        status_after_burst: true,
+                        seconds: 30.0,
+                        seed,
+                        ..base(1.0e6 / rate)
+                    };
+                    let outcome = simulate(setup);
+                    assert_eq!(outcome.kept_but_mixed, 0, "{outcome:?}");
+                    assert_eq!(outcome.overtaken_measured, 0, "gap {gap}, {rate} Hz, status {status}: {outcome:?}");
+                    assert_eq!(outcome.lost_between, 0, "gap {gap}, {rate} Hz, status {status}: {outcome:?}");
+                    assert!(outcome.statuses >= 29, "{outcome:?}");
+                    assert!(outcome.reads >= 1_790, "{outcome:?}");
+                }
+            }
+        }
+    }
+
+    /// **When the status goes**: not before it is due; after a burst with
+    /// room for its 200 µs; after any burst once 20 ms late; and before the
+    /// counter's first step only then.
+    #[test]
+    fn when_the_status_goes() {
+        let rule = 553;
+        // 2 × 553 − (200 + 104 + 221 + 3 × 60) = 401 µs of age at most.
+        assert!(!publish_now(999_999, 1_000_000, 300, rule));
+        assert!(publish_now(1_000_000, 1_000_000, 300, rule));
+        assert!(publish_now(1_000_000, 1_000_000, 401, rule));
+        assert!(!publish_now(1_000_000, 1_000_000, 402, rule));
+        assert!(!publish_now(1_019_999, 1_000_000, 500, rule));
+        assert!(publish_now(1_020_000, 1_000_000, 500, rule));
+        let unstepped = Counter::new(10, 0);
+        assert!(!publish_now(1_000_000, 1_000_000, unstepped.age_us(1_000_000), rule));
+        assert!(publish_now(1_020_000, 1_000_000, unstepped.age_us(1_020_000), rule));
     }
 
     /// **The counter's extension**: an ordinary step, none, across the byte's

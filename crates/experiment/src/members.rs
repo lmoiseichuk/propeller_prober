@@ -252,7 +252,7 @@ pub const MEMBERS: [Member; 30] = [
     Member {
         name: "motor.lowest_steady_rpm",
         takes: number(100.0, 50_000.0),
-        help: "The lowest speed the bare motor holds, in RPM: the setup warns of a start below 1.2 times it.",
+        help: "The lowest speed the bare motor holds, in RPM: the spin-up from rest aims at it, speed is refused without it, and the setup warns of a start below 1.2 times it.",
     },
     Member {
         name: "motor.pole_pairs_check",

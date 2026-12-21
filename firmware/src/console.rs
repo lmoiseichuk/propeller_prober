@@ -1519,7 +1519,7 @@ impl Stand {
             count => Some(sum / count),
         };
         let (target_rpm, set_point_rpm) = match speed {
-            true => (Some(self.motor.target_rpm), Some(self.motor.set_point_rpm)),
+            true => (Some(self.motor.target_rpm), Some(self.motor.set_point_rpm())),
             false => (None, None),
         };
         // Each sample's fields together, or none of them.
@@ -2016,7 +2016,7 @@ const LISTEN_US: i64 = 2_500_000;
 static COMMANDS: [Command<Stand>; 31] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
-    command("speed", "rpm=<target>", "the speed loop's target, through the ramps (USB)", speed),
+    command("speed", "rpm=<target>", "the speed loop's target, through the ramps, from rest after a spin-up (USB)", speed),
     command("throttle", "value=<n>", "open-loop throttle, 0 to throttle_manual_max (USB)", throttle),
     command(
         "record",
@@ -2158,7 +2158,8 @@ fn speed(stand: &mut Stand, rest: &str) {
         lines::error("speed", "syntax", "speed rpm=<target>");
         return;
     };
-    match stand.motor.speed(target, &stand.parameters) {
+    // The spin-up from rest takes its throttle from config.json's lowest steady speed.
+    match stand.motor.speed(target, &stand.parameters, stand.config.lowest_steady_rpm()) {
         Ok(()) => lines::ok("speed", &format!("rpm={target:.0}")),
         Err((code, text)) => lines::error("speed", code, &text),
     }

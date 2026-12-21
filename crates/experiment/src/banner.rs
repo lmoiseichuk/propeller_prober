@@ -217,6 +217,7 @@ fn arming_answer(code: &str) -> String {
 fn speed_answer(code: &str) -> String {
     match code {
         "no_pole_pairs" => "pole_pairs is not set".to_string(),
+        "no_lowest_steady" => "motor.lowest_steady_rpm is not set".to_string(),
         "no_speed_cap" => "the speed cap is not set".to_string(),
         "above_speed_cap" => "the target is above the speed cap".to_string(),
         "not_armed" => "the ESC was not armed".to_string(),

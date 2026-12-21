@@ -2032,7 +2032,10 @@ impl Run {
         match self.plant.as_mut() {
             Some(plant) => plant.speed(target_rpm),
             None => {
-                if let Err((code, text)) = live.motor.speed(target_rpm) {
+                // From rest the motor spins up first, toward the lower of the target and
+                // config.json's lowest steady speed: each leg's first point, after its zero, and
+                // the first after a Retry.
+                if let Err((code, text)) = live.motor.speed(target_rpm, live.config.lowest_steady_rpm()) {
                     self.speed_failed = Some(Refusal { code, text });
                 }
             }

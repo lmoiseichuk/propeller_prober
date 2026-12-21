@@ -36,6 +36,25 @@
 //! handle has no other arming that succeeds while the sequencer's
 //! `REAL_RUNS` is off ([`RunControl::arm_turning`] refuses), and no speed
 //! above zero for an arming it did not make turning.
+//!
+//! ## The speed loop, and its spin-up from rest
+//!
+//! **The loop does not start the motor** (doc/protocol.md, "States"): its
+//! throttle climbs from 1 with the set point's ramp, and a throttle that keeps
+//! moving through AM32's open-loop start loses the motor. So `speed` from the
+//! open loop with the motor at rest, or below config.json's
+//! `motor.lowest_steady_rpm`, starts a spin-up first: one throttle,
+//! `feed_forward` × the lower of that speed and the target, held until the ESC
+//! reports a speed held, then the loop takes over from that speed with no
+//! bump; not held in 2 s, a `no_rotation` stop. The spin-up and the loop --
+//! its ramps, its PI, when its integral may grow -- are crates/experiment's
+//! speed_loop.rs, a [`SpeedLoop`] kept here, tested on the desktop with the
+//! bench's starts. What stays here has no host test, only the build:
+//! `speed` entering it from the open loop with the speed of the latest reply,
+//! each pass handing it that speed and sending the throttle it answers or
+//! stopping the motor, and every stop, arming, `throttle` and `speed rpm=0`
+//! setting it off. Every stop acts through the spin-up as through the loop:
+//! the limits are judged first in each pass.
 
 use core::sync::atomic::Ordering;
 
@@ -44,6 +63,8 @@ use core::sync::atomic::Ordering;
 // watch (console.rs) and an experiment's guard, and tested on the desktop. `self` in the braces
 // brings in the module's own name too, so that its items read `supply::floor_mv` here.
 use experiment::supply::{self, matching_setting};
+// The speed loop and its spin-up from rest, crates/experiment's speed_loop.rs.
+use experiment::speed_loop::{LoopParameters, SpeedLoop, Step};
 use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
@@ -206,10 +227,12 @@ pub struct Motor {
     /// through `set_throttle`, which holds it at 0 in a dry run; read it with
     /// [`Motor::throttle`].
     throttle: u16,
-    /// The speed loop's target and its ramped set point, in RPM.
+    /// The speed loop's target, in RPM.
     pub target_rpm: f32,
-    pub set_point_rpm: f32,
-    integral: f32,
+    /// **The speed loop**: its ramped set point, its integral, and the spin-up
+    /// from rest while there is one (crates/experiment's speed_loop.rs). Off
+    /// from every arming, stop, `throttle` and `speed rpm=0`.
+    speed_loop: SpeedLoop,
     /// **The supply's voltage held at rest**, in mV: at zero throttle, the
     /// second's mean once the means have stayed within 2 % of the one that
     /// began them for a second, kept while they stay so. `None` before the
@@ -295,8 +318,7 @@ impl Motor {
             control: Control::Manual,
             throttle: 0,
             target_rpm: 0.0,
-            set_point_rpm: 0.0,
-            integral: 0.0,
+            speed_loop: SpeedLoop::off(),
             rest_mv: None,
             supply_setting_v: None,
             inspection_needed: false,
@@ -444,8 +466,7 @@ impl Motor {
         self.set_throttle(0);
         self.control = Control::Manual;
         self.target_rpm = 0.0;
-        self.set_point_rpm = 0.0;
-        self.integral = 0.0;
+        self.speed_loop = SpeedLoop::off();
         self.runaway = false;
         self.clear_holds();
         // The last session's speed is not this one's.
@@ -469,6 +490,7 @@ impl Motor {
         }
         self.set_throttle(0);
         self.control = Control::Manual;
+        self.speed_loop = SpeedLoop::off();
         self.arming_pause_until_us = None;
         self.state = State::Idle;
         // Idle, no frames: nobody's arming any more. Last, after the throttle
@@ -499,6 +521,7 @@ impl Motor {
         }
         self.control = Control::Manual;
         self.target_rpm = 0.0;
+        self.speed_loop = SpeedLoop::off();
         self.set_throttle(value);
         self.state = match value {
             0 => State::Armed,
@@ -507,8 +530,12 @@ impl Motor {
         Ok(())
     }
 
-    /// `speed rpm=<target>`: the speed loop's target, through the ramps.
-    pub fn speed(&mut self, target: f32, parameters: &Parameters) -> Result<(), (&'static str, String)> {
+    /// `speed rpm=<target>`: the speed loop's target, through the ramps; from
+    /// the open loop, with the motor at rest or below `lowest_steady_rpm`,
+    /// config.json's `motor.lowest_steady_rpm`, after a spin-up (the module's
+    /// comment). A target above zero is refused while config.json holds no
+    /// lowest steady speed, which the spin-up aims at.
+    pub fn speed(&mut self, target: f32, parameters: &Parameters, lowest_steady_rpm: Option<f32>) -> Result<(), (&'static str, String)> {
         if !target.is_finite() {
             return Err(("bad_argument", "the target is not a number".to_string()));
         }
@@ -516,9 +543,9 @@ impl Motor {
         if self.zero_only() && target > 0.0 {
             return Err(("zero_only", "a dry run armed the ESC at zero throttle only: no speed above 0 until it is disarmed".to_string()));
         }
-        if parameters.pole_pairs.is_none() {
+        let Some(pole_pairs) = parameters.pole_pairs else {
             return Err(("no_pole_pairs", "set pole_pairs first (bringup.md, The pole count)".to_string()));
-        }
+        };
         if parameters.speed_cap_rpm == 0 {
             return Err(("no_speed_cap", "set speed_cap_rpm first".to_string()));
         }
@@ -533,17 +560,22 @@ impl Motor {
         if target <= 0.0 {
             // Zero at once: the motor coasts, still armed.
             self.target_rpm = 0.0;
-            self.set_point_rpm = 0.0;
-            self.integral = 0.0;
+            self.speed_loop = SpeedLoop::off();
             self.control = Control::Manual;
             self.set_throttle(0);
             self.state = State::Armed;
             return Ok(());
         }
+        let Some(lowest_steady_rpm) = lowest_steady_rpm else {
+            return Err(("no_lowest_steady", "set config.json's motor.lowest_steady_rpm first (bringup.md, The pole count)".to_string()));
+        };
         if self.control != Control::Speed {
-            // From the open loop: the set point starts at the speed the motor has.
-            self.set_point_rpm = Motor::rpm(parameters).unwrap_or(0.0);
-            self.integral = 0.0;
+            // From the open loop -- after arming, `speed rpm=0` or `throttle`:
+            // the loop at the motor's speed, or a spin-up first, as the crate's
+            // rule decides from the latest fresh reply. Under speed control
+            // already, a new target changes the target alone, a spin-up
+            // under way included.
+            self.speed_loop = SpeedLoop::from_open_loop(Motor::rpm(parameters), target, lowest_steady_rpm, pole_pairs, parameters.speed_cap_rpm);
         }
         self.control = Control::Speed;
         self.target_rpm = target;
@@ -571,8 +603,7 @@ impl Motor {
         self.set_throttle(0);
         self.control = Control::Manual;
         self.target_rpm = 0.0;
-        self.set_point_rpm = 0.0;
-        self.integral = 0.0;
+        self.speed_loop = SpeedLoop::off();
         self.throttle_limited = false;
         self.clear_holds();
         self.arming_pause_until_us = None;
@@ -730,9 +761,11 @@ impl Motor {
 
         self.limits(parameters, inputs, now, now_ms);
 
-        // The speed loop.
+        // The speed loop, its spin-up from rest first while there is one. Run
+        // after the limits, so that a stop in this pass leaves the throttle
+        // at zero: a stop sets the control to manual.
         if self.control == Control::Speed && self.state == State::Run {
-            self.speed_loop(parameters, elapsed_s);
+            self.speed_loop_pass(parameters, now, elapsed_s);
         }
 
         // After a stop: the coast checked once, 0.5 s on.
@@ -997,32 +1030,35 @@ impl Motor {
         }
     }
 
-    /// The speed loop: the set point ramps to the target, and the throttle is
-    /// its feed-forward plus a PI on the speed's error, held to the ceiling.
-    fn speed_loop(&mut self, parameters: &Parameters, elapsed_s: f32) {
-        let step_up = parameters.ramp_up_rpm_per_s * elapsed_s;
-        let step_down = parameters.ramp_down_rpm_per_s * elapsed_s;
-        self.set_point_rpm = match self.target_rpm > self.set_point_rpm {
-            true => (self.set_point_rpm + step_up).min(self.target_rpm),
-            false => (self.set_point_rpm - step_down).max(self.target_rpm),
+    /// **The speed loop's pass** (crates/experiment's speed_loop.rs): the
+    /// spin-up's while there is one, then the ramps and the PI. It answers a
+    /// throttle, sent here with its `throttle_limited` flag; nothing, with no
+    /// fresh reply, the throttle staying where it was; or, from a spin-up that
+    /// held no speed in 2 s, a `no_rotation` stop, its value the ms waited --
+    /// a motor that did not start.
+    fn speed_loop_pass(&mut self, parameters: &Parameters, now: i64, elapsed_s: f32) {
+        let loop_parameters = LoopParameters {
+            feed_forward: parameters.feed_forward,
+            kp: parameters.kp,
+            ki: parameters.ki,
+            ramp_up_rpm_per_s: parameters.ramp_up_rpm_per_s,
+            ramp_down_rpm_per_s: parameters.ramp_down_rpm_per_s,
+            throttle_max: parameters.throttle_max,
         };
-        // An unknown speed (no reply for 100 ms) is not zero: the throttle
-        // stays where it was, and esc_silent decides about the silence.
-        let Some(rpm) = Motor::rpm(parameters) else {
-            return;
-        };
-        let error = self.set_point_rpm - rpm;
-        let wanted = parameters.feed_forward * self.set_point_rpm + parameters.kp * error + self.integral;
-        let ceiling = parameters.throttle_max as f32;
-        self.throttle_limited = wanted >= ceiling;
-        // The integral is held while the throttle is at a limit.
-        if wanted > 1.0 && wanted < ceiling {
-            self.integral += parameters.ki * error * elapsed_s;
+        let step = self.speed_loop.pass(now, Motor::rpm(parameters), elapsed_s, self.target_rpm, &loop_parameters);
+        match step {
+            Step::Throttle { throttle, limited } => {
+                self.throttle_limited = limited;
+                self.set_throttle(throttle);
+            }
+            Step::Keep => {}
+            Step::GiveUp { waited_ms } => self.stop(StopReason::NoRotation, &waited_ms.to_string(), now),
         }
-        // `clamp` panics when its low end is above its high end; the ceiling
-        // is at least 1 (`ceiling`), and `max` makes sure.
-        let throttle = wanted.clamp(1.0, ceiling.max(1.0)).round() as u16;
-        self.set_throttle(throttle);
+    }
+
+    /// The speed loop's ramped set point, in RPM: 0 while the motor spins up.
+    pub fn set_point_rpm(&self) -> f32 {
+        self.speed_loop.set_point_rpm()
     }
 }
 
@@ -1099,14 +1135,16 @@ impl<'a> RunControl<'a> {
         armed
     }
 
-    /// **A speed**, the speed loop's target through the ramps; 0 is zero throttle, and the motor
-    /// coasts. A target above zero only to an experiment's turning arming: a dry run's speeds go
-    /// to the simulated motor, never here, and one that came here all the same is refused.
-    pub fn speed(&mut self, target_rpm: f32) -> Result<(), Refused> {
+    /// **A speed**, the speed loop's target through the ramps, from rest after a spin-up toward
+    /// the lower of the target and `lowest_steady_rpm`, config.json's `motor.lowest_steady_rpm`;
+    /// 0 is zero throttle, and the motor coasts. A target above zero only to an experiment's
+    /// turning arming: a dry run's speeds go to the simulated motor, never here, and one that
+    /// came here all the same is refused.
+    pub fn speed(&mut self, target_rpm: f32, lowest_steady_rpm: Option<f32>) -> Result<(), Refused> {
         if target_rpm > 0.0 && self.motor.armed_by != ArmedBy::Experiment {
             return Err(("zero_only", "this ESC was not armed to turn the motor: no speed above 0".to_string()));
         }
-        self.motor.speed(target_rpm, self.parameters)
+        self.motor.speed(target_rpm, self.parameters, lowest_steady_rpm)
     }
 
     /// **A stop the experiment decided** -- a rule of the watch, `trip`, a client's stop before
@@ -1148,7 +1186,7 @@ impl<'a> RunControl<'a> {
     }
 
     pub fn set_point_rpm(&self) -> f32 {
-        self.motor.set_point_rpm
+        self.motor.set_point_rpm()
     }
 
     pub fn throttle_limited(&self) -> bool {

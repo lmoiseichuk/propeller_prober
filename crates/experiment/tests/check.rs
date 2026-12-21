@@ -400,12 +400,35 @@ fn a_start_below_the_lowest_steady_speed_is_warned() {
         ..a_good_bench()
     };
     assert_eq!(found(&check_on(&example, &just_steady)), vec![]);
+}
 
+/// **No lowest steady speed is refused in a real run, and a note in a dry run**: the speed loop's
+/// spin-up starts the motor from rest toward it, and the board refuses `speed` without it, so a
+/// run would arm, zero, and stop at its first point; a dry run's speed is simulated, and it is
+/// waived there, as `pole_pairs` is.
+#[test]
+fn no_lowest_steady_speed_is_refused_in_a_real_run() {
     let not_measured = Board {
         lowest_steady_rpm: None,
         ..a_good_bench()
     };
-    assert_eq!(found(&check_on(&example, &not_measured)), vec![]);
+    let checked = check_on(&fixtures::the_100_mm_example(), &not_measured);
+    assert_eq!(found(&checked), vec![(Level::Refusal, "no_lowest_steady")]);
+    assert_eq!(
+        text_of(&checked, "no_lowest_steady"),
+        "motor.lowest_steady_rpm is not set, and the motor's start from rest needs it"
+    );
+    assert_eq!(checked.refusals(), 1);
+
+    let dry = the_example_with(&[("dry_run", "yes")]);
+    let checked = check_on(&dry, &not_measured);
+    assert_eq!(found(&checked), vec![(Level::Note, "no_lowest_steady")]);
+    assert_eq!(
+        text_of(&checked, "no_lowest_steady"),
+        "motor.lowest_steady_rpm is not set, and the motor's start from rest needs it: waived in \
+         a dry run, whose speed is simulated"
+    );
+    assert_eq!(checked.refusals(), 0);
 }
 
 /// **A point near a mode of the stand**: a mode at 200 Hz meets the example's 3,000 RPM at its

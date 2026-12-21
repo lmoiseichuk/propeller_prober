@@ -28,6 +28,7 @@
 //! | [`check`] | the findings: refusals, warnings and notes, from the draft and the board; the setup page's limits and the thrusts at which the range rule and the force stop act; a base's conditions from its config.json, set beside today's, and the codes in which two experiments' differ | Points, the findings table; The base |
 //! | [`settle`] | the settle test: the 0.5 s mean within ±0.5 % for 2 s, or 15 s | Steps |
 //! | [`turning`] | the range rule, the power rule's soft limit (also from `f64` numbers, as config.json's text gives them), two unsettled points | The range rule; The supply |
+//! | [`speed_loop`] | the speed loop that motor.rs runs: its spin-up from rest -- one throttle toward the lower of the lowest steady speed and the target, the band and the 0.1 s that hand the motor to the loop with no bump, the timeout -- then the ramps and the PI, and when the integral may grow | States; Limits, `no_rotation`; Parameters |
 //! | [`supply`] | the supply from the voltage the INA226 measures: the stand's range and an arming's limits from the voltage at rest, its speed cap and throttle ceiling, the charger's current from its table, the settings as the trigger's guide and a voltage's label, the watch on the trigger's switches that puts their map on the screen, and the guard that ends an experiment when the supply moves from its voltage | The supply; The screen |
 //! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
 //! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
@@ -84,6 +85,7 @@ pub mod record;
 pub mod results;
 pub mod sequence;
 pub mod settle;
+pub mod speed_loop;
 pub mod strength;
 pub mod supply;
 pub mod turning;

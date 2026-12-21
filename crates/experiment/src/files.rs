@@ -670,7 +670,9 @@ fn telemetry_column(name: &str) -> Option<&'static str> {
         "time_us" => "when the line closed",
         "state" => "the motor's state: idle, arming, armed, run or stopped",
         "target_rpm" => "the speed loop's target, in RPM, whole; empty while the loop is off",
-        "set_point_rpm" => "the target through the ramps, in RPM, whole",
+        "set_point_rpm" => {
+            "the target through the ramps, in RPM, whole; 0 while the motor spins up from rest"
+        }
         "throttle" => "the throttle, in DShot steps from 0 to 1999",
         "good_replies" => "the ESC's good replies in the line's period",
         "bad_replies" => "its failed replies in the period",

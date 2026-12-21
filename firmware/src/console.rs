@@ -1241,7 +1241,9 @@ impl Stand {
     /// `heartbeat_usb_ms` without a line; in an experiment the last live
     /// client's, judged here every [`CLIENTS_EVERY_US`] while its run goes on
     /// -- not while it waits after a stop, nor once it is over, when nothing
-    /// turns that a stop could stop.
+    /// turns that a stop could stop; but still after a card that failed has
+    /// ended a run, while its motor comes down to the start (the sequencer's
+    /// `heartbeat_judged`).
     ///
     /// **A client is live** while it shows a sign of life within its
     /// liveness timeout (the Liveness row): the USB console a line within

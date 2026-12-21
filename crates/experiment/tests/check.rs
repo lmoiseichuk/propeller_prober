@@ -107,7 +107,7 @@ fn text_of(checked: &Checked, code: &str) -> String {
 // --- a clean check ------------------------------------------------------------------------------
 
 /// **The example on a good bench has no finding**, and its reply gives the plan's figures: 12 and
-/// 11 points, 7 minutes (7.0), 113 MB, the 3 g weighed.
+/// 11 points, 7 minutes (7.2), 113 MB, the 3 g weighed.
 #[test]
 fn the_example_on_a_good_bench_has_no_finding() {
     let checked = check_on(&fixtures::the_100_mm_example(), &a_good_bench());

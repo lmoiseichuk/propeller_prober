@@ -666,8 +666,9 @@ impl Sequencer {
     /// experiment, the last live client lost): while it runs, not while it waits after a stop or
     /// once it is over, when nothing turns that a stop would stop (console.rs, `heartbeat`), and
     /// not in the silence after, where the ESC is disarmed and nothing is left to arm: a browser
-    /// closed after the last dwell stops nothing. The step machine says which (its own
-    /// `heartbeat_judged`).
+    /// closed after the last dwell stops nothing. One end is judged all the same: a card that
+    /// failed at speed, whose run has ended but still drives its motor down to the start, which a
+    /// lost client then stops at once. The step machine says which (its own `heartbeat_judged`).
     pub fn heartbeat_judged(&self) -> bool {
         match &self.run {
             Some(run) => run.ended.is_none() && run.sequence.heartbeat_judged(),
@@ -1618,7 +1619,9 @@ impl Sequencer {
 
     /// **`experiment end`**: ends the experiment at once (protocol.md), from waiting after a
     /// stop or while it runs -- then a client's stop first, the motor coasting before its
-    /// disarming (the crate's `end`). Its orders are carried out at the next pass.
+    /// disarming (the crate's `end`). Ended by a card that failed, with the motor still coming
+    /// down to the start, it is that client's stop alone; otherwise over, refused. Its orders are
+    /// carried out at the next pass.
     fn end(&mut self, arguments: &str, context: &Context) {
         if !arguments.is_empty() {
             refuse("end", "syntax", "experiment end");
@@ -2294,7 +2297,8 @@ impl Run {
     /// **Whether the run is over**: the step machine done or ended, its last writes ordered --
     /// config.json, the rows, the marker, the report after it in [`Run::close`] -- and the motor
     /// disarmed, which after End, a card's failure or the supply's end waits for a turning motor
-    /// to coast to 0. Then its files are closed.
+    /// to coast to 0 -- after a card's failure at speed, to come down to the run's start under the
+    /// loop first. Then its files are closed.
     fn over(&mut self, now_us: i64, live: &Live, journal: &mut Journal) {
         if self.ended.is_some() {
             return;
@@ -2790,6 +2794,7 @@ fn run_parameters(parameters: &Parameters, config: &Config) -> RunParameters {
         microphones,
         watch_thrust_percent: parameters.watch_thrust_percent,
         watch_power_percent: parameters.watch_power_percent,
+        watch_power_floor_w: parameters.watch_power_floor_w,
         watch_sound_db: parameters.watch_sound_db,
         watch_sound_ms: parameters.watch_sound_ms,
         watch_speed_percent: parameters.watch_speed_percent,

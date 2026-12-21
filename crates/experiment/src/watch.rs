@@ -8,7 +8,7 @@
 //! | Rule | Compares | Default | Must hold for |
 //! |---|---|---|---|
 //! | `watch_thrust` | each thrust sample with the dwell's median; off in a baseline | ±15 % | two samples |
-//! | `watch_power` | each INA226 result of V × I with the dwell's median | ±12 % | two results |
+//! | `watch_power` | each INA226 result of V × I with the dwell's median | ±12 % and at least 1 W | two results |
 //! | `watch_sound` | each microphone's A-weighted level in 50 ms blocks with its median | +10 dB at two microphones, or at the only one kept | 200 ms |
 //! | `watch_speed` | the speed with its set point | ±5 % and at least 150 RPM | 50 ms |
 //!
@@ -28,10 +28,18 @@
 //! - **The reference** is the median of the samples before the new one: the seed and the dwell's
 //!   so far, so a sample does not pull its own reference. The speed's is the set point instead,
 //!   or at an unsettled point the seed's median, fixed when the dwell begins.
-//! - **The band** is the half-width about the reference: the rule's own (15 % of the median, 12 %,
-//!   10 dB, 5 % of the set point and at least 150 RPM), widened to six robust standard deviations
-//!   of the samples when they scatter more. Thrust, power and speed are watched both ways; sound
-//!   only upwards, as a rattle raises a level. A sample *on* the edge is inside.
+//! - **The band** is the half-width about the reference: the rule's own (15 % of the median, 12 %
+//!   and at least `watch_power_floor_w`, 10 dB, 5 % of the set point and at least 150 RPM),
+//!   widened to six robust standard deviations of the samples when they scatter more. Thrust,
+//!   power and speed are watched both ways; sound only upwards, as a rattle raises a level. A
+//!   sample *on* the edge is inside.
+//! - **Power's floor**, `watch_power_floor_w`, 1 W by default: the motor alone draws 0.6 W at
+//!   2,200 RPM and 3.9 W at 22,000 at 9 V, where 12 % is 0.07 to 0.5 W, and the INA226's results
+//!   of its current scatter about that much -- single results up to 0.32 W from the median on the
+//!   bench, and two running 0.22 W above it at 5,200 RPM and 0.61 W (+27 %) at 12,700 in a
+//!   baseline and its retry, each a stop on 12 % alone. An excursion must pass both the
+//!   percentage and the floor, so that the band is 12 % from 8.3 W up, where a propeller's upper
+//!   points draw, and 1 W below; 0 leaves the percentage alone.
 //! - **The excursion** is a sample's distance from its reference, signed: as a share of the band
 //!   for points.csv and the status line (1.0 is the edge), and as the stop line's value, in % of
 //!   the reference or in dB.
@@ -226,13 +234,15 @@ impl Series {
         self.largest_share = None;
     }
 
-    /// **Thrust and power**: against the running median, a band of `percent` of it. The sample
-    /// joins the values after it is judged.
+    /// **Thrust and power**: against the running median, a band of `percent` of it and at least
+    /// `floor`, in the sample's own unit -- power's `watch_power_floor_w`, none for thrust. The
+    /// sample joins the values after it is judged.
     fn judge_relative(
         &mut self,
         scratch: &mut Vec<f64>,
         value: f64,
         percent: f64,
+        floor: f64,
     ) -> Option<Judged> {
         let statistics = statistics(&self.values, scratch);
         self.values.push(value as f32);
@@ -244,8 +254,10 @@ impl Series {
         if median == 0.0 {
             return None;
         }
-        // Multiplied before it is divided, so that 15 % of 50 g is exactly 7.5 g.
-        let band = wider(percent * median.abs() / 100.0, robust_floor(deviation));
+        // Multiplied before it is divided, so that 15 % of 50 g is exactly 7.5 g. The floor
+        // widens it as the speed rule's 150 RPM does: an excursion fires only past both.
+        let own_band = wider(percent * median.abs() / 100.0, floor);
+        let band = wider(own_band, robust_floor(deviation));
         let difference = value - median;
         Some(Judged {
             share: difference / band,
@@ -568,9 +580,10 @@ impl Watch {
                 let percent = self.parameters.watch_thrust_percent as f64;
                 // `self.thrust` and `self.scratch` are two fields of `self`, so the method may
                 // borrow one mutably as its receiver and the other as its argument.
+                // Thrust has no floor: 0 g leaves its percentage alone.
                 let judged = self
                     .thrust
-                    .judge_relative(&mut self.scratch, thrust_g, percent);
+                    .judge_relative(&mut self.scratch, thrust_g, percent, 0.0);
                 let fired = self
                     .thrust
                     .counted(WatchRule::Thrust, judged, time_us, THRUST_SAMPLES);
@@ -593,9 +606,10 @@ impl Watch {
             Stage::Armed { since_us } if time_us < since_us => None,
             Stage::Armed { .. } => {
                 let percent = self.parameters.watch_power_percent as f64;
-                let judged = self
-                    .power
-                    .judge_relative(&mut self.scratch, power_w, percent);
+                let floor_w = self.parameters.watch_power_floor_w as f64;
+                let judged =
+                    self.power
+                        .judge_relative(&mut self.scratch, power_w, percent, floor_w);
                 let fired = self
                     .power
                     .counted(WatchRule::Power, judged, time_us, POWER_RESULTS);

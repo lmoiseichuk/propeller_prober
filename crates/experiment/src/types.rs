@@ -1137,6 +1137,9 @@ pub struct RunParameters {
     pub microphones: Vec<Microphone>,
     pub watch_thrust_percent: f32,
     pub watch_power_percent: f32,
+    /// **The power rule's floor**, in W: an excursion must pass it as well as the percentage, so
+    /// that the motor alone's few watts are not stopped on the INA226's scatter.
+    pub watch_power_floor_w: f32,
     pub watch_sound_db: f32,
     pub watch_sound_ms: u32,
     pub watch_speed_percent: f32,
@@ -1177,6 +1180,7 @@ impl Default for RunParameters {
             microphones,
             watch_thrust_percent: 15.0,
             watch_power_percent: 12.0,
+            watch_power_floor_w: 1.0,
             watch_sound_db: 10.0,
             watch_sound_ms: 200,
             watch_speed_percent: 5.0,

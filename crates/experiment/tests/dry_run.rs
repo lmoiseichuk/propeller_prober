@@ -1369,6 +1369,45 @@ fn a_dry_run_ends_in_a_dwell_when_the_switches_turn_down() {
     assert!(board.sequence.stops().is_empty());
 }
 
+/// **The switches turned down in a dry run's turn, while it comes down, end it with speed 0 at
+/// once**: the end the supply makes is no stop the run plans, so the simulated motor is not
+/// brought down to the start first. Up from 3,000 to 9,000 RPM, the turn's slow-down takes 6 s at
+/// the default 1,000 RPM/s; the supply moved early in it ends the run within two seconds, the set
+/// point still well above the start, with the one speed 0 of the run in the pass that ends it;
+/// the ESC disarmed once the motor has read 0 for 3 s, no stop.
+#[test]
+fn a_dry_run_ended_by_the_supply_in_a_turns_slow_down_gives_speed_0_at_once() {
+    let mut setup = short_dry_run();
+    setup.points.top_rpm = 9000.0;
+    setup.points.step_up_rpm = 6000.0;
+    let mut board = Board::new(setup, false);
+    // In the turn's slow-down: the phase `turn` with the set point still above the start.
+    let coming_down =
+        |board: &Board| board.phase() == Some(Phase::Turn) && board.plant.set_point_rpm() > 8000.0;
+    assert!(board.run_until(10 * 60 * SECOND_US, coming_down));
+    assert_eq!(board.ordered(is_speed_zero), 0);
+    let switched_us = board.now_us;
+    board.supply_mv = Some(5_020.0);
+    let ended = |board: &Board| board.sequence.state() == ExperimentState::Ended;
+    assert!(board.run_until(3 * SECOND_US, ended));
+    assert!(
+        board.now_us - switched_us <= 2 * SECOND_US + PASS_US,
+        "{}",
+        board.now_us
+    );
+    // Speed 0 in the pass the run ended, the simulated motor cut from well above the start.
+    assert_eq!(board.ordered(is_speed_zero), 1);
+    assert!(
+        board.plant.speed_rpm() > 5000.0,
+        "{}",
+        board.plant.speed_rpm()
+    );
+    board.run_to_the_end();
+    assert_eq!(board.ordered(is_speed_zero), 1);
+    assert_eq!(board.ordered(is_disarm), 1);
+    assert!(board.sequence.stops().is_empty());
+}
+
 /// Whether an order is speed 0.
 fn is_speed_zero(order: &Order) -> bool {
     match order {

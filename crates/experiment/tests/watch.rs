@@ -5,7 +5,9 @@
 //! six robust standard deviations; a 48 % thrust drop over two samples fires with its signed
 //! excursion and one sample does not; sound 10 dB up for 200 ms at two of three microphones fires,
 //! at one of three does not, at the only one kept does; speed 5 % and at least 150 RPM off its set
-//! point for 50 ms, and at an unsettled point off the settle's median instead; the seed from the
+//! point for 50 ms, and at an unsettled point off the settle's median instead; power 12 % and at
+//! least its floor, 1 W, so that the motor alone's scatter stops nothing, the band the larger of
+//! the two either side of 8.3 W; the seed from the
 //! settle's last 2 s; thrust off in a baseline and a threshold of 0 off; each rule's largest
 //! excursion as a share of its band, and the nearest rule.
 //!
@@ -299,6 +301,135 @@ fn power_twelve_percent_off_for_two_results_fires() {
         fired.excursion
     );
     assert_eq!(fired.over_us, 136_000);
+}
+
+/// **Power's floor, 1 W: the motor alone's scatter stops nothing**. At 2 W, a baseline's level,
+/// two results 0.6 W up -- +30 %, as the bench's +27 % at 2.28 W, which stopped a baseline on
+/// 12 % alone -- are inside: 0.6 W of a 1 W band, +0.6 as points.csv and the status line give
+/// it. Two results 1.1 W up, past both the floor and 12 %, fire with their +55 %.
+#[test]
+fn power_s_floor_lets_the_motor_alone_s_scatter_pass() {
+    assert_eq!(fixtures::calibrated().watch_power_floor_w, 1.0);
+    let mut watch = settling(&fixtures::calibrated(), Kind::Baseline);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 2.0);
+    watch.arm(DWELL_US, 12_700.0, true);
+    assert_eq!(watch.power(DWELL_US + 68_000, 2.6), None);
+    assert_eq!(watch.power(DWELL_US + 136_000, 2.6), None);
+    assert!(about(watch.excursions().power, 0.6));
+    let nearest = watch.nearest().expect("armed, with a power share");
+    assert_eq!(nearest.rule, WatchRule::Power);
+    assert!(about(Some(nearest.percent), 60.0));
+    // On the floor's edge: inside, as on the percentage's.
+    assert_eq!(watch.power(DWELL_US + 204_000, 3.0), None);
+    assert_eq!(watch.power(DWELL_US + 272_000, 3.1), None);
+    let fired = watch
+        .power(DWELL_US + 340_000, 3.1)
+        .expect("two results past 1 W and 12 %");
+    assert_eq!(fired.rule, WatchRule::Power);
+    assert!((fired.excursion - 55.0).abs() < 1e-3, "{}", fired.excursion);
+}
+
+/// **Both the floor and the percentage must be passed**: at 4 W, 0.9 W is 22.5 %, past 12 % but
+/// not past 1 W, and fires nothing; 1.05 W, past both, fires. At 10 W, 12 % is 1.2 W and the
+/// floor no longer counts: 1.1 W, past the floor but 11 %, fires nothing, as it did before.
+#[test]
+fn power_needs_both_its_floor_and_its_percentage_passed() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 4.0);
+    watch.arm(DWELL_US, 6_000.0, true);
+    assert_eq!(watch.power(DWELL_US + 68_000, 4.9), None);
+    assert_eq!(watch.power(DWELL_US + 136_000, 4.9), None);
+    assert_eq!(watch.power(DWELL_US + 204_000, 5.05), None);
+    let fired = watch
+        .power(DWELL_US + 272_000, 5.05)
+        .expect("two results past 1 W and 12 %");
+    assert!(
+        (fired.excursion - 26.25).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
+
+    let mut above_the_floor = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(
+        &mut above_the_floor,
+        SETTLE_US + INA226_PERIOD_US,
+        DWELL_US,
+        10.0,
+    );
+    above_the_floor.arm(DWELL_US, 13_000.0, true);
+    power_steady(
+        &mut above_the_floor,
+        DWELL_US + 68_000,
+        DWELL_US + 680_000,
+        11.1,
+    );
+    assert!(about(above_the_floor.excursions().power, 1.1 / 1.2));
+}
+
+/// **The band is the larger of the floor and the percentage, right up to where they cross**, at
+/// 8.3 W: at 6 W, 12 % is 0.72 W, under the 1 W floor, so two results 0.9 W up (+15 %) fire
+/// nothing; at 9 W, 12 % is 1.08 W, over it, so two results 1.05 W up (+11.7 %) fire nothing
+/// either, and two 1.2 W up (+13.3 %) fire.
+#[test]
+fn power_s_band_is_the_larger_of_its_floor_and_its_percentage() {
+    let mut below = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut below, SETTLE_US + INA226_PERIOD_US, DWELL_US, 6.0);
+    below.arm(DWELL_US, 9_000.0, true);
+    assert_eq!(below.power(DWELL_US + 68_000, 6.9), None);
+    assert_eq!(below.power(DWELL_US + 136_000, 6.9), None);
+    assert!(about(below.excursions().power, 0.9));
+
+    let mut above = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut above, SETTLE_US + INA226_PERIOD_US, DWELL_US, 9.0);
+    above.arm(DWELL_US, 12_000.0, true);
+    assert_eq!(above.power(DWELL_US + 68_000, 10.05), None);
+    assert_eq!(above.power(DWELL_US + 136_000, 10.05), None);
+    assert_eq!(above.power(DWELL_US + 204_000, 10.2), None);
+    let fired = above
+        .power(DWELL_US + 272_000, 10.2)
+        .expect("two results past 12 % of 9 W");
+    assert_eq!(fired.rule, WatchRule::Power);
+}
+
+/// **A floor of 0 leaves the percentage alone**: the baseline's stop comes back, 0.6 W at 2 W
+/// firing at +30 %, as the 12 % band alone judged it.
+#[test]
+fn a_power_floor_of_0_leaves_the_percentage_alone() {
+    let parameters = RunParameters {
+        watch_power_floor_w: 0.0,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Baseline);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 2.0);
+    watch.arm(DWELL_US, 12_700.0, true);
+    assert_eq!(watch.power(DWELL_US + 68_000, 2.6), None);
+    let fired = watch
+        .power(DWELL_US + 136_000, 2.6)
+        .expect("two results past 12 %");
+    assert!((fired.excursion - 30.0).abs() < 1e-3, "{}", fired.excursion);
+}
+
+/// **The floor is power's alone**: thrust keeps its 15 %, whatever `watch_power_floor_w` says --
+/// at 4 g, 1 g down is 25 %, past 0.6 g, and fires on the second sample.
+#[test]
+fn thrust_takes_no_floor() {
+    let parameters = RunParameters {
+        watch_power_floor_w: 5.0,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 4.0);
+    watch.arm(DWELL_US, 3_000.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 3.0), None);
+    let fired = watch
+        .thrust(DWELL_US + 200_000, 3.0)
+        .expect("two samples past 15 %");
+    assert_eq!(fired.rule, WatchRule::Thrust);
+    assert!(
+        (fired.excursion - -25.0).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
 }
 
 /// **Sound 10 dB up for 200 ms at two of three microphones fires.** The top and the plane both

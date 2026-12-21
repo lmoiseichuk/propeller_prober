@@ -161,7 +161,8 @@ layer strength over density, both typed at setup. What fails first:
   the push and the twist, not the cell ([the holder](stand.md#the-holder-the-cell-and-the-support)).
 - **The stops**: the big red STOP on every page and the Escape key, `stop` on the console, the
   board's [limits and watch](protocol.md#limits-the-watch-and-stops), and losing the last page or
-  console during a run; each zeroes the throttle and the motor coasts to a halt. After a stop by the
+  console during a run; each zeroes the throttle at once, and the motor coasts to a halt, or
+  brakes, with an ESC set as the bench's is ([a stop](protocol.md#a-stop)). After a stop by the
   watch or a limit, unplug the charger, inspect the propeller, and confirm the inspection at Retry.
 - **Speed.** A throttle ceiling set from the measured voltage holds the motor near the speed cap
   whatever the speed reading says, with an alarm above 9 V ([the supply](protocol.md#the-supply)).

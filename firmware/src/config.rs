@@ -86,7 +86,7 @@ pub const NAME: &str = "config.json";
 /// `counts_per_gram`, `empty_counts` and `moving_mass_g`, or a boot would load
 /// the calibration and then wipe it. [`Config::apply`] goes through this list
 /// in order, whatever order the file has.
-pub const KEPT: [&str; 31] = [
+pub const KEPT: [&str; 32] = [
     "pole_pairs",
     "shunt_milliohm",
     "throttle_margin",
@@ -114,6 +114,7 @@ pub const KEPT: [&str; 31] = [
     "microphones",
     "watch_thrust_percent",
     "watch_power_percent",
+    "watch_power_floor_w",
     "watch_sound_db",
     "watch_sound_ms",
     "watch_speed_percent",

@@ -90,7 +90,8 @@ motor.rs's voltage held at rest and the newest INA226 reading within 2 % of its 
 setting or not, else none, which the guard then learns; every pass it hands `Observed::supply`
 the supply's last second from
 readings.rs, and it judges the heartbeat while `Sequence::heartbeat_judged` holds, which it does
-not in the silence after.
+not in the silence after, and does after a card's failure while the ended run still brings its
+motor down to the start.
 
 **Retry by id** reads the interrupted experiment back with `json::read_experiment`, answers
 `inspection_needed` while `sequence::inspection_needed` holds for its `stops`, or
@@ -223,7 +224,7 @@ empty (`idle`, every value `None`). Fields, the line's keys in its order:
 | `Propeller` | `id: String` (`propeller=`), `diameter_mm: Option<f32>`, `blades: Option<u32>`, `mass_g: Option<f32>`, `material: String`, `layer_strength_mpa: Option<f32>`, `density_g_cm3: Option<f32>` |
 | `Setup` | `kind`, `direction: Direction`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool` |
 | `Microphone` | `position`, `offset_db: f32`: a position recorded and its swap-test offset |
-| `RunParameters` | the parameters' own names: `pole_pairs: Option<u32>`, `shunt_milliohm`, `throttle_margin`, `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms: u32`, `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` (`Option<f32>`), `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w`, `charger_current_ma: u32`, `telemetry_period_ms: u32`, `kv`, `microphones: Vec<Microphone>`, `watch_thrust_percent`, `watch_power_percent`, `watch_sound_db`, `watch_sound_ms: u32`, `watch_speed_percent`, `watch_speed_ms: u32` |
+| `RunParameters` | the parameters' own names: `pole_pairs: Option<u32>`, `shunt_milliohm`, `throttle_margin`, `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms: u32`, `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` (`Option<f32>`), `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w`, `charger_current_ma: u32`, `telemetry_period_ms: u32`, `kv`, `microphones: Vec<Microphone>`, `watch_thrust_percent`, `watch_power_percent`, `watch_power_floor_w`, `watch_sound_db`, `watch_sound_ms: u32`, `watch_speed_percent`, `watch_speed_ms: u32` |
 
 `RunParameters::default()` is protocol.md's table (pole pairs and calibration unset, the three
 microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_period_us()` and
@@ -328,10 +329,11 @@ the step is still the last up point; start equal to top; a down leg from a turne
 | `fn remaining_s(&Plan, points_to_come: u32, points_done: u32, elapsed_us: i64) -> u32` | the status line's `remaining_s` |
 
 Tests: the example's 111,811,200 bytes of WAV files, 25 recordings of 4,472,448 (111.8 MB,
-protocol.md's "112 MB"); its duration worked by hand from protocol.md's steps, 421.3 s or 7.0
-minutes, protocol.md's "about 7 minutes"; 112.7 MB with telemetry at 2 kB/s over that duration;
-fewer microphones, no vibration; the 64 MB margin; `remaining_s` from the mean time a point has
-taken.
+protocol.md's "112 MB"); its duration worked by hand from protocol.md's steps, each leg's end
+coming down to the start at `ramp_down_rpm_per_s` before its coast, 432.0 s or 7.2 minutes,
+protocol.md's "about 7 minutes"; a turn from 22,000 RPM to a 2,200 start, 19.8 s at 1,000 RPM/s;
+112.7 MB with telemetry at 2 kB/s over that duration; fewer microphones, no vibration; the 64 MB
+margin; `remaining_s` from the mean time a point has taken.
 
 ### src/strength.rs: the printed propeller's limit (readme.md, "Printed-propeller strength")
 
@@ -444,7 +446,10 @@ at each setting's voltage, 11.25, 20.25, 27, 33.75 and 36 W, and its two forms a
 Tests: the median and the median absolute deviation; the band never under six robust standard
 deviations; a 48 % thrust drop over two samples fires with its signed excursion, one sample does
 not; sound +10 dB for 200 ms at two of three microphones fires, at one of three does not, at the
-only one kept does; speed ±5 % and at least 150 RPM for 50 ms; seeding from the settle's last 2 s;
+only one kept does; speed ±5 % and at least 150 RPM for 50 ms; power ±12 % and at least
+`watch_power_floor_w`, 1 W: +30 % at a baseline's 2 W passes, both the floor and the percentage
+must be passed, the band the larger of the two either side of 8.3 W, and a floor of 0 leaves the
+percentage alone; seeding from the settle's last 2 s;
 thrust off in a baseline; the excursion as a share of the band, and the nearest rule.
 
 ### src/supply.rs (protocol.md, "The supply", "The screen", "After a stop or a reset")
@@ -573,9 +578,9 @@ silence after's wake as read.
 | `Sequence::new(Begin)` | the experiment begins: the silence, or Arming when resumed with a silence kept, or the silence after when every sweep was done, or done at once when that was kept too |
 | `pass(&Observed) -> Vec<Order>` | one step forward; **a voltage held a second at rest more than 10 % from the experiment's ends the run** in any step, waiting and the silence after included, as End does but with no stop of its own: the window in progress kept to its end and `aborted`, speed 0 when the motor may turn, `ended by the supply: <Moved::words>` (`ended by the supply in the silence after, every sweep run: ...` there) |
 | `retry(inspected: bool, now_us) -> Result<Vec<Order>, Refusal>` | `inspection_needed`, `busy` while the stopped recording is saved; `experiment_running` while running, `refused` once over; the silence first when none was kept |
-| `end(client: &str, now_us) -> Vec<Order>` | a client's stop first while running, then ended at once; the card held again before the writes; a turning motor disarmed once it has coasted to 0; in the silence after, `ended by <client> in the silence after, every sweep run` |
+| `end(client: &str, now_us) -> Vec<Order>` | a client's stop first while running, then ended at once; the card held again before the writes; a turning motor disarmed once it has coasted to 0; in the silence after, `ended by <client> in the silence after, every sweep run`; ended by a card with the motor still coming down to the start, the client's stop alone, the coast counted from it; otherwise over, no orders |
 | `trip(WatchRule, now_us) -> Result<Vec<Order>, Refusal>` | in a dwell, every consequence; `not_armed` otherwise |
-| `state()`, `config_state()`, `phase()`, `status(now_us) -> RunStatus`, `recording()`, `quiet()`, `progress()`, `stops() -> &[StopRecord]`, `microphones() -> &[Position]`, `banner()`, `weighed_mass_g() -> Option<f64>`, `setup() -> &Setup`, `id() -> &str`, `resumes_at() -> (u32, u32)`, `heartbeat_judged() -> bool`, `silence_dba() -> [Option<f64>; 3]`, `room() -> &[RoomNoise]`, `room_noise() -> RoomNoiseRecord`, `supply_voltage_mv() -> Option<f32>` | what the firmware reads back: config.json's `stops` (those `Begin` brought first), `microphones` (the positions still recorded), `weighed_mass_g`, `room_noise` and the experiment's voltage, `supply.voltage_mv`, among them; where a resumed run begins, for its `Resumption`: (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run, else its sweep and attempt; whether the heartbeat is judged, not in the silence after; the silence's levels and the room's comparison, once the silence after is kept |
+| `state()`, `config_state()`, `phase()`, `status(now_us) -> RunStatus`, `recording()`, `quiet()`, `progress()`, `stops() -> &[StopRecord]`, `microphones() -> &[Position]`, `banner()`, `weighed_mass_g() -> Option<f64>`, `setup() -> &Setup`, `id() -> &str`, `resumes_at() -> (u32, u32)`, `heartbeat_judged() -> bool`, `silence_dba() -> [Option<f64>; 3]`, `room() -> &[RoomNoise]`, `room_noise() -> RoomNoiseRecord`, `supply_voltage_mv() -> Option<f32>` | what the firmware reads back: config.json's `stops` (those `Begin` brought first), `microphones` (the positions still recorded), `weighed_mass_g`, `room_noise` and the experiment's voltage, `supply.voltage_mv`, among them; where a resumed run begins, for its `Resumption`: (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run, else its sweep and attempt; whether the heartbeat is judged, not in the silence after, but in a card's end while the motor comes down; the phase `turn` there too; the silence's levels and the room's comparison, once the silence after is kept |
 
 ### src/plant.rs (for the tests and the dry run)
 
@@ -600,7 +605,16 @@ silence after, every sweep run), `trip` (only in a dwell whose watch is armed: `
 silence, a settle, a dwell before its window starts or after it ends, while waiting and once over;
 in a dwell the stop naming the rule, recorded once, the dwell kept `aborted` and the inspection
 asked; in a dry run's dwell carried out a pass later, as the firmware defers it), the heartbeat
-(not judged in the silence after), a refused speed, a coast whose replies stop, the watch's
+(not judged in the silence after), a refused speed, a coast whose replies stop, every leg's end
+coming down to the run's start under the loop before its zero throttle -- the turn held while the
+set point is above the start, the zero after from the down leg's last point, a leg ending at the
+start cut at once, a card that fails at speed coming down too, in a dwell and in a leg's
+slow-down, its heartbeat judged, its phase `turn`, End there a client's stop and a limit there
+kept in the stops; a speed refused in a leg's slow-down making the run wait -- and no stop that is
+not planned coming down first (a limit, the heartbeat, the watch's power rule, a client's End, in
+a dwell and in a slow-down; the supply moved in a dry run's slow-down, speed 0 at once), with the
+whole runs' invariant that zero throttle is ordered only from a set point at the start or below,
+the watch's
 samples at a dwell's two edges, a dwell's microphone of
 zeros, a page never drawn with passes off the half second's grid; the supply moved from the
 experiment's voltage: ending the run in the silence (its recording kept, `aborted`; no arming;

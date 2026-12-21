@@ -267,6 +267,7 @@ fn the_parameters_default_to_protocols_table() {
     assert_eq!(parameters.kv, 2900.0);
     assert_eq!(parameters.watch_thrust_percent, 15.0);
     assert_eq!(parameters.watch_power_percent, 12.0);
+    assert_eq!(parameters.watch_power_floor_w, 1.0);
     assert_eq!(parameters.watch_sound_db, 10.0);
     assert_eq!(parameters.watch_sound_ms, 200);
     assert_eq!(parameters.watch_speed_percent, 5.0);

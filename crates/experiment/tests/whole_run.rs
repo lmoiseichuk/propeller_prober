@@ -808,6 +808,21 @@ impl Bench {
         let open = self.open_window();
         let mut card_orders = 0;
         let mut config_written = false;
+        // **Every stop the run plans comes down to its start first**: the sequence gives zero
+        // throttle only once the loop's set point is at the run's start or below it, never from
+        // speed, as a braking stop from there would send the motor's energy into the charger.
+        // Here the supply never moves, so no end of the supply's gives a zero; a client's stop,
+        // a limit and the watch are stops, not speed orders.
+        let start_rpm = self.sequence.setup().points.start_rpm;
+        for order in orders {
+            if *order == Order::Speed(0.0) {
+                assert!(
+                    observed.motor.set_point_rpm <= start_rpm + 0.5,
+                    "zero throttle from a set point of {} RPM, above the start, at {now_us}",
+                    observed.motor.set_point_rpm
+                );
+            }
+        }
         for order in orders {
             if is_card_order(order) {
                 card_orders += 1;
@@ -1913,8 +1928,10 @@ fn a_silent_microphone_is_left_out_for_the_run() {
 }
 
 /// **A card that fails ends the run after the dwell in progress** (protocol.md, `warning card`):
-/// the dwell runs its 10 s, its row flagged `card_error`; then zero throttle, ended, and the
-/// motor disarmed once it has coasted to 0 and read it for 3 s, never in the zero's pass.
+/// the dwell runs its 10 s, its row flagged `card_error`; then ended, the motor brought down from
+/// the point's 6,000 RPM to the start's 3,000 at 1,000 RPM/s, a stop the run plans, then zero
+/// throttle, and the motor disarmed once it has coasted to 0 and read it for 3 s, never in the
+/// zero's pass.
 #[test]
 fn a_card_failure_ends_the_run_after_the_dwell_in_progress() {
     let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
@@ -1927,13 +1944,22 @@ fn a_card_failure_ends_the_run_after_the_dwell_in_progress() {
     let last = bench.rows().pop().expect("the dwell's row");
     assert_eq!(last.window, dwell);
     assert!(last.flags.contains(Flag::CardError));
-    // Zero throttle, then the coast, then the disarming.
+    // Down to the start, then zero throttle, then the coast, then the disarming.
+    let slowing_us = bench
+        .first_after(dwell.end_us, |order| *order == Order::Speed(3000.0))
+        .expect("the start as the target");
     let disarmed_us = bench
         .first_after(dwell.end_us, |order| *order == Order::Disarm)
         .expect("disarmed");
     let coasted_us = bench
         .first_after(dwell.end_us, |order| *order == Order::Speed(0.0))
         .expect("zero throttle");
+    // 3,000 RPM at 1,000 RPM/s: 3 s, give or take a pass.
+    let came_down_us = coasted_us - slowing_us;
+    assert!(
+        (came_down_us - 3 * SECOND_US).abs() <= 2 * PASS_US,
+        "{came_down_us}"
+    );
     assert!(disarmed_us - coasted_us > AFTER_COAST_US, "{disarmed_us}");
     let words = bench.event_text(EventKind::Ended).expect("ended");
     assert!(words.contains("card"), "{words}");

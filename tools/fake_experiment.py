@@ -1128,7 +1128,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
             "heartbeat_usb_ms": 1000, "heartbeat_wifi_ms": 3000,
             "telemetry_period_ms": parameters["telemetry_period_ms"], "status_period_ms": 500,
             "kv": 2900, "kv_source": "nominal", "dwell_s": setup.dwell_s, "microphones": ",".join(setup.microphones),
-            "watch_thrust_percent": 15, "watch_power_percent": 12, "watch_sound_db": 10, "watch_sound_ms": 200,
+            "watch_thrust_percent": 15, "watch_power_percent": 12, "watch_power_floor_w": 1, "watch_sound_db": 10, "watch_sound_ms": 200,
             "watch_speed_percent": 5, "watch_speed_ms": 50,
         },
         "microphone_buses": {"top": 1, "plane": 0, "bottom": 2},

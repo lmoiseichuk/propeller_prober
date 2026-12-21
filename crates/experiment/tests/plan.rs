@@ -2,8 +2,9 @@
 //!
 //! **An experiment's size, duration and time left** (protocol.md, "Points", "Audio",
 //! "Vibration"): one recording's bytes from the byte rules, the 100 mm example's WAV files and
-//! telemetry, its duration worked by hand from protocol.md's steps, fewer microphones and no
-//! vibration, two sweeps, the 64 MB margin, and `remaining_s`.
+//! telemetry, its duration worked by hand from protocol.md's steps, each leg's end coming down to
+//! the start at the down ramp, fewer microphones and no vibration, two sweeps, the 64 MB margin,
+//! and `remaining_s`.
 
 mod fixtures;
 
@@ -75,13 +76,14 @@ fn the_examples_wav_files_are_111_8_mb() {
 /// | the arming | 1.5 |
 /// | the zero before: 3 still, 5 averaged | 8 |
 /// | the up leg: ramps 3,000 ÷ 2,000 + 11 × 1,000 ÷ 2,000 = 7; 12 settles of 5; 12 dwells of 10 | 187 |
-/// | the turn: a coast from 14,000 RPM, then 3 still and 5 averaged | 8 + coast |
+/// | the turn: down from 14,000 RPM to the start, 3,000, at 1,000 RPM/s, then a coast from there, 3 still and 5 averaged | 11 + 8 + coast |
 /// | the down leg: ramps 13,500 ÷ 2,000 + 10 × 1,000 ÷ 1,000 = 16.75; 11 settles; 11 dwells | 181.75 |
-/// | the zero after: a coast from 3,500 RPM, 3 still, 5 averaged | 8 + coast |
+/// | the zero after: down from 3,500 RPM to 3,000, then a coast from there, 3 still, 5 averaged | 0.5 + 8 + coast |
 /// | the silence after: the ESC idle 3 s, then a dwell long | 13 |
 ///
-/// 417.25 s and the two coasts, each a halving every 0.33 s down to 100 RPM: 0.33 × log2(140)
-/// and 0.33 × log2(35), 4.05 s together. 421.3 s, 7.0 minutes: protocol.md's "about 7 minutes".
+/// 428.75 s and the two coasts from the start, each a halving every 0.33 s down to 100 RPM:
+/// 0.33 × log2(30) twice, 3.24 s together. 432.0 s, 7.2 minutes: protocol.md's "about 7
+/// minutes".
 #[test]
 fn the_examples_duration_is_near_seven_minutes() {
     let planned = plan::plan(
@@ -90,19 +92,27 @@ fn the_examples_duration_is_near_seven_minutes() {
         true,
     )
     .unwrap();
-    let coasts_seconds = 0.33 * (140.0f64.log2() + 35.0f64.log2());
-    let by_hand_seconds =
-        10.0 + 1.5 + 8.0 + 187.0 + 8.0 + 181.75 + 8.0 + coasts_seconds + 3.0 + 10.0;
+    let coasts_seconds = 0.33 * (30.0f64.log2() + 30.0f64.log2());
+    let by_hand_seconds = 10.0
+        + 1.5
+        + 8.0
+        + 187.0
+        + (11.0 + 8.0)
+        + 181.75
+        + (0.5 + 8.0)
+        + coasts_seconds
+        + 3.0
+        + 10.0;
     assert!(
         (planned.duration_s as f64 - by_hand_seconds).abs() < 0.001,
         "{} s against {by_hand_seconds} s worked by hand",
         planned.duration_s
     );
     assert!(
-        (by_hand_seconds - 421.2953).abs() < 0.0001,
+        (by_hand_seconds - 431.9885).abs() < 0.0001,
         "{by_hand_seconds}"
     );
-    assert_eq!(to_a_tenth(planned.minutes()), 7.0);
+    assert_eq!(to_a_tenth(planned.minutes()), 7.2);
     assert!(
         (planned.minutes() - 7.0).abs() < 0.5,
         "{} minutes",
@@ -110,8 +120,49 @@ fn the_examples_duration_is_near_seven_minutes() {
     );
 }
 
-/// **With telemetry at 2 kB/s**: 421.3 s add 842,591 bytes, and the example comes to
-/// 112,653,791 bytes, 112.7 MB.
+/// **A leg's end comes down to the start first**: a top of 22,000 RPM over a start of 2,200 adds
+/// 19.8 s at the default 1,000 RPM/s to the turn, and a down leg that ends on the start adds
+/// nothing to the zero after; a slower `ramp_down_rpm_per_s` lengthens the turn alone.
+#[test]
+fn a_legs_end_comes_down_to_the_start_at_the_down_ramp() {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.points.start_rpm = 2200.0;
+    setup.points.top_rpm = 22_000.0;
+    setup.points.step_up_rpm = 19_800.0;
+    setup.points.step_down_rpm = 19_800.0;
+    setup.points.down_offset_rpm = Some(19_800.0);
+    // Up: 2,200 and 22,000; down: 2,200 alone.
+    let at_1000 = plan::plan(&setup, &fixtures::calibrated(), true).unwrap();
+    assert_eq!((at_1000.up_points, at_1000.down_points), (2, 1));
+    let at_500 = plan::plan(
+        &setup,
+        &experiment::RunParameters {
+            ramp_down_rpm_per_s: 500.0,
+            ..fixtures::calibrated()
+        },
+        true,
+    )
+    .unwrap();
+    // The turn's slow-down alone moves: 19.8 s at 1,000 RPM/s, 39.6 s at 500; the down leg
+    // starts from rest, and its last point is the start.
+    let longer = at_500.duration_s as f64 - at_1000.duration_s as f64;
+    assert!((longer - 19.8).abs() < 0.001, "{longer}");
+    // By hand: the silence 10, the arming 1.5, the zero before 8; up, 2,200 ÷ 2,000 + 19,800 ÷
+    // 2,000 = 11 s of ramps, 2 settles, 2 dwells, 41 s; the turn 19.8 + 8 and a coast from
+    // 2,200; down, 2,200 ÷ 2,000 = 1.1 s, a settle and a dwell, 16.1 s; the zero after 8 and a
+    // coast from 2,200; the silence after 13.
+    let coasts_seconds = 2.0 * 0.33 * 22.0f64.log2();
+    let by_hand_seconds =
+        10.0 + 1.5 + 8.0 + 41.0 + (19.8 + 8.0) + 16.1 + 8.0 + coasts_seconds + 13.0;
+    assert!(
+        (at_1000.duration_s as f64 - by_hand_seconds).abs() < 0.001,
+        "{} s against {by_hand_seconds} s worked by hand",
+        at_1000.duration_s
+    );
+}
+
+/// **With telemetry at 2 kB/s**: 432.0 s add 863,977 bytes, and the example comes to
+/// 112,675,177 bytes, 112.7 MB.
 #[test]
 fn the_example_with_telemetry_is_112_7_mb() {
     let planned = plan::plan(
@@ -122,9 +173,9 @@ fn the_example_with_telemetry_is_112_7_mb() {
     .unwrap();
     let telemetry_by_hand = (planned.duration_s as f64 * 2000.0).round() as u64;
     assert!(telemetry_by_hand.abs_diff(planned.telemetry_bytes) <= 1);
-    assert_eq!(planned.telemetry_bytes, 842_591);
-    assert_eq!(planned.bytes(), 111_811_200 + 842_591);
-    assert_eq!(planned.bytes(), 112_653_791);
+    assert_eq!(planned.telemetry_bytes, 863_977);
+    assert_eq!(planned.bytes(), 111_811_200 + 863_977);
+    assert_eq!(planned.bytes(), 112_675_177);
     assert_eq!(to_a_tenth(planned.megabytes()), 112.7);
     assert_eq!(planned.megabytes().round(), 113.0);
 }
@@ -177,7 +228,7 @@ fn start_needs_the_experiment_and_64_mb_more() {
     )
     .unwrap();
     assert_eq!(planned.needed_bytes(), planned.bytes() + 64_000_000);
-    assert_eq!(planned.needed_bytes(), 176_653_791);
+    assert_eq!(planned.needed_bytes(), 176_675_177);
 }
 
 /// **A leg of over 60 points makes no plan**, as `points::legs` refuses it.
@@ -209,8 +260,8 @@ fn remaining_s_counts_the_points_to_come_at_the_mean_time_a_point_has_taken() {
         true,
     )
     .unwrap();
-    // At the start, all 23 to come: the plan's duration, 421 s.
-    assert_eq!(plan::remaining_s(&planned, 23, 0, 0), 421);
+    // At the start, all 23 to come: the plan's duration, 432 s.
+    assert_eq!(plan::remaining_s(&planned, 23, 0, 0), 432);
     // Five points done in 100 s, 20 s each: 18 to come take 360 s.
     assert_eq!(plan::remaining_s(&planned, 18, 5, 100_000_000), 360);
     // Slower points stretch it: 5 in 150 s, 30 s each.

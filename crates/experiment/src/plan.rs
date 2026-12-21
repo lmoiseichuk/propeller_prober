@@ -16,13 +16,15 @@
 //!
 //! **The duration is an estimate** from protocol.md's own steps: the silence, a dwell long; the
 //! arming, `arm_ms`; the zero before, 3 s still and a 5 s average; then each point's ramp at the
-//! parameters' rates, a 5 s settle and the dwell; each turn and each zero after, a coast to rest,
-//! 3 s still and a 5 s average; once the sweeps are done, the silence after, the ESC idle for
-//! [`AFTER_DISARM_S`] and then a dwell long. A coast halves the speed in 0.29-0.37 s (protocol.md,
-//! "A stop", computed), taken here at 0.33 s, until the speed reads 0 below about 100 RPM (an
-//! estimate). For the example this comes to 421.3 s, 7.0 minutes, protocol.md's "about 7
-//! minutes"; and so 842,591 bytes of telemetry, and 112,653,791 bytes in all, 112.7 MB.
-//! Megabytes here are 1,000,000 bytes, as protocol.md's figures are.
+//! parameters' rates, a 5 s settle and the dwell; each turn and each zero after, the set point
+//! down to the run's start at `ramp_down_rpm_per_s` (a leg's end comes down before its zero
+//! throttle: sequence.rs), a coast to rest from there, 3 s still and a 5 s average; once the
+//! sweeps are done, the silence after, the ESC idle for [`AFTER_DISARM_S`] and then a dwell long.
+//! A coast halves the speed in 0.29-0.37 s (protocol.md, "A stop", computed), taken here at
+//! 0.33 s, until the speed reads 0 below about 100 RPM (an estimate). For the example this comes
+//! to 432.0 s, 7.2 minutes, protocol.md's "about 7 minutes"; and so 863,977 bytes of telemetry,
+//! and 112,675,177 bytes in all, 112.7 MB. Megabytes here are 1,000,000 bytes, as protocol.md's
+//! figures are.
 //!
 //! **Every sweep of a plan is the same**, as planned: a leg turned early by a rule is the run's,
 //! not the plan's. So a sweep's duration is worked out once and multiplied, and a plan costs the
@@ -214,14 +216,26 @@ fn duration_seconds(setup: &Setup, parameters: &RunParameters, legs: &Legs) -> f
 
 /// **One sweep**: the up leg from rest, the turn's zero, the down leg from rest, the zero after.
 fn sweep_seconds(setup: &Setup, parameters: &RunParameters, legs: &Legs) -> f64 {
+    let start_rpm = setup.points.start_rpm as f64;
     // A tuple gives two answers at once; `let (a, b) = ...` takes them apart.
     let (up_seconds, top_rpm) = leg_seconds(&legs.up, setup.dwell_s, parameters);
-    // 4. The turn: speed 0, a coast from the top, 3 s still, a zero.
-    let turn_seconds = zero_seconds(top_rpm);
-    // 5. The down leg, from rest after the turn's zero; then the zero after.
+    // 4. The turn: down to the start, speed 0, a coast from there, 3 s still, a zero.
+    let turn_seconds = leg_end_seconds(top_rpm, start_rpm, parameters);
+    // 5. The down leg, from rest after the turn's zero; then the zero after, as at the turn.
     let (down_seconds, last_rpm) = leg_seconds(&legs.down, setup.dwell_s, parameters);
-    let after_seconds = zero_seconds(last_rpm);
+    let after_seconds = leg_end_seconds(last_rpm, start_rpm, parameters);
     up_seconds + turn_seconds + down_seconds + after_seconds
+}
+
+/// **A leg's end from `from_rpm`** (protocol.md, "Steps", 4): the set point down to the run's
+/// start at `ramp_down_rpm_per_s` when it is above it, as every stop a run plans comes down before
+/// its zero throttle -- 19.8 s from 22,000 RPM to 2,200 at the default 1,000 RPM/s -- then the
+/// zero from the speed it cut at.
+fn leg_end_seconds(from_rpm: f64, start_rpm: f64, parameters: &RunParameters) -> f64 {
+    match from_rpm > start_rpm {
+        true => ramp_seconds(from_rpm, start_rpm, parameters) + zero_seconds(start_rpm),
+        false => zero_seconds(from_rpm),
+    }
 }
 
 /// **A leg's points from rest**: for each, a ramp from the speed before, a settle and a dwell.
@@ -241,7 +255,8 @@ fn leg_seconds(targets: &[f32], dwell_s: u32, parameters: &RunParameters) -> (f6
 }
 
 /// **A ramp's seconds**: the set point climbs at `ramp_up_rpm_per_s` and falls at
-/// `ramp_down_rpm_per_s`, gently, so that no braking energy reaches the charger.
+/// `ramp_down_rpm_per_s`, gently, so that no braking energy reaches the charger -- between points
+/// and at each leg's end alike.
 fn ramp_seconds(from_rpm: f64, to_rpm: f64, parameters: &RunParameters) -> f64 {
     let (change_rpm, rate_rpm_per_s) = match to_rpm >= from_rpm {
         true => (to_rpm - from_rpm, parameters.ramp_up_rpm_per_s as f64),

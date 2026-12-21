@@ -474,6 +474,47 @@ fn the_copy_holds_the_parameters_in_use_and_the_defaults() {
 
 // --- the kept parameters ----------------------------------------------------------------------
 
+/// **The watch on power's floor is a kept parameter**: 1 W by default, `get` to the hundredth,
+/// `set` from 0 to 10 W while armed too -- no higher, a quarter of the 40 W hard limit, as a
+/// floor near a point's whole power leaves it unwatched -- read from a config.json and written
+/// into an experiment's copy; a value out of its range is said and the default kept.
+#[test]
+fn the_power_watch_s_floor_is_kept() {
+    let mut parameters = Parameters::new();
+    assert_eq!(parameters.get("watch_power_floor_w"), Some("1".to_string()));
+    assert_eq!(parameters.set("watch_power_floor_w", "0.75", true), Ok(()));
+    assert_eq!(
+        parameters.get("watch_power_floor_w"),
+        Some("0.75".to_string())
+    );
+    assert_eq!(parameters.set("watch_power_floor_w", "10", false), Ok(()));
+    assert_eq!(parameters.set("watch_power_floor_w", "0", false), Ok(()));
+    assert!(parameters
+        .set("watch_power_floor_w", "10.5", false)
+        .is_err());
+    assert!(parameters.set("watch_power_floor_w", "-1", false).is_err());
+    assert_eq!(parameters.get("watch_power_floor_w"), Some("0".to_string()));
+    assert!(config::KEPT.contains(&"watch_power_floor_w"));
+
+    let file = device(r#"{"parameters": {"watch_power_floor_w": 1.5}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        file.apply(&mut parameters, false, &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(parameters.watch_power_floor_w, 1.5);
+    let top = members_of(&file.experiment_base(&parameters, &file.kv_source()));
+    assert_eq!(
+        at(&top, "parameters.watch_power_floor_w"),
+        Some(&number("1.5"))
+    );
+
+    let wrong = device(r#"{"parameters": {"watch_power_floor_w": 50}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
+    assert_eq!(parameters.watch_power_floor_w, 1.0);
+}
+
 /// **`kv_source` set to null** is none set, as `config set` with `-` leaves it: `nominal`, with
 /// nothing to say, the kept parameters beside it taken; one that is not one word is said.
 #[test]

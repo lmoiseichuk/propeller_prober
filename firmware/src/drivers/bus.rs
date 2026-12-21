@@ -56,7 +56,6 @@
 
 use core::ffi::CStr;
 use core::ptr;
-use std::sync::mpsc;
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
@@ -64,6 +63,8 @@ use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
+
+use crate::channels;
 
 /// **Where a bus is wired, and how fast and how patiently it runs**:
 /// everything that differs between the board's two buses.
@@ -370,7 +371,7 @@ where
 {
     // The thread's word on its bus: a channel with room for that one
     // message, so that the thread never waits to send it.
-    let (started, answer) = mpsc::sync_channel::<Result<(), EspError>>(1);
+    let (started, answer) = channels::sync_channel::<Result<(), EspError>>(1);
     let configuration = ThreadSpawnConfiguration {
         name: Some(owner.name),
         stack_size: owner.stack_bytes,

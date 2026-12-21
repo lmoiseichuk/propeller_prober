@@ -114,7 +114,6 @@ use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard};
 
 use esp_idf_svc::hal::cpu::Core;
@@ -124,6 +123,7 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
 use super::microphone_verdict::{self, Health};
+use crate::channels::{self, Receiver, SyncSender, TrySendError};
 use crate::psram::Block;
 use crate::wav;
 use crate::weighting::AWeighting;
@@ -1133,8 +1133,8 @@ pub fn start<I2S: I2s>(
 
     // Two channels of one message each, made now so that sending on them
     // never allocates: requests to the thread, recordings back.
-    let (requests, requested) = mpsc::sync_channel(1);
-    let (finished, recorded) = mpsc::sync_channel(1);
+    let (requests, requested) = channels::sync_channel(1);
+    let (finished, recorded) = channels::sync_channel(1);
     let reader = Reader { bus, channel, mclk_hz, bclk_hz, requested, finished };
 
     let name = match bus {
@@ -1351,8 +1351,8 @@ impl Microphone {
 #[cfg(test)]
 pub fn pretend(bus: u8, frames: u32) -> (Microphone, impl FnMut() -> bool) {
     let buffer = Block::allocate(wav::file_bytes(frames)).expect("memory for a test");
-    let (requests, requested) = mpsc::sync_channel::<Request>(1);
-    let (finished, recorded) = mpsc::sync_channel::<Recorded>(1);
+    let (requests, requested) = channels::sync_channel::<Request>(1);
+    let (finished, recorded) = channels::sync_channel::<Recorded>(1);
     let microphone = Microphone { bus, requests, recorded, capacity_frames: capacity_frames(&buffer), buffer: Some(buffer) };
     let play = move || {
         let Ok(request) = requested.try_recv() else {
@@ -1695,16 +1695,16 @@ mod tests {
     #[test]
     fn the_handle() {
         // Without PSRAM: refused.
-        let (requests, _requested) = mpsc::sync_channel(1);
-        let (_finished, recorded) = mpsc::sync_channel(1);
+        let (requests, _requested) = channels::sync_channel(1);
+        let (_finished, recorded) = channels::sync_channel(1);
         let mut without = Microphone { bus: 2, requests, recorded, buffer: None, capacity_frames: 0 };
         assert_eq!(without.record(0, 100), Err(Refusal::NoMemory));
 
         // With a buffer for 0.1 s: lengths, then one recording out at a time.
         let buffer = Block::allocate(wav::file_bytes(4_800)).expect("memory");
         assert_eq!(capacity_frames(&buffer), 4_800);
-        let (requests, requested) = mpsc::sync_channel(1);
-        let (finished, recorded) = mpsc::sync_channel(1);
+        let (requests, requested) = channels::sync_channel(1);
+        let (finished, recorded) = channels::sync_channel(1);
         let mut microphone = Microphone { bus: 2, requests, recorded, capacity_frames: capacity_frames(&buffer), buffer: Some(buffer) };
         assert_eq!(microphone.record(0, 4_801), Err(Refusal::BadLength));
         assert_eq!(microphone.record(0, 0), Err(Refusal::BadLength));

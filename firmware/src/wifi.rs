@@ -94,7 +94,6 @@
 use std::ffi::CStr;
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -107,6 +106,7 @@ use esp_idf_svc::sys::{self, esp, EspError};
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi, WifiDeviceId, WifiDriver};
 use screen::QrGrid;
 
+use crate::channels::{self, Receiver, Sender};
 use crate::dns;
 use crate::drivers::card;
 use crate::drivers::dshot::LINE;
@@ -728,7 +728,7 @@ pub fn spawn(
         codes: None,
     });
 
-    let (requests, incoming) = mpsc::channel();
+    let (requests, incoming) = channels::channel();
     let radio = Radio {
         modem: Some(modem),
         c6_enable: Some(c6_enable),
@@ -897,7 +897,7 @@ impl Radio {
         let started_at = Instant::now();
         let settings = self.settings.clone();
         let sysloop = self.sysloop.clone();
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = channels::channel();
         // The bring-up, as a closure: `move` hands it the modem, the event
         // loop and the settings, so it can run on another thread. Both the
         // modem and the running Wi-Fi are `Send`, which lets them cross.

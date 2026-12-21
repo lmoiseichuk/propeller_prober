@@ -103,7 +103,6 @@
 use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use experiment::check::{self, BaseConditions, Board, Conditions};
@@ -120,6 +119,7 @@ use experiment::{
     SpeedSample, Telemetry, WaitReason, WatchRule, Window,
 };
 
+use crate::channels::{self, Receiver, TryRecvError};
 use crate::config::{self, Config};
 use crate::display::{self, RecordingShown, RunShown, Shown, StoppedShown};
 use crate::drivers::card::{self, Card};
@@ -1170,7 +1170,7 @@ impl Sequencer {
         let Some(jobs) = card_ready(context, "set") else {
             return;
         };
-        let (reply, numbers) = mpsc::channel();
+        let (reply, numbers) = channels::channel();
         let wanted = base_id.clone();
         // `move` gives the closure its own `reply` and `wanted`: it runs later, on the card's
         // thread, long after this function has returned.
@@ -3121,7 +3121,7 @@ fn ask_conditions(id: &str, context: &Context) -> Option<Receiver<Result<Conditi
     let Some(jobs) = card_ready(context, "set") else {
         return None;
     };
-    let (reply, answer) = mpsc::channel();
+    let (reply, answer) = channels::channel();
     let wanted = id.to_string();
     // `move` gives the closure its own `reply` and `wanted`: it runs later, on the card's thread.
     let sent = jobs.send(move |card: &mut Card| {

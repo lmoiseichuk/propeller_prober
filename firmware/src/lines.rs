@@ -30,13 +30,13 @@ use std::cell::Cell;
 use std::fmt;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Mutex, MutexGuard};
 
 use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::sys;
 use experiment::EventsRow;
 
+use crate::channels::{self, Receiver, SyncSender};
 use crate::web::{self, Recipients};
 
 /// Microseconds since boot: the time every line carries.
@@ -367,7 +367,7 @@ fn lock_tap() -> MutexGuard<'static, Option<SyncSender<EventsRow>>> {
 /// `sync_channel` makes a channel of a fixed size, whose `try_send` answers
 /// at once whether there was room: [`emit`] never waits on it.
 pub fn open_tap() -> Receiver<EventsRow> {
-    let (sender, receiver) = mpsc::sync_channel(TAP_ROWS);
+    let (sender, receiver) = channels::sync_channel(TAP_ROWS);
     *lock_tap() = Some(sender);
     TAP_LOST.store(0, Ordering::Relaxed);
     TAP_OPEN.store(true, Ordering::Release);

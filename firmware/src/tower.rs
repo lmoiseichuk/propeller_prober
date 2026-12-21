@@ -79,7 +79,6 @@
 //! its WAV header written (protocol.md, "Vibration").
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -92,6 +91,7 @@ use esp_idf_svc::sys::EspError;
 // crates/experiment's axes.rs, where `cargo test` runs them on the desktop.
 use experiment::axes::{Axes, FIXED_AXES};
 
+use crate::channels::{self, Receiver, SyncSender, TrySendError};
 use crate::drivers::bus::{self, Owner};
 use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
@@ -966,8 +966,8 @@ pub fn spawn<Controller: I2c>(
 
     let buffer = Block::allocate(file_bytes(CAPACITY_FRAMES));
     // Channels of one: one recording at a time goes out, and one comes back.
-    let (requests, requested) = mpsc::sync_channel(1);
-    let (finished, recorded) = mpsc::sync_channel(1);
+    let (requests, requested) = channels::sync_channel(1);
+    let (finished, recorded) = channels::sync_channel(1);
 
     // `move` hands the channels' ends to the closure, which the new thread
     // calls with the bus once it has made it; `run` never returns.

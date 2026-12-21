@@ -19,7 +19,6 @@
 //! ([`crate::drivers::bus`], "Made on its owner's thread, pinned to one
 //! core").
 
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
@@ -27,6 +26,7 @@ use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::sys::EspError;
 
+use crate::channels::{self, Receiver, Sender};
 use crate::drivers::bmp280::{self, Bmp280};
 use crate::drivers::bmp280_search;
 use crate::drivers::bus::{self, Bus, Owner};
@@ -105,7 +105,7 @@ pub fn spawn_bus<Controller: I2c>(
     scl: impl InputPin + OutputPin,
 ) -> Result<Sender<Request>, EspError> {
     bus::INTERNAL.claim(controller, sda, scl)?;
-    let (requests, incoming) = mpsc::channel();
+    let (requests, incoming) = channels::channel();
     // `move` hands `incoming` to the closure, which the thread calls with
     // the bus once it has made it.
     bus::spawn_owner(&bus::INTERNAL, &OWNER, move |bus| run_bus(bus, incoming))?;

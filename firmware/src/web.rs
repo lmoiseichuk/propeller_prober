@@ -83,13 +83,13 @@ use std::io::Read;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys::{self, esp};
 
 use crate::captive;
+use crate::channels::{self, Receiver, SyncSender, TrySendError};
 use crate::files;
 use crate::lines;
 use crate::pack;
@@ -814,7 +814,7 @@ static THREADS_STARTED: AtomicBool = AtomicBool::new(false);
 /// Start the download thread and the WebSocket's sender, which wait for work
 /// for as long as the firmware runs.
 fn start_threads() -> Result<(), String> {
-    let (downloads, incoming_downloads) = mpsc::sync_channel::<Download>(1);
+    let (downloads, incoming_downloads) = channels::sync_channel::<Download>(1);
     let spawned = std::thread::Builder::new()
         .name("download".into())
         .stack_size(DOWNLOAD_STACK_BYTES)
@@ -823,7 +823,7 @@ fn start_threads() -> Result<(), String> {
         return Err(format!("the download thread did not start: {error}"));
     }
     *lock_downloads() = Some(downloads);
-    let (page_replies, incoming_pages) = mpsc::sync_channel::<PageReply>(PAGES_WAITING);
+    let (page_replies, incoming_pages) = channels::sync_channel::<PageReply>(PAGES_WAITING);
     let spawned = std::thread::Builder::new()
         .name("pages".into())
         .stack_size(PAGES_STACK_BYTES)
@@ -1575,7 +1575,7 @@ fn deliver(batch: Batch) {
     let fd = batch.fd;
     // A channel with room for its one answer, so the server's task never
     // waits to give it, even after the sender has stopped waiting.
-    let (done, outcome) = mpsc::sync_channel(1);
+    let (done, outcome) = channels::sync_channel(1);
     let delivery = Box::into_raw(Box::new(Delivery { batch, done })) as *mut c_void;
     // SAFETY: a running server's handle; the box goes to the server's task,
     // whose `write_batch` takes it back, once.

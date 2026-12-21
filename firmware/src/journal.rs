@@ -58,7 +58,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -71,6 +70,7 @@ use experiment::sequence;
 use experiment::supply;
 use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
 
+use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::drivers::card::{self, Card};
 use crate::lines;
@@ -453,7 +453,7 @@ impl Journal {
         if telemetry.is_none() && points.is_empty() && events.is_empty() {
             return false;
         }
-        let (home, coming) = mpsc::channel::<Rows>();
+        let (home, coming) = channels::channel::<Rows>();
         if telemetry.is_some() {
             self.away = Some(coming);
         }
@@ -494,10 +494,10 @@ impl Journal {
             None => return Err(recordings),
         };
         let failed = self.failed.clone();
-        let (reply, answer) = mpsc::channel::<Saved>();
+        let (reply, answer) = channels::channel::<Saved>();
         // The recordings go to the job through a channel, sent only once the job is queued: a
         // send to a job the card's thread dropped unrun hands them back, in its error.
-        let (hand_over, handed) = mpsc::channel::<Recordings>();
+        let (hand_over, handed) = channels::channel::<Recordings>();
         let sent = self.send(jobs, move |card: &mut Card| {
             let Ok(recordings) = handed.recv() else {
                 return;
@@ -512,7 +512,7 @@ impl Journal {
         }
         match hand_over.send(recordings) {
             Ok(()) => Ok(answer),
-            Err(mpsc::SendError(recordings)) => {
+            Err(channels::SendError(recordings)) => {
                 fail(&self.failed, "a recording's files not written: the card's thread stopped");
                 Err(recordings)
             }
@@ -568,7 +568,7 @@ impl Journal {
     /// **Start's job: the marker, then the folder and its files**, answered on the channel; not
     /// begun at all once the main loop has given it up through `gate` ([`GATE_WAITING`]).
     pub fn make_folder(&mut self, folder: Folder, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<(), Refused>>> {
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = channels::channel();
         let sent = self.send(jobs, move |card: &mut Card| {
             if gate.compare_exchange(GATE_WAITING, GATE_MAKING, Ordering::AcqRel, Ordering::Acquire).is_err() {
                 // Given up: nobody waits for this folder any more, and none is made.
@@ -587,7 +587,7 @@ impl Journal {
     /// answered on the channel; not begun at all once the main loop has given it up through
     /// `gate`, as Start's job ([`GATE_WAITING`]). Nothing is written unless every check passes.
     pub fn resume(&mut self, id: &str, inspected: bool, supply_now_mv: Option<f32>, in_use: InUse, gate: Arc<AtomicU8>, jobs: Option<&card::Jobs>) -> Option<Receiver<Result<Resumed, Refused>>> {
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = channels::channel();
         let id = id.to_string();
         let sent = self.send(jobs, move |card: &mut Card| {
             if gate.compare_exchange(GATE_WAITING, GATE_MAKING, Ordering::AcqRel, Ordering::Acquire).is_err() {

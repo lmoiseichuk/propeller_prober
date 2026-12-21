@@ -41,7 +41,6 @@
 //! while a recording, a zero, an average or a listen keeps it quiet.
 
 use core::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 // stand.md's axes, which the vibration files are written in while config.json's cannot be taken
@@ -57,6 +56,7 @@ use terminal::Command;
 use crate::boot_button::{Hold, Showing};
 use crate::cache_guard;
 use crate::cell::{self, Cell};
+use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::display::{self, BootHeldShown, CodesShown, IdleShown, Shown, SwitchesShown};
 use crate::files;
@@ -551,7 +551,7 @@ impl Stand {
         // is that thread's next job, and in one folder alone.
         let config_waiting = match card_jobs.as_ref() {
             Some(jobs) => {
-                let (reply, waiting) = mpsc::channel();
+                let (reply, waiting) = channels::channel();
                 let sent = jobs.send(move |card| {
                     let loaded = read_config(card);
                     let recovered = match loaded.is_some() {
@@ -2489,7 +2489,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         esc_answers.push((cell::PART, cell::probe()));
     }
     // The bus's, on its own thread.
-    let (reply, answers) = mpsc::channel();
+    let (reply, answers) = channels::channel();
     let bus_wanted = only.as_deref().is_none_or(|name| BUS_PARTS.contains(&name));
     match bus_wanted {
         true => {
@@ -2520,7 +2520,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         esc_answers.push((CARD_PART, Some(why.to_string())));
     }
     if !card_held && only.as_deref().is_none_or(|name| name == CARD_PART) {
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = channels::channel();
         let sent = match stand.card_jobs.as_ref() {
             Some(jobs) => jobs.send(move |card| {
                 let _ = reply.send(card.probe());
@@ -2611,7 +2611,7 @@ fn scan(stand: &mut Stand, _rest: &str) {
         lines::error("scan", "busy", "a scan is running");
         return;
     }
-    let (reply, addresses) = mpsc::channel();
+    let (reply, addresses) = channels::channel();
     if stand.probes.send(Request::Scan { reply }).is_err() {
         lines::error("scan", "busy", "the bus's thread has gone");
         return;
@@ -2833,7 +2833,7 @@ fn save(stand: &mut Stand, _rest: &str) {
     let parameters = stand.parameters.clone();
     let kv_source = stand.config.kv_source();
     // The file as written comes back on its own channel, for the board's copy.
-    let (written, waiting) = mpsc::channel();
+    let (written, waiting) = channels::channel();
     let sent = send_card_job(stand, "save", "no_card", move |card| {
         if !card.mounted() {
             lines::error("save", "no_card", "no card mounted: the parameters hold until a restart");
@@ -2955,7 +2955,7 @@ fn set_member(stand: &mut Stand, arguments: &str) {
     }
     let asker = lines::reply_to();
     let name = name.to_string();
-    let (written, waiting) = mpsc::channel();
+    let (written, waiting) = channels::channel();
     let sent = send_card_job(stand, "config set", "no_card", move |card| {
         if !card.mounted() {
             lines::error("config set", "no_card", "no card mounted: config.json is on the card");
@@ -3136,7 +3136,7 @@ fn card_mount(stand: &mut Stand) {
     // A newly mounted card's config.json is read, as at boot, before any
     // `save` may write it (take_config applies it).
     if let Some(jobs) = stand.card_jobs.as_ref() {
-        let (reply, waiting) = mpsc::channel();
+        let (reply, waiting) = channels::channel();
         let sent = jobs.send(move |card| {
             let _ = reply.send(BootRead { loaded: read_config(card), recovered: None });
         });

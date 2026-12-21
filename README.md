@@ -72,8 +72,9 @@ off, and the board too unless a computer on its USB keeps it up.
 Each experiment is one folder on the card: its config.json with the setup, the telemetry, a row per
 dwell, the events, and a WAV file per dwell and microphone and one of the vibration
 ([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
-the host's analyzer turns it into report.md, for any Markdown viewer, offline, its charts in files
-beside it: thrust, power and each microphone's level against measured RPM beside the base, with
+the host's analyzer turns it into report.html, for any browser, and report.md, for any Markdown
+viewer, both offline, their charts in files beside them ([the operator's
+guide](doc/operator.md)): thrust, power and each microphone's level against measured RPM beside the base, with
 the differences; which propeller is louder at equal speed, equal thrust and equal electrical
 power, the headlines at equal thrust and at equal power joining loudness and efficiency; each
 settled point's A-weighted one-third-octave bands (both weightings in point_bands.csv), its level
@@ -131,6 +132,7 @@ sellers' listings, a few measurements and computation; what is still to measure 
 | [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the screen, the ESC's settings, calibration, the shunt, the wake probe, the room's air, first turns and stops, the pole count, the speed loop, the microphones, the vibration sensor, the tap test, the first baseline, the watch, the cage's effect |
 | [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the screen, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
 | [doc/analysis.md](doc/analysis.md) | the analysis: what an experiment collects, what the board computes and why only that, and what the host's analyzer computes from the ZIP packs: thrust and efficiency, acoustics, vibration, diagnostics, comparisons |
+| [doc/operator.md](doc/operator.md) | the operator's guide, for a student: installing the analyzer on a computer, getting an experiment off the stand, analysing it, reading its report, what to do when something goes wrong, keeping and sharing, updating |
 
 ### Where to look, for a review
 
@@ -200,9 +202,9 @@ run's end.
 The port is the board's `/dev/serial/by-id/` path, and only a board named in `devices.list` at
 the repository's root is opened (garden's `devices.list.example` gives the format).
 
-**Where each tool runs.** The analyzer, tools/analyze.py, and the fake experiment,
-tools/fake_experiment.py, with their tests, are host tools on Windows, macOS and Linux alike
-([below](#the-analyzer-on-any-computer)); so is tools/privacy.py, wherever git is, on Windows in
+**Where each tool runs.** The analyzer, tools/analyze.py, the fake experiment,
+tools/fake_experiment.py, and the setup, tools/setup_host.py, with their tests, are host tools on
+Windows, macOS and Linux alike ([below](#the-analyzer-on-any-computer)); so is tools/privacy.py, wherever git is, on Windows in
 Python's UTF-8 mode (`uv run python -X utf8 tools/privacy.py`), as garden's checker reads each file
 in the system's own encoding. Everything else is used and checked on Linux only: the bench's
 flash.sh, board.sh, power.sh, console.py and portlock.py, which reach the board by its
@@ -214,39 +216,58 @@ cargo is installed, on any system.
 ### The analyzer on any computer
 
 The analyzer runs on Windows, macOS and Linux through [uv](https://docs.astral.sh/uv/), which
-brings Python, numpy, scipy and matplotlib at the first run, at the versions uv.lock pins, the same
-on every system for the same Python. Install uv once, with your system's line from
-[uv's installation page](https://docs.astral.sh/uv/getting-started/installation/):
+brings Python, numpy, scipy, matplotlib and [MOSQITO](https://github.com/Eomys/MoSQITo), for the
+psychoacoustics to come, at the versions uv.lock pins, the same on every system for the same
+Python. [The operator's guide](doc/operator.md) takes a student through it step by step. Install
+uv once, with your system's line from [uv's installation
+page](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal:
 
 ```
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # Windows
 curl -LsSf https://astral.sh/uv/install.sh | sh                                      # macOS and Linux
+wget -qO- https://astral.sh/uv/install.sh | sh                                       # Linux without curl
 ```
 
-Then clone the repository and, in its folder, run the analyzer on a pack, a folder or WAV files,
-and the tests:
+Then, in the repository's folder, a clone or a downloaded copy, run the setup until it says Ready:
+it checks the computer, installs the libraries with `uv sync --locked --python 3.13` and proves
+them, MOSQITO's loudness of a known tone and a fake experiment analysed from end to end among the
+proof. It needs the internet once; the analyzer then runs without it, as on the stand's Wi-Fi:
 
 ```
-uv run tools/analyze.py pack.zip --out analysis                            # report.md, its charts, CSV and JSON in analysis/
+uv run --python 3.13 tools/setup_host.py                                # check, install, prove: "Ready."
+uv run --locked --python 3.13 tools/analyze.py pack.zip --open          # report.html, report.md, charts, CSV and JSON in pack_analysis/
+```
+
+`--locked` keeps uv.lock as it is: plain `uv run` would write it again whenever pyproject.toml
+changed, a change git then refuses to pull over. `--python 3.13` gives every computer the same set
+of uv.lock's libraries, from the computer's own Python 3.13 or from one uv downloads once; there is
+no .python-version file. The developer's commands, the fake and the tests, may keep plain `uv run`:
+
+```
 uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
-uv run python -B -m unittest tools/test_analyze.py tools/test_results.py   # the analyzer's tests
+uv run python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py   # the tests
 ```
 
 The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
-firmware's host build, and WebKitGTK's JavaScriptCore library, for the results page's drawing,
-which Windows and macOS have not. With `-v`, unittest prints each skip's reason.
+firmware's host build, WebKitGTK's JavaScriptCore library, for the results page's drawing, which
+Windows and macOS have not, and an older Python than 3.10, for the setup's advice there. With `-v`,
+unittest prints each skip's reason.
 
-Without uv: Python 3.10 or later with numpy, scipy and matplotlib at the versions pyproject.toml
-names or later. Debian 12 and Ubuntu 24.04, and their later releases, have them as the system's
-packages; elsewhere they go into a virtual environment, whose own Python then runs the analyzer and
-the tests:
+Without uv: Python 3.10 or later with numpy, scipy, matplotlib and MOSQITO at the versions
+pyproject.toml names or later, and pyuff, which MOSQITO needs, before 2.5.4, as uv.lock holds it.
+Debian 12 and Ubuntu 24.04, and their later releases, have numpy, scipy and matplotlib as the
+system's packages, but not MOSQITO: a virtual environment that sees the system's packages takes
+MOSQITO beside them. Elsewhere everything goes into a virtual environment. Its own Python then runs
+the analyzer and the tests:
 
 ```
-sudo apt install python3-numpy python3-scipy python3-matplotlib     # Debian 12 or later, Ubuntu 24.04 or later
-python3 -m venv .venv                                               # elsewhere; on Windows, py -m venv .venv
-.venv/bin/pip install numpy scipy matplotlib                        # on Windows, .venv\Scripts\pip
-python3 tools/analyze.py pack.zip --out analysis                    # the analyzer; .venv/bin/python in place of python3
-python3 -B -m unittest tools/test_analyze.py tools/test_results.py  # its tests; .venv\Scripts\python on Windows
+sudo apt install python3-numpy python3-scipy python3-matplotlib python3-venv   # Debian 12 or later, Ubuntu 24.04 or later,
+python3 -m venv --system-site-packages .venv                                   # with the system's libraries,
+.venv/bin/pip install mosqito "pyuff<2.5.4"                                    # and MOSQITO beside them
+python3 -m venv .venv                                                          # elsewhere; on Windows, py -m venv .venv
+.venv/bin/pip install numpy scipy matplotlib mosqito "pyuff<2.5.4"             # on Windows, .venv\Scripts\pip
+.venv/bin/python tools/analyze.py pack.zip --open                              # the analyzer; .venv\Scripts\python on Windows
+.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py
 ```
 
 ## License

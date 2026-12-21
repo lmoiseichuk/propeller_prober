@@ -30,9 +30,11 @@ devices.list
 .venv/
 # Python's compiled modules, which a run without -B leaves beside the tools
 __pycache__/
-# What the README's commands write at the repository's root: the analyzer's report folder, which
-# may hold a real experiment's ids, and the fake's experiments and pack
+# What the README's commands write at the repository's root: the analyzer's report folders, which
+# may hold a real experiment's ids, `<input>_analysis` for each input (`analysis` before analyzer
+# 0.10.0, and with --out analysis), and the fake's experiments and pack
 /analysis/
+/*_analysis/
 /fake/
 # A pack copied to the repository's root to run the README's commands on, which holds a real
 # experiment's ids and recordings

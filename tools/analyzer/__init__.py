@@ -1,0 +1,5 @@
+# propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+
+"""The analyzer's own modules, beside tools/analyze.py, which stays the program: its command line,
+its orchestration and its report's words. Each module here holds one part of the work that stands
+on its own: report_html, the page for a browser made from report.md."""

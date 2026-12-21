@@ -1531,9 +1531,9 @@ impl Stand {
             Some(result) => (Some(result.time_us), Some(result.bus_raw), Some(result.shunt_raw)),
             None => (None, None, None),
         };
-        let (esc_time_us, esc_temperature_c, esc_voltage_mv, esc_current_ma) = match packet {
-            Some(packet) => (Some(packet.time_us), Some(packet.temperature_c), Some(packet.voltage_mv), Some(packet.current_ma)),
-            None => (None, None, None, None),
+        let (esc_time_us, esc_temperature_c) = match packet {
+            Some(packet) => (Some(packet.time_us), Some(packet.temperature_c)),
+            None => (None, None),
         };
         self.telemetry_sequence = self.telemetry_sequence.wrapping_add(1);
         let record = Telemetry {
@@ -1553,8 +1553,13 @@ impl Stand {
             ina226_shunt_raw,
             esc_time_us,
             esc_temperature_c,
-            esc_voltage_mv,
-            esc_current_ma,
+            // **Always `-`**: the ESC's own voltage and current are not
+            // measurements on this stand (drivers/esc_telemetry_packet.rs),
+            // and the INA226 measures both. The keys stay, so that the line's
+            // format and telemetry.csv's columns do not change; `get` shows
+            // what the ESC sent.
+            esc_voltage_mv: None,
+            esc_current_ma: None,
             wake_pa: tower_values.wake_pa,
             vibration_mg: tower_values.vibration_mg,
             // The experiment's recording in progress, the silence the first.
@@ -2729,6 +2734,12 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
     let shared = readings::lock();
     let room = shared.room;
     let supply_mv = shared.supply_mv(lines::now_us());
+    // The ESC's latest packet's voltage and current as it sent them, which
+    // the telemetry line leaves out (drivers/esc_telemetry_packet.rs).
+    let (esc_voltage_mv, esc_current_ma) = match shared.esc {
+        Some(packet) => (Some(packet.voltage_mv), Some(packet.current_ma)),
+        None => (None, None),
+    };
     drop(shared);
     let text = match name {
         "supply_mv" => Maybe(supply_mv.map(|millivolts| millivolts.round() as i64)).to_string(),
@@ -2741,6 +2752,8 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "room_pressure_pa" => Fixed(room.pressure_pa, 0).to_string(),
         "room_temperature_c" => Fixed(room.temperature_c, 2).to_string(),
         "room_humidity_percent" => Fixed(room.humidity_percent, 1).to_string(),
+        "esc_voltage_mv" => Maybe(esc_voltage_mv).to_string(),
+        "esc_current_ma" => Maybe(esc_current_ma).to_string(),
         "firmware" => env!("FIRMWARE_VERSION").to_string(),
         "uptime_s" => (lines::now_us() / 1_000_000).to_string(),
         "reset_reason" => restart::reset_reason_name().to_string(),

@@ -72,9 +72,11 @@ pub struct EscPacket {
     pub time_us: i64,
     /// The ESC's own temperature: its MCU's die, in °C.
     pub temperature_c: u8,
-    /// Its voltage, in mV, from its 10 mV steps.
+    /// Its voltage and current, in mV and mA, from its 10 mV and 10 mA
+    /// steps, as it sent them: not measurements on this stand
+    /// (drivers/esc_telemetry_packet.rs), so `get` alone shows them, never
+    /// the telemetry line.
     pub voltage_mv: u32,
-    /// Its current, in mA, from its 10 mA steps.
     pub current_ma: u32,
 }
 

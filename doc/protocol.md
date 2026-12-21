@@ -179,7 +179,7 @@ settled points; this firmware does not work it out yet: the analyzer does
 | the speed above 105 % of `speed_cap_rpm` for 100 ms | `overspeed` | RPM |
 | the cell's net load ([The range rule](#the-range-rule)), lifting or pushing, above `force_limit_percent` of `cell_rating_g` in two samples running: 110 g on the cell either way with the defaults, 825 g with a 750 g cell | `force_limit` | g |
 | the throttle above zero and no good reply from the ESC for 100 ms (an unpowered ESC, a broken signal wire), or no INA226 result for 300 ms, about four, on which every voltage, current and power limit and the throttle ceiling depend | `esc_silent`, `ina226_silent` | ms |
-| the throttle above zero and every good reply from the ESC reporting zero speed for 500 ms: a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears | `no_rotation` | ms |
+| the throttle above zero and every good reply from the ESC reporting zero speed, or none ([The ESC's speed and packet](#the-escs-speed-and-packet)), for 500 ms: a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears | `no_rotation` | ms |
 | the supply above `supply_max_mv`, or, while the throttle is above zero, below the floor: `supply_min_mv` less 0.54 Ω × the current ([The supply](#the-supply)) | `supply_high`, `supply_low` | mV |
 | the current above `current_max_ma` for 200 ms | `current_high` | mA |
 | the power at the ESC above `power_hard_limit_w` for 200 ms: the hard limit | `power_high` | W |
@@ -631,7 +631,7 @@ with the values it started with; those marked *disarmed* change only while the E
 | `heartbeat_usb_ms`, `heartbeat_wifi_ms`, `telemetry_period_ms`, `status_period_ms` | 1000, 3000, 50, 500 | the console's [liveness](#transport), and a browser's, 1,000-3,000, set at bring-up to three times the longest pong gap ([bringup.md](bringup.md#the-first-baseline)); the telemetry line's period, 10-50 ms, so that no sample is overwritten unprinted; the status line's, 100-10,000 ms, or 0 for only on `status` | yes |
 | `kv`, `dwell_s`, `microphones` | 2900, 10, `top,plane,bottom` | RPM per volt, from a baseline ([The base](#the-base)): this firmware does not measure it yet, so it is set with `set`, and `parameters.kv_source` with `config set` ([bringup.md](bringup.md#the-first-baseline)); the dwell in s a new draft starts with, 5 to 30; the positions recorded, not changed during a recording | yes |
 | `watch_thrust_percent`, `watch_power_percent`, `watch_sound_db`, `watch_sound_ms`, `watch_speed_percent`, `watch_speed_ms` | as [the watch](#the-watch) gives | its thresholds; 0 turns a rule off | yes |
-| Readings, `get` only | | `supply_mv`; `supply_setting_v`, the setting matched at rest, `-` while none matches; `supply_top_rpm`; `kv_source`, `nominal` or the baseline kv was worked out from, config.json's `parameters.kv_source`, set with `config set` ([bring-up](bringup.md#the-first-baseline)); `weighed_mass_g` ([Using the stand](#using-the-stand)); `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, the room's air as read, `-` without its sensor; `firmware`, `uptime_s`, `reset_reason`, `clock`, `card_free_mb`, `experiment`; `experiment_state`, the sequencer's, as `experiment state` gives it: `idle`, `running`, `waiting` (after a stop), `done`, `ended` (after `experiment end`, a card that failed, the supply moving from its voltage, or its silence with real runs off) or `interrupted` (a reset cut it short) | no |
+| Readings, `get` only | | `supply_mv`; `supply_setting_v`, the setting matched at rest, `-` while none matches; `supply_top_rpm`; `kv_source`, `nominal` or the baseline kv was worked out from, config.json's `parameters.kv_source`, set with `config set` ([bring-up](bringup.md#the-first-baseline)); `weighed_mass_g` ([Using the stand](#using-the-stand)); `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, the room's air as read, `-` without its sensor; `esc_voltage_mv`, `esc_current_ma`, the voltage and current in the ESC's latest telemetry packet as it sent them, which the telemetry line leaves out ([The ESC's speed and packet](#the-escs-speed-and-packet)), `-` before one; `firmware`, `uptime_s`, `reset_reason`, `clock`, `card_free_mb`, `experiment`; `experiment_state`, the sequencer's, as `experiment state` gives it: `idle`, `running`, `waiting` (after a stop), `done`, `ended` (after `experiment end`, a card that failed, the supply moving from its voltage, or its silence with real runs off) or `interrupted` (a reset cut it short) | no |
 
 ### States
 
@@ -656,7 +656,7 @@ At 9 V, at 8,000 RPM in the 100 mm example; each is one line on the wire, times 
 telemetry sequence=5925 time_us=296512340 state=run target_rpm=8000 set_point_rpm=8000 throttle=671
   good_replies=50 bad_replies=0 electrical_rpm=56014 cell_time_us=296471902 cell_raw=104125
   ina226_time_us=296498117 ina226_bus_raw=7189 ina226_shunt_raw=1344 esc_time_us=296463519
-  esc_temperature_c=27 esc_voltage_mv=8960 esc_current_ma=330 wake_pa=21.550
+  esc_temperature_c=27 esc_voltage_mv=- esc_current_ma=- wake_pa=21.550
   vibration_mg=9.6 recording=7 flags=watch_armed
 status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=8986
   supply_setting_v=9 supply_top_rpm=26059 state=run experiment=2026-12-06_1510_p08a
@@ -668,9 +668,30 @@ status sequence=593 time_us=296750112 clock=2026-12-06T15:12:31+01:00 supply_mv=
 
 | Line | Holds |
 |---|---|
-| `telemetry` | every `telemetry_period_ms`, raw: the HX711's 24-bit count and the INA226's registers (1.25 mV and 2.5 µV, signed, per step), each with the time its sample was ready and `-` in the lines after, so that none is lost at 50 ms or less; the ESC's telemetry packet the line asked for ([pinmap.md](pinmap.md#the-esc-and-the-motor)), with the time it arrived: its temperature in °C, its voltage and current in their 10 mV and 10 mA steps, `-` when none came or its checksum failed; `wake_pa`, the mean of the SDP810's reads over the line's period ([Analysis](#analysis)), before its zero line, in Pa to 0.001, `-` without it; `vibration_mg`, the three axes' combined RMS over the line's period, each less its mean, in mg to 0.1, `-` without the sensor; `recording`, the experiment's recording in progress, counted from 1, the silence the first, the silence after the last, `-` outside one; built every period whether a client shows it or not, so a gap in `sequence` is a dropped line |
+| `telemetry` | every `telemetry_period_ms`, raw: the HX711's 24-bit count and the INA226's registers (1.25 mV and 2.5 µV, signed, per step), each with the time its sample was ready and `-` in the lines after, so that none is lost at 50 ms or less; `electrical_rpm`, the mean of the period's good replies from the ESC that carry a speed, `-` with none ([The ESC's speed and packet](#the-escs-speed-and-packet)); the ESC's telemetry packet the line asked for ([pinmap.md](pinmap.md#the-esc-and-the-motor)), with the time it arrived: its temperature in °C, `-` when none came or its checksum failed, and `esc_voltage_mv` and `esc_current_ma` always `-`; `wake_pa`, the mean of the SDP810's reads over the line's period ([Analysis](#analysis)), before its zero line, in Pa to 0.001, `-` without it; `vibration_mg`, the three axes' combined RMS over the line's period, each less its mean, in mg to 0.1, `-` without the sensor; `recording`, the experiment's recording in progress, counted from 1, the silence the first, the silence after the last, `-` outside one; built every period whether a client shows it or not, so a gap in `sequence` is a dropped line |
 | `status` | every `status_period_ms` and on `status`, what the pages show, averaged over its interval: `phase` is `silence` (in either silence; in the silence after, `sweep` the last, `leg`, `point` and `points` `-` and `remaining_s=0`), `arm`, `zero`, `ramp`, `settle`, `dwell`, `save` or `turn`; `remaining_s` counts the points to come at the mean time a point has taken, the `sound_` levels are A-weighted over 0.5 s (empty while the microphones' buses are stopped: [Audio](#audio)), and `watch_percent` is the nearest rule's excursion in % of its band |
 | `flags` | words separated by commas, gathered over the interval, `-` for none: `in_range`, `near_power`, `throttle_limited`, `above_9v`, `watch_armed`, `near_speed_cap` (above 95 % of the cap), `heartbeat_late` (past half the liveness timeout: the USB console's under manual control, every live client's in an experiment), `hx711_late` (no cell sample for 300 ms), `lost_sample`, `vibration_lost` (vibration samples missed in the interval), `i2c_error`, `audio_overrun`, `card_error`, `link_drop` (this client's lines dropped), `dry_run` (the experiment that runs is a dry run, on the status line alone: telemetry stays wholly real) |
+
+### The ESC's speed and packet
+
+A good reply from the ESC, whole and its checksum right, whose period is shorter than 60 µs,
+1,000,000 electrical RPM, carries no speed: after a restart, AM32 sends a period of 2 µs from the
+motor's start to its first commutation, and it restarts whenever its frames stop for 0.5 s (2 s
+unarmed), as they do at the board's restart and at a disarm. Taken as a speed, that one reply put
+about 600,000 into the mean of a run's first line. It counts in `good_replies`, and is kept out of
+`electrical_rpm`, out of the speed the limits and the speed loop read, and out of the turning
+replies the `no_rotation` rule looks for.
+
+Of the ESC's telemetry packet the board keeps the temperature, which nothing else on the stand
+measures. `esc_voltage_mv` and `esc_current_ma` stay in the line and in telemetry.csv, always `-`:
+at no load the stand's ESC sends a voltage of 0 and, as its current, about 41,500 mA in steps of
+40 mA -- AM32's default arithmetic (20 mV per A) on an input at 0.83 V, its 9.13 V supply through
+AM32's default 1:11 divider; under load its voltage rises with the INA226's current, to 310 mV at
+about 0.45 A, as a current sensor's output would, and its current, noisily, to as much as
+52,000 mA. So its build most likely reads its divider as its current and its current sensor as its
+voltage. The INA226 measures both. `get esc_voltage_mv` and `get esc_current_ma` answer what the
+ESC last sent, for bring-up. AM32 acts on these readings itself, so the ESC's own current limit and
+low-voltage cutoff stay off ([bring-up](bringup.md#the-escs-settings)).
 
 ### Other lines
 

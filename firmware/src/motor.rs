@@ -348,8 +348,10 @@ impl Motor {
         self.inspection_needed
     }
 
-    /// The motor's speed from the latest good reply, in RPM, with the pole
-    /// pairs known.
+    /// The motor's speed from the latest good reply that carried one, in RPM,
+    /// with the pole pairs known, while good replies keep coming: a reply
+    /// with no speed (drivers/dshot_reply.rs) keeps the line fresh and leaves
+    /// the speed before it, 0 at a run's start.
     pub fn rpm(parameters: &Parameters) -> Option<f32> {
         let pairs = parameters.pole_pairs?;
         // The stamp first, then the clock: the age is never negative.

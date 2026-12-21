@@ -943,7 +943,7 @@ pub struct Telemetry {
     /// The ESC's replies in the period: good and failed.
     pub good_replies: u32,
     pub bad_replies: u32,
-    /// The good replies' mean electrical RPM; `None` without one.
+    /// The mean electrical RPM of the good replies that carry a speed; `None` without one.
     pub electrical_rpm: Option<u32>,
     /// The HX711's sample, its 24-bit count, and when it was ready.
     pub cell_time_us: Option<i64>,
@@ -953,8 +953,9 @@ pub struct Telemetry {
     pub ina226_time_us: Option<i64>,
     pub ina226_bus_raw: Option<u16>,
     pub ina226_shunt_raw: Option<i16>,
-    /// The ESC's telemetry packet: when it arrived, its temperature in °C, its voltage and
-    /// current from its 10 mV and 10 mA steps.
+    /// The ESC's telemetry packet: when it arrived, its temperature in °C; its voltage and
+    /// current, from its 10 mV and 10 mA steps, which the firmware always leaves `None`: the
+    /// stand's ESC does not measure them (protocol.md, "The ESC's speed and packet").
     pub esc_time_us: Option<i64>,
     pub esc_temperature_c: Option<u8>,
     pub esc_voltage_mv: Option<u32>,

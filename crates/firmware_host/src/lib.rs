@@ -13,7 +13,10 @@
 //! SHT45, drivers/aht20_frame.rs and drivers/crc8.rs; tests/bmp280_search.rs
 //! drivers/bmp280_search.rs's, which of its two addresses the BMP280 answers at;
 //! tests/microphone_verdict.rs drivers/microphone_verdict.rs's, what a second of a microphone's
-//! samples says about it, against the board's own recordings too. examples/report.rs
+//! samples says about it, against the board's own recordings too; tests/dshot_reply.rs
+//! drivers/dshot_reply.rs's, the ESC's answer to a DShot frame as AM32 sends it, a speed or none;
+//! tests/esc_telemetry.rs drivers/esc_telemetry_packet.rs's, the ESC's telemetry packet as AM32
+//! builds it, its CRC and the finding of its start. examples/report.rs
 //! runs report.rs on a card's folder, for tools/test_results.py. Nothing here goes into the board's
 //! image.
 //!
@@ -30,7 +33,8 @@
 //! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
 //! else it and parameters.rs use comes from crates/experiment, as it does in the firmware.
 //! report.rs uses config.rs's bounded read and the same card; captive.rs, boot_button.rs,
-//! bmp280_search.rs and microphone_verdict.rs use nothing but the standard library; aht20_frame.rs
+//! bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs and esc_telemetry_packet.rs use nothing
+//! but the standard library; aht20_frame.rs
 //! uses crc8.rs, both drivers' files, compiled at this crate's root.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
@@ -73,7 +77,7 @@ pub mod boot_button;
 #[path = "../../../firmware/src/report.rs"]
 pub mod report;
 
-// Four of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
+// Six of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's
 // `super::crc8` is then this crate's `crc8`, as it is the firmware's `drivers::crc8` there.
 #[rustfmt::skip]
@@ -91,6 +95,14 @@ pub mod bmp280_search;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/drivers/microphone_verdict.rs"]
 pub mod microphone_verdict;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/drivers/dshot_reply.rs"]
+pub mod dshot_reply;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/drivers/esc_telemetry_packet.rs"]
+pub mod esc_telemetry_packet;
 
 /// **The firmware's drivers, as far as config.rs and report.rs reach into them**: the card's paths,
 /// and the bytes of a folder of it.

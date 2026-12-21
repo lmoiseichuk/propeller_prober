@@ -107,7 +107,9 @@ GPIO34 hears the ESC's telemetry pad, TLM: a 10-byte packet at 115200 baud, sent
 DShot frame sets its telemetry bit, which the firmware does once a telemetry line
 ([protocol.md](protocol.md#telemetry-and-status-lines)). It holds the ESC's temperature, which
 nothing else on the stand measures, and its voltage, current, consumption and speed, which the
-INA226 and the DShot replies measure finer. GPIO37 would pass the ROM's boot print to the pad, and
+INA226 and the DShot replies measure finer; the board keeps the temperature alone, as this ESC's
+voltage and current are not measurements ([protocol.md](protocol.md#the-escs-speed-and-packet)).
+GPIO37 would pass the ROM's boot print to the pad, and
 GPIO48 is on the card's supply, so neither takes it. AM32 drives the line only while it sends and holds
 it up with its own pull-up between packets, so GPIO34 takes no pull-up and puts no current into the
 pad of an unpowered ESC. Its return is a wire of its own, as the DShot signal's is.

@@ -1276,10 +1276,9 @@ def telemetry_rows(setup, windows, streams):
         else:
             row += ["", "", ""]
         if esc_packet is not None:
-            volts = window.bus * BUS_VOLTS_PER_STEP
-            amperes = window.shunt * SHUNT_VOLTS_PER_STEP / 0.010
-            row += [int(streams["esc"]["time"][esc_packet]), int(streams["esc"]["temperature"][esc_packet]),
-                    round(volts * 100) * 10, round(amperes * 100) * 10]
+            # The packet's temperature alone: the board leaves the ESC's voltage and current empty,
+            # as they are no measurements (protocol.md, "The ESC's speed and packet").
+            row += [int(streams["esc"]["time"][esc_packet]), int(streams["esc"]["temperature"][esc_packet]), "", ""]
         else:
             row += ["", "", "", ""]
         row.append(decimals(float(streams["line"]["wake"][number]), 3) if setup.wake else "")

@@ -141,8 +141,9 @@ use crate::web::{self, Recipients};
 /// so): nothing here arms the ESC for it, and motor.rs's `RunControl::arm_turning` refuses while
 /// it is off, a second lock below this module. On, such a run arms to turn the motor and drives it
 /// through its sweeps, its speeds to the ESC. A dry run goes the whole way either way, at zero
-/// throttle.
-pub const REAL_RUNS: bool = false;
+/// throttle. On since the first baseline on the motor alone, the owner's call once the cell was
+/// calibrated and the motor had turned and stopped on the bench.
+pub const REAL_RUNS: bool = true;
 
 /// **The sub-commands and their arguments**, for `help` and a `syntax` error.
 pub const USAGE: &str = "new kind=propeller|baseline | set <field>=<value> ... | draft | check | list | start | state | \

@@ -8,8 +8,8 @@
 //!   experiment ([`sequencer`]) and its journal's decisions ([`journal`]),
 //!   the lines, about once a millisecond ([`console::Stand::pass`]);
 //! - **the bus's thread** ([`sensors`]), where it makes the internal I2C
-//!   bus: the INA226, the room's air, the BNO055's sleep and the probes of
-//!   them;
+//!   bus: the INA226, the room's air and the probes of them and of the
+//!   AHT20;
 //! - **the ESC telemetry pad's thread** ([`sensors`]);
 //! - **the DShot line's thread** ([`drivers::dshot`]), above every other,
 //!   paced by its own timer;

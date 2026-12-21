@@ -121,7 +121,7 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <rect x="615.75" y="419.12" width="172.5" height="1.84" class="perfboard"/>
 <rect x="616.9" y="411.07" width="5.75" height="8.05" class="steel"/>
 <polygon points="784.8,419.12 751.71,361.21 718.62,419.12 722.64,419.12 751.71,365.81 780.77,419.12" class="fixed"/>
-<rect x="733.31" y="414.52" width="36.8" height="4.6" class="steel"/>
+<rect x="742.51" y="415.67" width="18.4" height="3.45" class="steel"/>
 <polygon points="782.52,415.13 753.99,365.2 758.38,362.69 786.91,412.62" class="display"/>
 <polygon points="784.63,408.62 760.67,366.69 759.07,367.6 783.03,409.53" class="glass"/>
 <text x="627.25" y="404.17" class="bold" text-anchor="start">electronics</text>
@@ -146,10 +146,10 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <circle cx="552.5" cy="282.5" r="2" class="dot"/>
 <line x1="595" y1="259.17" x2="552.5" y2="414.75" class="leader"/>
 <circle cx="552.5" cy="414.75" r="2" class="dot"/>
-<line x1="802" y1="390.04" x2="772.65" y2="387.65" class="leader"/>
+<line x1="802" y1="390.06" x2="772.65" y2="387.65" class="leader"/>
 <circle cx="772.65" cy="387.65" r="2" class="dot"/>
-<line x1="802" y1="390.04" x2="763.21" y2="416.82" class="leader"/>
-<circle cx="763.21" cy="416.82" r="2" class="dot"/>
+<line x1="802" y1="390.06" x2="756.31" y2="417.39" class="leader"/>
+<circle cx="756.31" cy="417.39" r="2" class="dot"/>
 <line x1="802" y1="415.98" x2="776.75" y2="419.12" class="leader"/>
 <circle cx="776.75" cy="419.12" r="2" class="dot"/>
 <line x1="802" y1="449.98" x2="722.7" y2="441.66" class="leader"/>
@@ -170,9 +170,10 @@ text { font-family: Liberation Sans, Arial, Helvetica, sans-serif; fill: #1b2631
 <text x="598" y="232" class="label halo" text-anchor="start">three microphones, on the</text>
 <text x="598" y="247.86" class="label halo" text-anchor="start">wall's inside, on the side</text>
 <text x="598" y="263.72" class="label halo" text-anchor="start">facing the electronics</text>
-<text x="805" y="366" class="small halo" text-anchor="start">the display on its</text>
-<text x="805" y="380.03" class="small halo" text-anchor="start">printed stand, the</text>
-<text x="805" y="394.06" class="small halo" text-anchor="start">SEN0253 under it</text>
+<text x="805" y="352" class="small halo" text-anchor="start">the display on its</text>
+<text x="805" y="366.03" class="small halo" text-anchor="start">printed stand, the</text>
+<text x="805" y="380.06" class="small halo" text-anchor="start">AHT20 and BMP280</text>
+<text x="805" y="394.09" class="small halo" text-anchor="start">module under it</text>
 <text x="805" y="420" class="small halo" text-anchor="start">the perfboard, on</text>
 <text x="805" y="434.03" class="small halo" text-anchor="start">four posts</text>
 <text x="805" y="454" class="small halo" text-anchor="start">the P4 board, on the tray</text>

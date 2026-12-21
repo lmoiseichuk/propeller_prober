@@ -1,13 +1,15 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! The SHT45 in its slot beside the electronics, at 0x44: the room's
-//! temperature and humidity (doc/pinmap.md, "The SEN0253 and the SHT45").
+//! temperature and humidity (doc/pinmap.md, "The AHT20, the BMP280 and the
+//! SHT45").
 
 use std::time::Duration;
 
 use esp_idf_svc::sys::EspError;
 
 use super::bus::Bus;
+use super::crc8::crc8;
 
 pub const ADDRESS: u8 = 0x44;
 
@@ -81,19 +83,4 @@ pub fn probe(bus: &mut Bus) -> Option<String> {
         Ok(Fetched::BadChecksum) => Some("measurement fails its checksum".to_string()),
         Err(error) => Some(format!("measurement unread: {error}")),
     }
-}
-
-/// Sensirion's CRC-8: polynomial 0x31, starting from 0xFF.
-fn crc8(bytes: &[u8]) -> u8 {
-    let mut crc: u8 = 0xFF;
-    for &byte in bytes {
-        crc ^= byte;
-        for _ in 0..8 {
-            crc = match crc & 0x80 != 0 {
-                true => (crc << 1) ^ 0x31,
-                false => crc << 1,
-            };
-        }
-    }
-    crc
 }

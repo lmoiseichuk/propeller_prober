@@ -36,8 +36,9 @@ analyzer compares the experiment with its base, any saved experiment
 - **Wake pressure:** an SDP810-500Pa differential pressure sensor in the wake, its P- in still air.
 - **Vibration:** a QMI8658C six-axis sensor under the motor, its accelerometer read about 1,880
   times a second over I2C at 384 kHz, on a bus it shares with the SDP810.
-- **The room's air:** the BMP280 of a DFRobot SEN0253 under the screen, and an SHT45 in a slot of
-  its own beside the electronics, for the air's density.
+- **The room's air:** the BMP280 of an AHT20 and BMP280 module under the screen, and an SHT45 in a
+  slot of its own beside the electronics, for the air's density; the module's AHT20, in the
+  electronics' warm air there, is only probed.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Screen:** a 2.8-inch ILI9341 display, 320 by 240 pixels, on a printed stand over the perfboard.
@@ -91,13 +92,15 @@ following a run. Read [the rules](doc/readme.md#safety) before the first run.
 
 ## Status
 
-Being built, as of 2026-12-14. The electronics' own parts are wired and run on the firmware: the
-supply and the INA226, the room's air (the SEN0253's BMP280, its BNO055 asleep, and the SHT45), the
-ESC (bidirectional DShot and its telemetry pad), the display, the card with its files and
-recordings, and the bottom microphone. The tower's parts (the SDP810, the QMI8658C) and the load
-cell's HX711 are in the firmware, each warning once until it is wired. The Wi-Fi runs: the access
-point, the pages' server, the WebSocket console, the telnet console, downloads and ZIP packs, and
-a scan for a quieter channel.
+Being built, as of 2026-12-21. The electronics' own parts are wired and run on the firmware: the
+supply and the INA226, the room's air (the SHT45), the ESC (bidirectional DShot and its telemetry
+pad), the display, the card with its files and recordings, and the bottom microphone. The AHT20
+and BMP280 module, new under the screen for the room's pressure, is wired and in the firmware, not
+yet run on the board; its BMP280 takes a pressure offset of its own at its bring-up
+([bringup.md](doc/bringup.md#the-rooms-air)), the one before it, another chip's, set to 0 until
+then. The tower's parts (the SDP810, the QMI8658C) and the load cell's HX711 are in the firmware,
+each warning once until it is wired. The Wi-Fi runs: the access point, the pages' server, the
+WebSocket console, the telnet console, downloads and ZIP packs, and a scan for a quieter channel.
 
 The experiments: their setup (`experiment new`, `set`, `draft`, `check`, `list`) and their start,
 which today makes the experiment's folder and journal, records and saves its silence, and ends
@@ -123,7 +126,7 @@ sellers' listings, a few measurements and computation; what is still to measure 
 |---|---|
 | [doc/readme.md](doc/readme.md) | the design and the method: what is measured, the numbers to expect, resolution, comparing propellers, sound, printed-propeller strength, safety, risks, open questions |
 | [doc/stand.md](doc/stand.md) | the mechanics: the holder, the cell and its support, the wake probe, the vibration sensor under the motor, the motor on the cell, the cage, the microphones' places, the SHT45's slot and the propeller mount, with the stand's dimensions and checks |
-| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the SEN0253 and the SHT45, the HX711, the vibration sensor, the microphones, the display, the host, grounds and levels |
+| [doc/pinmap.md](doc/pinmap.md) | the wiring, section by section: the board's pins, power, the ESC, the INA226, the SDP810, the AHT20 and BMP280 module and the SHT45, the HX711, the vibration sensor, the microphones, the display, the host, grounds and levels |
 | [doc/assembly.md](doc/assembly.md) | the parts list, the plugs that join the cage and the base to the electronics, and the build in stages, each with its steps and checks, to the first power-on |
 | [doc/bringup.md](doc/bringup.md) | the one-time procedures after the build: the web pages and the stand's network, the screen, the ESC's settings, calibration, the shunt, the wake probe, the room's air, first turns and stops, the pole count, the speed loop, the microphones, the vibration sensor, the tap test, the first baseline, the watch, the cage's effect |
 | [doc/protocol.md](doc/protocol.md) | operation: the flow on the web pages, the screen, the sweep and its rules, the base, limits, the watch and stops, the supply, the files on the card, the board's means and report, and the console and scripting reference |
@@ -162,14 +165,16 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
 with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
-draws the same on the board and in a desktop preview. Five of the firmware's files that need no
+draws the same on the board and in a desktop preview. Eight of the firmware's files that need no
 ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs,
-parameters.rs, captive.rs, boot_button.rs and report.rs there as they are, and checks config.json's
-rules -- the buses, offsets and axes an experiment's config.json records, read back as Retry by id
-reads them, the defaults a `save` writes, and `config set`'s writer -- the captive portal's DNS
-answer and redirect, the BOOT button's 5 s hold, and the board's report, results.json, written
-into a folder standing in for the card. The shared pieces come from the `garden` submodule:
-clone with `--recurse-submodules`, or run `git submodule update --init`.
+parameters.rs, captive.rs, boot_button.rs, report.rs, drivers/crc8.rs, drivers/aht20_frame.rs and
+drivers/bmp280_search.rs there as they are, and checks config.json's rules -- the buses, offsets
+and axes an experiment's config.json records, read back as Retry by id reads them, the defaults a
+`save` writes, and `config set`'s writer -- the captive portal's DNS answer and redirect, the BOOT
+button's 5 s hold, the board's report, results.json, written into a folder standing in for the
+card, the AHT20's measurement and its self-test's verdict, with the CRC-8 it shares with the
+SHT45, and which of its two addresses the BMP280 answers at. The shared pieces come from the
+`garden` submodule: clone with `--recurse-submodules`, or run `git submodule update --init`.
 
 ```
 tools/flash.sh <port>                    # build, then write the bootloader, the table and the app
@@ -178,7 +183,7 @@ telnet 192.168.71.1                      # the same console over the stand's Wi-
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
-cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report
+cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the

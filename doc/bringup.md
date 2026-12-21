@@ -140,14 +140,17 @@ checks it ([First turns and stops](#first-turns-and-stops)). **Leaves in config.
 
 ## The room's air
 
-The BMP280 of the SEN0253 and the SHT45 give the air's density per dwell and the pressure that
-corrects the wake's reading ([protocol.md](protocol.md#analysis)) once the BMP280's offset is known.
+The BMP280 of the AHT20 and BMP280 module and the SHT45 give the air's density per dwell and the
+pressure that corrects the wake's reading ([protocol.md](protocol.md#analysis)) once the BMP280's
+offset is known; the module's AHT20, in the electronics' warm air, is only probed.
 
 | Do | Expect | If not |
 |---|---|---|
-| `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly | within about 4 hPa: the station's less the reading, in Pa, as `calibration.room_pressure_offset_pa`, on the device page's config.json panel, or `config set name=<name> text=<value>` ([above](#before-the-first-run)), which the analyzer adds to the BMP280's pressure | `-` with a `room_silent` warning: the SEN0253's lead on column 1; further off: a station's pressure not reduced to sea level, or the bench's height |
+| `scan` | an `item device` line for each part on the internal bus: 0x38 `aht20`, 0x40 `ina226`, 0x44 `sht45`, and 0x76 or 0x77 `bmp280`, whichever the module's strap sets, which the board finds by itself; then `ok scan devices=4` | an address missing: that part's jumpers on its column ([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)), 0x38 and the BMP280's both missing, the module's VCC or GND; an address with `part=-`: a chip the stand does not expect, a module with other chips than the parts list's; `bmp280` at both 0x76 and 0x77: another chip at one of them, the board reading the one that answers a BMP280's chip id, 0x76 first |
+| `probe aht20`, then `probe bmp280` | `ok probe problems=0` each, with no `item probe` line before it | an `item probe` line saying what is wrong, a BMP280's naming the address it uses: not answering, its jumpers; a failed checksum, with the byte sent and the one computed: a sent byte that changes from probe to probe, the bus's rise below, the same every time, an AHT20 whose last byte is no CRC; a temperature outside -10 to 60 °C, a broken part |
+| `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly, and whenever the BMP280 changes, the offset found for another chip set to 0 until then (`config set name=calibration.room_pressure_offset_pa text=0`) | within about 4 hPa: the station's less the reading, in Pa, as `calibration.room_pressure_offset_pa`, on the device page's config.json panel, or `config set name=<name> text=<value>` ([above](#before-the-first-run)), which the analyzer adds to the BMP280's pressure | `-` with a `room_silent` warning: the module's jumpers on column 1, or, the warning naming another chip id, no BMP280 at that address, another module (0x60 is a BME280's); further off: a station's pressure not reduced to sea level, or the bench's height |
 | `get room_temperature_c`, the charger in for 15 minutes, a thermometer in still air beside the cage at the propeller's height, outside the wall | within a few tenths of a degree | `-` with a `room_silent` warning: the SHT45's lead on column 2; further off: the sun or a draught on one of them, or the electronics' warm air reaching the SHT45's slot ([stand.md](stand.md#overview)) |
-| The oscilloscope on SCL at the I2C block, the INA226, the SEN0253 and the SHT45 on it | each rise, from 30 to 70 % of 3.3 V, under 1,000 ns | slower: a lower clock in the firmware, or the SEN0253's level shifter bridged on this 3.3 V-only board ([pinmap.md](pinmap.md#the-sen0253-and-the-sht45)) |
+| The oscilloscope on SCL at the I2C block, the INA226, the AHT20 and BMP280 module and the SHT45 on it | each rise, from 30 to 70 % of 3.3 V, under 1,000 ns, near [pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)'s estimate | slower: more capacitance than estimated, the SHT45's lead the longest: a lower clock in the firmware |
 
 ## First turns and stops
 

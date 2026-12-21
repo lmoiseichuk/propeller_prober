@@ -2624,6 +2624,8 @@ fn sensors_at_start(room: &Room) -> Sensors {
     if room.pressure_pa.is_some() {
         room_sensors.push("BMP280".to_string());
     }
+    // The room's temperature is the SHT45's alone, never the AHT20's in its
+    // place (sensors.rs), so a temperature present names the SHT45.
     if room.temperature_c.is_some() {
         room_sensors.push("SHT45".to_string());
     }

@@ -4,9 +4,9 @@
 //! type serves both, each with its own [`Wiring`]:
 //!
 //! - **the internal bus** ([`INTERNAL`]): the P4's controller 0 on GPIO7
-//!   (SDA) and GPIO8 (SCL) at 100 kHz, with the INA226, the SEN0253 (its
-//!   BMP280 and BNO055) and the SHT45 (doc/pinmap.md, "The SEN0253 and the
-//!   SHT45"); the board's own 2.2 kΩ pull the lines up;
+//!   (SDA) and GPIO8 (SCL) at 100 kHz, with the INA226, the AHT20 and
+//!   BMP280 module and the SHT45 (doc/pinmap.md, "The AHT20, the BMP280 and
+//!   the SHT45"); the board's own 2.2 kΩ pull the lines up;
 //! - **the tower's bus**, whose wiring is in tower_bus.rs.
 //!
 //! ## The master driver, not the legacy one
@@ -94,14 +94,18 @@ pub static INTERNAL: Wiring = Wiring {
     sda_gpio: 7,
     scl_gpio: 8,
     // This bus stays at 100 kHz, for its capacitance (pinmap.md, "The
-    // SEN0253 and the SHT45").
+    // AHT20, the BMP280 and the SHT45").
     frequency_hz: 100_000,
-    // Past the BNO055's 20 ms of clock stretching (protocol.md, "Analysis",
-    // the room's air row): 2^20 cycles, 26.2 ms, as under the legacy driver.
-    stretch_limit_us: 25_000,
+    // None of its parts stretches the clock -- the INA226, the BMP280, the
+    // SHT45, which refuses a read until its measurement is done, and the
+    // AHT20, which says so in its status -- so a held line is a fault: 2 ms
+    // asked, which the controller rounds up to 2^17 cycles of its 40 MHz
+    // clock, 3.3 ms, as on the tower's bus.
+    stretch_limit_us: 2_000,
     // Longer than the stretch limit, so that a part holding the clock fails
-    // as a held clock, not as a transfer cut short.
-    transfer_ms: 30,
+    // as a held clock, not as a transfer cut short. A healthy transfer here
+    // takes under 3 ms, the BMP280's 24 bytes of calibration the longest.
+    transfer_ms: 10,
 };
 
 /// How long a probe of one address may take, in ms: an acknowledge, or its
@@ -155,8 +159,8 @@ pub struct Bus {
     /// of it, which the driver allocated and frees when the bus is deleted.
     handle: sys::i2c_master_bus_handle_t,
     /// Each address with its device handle, added at its first transfer:
-    /// four at most on the internal bus, three on the tower's, so a search
-    /// is a few comparisons.
+    /// five at most on the internal bus, where the BMP280 is looked for at
+    /// two, three on the tower's, so a search is a few comparisons.
     devices: Vec<(u8, sys::i2c_master_dev_handle_t)>,
 }
 

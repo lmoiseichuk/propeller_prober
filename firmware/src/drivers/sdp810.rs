@@ -23,9 +23,9 @@
 //! - The first result comes 8 ms after the start; until then a read header is
 //!   NACKed. Results may deviate by a few % for 12 ms more.
 //! - **No soft reset**: the SDP8xx's only reset is the I2C general call, which
-//!   neither bus here ever takes (pinmap.md, "The SEN0253 and the SHT45"). A
-//!   restart of the board can leave it streaming, so every start here begins
-//!   with the stop command.
+//!   neither bus here ever takes (pinmap.md, "The AHT20, the BMP280 and the
+//!   SHT45"). A restart of the board can leave it streaming, so every start
+//!   here begins with the stop command.
 //!
 //! The command codes and the CRC are the datasheet's (6.3 and 6.4), as the
 //! `sdp8xx` crate on crates.io (MIT), the existing Rust driver, has them too;

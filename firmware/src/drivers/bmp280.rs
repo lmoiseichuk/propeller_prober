@@ -1,16 +1,23 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! The BMP280 of the DFRobot SEN0253, at 0x76: the room's pressure (doc/pinmap.md,
-//! "The SEN0253 and the SHT45"). Its own temperature serves only its
-//! compensation; the room's temperature is the SHT45's.
+//! The BMP280 of the AHT20 and BMP280 module, under the display's stand: the
+//! room's pressure (doc/pinmap.md, "The AHT20, the BMP280 and the SHT45").
+//! Its own temperature serves only its compensation; the room's temperature
+//! is the SHT45's.
+//!
+//! **It answers at 0x76 or 0x77**, as the module's strap on its SDO pin
+//! sets: to ground 0x76, to its supply 0x77 (the BMP280 datasheet, 5.2). The
+//! board looks at both, in that order, takes the first whose chip id is a
+//! BMP280's, and keeps that address for every later transfer; `scan` shows
+//! which it is, and each problem the board names says it. That choice is
+//! bmp280_search.rs's, which the desktop tests.
 
 use std::time::Duration;
 
 use esp_idf_svc::sys::EspError;
 
+use super::bmp280_search::{self, Search, CHIP as BMP280_CHIP};
 use super::bus::Bus;
-
-pub const ADDRESS: u8 = 0x76;
 
 const CALIBRATION: u8 = 0x88;
 const CHIP_ID: u8 = 0xD0;
@@ -19,8 +26,6 @@ const CONTROL_MEASUREMENT: u8 = 0xF4;
 const CONFIG: u8 = 0xF5;
 const DATA: u8 = 0xF7;
 
-/// What a BMP280 answers from its chip id register.
-const BMP280_CHIP: u8 = 0x58;
 /// The word that resets it, written to RESET.
 const RESET_WORD: u8 = 0xB6;
 
@@ -36,8 +41,9 @@ const CONFIGURATION: u8 = (0b100 << 5) | (0b010 << 2);
 /// measurement it skipped.
 const SKIPPED: i32 = 0x80000;
 
-/// A BMP280 that answered, with its factory calibration.
+/// A BMP280 that answered, with its address and its factory calibration.
 pub struct Bmp280 {
+    address: u8,
     t1: f64,
     t2: f64,
     t3: f64,
@@ -47,27 +53,33 @@ pub struct Bmp280 {
 /// What starting it found.
 pub enum Start {
     Running(Bmp280),
-    /// Something answered at 0x76 that is not a BMP280: its chip id.
-    WrongPart(u8),
+    /// Something answered at one of [`bmp280_search::ADDRESSES`] that is not
+    /// a BMP280, and no BMP280 at the other: the address and its chip id.
+    WrongPart { address: u8, chip: u8 },
 }
 
 impl Bmp280 {
-    /// Check, reset and calibrate it, and set it measuring.
+    /// Find it, at 0x76 or 0x77, then reset and calibrate it, and set it
+    /// measuring. An error when neither address answers: the last one's.
     pub fn start(bus: &mut Bus) -> Result<Start, EspError> {
-        let chip = bus.register8(ADDRESS, CHIP_ID)?;
-        if chip != BMP280_CHIP {
-            return Ok(Start::WrongPart(chip));
-        }
-        bus.set_register8(ADDRESS, RESET, RESET_WORD)?;
+        // The closure reads one address's chip id; it borrows `bus` until
+        // the search returns, and the start goes on with it after.
+        let address = match bmp280_search::search(|address| bus.register8(address, CHIP_ID)) {
+            Search::Found(address) => address,
+            Search::WrongPart { address, chip } => return Ok(Start::WrongPart { address, chip }),
+            Search::Silent(error) => return Err(error),
+        };
+        bus.set_register8(address, RESET, RESET_WORD)?;
         // Its start-up after a reset is 2 ms.
         std::thread::sleep(Duration::from_millis(5));
 
         // The calibration: 24 bytes, little-endian words, T1 and P1 unsigned.
         let mut bytes = [0u8; 24];
-        bus.write_read(ADDRESS, &[CALIBRATION], &mut bytes)?;
+        bus.write_read(address, &[CALIBRATION], &mut bytes)?;
         let unsigned = |index: usize| u16::from_le_bytes([bytes[index], bytes[index + 1]]) as f64;
         let signed = |index: usize| i16::from_le_bytes([bytes[index], bytes[index + 1]]) as f64;
         let device = Bmp280 {
+            address,
             t1: unsigned(0),
             t2: signed(2),
             t3: signed(4),
@@ -86,16 +98,21 @@ impl Bmp280 {
 
         // CONFIG first, while it still sleeps after the reset: the datasheet
         // says a write to it in normal mode may be ignored.
-        bus.set_register8(ADDRESS, CONFIG, CONFIGURATION)?;
-        bus.set_register8(ADDRESS, CONTROL_MEASUREMENT, MEASUREMENT)?;
+        bus.set_register8(address, CONFIG, CONFIGURATION)?;
+        bus.set_register8(address, CONTROL_MEASUREMENT, MEASUREMENT)?;
         Ok(Start::Running(device))
+    }
+
+    /// The address it answered at, 0x76 or 0x77.
+    pub fn address(&self) -> u8 {
+        self.address
     }
 
     /// The latest measurement: the pressure in Pa, or `None` while it has none
     /// yet.
     pub fn read(&self, bus: &mut Bus) -> Result<Option<f32>, EspError> {
         let mut data = [0u8; 6];
-        bus.write_read(ADDRESS, &[DATA], &mut data)?;
+        bus.write_read(self.address, &[DATA], &mut data)?;
         // Each value is 20 bits: a most significant byte, a byte, and four
         // bits at the top of the third.
         let pressure_raw = ((data[0] as i32) << 12) | ((data[1] as i32) << 4) | ((data[2] as i32) >> 4);
@@ -106,24 +123,28 @@ impl Bmp280 {
         Ok(self.compensate(pressure_raw as f64, temperature_raw as f64))
     }
 
-    /// The self-test: what answers at 0x76 is a BMP280, it still measures as
-    /// set, and its pressure is one a room can have. `None` when all is well.
+    /// The self-test: what answers at its address is a BMP280, it still
+    /// measures as set, and its pressure is one a room can have. `None` when
+    /// all is well; each problem names the address.
     pub fn probe(&self, bus: &mut Bus) -> Option<String> {
-        match bus.register8(ADDRESS, CHIP_ID) {
+        let address = self.address;
+        match bus.register8(address, CHIP_ID) {
             Ok(BMP280_CHIP) => {}
-            Ok(other) => return Some(format!("chip id 0x{other:02X}, not a BMP280's 0x58")),
-            Err(error) => return Some(format!("not answering at 0x76: {error}")),
+            Ok(other) => return Some(format!("chip id 0x{other:02X} at 0x{address:02X}, not a BMP280's 0x58")),
+            Err(error) => return Some(format!("not answering at 0x{address:02X}: {error}")),
         }
-        match bus.register8(ADDRESS, CONTROL_MEASUREMENT) {
+        match bus.register8(address, CONTROL_MEASUREMENT) {
             Ok(MEASUREMENT) => {}
-            Ok(other) => return Some(format!("control 0x{other:02X}, not the board's 0x{MEASUREMENT:02X}: it was reset")),
-            Err(error) => return Some(format!("control unread: {error}")),
+            Ok(other) => {
+                return Some(format!("control 0x{other:02X} at 0x{address:02X}, not the board's 0x{MEASUREMENT:02X}: it was reset"))
+            }
+            Err(error) => return Some(format!("control unread at 0x{address:02X}: {error}")),
         }
         match self.read(bus) {
             Ok(Some(pressure)) if (30_000.0..=110_000.0).contains(&pressure) => None,
-            Ok(Some(pressure)) => Some(format!("pressure {pressure:.0} Pa, outside 30-110 kPa")),
-            Ok(None) => Some("no measurement yet".to_string()),
-            Err(error) => Some(format!("data unread: {error}")),
+            Ok(Some(pressure)) => Some(format!("pressure {pressure:.0} Pa at 0x{address:02X}, outside 30-110 kPa")),
+            Ok(None) => Some(format!("no measurement yet at 0x{address:02X}")),
+            Err(error) => Some(format!("data unread at 0x{address:02X}: {error}")),
         }
     }
 

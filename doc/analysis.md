@@ -22,7 +22,7 @@ index ([download](protocol.md#download)).
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
 | Vibration | the vibration sensor under the motor's seat, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
 | The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
-| The silences; the zeros | sound and vibration with the motor still, before the sweeps and after them, and a `listen` before Start, if any; the cell, the wake's pressure and the idle current before, at the turn and after each sweep | audio/ and vibration/; points.csv; config.json's `room_noise` | the backgrounds, the room's floor and its change, the zero lines, the idle draw |
+| The silences; the zeros | sound and vibration with the motor still, before the sweeps and after them, and a `listen` before Start, if any; the cell, the wake's pressure and the idle current before, at the turn -- unless the sweep runs straight on, `top_turn_zero` no -- and after each sweep | audio/ and vibration/; points.csv; config.json's `room_noise` | the backgrounds, the room's floor and its change, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 
 [Sizes](protocol.md#audio): 4.32 MB of sound and 0.15 MB of vibration a 10 s dwell, about 103 MB a
@@ -46,13 +46,15 @@ and microphone, drawn against speed, thrust and power.
 
 **Thrust** comes from telemetry.csv's counts and the zero lines ([steps](protocol.md#steps)), which
 keep the propeller's weight out; its mass is a cost instead: **net lift**, thrust less that mass, is
-what a craft gains. The ground effect ([stand.md](stand.md#checks)) and the cage's effect
+what a craft gains. A sweep with no zero at its turn has one zero line, from its zero before to its
+zero after, under both legs. The ground effect ([stand.md](stand.md#checks)) and the cage's effect
 ([bring-up](bringup.md#the-cages-effect)), alike in every run of a diameter, are optional
 corrections for absolute numbers; across diameters [a bias stays](readme.md#comparing-propellers).
 
 **Efficiency.** C_T and C_P as [readme.md](readme.md#ranges-and-expected-numbers) defines them, ρ
 per dwell by CIPM-2007 from the room's pressure, temperature and humidity (to 0.15 %, computed);
-without them, a typed temperature and standard pressure (3 °C or 1 kPa is 1 % of ρ, computed). Shaft
+without them, a typed temperature and standard pressure (3 °C or 1 kPa is 1 % of ρ, computed). The
+analyzer computes ρ ([the analyzer](#the-analyzer)); the coefficients are still design. Shaft
 power comes from a motor model: the motor's current I solves P = E I + R I², with E = N ÷ kv for N
 in RPM, R between two leads (the experiment's [config.json](protocol.md#configjson)) and P the power
 less the idle draw times the ESC's [97-99 % efficiency](readme.md#comparing-propellers); shaft power
@@ -65,20 +67,28 @@ dominating; the propeller's own is read on the figure of merit, as even an ideal
 falls as 1/√T. **Energy**: the power to hold a target thrust, and the minutes a battery lasts at it.
 
 **Hysteresis and repeatability.** Each leg is read at the other's speeds; a gap beyond the sweeps'
-scatter points at warmth (the zero lines remove only straight drift), a creeping print, a slipping
-hub, or air recirculating in the room, which raised some of a rotor's harmonics by over 15 dB in a
-closed chamber (Stephenson and others). Means across sweeps carry 95 % intervals (Student's t),
-differences between experiments intervals for unequal scatter (Welch's t-test); a propeller
-remounted and measured again gives the scatter between mountings, which comparisons include.
+scatter points at warmth (the zero lines remove only straight drift; with no zero at the turn a
+shift inside the sweep is spread over both legs, and reads as such a gap), a creeping print, a
+slipping hub, or air recirculating in the room, which raised some of a rotor's harmonics by over
+15 dB in a closed chamber (Stephenson and others). Means across sweeps carry 95 % intervals
+(Student's t), differences between experiments intervals for unequal scatter (Welch's t-test); a
+propeller remounted and measured again gives the scatter between mountings, which comparisons
+include.
 
 **Local loading.** The mouth faces up into the wake: by momentum theory its total-pressure rise, the
 SDP810's reading × 966 ÷ p for the room's pressure p in hPa ([why](protocol.md#analysis)), is the
 **local loading** of the disc's ring that air came through, further out as the wake contracts
 ([per diameter](#what-is-collected)). Its **ratio** to the average, thrust over area, is that ring's
 share: at equal thrust and diameter it tells apart blades that load the disc differently. Cautions:
-swirl meets the mouth at about 10-30° (estimated) and adds 1-12 %; the barb reads to 1 % within
-about ±20°, a coned sleeve ±28° (Gracey); turbulence adds a few percent, which no dwell removes; the
-motor and seat bend the wake's core, so the ring is estimated; the probe sounds in each wake.
+swirl meets the mouth at about 10-30° (estimated), and its own dynamic pressure adds tan² of that angle
+to the reading, about 3 % at 10° and 33 % at 30°; the barb reads to 1 % within about ±20°, a coned
+sleeve ±28° (Gracey); turbulence adds a few percent, which no dwell removes; the motor and seat bend
+the wake's core, so the ring is estimated; the probe sounds in each wake.
+**Built**, in [the analyzer](#the-analyzer): the wake from the zero line × 966 ÷ p at each dwell and
+settled point, the ring r/R from the mouth's place through tools/stand.py's own contraction, the
+average loading and the ratio per point, per sweep and over the run, each a ratio of sums, with the
+spread across the sweeps; the wake set against the base, at equal thrust between propellers, and
+every experiment's drawn together.
 
 ### Acoustics
 
@@ -543,6 +553,75 @@ why a level is not compared; and analysis.json's `comparisons`, each experiment'
 headline and verdicts and the notes, and `bands`, the 31 bands' nominal and exact mid frequencies. A
 missing value is an empty cell or a null, never a NaN or an infinity. An SVG chart's numbers are
 kept to a tenth of a point, but an image's, a map's, whose transform scales each of its pixels.
+**The room's air and the wake's loading** ([thrust and efficiency](#thrust-and-efficiency)) come in
+the report too. **The air**: each window's pressure, points.csv's BMP280 mean plus config.json's
+`calibration.room_pressure_offset_pa`, its temperature and humidity, the SHT45's, and the air's
+density from them by CIPM-2007 (tools/analyzer/air.py); an input that is missing is replaced alone,
+the pressure by standard pressure, 1013.25 hPa, the temperature by config.json's
+`room_temperature_c`, else 20 °C, the humidity by 50 %, each named where it is used. The
+experiment's facts give the run's density and the ranges it came from, *Air*, and the diameter the
+loading rests on, *Diameter*; *The room's air* under *The room* gives each window's. **The wake**:
+each dwell's SDP810 mean less its zero line, × 966 ÷ p for its window's pressure p in hPa, standard
+pressure where the BMP280 gave none, in the table of the dwells; a window is only a bound, marked ≥,
+when a telemetry line in it reads beyond ±500 Pa or a `wake_full_scale` warning came inside it in its
+own boot. For a propeller that turned and lifts, with `propeller.diameter_mm`: the average loading,
+the zero line's thrust over the disc's area, T ÷ (π D² ÷ 4) with 9.80665 mN a gram, and the ratio of
+the wake to it at each dwell whose average loading is at least four times each zero's uncertainty
+under it, so that neither zero alone moves the ratio by more than a quarter: the wake's, bring-up's
+±0.5 Pa at the zeros, so 2 Pa at least; and the cell's, the largest step from one of the sweep's
+zeros to the next, as an average loading, since the zero line, straight between them, may have put
+that step anywhere. A settled point's ratio, a sweep's and the run's are ratios of sums, the wakes
+summed over the average loadings summed, so that each point counts by its load and a light one,
+whose thrust's zero moves it most, least; a sweep's and the run's at the targets every sweep has,
+bounds left out. **The ring** the mouth samples comes from `stand.wake_radius_mm` and
+`stand.wake_height_mm`, else stand.md's place, which tools/stand.py gives: the mouth lies
+tools/stand.py's propeller plane less its height below the disc, and stand.py's own contraction,
+imported, never copied, takes its distance from the axis back to the disc, r and r/R, with a caution
+where the mouth is outside the slipstream, its ring past 0.9 R or within the motor's radius. **A wake
+reading zero throughout**, within ±0.5 Pa of its zero line at every dwell, of a propeller whose
+greatest average loading reaches 2 Pa, is said to be a probe lifted out of the wake, its mouth
+capped, in a banner with the experiment's others, and given no ratio; a baseline's is as expected.
+**A propeller that pushes**, its top settled point's thrust below zero, leaves the mouth in its
+inflow: no ring and no ratio. The report's section *The wake's loading*, *The wake* where no ratio is
+worked out, comes after the acoustics, before the table of the dwells, so that the deltas and the
+headlines that sum them up stay together: what the wake is and why the correction; the ring; the
+average loading and the ratio, how 1 % in the diameter moves it 2 %, the least loading and the
+zeros behind it, the range over the points, the run's ratio and the sweeps' spread; the wake against
+speed and against thrust and the ratio against thrust, each dwell drawn as the speed charts draw
+them, the base in grey where it has the quantity, against thrust only a propeller, the ratio only at
+equal diameter; each settled point's wake less its zero, the correction, the wake, the standard
+deviation of telemetry's lines as read, the pressure, the density, the average loading and the ratio,
+and with two sweeps or more each one's range across them and the ratio's spread, (the greatest − the
+least) ÷ the ratio; each sweep's ratio; the wake against the base, at equal thrust where both are
+propellers, a different diameter said, else at equal speed, folded, as against a baseline it is the
+wake again; and what the wake cannot tell, the cautions above, said once, under the first propeller
+that has them, the later ones linking there. A baseline's, a pushing propeller's and a lifted probe's
+section is shorter: what it has. *The experiments together* gains the wake against speed and against
+thrust and the ratio against thrust, with a dotted line at 1, a dry run, a lifted probe and a pushing
+propeller left out, and the diameters named once, and in the legends, where they differ. In wake.csv,
+a row per experiment and settled point: `target_rpm`, `rpm`, `dwells`, `sweeps`, `thrust_g`,
+`wake_zero_line_pa`, `correction`, `wake_corrected_pa`, `wake_deviation_pa` (as read),
+`wake_corrected_pa_low`, `wake_corrected_pa_high`, `wake_bound`, `air_pressure_hpa`,
+`air_temperature_c`, `air_humidity_percent`, `density_kg_m3`, `density_from`, `average_loading_pa`,
+`local_loading_ratio`, `local_loading_ratio_low`, `local_loading_ratio_high`,
+`local_loading_ratio_spread_percent`, the experiment's `diameter_mm`, `ring_mm`, `ring_share` and
+`wake_state` (`reads`, `zero`, `pushing`, `dry` or `none`), and a `note` saying why no ratio is
+given; in wake_sweeps.csv, a row per experiment and sweep, its points and dwells, whether the sweeps
+shared their targets, its ratio, its difference from the run's in %, the run's ratio and the
+sweeps' spread; in the analyzer's points.csv, appended, each window's `air_pressure_pa`,
+`air_temperature_c`, `air_humidity_percent`, `density_kg_m3`, `density_from`, `wake_bound`,
+`average_loading_pa` and `local_loading_ratio`; in experiments.csv, appended,
+`air_pressure_low_hpa`, `air_pressure_high_hpa`, `density_low_kg_m3`, `density_high_kg_m3`,
+`density_from`, `room_pressure_offset_pa`, `diameter_mm`, `wake_state`, `wake_ring_mm`,
+`wake_ring_share`, `wake_bounds`, `local_loading_ratio` (the run's) and
+`local_loading_ratio_spread_percent`; in comparisons.csv, rows of `wake_corrected_pa` and
+`local_loading_ratio` at each axis, judged by no verdict, against a baseline the wake in pascals
+alone and no ratio, a point at full scale noted `experiment_at_full_scale`, `base_at_full_scale` or
+`both_at_full_scale` as a level at its floor is; and in analysis.json, each experiment's `air`, the
+run's ranges and sources, and `wake`, its state, the ring, the zeros' steps and each point's and
+sweep's numbers under wake.csv's names, each window's `recomputed.wake_largest_pa` and its derived
+air, `wake_bound`, `thrust_zero_step_g`, `average_loading_pa` and `local_loading_ratio`, and the
+analyzer's settings, the air's and the wake's numbers among them.
 **The deltas against the base** at equal speed ([the base](protocol.md#the-base)) come in
 deltas.csv, analysis.json and a table under each experiment's charts: each settled point, the mean
 of its legs and sweeps, set against the base's value at its speed, interpolated between the base's
@@ -581,7 +660,17 @@ its window ([points.csv](protocol.md#the-csv-files)), and a board holding a leg'
 closing zero would write them from the zero line between the zeros either side; `--zero-rule auto`,
 the default, works those numbers out under both and holds points.csv to the one they all agree
 with, the last zero where both or neither do, the experiment's section saying which and check.csv's
-`zero_rule` column too, while `--zero-rule last` or `line` holds every experiment to that one. It
+`zero_rule` column too, while `--zero-rule last` or `line` holds every experiment to that one. **A
+sweep with no zero at its turn** (config.json's `sweep.top_turn_zero` no; a file without the member
+zeroed at every turn) has two zeros: the board holds its down leg against the zero before the up
+leg, the zero line runs from the zero before to the zero after under both legs, and `auto` chooses
+between them as ever. The report names the choice among the experiment's facts ("Zero at the top's
+turn"), and where such a sweep ran on into a down leg and its two zeros are more than 0.1 g apart,
+by the analyzer's own cell means, says so in a banner, *No zero at the turn*: that drift is spread
+over the whole sweep, where a zero at the turn would show in which leg it came; a sweep with no
+down leg came down to its zero after as with a zero at the turn, and is not warned of.
+analysis.json's `turn_zero` holds the choice and each such sweep, its attempt and how far apart its
+zeros are. It
 runs on [the first
 baseline](bringup.md#the-first-baseline) and after every firmware change; the filter is checked once
 against IEC 61672-1's tolerances. **The board's report**, results.json ([the
@@ -639,7 +728,8 @@ analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file fro
 | The loudest point's loads, levels, spectra and tones against the base's at equal speed; the noise across the run, every recorded window's spectrum in 1/24-octave bands | — | yes: the loudest point in its report, analysis.json, tones.csv and loudest_spectra.csv; the noise across the run in its report, analysis.json keeping only its microphones and its count of windows |
 | Each window's and each settled point's one-third-octave bands, Z and A, and level above 18 kHz; each point's spectrum and tones | — | yes: in its report, bands.csv, point_bands.csv and point_spectra.csv |
 | Each point against the base at equal speed, thrust and power; the verdicts, joining loudness and efficiency; the experiments together | — | yes: in its report, comparisons.csv, verdicts.csv and analysis.json's `comparisons` |
-| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | the parts the rows above name, and of thrust and efficiency the thrust from the zero lines, g/W less idle, kv from a baseline and the head's numbers; the rest design, as each section says: thrust and efficiency's coefficients and motor model, the rest of acoustics and of comparisons, the cepstrum, psychoacoustics, an experiment's vibration and diagnostics; MOSQITO installed with numpy, scipy and matplotlib, its models design until built |
+| The room's air, each window's density; the wake × 966 ÷ p, the average loading, the local loading's ratio to it, the ring the mouth samples | each window's means of the BMP280's and the SHT45's reads, and `wake_pa` from the last zero, as read | yes: in its report's facts and *The wake's loading*, wake.csv, wake_sweeps.csv, its points.csv, experiments.csv and comparisons.csv, and analysis.json's `air` and `wake` |
+| [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | the parts the rows above name, and of thrust and efficiency the thrust from the zero lines, g/W less idle, kv from a baseline, the head's numbers, the air's density and the local loading; the rest design, as each section says: thrust and efficiency's coefficients and motor model, the rest of acoustics and of comparisons, the cepstrum, psychoacoustics, an experiment's vibration and diagnostics; MOSQITO installed with numpy, scipy and matplotlib, its models design until built |
 
 ## References
 

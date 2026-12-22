@@ -122,7 +122,10 @@ the differences; which propeller is louder at equal speed, equal thrust and equa
 power, the headlines at equal thrust and at equal power joining loudness and efficiency; each
 settled point's A-weighted one-third-octave bands (both weightings in point_bands.csv), its level
 above 18 kHz and its spectrum; the loudest point's spectra and tones against the base's at equal
-speed; the noise across the run, every recorded window's spectrum in the order measured; with
+speed; the noise across the run, every recorded window's spectrum in the order measured; the
+wake's pressure at the probe, corrected for the room's pressure, against speed and thrust, and for
+a propeller its local loading's ratio to the average ([analysis.md](doc/analysis.md#thrust-and-efficiency));
+the room's pressure, temperature and humidity and the air's density per window; with
 two experiments or more that turned, all of them drawn together; and, of bring-up's loose
 recordings, each check [bring-up](doc/bringup.md) reads from the analyzer -- the pole count, the
 swap test, the tap test, the vibration files, the beacons' comb, the display's lines -- with what to

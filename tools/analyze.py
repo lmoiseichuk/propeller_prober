@@ -78,7 +78,20 @@ experiments.csv is its output, and is left out. For each experiment it:
    not at all; a level within 3 dB of its room's floor, the energy mean of the two silences' levels,
    only a bound, so that a delta against a base there is at least what it reads, one at this
    experiment's floor at most, and with both there nothing; and, with two experiments or more that
-   turned, all of them drawn together.
+   turned, all of them drawn together;
+8. **reads the room's air and the wake's loading** (analysis.md, "Thrust and efficiency"): each
+   window's air, the BMP280's pressure with its offset from a weather station and the SHT45's
+   temperature and humidity, each one missing replaced alone, and the air's density from them by
+   CIPM-2007 (tools/analyzer/air.py); each dwell's wake from the zero line × 966 ÷ p, only a bound
+   where a read passed the SDP810's ±500 Pa; for a propeller with a diameter that lifts, the
+   average loading, thrust over the disc's area, and the wake's ratio to it, the local loading of
+   the ring of the disc the mouth samples, its r/R through tools/stand.py's own contraction, given
+   only where the average loading is four times both zeros' uncertainty, the wake's and the
+   cell's; each settled point's, each sweep's and the run's, a ratio of sums, bounds left out,
+   with the spread across the sweeps; a wake reading zero throughout said to be a probe lifted out,
+   a propeller that pushes said to leave the mouth in its inflow; the wake set against the base, at
+   equal thrust where both are propellers, and every experiment's drawn together. None of it
+   changes the check.
 
 It writes one folder (--out; by default the first input's name less its .zip or .wav, each run of
 characters a shell would need quoted one `_`, `_and_<n>_more` for the other inputs, and
@@ -102,8 +115,9 @@ point's spectra and the base's beside them; bands.csv, each recorded window's le
 each microphone; point_bands.csv, each settled point's; point_spectra.csv, each settled point's
 spectrum and its base's nearest point's; comparisons.csv, each point against its base along each
 axis; verdicts.csv, each verdict; loose_peaks.csv, each loose microphone file's ten strongest peaks;
-bringup.csv, bring-up's checks on the loose recordings; analysis.json, every number with the analyzer's version and
-settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
+bringup.csv, bring-up's checks on the loose recordings; wake.csv, each settled point's wake, air,
+average loading and loading ratio; wake_sweeps.csv, each sweep's loading ratio and their spread;
+analysis.json, every number with the analyzer's version and settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
 prints is UTF-8 too, whatever the system's own code page. A file there that it does not write is
 left as it is: an earlier run's chart in charts/, which report.md does not link. The paths in them
 are as the system joins them, a
@@ -258,13 +272,16 @@ from matplotlib.ticker import MaxNLocator, NullFormatter  # noqa: E402
 
 # The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
 # folder first on its path, so that they load wherever the analyzer is run from.
-from analyzer import bringup, report_html  # noqa: E402
+from analyzer import air, bringup, report_html  # noqa: E402
 # The setup's rule for the command that opens a file with the system's own program, which the last
 # lines give when no browser starts from here: one rule, the setup's, for both.
 from setup_host import is_wsl, open_command  # noqa: E402
+# The stand's own sizes, tools/stand.py's, for the report's words on the ring the wake probe samples:
+# the share of R past which its mouth reads the tip vortices, never typed here again.
+import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -296,8 +313,9 @@ ZERO_RULE_CHOICES = (AUTO_ZERO_RULE,) + ZERO_RULES
 ZERO_QUANTITIES = ("thrust_g", "power_less_idle_w", "wake_pa")
 
 #: The SDP810 is calibrated at 966 hPa: in a room at p hPa it reads p ÷ 966 of the true pressure,
-#: so the analyzer multiplies by 966 ÷ p (protocol.md, "Analysis", the wake's pressure).
-SDP810_CALIBRATION_HPA = 966.0
+#: so the analyzer multiplies by 966 ÷ p (protocol.md, "Analysis", the wake's pressure). The number
+#: is the air module's, named here too, as the analyzer has always named it.
+SDP810_CALIBRATION_HPA = air.SDP810_CALIBRATION_HPA
 
 #: A sweep's zeros further apart than this, in g, flag its zero after `zero_drift`.
 ZERO_DRIFT_G = 0.1
@@ -466,6 +484,14 @@ FLOOR_MARGIN_DB = 3.0
 BASE_AT_FLOOR = "base_at_floor"
 EXPERIMENT_AT_FLOOR = "experiment_at_floor"
 BOTH_AT_FLOOR = "both_at_floor"
+#: **comparisons.csv's notes for a wake at the SDP810's full scale** (protocol.md, `wake_full_scale`),
+#: the delta still given, as for a level at its floor: `experiment_at_full_scale`, the experiment's
+#: wake, or its ratio, at least what it reads, so the delta is a lower bound ("at least");
+#: `base_at_full_scale`, the base's at a point its value is interpolated from, an upper bound ("at
+#: most"); both, `both_at_full_scale`, no bound at all.
+EXPERIMENT_AT_FULL_SCALE = "experiment_at_full_scale"
+BASE_AT_FULL_SCALE = "base_at_full_scale"
+BOTH_AT_FULL_SCALE = "both_at_full_scale"
 #: **The levels the comparisons and the verdicts take**, each at every microphone and at their mean.
 COMPARED_LEVELS = ("a_weighted_db", "unweighted_db", "above_18khz_db")
 #: Each level's words in a sentence, a table and a legend.
@@ -474,6 +500,10 @@ LEVEL_WORDS = {"a_weighted_db": "A-weighted", "unweighted_db": "unweighted", "ab
 #: idle; at equal thrust the power, g/W and the speed; at equal power the thrust, g/W and the speed.
 COMPARED_LOADS = {"rpm": ("thrust_g", "power_w", "grams_per_watt"), "thrust_g": ("power_w", "grams_per_watt", "rpm"),
                   "power_w": ("thrust_g", "grams_per_watt", "rpm")}
+#: **The wake's quantities each axis sets beside the loads** (doc/analysis.md, "Local loading"): the
+#: wake's pressure from the zero line × 966 ÷ p, and its ratio to the average loading; compared in
+#: comparisons.csv and the wake's section, judged by no verdict.
+WAKE_COMPARED = ("wake_corrected_pa", "local_loading_ratio")
 #: **The loads given in their own units alone against a baseline**, either side, with no percentage
 #: in comparisons.csv, analysis.json or deltas.csv: a baseline makes no thrust, so a share of its
 #: thrust, or of its g/W, is a share of the cell's noise, and would say nothing.
@@ -687,9 +717,9 @@ TABLE_ROWS_SHOWN_MOST = 40
 #: experiment's own heading is told apart from each of them ([`experiment_headings`]).
 REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "The experiments together", "Loose recordings",
                    "The board's numbers", "The board's report", "Files", "Against speed", "Against the base",
-                   "Which is louder", "Loudness against thrust and power", "Sound per frequency", "Spectra per point",
-                   "The loudest point", "The noise across the run", "The dwells and the silences", "The room",
-                   "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
+                   "The wake's loading", "The wake", "Which is louder", "Loudness against thrust and power", "Sound per frequency",
+                   "Spectra per point", "The loudest point", "The noise across the run", "The dwells and the silences",
+                   "The room", "The room's air", "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
                    "Recordings overlaid", "The strongest peaks", "Each file's spectrum")
 #: **An experiment's id that is its section's heading as it is** ([`experiment_headings`]): ASCII
 #: letters, digits and `_`, in parts joined by single hyphens -- no `-` at either end, which VS
@@ -744,7 +774,7 @@ CONFIG_DEEPEST = 16
 #: **config.json's members the board's report keeps** (the crate's `results::FACT_MEMBERS`), and the
 #: most values it keeps of them (`results::FACTS_MOST_VALUES`), each counted as
 #: [`CONFIG_MOST_VALUES`] counts them, a name given twice each time: past it, the file is unreadable
-#: to the report. Its own config.json keeps 31.
+#: to the report. Its own config.json keeps 32.
 RESULTS_FACT_MEMBERS = ("id", "kind", "name", "description", "dry_run", "state", "direction", "firmware", "started",
                         "finished", "propeller", "sweep", "base")
 RESULTS_FACTS_MOST_VALUES = 128
@@ -1835,6 +1865,10 @@ def recompute_window(row, experiment, lines, last_zero):
         read_pa = float(numpy.mean(values))
         found["wake_deviation_pa"] = float(numpy.std(values))
         found["wake_read_pa"] = read_pa
+        # The line furthest from zero, either way, as read: at the SDP810's full scale the window's
+        # mean is only a bound ([`wake_bounds`]). points.csv has no such column, so it is compared
+        # with nothing.
+        found["wake_largest_pa"] = float(numpy.max(numpy.abs(values)))
         zero_pa = zero_value(last_zero, "wake_read_pa")
         if row.kind == "dwell" and isinstance(zero_pa, NotChecked):
             found["wake_pa"] = zero_pa
@@ -1844,7 +1878,7 @@ def recompute_window(row, experiment, lines, last_zero):
             # A zero's and the silence's wake is the mean as read (protocol.md, points.csv).
             found["wake_pa"] = read_pa
     else:
-        found["wake_pa"] = found["wake_deviation_pa"] = found["wake_read_pa"] = None
+        found["wake_pa"] = found["wake_deviation_pa"] = found["wake_read_pa"] = found["wake_largest_pa"] = None
     found["throttle_limited"] = any("throttle_limited" in experiment.telemetry.flags[position]
                                     for position in numpy.nonzero(in_lines)[0] + lines["offset"])
 
@@ -2653,6 +2687,9 @@ def analyze_experiment(experiment, zero_rule="last"):
                 experiment, row, "zero_drift", "zero_drift" in row.flags, spread > ZERO_DRIFT_G,
                 f"the sweep's zeros are {spread:.4f} g apart, the limit {ZERO_DRIFT_G} g"))
 
+    # The zero at the top's turn, and with none, each sweep whose zeros either side drifted apart.
+    result["turn_zero"] = turn_zero_outcome(experiment)
+
     # Levels and vibration from their files.
     vibration_quantities = ("vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_rate_hz", "vibration_lost")
     for row in experiment.rows:
@@ -2691,7 +2728,11 @@ def analyze_experiment(experiment, zero_rule="last"):
     # The room: points.csv's flag against its own levels, then the floor from the analyzer's.
     judge_room_flag(experiment, result)
     result["room"] = room_floor(experiment)
+    # The room's air in each window, which the wake's correction below takes its pressure from;
+    # then the zero line; then the wake's loading, from the zero line's thrust and wake.
+    window_air(experiment)
     zero_line(experiment)
+    result["wake"] = wake_outcome(experiment)
     if zero_rule == "line":
         for row in experiment.rows:
             if row.kind != "dwell" or not row.has_window():
@@ -2801,6 +2842,52 @@ def zero_spreads(experiment):
     return spreads
 
 
+def top_turn_zero(config):
+    """**Whether each sweep stopped for a zero at its top's turn**, config.json's
+    `sweep.top_turn_zero` (protocol.md, Steps): True for "yes", and for a file from before the
+    choice, which has no such member and zeroed at every turn; False for "no", the motor having run
+    straight on from the up leg into the down leg; None for anything else, which the board never
+    writes."""
+    sweep = member_object(config, "sweep")
+    if "top_turn_zero" not in sweep:
+        return True
+    value = sweep.get("top_turn_zero")
+    if value == "yes":
+        return True
+    if value == "no":
+        return False
+    return None
+
+
+def turn_zero_outcome(experiment):
+    """**The zero at the top's turn, and the drift a sweep without one spreads** (protocol.md, Steps
+    and points.csv): {"top_turn_zero": True, False or None ([`top_turn_zero`]), "spread": the sweeps
+    whose zeros either side are more than [`ZERO_DRIFT_G`] apart by the analyzer's own cell means
+    ([`zero_spreads`]), each {"sweep", "attempt", "apart_g"}, in points.csv's order}. A sweep is
+    listed only with no zero at the turn, and only when it ran on into a down leg, a down dwell of
+    its sweep and attempt in points.csv: then nothing between its zero before and its zero after
+    caught where the drift came, the last zero before the down leg is the zero before the up leg,
+    and the zero line spreads the drift straight across both legs. A sweep with no down leg -- its
+    offset past the top, or the range rule's turn before its first dwell -- came down to its zero
+    after as it would with a zero at the turn, and is not listed; nor is a zero after that could
+    not be worked out, or a sweep with no cell mean. An option neither yes nor no lists none."""
+    option = top_turn_zero(experiment.config)
+    spread = []
+    if option is not False:
+        return {"top_turn_zero": option, "spread": spread}
+    # The (sweep, attempt) pairs that ran on into a down leg: a set, as only membership is asked.
+    ran_on = set()
+    for row in experiment.rows:
+        if row.kind == "dwell" and row.leg == "down":
+            ran_on.add((row.sweep, row.attempt))
+    for row, apart in zero_spreads(experiment):
+        if (row.sweep, row.attempt) not in ran_on:
+            continue
+        if isinstance(apart, float) and apart > ZERO_DRIFT_G:
+            spread.append({"sweep": row.sweep, "attempt": row.attempt, "apart_g": apart})
+    return {"top_turn_zero": option, "spread": spread}
+
+
 def zero_line(experiment):
     """**The zero line** (protocol.md, "Steps"): straight from each zero to the next, so a dwell's
     thrust, idle draw and wake are reckoned from the zeros on either side, interpolated at the
@@ -2808,7 +2895,9 @@ def zero_line(experiment):
     check compares; this is the analyzer's own, and what the charts draw. The zeros are chosen by
     their windows' times within the dwell's boot, not by the file's order, as a board holding a
     leg's rows may write its closing zero first; the zero after must be of the dwell's own sweep and
-    attempt, so that no line runs across a stop and its inspection. A dwell after the last zero, as
+    attempt, so that no line runs across a stop and its inspection. A sweep with no zero at its turn
+    (`top_turn_zero` no) has its zero before and its zero after alone, and the line runs straight
+    between them under both its legs. A dwell after the last zero, as
     a cut experiment has, keeps the last zero's; a dwell that could not be placed in a boot, or a
     zero it would be reckoned from that could not be placed or worked out, leaves the line unknown.
 
@@ -2829,7 +2918,7 @@ def zero_line(experiment):
             has_power = row.recomputed.get("power_w") is not None
             row.derived.update({"zero_line": "not placed", "thrust_zero_line_g": unknown if has_cell else None,
                                 "power_less_idle_zero_line_w": unknown if has_power else None,
-                                "wake_zero_line_pa": unknown, "wake_corrected_pa": None})
+                                "wake_zero_line_pa": unknown, "wake_corrected_pa": None, "thrust_zero_step_g": None})
             row.derived["grams_per_watt"] = grams_per_watt(row.derived["thrust_zero_line_g"],
                                                            row.derived["power_less_idle_zero_line_w"])
             continue
@@ -2877,6 +2966,9 @@ def zero_line(experiment):
             row.derived["thrust_zero_line_g"] = (zero_cell - cell_mean) / counts_per_gram
         else:
             row.derived["thrust_zero_line_g"] = None
+        # How far the cell's zero moved between the two zeros the line runs between: the most the
+        # thrust's zero can be off at this dwell, had the drift come as a step ([`air.ratio_least_pa`]).
+        row.derived["thrust_zero_step_g"] = zero_step_g(before, after, counts_per_gram)
         power_w = row.recomputed.get("power_w")
         supply_v = row.recomputed.get("supply_v")
         idle_a = at_middle("current_a")
@@ -2894,14 +2986,14 @@ def zero_line(experiment):
             row.derived["wake_zero_line_pa"] = read_pa - zero_pa
         else:
             row.derived["wake_zero_line_pa"] = None
-        # The wake's pressure as the room's air makes it: × 966 ÷ p, p the BMP280's pressure in hPa
-        # with its offset from a weather station (config.json's calibration.room_pressure_offset_pa).
-        room_pa = row.unchecked_columns.get("room_pressure_pa")
+        # The wake's pressure as the room's air makes it: × 966 ÷ p, p the window's pressure in hPa
+        # ([`window_air`]): the BMP280's with its offset from a weather station (config.json's
+        # calibration.room_pressure_offset_pa), else standard pressure, which `density_from` names.
         wake_pa = row.derived["wake_zero_line_pa"]
-        if isinstance(wake_pa, float) and room_pa:
-            calibration = experiment.config.get("calibration") if isinstance(experiment.config.get("calibration"), dict) else {}
-            offset_pa = number(calibration.get("room_pressure_offset_pa")) or 0.0
-            row.derived["wake_corrected_pa"] = wake_pa * SDP810_CALIBRATION_HPA / ((room_pa + offset_pa) / 100.0)
+        pressure_pa = row.derived.get("air_pressure_pa")
+        if isinstance(wake_pa, float) and isinstance(pressure_pa, float):
+            # Multiplied first, then divided, as before the air module: the same double to the last digit.
+            row.derived["wake_corrected_pa"] = wake_pa * SDP810_CALIBRATION_HPA / (pressure_pa / 100.0)
         else:
             row.derived["wake_corrected_pa"] = None
         # Thrust per watt: the drive's g/W, read against thrust (analysis.md), over the power less
@@ -2937,6 +3029,19 @@ def room_temperature_words(experiment):
             "points.csv's room temperature and humidity are the room's, as the board corrected them")
 
 
+def zero_step_g(before, after, counts_per_gram):
+    """**How far the cell's zero moved from one zero to the next**, in g: |the later zero's cell
+    mean − the earlier's| ÷ |counts_per_gram| ([`zero_line`]); None without both zeros, either's
+    cell mean as a number, or a calibration."""
+    if before is None or after is None or not counts_per_gram:
+        return None
+    first = before.recomputed.get("cell_mean")
+    second = after.recomputed.get("cell_mean")
+    if not isinstance(first, float) or not isinstance(second, float):
+        return None
+    return abs(second - first) / abs(counts_per_gram)
+
+
 def grams_per_watt(thrust_g, less_idle_w):
     """**g/W from the zero line's thrust and power less idle**: each a number, None or a
     `NotChecked`. None when either is None, or the power is not above zero; the first `NotChecked`
@@ -2952,16 +3057,471 @@ def grams_per_watt(thrust_g, less_idle_w):
     return None
 
 
+# --- the room's air and the wake's loading (doc/analysis.md, "Thrust and efficiency") ----------------
+
+
+def pressure_offset_pa(experiment):
+    """**The BMP280's offset from a weather station**, config.json's
+    `calibration.room_pressure_offset_pa`, in Pa: 0 until bring-up has checked it, and 0 for a
+    member missing or not a number."""
+    offset = json_number(member_object(experiment.config, "calibration").get("room_pressure_offset_pa"))
+    return offset if offset is not None else 0.0
+
+
+def window_air(experiment):
+    """**Each window's air** (doc/analysis.md, "Thrust and efficiency"; [`air.room_air`]): from
+    points.csv's room columns, the means of the BMP280's and the SHT45's reads inside the window,
+    the pressure with the BMP280's offset ([`pressure_offset_pa`]); each one missing replaced alone,
+    the temperature by config.json's `room_temperature_c`, typed at setup or read at Start. Each
+    row's `derived` gains `air_pressure_pa`, `air_temperature_c` and `air_humidity_percent`, each as
+    used, `density_kg_m3` and `density_from`, "measured" or the replacements' words; a window with
+    none of the three is given the replacements alone, as a file without the room's columns has."""
+    offset_pa = pressure_offset_pa(experiment)
+    typed_c = json_number(experiment.config.get("room_temperature_c"))
+    for row in experiment.rows:
+        columns = row.unchecked_columns
+        found = air.room_air(columns.get("room_pressure_pa"), columns.get("room_temperature_c"),
+                             columns.get("room_humidity_percent"), offset_pa, typed_c)
+        row.derived.update({"air_pressure_pa": found["pressure_pa"], "air_temperature_c": found["temperature_c"],
+                            "air_humidity_percent": found["humidity_percent"],
+                            "density_kg_m3": found["density_kg_m3"], "density_from": found["from"]})
+
+
+def warning_moments(experiment, code):
+    """**Each warning of `code` in events.csv, placed in its run of telemetry.csv's lines**: a list
+    of (the run, counted from 0, and its time_us by that boot's clock). events.csv splits into boots
+    at each `boot` row, and the boots that wrote lines are the first and each later one with a
+    retry ([`boots_from_events`]), in order, as telemetry.csv's runs are; where the two counts
+    disagree, a later boot's warning is placed in no run, as no window could be told for it."""
+    groups = [[]]
+    for event in experiment.events:
+        if event.get("kind", "").strip() == "boot":
+            groups.append([])
+        else:
+            groups[-1].append(event)
+    wrote = []
+    for number_of_boot, group in enumerate(groups):
+        retried = False
+        for event in group:
+            if event.get("kind", "").strip() == "event" and re.search(r"\bkind=retry\b", event.get("text", "")):
+                retried = True
+        # The first boot always wrote; a later one only with its retry.
+        wrote.append(number_of_boot == 0 or retried)
+    sure = sum(1 for each in wrote if each) == len(experiment.telemetry.segments)
+    moments = []
+    run = -1
+    for boot_wrote, group in zip(wrote, groups):
+        if boot_wrote:
+            run += 1
+        for event in group:
+            if event.get("kind", "").strip() != "warning":
+                continue
+            # `\b` on either side: the code as a whole word, never the start of a longer one.
+            if not re.search(rf"\bcode={re.escape(code)}\b", event.get("text", "")):
+                continue
+            time_us = number(event.get("time_us"))
+            if time_us is None or not boot_wrote:
+                continue
+            if run == 0 or sure:
+                moments.append((run, time_us))
+    return moments
+
+
+def wake_bounds(experiment):
+    """**The windows whose wake is only a bound** (protocol.md, `wake_full_scale`): a read beyond the
+    SDP810's ±500 Pa rails its output near ±546 Pa, so the window's mean is then a bound, at least
+    what it reads. A window is one when a line of telemetry.csv in it reads beyond ±500 Pa, or a
+    `wake_full_scale` warning came inside it in its own boot: the warning catches a single read past
+    the range that its line's mean of three reads hides. Each row's `derived` gains `wake_bound`,
+    True or False where it has a wake, None where it has none."""
+    moments = warning_moments(experiment, "wake_full_scale")
+    for row in experiment.rows:
+        largest = row.recomputed.get("wake_largest_pa")
+        if not isinstance(largest, float):
+            row.derived["wake_bound"] = None
+            continue
+        bound = largest > air.WAKE_FULL_SCALE_PA
+        if row.has_window() and row.segment is not None:
+            for run, time_us in moments:
+                if run == row.segment and row.start_us <= time_us <= row.end_us:
+                    bound = True
+        row.derived["wake_bound"] = bound
+
+
+def propeller_diameter(experiment):
+    """**The propeller's diameter**, config.json's `propeller.diameter_mm`, in mm, or None: a
+    baseline has none, and a member missing, not a number or not above zero is none."""
+    diameter = json_number(member_object(experiment.config, "propeller").get("diameter_mm"))
+    if diameter is None or diameter <= 0:
+        return None
+    return diameter
+
+
+def mouth_place(experiment):
+    """**The mouth's place**, (its distance from the motor's axis, its height above the base, the
+    words for where they came from), in mm: config.json's `stand.wake_radius_mm` and
+    `stand.wake_height_mm`, as measured at bring-up or written by `save`; a member missing or not a
+    number replaced by stand.md's place, from tools/stand.py itself ([`air.stand_mouth`]), as the
+    board takes it."""
+    stand_member = member_object(experiment.config, "stand")
+    radius = json_number(stand_member.get("wake_radius_mm"))
+    height = json_number(stand_member.get("wake_height_mm"))
+    if radius is not None and height is not None:
+        return radius, height, "config.json's `stand.wake_radius_mm` and `stand.wake_height_mm`"
+    stand_radius, stand_height = air.stand_mouth()
+    if radius is None and height is None:
+        return stand_radius, stand_height, "stand.md's place, as config.json gives none"
+    if radius is None:
+        return (stand_radius, height, "stand.md's distance from the axis, as config.json gives none, and its "
+                                      "`stand.wake_height_mm`")
+    return radius, stand_height, "config.json's `stand.wake_radius_mm`, and stand.md's height, as it gives none"
+
+
+def pushes(experiment):
+    """**Whether the propeller pushes** (protocol.md, Steps: turned the wrong way for its blades, its
+    thrust below zero, `pushing`): the thrust from the zero line of its settled point at the greatest
+    measured speed is below zero ([`settled_along`]), as the plan's net lift takes the sign. False
+    without a settled point with both."""
+    points = settled_along(experiment, "rpm", load_of(experiment, "thrust_g"))
+    if not points:
+        return False
+    # sorted by the speed, so the last is the top's.
+    return points[-1][2] < 0
+
+
+#: **The wake's states** ([`wake_outcome`]), as wake.csv's `wake_state` gives them.
+WAKE_STATES = ("reads", "zero", "pushing", "dry", "none")
+
+
+def wake_outcome(experiment):
+    """**The wake's pressure and the local loading** (doc/analysis.md, "Thrust and efficiency",
+    "Local loading"): the SDP810's reading less its zero line, × 966 ÷ p ([`zero_line`],
+    [`window_air`]), is the total-pressure rise at the mouth, the local loading of the ring of the
+    disc that air came through ([`air.sampled_ring`]); its **ratio** to the average loading, thrust
+    over the disc's area, is that ring's share.
+
+    Each dwell's `derived` gains `wake_bound` ([`wake_bounds`]), `average_loading_pa` (a propeller's
+    that turned, with a diameter and a thrust; below zero where it pushed) and
+    `local_loading_ratio`, each None where it has none. A ratio is given only where the average
+    loading is at least [`air.ratio_least_pa`] for its sweep: four times the larger of the wake's
+    zero, ±0.5 Pa, and the cell's, the largest step between one of the sweep's zeros and the next,
+    so that neither zero alone moves it by more than a quarter. Returns a dict:
+
+    - `state` ([`WAKE_STATES`]): "dry" for a dry run, which turns nothing; "none" without a wake's
+      reading at any dwell; "pushing" for a propeller whose top settled point's thrust is below zero
+      ([`pushes`]), its slipstream leaving upward, away from the mouth, which then sits in its
+      inflow; "zero" when every dwell's wake lies within ±0.5 Pa of its zero line, bring-up's
+      tolerance at the zeros ([`air.WAKE_ZERO_PA`]) -- for a propeller only where its greatest
+      average loading is at least 2 Pa, so that a ring loaded at a quarter of the average would read
+      -- as a probe lifted out of the wake reads, as for the quietest acoustic runs; "reads"
+      otherwise;
+    - `sensor`, config.json's `wake_sensor`; `diameter_mm`; the mouth's place (`radius_mm`,
+      `height_mm`, `place_from`, [`mouth_place`]) and the `ring` it samples, only for a propeller
+      whose wake reads, with a diameter: a lifted probe, a pushing propeller and a baseline sample
+      no ring of a disc;
+    - `loading`: whether the ratio is worked out, and `why_not` in words where it is not: a dry run
+      turns nothing, a baseline makes no thrust, no wake's reading, no diameter, a propeller that
+      pushes, a wake reading zero throughout, or no thrust, the cell not read;
+    - `zeros`: each sweep's largest step between its zeros, {"sweep", "attempt", "step_g", "step_pa",
+      the step as an average loading on this disc, "least_pa", the least average loading its ratios
+      are given at, "drift", whether its zero after is flagged `zero_drift`}, with a ratio worked
+      out; and `light`, how many dwells had no ratio for being under it;
+    - `bounds`, how many dwells' wakes are bounds; `points`, each settled point's ([`wake_points`]);
+      `sweeps`, each sweep's ratio, the run's and their spread ([`wake_sweeps`])."""
+    wake_bounds(experiment)
+    diameter = propeller_diameter(experiment)
+    radius, height, place_from = mouth_place(experiment)
+    dwells = [row for row in experiment.rows if row.kind == "dwell" and row.has_window()]
+    propeller = experiment.kind != "baseline" and not experiment.dry_run
+    # Each dwell's average loading first: a propeller's that turned, with a diameter, signed, so that
+    # a push is below zero and never read as a load.
+    for row in dwells:
+        thrust = chart_value(row, "thrust_g", experiment)
+        if propeller and diameter is not None and thrust is not None:
+            row.derived["average_loading_pa"] = air.average_loading(thrust, diameter)
+        else:
+            row.derived["average_loading_pa"] = None
+    wakes = []
+    loadings = []
+    for row in dwells:
+        if isinstance(row.derived.get("wake_zero_line_pa"), float):
+            wakes.append(row.derived["wake_zero_line_pa"])
+        if isinstance(row.derived.get("average_loading_pa"), float):
+            loadings.append(row.derived["average_loading_pa"])
+    zero_throughout = bool(wakes) and all(abs(value) <= air.WAKE_ZERO_PA for value in wakes)
+    # The state, each guard in turn: the first that holds names it.
+    if experiment.dry_run:
+        state = "dry"
+    elif not wakes:
+        state = "none"
+    elif propeller and pushes(experiment):
+        state = "pushing"
+    elif zero_throughout and (not loadings or max(loadings) >= air.RATIO_LOADING_LEAST_PA):
+        state = "zero"
+    else:
+        state = "reads"
+    ring = None
+    if propeller and state == "reads" and diameter is not None:
+        ring = air.sampled_ring(radius, height, diameter)
+    # Why no ratio is worked out: the first reason that holds, in the report's words.
+    why_not = None
+    if experiment.dry_run:
+        why_not = "a dry run turns nothing"
+    elif experiment.kind == "baseline":
+        why_not = "a baseline makes no thrust, and its wake is the motor's own"
+    elif state == "none":
+        why_not = "no dwell has the wake's pressure"
+    elif diameter is None:
+        why_not = "config.json gives the propeller no diameter, so the disc has no area"
+    elif state == "pushing":
+        why_not = ("the propeller pushes: its slipstream leaves upward, away from the mouth, which sits in its inflow "
+                   "below the disc")
+    elif state == "zero":
+        why_not = "the wake reads zero throughout"
+    elif not loadings:
+        why_not = "the cell was not read, so the disc's loading is unknown"
+    # Each sweep's largest step between its zeros, from the steps under its dwells ([`zero_line`]),
+    # keyed by (sweep, attempt), as an attempt after a stop has zeros of its own.
+    steps = {}
+    for row in dwells:
+        step = row.derived.get("thrust_zero_step_g")
+        if isinstance(step, float):
+            key = (row.sweep, row.attempt)
+            steps[key] = max(step, steps.get(key, 0.0))
+    # Whether each sweep's zero after carries `zero_drift`, as points.csv flags it.
+    drifted = set()
+    for row in experiment.rows:
+        if row.kind == "zero_after" and "zero_drift" in row.flags:
+            drifted.add((row.sweep, row.attempt))
+    zeros = []
+    if diameter is not None and why_not is None:
+        for (sweep, attempt), step in steps.items():
+            zeros.append({"sweep": sweep, "attempt": attempt, "step_g": step,
+                          "step_pa": air.average_loading(step, diameter),
+                          "least_pa": air.ratio_least_pa(step, diameter), "drift": (sweep, attempt) in drifted})
+    least_by_sweep = {(entry["sweep"], entry["attempt"]): entry["least_pa"] for entry in zeros}
+    light = 0
+    for row in dwells:
+        row.derived["local_loading_ratio"] = None
+        wake = row.derived.get("wake_corrected_pa")
+        loading = row.derived.get("average_loading_pa")
+        if why_not is not None or not isinstance(wake, float) or not isinstance(loading, float):
+            continue
+        # A sweep with no step known, its zeros not both read, is held to the wake's zero alone.
+        least = least_by_sweep.get((row.sweep, row.attempt), air.RATIO_LOADING_LEAST_PA)
+        if loading < least:
+            light += 1
+            continue
+        row.derived["local_loading_ratio"] = wake / loading
+    points = wake_points(experiment)
+    return {"sensor": experiment.config.get("wake_sensor") or None, "state": state, "diameter_mm": diameter,
+            "radius_mm": radius, "height_mm": height, "place_from": place_from, "ring": ring,
+            "loading": why_not is None, "why_not": why_not, "zeros": zeros, "light": light,
+            "bounds": sum(1 for row in dwells if row.derived.get("wake_bound")),
+            "points": points, "sweeps": wake_sweeps(experiment, points)}
+
+
+#: **A settled point's wake and air**, each the mean of its settled dwells' values that have one:
+#: the name in [`wake_points`]' dict, wake.csv's and analysis.json's, and the dwell's own, a derived
+#: value or one worked out from telemetry.csv, None for the thrust as the charts take it. The ratio
+#: is not among them: a point's is its wakes summed over its average loadings summed
+#: ([`ratio_of_sums`]).
+WAKE_POINT_MEANS = (("thrust_g", None), ("wake_zero_line_pa", "wake_zero_line_pa"),
+                    ("wake_corrected_pa", "wake_corrected_pa"), ("wake_deviation_pa", "wake_deviation_pa"),
+                    ("air_pressure_pa", "air_pressure_pa"), ("air_temperature_c", "air_temperature_c"),
+                    ("air_humidity_percent", "air_humidity_percent"), ("density_kg_m3", "density_kg_m3"),
+                    ("average_loading_pa", "average_loading_pa"))
+
+
+def dwell_wake_value(experiment, row, name):
+    """**A dwell's value of `name`** for the wake's tables ([`WAKE_POINT_MEANS`]): with `name` None,
+    its thrust as the charts take it; else its derived value, or the one worked out from
+    telemetry.csv; None where it has none."""
+    if name is None:
+        return chart_value(row, "thrust_g", experiment)
+    value = row.derived.get(name, row.recomputed.get(name))
+    return value if isinstance(value, float) else None
+
+
+def spread_percent(low, high, mean):
+    """**A spread across sweeps in %**: (the greatest − the least) ÷ the mean's size × 100; None
+    without both ends, or with a mean of 0."""
+    if low is None or high is None or mean is None or mean == 0:
+        return None
+    return 100.0 * (high - low) / abs(mean)
+
+
+def ratio_of_sums(rows):
+    """**The local loading's ratio over several dwells** (doc/analysis.md, "Local loading"): their
+    wakes summed over their average loadings summed, Σ wake ÷ Σ (T ÷ A), over those that have a
+    ratio ([`wake_outcome`]), so that each dwell counts by its load: a light dwell, whose thrust's
+    zero moves its own ratio most, moves the sum least. None when none has one."""
+    wake_sum = 0.0
+    loading_sum = 0.0
+    for row in rows:
+        if not isinstance(row.derived.get("local_loading_ratio"), float):
+            continue
+        wake_sum += row.derived["wake_corrected_pa"]
+        loading_sum += row.derived["average_loading_pa"]
+    if loading_sum <= 0:
+        return None
+    return wake_sum / loading_sum
+
+
+def wake_points(experiment):
+    """**Each settled point's wake, loading and air** (doc/analysis.md, "Local loading"): its settled
+    dwells -- each target's over its legs and sweeps, as [`settled_points`] pools them -- in the
+    order of their mean speed; for each, the mean of the dwells' [`WAKE_POINT_MEANS`], its ratio
+    ([`ratio_of_sums`]), the SDP810's correction at its mean pressure where it has a wake, whether
+    any dwell's wake is a bound, the air's sources (`density_from`), and across the sweeps, with two
+    or more, the least and the greatest of each sweep's wake and ratio (`wake_corrected_pa_low`,
+    `wake_corrected_pa_high`, `local_loading_ratio_low`, `local_loading_ratio_high`) and the
+    ratio's spread in % (`local_loading_ratio_spread_percent`)."""
+    by_target = {}
+    for row in experiment.rows:
+        if not is_settled(row):
+            continue
+        speed = chart_value(row, "rpm", experiment)
+        if speed is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((row, speed))
+    points = []
+    for target, found in by_target.items():
+        rows = [row for row, _ in found]
+        point = {"target_rpm": target, "rpm": sum(speed for _, speed in found) / len(found), "dwells": len(rows),
+                 "sweeps": len({row.sweep for row in rows})}
+        for name, source in WAKE_POINT_MEANS:
+            point[name] = mean_of([dwell_wake_value(experiment, row, source) for row in rows])
+        point["local_loading_ratio"] = ratio_of_sums(rows)
+        # The correction only where there is a wake to correct: without the SDP810 it would be a
+        # factor applied to nothing.
+        point["correction"] = None
+        if point["air_pressure_pa"] is not None and point["wake_corrected_pa"] is not None:
+            point["correction"] = air.wake_factor(point["air_pressure_pa"])
+        point["bound"] = any(row.derived.get("wake_bound") for row in rows)
+        # The air's sources, each named once, in the order the dwells give them: a dict keeps the
+        # order its keys were added in, and a key added again stays where it was.
+        sources = {}
+        for row in rows:
+            sources[row.derived.get("density_from") or air.MEASURED] = True
+        point["density_from"] = "; ".join(sources)
+        # Each sweep's rows, legs and attempts pooled: its mean wake, and its ratio of sums.
+        by_sweep = {}
+        for row in rows:
+            by_sweep.setdefault(row.sweep, []).append(row)
+        wakes = []
+        ratios = []
+        for sweep_rows in by_sweep.values():
+            wake = mean_of([dwell_wake_value(experiment, row, "wake_corrected_pa") for row in sweep_rows])
+            if wake is not None:
+                wakes.append(wake)
+            ratio = ratio_of_sums(sweep_rows)
+            if ratio is not None:
+                ratios.append(ratio)
+        for name, values in (("wake_corrected_pa", wakes), ("local_loading_ratio", ratios)):
+            point[f"{name}_low"] = min(values) if len(values) >= 2 else None
+            point[f"{name}_high"] = max(values) if len(values) >= 2 else None
+        point["local_loading_ratio_spread_percent"] = spread_percent(
+            point["local_loading_ratio_low"], point["local_loading_ratio_high"], point["local_loading_ratio"])
+        points.append(point)
+    return sorted(points, key=lambda point: point["rpm"])
+
+
+def wake_sweeps(experiment, points):
+    """**Each sweep's loading ratio, the run's, and their spread** (bringup.md, "The cage's effect":
+    the ratio "the same from sweep to sweep within a few percent"): each a ratio of sums
+    ([`ratio_of_sums`]) over the settled dwells that have a ratio and whose wake is no bound -- a
+    bound is only at least what it reads -- at the targets at which every sweep has one, legs and
+    attempts pooled, so that the sweeps are set against each other at the same speeds; with one
+    sweep, or no target shared, over each sweep's own. The run's ratio is the same sum over every
+    sweep's dwells so chosen. Returns {"sweeps": [{"sweep", "points", "dwells",
+    "local_loading_ratio"}] in the sweeps' order, "shared": whether the sweeps were set at shared
+    targets, "ratio": the run's, "spread_percent": (the greatest − the least of the sweeps') ÷ the
+    run's × 100 with two sweeps or more, else None, "bounds_left_out": how many dwells with a ratio
+    were left out as bounds}. `points` gives the targets' order, their speeds' ([`wake_points`])."""
+    by_sweep = {}
+    bounds_left_out = 0
+    for row in experiment.rows:
+        if not is_settled(row) or not isinstance(row.derived.get("local_loading_ratio"), float):
+            continue
+        if row.derived.get("wake_bound"):
+            bounds_left_out += 1
+            continue
+        # setdefault twice: the sweep's dict of targets, then the target's list of dwells.
+        by_sweep.setdefault(row.sweep, {}).setdefault(row.target_rpm, []).append(row)
+    found = {"sweeps": [], "shared": False, "ratio": None, "spread_percent": None, "bounds_left_out": bounds_left_out}
+    if not by_sweep:
+        return found
+    # The targets every sweep has: the intersection of each sweep's set of targets, `*` handing the
+    # sets to set.intersection one by one; kept in the points' order of speed.
+    common = set.intersection(*(set(targets) for targets in by_sweep.values()))
+    order = [point["target_rpm"] for point in points]
+    shared = [target for target in order if target in common]
+    found["shared"] = len(by_sweep) >= 2 and bool(shared)
+    chosen_rows = []
+    # The sweeps in their own order, a row without a sweep's number last.
+    for sweep in sorted(by_sweep, key=lambda value: (value is None, value or 0)):
+        targets = by_sweep[sweep]
+        chosen = shared if found["shared"] else [target for target in order if target in targets]
+        rows = [row for target in chosen for row in targets[target]]
+        chosen_rows += rows
+        found["sweeps"].append({"sweep": sweep, "points": len(chosen), "dwells": len(rows),
+                                "local_loading_ratio": ratio_of_sums(rows)})
+    found["ratio"] = ratio_of_sums(chosen_rows)
+    ratios = [entry["local_loading_ratio"] for entry in found["sweeps"] if entry["local_loading_ratio"] is not None]
+    if len(ratios) >= 2:
+        found["spread_percent"] = spread_percent(min(ratios), max(ratios), found["ratio"])
+    return found
+
+
+def ratio_along(experiment, axis):
+    """**The local loading's ratio at each settled point along an axis**, as [`settled_along`] gives
+    a quantity's, for the comparisons and the experiments together: each target's settled dwells
+    that have a ratio and the axis's value, their mean x, their ratio of sums ([`ratio_of_sums`]),
+    the scatter across the sweeps, the greatest less the least of each sweep's own ratio of sums,
+    with two sweeps or more, and how many sweeps. A list of (target, x, value, scatter, sweeps),
+    sorted by x."""
+    by_target = {}
+    for row in experiment.rows:
+        if not is_settled(row) or not isinstance(row.derived.get("local_loading_ratio"), float):
+            continue
+        x = dwell_load(experiment, row, axis)
+        if x is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((x, row))
+    points = []
+    for target, found in by_target.items():
+        rows = [row for _, row in found]
+        by_sweep = {}
+        for row in rows:
+            by_sweep.setdefault(row.sweep, []).append(row)
+        sweep_values = [ratio_of_sums(each) for each in by_sweep.values()]
+        scatter = None
+        if len(sweep_values) >= 2:
+            scatter = max(sweep_values) - min(sweep_values)
+        points.append((target, sum(x for x, _ in found) / len(found), ratio_of_sums(rows), scatter, len(sweep_values)))
+    return sorted(points, key=lambda point: point[1])
+
+
 #: **The quantities a chart takes from the zero line first**, each with its derived value's name:
 #: thrust and the power less the ESC's idle draw, which points.csv reckons from the last zero alone.
 ZERO_LINE_VALUES = {"thrust_g": "thrust_zero_line_g", "power_less_idle_w": "power_less_idle_zero_line_w"}
+#: **The quantities the analyzer alone derives**, which no file holds, so that a chart takes each
+#: from its derived value alone: the wake from the zero line × 966 ÷ p, the average loading and the
+#: loading ratio ([`wake_outcome`]), and the room's air ([`window_air`]).
+DERIVED_VALUES = ("wake_corrected_pa", "average_loading_pa", "local_loading_ratio", "air_pressure_pa",
+                  "density_kg_m3")
 
 
 def chart_value(row, quantity, experiment):
     """**The value a chart and the tables draw**: the analyzer's own from the files when it has
     one, else points.csv's; thrust and the power less idle from the zero line first, then the
-    analyzer's own reckoned from the last zero, then points.csv's; a dry run's speed is points.csv's,
-    simulated."""
+    analyzer's own reckoned from the last zero, then points.csv's; the wake's corrected pressure,
+    the loading and the air the analyzer's alone ([`DERIVED_VALUES`]); a dry run's speed is
+    points.csv's, simulated."""
+    if quantity in DERIVED_VALUES:
+        value = row.derived.get(quantity)
+        return value if isinstance(value, float) else None
     if quantity in ZERO_LINE_VALUES:
         candidates = (row.derived.get(ZERO_LINE_VALUES[quantity]), row.recomputed.get(quantity), row.board.get(quantity))
         for value in candidates:
@@ -4480,6 +5040,9 @@ def compare_points(points, base_points, percent, axis="rpm"):
             rows.append(row)
             continue
         row["delta"] = value - base_value
+        # The base's two points the value lies between, by their targets, for a note on them (the
+        # wake at full scale, [`mark_full_scale`]); comparisons.csv does not write it.
+        row["neighbours"] = (below[0], above[0])
         if percent and base_value != 0:
             row["delta_percent"] = 100.0 * (value - base_value) / abs(base_value)
         rows.append(row)
@@ -4611,11 +5174,51 @@ def compare_with_base(experiment, base_experiment, points):
             comparison["loads"].append({"axis": axis, "quantity": quantity,
                                         "verdict": comparison_verdict(entries, sweeps),
                                         "percent": comparison_verdict(percent_entries, sweeps)})
+        # The wake's pressure and the local loading's ratio (doc/analysis.md, "Local loading"), beside
+        # the loads and judged by no verdict: against a baseline, the wake in pascals alone, as a
+        # share of the motor's own wake, about 0 Pa, would say nothing, and no ratio, which a
+        # baseline has not. A point at the SDP810's full scale, either side, is noted.
+        for quantity in WAKE_COMPARED:
+            if baseline and quantity == "local_loading_ratio":
+                continue
+            if quantity == "local_loading_ratio":
+                own_points = ratio_along(experiment, axis)
+                base_points = ratio_along(base_experiment, axis)
+            else:
+                own_points = settled_along(experiment, axis, load_of(experiment, quantity))
+                base_points = settled_along(base_experiment, axis, load_of(base_experiment, quantity))
+            compared, _, _ = compare_points(own_points, base_points, not baseline, axis)
+            mark_full_scale(compared, full_scale_targets(experiment), full_scale_targets(base_experiment))
+            keep(axis, quantity, None, compared)
     rows.sort(key=comparison_order(points, axes, orders))
     comparison["rows"] = rows
     for axis in axes:
         comparison["headlines"][axis] = headline_words(comparison, axis)
     return comparison
+
+
+def full_scale_targets(experiment):
+    """**The targets of an experiment's settled points whose wake is a bound** ([`wake_bounds`]): a
+    set, as only membership is asked."""
+    return {row.target_rpm for row in experiment.rows if is_settled(row) and row.derived.get("wake_bound")}
+
+
+def mark_full_scale(rows, own_targets, base_targets):
+    """**Each compared point whose wake is at the SDP810's full scale**, either side
+    ([`EXPERIMENT_AT_FULL_SCALE`]): its own point's target among `own_targets`, or either of the
+    base's two points its value lies between among `base_targets`; the delta still given, as
+    [`mark_floors`] gives a level at its floor."""
+    for row in rows:
+        if row["base_value"] is None:
+            continue
+        own_at = row["target_rpm"] in own_targets
+        base_at = any(target in base_targets for target in row["neighbours"])
+        if own_at and base_at:
+            row["note"] = BOTH_AT_FULL_SCALE
+        elif own_at:
+            row["note"] = EXPERIMENT_AT_FULL_SCALE
+        elif base_at:
+            row["note"] = BASE_AT_FULL_SCALE
 
 
 def load_of(experiment, quantity):
@@ -4731,6 +5334,7 @@ def comparison_order(points, axes, orders):
     quantities += [f"a_{nominal}" for nominal in THIRD_OCTAVE_NOMINAL]
     quantities += [f"tone_{name}_db" for name, _ in orders]
     quantities += ["thrust_g", "power_w", "grams_per_watt", "rpm"]
+    quantities += list(WAKE_COMPARED)
     quantity_place = {quantity: number for number, quantity in enumerate(quantities)}
     position_place = {position: number for number, position in enumerate(POSITIONS + (MEAN_POSITION, ""))}
 
@@ -5255,6 +5859,13 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE, settings=None):
         "results_format": RESULTS_FORMAT,
         "results_tolerance": "a number worked out within half a unit in the sixth significant digit results.json "
                              "printed, × (1 + 1e-9), + 1e-12; whole numbers, words and copied numbers equal",
+        # The room's air and the wake's rules (tools/analyzer/air.py), each the module's own number.
+        "sdp810_calibration_hpa": air.SDP810_CALIBRATION_HPA, "wake_full_scale_pa": air.WAKE_FULL_SCALE_PA,
+        "wake_zero_pa": air.WAKE_ZERO_PA, "ratio_zero_times": air.RATIO_ZERO_TIMES,
+        "ratio_loading_least_pa": air.RATIO_LOADING_LEAST_PA, "standard_gravity_m_s2": air.STANDARD_GRAVITY,
+        "standard_pressure_pa": air.STANDARD_PRESSURE_PA, "assumed_temperature_c": air.ASSUMED_TEMPERATURE_C,
+        "assumed_humidity_percent": air.ASSUMED_HUMIDITY_PERCENT,
+        "carbon_dioxide_fraction": air.CARBON_DIOXIDE_FRACTION,
     }
     inputs = find_inputs(paths)
     analysis.problems += inputs.problems
@@ -5516,10 +6127,11 @@ def group_style(group):
     return style
 
 
-def chart_against_speed(groups, y_label, speeds_simulated, chart_format, reference=None, note=None):
+def chart_against_speed(groups, y_label, speeds_simulated, chart_format, reference=None, note=None, x_label=None):
     """**One chart against the speed**: each group a sweep's leg (up filled, down open and dashed),
     a base's legs as a thin grey line, and a horizontal reference such as the silence's level; its
-    file's content in `chart_format` ([`chart_content`])."""
+    file's content in `chart_format` ([`chart_content`]). `x_label` names another x axis, as the
+    wake's against thrust ([`chart_groups`]'s `x_quantity`)."""
     with matplotlib.rc_context(chart_style()):
         figure, axes = pyplot.subplots(figsize=(7.2, 3.6))
         legend_handles = []
@@ -5551,7 +6163,9 @@ def chart_against_speed(groups, y_label, speeds_simulated, chart_format, referen
         if reference is not None:
             axes.axhline(reference[0], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), zorder=1)
             legend_handles.append(Line2D([], [], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), label=reference[1]))
-        axes.set_xlabel("Speed, simulated (RPM)" if speeds_simulated else "Speed (RPM)")
+        if x_label is None:
+            x_label = "Speed, simulated (RPM)" if speeds_simulated else "Speed (RPM)"
+        axes.set_xlabel(x_label)
         axes.set_ylabel(y_label)
         for side in ("top", "right"):
             axes.spines[side].set_visible(False)
@@ -5596,8 +6210,9 @@ def sweep_colour(sweep):
     return MUTED_INK
 
 
-def chart_groups(experiment, quantity, base_experiment=None):
-    """**The groups one chart draws**: each sweep's up and down legs, and the base's in grey."""
+def chart_groups(experiment, quantity, base_experiment=None, x_quantity="rpm"):
+    """**The groups one chart draws**: each sweep's up and down legs, and the base's in grey; each
+    dwell at its speed, or at its `x_quantity` as [`chart_value`] gives it, the wake's charts' thrust."""
     groups = []
 
     def add(source, colour, legend_for, is_base):
@@ -5605,7 +6220,7 @@ def chart_groups(experiment, quantity, base_experiment=None):
         for row in source.rows:
             if row.kind != "dwell" or row.leg not in ("up", "down"):
                 continue
-            speed = chart_value(row, "rpm", source)
+            speed = chart_value(row, x_quantity, source)
             value = chart_value(row, quantity, source)
             if speed is None or value is None:
                 continue
@@ -6878,11 +7493,12 @@ def point_spectrum_chart(point, base_point, base_label, tones, chart_format):
         return chart_content(figure, chart_format, tight=False)
 
 
-def together_chart(series, x_label, y_label, chart_format):
+def together_chart(series, x_label, y_label, chart_format, reference=None):
     """**The experiments together on one chart** (doc/analysis.md, "Comparisons and verdicts"): each
     experiment's settled points along the x axis, (label, colour, baseline, [(x, y)]) each, a line
     with markers in its series colour, joined in the order given, their target speeds'
-    ([`target_ordered`]), in the experiments table's order; a baseline dashed in grey; its legend
+    ([`target_ordered`]), in the experiments table's order; a baseline dashed in grey; a horizontal
+    `reference`, (its value, its label), dotted, as [`chart_against_speed`] draws one; its legend
     beside the chart. Its file's content in `chart_format`."""
     with matplotlib.rc_context(chart_style()):
         figure, axes = pyplot.subplots(figsize=(7.2, 3.6))
@@ -6898,6 +7514,9 @@ def together_chart(series, x_label, y_label, chart_format):
             swatch.pop("zorder", None)
             swatch.pop("solid_capstyle", None)
             handles.append(Line2D([], [], label=label, **swatch))
+        if reference is not None:
+            axes.axhline(reference[0], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), zorder=1)
+            handles.append(Line2D([], [], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), label=reference[1]))
         axes.set_xlabel(x_label)
         axes.set_ylabel(y_label)
         bare_axes(axes)
@@ -8290,10 +8909,40 @@ def experiment_summary(experiment, outcome, present_ids):
     fit = kv_fit(experiment)
     summary["kv_rpm_per_v"] = fit["rpm_per_v"] if fit else None
     summary["kv_points"] = fit["points"] if fit and fit["rpm_per_v"] is not None else None
-    # The room's columns last: a dict keeps the order its keys were added in, which is
-    # experiments.csv's column order.
+    # The room's columns: a dict keeps the order its keys were added in, which is experiments.csv's
+    # column order.
     summary.update(room_columns)
+    # The room's air and the wake's loading last, appended, so that every column before keeps its
+    # place: the ranges over the run's windows, the air's sources, and the wake's state, the ring
+    # its mouth samples and the run's ratio and the sweeps' spread.
+    found = air_summary(experiment)
+    wake = outcome.get("wake") or {}
+    ring = wake.get("ring") or {}
+    sweeps = wake.get("sweeps") or {}
+    summary.update({"air_pressure_low_hpa": found["pressure_hpa_low"], "air_pressure_high_hpa": found["pressure_hpa_high"],
+                    "density_low_kg_m3": found["density_kg_m3_low"], "density_high_kg_m3": found["density_kg_m3_high"],
+                    "density_from": density_from_words(found), "room_pressure_offset_pa": found["offset_pa"],
+                    "diameter_mm": wake.get("diameter_mm"), "wake_state": wake.get("state"),
+                    "wake_ring_mm": ring.get("ring_mm"), "wake_ring_share": ring.get("share"),
+                    "wake_bounds": wake.get("bounds"), "local_loading_ratio": sweeps.get("ratio"),
+                    "local_loading_ratio_spread_percent": sweeps.get("spread_percent")})
     return summary
+
+
+def density_from_words(summary):
+    """**experiments.csv's `density_from`** ([`air_summary`]): "measured" when no window replaced an
+    input, else each replacement's words once, joined by "; ", as points.csv's for a window; "" for
+    an experiment without a window."""
+    if not summary["windows"]:
+        return ""
+    replaced = [part for part in summary["sources"] if part != air.MEASURED]
+    return "; ".join(replaced) if replaced else air.MEASURED
+
+
+#: **The analyzer's points.csv's last columns**: each window's air ([`window_air`]) and a dwell's
+#: wake bound, average loading and local loading's ratio ([`wake_outcome`]), each its derived value.
+AIR_AND_WAKE_COLUMNS = ("air_pressure_pa", "air_temperature_c", "air_humidity_percent", "density_kg_m3", "density_from",
+                        "wake_bound", "average_loading_pa", "local_loading_ratio")
 
 
 def points_table(analysis):
@@ -8307,6 +8956,9 @@ def points_table(analysis):
                "grams_per_watt", "esc_voltage_v", "esc_current_a"]
     header += [f"sound_{position}_unweighted_db" for position in POSITIONS]
     header += list(UNCHECKED_COLUMNS) + ["zero_line", "boot", "placement", "disagreements"]
+    # The room's air and the wake's loading after them (doc/analysis.md, "Thrust and efficiency"),
+    # appended, so that every column before keeps its place.
+    header += list(AIR_AND_WAKE_COLUMNS)
     rows = []
     for experiment, outcome in analysis.experiments:
         disagreeing = {}
@@ -8327,6 +8979,7 @@ def points_table(analysis):
             # The boot counted from 1: the run of telemetry.csv's lines the window was placed in.
             values += [row.derived.get("zero_line", ""), cell(row.segment + 1 if row.segment is not None else None),
                        row.placement, ";".join(disagreeing.get(row.number, []))]
+            values += [cell(row.derived.get(name)) for name in AIR_AND_WAKE_COLUMNS]
             rows.append(values)
     return header, rows
 
@@ -8557,6 +9210,73 @@ def verdicts_table(analysis):
     return header, rows
 
 
+#: **wake.csv's columns** after the experiment's (doc/analysis.md, "The analyzer"): each settled
+#: point's ([`wake_points`]), under the names its dict has, but its pressure in hPa, as the report
+#: gives it, and its bound.
+WAKE_COLUMNS = ("target_rpm", "rpm", "dwells", "sweeps", "thrust_g", "wake_zero_line_pa", "correction",
+                "wake_corrected_pa", "wake_deviation_pa", "wake_corrected_pa_low", "wake_corrected_pa_high", "wake_bound",
+                "air_pressure_hpa", "air_temperature_c", "air_humidity_percent", "density_kg_m3", "density_from",
+                "average_loading_pa", "local_loading_ratio", "local_loading_ratio_low", "local_loading_ratio_high",
+                "local_loading_ratio_spread_percent")
+
+
+def wake_table(analysis):
+    """**wake.csv** (doc/analysis.md, "Local loading"): a row per experiment and settled point, its
+    wake, the SDP810's correction, the room's air, the average loading and the local loading's ratio,
+    the sweeps' range of each where two or more have one ([`wake_points`]); then the experiment's
+    diameter, the ring its mouth samples, r/R, and the wake's state, repeated on each of its rows so
+    that a row read alone says what it is; the note why no ratio is given, where it is not."""
+    header = ["experiment", "dry_run", "kind"] + list(WAKE_COLUMNS) + ["diameter_mm", "ring_mm", "ring_share",
+                                                                      "wake_state", "note"]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        wake = outcome.get("wake")
+        if wake is None:
+            continue
+        ring = wake["ring"] or {}
+        for point in wake["points"]:
+            # The point's own names, but for the two wake.csv gives otherwise.
+            values = {name: point.get(name) for name in WAKE_COLUMNS}
+            pressure_pa = point["air_pressure_pa"]
+            values["air_pressure_hpa"] = pressure_pa / 100.0 if pressure_pa is not None else None
+            values["wake_bound"] = point["bound"]
+            rows.append([experiment.id, cell(experiment.dry_run), experiment.kind]
+                        + [cell(values[name]) for name in WAKE_COLUMNS]
+                        + [cell(wake["diameter_mm"]), cell(ring.get("ring_mm")), cell(ring.get("share")), wake["state"],
+                           wake["why_not"] or ""])
+    return header, rows
+
+
+def against_run_percent(entry, sweeps):
+    """**A sweep's ratio against the run's**, in %: 100 × (the sweep's − the run's) ÷ the run's
+    ([`wake_sweeps`]); None without either."""
+    if entry["local_loading_ratio"] is None or not sweeps["ratio"]:
+        return None
+    return 100.0 * (entry["local_loading_ratio"] - sweeps["ratio"]) / abs(sweeps["ratio"])
+
+
+def wake_sweeps_table(analysis):
+    """**wake_sweeps.csv** (doc/analysis.md, "Local loading"): a row per experiment and sweep, its
+    local loading's ratio over the targets every sweep shares, or its own with one sweep or none
+    shared ([`wake_sweeps`]), how many points and dwells it took, its difference from the run's
+    ratio in %, and the run's ratio and the spread across the sweeps, (the greatest − the least) ÷
+    the run's, repeated on each of the experiment's rows; none for an experiment without a ratio."""
+    header = ["experiment", "sweep", "points", "dwells", "shared", "local_loading_ratio", "against_run_percent",
+              "run_local_loading_ratio", "spread_percent"]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        wake = outcome.get("wake")
+        if wake is None:
+            continue
+        sweeps = wake["sweeps"]
+        for entry in sweeps["sweeps"]:
+            rows.append([experiment.id, cell(entry["sweep"]), cell(entry["points"]), cell(entry["dwells"]),
+                         cell(sweeps["shared"]), cell(entry["local_loading_ratio"]),
+                         cell(against_run_percent(entry, sweeps)), cell(sweeps["ratio"]),
+                         cell(sweeps["spread_percent"])])
+    return header, rows
+
+
 def write_csv(path, header, rows):
     """**A CSV table of the analyzer's**, in UTF-8 on every system: without the encoding, Windows
     would write it in its ANSI code page, cp1252, which has no "Δ" and no Cyrillic or Greek letter
@@ -8697,7 +9417,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
     for name, table in (("bands.csv", bands_table), ("point_bands.csv", point_bands_table),
                         ("point_spectra.csv", point_spectra_table), ("comparisons.csv", comparisons_table),
                         ("verdicts.csv", verdicts_table), ("loose_peaks.csv", loose_peaks_table),
-                        ("bringup.csv", bringup_table)):
+                        ("bringup.csv", bringup_table), ("wake.csv", wake_table),
+                        ("wake_sweeps.csv", wake_sweeps_table)):
         header, rows = table(analysis)
         write_csv(os.path.join(folder, name), header, rows)
     # analysis.json, the report and an SVG chart in UTF-8, as the tables are, and with
@@ -8733,7 +9454,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
         file.write(report_html.render(report, heading_anchor, chart_size))
     written = [REPORT_FILE, REPORT_HTML_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv",
                "deltas.csv", "tones.csv", "loudest_spectra.csv", "bands.csv", "point_bands.csv", "point_spectra.csv",
-               "comparisons.csv", "verdicts.csv", "loose_peaks.csv", "bringup.csv", "analysis.json"]
+               "comparisons.csv", "verdicts.csv", "loose_peaks.csv", "bringup.csv", "wake.csv", "wake_sweeps.csv",
+               "analysis.json"]
     return written, [name for name, _ in charts.files]
 
 
@@ -8868,6 +9590,12 @@ def analysis_document(analysis, summaries):
                       "zero_rule": outcome.get("zero_rule")},
             "files": {"problems": experiment.problems, "notes": experiment.notes, "count": len(experiment.names)},
             "room": outcome.get("room"),
+            # The room's air across the run, and the wake's loading: its state, the ring its mouth
+            # samples, each settled point's and each sweep's (analysis.md, "Local loading").
+            "air": air_summary(experiment),
+            "wake": outcome.get("wake"),
+            # Whether each sweep stopped for a zero at its turn, and with none, the drifts it spread.
+            "turn_zero": outcome.get("turn_zero"),
             "deltas": base_deltas(experiment, base_of(experiment, by_id)),
             # Each quantity's settled points with their ranges across the sweeps, from the
             # analyzer's own values; and the check of the board's results.json, None without one.
@@ -10039,7 +10767,122 @@ def together_offsets_words(experiments):
 
 
 def together_markdown(analysis, charts):
-    """**The experiments together** (doc/analysis.md, "Comparisons and verdicts"), in Markdown, when two
+    """**The experiments together** (doc/analysis.md, "Comparisons and verdicts" and "Local
+    loading"), in Markdown: the levels and g/W ([`together_levels_markdown`]), then the wake
+    ([`together_wake_markdown`]); the section's heading once, with whichever has two experiments or
+    more to draw; nothing when neither has."""
+    levels = together_levels_markdown(analysis, charts)
+    wake = together_wake_markdown(analysis, charts)
+    if not wake:
+        return levels
+    if not levels:
+        return "\n\n".join(["## The experiments together", wake])
+    return "\n\n".join([levels, wake])
+
+
+def together_wake_markdown(analysis, charts):
+    """**The wake of every experiment together** (doc/analysis.md, "Local loading"): the wake against
+    speed and against thrust, and the local loading's ratio against thrust, each experiment's settled
+    points ([`settled_along`], [`ratio_along`]) joined in the order of their target speeds
+    ([`target_ordered`]), in its series colour in the experiments table's order, a baseline dashed in
+    grey, as the levels' charts draw them; a chart with fewer than two experiments left out. A dry
+    run is left out, as nothing turned, and so are a propeller whose wake reads zero throughout, its
+    probe lifted out, and one that pushes, its mouth in its inflow; the captions name each. The
+    paragraph before the charts names those drawn, and the diameters once where they differ. ""
+    when no chart has two."""
+    drawn = []
+    left_out = []
+    for experiment, outcome in analysis.experiments:
+        wake = outcome.get("wake")
+        if wake is None or wake["state"] == "none":
+            continue
+        if experiment.dry_run:
+            left_out.append((experiment.id, "a dry run turns nothing"))
+            continue
+        if wake["state"] == "zero" and experiment.kind != "baseline":
+            left_out.append((experiment.id, "its wake reads zero throughout, the probe lifted out"))
+            continue
+        if wake["state"] == "pushing":
+            left_out.append((experiment.id, "it pushes, its mouth in its inflow"))
+            continue
+        drawn.append((experiment, wake))
+    if len(drawn) < 2:
+        return ""
+    # The series colours as the levels' charts give them: each experiment that is not a baseline
+    # takes the palette's next, in the experiments table's order.
+    series_colours = {}
+    number = 0
+    for experiment, _ in analysis.experiments:
+        if experiment.kind == "baseline" or experiment.dry_run:
+            continue
+        series_colours[experiment.id] = SERIES[number] if number < len(SERIES) else MUTED_INK
+        number += 1
+    # The propellers' diameters, the drawn ones': when they differ, each legend names its own.
+    diameters = sorted({wake["diameter_mm"] for experiment, wake in drawn
+                        if experiment.kind != "baseline" and wake["diameter_mm"] is not None})
+    differ = len(diameters) > 1
+    # The experiments left out, by their reason, in the words the levels' charts use for a dry run:
+    # a dict keeps its reasons in the order first met.
+    by_reason = {}
+    for identifier, why in left_out:
+        by_reason.setdefault(why, []).append(literal(identifier))
+    left_out_words = "".join(f" Left out, as {why}: {', '.join(identifiers)}." for why, identifiers in by_reason.items())
+    wake_words = "each settled point's wake, the mean of its dwells'"
+    # Each chart's x axis and quantity, its labels, title, file word, caption, what the caption adds
+    # where a baseline is drawn, its reference line, and how the paragraph names it.
+    specifications = [("rpm", "wake_corrected_pa", "Speed (RPM)", "Wake (Pa)", "The wake against speed",
+                       "wake_against_speed", f"{wake_words}, against its measured speed",
+                       "; a baseline's the motor's own", None, "against speed"),
+                      ("thrust_g", "wake_corrected_pa", "Thrust (g)", "Wake (Pa)", "The wake against thrust",
+                       "wake_against_thrust",
+                       f"{wake_words}, against its thrust from the zero line: at equal thrust, a higher wake is a "
+                       "ring more loaded", "; a baseline's column near 0 g, the cell's noise, as it makes no thrust",
+                       None, "against thrust"),
+                      ("thrust_g", "local_loading_ratio", "Thrust (g)", "Local loading ÷ average loading",
+                       "The local loading against thrust", "local_loading_against_thrust",
+                       "each settled point's ratio, its wakes summed over its average loadings T ÷ (π D² ÷ 4) summed, "
+                       "against its thrust from the zero line; the dotted line is the average, 1", "",
+                       (1.0, "the average loading"), "each propeller's local loading's ratio against thrust")]
+    parts = []
+    named = []
+    for axis, quantity, x_label, y_label, title, what, values, baseline_words, reference, name in specifications:
+        series = []
+        for experiment, wake in drawn:
+            if quantity == "local_loading_ratio":
+                if not wake["loading"]:
+                    continue
+                points = target_ordered(ratio_along(experiment, axis))
+            else:
+                points = target_ordered(settled_along(experiment, axis, load_of(experiment, quantity)))
+            if not points:
+                continue
+            baseline = experiment.kind == "baseline"
+            label = legend_text(experiment.id) + (", baseline" if baseline else "")
+            if differ and not baseline and wake["diameter_mm"] is not None:
+                label += f", {wake['diameter_mm']:g} mm"
+            series.append((label, series_colours.get(experiment.id, MUTED_INK), baseline, points))
+        if len(series) < 2:
+            continue
+        # The baseline's words only where one is drawn: the third member of each series says so.
+        caption = f"{len(series)} experiments, {values}"
+        if any(entry[2] for entry in series):
+            caption += baseline_words
+        caption += "." + left_out_words
+        link = charts.add(TOGETHER, what, together_chart(series, x_label, y_label, charts.format, reference))
+        parts.append(figure_markdown(title, caption, link))
+        named.append(name)
+    if not parts:
+        return ""
+    words = ("**The wake.** The wake probe's reading at its mouth, less its zero line and × 966 ÷ p, of every "
+             f"experiment that turned with the probe in place: {joined_words(named)}.")
+    if differ:
+        words += (f" **Their diameters differ**, {joined_words([f'{diameter:g}' for diameter in diameters])} mm, each "
+                  "named in the legends: the mouth samples another ring of each, so they are not like for like.")
+    return "\n\n".join([words] + parts)
+
+
+def together_levels_markdown(analysis, charts):
+    """**The experiments' levels together** (doc/analysis.md, "Comparisons and verdicts"), in Markdown, when two
     or more experiments with levels that turned are analysed: the A-weighted level, the microphones'
     energy mean, against thrust and against the electrical power, g/W less idle against thrust, and
     the level above 18 kHz, the microphones' energy mean, against thrust; each experiment's settled
@@ -10146,10 +10989,565 @@ def short_headline(outcome):
     return comparison["headlines"]["thrust_g"]["short"] or "—"
 
 
-def experiment_markdown(experiment, outcome, summary, base_experiment, charts, heading=None):
+# --- the room's air and the wake's loading in the report (doc/analysis.md, "Thrust and efficiency") ---
+
+
+def air_summary(experiment):
+    """**The room's air across the run** ([`window_air`]): over every window points.csv gives one,
+    the least and the greatest pressure in hPa, temperature, humidity and density; the BMP280's
+    offset; and how many windows took each input as read and each replacement, by its words. A dict
+    with `windows` 0 and every range None for an experiment without a window."""
+    rows = [row for row in experiment.rows if row.has_window()]
+    found = {"windows": len(rows), "offset_pa": pressure_offset_pa(experiment), "sources": {}}
+    for name, derived, scale in (("pressure_hpa", "air_pressure_pa", 0.01), ("temperature_c", "air_temperature_c", 1.0),
+                                 ("humidity_percent", "air_humidity_percent", 1.0),
+                                 ("density_kg_m3", "density_kg_m3", 1.0)):
+        values = [row.derived[derived] * scale for row in rows if isinstance(row.derived.get(derived), float)]
+        found[f"{name}_low"] = min(values) if values else None
+        found[f"{name}_high"] = max(values) if values else None
+    for row in rows:
+        words = row.derived.get("density_from")
+        if not words:
+            # A window whose air was never worked out, as in an analysis that failed before it.
+            continue
+        # Each replacement counted on its own: "standard pressure; assumed humidity" is two.
+        for part in words.split("; "):
+            found["sources"][part] = found["sources"].get(part, 0) + 1
+    return found
+
+
+def span_words(low, high, places, unit):
+    """**A range for the report's words**: "1016.57 to 1016.69 hPa", or one number where both ends
+    agree at the places given."""
+    first = f"{low:.{places}f}"
+    second = f"{high:.{places}f}"
+    if first == second:
+        return f"{first} {unit}"
+    return f"{first} to {second} {unit}"
+
+
+#: **Each replacement of the room's air in the report's words** ([`air.room_air`]): what took the
+#: input's place, and whose place it took.
+AIR_REPLACEMENT_WORDS = {
+    air.STANDARD_PRESSURE_WORDS: (f"standard pressure ({air.STANDARD_PRESSURE_PA / 100.0:.2f} hPa)", "the BMP280's"),
+    air.TYPED_TEMPERATURE_WORDS: ("config.json's temperature (typed at setup or read at Start)", "the SHT45's"),
+    air.ASSUMED_TEMPERATURE_WORDS: (f"{air.ASSUMED_TEMPERATURE_C:g} °C (assumed)", "the SHT45's"),
+    air.ASSUMED_HUMIDITY_WORDS: (f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity (assumed)", "the SHT45's")}
+
+
+def air_words(summary):
+    """**The room's air as the report's facts give it** ([`air_summary`]): the density by CIPM-2007
+    over the run, the ranges it came from over the run's windows, and where each input came from;
+    the BMP280's offset only where some window had its pressure; None without a window."""
+    if not summary["windows"] or summary["density_kg_m3_low"] is None:
+        return None
+    windows = summary["windows"]
+    sources = summary["sources"]
+    words = (f"ρ {span_words(summary['density_kg_m3_low'], summary['density_kg_m3_high'], 4, 'kg/m³')} over the run "
+             f"(CIPM-2007), from {span_words(summary['pressure_hpa_low'], summary['pressure_hpa_high'], 2, 'hPa')}, "
+             f"{span_words(summary['temperature_c_low'], summary['temperature_c_high'], 2, '°C')} and "
+             f"{span_words(summary['humidity_percent_low'], summary['humidity_percent_high'], 1, '%')} over its "
+             f"{windows} windows")
+    # The replacements, each with its count, in the order first met: a dict keeps that order.
+    replaced = {part: count for part, count in sources.items() if part != air.MEASURED}
+    pressure_replaced = replaced.get(air.STANDARD_PRESSURE_WORDS, 0)
+    temperature_replaced = replaced.get(air.TYPED_TEMPERATURE_WORDS, 0) + replaced.get(air.ASSUMED_TEMPERATURE_WORDS, 0)
+    humidity_replaced = replaced.get(air.ASSUMED_HUMIDITY_WORDS, 0)
+    if pressure_replaced == windows and temperature_replaced == windows and humidity_replaced == windows:
+        # No sensor of the room answered in any window: the replacements alone, and no offset.
+        what = [AIR_REPLACEMENT_WORDS.get(part, (part, ""))[0] for part in replaced]
+        return f"{words}: no room sensor read, so {joined_words(what)} in every window"
+    # The sensors read in some window at least, the BMP280's with its offset; then the replacements.
+    read = []
+    if pressure_replaced < windows:
+        offset = summary["offset_pa"]
+        if offset == 0:
+            read.append("the BMP280's pressure as read -- its offset, `calibration.room_pressure_offset_pa`, is 0 Pa, not "
+                        "yet set against a weather station (bring-up, \"The room's air\") --")
+        else:
+            read.append(f"the BMP280's pressure plus its offset from a weather station, "
+                        f"`calibration.room_pressure_offset_pa`, {offset:g} Pa,")
+    if temperature_replaced < windows or humidity_replaced < windows:
+        read.append("the SHT45's temperature and humidity")
+    text = f"{words}: from {' and '.join(read)}"
+    parts = []
+    for part, count in replaced.items():
+        what, instead = AIR_REPLACEMENT_WORDS.get(part, (part, "a sensor's"))
+        where = "in every window" if count == windows else f"in {count} of the {windows} windows"
+        parts.append(f"{what} in place of {instead} {where}")
+    if parts:
+        text += f", but {'; '.join(parts)}"
+    # A pressure's clause ends in a dash or a comma, which nothing then follows.
+    return text.rstrip(" -,")
+
+
+def wake_cell(value, bound, places=2):
+    """**A wake's pressure in a table**: [`shown_delta`]'s number, never -0.000, with "≥" before one
+    at the SDP810's full scale, a bound, or "≤" before a negative one."""
+    text = shown_delta(value, places)
+    if not bound or value is None:
+        return text
+    return ("≥ " if value >= 0 else "≤ ") + text
+
+
+def bound_delta_cell(delta, own_bound, base_bound, places):
+    """**A delta whose sides may be bounds** ([`mark_full_scale`]): "≥" when the experiment's side
+    alone is at least what it reads, "≤" when the base's alone is, "–" when both are, as nothing
+    then bounds it."""
+    if own_bound and base_bound:
+        return "–"
+    text = shown_delta(delta, places)
+    if own_bound:
+        return "≥ " + text
+    if base_bound:
+        return "≤ " + text
+    return text
+
+
+def ring_words(wake):
+    """**Where the mouth samples the disc**, in the report's words ([`air.sampled_ring`]), for a
+    propeller whose wake reads, with a diameter; None for any other."""
+    diameter = wake["diameter_mm"]
+    if diameter is None or wake["state"] != "reads":
+        return None
+    ring = wake["ring"]
+    place = (f"The mouth, {wake['radius_mm']:g} mm from the motor's axis and {wake['height_mm']:g} mm above the base "
+             f"({wake['place_from']})")
+    if ring is None:
+        return place + ", is not below the propeller's plane: it samples no slipstream, so no ring is given."
+    words = (f"{place}, lies {ring['depth_mm']:.0f} mm below the propeller's plane, {ring['depth_share']:.2f} R for the "
+             f"{diameter:g} mm of config.json's `propeller.diameter_mm`; there the slipstream has narrowed to "
+             f"{ring['contraction']:.3f} of its radius at the disc (actuator-disc theory, tools/stand.py's contraction), "
+             f"so the air at the mouth came through the disc at r = {ring['ring_mm']:.1f} mm, **r/R = "
+             f"{ring['share']:.2f}**.")
+    if ring["outside"]:
+        words += (f" **The mouth is outside the slipstream**, whose edge is {ring['edge_mm']:.1f} mm from the axis "
+                  "there: it reads the air beside the wake, not the wake.")
+    elif ring["tip"]:
+        words += f" That ring is past {stand.WAKE_TIP:g} R, where the tip vortices pass: the mouth reads them too."
+    elif ring["core"]:
+        words += " That ring is within the motor's and the hub's radius, whose wake the motor and its seat shade."
+    return words
+
+
+#: **What the wake cannot tell** (doc/analysis.md, "Thrust and efficiency", "Local loading"), as the
+#: report says it once, under the first propeller's wake; a later one's links to it.
+WAKE_CAUTIONS = ("**What the wake cannot tell.** The mouth reads one ring of the disc, at one place round it, not the "
+                 "disc: the ratio says how that ring is loaded against the average, not how the rest of the disc is. "
+                 "Swirl meets the mouth at about 10-30° (an estimate), and its own dynamic pressure adds tan² of that "
+                 "angle to the reading, about 3 % at 10° and 33 % at 30°; the bare barb "
+                 "reads within 1 % only within about ±20° of the flow, a coned sleeve within ±28° (Gracey; stand.md "
+                 "recommends the sleeve); turbulence adds a few percent, which no dwell's mean removes; the motor and "
+                 "its seat bend the wake's core, so the ring is an estimate from actuator-disc theory, not a "
+                 "measurement; and the probe itself sounds in each wake. So the ratio's absolute value carries these "
+                 "errors: propellers are set against each other at equal diameter, where the mouth samples the same "
+                 "ring and meets them alike.")
+
+
+def lifted_out_banner(experiment, wake):
+    """**The banner for a propeller whose wake reads zero throughout** ([`wake_outcome`]'s "zero"),
+    among the experiment's own at the top of its section: its probe lifted out; None for any other
+    state, a baseline's or a dry run's."""
+    if wake is None or wake["state"] != "zero" or experiment.kind == "baseline" or experiment.dry_run:
+        return None
+    loadings = [point["average_loading_pa"] for point in wake["points"] if point["average_loading_pa"] is not None]
+    if loadings:
+        thrust = f"though its thrust loads the disc up to {max(loadings):.1f} Pa on average"
+    else:
+        thrust = "though the propeller turned"
+    return (f"> **The wake reads zero throughout:** within ±{air.WAKE_ZERO_PA:g} Pa of its zero line at every dwell, "
+            f"{thrust}. The probe was lifted out of the wake, as for the quietest acoustic runs, its mouth capped "
+            "(else its P- tube kinked or sealed, or its mouth out of the wake, as bring-up lists): there is no local "
+            "loading to read.")
+
+
+def none_words(wake):
+    """**Why there is no wake's pressure** ([`wake_outcome`]'s "none")."""
+    if not wake["sensor"]:
+        return "No wake's pressure: config.json names no SDP810 (`wake_sensor`), so the probe was not read."
+    return "No wake's pressure: no dwell has an SDP810 reading."
+
+
+def correction_words(experiment, points):
+    """**What the wake is and why the correction**, the wake's section's first paragraph: the
+    SDP810's mean at the mouth, less its zero line, × 966 ÷ p; standard pressure named where the
+    BMP280 gave none; the corrections the settled points took."""
+    replaced = air_summary(experiment)
+    windows = replaced["windows"]
+    standard = replaced["sources"].get(air.STANDARD_PRESSURE_WORDS, 0)
+    pressure = ""
+    if windows and standard == windows:
+        pressure = f", standard pressure, {air.STANDARD_PRESSURE_PA / 100.0:.2f} hPa, for want of the BMP280"
+    elif standard:
+        pressure = ", standard pressure where the BMP280 gave none"
+    corrections = [point["correction"] for point in points if point["correction"] is not None]
+    here = ""
+    if corrections:
+        here = f", here × {span_words(min(corrections), max(corrections), 4, '')}".rstrip()
+    return ("The wake is the SDP810's mean at the mouth -- the P+ barb's open end, facing up into the wake -- less "
+            "its zero line, straight between the zeros either side of each dwell, × 966 ÷ p for the window's "
+            f"pressure p in hPa{pressure}: Sensirion calibrates the part at 966 hPa, so in a room at p hPa it reads "
+            f"p ÷ 966 of the true pressure (protocol.md, \"Analysis\"){here}.")
+
+
+def ratio_words(experiment, wake):
+    """**The average loading and the ratio**, the wake's section's paragraph for a propeller with a
+    ratio ([`wake_outcome`]): what each is, how the diameter moves it, the least average loading a
+    ratio is given at and the zeros behind it, the range across the points, the run's ratio and the
+    sweeps' spread."""
+    diameter = wake["diameter_mm"]
+    words = ("The **average loading** is the thrust from the zero line over the disc's area, T ÷ (π D² ÷ 4); the "
+             "**ratio**, the wake over it, is that ring's share of the load: above 1 the ring carries more than the "
+             f"average, below 1 less. Both rest on config.json's diameter, {diameter:g} mm: the average loading goes "
+             "as 1 ÷ D², so a diameter 1 % off moves every ratio 2 %, and r/R about 1 %; the print's own diameter is "
+             "worth measuring.")
+    words += (f" A dwell is given a ratio only where its average loading is at least {air.RATIO_ZERO_TIMES:g} times "
+              "each zero's uncertainty under it, so that neither zero alone moves the ratio by more than a quarter: "
+              f"the wake's, ±{air.WAKE_ZERO_PA:g} Pa, so {air.RATIO_LOADING_LEAST_PA:g} Pa at least")
+    # The sweeps whose cell's zero moved more than the wake's zero allows, each named.
+    moved = [entry for entry in wake["zeros"] if entry["least_pa"] > air.RATIO_LOADING_LEAST_PA]
+    if moved:
+        named = []
+        for entry in moved:
+            where = f"sweep {entry['sweep']}"
+            if entry["attempt"] is not None and entry["attempt"] > 1:
+                where += f", attempt {entry['attempt']}"
+            flagged = ", its zero after flagged `zero_drift`" if entry["drift"] else ""
+            named.append(f"{where}'s {entry['step_g']:.3f} g{flagged}, {entry['step_pa']:.2f} Pa at this diameter, so "
+                         f"{entry['least_pa']:.2f} Pa")
+        words += ("; and the cell's, the largest step from one zero to the next in the dwell's sweep, which the zero "
+                  f"line, straight between them, may have put anywhere: {joined_words(named)} (*The zeros*)")
+    words += "."
+    if wake["light"]:
+        words += f" {wake['light']} dwell(s) lie under it and have no ratio."
+    shown_points = [point for point in wake["points"] if point["local_loading_ratio"] is not None]
+    measured = [point["local_loading_ratio"] for point in shown_points if not point["bound"]]
+    bounds = len(shown_points) - len(measured)
+    sweeps = wake["sweeps"]
+    if not shown_points:
+        return words + " No settled point reaches it: no ratio is given."
+    left_out = f" ({bounds} bound point(s) left out, marked ≥)" if bounds else ""
+    if measured:
+        span = span_words(min(measured), max(measured), 2, "").rstrip()
+        if " to " in span:
+            words += f" Across the settled points the ratio runs {span}{left_out}"
+        else:
+            words += f" The ratio is {span} at every settled point{left_out}"
+    else:
+        words += " Every settled point with a ratio is a bound, marked ≥"
+    if sweeps["ratio"] is not None:
+        words += ("; the run's, the wakes summed over the average loadings summed"
+                  + (" at the targets every sweep shares" if sweeps["shared"] else "")
+                  + f", so that each point counts by its load, is **{sweeps['ratio']:.3f}**")
+    if sweeps["spread_percent"] is not None:
+        words += (f"; the sweeps' ratios lie {sweeps['spread_percent']:.1f} % apart, which bring-up expects within a few "
+                  "percent")
+    elif len(sweeps["sweeps"]) == 1:
+        words += "; one sweep, so no spread to check: bring-up expects the sweeps to agree within a few percent"
+    return words + "."
+
+
+def wake_comparison_markdown(experiment, outcome, base_experiment):
+    """**The wake set against the base** ([`compare_with_base`]'s rows of `wake_corrected_pa` and
+    `local_loading_ratio`): at equal thrust where both are propellers that turned, else at equal
+    speed, as a baseline is compared, that table folded, as it is the wake again beside about 0 Pa;
+    a point at the SDP810's full scale marked, either side; a table a point, or the reason none is
+    given; "" without a base."""
+    comparison = outcome.get("comparison")
+    if base_experiment is None or comparison is None:
+        return ""
+    base = literal(base_experiment.id)
+    if not comparison["compared"]:
+        return f"**Against the base:** not compared, {literal(comparison['why'])}."
+    axis = "thrust_g" if "thrust_g" in comparison["axes"] else "rpm"
+    entries = {}
+    for row in comparison["rows"]:
+        if row["axis"] != axis or row["quantity"] not in WAKE_COMPARED:
+            continue
+        entries.setdefault(row["target_rpm"], {})[row["quantity"]] = row
+    if not entries:
+        return f"**Against the base:** no settled point with the wake's pressure to set against {base}'s."
+    with_ratio = not comparison["baseline"]
+    x_words = {"thrust_g": ("Thrust (g)", 2), "rpm": ("Speed (RPM)", 0)}[axis]
+    rows = []
+    any_bound = False
+    for target, found in sorted(entries.items(), key=lambda item: next(iter(item[1].values()))["x"]):
+        first = next(iter(found.values()))
+        line = [shown(target), shown(first["x"], x_words[1])]
+        for quantity, places in (("wake_corrected_pa", 2), ("local_loading_ratio", 3)):
+            if quantity == "local_loading_ratio" and not with_ratio:
+                continue
+            entry = found.get(quantity)
+            if entry is None:
+                line += ["", "", ""]
+            elif entry["note"] in (NO_BASE, BASE_TURNS_BACK):
+                line += [shown_delta(entry["value"], places), "no base" if entry["note"] == NO_BASE else "turns back",
+                         ""]
+            else:
+                own_bound = entry["note"] in (EXPERIMENT_AT_FULL_SCALE, BOTH_AT_FULL_SCALE)
+                base_bound = entry["note"] in (BASE_AT_FULL_SCALE, BOTH_AT_FULL_SCALE)
+                any_bound = any_bound or own_bound or base_bound
+                # Each to its places, never -0.00: a baseline's wake is about 0 Pa.
+                line += [wake_cell(entry["value"], own_bound, places), wake_cell(entry["base_value"], base_bound, places),
+                         bound_delta_cell(entry["delta"], own_bound, base_bound, places)]
+        rows.append(line)
+    header = ["Target (RPM)", x_words[0], "Wake (Pa)", "Base (Pa)", "Δ wake (Pa)"]
+    if with_ratio:
+        header += ["Ratio", "Base ratio", "Δ ratio"]
+    if axis == "thrust_g":
+        words = (f"**Against the base at equal thrust.** {base}'s wake and loading ratio at each settled point's "
+                 "thrust from the zero line, walked along its points in the order of their target speeds; \"no base\" "
+                 "outside its range, \"turns back\" where two of its stretches hold the thrust, as comparisons.csv "
+                 "notes them.")
+        own = (outcome.get("wake") or {}).get("diameter_mm")
+        theirs = propeller_diameter(base_experiment)
+        if own is not None and theirs is not None and own != theirs:
+            words += (f" **The two differ in diameter**, {own:g} and {theirs:g} mm: the mouth samples another ring "
+                      "of each, so the ratios are not like for like.")
+    else:
+        words = (f"**Against the base at equal speed.** {base}'s wake at each settled point's measured speed, "
+                 "interpolated; \"no base\" outside its range. A baseline is set against the speed alone: it makes "
+                 "no thrust, and its wake, the motor's own, is the background the propeller's stands on.")
+    if any_bound:
+        words += (" A side at the SDP810's full scale is marked ≥, and the delta with it: at least what it reads where "
+                  "the experiment's is the bound, at most where the base's is.")
+    numeric = tuple(range(len(header)))
+    if comparison["baseline"]:
+        return "\n\n".join([words, folded_table_markdown("The wake against the base", header, rows, numeric=numeric)])
+    return "\n\n".join([words, table_markdown("The wake against the base", header, rows, numeric=numeric)])
+
+
+def wake_points_table(experiment, wake, folded):
+    """**Each settled point's wake and air**, and with a ratio its average loading and ratio, in the
+    wake's section ([`wake_points`]): the words and the table, folded for a baseline's or a pushing
+    propeller's, where it is the background; a baseline's without the thrust, its cell's noise.
+    Empty without a point."""
+    points = wake["points"]
+    if not points:
+        return []
+    with_thrust = experiment.kind != "baseline"
+    across = any(point["sweeps"] >= 2 for point in points)
+    rows = []
+    for point in points:
+        line = [shown(point["target_rpm"]), shown(point["rpm"], 0)]
+        if with_thrust:
+            line.append(shown_delta(point["thrust_g"], 2))
+        line += [wake_cell(point["wake_zero_line_pa"], point["bound"], 3), shown(point["correction"], 4),
+                 wake_cell(point["wake_corrected_pa"], point["bound"], 3), shown(point["wake_deviation_pa"], 3)]
+        if across and point["wake_corrected_pa_low"] is not None:
+            line.append(f"{wake_cell(point['wake_corrected_pa_low'], point['bound'], 2)} to "
+                        f"{wake_cell(point['wake_corrected_pa_high'], point['bound'], 2)}")
+        elif across:
+            line.append("–")
+        line += [shown(point["air_pressure_pa"] / 100.0 if point["air_pressure_pa"] is not None else None, 2),
+                 shown(point["density_kg_m3"], 4)]
+        if wake["loading"]:
+            # A wake at full scale makes its ratio a bound too, marked as the wake is.
+            line += [shown(point["average_loading_pa"], 3), wake_cell(point["local_loading_ratio"], point["bound"], 3)]
+            if across and point["local_loading_ratio_low"] is not None:
+                line.append(f"{wake_cell(point['local_loading_ratio_low'], point['bound'], 3)} to "
+                            f"{wake_cell(point['local_loading_ratio_high'], point['bound'], 3)}")
+                # A spread between two bounds says nothing: none is given.
+                line.append("–" if point["bound"] else shown(point["local_loading_ratio_spread_percent"], 1))
+            elif across:
+                line += ["–", "–"]
+        rows.append(line)
+    header = ["Target (RPM)", "Speed (RPM)"] + (["Thrust (g)"] if with_thrust else [])
+    header += ["Less zero (Pa)", "× 966 ÷ p", "Wake (Pa)", "Deviation as read (Pa)"]
+    header += ["Across sweeps (Pa)"] if across else []
+    header += ["Pressure (hPa)", "Density (kg/m³)"]
+    if wake["loading"]:
+        header += ["Average loading (Pa)", "Ratio"]
+        header += ["Ratio across sweeps", "Spread (%)"] if across else []
+    words = ("**Each settled point**, the mean of its settled dwells over its legs and sweeps: the wake less its zero "
+             "line, the correction at the point's pressure, the wake corrected, and the standard deviation of "
+             "telemetry's 50 ms lines in each dwell, as read -- the wake's unsteadiness slower than about 10 Hz, the "
+             "blades' passing averaged out by the lines"
+             + ("; across the sweeps the least and the greatest of each sweep's mean" if across else "")
+             + "; the room's pressure and the air's density.")
+    if wake["loading"]:
+        words += (" Then the average loading and the ratio, the point's wakes summed over its average loadings summed"
+                  + (", and the ratio's spread across the sweeps in % of it." if across else "."))
+    sources = sorted({point["density_from"] for point in points if point["density_from"] != air.MEASURED})
+    if sources:
+        words += " The air's inputs replaced: " + ", ".join(literal(source) for source in sources) + "."
+    numeric = tuple(range(len(header)))
+    if folded:
+        return [words, folded_table_markdown("The wake at each settled point", header, rows, numeric=numeric)]
+    return [words, table_markdown("The wake at each settled point", header, rows, numeric=numeric)]
+
+
+def wake_charts(experiment, wake, base_experiment, compared, charts):
+    """**The wake's charts in its section**, each a figure's Markdown: the wake against speed, for
+    every state that reads; against thrust, a propeller's whose wake is a ring's; the ratio against
+    thrust, with a ratio. Each dwell drawn, its legs and sweeps as the speed charts draw them; the
+    base in grey where it was compared and has the quantity: against thrust only a propeller, and
+    the ratio only at equal diameter, where its mouth samples the same ring."""
+    propeller = experiment.kind != "baseline"
+    ring_wake = propeller and wake["state"] == "reads"
+    base = base_experiment if compared else None
+    base_propeller = base is not None and base.kind != "baseline"
+    theirs = propeller_diameter(base) if base_propeller else None
+    same_ring = base_propeller and theirs is not None and theirs == wake["diameter_mm"]
+    # Each chart's quantity along its x axis, its labels, title, caption and file word, whether the
+    # base is drawn, and its reference line.
+    specifications = [("rpm", "wake_corrected_pa", None, "Wake (Pa)", "The wake against speed",
+                       "Each dwell's wake, its legs and sweeps as the speed charts draw them, an unsettled dwell too.",
+                       "wake_against_speed", base is not None, None)]
+    if ring_wake:
+        specifications.append(("thrust_g", "wake_corrected_pa", "Thrust (g)", "Wake (Pa)", "The wake against thrust",
+                               "Each dwell's wake against its thrust from the zero line.", "wake_against_thrust",
+                               base_propeller, None))
+    if wake["loading"]:
+        specifications.append(("thrust_g", "local_loading_ratio", "Thrust (g)", "Local loading ÷ average loading",
+                               "The local loading against thrust",
+                               "Each dwell's ratio, its wake over its average loading, T ÷ (π D² ÷ 4), against its "
+                               "thrust; the dotted line is the average, 1.", "local_loading_against_thrust", same_ring,
+                               (1.0, "the average loading")))
+    figures = []
+    for axis, quantity, x_label, y_label, title, caption, what, with_base, reference in specifications:
+        groups = chart_groups(experiment, quantity, base_experiment if with_base else None, x_quantity=axis)
+        if not any(not group["base"] for group in groups):
+            continue
+        if any(group["base"] for group in groups):
+            caption += f" The base, {literal(base_experiment.id)}, as a thin grey line without markers"
+            caption += ", its wake the motor's own." if base_experiment.kind == "baseline" else "."
+        elif base is not None and axis == "thrust_g" and base.kind == "baseline":
+            caption += (" The base, a baseline, makes no thrust" + (" and has no ratio" if quantity != "wake_corrected_pa"
+                                                                   else "")
+                        + ", so it is not drawn here; it is in the chart against speed.")
+        elif base_propeller and quantity == "local_loading_ratio" and theirs != wake["diameter_mm"]:
+            size = f"{theirs:g} mm" if theirs is not None else "not given"
+            caption += (f" The base, {literal(base.id)}, is not drawn: its diameter, {size}, is not this one's, "
+                        f"{wake['diameter_mm']:g} mm, so its mouth samples another ring.")
+        link = charts.add(experiment.id, what, chart_against_speed(groups, y_label, False, charts.format, reference,
+                                                                   None, x_label))
+        figures.append(figure_markdown(title, caption, link))
+    return figures
+
+
+def wake_markdown(experiment, outcome, base_experiment, charts, cautions_at=None):
+    """**The wake's loading** (doc/analysis.md, "Thrust and efficiency", "Local loading"), in Markdown,
+    headed "The wake's loading" where a ratio is worked out, else "The wake": what the wake is and
+    why the correction; for a propeller whose wake reads, the ring the mouth samples and the average
+    loading and ratio, or why none; the charts ([`wake_charts`]); each settled point's table
+    ([`wake_points_table`]) and each sweep's ratio; the wake against the base; and what the wake
+    cannot tell, said in full where `cautions_at` is None, else a link to the section that says it,
+    (its id, its heading's anchor). A dry run, a baseline, a pushing propeller, a probe lifted out
+    and an experiment without the wake's pressure get what they have."""
+    wake = outcome.get("wake")
+    if wake is None:
+        return ""
+    state = wake["state"]
+    parts = ["### The wake's loading" if wake["loading"] else "### The wake"]
+    if state == "dry":
+        parts.append("Not drawn: a dry run turns nothing, so the wake is still air's.")
+        return "\n\n".join(parts)
+    if state == "none":
+        parts.append(none_words(wake))
+        return "\n\n".join(parts)
+    baseline = experiment.kind == "baseline"
+    lifted = state == "zero" and not baseline
+    comparison = outcome.get("comparison") or {}
+    compared = bool(comparison.get("compared")) and base_experiment is not None
+    if lifted:
+        # The banner at the top of the section says why; here the chart that shows it, flat.
+        parts.append("The probe was lifted out of the wake, as the banner at the top of this experiment's section says: "
+                     "its wake reads zero throughout, so there is no local loading to read, and its wake against speed "
+                     "alone is drawn.")
+        parts += wake_charts(experiment, wake, base_experiment, compared, charts)[:1]
+        return "\n\n".join(parts)
+    parts.append(correction_words(experiment, wake["points"]))
+    if baseline:
+        if state == "zero":
+            parts.append(f"A baseline's wake is the motor's own, no propeller turning: it reads zero throughout, within "
+                         f"±{air.WAKE_ZERO_PA:g} Pa of its zero line at every dwell, as it should -- the probe in place "
+                         "and the probe lifted out read alike.")
+        else:
+            parts.append("A baseline's wake is the motor's own, no propeller turning: the background a propeller's wake "
+                         "stands on.")
+    elif state == "pushing":
+        parts.append("**The propeller pushes**, its thrust below zero at its top speed, as one turned the wrong way for "
+                     "its blades does (protocol.md, `pushing`): its slipstream leaves upward, away from the mouth, which "
+                     "sits in its inflow below the disc, so the wake here is that inflow's, no ring's loading, and no "
+                     "ratio is given.")
+    else:
+        parts.append("By momentum theory the total-pressure rise at the mouth is the **local loading** of the ring of "
+                     "the disc its air came through.")
+        parts.append(ring_words(wake) or "")
+        if wake["loading"]:
+            parts.append(ratio_words(experiment, wake))
+        else:
+            parts.append(f"No local loading: {wake['why_not']}.")
+    if wake["bounds"]:
+        parts.append(f"**{wake['bounds']} dwell(s) reached the SDP810's full scale**, ±{air.WAKE_FULL_SCALE_PA:g} Pa: "
+                     "each such wake is a bound, at least what it reads, marked ≥ in the tables"
+                     + (" and left out of the ratio's range, the run's ratio and the sweeps'" if wake["loading"] else "")
+                     + ".")
+    parts += wake_charts(experiment, wake, base_experiment, compared, charts)
+    parts += wake_points_table(experiment, wake, folded=baseline or state == "pushing")
+    sweeps = wake["sweeps"]
+    if wake["loading"] and len(sweeps["sweeps"]) >= 2:
+        sweep_rows = []
+        for entry in sweeps["sweeps"]:
+            sweep_rows.append([shown(entry["sweep"]), shown(entry["points"]), shown(entry["local_loading_ratio"], 3),
+                               shown_delta(against_run_percent(entry, sweeps), 1)])
+        parts.append("**Each sweep's ratio**, its wakes summed over its average loadings summed"
+                     + (" at the targets every sweep has" if sweeps["shared"] else ", each over its own points")
+                     + ", bounds left out, and its difference from the run's.")
+        parts.append(table_markdown("Each sweep's loading ratio", ["Sweep", "Points", "Ratio", "Against the run (%)"],
+                                    sweep_rows, numeric=(0, 1, 2, 3)))
+    if not baseline and state != "pushing":
+        parts.append(wake_comparison_markdown(experiment, outcome, base_experiment))
+        if cautions_at is None:
+            parts.append(WAKE_CAUTIONS)
+        else:
+            identifier, anchor = cautions_at
+            parts.append(f"**What the wake cannot tell:** as under [{literal(identifier)}](#{anchor})'s wake.")
+    return "\n\n".join(part for part in parts if part)
+
+
+def says_wake_cautions(experiment, outcome):
+    """**Whether an experiment's wake section says what the wake cannot tell** ([`wake_markdown`]):
+    a propeller that turned, whose wake reads and does not push."""
+    wake = outcome.get("wake")
+    if wake is None or experiment.kind == "baseline" or experiment.dry_run:
+        return False
+    return wake["state"] == "reads"
+
+
+def room_air_markdown(experiment):
+    """**The room's air in each window** ([`window_air`]), a table, under the room's noise: the
+    pressure with the BMP280's offset, the temperature, the humidity and the density by CIPM-2007,
+    and the inputs replaced where one was missing; "" without a window."""
+    rows = []
+    for row in experiment.rows:
+        if not row.has_window():
+            continue
+        pressure = row.derived.get("air_pressure_pa")
+        rows.append([literal(row.label, in_table=True),
+                     shown(pressure / 100.0 if isinstance(pressure, float) else None, 2),
+                     shown(row.derived.get("air_temperature_c"), 2), shown(row.derived.get("air_humidity_percent"), 2),
+                     shown(row.derived.get("density_kg_m3"), 4), row.derived.get("density_from") or ""])
+    if not rows:
+        return ""
+    words = ("Each window's air, the means of the BMP280's and the SHT45's reads inside it, the pressure with the "
+             "BMP280's offset from a weather station (`calibration.room_pressure_offset_pa`), and the air's density "
+             "from them by CIPM-2007 (Picard and others); an input that is missing is replaced alone, standard "
+             "pressure for the BMP280's, config.json's temperature for the SHT45's, and "
+             f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity, as the last column says.")
+    return "\n\n".join(["### The room's air", words,
+                        table_markdown("The room's air", ["Window", "Pressure (hPa)", "Temperature (°C)",
+                                                          "Humidity (%)", "Density (kg/m³)", "From"], rows,
+                                       numeric=(1, 2, 3, 4))])
+
+
+def experiment_markdown(experiment, outcome, summary, base_experiment, charts, heading=None, wake_cautions_at=None):
     """**One experiment's section**, in Markdown: its heading, its banners and its facts, its
     checks, its charts, drawn into `charts`, and its tables. `heading` is the experiment's
-    ([`experiment_headings`]); without it, the experiment's as the report's only one."""
+    ([`experiment_headings`]); without it, the experiment's as the report's only one.
+    `wake_cautions_at`, (an id, its heading's anchor), names the section that says what the wake
+    cannot tell, which this one links to; None says it here ([`wake_markdown`])."""
     if heading is None:
         heading = experiment_headings([experiment.id])[0]
     heading_text, _, named = heading
@@ -10167,13 +11565,27 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     if room["changed"]:
         parts.append(f"> **The room changed:** between the silence and the silence after, {change_words(room)}. Its "
                      "floor, their energy mean, held at neither end: equipment started or stopped nearby?")
+    # With no zero at the top's turn, a sweep whose zeros either side drifted apart.
+    turn_zero = outcome.get("turn_zero") or {"top_turn_zero": top_turn_zero(experiment.config), "spread": []}
+    if turn_zero["spread"]:
+        parts.append(f"> **No zero at the turn:** {turn_drift_words(turn_zero['spread'])}. With no zero at the top's "
+                     "turn that drift is spread over the whole sweep: the last zero before the down leg is the zero "
+                     "before the up leg, and the zero line runs straight from one zero to the other under both legs. "
+                     "A zero at the turn (`top_turn_zero` `yes`) would show in which leg it came.")
+    # A propeller's probe lifted out of the wake, said with the other banners, not only in the wake's
+    # own section further down.
+    lifted = lifted_out_banner(experiment, outcome.get("wake"))
+    if lifted:
+        parts.append(lifted)
     sweep = experiment.config.get("sweep") if isinstance(experiment.config.get("sweep"), dict) else {}
     dwell = f"{sweep.get('dwell_s')} s" if sweep.get("dwell_s") is not None else None
-    # Each fact config.json or the folder gives, literal.
+    # Each fact config.json or the folder gives, literal; the zero at the turn in the analyzer's words.
     facts = [("Kind", literal(experiment.kind)), ("Name", literal(experiment.name)),
-             ("Propeller", literal(experiment.propeller)), ("State", literal(experiment.state)),
+             ("Propeller", literal(experiment.propeller)), ("Diameter", diameter_words(experiment)),
+             ("State", literal(experiment.state)),
              ("Firmware", literal(experiment.firmware)), ("Started", literal(experiment.config.get("started"))),
              ("Sweeps", literal(sweep.get("sweeps"))), ("Dwell", literal(dwell)),
+             ("Zero at the top's turn", turn_zero_fact(turn_zero["top_turn_zero"])),
              ("Description", literal(experiment.config.get("description"))), ("Where", literal(experiment.where))]
     sensors = []
     calibrated = experiment.parameter("counts_per_gram")
@@ -10198,6 +11610,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     # The room's noise: the floor from points.csv's silences, the listen from config.json's
     # room_noise; with neither, nothing is said of the room.
     facts.append(("Room's floor", floor_words(room)))
+    # The air across the run: its density, and the pressure, temperature and humidity it came from.
+    facts.append(("Air", air_words(air_summary(experiment))))
     listened = listen_before_start(experiment)
     if listened is not None:
         facts.append(("Listen before Start", listen_words(listened)))
@@ -10291,6 +11705,9 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(loudest_point_markdown(experiment, outcome["loudest_point"], charts))
     if "noise_map" in outcome:
         parts.append(noise_map_markdown(experiment, outcome["noise_map"], charts))
+    # The wake's loading, thrust's other face, after the acoustics, so that the deltas and the
+    # headlines that sum them up stay together; before the dwells' table, which gives each dwell's.
+    parts.append(wake_markdown(experiment, outcome, base_experiment, charts, wake_cautions_at))
 
     # The dwells' table: the analyzer's values.
     positions = [position for position in POSITIONS
@@ -10299,7 +11716,9 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     header = ["Point", speed_header, "Thrust (g)", "Power (W)", "Less idle (W)", "Current (A)", "Supply (V)",
               "g/W less idle"]
     header += [f"{position} dB(A)" for position in positions]
-    header += ["ESC (°C)", "Flags", "Check"]
+    # The wake's column only where the wake was read and something turned ([`wake_outcome`]).
+    with_wake = (outcome.get("wake") or {}).get("state") not in (None, "none", "dry")
+    header += (["Wake (Pa)"] if with_wake else []) + ["ESC (°C)", "Flags", "Check"]
     disagreeing = {}
     for entry in disagreements:
         disagreeing.setdefault(entry["row"], []).append(entry["quantity"])
@@ -10316,6 +11735,9 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
                 shown(chart_value(row, "current_a", experiment), 4),
                 shown(chart_value(row, "supply_v", experiment), 4), shown(row.derived.get("grams_per_watt"), 3)]
         line += [shown(chart_value(row, f"sound_{position}_dba", experiment), 2) for position in positions]
+        # The wake corrected, a dwell's from the zero line; a silence's has no zero line to stand on.
+        if with_wake:
+            line.append(wake_cell(chart_value(row, "wake_corrected_pa", experiment), row.derived.get("wake_bound"), 3))
         line += [shown(chart_value(row, "esc_temperature_c", experiment), 1),
                  literal(", ".join(row.flags), in_table=True), check_cell(disagreeing.get(row.number))]
         rows.append(line)
@@ -10323,9 +11745,10 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append("### The dwells and the silences")
         parts.append("The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, "
                      "simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over "
-                     "the other, where that power is above zero.")
+                     "the other, where that power is above zero"
+                     + ("; the wake from the zero line × 966 ÷ p, a dwell's alone." if with_wake else "."))
         parts.append(table_markdown("The dwells and the silences", header, rows,
-                                    numeric=tuple(range(1, 8 + len(positions) + 1))))
+                                    numeric=tuple(range(1, 8 + len(positions) + (2 if with_wake else 1)))))
     if room["positions"]:
         room_rows = []
         for position in POSITIONS:
@@ -10352,6 +11775,7 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(table_markdown("The room", ["Microphone", "The silence dB(A)", "The silence after dB(A)",
                                                  "Change (dB)", "Floor dB(A)", "Changed"], room_rows,
                                     numeric=(1, 2, 3, 4)))
+    parts.append(room_air_markdown(experiment))
     zero_rows = []
     counts_per_gram = experiment.parameter("counts_per_gram")
     for row in experiment.rows:
@@ -10393,6 +11817,41 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(table_markdown("Events", ["Time", "Kind", "Client", "Text"], event_rows))
     # A part with nothing to say, a report's or the deltas' without one, is left out.
     return "\n\n".join(part for part in parts if part)
+
+
+def diameter_words(experiment):
+    """**The propeller's diameter as the facts give it**, config.json's, which the wake's average
+    loading, its ratio and r/R rest on ([`propeller_diameter`]); None for a baseline or without one."""
+    if experiment.kind == "baseline":
+        return None
+    diameter = propeller_diameter(experiment)
+    if diameter is None:
+        return None
+    return f"{diameter:g} mm (config.json's `propeller.diameter_mm`; the wake's average loading, ratio and r/R rest on it)"
+
+
+def turn_zero_fact(option):
+    """**The report's fact for the zero at the top's turn** ([`top_turn_zero`]): the setup's choice,
+    as config.json keeps it, not what the motor did -- a run ended in its silence, or a dry run,
+    never turned at a top."""
+    if option is True:
+        return "yes: each sweep set to stop for a zero between its legs"
+    if option is False:
+        return "no: each sweep set to run from its top straight into its down leg, zeroed only before and after"
+    return "unknown: config.json's sweep.top_turn_zero is neither yes nor no"
+
+
+def turn_drift_words(spread):
+    """**The sweeps whose zeros either side drifted apart**, with no zero at the turn
+    ([`turn_zero_outcome`]): "the zeros either side are more than 0.1 g apart: sweep 1 by 1.680 g,
+    sweep 2, attempt 2 by 0.150 g"."""
+    parts = []
+    for sweep in spread:
+        where = f"sweep {sweep['sweep']}"
+        if sweep["attempt"] is not None and sweep["attempt"] > 1:
+            where += f", attempt {sweep['attempt']}"
+        parts.append(f"{where} by {sweep['apart_g']:.3f} g")
+    return f"the zeros either side are more than {ZERO_DRIFT_G:g} g apart: {', '.join(parts)}"
 
 
 def zero_rule_words(chosen):
@@ -10895,8 +12354,14 @@ def report_markdown(analysis, summaries, charts):
                                     rows))
         # Every experiment with levels drawn together, after the table that lists them.
         parts.append(together_markdown(analysis, charts))
+    # What the wake cannot tell, said once, in the first section that says it; each later one links
+    # to it by its experiment's heading's anchor.
+    cautions_at = None
     for (experiment, outcome), summary, heading in zip(analysis.experiments, summaries, headings):
-        parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading))
+        parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading,
+                                         cautions_at))
+        if cautions_at is None and says_wake_cautions(experiment, outcome):
+            cautions_at = (experiment.id, heading[1])
     parts.append(loose_markdown(analysis, charts))
     zero_words = {"last": "against the last zero before each window (the engine's decision D2)",
                   "line": "against the zero line, straight between the zeros either side (`protocol.md`, Steps)",

@@ -225,9 +225,15 @@ Markdown viewer. Both link the charts in charts/, so the folder stays together.
   the headline in short.
 - **Which is louder**, for an experiment with its base: the headlines at equal thrust and at equal
   power, which join loudness and efficiency, then the charts.
+- **The wake's loading**, after the acoustics: the pressure at the wake probe's mouth against speed
+  and thrust, and for a propeller its ratio to the average loading, the ring of the disc the mouth
+  samples, and what the wake cannot tell; the air, its density and the room's pressure, temperature
+  and humidity, and the diameter the ratio rests on are among the experiment's facts.
 
-Distrust what the report flags: numbers not trusted, a room that changed, a base absent. A dry run's
-speeds are simulated, and it is never compared. What each table and chart holds is
+Distrust what the report flags: numbers not trusted, a room that changed, a base absent, a
+propeller's wake that reads zero throughout (the probe lifted out of the wake), a wake marked ≥
+(past the sensor's range).
+A dry run's speeds are simulated, and it is never compared. What each table and chart holds is
 [analysis.md](analysis.md#the-analyzer)'s.
 
 ## Bring-up's recordings

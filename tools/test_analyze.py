@@ -856,6 +856,218 @@ class ZeroRules(Temporary):
         self.assertEqual(outcome["verdict"], "passed")
 
 
+class NoTurnZero(Temporary):
+    """**A sweep with no zero at its top's turn** (config.json's `sweep.top_turn_zero` "no"): the
+    motor runs from the up leg straight into the down leg, so the sweep's zeros are its zero before
+    and its zero after alone. The board holds the down leg against the zero before (decision D2), a
+    board writing the zero line holds both legs against the line between the two; each passes
+    under its own rule, is caught under the other, and `auto` finds it. The zero line runs from the
+    zero before to the zero after under both legs; the report names the option, and warns where
+    the two zeros of a sweep that ran on into its down leg are more than 0.1 g apart, as that drift
+    is spread over the whole sweep."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # The zero after 90 counts above the zero before, 0.218 g: past 0.1 g, and far enough for
+        # the two rules to part; the turn's 40 moves nothing, there being no zero at the turn.
+        drift = (40, 90)
+        cls.last = fake_experiment.make_experiment(os.path.join(cls.folder, "last"),
+                                                   quiet_setup(zero_drift_counts=drift, top_turn_zero=False))
+        cls.line = fake_experiment.make_experiment(
+            os.path.join(cls.folder, "line"),
+            quiet_setup(zero_drift_counts=drift, zero_rule="line", top_turn_zero=False))
+        # The default drift, 9 counts, 0.022 g: no warning.
+        cls.steady = fake_experiment.make_experiment(os.path.join(cls.folder, "steady"),
+                                                     quiet_setup(top_turn_zero=False))
+        # A zero at the turn and the same drift: the zeros either side warned of with none only.
+        cls.turned = fake_experiment.make_experiment(os.path.join(cls.folder, "turned"),
+                                                     quiet_setup(zero_drift_counts=drift))
+        # No down leg, the offset past the top less the start: nothing to run on into, so the
+        # same drift is no more than it would be with a zero at the turn.
+        cls.no_down = fake_experiment.make_experiment(
+            os.path.join(cls.folder, "no_down"),
+            quiet_setup(zero_drift_counts=drift, top_turn_zero=False, down_offset_rpm=5000))
+
+    def test_the_files_have_no_zero_at_the_turn(self):
+        experiment = analyze.analyze([self.last.folder]).experiments[0][0]
+        kinds = [row.kind for row in experiment.rows]
+        self.assertNotIn("zero_turn", kinds)
+        self.assertEqual([kind for kind in kinds if kind.startswith("zero")], ["zero_before", "zero_after"])
+        self.assertEqual(experiment.config["sweep"]["top_turn_zero"], "no")
+        self.assertIs(analyze.top_turn_zero(experiment.config), False)
+        turned = analyze.analyze([self.turned.folder]).experiments[0][0]
+        self.assertEqual(turned.config["sweep"]["top_turn_zero"], "yes")
+        self.assertIn("zero_turn", [row.kind for row in turned.rows])
+
+    def test_each_board_passes_under_its_own_rule_and_is_caught_under_the_other(self):
+        for made, rule in ((self.last, "last"), (self.line, "line")):
+            _, outcome = analyze.analyze([made.folder], zero_rule=rule).experiments[0]
+            self.assertEqual(outcome["disagreements"], [], rule)
+            self.assertEqual(outcome["verdict"], "passed", rule)
+        for made, rule in ((self.last, "line"), (self.line, "last")):
+            _, outcome = analyze.analyze([made.folder], zero_rule=rule).experiments[0]
+            wrong = {entry["where"] for entry in outcome["disagreements"] if entry["quantity"] == "thrust_g"}
+            # Every dwell's thrust parts, the down leg's too: under the last zero the line's are
+            # caught, and under the line the last zero's.
+            self.assertTrue(any(", down leg," in where for where in wrong), (rule, wrong))
+            self.assertTrue(any(", up leg," in where for where in wrong), (rule, wrong))
+
+    def test_auto_finds_each_board_s_rule(self):
+        for made, rule in ((self.last, "last"), (self.line, "line")):
+            _, outcome = analyze.analyze([made.folder]).experiments[0]
+            chosen = outcome["zero_rule"]
+            self.assertEqual((chosen["used"], chosen["found"]), (rule, rule), rule)
+            self.assertEqual(outcome["verdict"], "passed", rule)
+
+    def test_the_zero_line_runs_from_the_zero_before_to_the_zero_after(self):
+        experiment = analyze.analyze([self.last.folder]).experiments[0][0]
+        before = [row for row in experiment.rows if row.kind == "zero_before"][0]
+        after = [row for row in experiment.rows if row.kind == "zero_after"][0]
+        dwells = [row for row in experiment.rows if row.kind == "dwell"]
+        self.assertEqual({row.leg for row in dwells}, {"up", "down"})
+        for row in dwells:
+            self.assertEqual(row.derived["zero_line"], "both zeros", row.label)
+            share = (row.middle_us() - before.middle_us()) / (after.middle_us() - before.middle_us())
+            first, second = before.recomputed["cell_mean"], after.recomputed["cell_mean"]
+            zero = first + (second - first) * share
+            thrust_g = (zero - row.recomputed["cell_mean"]) / 412.5
+            self.assertAlmostEqual(row.derived["thrust_zero_line_g"], thrust_g, delta=1e-9, msg=row.label)
+            # points.csv's own, from the zero before alone, as the board writes it.
+            self.assertAlmostEqual(row.recomputed["thrust_g"], (first - row.recomputed["cell_mean"]) / 412.5,
+                                   delta=1e-9, msg=row.label)
+
+    def test_the_zero_drift_is_judged_over_the_two_zeros(self):
+        experiment, outcome = analyze.analyze([self.last.folder]).experiments[0]
+        zero_after = [row for row in experiment.rows if row.kind == "zero_after"][0]
+        self.assertIn("zero_drift", zero_after.flags)
+        [(row, spread)] = analyze.zero_spreads(experiment)
+        self.assertIs(row, zero_after)
+        self.assertAlmostEqual(spread * 412.5, 90.0, delta=1e-9)
+        self.assertEqual(outcome["turn_zero"]["top_turn_zero"], False)
+        [listed] = outcome["turn_zero"]["spread"]
+        self.assertEqual((listed["sweep"], listed["attempt"]), (1, 1))
+        self.assertAlmostEqual(listed["apart_g"], spread, delta=1e-12)
+        # The same drift with a zero at the turn: flagged, and no sweep listed.
+        _, turned = analyze.analyze([self.turned.folder]).experiments[0]
+        self.assertEqual(turned["turn_zero"], {"top_turn_zero": True, "spread": []})
+        _, steady = analyze.analyze([self.steady.folder]).experiments[0]
+        self.assertEqual(steady["turn_zero"], {"top_turn_zero": False, "spread": []})
+
+    def test_the_report_names_the_option_and_warns_of_the_drift(self):
+        out = os.path.join(self.folder, "last_report")
+        status, _ = run_main([self.last.folder, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        report = report_of(out)
+        self.assertIn("no: each sweep set to run from its top straight into its down leg, zeroed only before and "
+                      "after", report)
+        warnings = re.findall(r"\n> \*\*No zero at the turn:\*\* [^\n]+\n", report)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("the zeros either side are more than 0.1 g apart: sweep 1 by 0.218 g. With no zero at the "
+                      "top's turn that drift is spread over the whole sweep: the last zero before the down leg is "
+                      "the zero before the up leg, and the zero line runs straight from one zero to the other under "
+                      "both legs. A zero at the turn (`top_turn_zero` `yes`) would show in which leg it came.",
+                      warnings[0])
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            document = json.load(file)
+        turn_zero = document["experiments"][0]["turn_zero"]
+        self.assertEqual((turn_zero["top_turn_zero"], len(turn_zero["spread"])), (False, 1))
+        # Steady: named, not warned; with a zero at the turn, named so, not warned.
+        for made, words in ((self.steady, "no: each sweep set to run from its top"),
+                            (self.turned, "yes: each sweep set to stop for a zero between its legs")):
+            out = os.path.join(self.folder, f"{made.setup.name}_{made.setup.top_turn_zero}_report")
+            status, _ = run_main([made.folder, "--out", out, "--quiet"])
+            self.assertEqual(status, analyze.EXIT_PASSED)
+            report = report_of(out)
+            self.assertIn(words, report)
+            self.assertNotIn("**No zero at the turn:**", report)
+
+    def test_an_older_config_json_zeroed_at_every_turn(self):
+        # A file from before the choice has no top_turn_zero: every sweep zeroed at its turn.
+        folder = self.copy_of(self.turned, "older")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        del config["sweep"]["top_turn_zero"]
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        self.assertEqual(outcome["turn_zero"], {"top_turn_zero": True, "spread": []})
+        # A word the board never writes: unknown, and said so.
+        self.assertIsNone(analyze.top_turn_zero({"sweep": {"top_turn_zero": "maybe"}}))
+        self.assertIsNone(analyze.top_turn_zero({"sweep": {"top_turn_zero": False}}))
+        self.assertIs(analyze.top_turn_zero({"sweep": None}), True)
+        self.assertEqual(analyze.turn_zero_fact(None), "unknown: config.json's sweep.top_turn_zero is neither yes nor no")
+        self.assertEqual(analyze.turn_drift_words([{"sweep": 1, "attempt": 1, "apart_g": 1.68},
+                                                   {"sweep": 2, "attempt": 2, "apart_g": 0.15}]),
+                         "the zeros either side are more than 0.1 g apart: sweep 1 by 1.680 g, sweep 2, attempt 2 by "
+                         "0.150 g")
+
+    def test_a_sweep_with_no_down_leg_is_not_warned_of(self):
+        # With no down leg the sweep comes down to its zero after as it would with a zero at the
+        # turn: its zeros drifted 0.218 g apart and are flagged so, but nothing ran on.
+        experiment, outcome = analyze.analyze([self.no_down.folder]).experiments[0]
+        self.assertEqual([row.leg for row in experiment.rows if row.kind == "dwell"], ["up"] * 5)
+        [(row, spread)] = analyze.zero_spreads(experiment)
+        self.assertIn("zero_drift", row.flags)
+        self.assertAlmostEqual(spread * 412.5, 90.0, delta=1e-9)
+        self.assertEqual(outcome["turn_zero"], {"top_turn_zero": False, "spread": []})
+
+    def test_an_option_neither_yes_nor_no_lists_no_sweep(self):
+        # The same drifted sweep, its option a word the board never writes: unknown, and no sweep
+        # said to have run on.
+        folder = self.copy_of(self.last, "unknown")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["sweep"]["top_turn_zero"] = "maybe"
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file)
+        experiment, outcome = analyze.analyze([folder]).experiments[0]
+        [(_, spread)] = analyze.zero_spreads(experiment)
+        self.assertGreater(spread, analyze.ZERO_DRIFT_G)
+        self.assertEqual(outcome["turn_zero"], {"top_turn_zero": None, "spread": []})
+
+    def test_zeros_exactly_0_1_g_apart_are_not_warned_of(self):
+        # "More than 0.1 g", as the board flags `zero_drift`: the limit itself lists nothing, a
+        # hair past it lists the sweep. `mock.patch.object` swaps the module's `zero_spreads` for the
+        # `with` block alone, so the spread is exactly the one given.
+        experiment = analyze.analyze([self.last.folder]).experiments[0][0]
+        zero_after = [row for row in experiment.rows if row.kind == "zero_after"][0]
+        for apart, listed in ((analyze.ZERO_DRIFT_G, []),
+                              (analyze.ZERO_DRIFT_G * (1 + 1e-9),
+                               [{"sweep": 1, "attempt": 1, "apart_g": analyze.ZERO_DRIFT_G * (1 + 1e-9)}])):
+            with mock.patch.object(analyze, "zero_spreads", return_value=[(zero_after, apart)]):
+                self.assertEqual(analyze.turn_zero_outcome(experiment)["spread"], listed, apart)
+
+    def test_a_reset_in_the_down_leg_retried_from_its_zero_before(self):
+        # A reset in the down leg, Retry by id in boot 2: attempt 2 has its own zero before and its
+        # zero after, no zero at the turn, and the check passes as the board writes it.
+        windows = fake_experiment.plan_windows(quiet_setup(top_turn_zero=False))
+        down = [number for number, window in enumerate(windows) if window.kind == "dwell" and window.leg == "down"]
+        made = fake_experiment.make_reset_experiment(os.path.join(self.folder, "reset"),
+                                                     quiet_setup(zero_drift_counts=(40, 90), top_turn_zero=False),
+                                                     down[1], 30_000_000)
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        zeros = [(row.sweep, row.attempt, row.kind) for row in experiment.rows if row.kind.startswith("zero")]
+        self.assertEqual(zeros, [(1, 1, "zero_before"), (1, 2, "zero_before"), (1, 2, "zero_after")])
+        self.assertEqual(outcome["verdict"], "passed")
+        self.assertEqual(outcome["zero_rule"]["found"], "last")
+        # The warning names the attempt whose zeros drifted, attempt 2's, 90 counts apart.
+        [listed] = outcome["turn_zero"]["spread"]
+        self.assertEqual((listed["sweep"], listed["attempt"]), (1, 2))
+        self.assertAlmostEqual(listed["apart_g"] * 412.5, 90.0, delta=1e-9)
+        self.assertEqual(analyze.turn_drift_words(outcome["turn_zero"]["spread"]),
+                         "the zeros either side are more than 0.1 g apart: sweep 1, attempt 2 by 0.218 g")
+        # Attempt 2's spread is its own two zeros': attempt 1's zero before, moved 100 counts above
+        # them, is not among them, as the board begins the list again at each zero before.
+        rows = [row for row in experiment.rows if row.kind.startswith("zero") and row.has_window()]
+        rows[0].recomputed["cell_mean"] = rows[1].recomputed["cell_mean"] + 100.0
+        [(row, spread)] = analyze.zero_spreads(experiment)
+        self.assertEqual((row.sweep, row.attempt, row.kind), (1, 2, "zero_after"))
+        self.assertAlmostEqual(spread * 412.5, 90.0, delta=1e-9)
+
+
 class DryRun(Temporary):
     """**A dry run is marked as one** wherever the analyzer writes, its speeds called simulated."""
 
@@ -1093,7 +1305,7 @@ class MissingParts(Temporary):
         analysis = analyze.analyze([made.folder])
         experiment, outcome = analysis.experiments[0]
         written, charts = analyze.write_outputs(analysis, os.path.join(self.folder, name))
-        self.assertEqual(len(written), 17)
+        self.assertEqual(len(written), 19)
         self.assertTrue(charts)
         return experiment, outcome
 
@@ -1234,7 +1446,8 @@ class ReportFolder(Temporary):
                                                               "deltas.csv", "tones.csv",
                                                               "loudest_spectra.csv", "bands.csv", "point_bands.csv",
                                                               "point_spectra.csv", "comparisons.csv", "verdicts.csv",
-                                                              "loose_peaks.csv", "bringup.csv", "analysis.json"]))
+                                                              "loose_peaks.csv", "bringup.csv", "wake.csv",
+                                                              "wake_sweeps.csv", "analysis.json"]))
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         self.assertEqual(document["analyzer"]["version"], analyze.VERSION)
@@ -6226,8 +6439,8 @@ class Comparisons(Temporary):
         self.assertEqual(header, ["experiment", "base", "axis", "target_rpm", "rpm", "x", "quantity", "position", "value",
                                   "base_value", "delta", "delta_percent", "note"])
         # Per point and axis: three levels at three microphones and their mean, 62 bands and 7 tones at
-        # each microphone, three loads.
-        self.assertEqual(len(rows), 9 * 3 * (3 * 4 + 62 * 3 + 7 * 3 + 3))
+        # each microphone, three loads, and the wake and its loading ratio.
+        self.assertEqual(len(rows), 9 * 3 * (3 * 4 + 62 * 3 + 7 * 3 + 3 + 2))
         loads = [row for row in rows if row["position"] == ""]
         self.assertTrue(loads and all(row["delta_percent"] != "" or row["note"] == "no_base" for row in loads))
         self.assertTrue(all(row["delta_percent"] == "" for row in rows if row["position"] != ""))
@@ -6857,15 +7070,17 @@ class ComparisonShapes(Temporary):
         headings = [text for level, text in heading_texts(report) if level == 2]
         self.assertEqual(headings[:2], ["Experiments", "The experiments together"])
         section = section_of(report, "## The experiments together")
-        # Named in each chart's caption.
-        self.assertEqual(section.count(f" Left out, as a dry run turns nothing: `{dry.id}`.\n"), 4)
+        # Named in each chart's caption, the wake's three too.
+        self.assertEqual(section.count(f" Left out, as a dry run turns nothing: `{dry.id}`.\n"), 7)
         self.assertIn("the levels the microphones' energy mean over the bottom microphone, which every one has.", section)
         # The baseline's column at 0 g against thrust is said to be the cell's noise.
         self.assertIn("a baseline dashed in grey, its points against thrust a column near 0 g, the cell's noise, as a "
                       "baseline makes no thrust; the levels", section)
         kinds = [re.sub(r"^charts/together_[0-9]{2,}_", "", link) for link in image_links(section)]
         self.assertEqual(kinds, ["level_against_thrust.svg", "level_against_power.svg",
-                                 "grams_per_watt_against_thrust.svg", "above_18khz_against_thrust.svg"])
+                                 "grams_per_watt_against_thrust.svg", "above_18khz_against_thrust.svg",
+                                 "wake_against_speed.svg", "wake_against_thrust.svg",
+                                 "local_loading_against_thrust.svg"])
         # Each caption says what its values are; the level above 18 kHz's carries the microphones'
         # caution, as the experiment's own chart of it does.
         captions = {line[2:line.index(".**")]: line for line in section.split("\n") if line.startswith("**")}
@@ -6884,7 +7099,13 @@ class ComparisonShapes(Temporary):
                       "microphone, both meet the same response.", captions["The level above 18 kHz against thrust"])
         analysis = analyze.analyze(inputs)
         figures, _ = kept_figures(self, analyze.together_markdown, analysis, analyze.Charts())
-        self.assertEqual(len(figures), 4)
+        # The levels' four, then the wake's three: the last, the local loading's ratio, the propellers'
+        # alone, and the average's dotted line at 1 after them.
+        self.assertEqual(len(figures), 7)
+        lines = figures[6].axes[0].lines
+        self.assertEqual([line.get_color() for line in lines[:3]], list(analyze.SERIES[:3]))
+        self.assertEqual((len(lines), list(lines[3].get_ydata())), (4, [1.0, 1.0]))
+        figures = figures[:6]
         # Without a baseline among them, nothing stands at 0 g, and the words say nothing of it.
         propellers_only = analyze.together_markdown(analyze.analyze(inputs[:3]), analyze.Charts())
         self.assertIn("a baseline dashed in grey; the levels", propellers_only)
@@ -7198,6 +7419,836 @@ HOSTILE_PARTS = ("# a heading", "- a list", "1. a list", "> a quote", "a fence",
 #: digits, `-` and `_` each turned into `_`; the hostile base's, likewise.
 HOSTILE_CHART_NAME = "x____y__i_z__i___id_________"
 HOSTILE_BASE_CHART_NAME = "base____a_link__x___b_bold__b___x___code__line_two"
+
+
+class AirArithmetic(unittest.TestCase):
+    """**The room's air and the wake's arithmetic** (tools/analyzer/air.py): the air's density by
+    CIPM-2007 at five conditions, each input missing replaced alone and named, the BMP280's offset
+    added to its pressure, the SDP810's correction 966 ÷ p, the average loading, and the ring the
+    mouth samples through tools/stand.py's own contraction and place."""
+
+    def test_density_by_cipm_2007(self):
+        # The formula's values at five conditions, to 1e-5 kg/m³: dry air at two temperatures, so
+        # that the humidity's term and the temperature's each move it, and three moist ones.
+        for (pressure_pa, temperature_c, humidity_percent), expected in (((101_325.0, 20.0, 50.0), 1.19931),
+                                                                          ((101_325.0, 20.0, 0.0), 1.20456),
+                                                                          ((101_325.0, 15.0, 0.0), 1.22552),
+                                                                          ((100_000.0, 25.0, 60.0), 1.16043),
+                                                                          ((101_325.0, 21.5, 45.0), 1.19326)):
+            self.assertAlmostEqual(analyze.air.density(pressure_pa, temperature_c, humidity_percent), expected,
+                                   delta=1e-5)
+
+    def test_each_input_missing_is_replaced_alone(self):
+        measured = analyze.air.room_air(100_000.0, 25.0, 60.0)
+        self.assertEqual(measured["from"], "measured")
+        self.assertEqual(measured["density_kg_m3"], analyze.air.density(100_000.0, 25.0, 60.0))
+        no_pressure = analyze.air.room_air(None, 25.0, 60.0)
+        self.assertEqual((no_pressure["pressure_pa"], no_pressure["from"]), (101_325.0, "standard pressure"))
+        no_sht45 = analyze.air.room_air(100_000.0, None, None, typed_temperature_c=22.0)
+        self.assertEqual((no_sht45["temperature_c"], no_sht45["humidity_percent"], no_sht45["from"]),
+                         (22.0, 50.0, "config.json's temperature; assumed humidity"))
+        nothing = analyze.air.room_air(None, None, None)
+        self.assertEqual((nothing["temperature_c"], nothing["from"]),
+                         (20.0, "standard pressure; assumed temperature; assumed humidity"))
+        self.assertEqual(nothing["density_kg_m3"], analyze.air.density(101_325.0, 20.0, 50.0))
+
+    def test_the_offset_is_added_to_the_bmp280_s_pressure(self):
+        # calibration.room_pressure_offset_pa: the BMP280 reads that much low; +100 Pa raises the
+        # density by about 0.1 % and lowers the SDP810's correction as much.
+        plain = analyze.air.room_air(101_225.0, 21.5, 45.0)
+        offset = analyze.air.room_air(101_225.0, 21.5, 45.0, offset_pa=100.0)
+        self.assertEqual(offset["pressure_pa"], 101_325.0)
+        self.assertAlmostEqual(offset["density_kg_m3"] / plain["density_kg_m3"] - 1.0, 0.000_99, delta=0.000_01)
+
+    def test_the_sdp810_s_correction(self):
+        # Calibrated at 966 hPa: there it reads true; at sea level × 0.9534, about 5 % lower.
+        self.assertEqual(analyze.air.wake_factor(96_600.0), 1.0)
+        self.assertAlmostEqual(analyze.air.wake_factor(101_325.0), 966.0 / 1013.25, places=12)
+        self.assertLess(analyze.air.wake_factor(101_325.0), 1.0)
+
+    def test_the_average_loading(self):
+        # 10 g on a 100 mm disc: 0.0980665 N over 7.854e-3 m².
+        self.assertAlmostEqual(analyze.air.average_loading(10.0, 100.0), 0.098_066_5 / (math.pi * 0.05 ** 2),
+                               places=9)
+        self.assertAlmostEqual(analyze.air.average_loading(10.0, 100.0), 12.486, places=3)
+
+    def test_the_ring_is_stand_py_s(self):
+        # The ring through stand.py's contraction and sizes, the same as stand.py's own sampling, which
+        # stand.md quotes: a mouth 15 mm out and 102 mm up samples 0.39 R of a 100 mm disc, further
+        # out than itself, as the slipstream narrows below the disc.
+        stand = analyze.air.stand
+        for diameter in (50.0, 75.0, 100.0, 102.9):
+            ring = analyze.air.sampled_ring(stand.WAKE_RADIUS, 102.0, diameter)
+            depth, ring_mm, share, _, _, edge = stand.sampling(102.0, stand.BARB_BORE[1], diameter)
+            self.assertEqual((ring["depth_share"], ring["ring_mm"], ring["share"], ring["edge_mm"]),
+                             (depth, ring_mm, share, edge))
+            self.assertGreater(ring["ring_mm"], stand.WAKE_RADIUS)
+        self.assertAlmostEqual(analyze.air.sampled_ring(15.0, 102.0, 100.0)["share"], 0.390, places=3)
+        # A mouth at the plane or above it samples no slipstream.
+        self.assertIsNone(analyze.air.sampled_ring(15.0, stand.PROPELLER_PLANE, 100.0))
+        # The cautions: outside the slipstream, past 0.9 R, within the motor's radius.
+        self.assertTrue(analyze.air.sampled_ring(30.0, 102.0, 50.0)["outside"])
+        self.assertTrue(analyze.air.sampled_ring(19.0, 102.0, 50.0)["tip"])
+        self.assertTrue(analyze.air.sampled_ring(5.0, 102.0, 100.0)["core"])
+        # stand.md's own place on a 100 mm disc, 0.39 R, is clear of all three.
+        clear = analyze.air.sampled_ring(15.0, 102.0, 100.0)
+        self.assertEqual((clear["outside"], clear["tip"], clear["core"]), (False, False, False))
+
+    def test_the_least_loading_for_a_ratio(self):
+        # Four times the larger zero's uncertainty: the wake's 0.5 Pa while the cell's zeros hold,
+        # 2 Pa; the cell's where its step is more, 1.19 g on a 100 mm disc being 1.486 Pa, so 5.94 Pa.
+        self.assertEqual(analyze.air.ratio_least_pa(0.0, 100.0), 2.0)
+        self.assertEqual(analyze.air.ratio_least_pa(0.3, 100.0), 2.0)
+        self.assertAlmostEqual(analyze.air.ratio_least_pa(1.19, 100.0), 4.0 * analyze.air.average_loading(1.19, 100.0),
+                               places=12)
+        self.assertAlmostEqual(analyze.air.ratio_least_pa(1.19, 100.0), 5.943, places=3)
+        # A step is a size: the zero moving down is as uncertain as moving up.
+        self.assertEqual(analyze.air.ratio_least_pa(-1.19, 100.0), analyze.air.ratio_least_pa(1.19, 100.0))
+        # The same step on a smaller disc is more pascals.
+        self.assertGreater(analyze.air.ratio_least_pa(1.19, 75.0), analyze.air.ratio_least_pa(1.19, 100.0))
+
+    def test_stand_md_s_place_is_stand_py_s(self):
+        # protocol.md: without config.json's members the board takes 15 mm and 102 mm, as stand.md
+        # places the mouth; the analyzer takes them from stand.py itself, never typed again.
+        self.assertEqual(analyze.air.stand_mouth(), (15.0, 102.0))
+
+
+class Wake(Temporary):
+    """**The wake's loading and the room's air** (analysis.md, "Thrust and efficiency", "Local
+    loading"), on fakes whose wake is the fake's law, 0.35 × (the target in thousands of RPM)² Pa
+    as read, against a thrust of 0.5 × that² g, sweep 2's thrust 3 % lower, or whose wake follows
+    the thrust, k × T ÷ A (`wake_from_thrust`): each dwell's ratio the law's × 966 ÷ p at its
+    window's pressure; a point's, a sweep's and the run's a ratio of sums; the sweeps compared at
+    the targets they share; the least average loading a ratio is given at, the wake's zero's and
+    the cell's; a probe lifted out, a faint wake and a light propeller told apart; a pushing
+    propeller; a window at full scale a bound, by its lines and by a warning in its own boot, and
+    left out of the aggregates; the air's inputs replaced alone; a baseline, a dry run, no cell and
+    no SDP810; a propeller set against another at equal thrust and against a baseline at equal
+    speed; the tables' values; the report's sections; and the experiments together."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        setup = fake_experiment.Setup(name="p08a", sweeps=2, microphones=("bottom",))
+        cls.setup = setup
+        cls.base = fake_experiment.make_experiment(cls.folder, fake_experiment.baseline_setup(setup))
+        cls.made = fake_experiment.make_experiment(cls.folder, dataclasses.replace(setup, base=cls.base.id))
+        # Another propeller of the same diameter whose ring is loaded 1.2 times as much at every
+        # thrust, set against the first.
+        cls.other = fake_experiment.make_experiment(cls.folder, a_later_propeller(
+            setup, "p09b", 2, sweeps=1, wake_scale=1.2, base=cls.made.id))
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, _ = run_main([cls.other.folder, cls.made.folder, cls.base.folder, "--out", cls.out])
+        cls.report = report_of(cls.out)
+        analysis = analyze.analyze([cls.other.folder, cls.made.folder, cls.base.folder])
+        cls.analysis = analysis
+        cls.by_id = {experiment.id: (experiment, outcome) for experiment, outcome in analysis.experiments}
+
+    def part(self, identifier, report=None):
+        """An experiment's section of the report, from its heading to the next of its level."""
+        return section_of(report if report is not None else self.report, f"## `{identifier}`")
+
+    def made_alone(self, name, **changes):
+        """A single-sweep propeller of the fake's, changed so: its `Made`."""
+        return fake_experiment.make_experiment(os.path.join(self.folder, name), fake_experiment.Setup(
+            name=name, microphones=("bottom",), **changes))
+
+    def one(self, name, **changes):
+        """A single-sweep propeller of the fake's, changed so, analysed alone: (experiment, outcome)."""
+        return analyze.analyze([self.made_alone(name, **changes).folder]).experiments[0]
+
+    def report_alone(self, name, **changes):
+        """A single-sweep propeller of the fake's, changed so, its report written: (experiment,
+        outcome, report.md's text)."""
+        made = self.made_alone(name, **changes)
+        out = os.path.join(self.folder, name + "_report")
+        run_main([made.folder, "--out", out])
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        return experiment, outcome, report_of(out)
+
+    @staticmethod
+    def settled_by_target(experiment):
+        """The settled dwells of an experiment by their target, in points.csv's order."""
+        found = {}
+        for row in experiment.rows:
+            if analyze.is_settled(row):
+                found.setdefault(row.target_rpm, []).append(row)
+        return found
+
+    @staticmethod
+    def sum_ratio(rows):
+        """The ratio of sums worked out here, from the dwells' wakes and the thrusts under them."""
+        wakes = sum(row.derived["wake_corrected_pa"] for row in rows)
+        loadings = sum(analyze.air.average_loading(row.derived["thrust_zero_line_g"], 100.0) for row in rows)
+        return wakes / loadings
+
+    def test_each_dwell_s_ratio_is_the_fake_s_law(self):
+        # The law's ratio: 0.35 Pa over 0.5 g's loading on a 100 mm disc, × 966 ÷ p at the window's
+        # own pressure, × 1.03 in sweep 2, whose thrust is 3 % lower; within 0.5 %, as the zero line
+        # leaves the zeros' few millipascals and the cell's rounding.
+        experiment, _ = self.by_id[self.made.id]
+        law = 0.35 / (0.5e-3 * 9.806_65 / (math.pi * 0.05 ** 2))
+        checked = 0
+        for row in experiment.rows:
+            if not analyze.is_settled(row):
+                continue
+            pressure_hpa = row.unchecked_columns["room_pressure_pa"] / 100.0
+            expected = law * 966.0 / pressure_hpa * 1.03 ** (row.sweep - 1)
+            self.assertAlmostEqual(row.derived["local_loading_ratio"] / expected, 1.0, delta=0.005)
+            # The wake corrected is the wake from the zero line × 966 ÷ p, no other: the same
+            # operations in the same order, so the very double.
+            self.assertEqual(row.derived["wake_corrected_pa"],
+                             row.derived["wake_zero_line_pa"] * 966.0 / pressure_hpa)
+            checked += 1
+        self.assertEqual(checked, 2 * 9)
+
+    def test_the_ratio_follows_the_thrust_s_law(self):
+        # The wake as read k × T ÷ A: the analyzer's ratio is k × 966 ÷ p at every point and sweep,
+        # whatever the speed, and the sweeps agree though sweep 2's thrust is 3 % lower.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "law"), fake_experiment.Setup(
+            name="law", sweeps=2, microphones=("bottom",), wake_from_thrust=1.25, wake_height_mm=102))
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        for row in experiment.rows:
+            if analyze.is_settled(row):
+                expected = 1.25 * 966.0 / (row.unchecked_columns["room_pressure_pa"] / 100.0)
+                self.assertAlmostEqual(row.derived["local_loading_ratio"] / expected, 1.0, delta=0.004)
+        sweeps = outcome["wake"]["sweeps"]
+        self.assertAlmostEqual(sweeps["ratio"], 1.25 * 966.0 / 1013.3, delta=0.003)
+        self.assertLess(sweeps["spread_percent"], 0.3)
+        # config.json's mouth at stand.md's place: 0.39 R of the 100 mm disc.
+        self.assertAlmostEqual(outcome["wake"]["ring"]["share"], 0.390, places=3)
+
+    def test_the_average_loading_is_the_zero_line_s(self):
+        # The thrust under the ratio is the zero line's, as the charts take it, not points.csv's from
+        # the last zero, which the fake's drifting zeros set apart.
+        experiment, _ = self.by_id[self.made.id]
+        apart = 0
+        for row in experiment.rows:
+            if row.kind != "dwell":
+                continue
+            self.assertEqual(row.derived["average_loading_pa"],
+                             analyze.air.average_loading(row.derived["thrust_zero_line_g"], 100.0))
+            if row.derived["thrust_zero_line_g"] != row.recomputed["thrust_g"]:
+                apart += 1
+        self.assertGreater(apart, 0)
+
+    def test_a_point_s_ratio_is_its_wake_over_its_loading(self):
+        # A ratio of sums: with every dwell of a point given a ratio, the table's wake over its
+        # average loading is its ratio, which a mean of the dwells' ratios is not.
+        experiment, outcome = self.by_id[self.made.id]
+        dwells = self.settled_by_target(experiment)
+        for point in outcome["wake"]["points"]:
+            rows = dwells[point["target_rpm"]]
+            self.assertAlmostEqual(point["local_loading_ratio"], self.sum_ratio(rows), places=12)
+            self.assertAlmostEqual(point["local_loading_ratio"], point["wake_corrected_pa"] / point["average_loading_pa"],
+                                   places=12)
+            # Each sweep's own across the sweeps.
+            per_sweep = [self.sum_ratio([row for row in rows if row.sweep == sweep]) for sweep in (1, 2)]
+            self.assertEqual((point["local_loading_ratio_low"], point["local_loading_ratio_high"]),
+                             (min(per_sweep), max(per_sweep)))
+
+    def test_the_sweeps_and_their_spread(self):
+        experiment, outcome = self.by_id[self.made.id]
+        sweeps = outcome["wake"]["sweeps"]
+        self.assertTrue(sweeps["shared"])
+        self.assertEqual([(entry["sweep"], entry["points"], entry["dwells"]) for entry in sweeps["sweeps"]],
+                         [(1, 9, 9), (2, 9, 9)])
+        settled = [row for row in experiment.rows if analyze.is_settled(row)]
+        first, second = (entry["local_loading_ratio"] for entry in sweeps["sweeps"])
+        self.assertAlmostEqual(first, self.sum_ratio([row for row in settled if row.sweep == 1]), places=12)
+        self.assertAlmostEqual(second, self.sum_ratio([row for row in settled if row.sweep == 2]), places=12)
+        self.assertAlmostEqual(sweeps["ratio"], self.sum_ratio(settled), places=12)
+        self.assertAlmostEqual(second / first, 1.03, delta=0.001)
+        self.assertAlmostEqual(sweeps["spread_percent"], 100.0 * (second - first) / sweeps["ratio"], places=9)
+        self.assertAlmostEqual(sweeps["spread_percent"], 3.01, delta=0.05)
+        # wake_sweeps.csv: each sweep against the run's, sweep 1 below it and sweep 2 above.
+        _, rows = csv_rows(self.out, "wake_sweeps.csv")
+        made = [row for row in rows if row["experiment"] == self.made.id]
+        self.assertEqual([row["sweep"] for row in made], ["1", "2"])
+        for row, ratio in zip(made, (first, second)):
+            self.assertEqual(float(row["local_loading_ratio"]), ratio)
+            self.assertEqual(float(row["run_local_loading_ratio"]), sweeps["ratio"])
+            self.assertAlmostEqual(float(row["against_run_percent"]), 100.0 * (ratio - sweeps["ratio"]) / sweeps["ratio"],
+                                   places=9)
+        self.assertLess(float(made[0]["against_run_percent"]), 0.0)
+        self.assertGreater(float(made[1]["against_run_percent"]), 0.0)
+
+    def test_the_sweeps_are_set_at_the_targets_they_share(self):
+        # Sweep 2's 5,000 RPM, the up leg's third point, unsettled: both sweeps' ratios over the
+        # eight targets they share, so that neither has a speed the other has not.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "shared"), fake_experiment.Setup(
+            name="shared", sweeps=2, microphones=("bottom",), flags={(2, "up", 3): "unsettled"}))
+        experiment, outcome = analyze.analyze([made.folder]).experiments[0]
+        sweeps = outcome["wake"]["sweeps"]
+        self.assertTrue(sweeps["shared"])
+        self.assertEqual([(entry["sweep"], entry["points"]) for entry in sweeps["sweeps"]], [(1, 8), (2, 8)])
+        settled = [row for row in experiment.rows if analyze.is_settled(row) and row.target_rpm != 5000.0]
+        self.assertAlmostEqual(sweeps["sweeps"][0]["local_loading_ratio"],
+                               self.sum_ratio([row for row in settled if row.sweep == 1]), places=12)
+        self.assertAlmostEqual(sweeps["ratio"], self.sum_ratio(settled), places=12)
+
+    def test_the_ring_from_config_json_s_place(self):
+        # The fake's config.json puts the mouth 15 mm out and 58 mm up: 92 mm below the plane.
+        _, outcome = self.by_id[self.made.id]
+        wake = outcome["wake"]
+        self.assertEqual((wake["radius_mm"], wake["height_mm"], wake["diameter_mm"]), (15.0, 58.0, 100.0))
+        self.assertEqual(wake["ring"], analyze.air.sampled_ring(15.0, 58.0, 100.0))
+        self.assertEqual(wake["state"], "reads")
+
+    def test_the_mouth_s_place_with_a_member_missing(self):
+        # Each member config.json lacks is stand.md's, from tools/stand.py, the other kept.
+        def place(stand):
+            return analyze.mouth_place(SimpleNamespace(config={"stand": stand}))
+
+        self.assertEqual(place({"wake_radius_mm": 15, "wake_height_mm": 58})[:2], (15.0, 58.0))
+        self.assertEqual(place({"wake_radius_mm": 20})[:2], (20.0, 102.0))
+        self.assertIn("stand.md's height", place({"wake_radius_mm": 20})[2])
+        self.assertEqual(place({"wake_height_mm": 90})[:2], (15.0, 90.0))
+        self.assertIn("stand.md's distance from the axis", place({"wake_height_mm": 90})[2])
+        self.assertEqual(place({})[:2], (15.0, 102.0))
+
+    def test_stand_md_s_place_is_clear_of_the_cautions(self):
+        # The real stand's mouth, 102 mm up, samples 0.39 R of a 100 mm disc: no tip, core or outside
+        # words for it.
+        _, outcome = self.one("high", wake_height_mm=102)
+        words = analyze.ring_words(outcome["wake"])
+        self.assertIn("**r/R = 0.39**.", words)
+        self.assertTrue(words.endswith("**r/R = 0.39**."))
+        for caution in ("tip vortices", "outside the slipstream", "the hub's radius"):
+            self.assertNotIn(caution, words)
+
+    def test_a_probe_lifted_out_reads_zero_throughout(self):
+        experiment, outcome, report = self.report_alone("lifted", wake_scale=0.0)
+        wake = outcome["wake"]
+        self.assertEqual((wake["state"], wake["loading"], wake["why_not"], wake["ring"]),
+                         ("zero", False, "the wake reads zero throughout", None))
+        self.assertTrue(all(row.derived.get("local_loading_ratio") is None for row in experiment.rows))
+        own = self.part(experiment.id, report)
+        # The banner with the others, before the facts.
+        banner = own.index("> **The wake reads zero throughout:**")
+        self.assertLess(banner, own.index("- **Kind:**"))
+        self.assertIn("though its thrust loads the disc up to", own)
+        self.assertIn("The probe was lifted out of the wake", own)
+        # Its section: one sentence and the chart against speed, nothing of a loading not there.
+        section = section_of(own, "### The wake")
+        self.assertIn("The probe was lifted out of the wake, as the banner at the top", section)
+        self.assertEqual([re.sub(r"^.*_[0-9]{2,}_", "", link) for link in image_links(section)],
+                         ["wake_against_speed.svg"])
+        for absent in ("r/R", "What the wake cannot tell", "| Target (RPM)", "No local loading", "momentum"):
+            self.assertNotIn(absent, section)
+
+    def test_a_faint_wake_is_no_lifted_probe(self):
+        # × 0.1: the slow dwells' wakes within ±0.5 Pa of their zero line, the fast ones beyond it;
+        # a wake that reads at any dwell reads.
+        experiment, outcome = self.one("faint", wake_scale=0.1)
+        wakes = [abs(row.derived["wake_zero_line_pa"]) for row in experiment.rows if row.kind == "dwell"]
+        self.assertTrue(any(value <= 0.5 for value in wakes) and any(value > 0.5 for value in wakes))
+        self.assertEqual(outcome["wake"]["state"], "reads")
+
+    def test_a_light_propeller_s_still_wake_is_no_lifted_probe(self):
+        # A hundredth of the thrust and no wake: the greatest average loading, 0.3 Pa, is under
+        # 2 Pa, where even a ring loaded at a quarter of the average would read nothing, so a still
+        # wake tells nothing of the probe, and no dwell is given a ratio.
+        experiment, outcome = self.one("still", wake_scale=0.0, thrust_scale=0.01)
+        wake = outcome["wake"]
+        loadings = [row.derived["average_loading_pa"] for row in experiment.rows if row.kind == "dwell"]
+        self.assertLess(max(loadings), 2.0)
+        self.assertEqual((wake["state"], wake["loading"]), ("reads", True))
+        self.assertEqual(wake["light"], len(loadings))
+        self.assertIsNone(wake["sweeps"]["ratio"])
+        self.assertIn("No settled point reaches it: no ratio is given.", analyze.ratio_words(experiment, wake))
+
+    def test_a_dwell_under_2_pa_has_no_ratio(self):
+        # A tenth of the thrust: from 0.56 Pa of average loading at 3,000 RPM to 3.1 Pa at 7,000; the
+        # cell's zeros a few hundredths of a gram apart, so the wake's zero sets the least, 2 Pa.
+        experiment, outcome = self.one("light", thrust_scale=0.1)
+        given = []
+        for row in experiment.rows:
+            if row.kind != "dwell":
+                continue
+            under = row.derived["average_loading_pa"] < 2.0
+            self.assertEqual(row.derived["local_loading_ratio"] is None, under, row.label)
+            given.append(not under)
+        self.assertTrue(any(given) and not all(given))
+        self.assertEqual(outcome["wake"]["light"], given.count(False))
+        self.assertTrue(all(entry["least_pa"] == 2.0 for entry in outcome["wake"]["zeros"]))
+
+    def test_the_cell_s_zero_step_raises_the_least_loading(self):
+        # The zeros 400 counts down at the turn and 900 after: the largest step, 500 counts, is
+        # 1.212 g, 1.513 Pa on the disc, so a ratio from 6.05 Pa, which leaves 3,000 RPM's 5.6 Pa out.
+        # A step is a size, whichever way the zero moved.
+        experiment, outcome = self.one("drifting", zero_drift_counts=(-400, -900))
+        wake = outcome["wake"]
+        [zeros] = wake["zeros"]
+        self.assertAlmostEqual(zeros["step_g"], 500 / 412.5, places=9)
+        self.assertEqual(zeros["least_pa"], analyze.air.ratio_least_pa(zeros["step_g"], 100.0))
+        self.assertTrue(zeros["drift"])
+        light = 0
+        for row in experiment.rows:
+            if row.kind != "dwell":
+                continue
+            under = row.derived["average_loading_pa"] < zeros["least_pa"]
+            light += under
+            self.assertEqual(row.derived["local_loading_ratio"] is None, under, row.label)
+        self.assertEqual(wake["light"], light)
+        self.assertGreater(light, 0)
+        words = analyze.ratio_words(experiment, wake)
+        self.assertIn("sweep 1's 1.212 g, its zero after flagged `zero_drift`, 1.51 Pa at this diameter, so 6.05 Pa "
+                      "(*The zeros*)", words)
+        self.assertIn(f"{light} dwell(s) lie under it and have no ratio.", words)
+
+    def test_a_reading_past_full_scale_is_a_bound(self):
+        # × 40: at 6,000 RPM the board reads 504 Pa, past the range, and from 6,500 its lines rail at
+        # 546: the up leg's 6,000 and 7,000 and the down leg's 6,500.
+        experiment, outcome = self.one("railing", wake_scale=40.0)
+        bounds = [(row.leg, row.target_rpm) for row in experiment.rows if row.derived.get("wake_bound")]
+        self.assertEqual(bounds, [("up", 6000.0), ("up", 7000.0), ("down", 6500.0)])
+        wake = outcome["wake"]
+        self.assertEqual(wake["bounds"], 3)
+        words = analyze.wake_markdown(experiment, outcome, None, analyze.Charts())
+        self.assertIn("**3 dwell(s) reached the SDP810's full scale**, ±500 Pa", words)
+        # The table after its paragraph, which begins in bold.
+        opening = next(line for line in words.split("\n") if line.startswith("**Each settled point**"))
+        header, _, rows = table_after(words, opening)
+        self.assertEqual(header, ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Less zero (Pa)", "× 966 ÷ p",
+                                  "Wake (Pa)", "Deviation as read (Pa)", "Pressure (hPa)", "Density (kg/m³)",
+                                  "Average loading (Pa)", "Ratio"])
+        marked = [row[0] for row in rows if row[header.index("Wake (Pa)")].startswith("≥ ")]
+        self.assertEqual(marked, ["6000", "6500", "7000"])
+        self.assertTrue(all(row[header.index("Ratio")].startswith("≥ ") for row in rows if row[0] in marked))
+        # Left out of every aggregate: the run's ratio over the other six points' dwells alone, the
+        # range over their ratios, and the three said to be left out.
+        settled = [row for row in experiment.rows if analyze.is_settled(row) and not row.derived["wake_bound"]]
+        self.assertEqual(wake["sweeps"]["bounds_left_out"], 3)
+        self.assertAlmostEqual(wake["sweeps"]["ratio"], self.sum_ratio(settled), places=12)
+        measured = [point["local_loading_ratio"] for point in wake["points"] if not point["bound"]]
+        self.assertIn(f"runs {min(measured):.2f} to {max(measured):.2f} (3 bound point(s) left out, marked ≥)",
+                      analyze.ratio_words(experiment, wake))
+
+    def test_a_bound_is_noted_against_the_base_either_side(self):
+        # The railing propeller against a baseline at equal speed, its three bounds noted; a
+        # propeller against it at equal thrust, the base's bounds noted wherever they stand beside
+        # the point.
+        parent = os.path.join(self.folder, "bound_pairs")
+        setup = fake_experiment.Setup(name="rail", microphones=("bottom",), wake_scale=40.0)
+        base = fake_experiment.make_experiment(parent, fake_experiment.baseline_setup(setup))
+        railing = fake_experiment.make_experiment(parent, dataclasses.replace(setup, base=base.id))
+        plain = fake_experiment.make_experiment(parent, a_later_propeller(setup, "plain", 2, wake_scale=1.0,
+                                                                          base=railing.id))
+        analysis = analyze.analyze([plain.folder, railing.folder, base.folder])
+        outcomes = {experiment.id: outcome for experiment, outcome in analysis.experiments}
+        rows = [row for row in outcomes[railing.id]["comparison"]["rows"] if row["quantity"] == "wake_corrected_pa"]
+        noted = {row["target_rpm"]: row["note"] for row in rows}
+        self.assertEqual({target for target, note in noted.items() if note == analyze.EXPERIMENT_AT_FULL_SCALE},
+                         {6000.0, 6500.0, 7000.0})
+        self.assertTrue(all(note == "" for target, note in noted.items() if target < 6000.0))
+        rows = [row for row in outcomes[plain.id]["comparison"]["rows"]
+                if row["quantity"] in analyze.WAKE_COMPARED and row["axis"] == "thrust_g" and row["base_value"] is not None]
+        self.assertTrue(rows)
+        for row in rows:
+            beside = any(target >= 6000.0 for target in row["neighbours"])
+            self.assertEqual(row["note"] == analyze.BASE_AT_FULL_SCALE, beside, row)
+        experiment = next(each for each, _ in analysis.experiments if each.id == railing.id)
+        words = analyze.wake_comparison_markdown(experiment, outcomes[railing.id], base)
+        self.assertIn("| 7000 | 7000 | ≥ ", words)
+
+    def test_a_full_scale_warning_inside_a_window_makes_it_a_bound(self):
+        # The board's warning for one read past ±500 Pa, which a line's mean of three can hide: at the
+        # third dwell's middle it marks that window alone.
+        folder = self.copy_of(self.other, "warned")
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        third = [row for row in experiment.rows if row.kind == "dwell"][2]
+        middle = (third.start_us + third.end_us) // 2
+        with open(os.path.join(folder, "events.csv"), "a", newline="", encoding="utf-8") as file:
+            csv.writer(file, lineterminator="\n").writerow(
+                [middle, "", "warning", f"warning time_us={middle} code=wake_full_scale text=a read of 512.0 Pa"])
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        marked = [row.label for row in experiment.rows if row.derived.get("wake_bound")]
+        self.assertEqual(marked, [third.label])
+
+    def warned_after_a_reset(self, name, unmatched=False):
+        """**A reset, Retry by id, and `wake_full_scale` warnings by boot**: one in boot 2, at the
+        middle of its first dwell; one in a boot 3 with no retry, which wrote no line, at the middle
+        of boot 2's second dwell; with `unmatched`, a boot 4 whose retry wrote no line either, so
+        that events.csv's boots that wrote are one more than telemetry.csv's runs. (the analysed
+        experiment, boot 2's first dwell's label)."""
+        made = fake_experiment.make_reset_experiment(os.path.join(self.folder, name), quiet_setup(), 4, 30_000_000)
+        experiment, _ = analyze.analyze([made.folder]).experiments[0]
+        second = [row for row in experiment.rows if row.kind == "dwell" and row.segment == 1]
+        first_middle = (second[0].start_us + second[0].end_us) // 2
+        other_middle = (second[1].start_us + second[1].end_us) // 2
+        # Boot 1 has a dwell at that very time of its own clock, which must not be marked.
+        self.assertTrue(any(row.segment == 0 and row.start_us <= first_middle <= row.end_us
+                            for row in experiment.rows if row.kind == "dwell"))
+
+        def warning(time_us):
+            return [str(time_us), "", "warning", f"warning time_us={time_us} code=wake_full_scale text=a read of 512 Pa"]
+
+        def boot():
+            return ["1000000", "", "boot", f"boot protocol=1 firmware={fake_experiment.FIRMWARE} reset_reason=brownout"]
+
+        def change(rows):
+            changed = []
+            for row in rows:
+                changed.append(row)
+                if row[2] == "event" and "kind=retry" in row[3]:
+                    changed.append(warning(first_middle))
+            changed += [boot(), warning(other_middle)]
+            if unmatched:
+                changed += [boot(), ["2000000", "", "event", "event time_us=2000000 kind=retry text=nothing left to run"]]
+            return changed
+
+        rewrite_rows(os.path.join(made.folder, "events.csv"), change)
+        experiment, _ = analyze.analyze([made.folder]).experiments[0]
+        return experiment, second[0].label
+
+    def test_a_full_scale_warning_is_placed_in_its_own_boot(self):
+        # Boot 2's warning marks boot 2's dwell, not boot 1's at the same time of its own clock; boot
+        # 3's, from a boot that wrote no line, marks nothing.
+        experiment, label = self.warned_after_a_reset("boots")
+        self.assertEqual([row.label for row in experiment.rows if row.derived.get("wake_bound")], [label])
+
+    def test_a_later_boot_s_warning_is_placed_nowhere_when_the_boots_do_not_match(self):
+        # One more boot that wrote than telemetry.csv has runs: no later boot's warning can be told
+        # to a window, so none is placed.
+        experiment, _ = self.warned_after_a_reset("unmatched", unmatched=True)
+        self.assertEqual([row.label for row in experiment.rows if row.derived.get("wake_bound")], [])
+
+    def test_the_air_s_inputs_replaced_alone(self):
+        experiment, outcome = self.one("no_room", room_sensors=())
+        for row in experiment.rows:
+            self.assertEqual(row.derived["density_from"], "standard pressure; config.json's temperature; assumed humidity")
+            self.assertEqual(row.derived["density_kg_m3"], analyze.air.density(101_325.0, 21.5, 50.0))
+        # The wake corrected at standard pressure.
+        dwell = [row for row in experiment.rows if row.kind == "dwell"][0]
+        self.assertEqual(dwell.derived["wake_corrected_pa"], dwell.derived["wake_zero_line_pa"] * 966.0 / 1013.25)
+        words = analyze.air_words(analyze.air_summary(experiment))
+        self.assertTrue(words.endswith(": no room sensor read, so standard pressure (1013.25 hPa), config.json's "
+                                       "temperature (typed at setup or read at Start) and 50 % humidity (assumed) in "
+                                       "every window"), words)
+        self.assertNotIn("offset", words)
+        # Each window's density from points.csv's own columns, where the sensors answered.
+        measured, _ = self.by_id[self.made.id]
+        for row in measured.rows:
+            columns = row.unchecked_columns
+            self.assertEqual(row.derived["density_kg_m3"],
+                             analyze.air.density(columns["room_pressure_pa"], columns["room_temperature_c"],
+                                                 columns["room_humidity_percent"]))
+
+    def test_without_the_bmp280(self):
+        experiment, outcome = self.one("no_bmp", room_sensors=("SHT45",))
+        self.assertTrue(all(row.derived["density_from"] == "standard pressure" for row in experiment.rows))
+        dwell = [row for row in experiment.rows if row.kind == "dwell"][0]
+        self.assertEqual(dwell.derived["wake_corrected_pa"], dwell.derived["wake_zero_line_pa"] * 966.0 / 1013.25)
+        words = analyze.air_words(analyze.air_summary(experiment))
+        self.assertTrue(words.endswith(": from the SHT45's temperature and humidity, but standard pressure "
+                                       "(1013.25 hPa) in place of the BMP280's in every window"), words)
+        self.assertNotIn("offset", words)
+        self.assertIn("× 966 ÷ p for the window's pressure p in hPa, standard pressure, 1013.25 hPa, for want of the "
+                      "BMP280:", analyze.correction_words(experiment, outcome["wake"]["points"]))
+
+    def test_the_air_fact_with_every_sensor(self):
+        experiment, _ = self.by_id[self.made.id]
+        words = analyze.air_words(analyze.air_summary(experiment))
+        windows = [row for row in experiment.rows if row.has_window()]
+        pressures = [row.unchecked_columns["room_pressure_pa"] / 100.0 for row in windows]
+        densities = [row.derived["density_kg_m3"] for row in windows]
+        self.assertTrue(words.startswith(f"ρ {min(densities):.4f} to {max(densities):.4f} kg/m³ over the run (CIPM-2007), "
+                                         f"from {min(pressures):.2f} to {max(pressures):.2f} hPa, "), words)
+        self.assertIn(f"over its {len(windows)} windows: from the BMP280's pressure as read -- its offset, "
+                      "`calibration.room_pressure_offset_pa`, is 0 Pa, not yet set against a weather station", words)
+        self.assertTrue(words.endswith("and the SHT45's temperature and humidity"), words)
+
+    def test_a_baseline_s_wake_is_the_motor_s_own(self):
+        experiment, outcome = self.by_id[self.base.id]
+        wake = outcome["wake"]
+        self.assertEqual((wake["state"], wake["loading"], wake["ring"]), ("zero", False, None))
+        self.assertTrue(all(row.derived.get("average_loading_pa") is None for row in experiment.rows
+                            if row.kind == "dwell"))
+        own = self.part(self.base.id)
+        self.assertNotIn("> **The wake reads zero throughout:**", own)
+        section = section_of(own, "### The wake")
+        self.assertIn("as it should -- the probe in place and the probe lifted out read alike.", section)
+        for absent in ("r/R", "momentum", "No local loading", "Thrust (g)", "What the wake cannot tell"):
+            self.assertNotIn(absent, section)
+        # Its points folded, the background a propeller's stands on.
+        self.assertIn("<details>\n<summary>The wake at each settled point: 9 rows</summary>", section)
+
+    def test_a_dry_run_s_wake_is_still_air(self):
+        experiment, outcome = self.one("dry", dry_run=True)
+        wake = outcome["wake"]
+        self.assertEqual((wake["state"], wake["ring"], wake["loading"], wake["why_not"]),
+                         ("dry", None, False, "a dry run turns nothing"))
+        self.assertEqual(analyze.wake_markdown(experiment, outcome, None, analyze.Charts()),
+                         "### The wake\n\nNot drawn: a dry run turns nothing, so the wake is still air's.")
+
+    def test_without_the_cell(self):
+        experiment, outcome, report = self.report_alone("no_cell", cell=False)
+        wake = outcome["wake"]
+        self.assertEqual((wake["state"], wake["loading"], wake["why_not"]),
+                         ("reads", False, "the cell was not read, so the disc's loading is unknown"))
+        section = section_of(self.part(experiment.id, report), "### The wake")
+        self.assertIn("No local loading: the cell was not read, so the disc's loading is unknown.", section)
+        self.assertNotIn("Average loading (Pa)", section)
+        _, rows = csv_rows(os.path.join(self.folder, "no_cell_report"), "wake.csv")
+        self.assertTrue(rows and all(row["note"] == wake["why_not"] for row in rows))
+
+    def pushing(self, name, wake_scale):
+        """A propeller turned the wrong way for its blades: its config.json's `counts_per_gram`
+        negated, so that every thrust is below zero, its wake × `wake_scale`."""
+        made = self.made_alone(name, wake_scale=wake_scale)
+        path = os.path.join(made.folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["parameters"]["counts_per_gram"] = -config["parameters"]["counts_per_gram"]
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(config, file)
+        return analyze.analyze([made.folder]).experiments[0]
+
+    def test_a_pushing_propeller_samples_no_ring(self):
+        # Its slipstream leaves upward: a still mouth is no probe lifted out, a suction at it no
+        # ring's loading, and neither is given a ring or a ratio.
+        for name, wake_scale in (("pushing_still", 0.0), ("pushing_suction", -1.0)):
+            experiment, outcome = self.pushing(name, wake_scale)
+            wake = outcome["wake"]
+            self.assertTrue(all(row.derived["thrust_zero_line_g"] < 0 for row in experiment.rows if row.kind == "dwell"))
+            self.assertEqual((wake["state"], wake["ring"], wake["loading"]), ("pushing", None, False), name)
+            self.assertTrue(wake["why_not"].startswith("the propeller pushes"))
+            self.assertTrue(all(row.derived["local_loading_ratio"] is None for row in experiment.rows
+                                if row.kind == "dwell"))
+            self.assertIsNone(analyze.lifted_out_banner(experiment, wake))
+            words = analyze.wake_markdown(experiment, outcome, None, analyze.Charts())
+            self.assertTrue(words.startswith("### The wake\n\n"))
+            self.assertIn("**The propeller pushes**", words)
+            for absent in ("r/R", "lifted out", "came through the disc"):
+                self.assertNotIn(absent, words)
+
+    def test_at_equal_thrust_against_another_propeller(self):
+        # p09b's ring is loaded 1.2 times p08a's at every thrust: its wake and its ratio 20 % above.
+        _, outcome = self.by_id[self.other.id]
+        rows = [row for row in outcome["comparison"]["rows"] if row["axis"] == "thrust_g"]
+        ratios = [row for row in rows if row["quantity"] == "local_loading_ratio" and row["note"] == ""]
+        wakes = [row for row in rows if row["quantity"] == "wake_corrected_pa" and row["note"] == ""]
+        self.assertGreaterEqual(len(ratios), 7)
+        for row in ratios + wakes:
+            self.assertAlmostEqual(row["value"] / row["base_value"], 1.2, delta=0.02)
+            self.assertAlmostEqual(row["delta_percent"], 20.0, delta=2.0)
+        # Each side's value the ratio of sums at its points, as the table gives it.
+        experiment, own = self.by_id[self.other.id]
+        points = {point["target_rpm"]: point["local_loading_ratio"] for point in own["wake"]["points"]}
+        for row in ratios:
+            self.assertEqual(row["value"], points[row["target_rpm"]])
+        section = section_of(self.part(self.other.id), "### The wake's loading")
+        self.assertIn("**Against the base at equal thrust.**", section)
+        self.assertIn("**r/R = 0.", section)
+
+    def test_against_a_baseline_the_wake_in_pascals_alone(self):
+        _, outcome = self.by_id[self.made.id]
+        rows = [row for row in outcome["comparison"]["rows"] if row["quantity"] in analyze.WAKE_COMPARED]
+        self.assertTrue(rows)
+        self.assertEqual({(row["axis"], row["quantity"]) for row in rows}, {("rpm", "wake_corrected_pa")})
+        self.assertTrue(all(row["delta_percent"] is None for row in rows))
+        # The table folded: the wake again, beside a base of about 0 Pa.
+        section = section_of(self.part(self.made.id), "### The wake's loading")
+        self.assertIn("<details>\n<summary>The wake against the base: 9 rows</summary>", section)
+
+    def test_wake_csv_holds_each_point_s_values(self):
+        # Each value worked out here from points.csv's own room columns and the dwells' wakes and
+        # thrusts, never from the analyzer's air.
+        header, rows = csv_rows(self.out, "wake.csv")
+        self.assertEqual(header, ["experiment", "dry_run", "kind"] + list(analyze.WAKE_COLUMNS)
+                         + ["diameter_mm", "ring_mm", "ring_share", "wake_state", "note"])
+        experiment, outcome = self.by_id[self.made.id]
+        written = {float(row["target_rpm"]): row for row in rows if row["experiment"] == self.made.id}
+        self.assertEqual(len(written), 9)
+
+        def mean(values):
+            return sum(values) / len(values)
+
+        for target, dwells in self.settled_by_target(experiment).items():
+            row = written[target]
+            pressures = [dwell.unchecked_columns["room_pressure_pa"] for dwell in dwells]
+            temperatures = [dwell.unchecked_columns["room_temperature_c"] for dwell in dwells]
+            wakes = [dwell.derived["wake_zero_line_pa"] * 966.0 / (pressure / 100.0)
+                     for dwell, pressure in zip(dwells, pressures)]
+            loadings = [analyze.air.average_loading(dwell.derived["thrust_zero_line_g"], 100.0) for dwell in dwells]
+            for name, expected in (("air_pressure_hpa", mean(pressures) / 100.0),
+                                   ("air_temperature_c", mean(temperatures)), ("air_humidity_percent", 45.0),
+                                   ("density_kg_m3", mean([analyze.air.density(pressure, temperature, 45.0)
+                                                           for pressure, temperature in zip(pressures, temperatures)])),
+                                   ("correction", 966.0 / (mean(pressures) / 100.0)),
+                                   ("wake_corrected_pa", mean(wakes)),
+                                   ("wake_zero_line_pa", mean([dwell.derived["wake_zero_line_pa"] for dwell in dwells])),
+                                   ("average_loading_pa", mean(loadings)),
+                                   ("local_loading_ratio", sum(wakes) / sum(loadings))):
+                self.assertAlmostEqual(float(row[name]), expected, delta=1e-9 * max(1.0, abs(expected)),
+                                       msg=f"{target} {name}")
+            self.assertEqual((row["sweeps"], row["dwells"], row["wake_bound"], row["density_from"]),
+                             ("2", "2", "no", "measured"))
+            self.assertEqual((row["diameter_mm"], row["wake_state"], row["note"]), ("100.0", "reads", ""))
+        base = [row for row in rows if row["experiment"] == self.base.id]
+        self.assertTrue(all(row["local_loading_ratio"] == "" and row["note"].startswith("a baseline") for row in base))
+
+    def test_points_and_experiments_csv_gain_their_columns_at_the_end(self):
+        experiment, outcome = self.by_id[self.made.id]
+        header, rows = csv_rows(self.out, "points.csv")
+        self.assertEqual(header[-len(analyze.AIR_AND_WAKE_COLUMNS):],
+                         ["air_pressure_pa", "air_temperature_c", "air_humidity_percent", "density_kg_m3",
+                          "density_from", "wake_bound", "average_loading_pa", "local_loading_ratio"])
+        written = [row for row in rows if row["experiment"] == self.made.id]
+        self.assertEqual(len(written), len(experiment.rows))
+        for row, window in zip(written, experiment.rows):
+            columns = window.unchecked_columns
+            self.assertEqual(float(row["air_pressure_pa"]), columns["room_pressure_pa"])
+            self.assertEqual(float(row["air_temperature_c"]), columns["room_temperature_c"])
+            self.assertEqual(float(row["air_humidity_percent"]), 45.0)
+            self.assertEqual(float(row["density_kg_m3"]),
+                             analyze.air.density(columns["room_pressure_pa"], columns["room_temperature_c"], 45.0))
+            self.assertEqual(row["density_from"], "measured")
+            if window.kind == "dwell":
+                self.assertEqual(row["wake_bound"], "no")
+                self.assertEqual(float(row["average_loading_pa"]),
+                                 analyze.air.average_loading(window.derived["thrust_zero_line_g"], 100.0))
+                self.assertEqual(float(row["local_loading_ratio"]), window.derived["local_loading_ratio"])
+            else:
+                self.assertEqual((row["average_loading_pa"], row["local_loading_ratio"]), ("", ""))
+        header, rows = csv_rows(self.out, "experiments.csv")
+        self.assertEqual(header[-13:], ["air_pressure_low_hpa", "air_pressure_high_hpa", "density_low_kg_m3",
+                                        "density_high_kg_m3", "density_from", "room_pressure_offset_pa", "diameter_mm",
+                                        "wake_state", "wake_ring_mm", "wake_ring_share", "wake_bounds",
+                                        "local_loading_ratio", "local_loading_ratio_spread_percent"])
+        row = next(row for row in rows if row["experiment"] == self.made.id)
+        windows = [window for window in experiment.rows if window.has_window()]
+        pressures = [window.unchecked_columns["room_pressure_pa"] / 100.0 for window in windows]
+        densities = [analyze.air.density(window.unchecked_columns["room_pressure_pa"],
+                                         window.unchecked_columns["room_temperature_c"], 45.0) for window in windows]
+        self.assertEqual((float(row["air_pressure_low_hpa"]), float(row["air_pressure_high_hpa"])),
+                         (min(pressures), max(pressures)))
+        self.assertEqual((float(row["density_low_kg_m3"]), float(row["density_high_kg_m3"])),
+                         (min(densities), max(densities)))
+        self.assertLess(min(densities), max(densities))
+        self.assertEqual((row["density_from"], row["room_pressure_offset_pa"], row["diameter_mm"], row["wake_state"],
+                          row["wake_bounds"]), ("measured", "0.0", "100.0", "reads", "0"))
+        self.assertEqual(float(row["wake_ring_share"]), outcome["wake"]["ring"]["share"])
+        self.assertEqual(float(row["local_loading_ratio"]), outcome["wake"]["sweeps"]["ratio"])
+        self.assertAlmostEqual(float(row["local_loading_ratio_spread_percent"]), 3.01, delta=0.05)
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
+            document = json.load(file)
+        for experiment_document in document["experiments"]:
+            self.assertIn("air", experiment_document)
+            self.assertIn("wake", experiment_document)
+        settings = document["analyzer"]["settings"]
+        self.assertEqual((settings["sdp810_calibration_hpa"], settings["wake_full_scale_pa"], settings["wake_zero_pa"],
+                          settings["ratio_loading_least_pa"]), (966.0, 500.0, 0.5, 2.0))
+
+    def test_the_room_s_air_table(self):
+        experiment, _ = self.by_id[self.made.id]
+        own = self.part(self.made.id)
+        header, _, rows = table_after(own, "### The room's air")
+        self.assertEqual(header, ["Window", "Pressure (hPa)", "Temperature (°C)", "Humidity (%)", "Density (kg/m³)",
+                                  "From"])
+        windows = [window for window in experiment.rows if window.has_window()]
+        self.assertEqual(len(rows), len(windows))
+        for row, window in zip(rows, windows):
+            columns = window.unchecked_columns
+            self.assertEqual(row[1:5], [f"{columns['room_pressure_pa'] / 100.0:.2f}", f"{columns['room_temperature_c']:.2f}",
+                                        "45.00", f"{window.derived['density_kg_m3']:.4f}"])
+            self.assertEqual(row[5], "measured")
+
+    def test_the_report(self):
+        self.assertEqual(self.status, analyze.EXIT_PASSED)
+        own = self.part(self.made.id)
+        section = section_of(own, "### The wake's loading")
+        for chart in ("wake_against_speed", "wake_against_thrust", "local_loading_against_thrust"):
+            self.assertIn(f"_{chart}.svg)", section)
+        self.assertIn("**Each sweep's ratio**", section)
+        self.assertIn("- **Air:** ρ ", own)
+        self.assertIn("- **Diameter:** 100 mm (config.json's `propeller.diameter_mm`", own)
+        self.assertIn("### The room's air", own)
+        header, _, _ = table_after(own, "### The dwells and the silences")
+        self.assertIn("Wake (Pa)", header)
+        # After the acoustics, so that the deltas and the headlines that sum them up stay together,
+        # and before the dwells' table.
+        headings = [text for level, text in heading_texts(own) if level == 3]
+        self.assertEqual(headings[headings.index("Against the base") + 1], "Which is louder")
+        self.assertLess(headings.index("The noise across the run"), headings.index("The wake's loading"))
+        self.assertEqual(headings[headings.index("The wake's loading") + 1], "The dwells and the silences")
+        # What the wake cannot tell, said once, under the first propeller, p09b; p08a's links to it.
+        self.assertEqual(self.report.count("**What the wake cannot tell.**"), 1)
+        self.assertIn("**What the wake cannot tell.**", self.part(self.other.id))
+        _, anchor, _ = analyze.experiment_headings([self.other.id, self.made.id, self.base.id])[0]
+        self.assertIn(f"**What the wake cannot tell:** as under [`{self.other.id}`](#{anchor})'s wake.", section)
+        # Every experiment's wake together, the baseline among them; the ratio of the two propellers.
+        together = section_of(self.report, "## The experiments together")
+        for chart in ("together_05_wake_against_speed", "together_06_wake_against_thrust",
+                      "together_07_local_loading_against_thrust"):
+            self.assertIn(chart, together)
+        self.assertIn("**The wake.** The wake probe's reading at its mouth, less its zero line and × 966 ÷ p, of every "
+                      "experiment that turned with the probe in place: against speed, against thrust and each "
+                      "propeller's local loading's ratio against thrust.", together)
+
+    def test_without_the_sdp810(self):
+        experiment, outcome, report = self.report_alone("no_wake", wake=False)
+        self.assertEqual(outcome["wake"]["state"], "none")
+        charts = analyze.Charts()
+        words = analyze.wake_markdown(experiment, outcome, None, charts)
+        self.assertIn("No wake's pressure: config.json names no SDP810", words)
+        self.assertEqual(charts.files, [])
+        header, _, _ = table_after(self.part(experiment.id, report), "### The dwells and the silences")
+        self.assertNotIn("Wake (Pa)", header)
+        _, rows = csv_rows(os.path.join(self.folder, "no_wake_report"), "wake.csv")
+        self.assertTrue(rows and all(row["correction"] == "" and row["wake_corrected_pa"] == "" for row in rows))
+
+    def test_the_experiments_together_leave_out_a_lifted_probe(self):
+        lifted = self.made_alone("together_lifted", wake_scale=0.0, started=self.setup.started
+                                 + datetime.timedelta(hours=5))
+        analysis = analyze.analyze([lifted.folder, self.other.folder, self.made.folder])
+        words = analyze.together_wake_markdown(analysis, analyze.Charts())
+        self.assertIn(f"Left out, as its wake reads zero throughout, the probe lifted out: `{lifted.id}`.", words)
+
+    def test_the_experiments_together_name_each_diameter(self):
+        parent = os.path.join(self.folder, "diameters")
+        large = fake_experiment.make_experiment(parent, dataclasses.replace(self.setup, sweeps=1))
+        small = fake_experiment.make_experiment(parent, a_later_propeller(self.setup, "p75", 3, sweeps=1,
+                                                                          diameter_mm=75, base=large.id))
+        analysis = analyze.analyze([large.folder, small.folder])
+        figures, words = kept_figures(self, analyze.together_wake_markdown, analysis, analyze.Charts())
+        self.assertIn("**Their diameters differ**, 75 and 100 mm, each named in the legends", words)
+        self.assertEqual(words.count("Their diameters differ"), 1)
+        self.assertEqual(len(figures), 3)
+        ratio = figures[2].axes[0]
+        labels = [text.get_text() for text in ratio.get_legend().get_texts()]
+        self.assertEqual(labels, [f"{large.id}, 100 mm", f"{small.id}, 75 mm", "the average loading"])
+        # The average's dotted line at 1.
+        self.assertTrue(any(list(line.get_ydata()) == [1.0, 1.0] for line in ratio.lines))
+        # Each experiment's own chart of the ratio draws a base of another diameter not at all, and
+        # says why; its wake against thrust draws it.
+        experiment, outcome = next((each, found) for each, found in analysis.experiments if each.id == small.id)
+        base = next(each for each, _ in analysis.experiments if each.id == large.id)
+        figures, drawn = kept_figures(self, analyze.wake_charts, experiment, outcome["wake"], base, True,
+                                      analyze.Charts())
+        bases = [any(text.get_text().startswith("base ") for text in figure.axes[0].get_legend().get_texts())
+                 for figure in figures]
+        self.assertEqual(bases, [True, True, False])
+        self.assertIn("is not drawn: its diameter, 100 mm, is not this one's, 75 mm, so its mouth samples another "
+                      "ring.", drawn[2])
+
+    def test_a_baseline_is_drawn_against_the_speed_alone(self):
+        experiment, outcome = self.by_id[self.made.id]
+        base, _ = self.by_id[self.base.id]
+        figures, drawn = kept_figures(self, analyze.wake_charts, experiment, outcome["wake"], base, True,
+                                      analyze.Charts())
+        bases = [any(text.get_text().startswith("base ") for text in figure.axes[0].get_legend().get_texts())
+                 for figure in figures]
+        self.assertEqual(bases, [True, False, False])
+        self.assertIn("The base, a baseline, makes no thrust, so it is not drawn here; it is in the chart against "
+                      "speed.", drawn[1])
+        # Between propellers of one diameter, the ratio's chart draws the base.
+        other, own = self.by_id[self.other.id]
+        figures, _ = kept_figures(self, analyze.wake_charts, other, own["wake"], experiment, True, analyze.Charts())
+        bases = [any(text.get_text().startswith("base ") for text in figure.axes[0].get_legend().get_texts())
+                 for figure in figures]
+        self.assertEqual(bases, [True, True, True])
 
 
 def one_line_as_written(text):
@@ -7539,7 +8590,8 @@ class MarkdownReport(Temporary):
                 drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
         self.assertEqual(sorted(drawn), ["above_18khz_against_speed.svg", "bpf_against_speed.svg",
                                          "loudest_spectrum.svg", "power_against_speed.svg",
-                                         "sound_bottom_against_speed.svg", "thrust_against_speed.svg"])
+                                         "sound_bottom_against_speed.svg", "thrust_against_speed.svg",
+                                         "wake_against_speed.svg"])
         # The experiments together name each experiment in their legends, the baseline as one; each
         # point's spectrum names the base's point by the base's id and its speed: on one line, as it is.
         together = [content for name, content in charts.items() if name.startswith("together_")]
@@ -7679,10 +8731,12 @@ class MarkdownReport(Temporary):
                     if name.startswith(f"legend_{number}_") and "base " + shown in texts:
                         drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
                 # A baseline is set against the experiment at equal speed alone, so the charts along
-                # the speed draw it, the level above 18 kHz's and the blade-passing tone's among them.
+                # the speed draw it, the level above 18 kHz's, the blade-passing tone's and the wake's
+                # among them.
                 self.assertEqual(sorted(drawn), ["above_18khz_against_speed.svg", "bpf_against_speed.svg",
                                                  "loudest_spectrum.svg", "power_against_speed.svg",
-                                                 "sound_bottom_against_speed.svg", "thrust_against_speed.svg"], shown)
+                                                 "sound_bottom_against_speed.svg", "thrust_against_speed.svg",
+                                                 "wake_against_speed.svg"], shown)
 
     def test_a_chart_s_name(self):
         # `<experiment>_<NN>_<what>.<format>`: the id's safe characters, at most 64, the rest `_`;
@@ -7918,7 +8972,9 @@ class MarkdownReport(Temporary):
         # Folded too, whatever their count: the spectra per point, a chart each.
         self.assertIn("\n\n<details>\n<summary>Spectra per point: 9 charts</summary>\n\n**The point of 3000 RPM.** ",
                       report)
-        self.assertEqual(report.count("<details>"), 2)
+        # And the room's air, a row for every window, the 11 zeros too.
+        self.assertEqual(report.count("<details>"), 3)
+        self.assertIn("\n\n<details>\n<summary>The room&#x27;s air: 58 rows</summary>\n\n| Window |", report)
         _, _, rows = table_after(report, "### The dwells and the silences")
         self.assertEqual(len(rows), 47)
         _, _, rows = table_after(report, "### The zeros")

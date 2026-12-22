@@ -9,10 +9,14 @@
     tools/fake_experiment.py out --vibration --sweeps 2  # the QMI8658C's files too, two sweeps
     tools/fake_experiment.py out --with-base --pack out/pack.zip   # a baseline as its base, both packed
     tools/fake_experiment.py out --zero-rule line        # points.csv from protocol.md's zero line
+    tools/fake_experiment.py out --no-turn-zero          # straight on from the top: no zero at the turn
     tools/fake_experiment.py out --reset-after 4 --retry-at 30   # a reset, then Retry by id in boot 2
     tools/fake_experiment.py out --room-change 4         # the silence after 4 dB louder: room_changed
     tools/fake_experiment.py out --no-closing-silence    # as a firmware before the silence after wrote
     tools/fake_experiment.py out --tones --with-base     # the propeller's tones in each dwell, for the spectra
+    tools/fake_experiment.py out --wake-scale 0          # the probe lifted out: the wake reads zero throughout
+    tools/fake_experiment.py out --wake-from-thrust 1.2 --wake-height 102   # the ring 1.2 × the average, stand.md's mouth
+    tools/fake_experiment.py out --room-sensors SHT45    # no BMP280: the pressure column empty
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
 stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays it out, the formats
@@ -80,6 +84,12 @@ stay a settled dwell's, as the analyzer checks none of the four against them, wh
 unsettled or aborted dwell out of the settled points and lists the other two among results.json's
 flagged rows.
 
+**No zero at the top's turn** (`Setup.top_turn_zero` False, --no-turn-zero; config.json's
+`sweep.top_turn_zero` "no"): each sweep runs from its up leg straight into its down leg, so its
+zeros are its zero before and its zero after alone; with --zero-rule last the down leg is reckoned
+from the zero before, and with line from the zero line between the two. `zero_drift_counts`' first,
+the turn's, then moves nothing. On by default, as on the board.
+
 **What it leaves out**: the room's air is not in telemetry.csv, so its columns hold plain numbers;
 the watch's columns too; no stop. A dry run is marked as the engine's design marks one: the id's
 `_dry_`, config.json's `"dry_run": "yes"`, README.txt's first line and every points.csv row's
@@ -120,6 +130,8 @@ ESC_LEAD_US = 9_000
 CELL_PHASE_US = 13_000
 INA226_PHASE_US = 31_000
 
+#: **Where the SDP810-500Pa's output rails**, in Pa, past its ±500 Pa (protocol.md, `wake_full_scale`).
+WAKE_RAIL_PA = 546.0
 #: A zero averages 5 s (protocol.md, "Steps").
 ZERO_US = 5_000_000
 #: Between two windows: arming, a ramp and a settle, or a coast and the 3 s still.
@@ -270,6 +282,9 @@ class Setup:
     utc_offset_min: int = 60
     #: Counts the zeros move by, at the turn and after: past 0.1 g the zero after is flagged.
     zero_drift_counts: tuple = (4, 9)
+    #: **A zero at the top's turn** (config.json's `sweep.top_turn_zero`): False, each sweep runs
+    #: from its up leg straight into its down leg, its zeros the zero before and the zero after.
+    top_turn_zero: bool = True
     #: Which zero points.csv's thrust, idle draw and wake are reckoned from: "last", the last zero
     #: (the engine design's decision D2), or "line", protocol.md's zero line between the zeros
     #: either side of each dwell.
@@ -313,6 +328,24 @@ class Setup:
     power_scale: float = 1.0
     sound_db: float = 0.0
     ultrasound_db: float = None
+    #: **The wake's loading part × this** (doc/analysis.md, "Local loading"), 1 by default, which
+    #: changes no number: 0 is a probe lifted out of the wake, which reads its zero throughout; a
+    #: large one drives the top dwells past the SDP810's ±500 Pa, where a line rails at
+    #: [`WAKE_RAIL_PA`].
+    wake_scale: float = 1.0
+    #: **The wake from the thrust** (doc/analysis.md, "Local loading"), off by default: k, a dwell's
+    #: wake as read, before the analyzer's × 966 ÷ p, k × T ÷ A for its thrust over the disc's
+    #: area, so that the analyzer's local loading's ratio is k × 966 ÷ p whatever the speed.
+    wake_from_thrust: float = None
+    #: **The propeller's diameter**, config.json's `propeller.diameter_mm`, in mm, and **the wake
+    #: probe's mouth's height** above the base, `stand.wake_height_mm`: 58 mm by default, as the fake
+    #: has always written it; stand.md's place, 102 mm, as an option.
+    diameter_mm: float = 100
+    wake_height_mm: float = 58
+    #: **The room's sensors that answered** (protocol.md, `room_sensors`): without the BMP280 the
+    #: pressure column is empty, without the SHT45 the temperature and humidity are, and
+    #: config.json's `room_sensors` lists only those that did.
+    room_sensors: tuple = ("BMP280", "SHT45")
 
 
 @dataclasses.dataclass
@@ -433,8 +466,9 @@ def aligned_start(earliest_us, alignment, duration_us, start_us=START_US):
 
 def plan_windows(setup):
     """**Every window in order**, its start set on its edge: the silence, the zero before, the up
-    leg, the zero at the turn, the down leg and the zero after, then each further sweep from the
-    zero after the last, then the silence after (protocol.md, "Steps"). A run resumed by a retry
+    leg, the zero at the turn -- none with `top_turn_zero` False -- the down leg and the zero after,
+    then each further sweep from the zero after the last, then the silence after (protocol.md,
+    "Steps"). A run resumed by a retry
     has no silence: it arms, waits the still, and runs its first sweep from a zero before of its own
     as `first_attempt`; one resumed with every sweep run (`first_sweep` past the last) records the
     silence after alone, the ESC never armed."""
@@ -445,7 +479,8 @@ def plan_windows(setup):
     for sweep in range(setup.first_sweep, setup.sweeps + 1):
         for index, target in enumerate(up, start=1):
             kinds.append(("dwell", sweep, "up", index, target))
-        kinds.append(("zero_turn", sweep, None, None, None))
+        if setup.top_turn_zero:
+            kinds.append(("zero_turn", sweep, None, None, None))
         for index, target in enumerate(down, start=1):
             kinds.append(("dwell", sweep, "down", index, target))
         kinds.append(("zero_after", sweep, None, None, None))
@@ -516,9 +551,18 @@ def choose_values(setup, windows):
         window.electrical_rpm = (window.target_rpm or 0) * POLE_PAIRS if window.kind == "dwell" else 0
         window.esc_temperature_c = 24 + (round(amperes * 6) if window.kind == "dwell" else 0)
         base_wake = 0.120 + 0.004 * (windows.index(window) % 3)
-        # The wake's pressure rises with the loading, the square of the speed; a baseline has none.
-        loading = 0.35 * (window.target_rpm / 1000.0) ** 2 if window.kind == "dwell" and propeller else 0.0
-        window.wake_pa = round(base_wake + loading, 3)
+        # The wake's pressure rises with the loading, the square of the speed, or follows the thrust
+        # over the disc's area with `wake_from_thrust`; a baseline has none. × 1.0, the scale's
+        # default, changes no number: every shape without it keeps its bytes.
+        if window.kind == "dwell" and propeller and setup.wake_from_thrust is not None:
+            # thrust_g is the dwell's own, set above; 9.80665 mN a gram, the area in m².
+            area_m2 = math.pi * (setup.diameter_mm / 2000.0) ** 2
+            loading = setup.wake_from_thrust * thrust_g * 9.806_65e-3 / area_m2
+        elif window.kind == "dwell" and propeller:
+            loading = 0.35 * (window.target_rpm / 1000.0) ** 2
+        else:
+            loading = 0.0
+        window.wake_pa = round(base_wake + loading * setup.wake_scale, 3)
     return counts_per_gram, weighed_counts
 
 
@@ -690,7 +734,9 @@ def build_streams(setup, windows):
                 electrical_values[number] = 0
         if inside:
             for number, offset in zip(members, pattern(len(members), 500, 50)):
-                wake_values[number] = window.wake_pa + offset / 1000.0
+                # Past the SDP810's range its output rails: min and max hand back the value itself
+                # inside it, so that a shape within the range keeps its bytes.
+                wake_values[number] = max(-WAKE_RAIL_PA, min(WAKE_RAIL_PA, window.wake_pa + offset / 1000.0))
         else:
             for number in members:
                 wake_values[number] = window.wake_pa + 2.0
@@ -1109,7 +1155,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
     unix_ms = int((epoch - datetime.datetime(1970, 1, 1)).total_seconds() * 1000)
     propeller = None
     if setup.kind == "propeller":
-        propeller = {"id": setup.name, "diameter_mm": 100, "blades": BLADES, "mass_g": None, "material": "PLA",
+        propeller = {"id": setup.name, "diameter_mm": setup.diameter_mm, "blades": BLADES, "mass_g": None, "material": "PLA",
                      "layer_strength_mpa": None, "density_g_cm3": None, "weighed_mass_g": 3.021,
                      "strength_limit_rpm": 14853.07}
     progress = {"silence_kept": "yes"}
@@ -1142,7 +1188,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "motor": {"lowest_steady_rpm": 1800, "runs_at_5_v": "yes", "resistance_ohm": 0.21},
         "esc": {"firmware": "AM32 2.18", "settings": {"motor_poles": 14}},
         "stand": {"modes_hz": [42.5, 118, 260], "modes_date": "2026-12-02", "wake_radius_mm": 15,
-                  "wake_height_mm": 58, "vibration_axes": "-x,y,-z"},
+                  "wake_height_mm": setup.wake_height_mm, "vibration_axes": "-x,y,-z"},
         "kind": setup.kind,
         "id": identifier,
         "name": setup.name,
@@ -1158,7 +1204,9 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "propeller": propeller,
         "sweep": {"start_rpm": setup.start_rpm, "top_rpm": setup.top_rpm, "step_up_rpm": setup.step_up_rpm,
                   "step_down_rpm": setup.step_down_rpm, "down_offset_rpm": setup.down_offset_rpm,
-                  "dwell_s": setup.dwell_s, "sweeps": setup.sweeps, "speed_cap_rpm": round(setup.top_rpm * 1.03, 2),
+                  "dwell_s": setup.dwell_s, "sweeps": setup.sweeps,
+                  "top_turn_zero": "yes" if setup.top_turn_zero else "no",
+                  "speed_cap_rpm": round(setup.top_rpm * 1.03, 2),
                   "points_from": None, "up_points": len(up), "down_points": len(down)},
         "base": setup.base,
         "progress": progress,
@@ -1167,7 +1215,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "wake_scale": 60 if setup.wake else None,
         "vibration_sensor": {"who_am_i": "0x05", "revision_id": "0x7c"} if setup.vibration else None,
         "vibration_scale": VIBRATION_COUNTS_PER_G if setup.vibration else None,
-        "room_sensors": ["BMP280", "SHT45"],
+        "room_sensors": list(setup.room_sensors),
         "microphones": list(setup.microphones),
     }
     if room_noise is not None:
@@ -1675,7 +1723,10 @@ def points_row(setup, window, means, window_number):
     row = [window.sweep if window.sweep is not None else ""]
     if setup.attempt_column:
         row.append(window.attempt if window.attempt is not None else "")
-    room_pressure = 101_325.0 + 0.7 * window_number
+    # The room's air, each column empty without its sensor ([`Setup`]'s `room_sensors`).
+    room_pressure = decimals(101_325.0 + 0.7 * window_number, 1) if "BMP280" in setup.room_sensors else ""
+    room_temperature = decimals(21.5 + 0.01 * window_number, 2) if "SHT45" in setup.room_sensors else ""
+    room_humidity = decimals(45.0, 2) if "SHT45" in setup.room_sensors else ""
     row += [window.leg or "", window.index if window.index is not None else "", window.kind,
             target_text(window.target_rpm), window.start_us, window.end_us, means["samples"],
             ";".join(means["flags"]),
@@ -1689,7 +1740,7 @@ def points_row(setup, window, means, window_number):
     row += [decimals(means["wake_pa"], 3), decimals(means["wake_deviation_pa"], 3),
             decimals(vibration.get("x"), 3), decimals(vibration.get("y"), 3), decimals(vibration.get("z"), 3),
             decimals(vibration.get("rate_hz"), 3), vibration.get("lost", ""),
-            decimals(room_pressure, 1), decimals(21.5 + 0.01 * window_number, 2), decimals(45.0, 2),
+            room_pressure, room_temperature, room_humidity,
             decimals(means["esc_temperature_c"], 1)]
     if dwell:
         row += [decimals(0.123, 3) if setup.kind == "propeller" else "", decimals(0.25, 3),
@@ -1795,6 +1846,14 @@ def print_in_utf8():
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+def whole_if_whole(value):
+    """**A number from the command line as config.json writes it**: 100.0 as 100, so that the
+    defaults keep the bytes the fake has always written; any other as it is."""
+    if float(value).is_integer():
+        return int(value)
+    return value
+
+
 def main(arguments=None):
     # Before anything prints: argparse's own help and errors too.
     print_in_utf8()
@@ -1813,6 +1872,8 @@ def main(arguments=None):
     parser.add_argument("--attempt-column", action="store_true", help="the crate's attempt column")
     parser.add_argument("--zero-rule", choices=("last", "line"), default="last",
                         help="points.csv against the last zero (decision D2) or protocol.md's zero line")
+    parser.add_argument("--no-turn-zero", action="store_true",
+                        help="no zero at the top's turn: each sweep straight on from its up leg into its down leg")
     parser.add_argument("--with-base", action="store_true", help="a baseline too, named as the base")
     parser.add_argument("--pack", help="also write a ZIP of the experiment(s), as the board packs")
     parser.add_argument("--reset-after", type=int,
@@ -1828,6 +1889,17 @@ def main(arguments=None):
     levels = ", ".join(f"{name} {level:g}" for name, level in TONES_DB.items())
     parser.add_argument("--tones", action="store_true",
                         help=f"the propeller's tones in every dwell's recordings, dB SPL: {levels}")
+    parser.add_argument("--wake-scale", type=float, default=1.0, metavar="TIMES",
+                        help="the wake's loading part × this: 0 lifts the probe out of the wake, which then reads "
+                             "its zero throughout; 40 drives the top dwells past the SDP810's ±500 Pa")
+    parser.add_argument("--wake-from-thrust", type=float, default=None, metavar="K",
+                        help="each dwell's wake as read K × its thrust over the disc's area, so that the analyzer's "
+                             "local loading's ratio is K × 966 ÷ p")
+    parser.add_argument("--diameter", type=float, default=100, metavar="MM", help="the propeller's diameter")
+    parser.add_argument("--wake-height", type=float, default=58, metavar="MM",
+                        help="the wake probe's mouth's height above the base: 102 is stand.md's place")
+    parser.add_argument("--room-sensors", default="BMP280,SHT45",
+                        help="the room's sensors that answered, separated by commas: a column missing is empty")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args(arguments)
     # The same change at every position; a missing position would be 0 dB.
@@ -1837,8 +1909,12 @@ def main(arguments=None):
                   cell=not options.no_cell, wake=not options.no_wake, esc_telemetry=not options.no_esc_telemetry,
                   vibration=options.vibration, sweeps=options.sweeps, dwell_s=options.dwell,
                   attempt_column=options.attempt_column, zero_rule=options.zero_rule, seed=options.seed,
+                  top_turn_zero=not options.no_turn_zero,
                   closing_silence=not options.no_closing_silence, room_change_db=room_change_db,
-                  tones_db=dict(TONES_DB) if options.tones else {})
+                  tones_db=dict(TONES_DB) if options.tones else {}, wake_scale=options.wake_scale,
+                  wake_from_thrust=options.wake_from_thrust, diameter_mm=whole_if_whole(options.diameter),
+                  wake_height_mm=whole_if_whole(options.wake_height),
+                  room_sensors=tuple(word for word in options.room_sensors.split(",") if word))
     # Every experiment's folder new, looked for before anything is written: run again into the
     # same folder, the fake would otherwise stop half-way with Python's own error, the baseline
     # perhaps written and the experiment not. An id is the start's moment and the name alone, as

@@ -49,9 +49,10 @@ def index_csv(recordings):
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def card_of(recordings, results=True):
+def card_of(recordings, results=True, health=True):
     """A card holding one experiment: its top files, index.csv naming these recordings, and each
-    recording a few pieces long, its bytes different from every other's."""
+    recording a few pieces long, its bytes different from every other's. `health=False` is a run
+    from before firmware 0.2, which has no health.csv."""
     files = {
         "README.txt": b"propeller_prober experiment, format version 1\n",
         "index.csv": index_csv(recordings),
@@ -60,6 +61,8 @@ def card_of(recordings, results=True):
         "points.csv": b"kind,target_rpm\ndwell,3000\n",
         "events.csv": b"time_us,kind\n1,start\n",
     }
+    if health:
+        files["health.csv"] = b"time_us,cpu_percent\n1,30\n"
     if results:
         files["results.json"] = b'{"format": 2}\n'
     for number, name in enumerate(recordings):
@@ -235,7 +238,7 @@ class FetchTests(unittest.TestCase):
         with open(record, encoding="ascii") as file:
             self.assertEqual(file.readline(), "file,bytes\n")
             self.assertEqual(len(file.readlines()), len(board.files))
-        self.assertIn(f"whole, 35 files of {sum(len(data) for data in board.files.values()):,} bytes, "
+        self.assertIn(f"whole, 36 files of {sum(len(data) for data in board.files.values()):,} bytes, "
                       "28 recordings as index.csv names them", self.printed())
 
     def test_a_second_run_asks_for_nothing_and_does_not_attach(self):
@@ -326,13 +329,40 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(self.fetch(board), 0, self.printed())
         self.assertIn("results.json is not on the card", self.printed())
         self.assertIn(f"`report id={IDENTIFIER}` on the console writes it", self.printed())
-        self.assertIn("whole but for results.json, 10 files of ", self.printed())
+        self.assertIn("whole but for results.json, 11 files of ", self.printed())
         # Written since by `report id=`: the next run fetches it, and only it.
         board.files[f"{FOLDER}/results.json"] = b'{"format": 2}\n'
         board.asked = []
         self.assertEqual(self.fetch(board), 0)
         self.assertEqual(board.asked, [f"{FOLDER}/results.json"])
         self.assert_whole(board)
+
+    def test_a_run_before_firmware_0_2_has_no_health_csv(self):
+        board = FakeBoard(card_of(recordings(1), health=False))
+        self.assertEqual(self.fetch(board), 0, self.printed())
+        self.assertIn("health.csv is not on the card: the board records it from firmware 0.2 on", self.printed())
+        self.assertIn("whole but for health.csv, 11 files of ", self.printed())
+        self.assert_whole(board)
+
+    def test_a_run_without_health_csv_or_results_json_names_both(self):
+        board = FakeBoard(card_of(recordings(1), results=False, health=False))
+        self.assertEqual(self.fetch(board), 0, self.printed())
+        self.assertIn("results.json is not on the card", self.printed())
+        self.assertIn("health.csv is not on the card", self.printed())
+        self.assertIn("whole but for results.json and health.csv, 10 files of ", self.printed())
+
+    def test_a_health_csv_the_card_has_and_that_fails_is_missing(self):
+        board = FakeBoard(card_of(recordings(1)))
+        lost = f"{FOLDER}/health.csv"
+        original = board.answer
+
+        def lose_always(link, line):
+            board.lose_piece.add(lost)
+            original(link, line)
+
+        board.answer = lose_always
+        self.assertEqual(self.fetch(board), 1, self.printed())
+        self.assertIn("MISSING 1 file that did not come whole: health.csv", self.printed())
 
     def test_a_results_json_the_card_has_and_that_fails_is_missing(self):
         board = FakeBoard(card_of(recordings(1)))

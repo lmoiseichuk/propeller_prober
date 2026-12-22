@@ -10,8 +10,8 @@
     tools/fetch.py <port> 2026-12-06_1510_p08a runs --log fetch.log   # every console line also into a file
 
 The folder comes as the card holds it (protocol.md, "Data files"), ready for tools/analyze.py:
-first its top files, README.txt, index.csv, config.json, telemetry.csv, points.csv, events.csv
-and results.json, then every recording index.csv names, each into its own place under audio/ or
+first its top files, README.txt, index.csv, config.json, telemetry.csv, points.csv, events.csv,
+health.csv and results.json, then every recording index.csv names, each into its own place under audio/ or
 vibration/. The experiments page's ZIP over the stand's Wi-Fi is several times faster
 (doc/operator.md); this is the way without the radio: on the bench, a 68 MB experiment came in 9
 minutes, its restarts included.
@@ -31,10 +31,11 @@ interrupted by a restart, is asked for once more, in a later attach, after the r
 between experiments: the restart interrupts one that runs.
 
 **Then the check**: every top file and every file index.csv names must be here whole, or the tool
-names what is missing and exits with 1. results.json alone may be absent from the card: a run's
+names what is missing and exits with 1. Two may be absent from the card. results.json: a run's
 end without the internal RAM a report takes leaves it unwritten, and `report id=<id>` on the
-console writes it, after which a run of this tool again fetches it. One the card has and that did
-not come whole is missing like any other file.
+console writes it, after which a run of this tool again fetches it. health.csv: the board records
+it from firmware 0.2 on, so an older run has none. One the card has and that did not come whole is
+missing like any other file.
 
 It speaks through console.py's Console, its `file get` checked piece by piece and by its CRC-32,
 and so reaches only a board on this repository's devices.list, held through garden's portlock for
@@ -56,10 +57,16 @@ import console  # noqa: E402  (this directory's, found once the path is set)
 
 # protocol.md, "Data files": the files at the top of an experiment's folder, in the order asked
 # for. index.csv comes early, as it names the recordings; results.json last, as the run writes it
-# last, and a run's end without the RAM for it leaves it to `report id=<id>`.
+# last, and a run's end without the RAM for it leaves it to `report id=<id>`. health.csv is counted
+# in results.json's `card_bytes` like the rest, so a folder without it reads as one the report
+# disagrees with.
 TOP_FILES = ("README.txt", "index.csv", "config.json", "telemetry.csv", "points.csv", "events.csv",
-             "results.json")
+             "health.csv", "results.json")
 RESULTS_JSON = "results.json"
+HEALTH_CSV = "health.csv"
+# **The top files a folder may lack**, when the card answers that it has none: results.json, which
+# `report id=<id>` writes later, and health.csv, which a run before firmware 0.2 never had.
+MAY_BE_ABSENT = (RESULTS_JSON, HEALTH_CSV)
 # The folders of an experiment's recordings, which index.csv's `file` column names.
 RECORDING_FOLDERS = ("audio", "vibration")
 # A recording's own name: the board's are letters, digits, `_` and `.wav`. Nothing that could
@@ -359,8 +366,8 @@ def fetch_files(attach, record, identifier, names, counter):
 
 def fetch_experiment(attach, identifier, parent):
     """**One experiment's folder into `<parent>/<id>/`**, then the check. Answers the exit status:
-    0 when every file is here whole, results.json allowed to be absent from the card, and 1
-    otherwise. A folder nothing came into is taken away again, as for an id the card does not
+    0 when every file is here whole, results.json and health.csv allowed to be absent from the
+    card, and 1 otherwise. A folder nothing came into is taken away again, as for an id the card does not
     have, so that an empty folder never reads as an experiment fetched."""
     folder = os.path.join(parent, identifier)
     record = Record(os.path.join(parent, identifier + ".fetched"), folder)
@@ -419,13 +426,14 @@ def fetch_and_check(attach, record, identifier, folder):
     counter[1] = counter[0] + sum(1 for name in recordings if not record.whole(name))
     absent += fetch_files(attach, record, identifier, recordings, counter)
 
-    # The check: every file the folder must hold, here whole. results.json is let off only when the
-    # card answered that it has none: one the card has and that did not come is missing like any other.
+    # The check: every file the folder must hold, here whole. results.json and health.csv are let off
+    # only when the card answered that it has none: one the card has and that did not come is missing
+    # like any other.
     missing = []
     for name in TOP_FILES + tuple(recordings):
         if record.whole(name):
             continue
-        if name == RESULTS_JSON and name in absent:
+        if name in MAY_BE_ABSENT and name in absent:
             continue
         missing.append(name)
     for problem in problems:
@@ -434,6 +442,9 @@ def fetch_and_check(attach, record, identifier, folder):
         print("results.json is not on the card: the run's end did not write it, as it does without the "
               f"internal RAM a report takes. `report id={identifier}` on the console writes it; then run "
               "this again to fetch it. The analyzer reads the folder without it.", flush=True)
+    if HEALTH_CSV in absent:
+        print("health.csv is not on the card: the board records it from firmware 0.2 on, so an older run has "
+              "none. The analyzer reads the folder without it.", flush=True)
     not_on_card = [name for name in missing if name in absent]
     not_whole = [name for name in missing if name not in absent]
     if not_on_card:
@@ -448,10 +459,11 @@ def fetch_and_check(attach, record, identifier, folder):
         return 1
     present = [name for name in TOP_FILES + tuple(recordings) if record.whole(name)]
     total = sum(record.bytes(name) for name in present)
-    # Whole, or whole but for the results.json the card does not have, said above.
+    # Whole, or whole but for the files the card does not have, said above.
     state = "whole"
-    if RESULTS_JSON in absent:
-        state = "whole but for results.json"
+    lacking = [name for name in MAY_BE_ABSENT if name in absent]
+    if lacking:
+        state = "whole but for " + " and ".join(lacking)
     print(f"{folder}: {state}, {console.counted(len(present), 'file', 'files')} of {total:,} bytes, "
           f"{console.counted(len(recordings), 'recording', 'recordings')} as index.csv names them", flush=True)
     return 0

@@ -28,7 +28,7 @@ use std::fs;
 use experiment::axes::FIXED_AXES;
 use experiment::json::{self, Json};
 use experiment::members::{self, InUse, Value, FIXED_BUSES};
-use experiment::Position;
+use experiment::{Position, VibrationLimits};
 use firmware_host::config::{self, Config, Taken};
 use firmware_host::drivers::card::TestCard;
 use firmware_host::parameters::Parameters;
@@ -519,6 +519,138 @@ fn the_power_watch_s_floor_is_kept() {
     let mut parameters = Parameters::new();
     assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
     assert_eq!(parameters.watch_power_floor_w, 1.0);
+}
+
+/// **The watch on thrust's floor is a kept parameter**: 0.1 g by default, `get` to the
+/// thousandth, `set` from 0 to 10 g while armed too, read from a config.json and written into an
+/// experiment's copy; a value out of its range is said and the default kept.
+#[test]
+fn the_thrust_watch_s_floor_is_kept() {
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        parameters.get("watch_thrust_floor_g"),
+        Some("0.1".to_string())
+    );
+    assert_eq!(parameters.set("watch_thrust_floor_g", "0.05", true), Ok(()));
+    assert_eq!(
+        parameters.get("watch_thrust_floor_g"),
+        Some("0.05".to_string())
+    );
+    assert_eq!(parameters.set("watch_thrust_floor_g", "10", false), Ok(()));
+    assert_eq!(parameters.set("watch_thrust_floor_g", "0", false), Ok(()));
+    assert!(parameters
+        .set("watch_thrust_floor_g", "10.5", false)
+        .is_err());
+    assert!(parameters
+        .set("watch_thrust_floor_g", "-0.1", false)
+        .is_err());
+    assert_eq!(
+        parameters.get("watch_thrust_floor_g"),
+        Some("0".to_string())
+    );
+    assert!(config::KEPT.contains(&"watch_thrust_floor_g"));
+
+    let file = device(r#"{"parameters": {"watch_thrust_floor_g": 0.25}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        file.apply(&mut parameters, false, &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(parameters.watch_thrust_floor_g, 0.25);
+    let top = members_of(&file.experiment_base(&parameters, &file.kv_source()));
+    assert_eq!(
+        at(&top, "parameters.watch_thrust_floor_g"),
+        Some(&number("0.25"))
+    );
+
+    let wrong = device(r#"{"parameters": {"watch_thrust_floor_g": 50}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
+    assert_eq!(parameters.watch_thrust_floor_g, 0.1);
+}
+
+/// **The vibration's watch and ceiling are kept parameters**, the defaults a new experiment's
+/// draft starts from: 100 %, 1 g and 11 g, the experiment crate's own defaults, `set` within the
+/// draft's ranges while armed too -- 0 to 1,000 %, 0 to 16 g, 0 to 16 g -- read from a config.json,
+/// written into an experiment's copy, and handed to a draft whole; a value out of its range is said
+/// and the default kept.
+#[test]
+fn the_vibration_s_watch_and_ceiling_are_kept() {
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        parameters.get("watch_vibration_percent"),
+        Some("100".to_string())
+    );
+    assert_eq!(
+        parameters.get("watch_vibration_floor_g"),
+        Some("1".to_string())
+    );
+    assert_eq!(parameters.get("vibration_limit_g"), Some("11".to_string()));
+    assert_eq!(parameters.vibration_limits(), VibrationLimits::default());
+    for name in [
+        "watch_vibration_percent",
+        "watch_vibration_floor_g",
+        "vibration_limit_g",
+    ] {
+        assert!(config::KEPT.contains(&name), "{name}");
+        assert_eq!(parameters.set(name, "0", true), Ok(()), "{name}");
+        assert!(parameters.set(name, "-1", false).is_err(), "{name}");
+    }
+    assert_eq!(
+        parameters.set("watch_vibration_percent", "1000", false),
+        Ok(())
+    );
+    assert!(parameters
+        .set("watch_vibration_percent", "1000.5", false)
+        .is_err());
+    assert_eq!(
+        parameters.set("watch_vibration_floor_g", "16", false),
+        Ok(())
+    );
+    assert!(parameters
+        .set("watch_vibration_floor_g", "16.5", false)
+        .is_err());
+    assert_eq!(parameters.set("vibration_limit_g", "15.5", false), Ok(()));
+    assert!(parameters.set("vibration_limit_g", "17", false).is_err());
+    assert_eq!(
+        parameters.vibration_limits(),
+        VibrationLimits {
+            watch_percent: 1000.0,
+            watch_floor_g: 16.0,
+            limit_g: 15.5,
+        }
+    );
+
+    let file = device(
+        r#"{"parameters": {"watch_vibration_percent": 150, "watch_vibration_floor_g": 0.5, "vibration_limit_g": 14}}"#,
+    );
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        file.apply(&mut parameters, false, &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        parameters.vibration_limits(),
+        VibrationLimits {
+            watch_percent: 150.0,
+            watch_floor_g: 0.5,
+            limit_g: 14.0,
+        }
+    );
+    let top = members_of(&file.experiment_base(&parameters, &file.kv_source()));
+    assert_eq!(
+        at(&top, "parameters.vibration_limit_g"),
+        Some(&number("14"))
+    );
+    assert_eq!(
+        at(&top, "parameters.watch_vibration_floor_g"),
+        Some(&number("0.5"))
+    );
+
+    let wrong = device(r#"{"parameters": {"vibration_limit_g": 40}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
+    assert_eq!(parameters.vibration_limit_g, 11.0);
 }
 
 /// **`kv_source` set to null** is none set, as `config set` with `-` leaves it: `nominal`, with

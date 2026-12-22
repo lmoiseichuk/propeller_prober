@@ -25,14 +25,14 @@
 //! **An experiment's config.json** holds the device's keys with the values it ran with, then the
 //! members protocol.md's table adds -- `kind`, `id`, `name`, `state`, `firmware`, `description`,
 //! `room_temperature_c` and the part it came from, `room_temperature_from`, `started`, `finished`,
-//! `clock`, `supply`, `propeller`, `sweep`, `base`,
-//! `stops`, the sensors found at Start, and `room_noise`, the room's noise for information -- the
-//! last `listen` answered before Start, each silence's levels and their floor -- which Retry by id
-//! reads back whole, the silence after being compared with the silence -- and four proposed
-//! beside them: `dry_run` (`"yes"` or `"no"`), which marks a rehearsal in which the motor never
-//! turned; `resumptions`, each Retry by id's boot and its clock ([`Resumption`]); `progress`,
-//! which Retry by id reads back; and `microphones`, the positions recorded, less any that read
-//! only zeros through the silence.
+//! `clock`, `supply`, `propeller`, `sweep`, `vibration`, the experiment's own watch on vibration
+//! and its ceiling, `base`, `stops`, the sensors found at Start, and `room_noise`, the room's
+//! noise for information -- the last `listen` answered before Start, each silence's levels and
+//! their floor -- which Retry by id reads back whole, the silence after being compared with the
+//! silence -- and four proposed beside them: `dry_run` (`"yes"` or `"no"`), which marks a
+//! rehearsal in which the motor never turned; `resumptions`, each Retry by id's boot and its clock
+//! ([`Resumption`]); `progress`, which Retry by id reads back; and `microphones`, the positions
+//! recorded, less any that read only zeros through the silence.
 //! [`experiment_members`] writes them; [`read_experiment`] reads them back, for Retry by id,
 //! `copy_points` and `experiment list`.
 //!
@@ -50,6 +50,8 @@
 //! "sweep": {"start_rpm": 3000, "top_rpm": 14000, "step_up_rpm": 1000, "step_down_rpm": 1000,
 //!           "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 1, "top_turn_zero": "yes",
 //!           "speed_cap_rpm": 14420, "points_from": null},
+//! "vibration": {"watch_vibration_percent": 100, "watch_vibration_floor_g": 1,
+//!               "vibration_limit_g": 11},
 //! "base": null,
 //! "progress": {"silence_kept": "yes", "silence_after_kept": "no", "sweeps_done": 0, "sweep": 1,
 //!              "attempt": 1, "recordings": 1},
@@ -74,10 +76,10 @@
 // its name, which `std::io::Write` would clash with in a file that used both.
 use std::fmt::Write as _;
 
-use crate::draft::{DWELL_S, SWEEPS};
+use crate::draft::{DWELL_S, SWEEPS, VIBRATION_FLOOR_G, VIBRATION_LIMIT_G, VIBRATION_PERCENT};
 use crate::types::{
     Clock, ConfigState, Direction, Kind, Leg, Listened, PointNumbers, Position, Progress,
-    Propeller, RoomNoiseRecord, Setup, Stop, StopReason, StopRecord, WaitReason,
+    Propeller, RoomNoiseRecord, Setup, Stop, StopReason, StopRecord, VibrationLimits, WaitReason,
 };
 
 /// The most values a file may hold, a bound on what a parse allocates whatever the bytes are.
@@ -1306,6 +1308,22 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
                 entry("points_from", optional_text(&setup.points_from)),
             ]),
         ),
+        // The experiment's own, the draft's: the device's keys hold the kept parameters of the
+        // same names, which a new draft starts from, as `parameters.dwell_s` beside `sweep.dwell_s`.
+        entry(
+            "vibration",
+            object(vec![
+                entry(
+                    "watch_vibration_percent",
+                    decimal(Some(setup.vibration.watch_percent)),
+                ),
+                entry(
+                    "watch_vibration_floor_g",
+                    decimal(Some(setup.vibration.watch_floor_g)),
+                ),
+                entry("vibration_limit_g", decimal(Some(setup.vibration.limit_g))),
+            ]),
+        ),
         entry("base", optional_text(&setup.base)),
         entry(
             "progress",
@@ -1548,6 +1566,25 @@ fn read_in_range(
     }
 }
 
+/// **A number that must lie in a range**, as the draft's vibration fields are (draft.rs).
+fn read_f32_in_range(
+    members: &[(String, Json)],
+    place: &str,
+    key: &str,
+    range: std::ops::RangeInclusive<f32>,
+) -> Result<f32, String> {
+    let value = read_f32(members, place, key)?;
+    match range.contains(&value) {
+        true => Ok(value),
+        false => Err(format!(
+            "config.json's {} is {value}, not {} to {}",
+            path(place, key),
+            range.start(),
+            range.end()
+        )),
+    }
+}
+
 /// **An experiment's members read back** from its config.json's top-level object; why not, as a
 /// sentence naming the member.
 ///
@@ -1558,8 +1595,8 @@ fn read_in_range(
 pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, String> {
     let kind = read_word(top, "", "kind", Kind::from_word, "propeller or baseline")?;
     // **The members that may be missing**, each read as a file written before it was: `direction`
-    // here, `supply.voltage_mv`, `sweep.top_turn_zero`, `progress.silence_after_kept` and
-    // `room_noise` below. One there must hold what
+    // here, `supply.voltage_mv`, `sweep.top_turn_zero`, `vibration`, `progress.silence_after_kept`
+    // and `room_noise` below. One there must hold what
     // `experiment_members` writes. A file written before the spin direction was a setting turned
     // the ESC's own way, so it reads as `normal`.
     let direction = match member(top, "direction") {
@@ -1656,6 +1693,39 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
     };
     let speed_cap_rpm = read_f32(sweep_members, place, "speed_cap_rpm")?;
     let points_from = read_optional_text(sweep_members, place, "points_from")?;
+    // A file written before the vibration's watch and ceiling ran with neither: it reads as both
+    // off, so that Retry by id runs it as it ran; one there must hold the draft's ranges.
+    let vibration = match member(top, "vibration") {
+        None => VibrationLimits {
+            watch_percent: 0.0,
+            watch_floor_g: VibrationLimits::default().watch_floor_g,
+            limit_g: 0.0,
+        },
+        Some(_) => {
+            let vibration_members = read_object(top, "", "vibration")?;
+            let place = "vibration";
+            VibrationLimits {
+                watch_percent: read_f32_in_range(
+                    vibration_members,
+                    place,
+                    "watch_vibration_percent",
+                    VIBRATION_PERCENT,
+                )?,
+                watch_floor_g: read_f32_in_range(
+                    vibration_members,
+                    place,
+                    "watch_vibration_floor_g",
+                    VIBRATION_FLOOR_G,
+                )?,
+                limit_g: read_f32_in_range(
+                    vibration_members,
+                    place,
+                    "vibration_limit_g",
+                    VIBRATION_LIMIT_G,
+                )?,
+            }
+        }
+    };
     let base = read_optional_text(top, "", "base")?;
 
     let progress_members = read_object(top, "", "progress")?;
@@ -1744,6 +1814,7 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
             base,
             points_from,
             dry_run,
+            vibration,
         },
         state,
         firmware,

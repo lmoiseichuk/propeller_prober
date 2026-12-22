@@ -6,7 +6,7 @@
 //! inspection asked exactly where protocol.md asks for one.
 
 use experiment::banner::{self, BannerFacts};
-use experiment::{Fired, Leg, Stop, StopReason, WaitReason, WatchRule};
+use experiment::{Axis, Fired, Leg, Stop, StopReason, WaitReason, WatchRule};
 
 /// A stop at sweep 2's eleventh up point, targeting 13,000 RPM, as protocol.md's.
 fn stopped(reason: StopReason, value: &str) -> BannerFacts {
@@ -31,6 +31,7 @@ fn fired(rule: WatchRule, excursion: f32, over_us: i64) -> Option<Fired> {
         excursion,
         over_us,
         time_us: 296_512_340,
+        axis: None,
     })
 }
 
@@ -73,6 +74,60 @@ fn each_rule_of_the_watch_says_its_quantity() {
         ..stopped(StopReason::Watch(WatchRule::Speed), "-5.6")
     };
     assert!(banner::banner(&speed).starts_with("Stopped by the watch: speed fell 6 % in 0.05 s at"));
+}
+
+/// **The vibration rule names its axis**, from the rule's facts: "vibration y rose 140 % in
+/// 0.5 s"; without the facts, the stop's value alone, with no axis and no time.
+#[test]
+fn the_vibration_rule_names_its_axis() {
+    let mut fired = fired(WatchRule::Vibration, 140.2, 500_000);
+    if let Some(found) = fired.as_mut() {
+        found.axis = Some(Axis::Y);
+    }
+    let vibration = BannerFacts {
+        fired,
+        target_rpm: Some(6_700.0),
+        sweep: Some(1),
+        point: Some(4),
+        ..stopped(StopReason::Watch(WatchRule::Vibration), "+140.2")
+    };
+    assert_eq!(
+        banner::banner(&vibration),
+        "Stopped by the watch: vibration y rose 140 % in 0.5 s at 6,700 RPM, sweep 1, up leg, \
+         point 4. Unplug the charger to inspect the propeller."
+    );
+    let from_value = stopped(StopReason::Watch(WatchRule::Vibration), "+140.2");
+    assert!(banner::banner(&from_value)
+        .starts_with("Stopped by the watch: vibration rose 140 % at 13,000 RPM, sweep 2"));
+}
+
+/// **The vibration ceiling says its axis, its level, the ceiling and the motor's speed**, from
+/// its stop's value, and never the point's target, which a ramp had not reached; without a speed,
+/// none; a value of another form is said as it is. It asks for the inspection.
+#[test]
+fn the_vibration_ceiling_says_where_it_stopped() {
+    let ceiling = BannerFacts {
+        target_rpm: Some(5_950.0),
+        sweep: Some(1),
+        leg: Some(Leg::Down),
+        point: Some(4),
+        ..stopped(StopReason::VibrationHigh, "y:11.42:11:5937")
+    };
+    assert_eq!(
+        banner::banner(&ceiling),
+        "Stopped by the vibration ceiling: the y axis at 11.42 g RMS over 0.5 s, above its 11 g, \
+         at 5,937 RPM, sweep 1, down leg, point 4. Unplug the charger to inspect the propeller."
+    );
+    assert_eq!(
+        banner::banner(&stopped(StopReason::VibrationHigh, "z:16.00:15.5:-")),
+        "Stopped by the vibration ceiling: the z axis at 16.00 g RMS over 0.5 s, above its 15.5 \
+         g, sweep 2, up leg, point 11. Unplug the charger to inspect the propeller."
+    );
+    assert_eq!(
+        banner::banner(&stopped(StopReason::VibrationHigh, "loud")),
+        "Stopped by the vibration ceiling: loud, sweep 2, up leg, point 11. Unplug the charger to \
+         inspect the propeller."
+    );
 }
 
 /// **Without the rule's facts** the stop's value gives the excursion, with no time; a value that
@@ -269,6 +324,7 @@ fn banner_keeps_its_signature() {
             excursion: -48f32,
             over_us: 300_000i64,
             time_us: 0i64,
+            axis: None,
         }),
         target_rpm: Some(13_000f32),
         sweep: Some(2u32),

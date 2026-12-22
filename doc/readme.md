@@ -205,7 +205,10 @@ layer strength over density, both typed at setup. What fails first:
 the ESC's chirps in idle. **Still to measure:** the motor's length and screw pattern, the cell's
 real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the I2C
 driver's gap between transactions, everything the [first power-on](assembly.md#9-first-power-on) and
-[bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep.
+[bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep;
+and, over more propellers, the vibration's watch and ceiling, whose defaults are a first guess from
+the motor alone and the standard propeller ([limits](protocol.md#limits)), and the thrust watch's
+0.1 g floor, from the dry runs' noise ([the watch](protocol.md#the-watch)).
 
 **One core or two.** The firmware runs the P4 on one core (`CONFIG_FREERTOS_UNICORE`,
 firmware/sdkconfig.defaults), where every experiment so far was proven: through the toroidal

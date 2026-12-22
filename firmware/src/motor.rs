@@ -89,6 +89,8 @@ use experiment::supply::{self, matching_setting};
 // The speed loop and its spin-up from rest, crates/experiment's speed_loop.rs;
 // `self` brings in the module's name too, for the words of its warnings.
 use experiment::speed_loop::{self, LoopParameters, SpeedLoop, Step};
+// The vibration ceiling's judgement and its stop's value, crates/experiment's vibration.rs.
+use experiment::vibration::{self, Ceiling, WindowLevel};
 use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
@@ -242,6 +244,10 @@ pub struct Inputs {
     /// it has or below zero: the force stop counts it when a propeller
     /// pushes (the experiment crate's `turning::net_load_g`).
     pub propeller_g: f32,
+    /// **The vibration ceiling's newest level and its count** (tower.rs's
+    /// `ceiling_window`): the highest axis's RMS less its mean over the last
+    /// 0.5 s; `None` without the sensor, or before ten blocks have run.
+    pub vibration: Option<(u32, WindowLevel)>,
 }
 
 /// The motor's state and the timers its rules keep.
@@ -330,6 +336,11 @@ pub struct Motor {
     /// were over its load.
     last_cell_count: u32,
     force_over: u32,
+    /// **The vibration ceiling's side here**: the experiment's own ceiling,
+    /// its setup's `vibration_limit_g`, from its arming to the next
+    /// disarming, and the window last judged (the crate's
+    /// `vibration::Ceiling`, where its decisions are tested).
+    ceiling: Ceiling,
     /// **The spin direction this arming sends**, and whether its command is
     /// out: arming ends only once it is (`pass`).
     direction: Direction,
@@ -375,6 +386,7 @@ impl Motor {
             last_pass_us: 0,
             last_cell_count: 0,
             force_over: 0,
+            ceiling: Ceiling::new(),
             direction: Direction::Normal,
             direction_sent: false,
         }
@@ -518,6 +530,8 @@ impl Motor {
         self.speed_loop = SpeedLoop::off();
         self.arming_pause_until_us = None;
         self.state = State::Idle;
+        // An experiment's ceiling ends with its arming: the parameter's again.
+        self.ceiling.experiment_limit_g = None;
         // Idle, no frames: nobody's arming any more. Last, after the throttle
         // above was set under the old mark.
         self.armed_by = ArmedBy::Nobody;
@@ -1023,6 +1037,20 @@ impl Motor {
                 }
             }
         }
+        // **The vibration ceiling** (protocol.md, "Limits"): any axis's RMS
+        // less its mean over the last 0.5 s, its loudest 50 ms left out, above
+        // `vibration_limit_g` -- the experiment's own while it holds the motor
+        // -- in any phase the throttle turns the motor, a ramp's included,
+        // where the watch is not armed: judged once a window, as the tower's
+        // thread closes one every 50 ms. At zero throttle a stop could do no
+        // more, and a dry run's never rises. The crate's `Ceiling::judge`
+        // decides; its value says the axis, the level, the ceiling and the
+        // motor's speed (`vibration::stop_value`).
+        if let Some((window, limit_g)) = self.ceiling.judge(inputs.vibration, running, parameters.vibration_limit_g) {
+            let value = vibration::stop_value(&window, limit_g, Motor::rpm(parameters));
+            self.stop(StopReason::VibrationHigh, &value, now);
+            return;
+        }
         if running {
             // No good reply for 100 ms. The stamp is the DShot thread's, so the
             // age is taken signed: one newer than this pass's clock is fresh.
@@ -1152,25 +1180,27 @@ impl<'a> RunControl<'a> {
     /// (protocol.md, "Steps", step 1), the frames real, and the ESC held at zero throttle until
     /// it is disarmed, whatever is asked of it after (the module's comment). Refused as `arm` is
     /// refused: `inspection_needed`, `armed`, `supply`.
-    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
-        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma, direction)
+    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction, vibration_limit_g: f32) -> Result<(), Refused> {
+        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma, direction, vibration_limit_g)
     }
 
     /// **An arming that may turn the motor**, for a run that is not a dry run: refused, here,
     /// below the sequencer, while its `REAL_RUNS` switch is off -- the first runs with the motor
     /// and the cell (milestones M7 and M8) turn it on.
-    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
+    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction, vibration_limit_g: f32) -> Result<(), Refused> {
         if !sequencer::REAL_RUNS {
             return Err(("refused", "real runs are off in this firmware: only a dry run arms the ESC, at zero throttle".to_string()));
         }
-        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma, direction)
+        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma, direction, vibration_limit_g)
     }
 
     /// **An experiment's arming**: the charger's current at the voltage at rest, as `arm` takes it
     /// from config.json; the speed cap the experiment's, the one before it kept for its disarming
-    /// (only the first arming's: a Retry arms again over the experiment's own); then the arming,
-    /// which answers no command. An arming refused at once puts the cap back at once.
-    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
+    /// (only the first arming's: a Retry arms again over the experiment's own); its own vibration
+    /// ceiling, `vibration_limit_g` from its setup, in force until the disarming; then the arming,
+    /// which answers no command. An arming refused at once puts the cap back at once, and the
+    /// ceiling.
+    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction, vibration_limit_g: f32) -> Result<(), Refused> {
         if let Some(current_ma) = charger_current_ma {
             if let Err((_, why)) = self.parameters.set("charger_current_ma", &current_ma.to_string(), false) {
                 lines::warning("config", &format!("charger_current_ma: {why}"));
@@ -1183,9 +1213,14 @@ impl<'a> RunControl<'a> {
         // A cap below the top would refuse the top's own target: rounded up, never down
         // (crates/experiment's supply.rs, the rule the report's head shares).
         self.parameters.speed_cap_rpm = supply::rounded_speed_cap_rpm(speed_cap_rpm);
+        let ceiling_before = self.motor.ceiling.experiment_limit_g;
+        self.motor.ceiling.experiment_limit_g = Some(vibration_limit_g);
         let armed = self.motor.arm_as(self.parameters, self.inputs, by, false, direction);
-        if armed.is_err() && first {
-            self.put_back_speed_cap();
+        if armed.is_err() {
+            self.motor.ceiling.experiment_limit_g = ceiling_before;
+            if first {
+                self.put_back_speed_cap();
+            }
         }
         armed
     }

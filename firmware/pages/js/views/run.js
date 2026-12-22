@@ -51,7 +51,7 @@ const PHASES = {
   save: "saving the last dwell",
   turn: "a leg's end: the motor comes down to the start and coasts to a stop for a zero",
 };
-const RULES = { watch_thrust: "thrust", watch_power: "power", watch_sound: "sound", watch_speed: "speed" };
+const RULES = { watch_thrust: "thrust", watch_power: "power", watch_sound: "sound", watch_speed: "speed", watch_vibration: "vibration" };
 /** The status line's flags; `dry_run` is the rehearsal's mark instead. */
 const FLAGS = {
   above_9v: "above 9 V: full throttle nears breaking a printed propeller",

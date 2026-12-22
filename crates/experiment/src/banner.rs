@@ -18,10 +18,13 @@
 //! **Every sentence has the same four parts**, each from its own function: the cause, with the
 //! stop's value (`cause`); the point's target, "at 13,000 RPM", where it belongs; where the run
 //! was, "sweep 2, up leg, point 11", each part only when known; and the advice. A stop in the
-//! silence, which has no sweep, says no more than its cause.
+//! silence, which has no sweep, says no more than its cause. **The vibration ceiling** says the
+//! speed its own value gives, the motor's when it stopped, in place of the point's target: it
+//! stops in a ramp too, on the way to a point whose target the motor had not reached.
 
 use crate::supply::STAND_MAX_MV;
 use crate::types::{Fired, Leg, Stop, StopReason, WaitReason, WatchRule};
+use crate::vibration;
 
 /// **What the sentence is made from.**
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +139,7 @@ fn cause(stop: &Stop, fired: Option<&Fired>) -> (String, bool) {
         StopReason::SupplyLow => (format!("Stopped: the supply fell to {value} mV"), true),
         StopReason::CurrentHigh => (format!("Stopped: the current rose to {value} mA"), true),
         StopReason::PowerHigh => (format!("Stopped by the hard power limit: {value} W"), true),
+        StopReason::VibrationHigh => vibration_cause(&stop.value),
         // The value is the time since the last sign of life, 0 when the connection closed.
         StopReason::Heartbeat => match stop.value.as_str() {
             "0" => (
@@ -155,21 +159,49 @@ fn cause(stop: &Stop, fired: Option<&Fired>) -> (String, bool) {
     }
 }
 
+/// **The vibration ceiling, from its stop's value** (the crate's vibration.rs, `stop_value`):
+/// "Stopped by the vibration ceiling: the y axis at 11.42 g RMS over 0.5 s, above its 11 g, at
+/// 5,950 RPM", the speed the motor's at the stop. The point's target never follows: the ceiling
+/// stops in a ramp too, on the way to a target the motor had not reached. A value not of that
+/// form is said as it is.
+fn vibration_cause(value: &str) -> (String, bool) {
+    let (axis, level_g, limit_g, rpm) = match vibration::read_stop_value(value) {
+        Some(read) => read,
+        None => return (format!("Stopped by the vibration ceiling: {value}"), false),
+    };
+    let mut words = format!(
+        "Stopped by the vibration ceiling: the {} axis at {level_g:.2} g RMS over 0.5 s, above its \
+         {limit_g} g",
+        axis.word()
+    );
+    if let Some(rpm) = rpm {
+        words.push_str(&format!(", at {} RPM", thousands(&whole(rpm))));
+    }
+    (words, false)
+}
+
 /// **A rule of the watch, its excursion and how long it took**: "Stopped by the watch: thrust
 /// fell 48 % in 0.3 s". The excursion is the fired rule's, or the stop's value when no rule's
 /// facts came, without the time then; a value that is not a number leaves only the rule named.
+/// The vibration rule names its axis when the facts give it: "vibration y rose 140 %".
 fn watch_cause(rule: WatchRule, value: &str, fired: Option<&Fired>) -> String {
-    let quantity = match rule {
-        WatchRule::Thrust => "thrust",
-        WatchRule::Power => "power",
-        WatchRule::Sound => "sound",
-        WatchRule::Speed => "speed",
+    let axis = match fired {
+        Some(fired) if fired.rule == rule => fired.axis,
+        _ => None,
+    };
+    let quantity = match (rule, axis) {
+        (WatchRule::Thrust, _) => "thrust".to_string(),
+        (WatchRule::Power, _) => "power".to_string(),
+        (WatchRule::Sound, _) => "sound".to_string(),
+        (WatchRule::Speed, _) => "speed".to_string(),
+        (WatchRule::Vibration, Some(axis)) => format!("vibration {}", axis.word()),
+        (WatchRule::Vibration, None) => "vibration".to_string(),
     };
     // Sound is watched in dB above its median, the others in % of theirs (protocol.md, "The
     // watch").
     let unit = match rule {
         WatchRule::Sound => "dB",
-        WatchRule::Thrust | WatchRule::Power | WatchRule::Speed => "%",
+        WatchRule::Thrust | WatchRule::Power | WatchRule::Speed | WatchRule::Vibration => "%",
     };
     let (excursion, over_us) = match fired {
         Some(fired) if fired.rule == rule => (Some(fired.excursion), Some(fired.over_us)),

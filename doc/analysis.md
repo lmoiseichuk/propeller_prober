@@ -757,10 +757,11 @@ words and the "Air" fact name the room's temperature and humidity as the SHT45's
 a reference thermometer's reading of the room, the table gives the offset again from any run, and
 shows run by run whether the three drift apart.
 
-They come in the analyzer's points.csv, appended last, the five columns as points.csv printed them;
-in experiments.csv, appended after the board's health's, the mean, the least and the greatest of
-the windows' means for the room's temperature and humidity and for each part's own, named
-`<sensor>_<quantity>_<mean, low or high>_<unit>` -- `room_temperature_mean_c`,
+They come in the analyzer's points.csv, appended after the room's air, the five columns as
+points.csv printed them, each part made the room's and then the watch's vibration column after
+them; in experiments.csv, appended after the board's health's, the mean, the least and the
+greatest of the windows' means for the room's temperature and humidity and for each part's own,
+named `<sensor>_<quantity>_<mean, low or high>_<unit>` -- `room_temperature_mean_c`,
 `sht45_humidity_low_percent`, `aht20_temperature_high_c` -- with `room`, `sht45`, `bmp280` (its
 temperature alone) and `aht20`; then each part's numbers against the room's, the ones to follow run
 by run, `sht45_above_room_c`, `bmp280_above_room_c` and `aht20_above_room_c`, then
@@ -782,6 +783,10 @@ columns ([protocol.md](protocol.md#the-csv-files)), `sht45_room_temperature_c`,
 worked them. **Such a folder needs analyzer 0.16 or later**: an earlier one takes the five columns
 for columns protocol.md does not give and reports the folder as a problem. The analyzer takes them
 as written and learns from config.json alone which offsets the board used: it never adds one.
+From firmware 0.6 on, one more column follows them, the watch's vibration rule's,
+`watch_vibration` ([below](#the-vibrations-limits-and-the-stops)), and **such a folder needs
+analyzer 0.17 or later**: an earlier one takes that column too for one protocol.md does not give
+and reports the folder as a problem.
 
 For such a folder the report's *The room's air* opens with their table instead: for each part, the
 mean of its own temperature, the offset config.json names, "none set" where it names none, the mean
@@ -799,11 +804,11 @@ many of each, a count of none left unsaid; a window in which the SHT45 was lost 
 as the SHT45's, its room's mean mixing the two parts' reads. The words under it say why the parts differ, and that one
 reference thermometer's reading gives all three offsets again.
 
-They come in the analyzer's points.csv, appended last after the parts' own, as points.csv printed
-them; in experiments.csv, appended after the room sensors' own, `bmp280_temperature_offset_c` and
-`aht20_temperature_offset_c` as the board used them, 0 where config.json names none, as
-`room_temperature_offset_c` has always been written -- the table and analysis.json say "none set"
-and null there -- each part's mean made the room's,
+They come in the analyzer's points.csv, appended after the parts' own, as points.csv printed them,
+only the watch's vibration column after them; in experiments.csv, appended after the room
+sensors' own, `bmp280_temperature_offset_c` and `aht20_temperature_offset_c` as the board used
+them, 0 where config.json names none, as `room_temperature_offset_c` has always been written --
+the table and analysis.json say "none set" and null there -- each part's mean made the room's,
 `sht45_room_temperature_mean_c`, `bmp280_room_temperature_mean_c`, `aht20_room_temperature_mean_c`,
 `sht45_room_humidity_mean_percent` and `aht20_room_humidity_mean_percent`, each against the room's,
 `sht45_room_above_room_c`, `bmp280_room_above_room_c`, `aht20_room_above_room_c` and
@@ -861,13 +866,42 @@ first five, and left out. An empty cell is no value, not a problem. An experimen
 health.csv, as every one before firmware 0.2, says "no health.csv: recorded from firmware 0.2 on"
 in that section, and nothing more.
 
+### The vibration's limits and the stops
+
+The board stops a run on vibration two ways ([the watch](protocol.md#the-watch) and
+[limits](protocol.md#limits)): the watch's rule `watch_vibration`, in a dwell, and the ceiling
+`vibration_high`, wherever the motor turns; each experiment runs with its own, config.json's
+`vibration` member, beside the kept parameters a new draft starts from. The analyzer
+(tools/analyzer/vibration.py) puts them among the report's facts, "Vibration's watch and ceiling",
+as the run had them, a rule at 0 off, and for a file without the member, as an experiment begun on
+a firmware before them, that the run had neither; "Thrust's floor", `parameters.watch_thrust_floor_g`,
+the least fall or rise the thrust rule fires on beside its 15 %, none in an older file, and none in
+a baseline, whose thrust rule is off; and
+"Stops", each of config.json's `stops` in words, what stopped the run, its value in its unit and
+where: the ceiling's value read as its axis, its level, the ceiling and the motor's speed, the
+watch's as its rule and excursion. **A stop's reason the analyzer does not know** is shown as the
+board wrote it, literal, never an error and never a cause of a failing exit status, so that a
+firmware's new limit reads at once. The section *Vibration*, after the dwells' table, sets each
+dwell's RMS less its mean on each axis -- from its file, else points.csv's -- beside the ceiling, the
+highest axis as a whole % of it, marked near from 90 % as shown, and points.csv's `watch_vibration`,
+the rule's largest excursion in the dwell as a share of its band: a dwell's level is over its whole
+window and the ceiling's over 0.5 s, so a dwell near the ceiling may have held 0.5 s above it. A
+dwell with the board's `vibration_full_scale` warning inside it, in its own boot, had a sample at
+±16 g: its levels are bounds, marked "≥", as the wake's are at the SDP810's full scale. With no level
+in any dwell, the section says so in one sentence. points.csv's `watch_vibration` column, the
+file's last from firmware 0.6 on, after each room sensor's reading made the room's, which analyzer
+0.17 or later reads ([the room's sensors](#the-rooms-sensors)), is taken when it is there and
+missing in a folder from before it, and, like the watch's other columns, never checked: no other
+file holds it. It comes in the analyzer's points.csv appended last too, after the room sensors'
+readings made the room's, so that every column before keeps its place.
+
 ## What runs where
 
 | Work | The board, during the run | The analyzer, afterwards |
 |---|---|---|
 | Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
 | The room: each microphone's floor and its change between the silences | the `room_changed` flag and warning, the floors in `event kind=done`, config.json's `room_noise` | the flag checked; the floor and the change from its own levels, in the report |
-| The watch | in real time | its headroom, from points.csv |
+| The watch, and the vibration ceiling | in real time; the ceiling over 0.5 s wherever the motor turns, ramps included | its headroom, from points.csv; the vibration's beside its ceiling and band, and the stops in words, in the report ([above](#the-vibrations-limits-and-the-stops)) |
 | Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; a loose file's means in g and spectra, held to bring-up's ranges, and the tap test's modes, damping and the cell's stiffness; an experiment's spectra and orders design |
 | Bring-up's loose recordings: the pole count, the microphones and the swap test, the vibration sensor, the tap test | the recordings, `record id=<n>` into manual/ | yes: [bring-up's checks](#the-analyzer), each with what to set, in its report, bringup.csv, loose_peaks.csv and analysis.json's `bringup` |
 | The run's summary -- the points, each quantity's least and greatest, the best g/W, the room, the card's space, the stops and the warnings -- with basic charts against the speed and every dwell; ZIP packs | results.json and the results page ([the report](protocol.md#the-report)); the experiments page | checked member by member; read |

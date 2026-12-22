@@ -386,7 +386,8 @@ silence, and `trip` answers `not_armed`.
 |---|---|---|
 | `trip rule=watch_power` in a dwell ([protocol.md](protocol.md#commands)) | `stop` with `reason=trip value=watch_power`; zero throttle in the next frame; the speed falling with `supply_mv` flat; the recording written as it stands; the run page's red banner | the motor brakes: [the ESC's settings](#the-escs-settings) |
 | `experiment retry` | refused, `inspection_needed`; then `experiment retry inspected=yes` accepted, as is the page's Retry once its confirmation is given | accepted without: go no further |
-| `trip rule=watch_sound`, then `trip rule=watch_speed`, each after a retry | each a stop naming its rule | — |
+| `trip rule=watch_sound`, then `trip rule=watch_speed`, then `trip rule=watch_vibration`, each after a retry | each a stop naming its rule | — |
+| The vibration ceiling, the motor alone under manual control: `set vibration_limit_g=2`, `arm`, then `speed rpm=17000`; afterwards `set vibration_limit_g=11` | a `stop` with `reason=vibration_high value=y:2.<nn>:2:<rpm>` between about 14,700 and 15,700 RPM, where the motor alone's y passed 2 g in the bench's baseline (1.8 g at 14,750 RPM, 2.7 g at 15,700); zero throttle in the next frame | the motor reaches 17,000 RPM: go no further |
 | A trip, then the charger unplugged and plugged in again | the board boots with the experiment `interrupted`; Retry on the run page ("Retry the interrupted experiment ...") asks for the inspection, then continues it from that sweep | Retry without the confirmation: go no further |
 | The console detached and one page open: close it | a `heartbeat` stop at once | it runs on: go no further |
 | Lock the phone, or carry it out of range | a `heartbeat` stop within `heartbeat_wifi_ms` | it runs on: go no further |

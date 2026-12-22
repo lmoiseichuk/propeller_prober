@@ -890,7 +890,7 @@ fn make_files(path: &str, folder: &Folder) -> Result<(), String> {
 /// **A CSV file's header row with its line end**, in one block of its exact length (the crate's
 /// `record::header_line`, which crates/firmware_host counts at Start): `format!` would grow its
 /// copy to twice the header's length as the line end goes on, some 2 KB of internal RAM for
-/// points.csv's 46 columns at its peak.
+/// points.csv's 47 columns at its peak.
 fn header_line(name: &str) -> String {
     record::header_line(&csv_header(name))
 }

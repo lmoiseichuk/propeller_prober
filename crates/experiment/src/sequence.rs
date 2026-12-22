@@ -643,6 +643,13 @@ impl Sequence {
         // run keeps the one copy, which it adds its own stops to. `mut begin` lets the function
         // change the value it was handed, which it owns.
         let stops = std::mem::take(&mut begin.stops);
+        // **The vibration's watch is the experiment's own**, its setup's, put over the kept
+        // parameters' values the firmware copied, so that the watch reads it as it reads every
+        // other threshold and Retry by id runs with what its config.json kept. Its ceiling the
+        // firmware hands the motor at the arming, from the same setup.
+        let vibration = begin.setup.vibration;
+        begin.parameters.watch_vibration_percent = vibration.watch_percent;
+        begin.parameters.watch_vibration_floor_g = vibration.watch_floor_g;
         // Start refuses a leg of over 60 points; should one get here all the same, the run has
         // no points rather than a panic.
         let legs = match points::legs(&begin.setup.points) {
@@ -3000,9 +3007,9 @@ impl Sequence {
     }
 
     /// **This pass's samples timed in `[from_us, until_us)` to the watch** -- thrust, power, each
-    /// microphone's blocks, the speed, each by its own time: when its cell sample or its INA226
-    /// result was ready, when its block ended, its record's -- seeding through a settle, watched
-    /// through a dwell: the first rule that fires.
+    /// microphone's blocks, the speed, the vibration's blocks, each by its own time: when its cell
+    /// sample or its INA226 result was ready, when its block ended, its record's -- seeding
+    /// through a settle, watched through a dwell: the first rule that fires.
     fn watch_samples(&mut self, observed: &Observed, from_us: i64, until_us: i64) -> Option<Fired> {
         // `contains` on a range `from..until` is `from <= time && time < until`.
         let span = from_us..until_us;
@@ -3025,6 +3032,11 @@ impl Sequence {
         if let Some(sample) = &observed.speed {
             if span.contains(&sample.time_us) {
                 fired = first_fired(fired, self.watch.speed(sample));
+            }
+        }
+        for block in &observed.vibration_blocks {
+            if span.contains(&block.time_us) {
+                fired = first_fired(fired, self.watch.vibration(block));
             }
         }
         fired

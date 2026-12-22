@@ -13,7 +13,7 @@ use experiment::json::{self, ExperimentMembers, Json, Place, Resumption, Sensors
 use experiment::supply;
 use experiment::{
     Clock, ConfigState, Direction, Kind, Leg, Listened, Position, Progress, RoomNoiseRecord, Stop,
-    StopReason, StopRecord, WaitReason, WatchRule,
+    StopReason, StopRecord, VibrationLimits, WaitReason, WatchRule,
 };
 
 /// A text the test knows to be JSON: parsed, or the test fails with the reader's sentence.
@@ -667,7 +667,7 @@ fn the_experiments_file(members: &ExperimentMembers) -> String {
 
 /// **protocol.md's members, and those proposed beside them**, in the order written:
 /// `dry_run` after `state`, `room_temperature_from` after `room_temperature_c`, `resumptions` after
-/// `clock`, `progress` after `base`, `microphones` and `room_noise` last.
+/// `clock`, `vibration` after `sweep`, `progress` after `base`, `microphones` and `room_noise` last.
 #[test]
 fn the_experiments_members_are_protocols_and_those_proposed() {
     let members = json::experiment_members(&the_examples_members(false));
@@ -691,6 +691,7 @@ fn the_experiments_members_are_protocols_and_those_proposed() {
             "supply",
             "propeller",
             "sweep",
+            "vibration",
             "base",
             "progress",
             "stops",
@@ -1000,6 +1001,65 @@ fn the_zero_at_the_turn_is_read_back_and_a_file_without_one_has_it() {
         match refused {
             Err(why) => assert!(why.contains("sweep.top_turn_zero"), "{why}"),
             Ok(_) => panic!("an odd top_turn_zero was read"),
+        }
+    }
+}
+
+/// **The vibration's watch and ceiling are the experiment's own, written and read back**, in
+/// their member `vibration` under the draft's names; a config.json from before them, whose run
+/// had neither, reads as both off, its floor the default; a number out of the draft's range, or
+/// not a number, is refused, naming the member.
+#[test]
+fn the_vibration_s_three_are_read_back_and_a_file_without_them_has_them_off() {
+    let mut members = the_examples_members(false);
+    members.setup.vibration = VibrationLimits {
+        watch_percent: 137.5,
+        watch_floor_g: 0.25,
+        limit_g: 15.5,
+    };
+    let written = json::experiment_members(&members);
+    match json::member(&written, "vibration") {
+        Some(value) => assert_eq!(
+            json::compact(value),
+            "{\"watch_vibration_percent\": 137.5, \"watch_vibration_floor_g\": 0.25, \
+             \"vibration_limit_g\": 15.5}"
+        ),
+        None => panic!("no vibration"),
+    }
+    let text = the_experiments_file(&members);
+    assert_eq!(json::read_experiment(&object(&text)), Ok(members.clone()));
+
+    let older = changed(|top| {
+        let index = match json::position(top, "vibration") {
+            Some(index) => index,
+            None => panic!("no vibration"),
+        };
+        top.remove(index);
+    });
+    match older {
+        Ok(read) => assert_eq!(
+            read.setup.vibration,
+            VibrationLimits {
+                watch_percent: 0.0,
+                watch_floor_g: 1.0,
+                limit_g: 0.0,
+            }
+        ),
+        Err(why) => panic!("{why}"),
+    }
+
+    for (key, odd) in [
+        ("vibration_limit_g", json::number("17")),
+        ("watch_vibration_percent", json::number("-5")),
+        ("watch_vibration_floor_g", Json::Text("1".to_string())),
+        ("vibration_limit_g", Json::Null),
+    ] {
+        let refused = changed(|top| {
+            json::upsert(inside(top, "vibration"), key, odd, None);
+        });
+        match refused {
+            Err(why) => assert!(why.contains(&format!("vibration.{key}")), "{why}"),
+            Ok(_) => panic!("an odd {key} was read"),
         }
     }
 }

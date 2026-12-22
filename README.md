@@ -26,8 +26,8 @@ tools/console.py --seconds 540 --log <folder>/base.log <port> "sleep 15" "show t
 uv run --locked --python 3.13 tools/propeller_check.py propellers/standard_3fins_100mm.stl   # before printing: what to change (here the bore, so exit 1) and the fields to type at setup
 tools/console.py --seconds 420 --log <folder>/std3f100.log <port> "sleep 15" "show telemetry=off status=on" \
     "experiment new kind=propeller" "experiment set name=std3f100 base=<base id> copy_points=yes" \
-    "experiment set top_rpm=14200 propeller=standard_3fins_100mm diameter_mm=102.9 blades=3 material=PLA" \
-    "experiment check" "experiment start"   # a propeller on its base's points, the top below its strength limit; <base id> from base.log's `ok experiment start id=`
+    "experiment set top_rpm=14200 propeller=standard_3fins_100mm diameter_mm=102.9 blades=3 material=PLA vibration_limit_g=0 watch_vibration_percent=0" \
+    "experiment check" "experiment start"   # a propeller on its base's points, the top below its strength limit, the vibration's ceiling and watch off: its resonance passes both (doc/operator.md); <base id> from base.log's `ok experiment start id=`
 tools/fetch.py <port> --list                # the card's experiments, a row each, their ids; the report column says whether results.json is there
 tools/console.py <port> "sleep 15" "report id=<id>" "report id=<base id>"   # results.json, where the run's end could not write it
 tools/fetch.py <port> <id> <folder>         # its folder into <folder>/<id>/; run again, it fetches only what is not yet whole

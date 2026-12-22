@@ -203,6 +203,7 @@ fn row(kind: WindowKind, start_us: i64, rpm: Option<f64>, flags: Flags) -> Point
             power: Some(0.18),
             sound: Some(0.05),
             speed: Some(-0.5),
+            vibration: Some(0.25),
         },
     }
 }

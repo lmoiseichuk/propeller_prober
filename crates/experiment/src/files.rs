@@ -457,8 +457,8 @@ pub fn readme(id: &str, dry_run: bool) -> String {
         (
             CONFIG_JSON,
             "the device's keys with the values the experiment ran with, then its own: its id, \
-             kind, state, clock, resumptions, supply, propeller, sweep, progress, stops and the \
-             sensors found at its start",
+             kind, state, clock, resumptions, supply, propeller, sweep, vibration, progress, stops \
+             and the sensors found at its start",
         ),
         (TELEMETRY_CSV, "every telemetry line"),
         (
@@ -792,6 +792,7 @@ fn points_column(name: &str) -> Option<&'static str> {
         "watch_power" => "the power rule's",
         "watch_sound" => "the sound rule's",
         "watch_speed" => "the speed rule's",
+        "watch_vibration" => "the vibration rule's, read as watch_thrust's: its highest axis",
         // Each room sensor's own reading, before any offset: the three sit among the electronics
         // and read their warmth, which the offset takes out of the room's columns alone.
         "sht45_temperature_c" => {

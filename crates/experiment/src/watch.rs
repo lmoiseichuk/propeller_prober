@@ -1,16 +1,17 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The watch** (protocol.md, "The watch"): four rules, run by the board in a dwell only, client
+//! **The watch** (protocol.md, "The watch"): five rules, run by the board in a dwell only, client
 //! or none. Each compares each new sample with the running dwell's median, seeded with the
 //! settle's last 2 s so that it is armed from the first sample; **no band is narrower than six
 //! robust standard deviations**, 1.4826 × the median absolute deviation.
 //!
 //! | Rule | Compares | Default | Must hold for |
 //! |---|---|---|---|
-//! | `watch_thrust` | each thrust sample with the dwell's median; off in a baseline | ±15 % | two samples |
+//! | `watch_thrust` | each thrust sample with the dwell's median; off in a baseline | ±15 % and at least 0.1 g | two samples |
 //! | `watch_power` | each INA226 result of V × I with the dwell's median | ±12 % and at least 1 W | two results |
 //! | `watch_sound` | each microphone's A-weighted level in 50 ms blocks with its median | +10 dB at two microphones, or at the only one kept | 200 ms |
 //! | `watch_speed` | the speed with its set point | ±5 % and at least 150 RPM | 50 ms |
+//! | `watch_vibration` | each axis's RMS less its mean in 50 ms blocks with its median | +100 %, twice the median, and at least 1 g, on any axis | 0.5 s |
 //!
 //! A threshold of 0 turns its rule off. **At an unsettled point** the speed is compared with the
 //! median of the settle's last 2 s instead of the set point, so that the throttle ceiling, which
@@ -28,11 +29,20 @@
 //! - **The reference** is the median of the samples before the new one: the seed and the dwell's
 //!   so far, so a sample does not pull its own reference. The speed's is the set point instead,
 //!   or at an unsettled point the seed's median, fixed when the dwell begins.
-//! - **The band** is the half-width about the reference: the rule's own (15 % of the median, 12 %
-//!   and at least `watch_power_floor_w`, 10 dB, 5 % of the set point and at least 150 RPM),
+//! - **The band** is the half-width about the reference: the rule's own (15 % of the median and
+//!   at least `watch_thrust_floor_g`, 12 % and at least `watch_power_floor_w`, 10 dB, 5 % of the
+//!   set point and at least 150 RPM, 100 % of the median and at least `watch_vibration_floor_g`),
 //!   widened to six robust standard deviations of the samples when they scatter more. Thrust,
-//!   power and speed are watched both ways; sound only upwards, as a rattle raises a level. A
-//!   sample *on* the edge is inside.
+//!   power and speed are watched both ways; sound and vibration only upwards, as a rattle raises a
+//!   level and a loosening or a crack a vibration. A sample *on* the edge is inside.
+//! - **Thrust's floor**, `watch_thrust_floor_g`, 0.1 g by default: a dry run's thrust is the load
+//!   cell's noise about 0 g -- its dwells' medians within ±0.005 g, its single samples at most
+//!   0.009 g from them and their robust deviation at most 0.0035 g -- where 15 % of the median is
+//!   nothing and the band was six robust deviations of the seed's few samples alone: a dry run of
+//!   a propeller was stopped at "thrust fell 8,757 %", the motor never driven. 0.1 g is five times
+//!   the widest six-deviation band of those dwells and eleven times their largest sample, and a
+//!   third of 15 % of the standard propeller's 1.85 g at 2,200 RPM, 0.28 g, so that a propeller's
+//!   band is still its 15 % from 0.67 g up; 0 leaves the percentage alone.
 //! - **Power's floor**, `watch_power_floor_w`, 1 W by default: the motor alone draws 0.6 W at
 //!   2,200 RPM and 3.9 W at 22,000 at 9 V, where 12 % is 0.07 to 0.5 W, and the INA226's results
 //!   of its current scatter about that much -- single results up to 0.32 W from the median on the
@@ -43,10 +53,20 @@
 //! - **The excursion** is a sample's distance from its reference, signed: as a share of the band
 //!   for points.csv and the status line (1.0 is the edge), and as the stop line's value, in % of
 //!   the reference or in dB.
-//! - **"Must hold for"** counts samples for thrust and power. For sound and speed it is time: each
-//!   block covers the 50 ms before it, each speed sample the telemetry period before it, and a
-//!   rule holds once the samples running outside its band cover its time: four blocks for 200 ms,
-//!   one line at the default 50 ms period.
+//! - **"Must hold for"** counts samples for thrust and power. For sound, speed and vibration it is
+//!   time: each block covers the 50 ms before it, each speed sample the telemetry period before
+//!   it, and a rule holds once the samples running outside its band cover its time: four blocks
+//!   for 200 ms, one line at the default 50 ms period, ten blocks for vibration's 0.5 s.
+//! - **Vibration** ([`VibrationBlock`], the crate's vibration.rs): each axis's RMS less its mean
+//!   over a 50 ms block of the tower's samples, points.csv's quantity, judged against that axis's
+//!   own running median: it fires when one axis's level has run more than twice its median --
+//!   `watch_vibration_percent`, 100 % of the median above it -- and at least
+//!   `watch_vibration_floor_g` above it, 1 g by default, for 0.5 s. The floor keeps the motor
+//!   alone's low speeds, 0.03 to 0.4 g, from firing on a doubling of nothing; the 0.5 s, ten
+//!   blocks, keeps one wild sample, which raises one block's level, from firing at all, and a
+//!   gap, a block more than 1.5 blocks after the one before, breaks the run. Its
+//!   largest excursion and its share now are the highest of the three axes', as sound's are of
+//!   the microphones'; the stop names the axis.
 //! - **Sound** fires when two microphones' runs both hold, or the only one kept: a microphone
 //!   counts when its latest block, at most one block old, ends a run that has held. Its largest
 //!   excursion and its share now are the highest of the microphones', on the safe side.
@@ -61,11 +81,11 @@
 //! for the same reason. A sample timed before the settle began, or before the dwell began, is
 //! left out of either.
 //!
-//! **Memory**: once a dwell begins, a sample is kept as one `f32` for the medians, about 3,400 of
-//! them in a 30 s dwell with three microphones, 14 KB, and the medians are worked in one buffer of
-//! `f64` the length of the longest series, about 5 KB, reused for every sample so that none
-//! allocates once it has grown. With the seed's queues and the room each `Vec` keeps as it doubles,
-//! a point holds some 13 KB at most in a 10 s dwell and 37 KB in a 30 s one
+//! **Memory**: once a dwell begins, a sample is kept as one `f32` for the medians, about 5,300 of
+//! them in a 30 s dwell with three microphones and three axes, 21 KB, and the medians are worked
+//! in one buffer of `f64` the length of the longest series, about 5 KB, reused for every sample so
+//! that none allocates once it has grown. With the seed's queues and the room each `Vec` keeps as
+//! it doubles, a point holds some 19 KB at most in a 10 s dwell and 52 KB in a 30 s one
 //! (tests/watch_memory.rs). **[`Watch::disarm`] gives all of it back**: nothing reads a point's
 //! samples once its dwell ends -- its excursions are kept as numbers, and the next settle forgets
 //! the samples anyway -- and on the board this is internal RAM, which the Wi-Fi and the report at
@@ -77,8 +97,10 @@
 use std::collections::VecDeque;
 
 use crate::types::{
-    Excursions, Fired, Kind, Position, RunParameters, SoundBlock, SpeedSample, WatchRule,
+    Axis, Excursions, Fired, Kind, Position, RunParameters, SoundBlock, SpeedSample,
+    VibrationBlock, WatchRule,
 };
+use crate::vibration::BLOCK_US;
 
 /// The settle's last stretch that seeds the dwell's medians.
 pub const SEED_US: i64 = 2_000_000;
@@ -103,6 +125,10 @@ pub const SOUND_MICROPHONES: usize = 2;
 
 /// A sound block's length.
 pub const SOUND_BLOCK_US: i64 = 50_000;
+
+/// **How long an axis's level must run above its band to fire `watch_vibration`**: 0.5 s, ten
+/// blocks, so that one wild sample, which raises one block, never fires it.
+pub const VIBRATION_HOLD_US: i64 = 500_000;
 
 /// **The status line's nearest rule**: `watch_rule` and `watch_percent`, its excursion in % of
 /// its band.
@@ -130,7 +156,7 @@ enum Stage {
 enum Sides {
     /// Thrust, power, speed: a fall or a rise.
     Both,
-    /// Sound: a rise only.
+    /// Sound and vibration: a rise only.
     Above,
 }
 
@@ -250,9 +276,10 @@ impl Series {
         self.largest_share = None;
     }
 
-    /// **Thrust and power**: against the running median, a band of `percent` of it and at least
-    /// `floor`, in the sample's own unit -- power's `watch_power_floor_w`, none for thrust. The
-    /// sample joins the values after it is judged.
+    /// **Thrust, power and vibration**: against the running median, a band of `percent` of it
+    /// and at least `floor`, in the sample's own unit -- thrust's `watch_thrust_floor_g`, power's
+    /// `watch_power_floor_w`, vibration's `watch_vibration_floor_g` in mg -- outside it on the
+    /// sides the series guards. The sample joins the values after it is judged.
     fn judge_relative(
         &mut self,
         scratch: &mut Vec<f64>,
@@ -275,10 +302,15 @@ impl Series {
         let own_band = wider(percent * median.abs() / 100.0, floor);
         let band = wider(own_band, robust_floor(deviation));
         let difference = value - median;
+        // Both ways, a sample is outside past the edge on either side; upwards only, above it.
+        let outside = match self.sides {
+            Sides::Both => difference.abs() > band,
+            Sides::Above => difference > band,
+        };
         Some(Judged {
             share: difference / band,
             excursion: difference * 100.0 / median.abs(),
-            outside: difference.abs() > band,
+            outside,
         })
     }
 
@@ -358,6 +390,17 @@ impl Series {
         }
     }
 
+    /// **A run outside the band broken by a gap**: the sample at `time_us` more than one and a half
+    /// spans after the latest, so that the time between counts for nothing.
+    fn broken_by_gap(&mut self, time_us: i64, covers_us: i64) {
+        if let Some(latest_us) = self.latest_us {
+            if time_us - latest_us > covers_us + covers_us / 2 {
+                self.outside_samples = 0;
+                self.outside_since_us = None;
+            }
+        }
+    }
+
     /// **How long the run outside the band has lasted**, to the latest sample; `None` inside it.
     fn outside_for_us(&self) -> Option<i64> {
         match (self.outside_since_us, self.latest_us) {
@@ -373,6 +416,8 @@ impl Series {
             excursion: judged.excursion as f32,
             over_us: time_us - self.last_inside_us,
             time_us,
+            // The vibration rule names its axis itself, once it knows which fired.
+            axis: None,
         }
     }
 
@@ -491,6 +536,8 @@ pub struct Watch {
     /// One per position, in [`Position::ALL`]'s order.
     sound: [Series; 3],
     speed: Series,
+    /// One per axis, in [`Axis::ALL`]'s order.
+    vibration: [Series; 3],
     /// Where the medians are worked, kept between samples.
     scratch: Vec<f64>,
 }
@@ -513,6 +560,11 @@ impl Watch {
                 Series::new(Sides::Above),
             ],
             speed: Series::new(Sides::Both),
+            vibration: [
+                Series::new(Sides::Above),
+                Series::new(Sides::Above),
+                Series::new(Sides::Above),
+            ],
             scratch: Vec::new(),
         }
     }
@@ -540,6 +592,9 @@ impl Watch {
             series.forget();
         }
         self.speed.forget();
+        for series in &mut self.vibration {
+            series.forget();
+        }
         self.speed_reference_rpm = None;
         self.stage = Stage::Seeding { since_us: now_us };
     }
@@ -553,6 +608,9 @@ impl Watch {
             series.start_watching(now_us);
         }
         self.speed.start_watching(now_us);
+        for series in &mut self.vibration {
+            series.start_watching(now_us);
+        }
         // At the throttle ceiling the speed never reaches its set point; compared with it, the
         // dwell would stop the run where two unsettled points should only turn the leg.
         self.speed_reference_rpm = if settled {
@@ -580,6 +638,9 @@ impl Watch {
             series.give_back();
         }
         self.speed.give_back();
+        for series in &mut self.vibration {
+            series.give_back();
+        }
         // `Vec::new()` holds no memory: putting it in the old one's place drops the old, and its
         // buffer goes back to the heap.
         self.scratch = Vec::new();
@@ -608,12 +669,12 @@ impl Watch {
             Stage::Armed { since_us } if time_us < since_us => None,
             Stage::Armed { .. } => {
                 let percent = self.parameters.watch_thrust_percent as f64;
+                let floor_g = self.parameters.watch_thrust_floor_g as f64;
                 // `self.thrust` and `self.scratch` are two fields of `self`, so the method may
                 // borrow one mutably as its receiver and the other as its argument.
-                // Thrust has no floor: 0 g leaves its percentage alone.
-                let judged = self
-                    .thrust
-                    .judge_relative(&mut self.scratch, thrust_g, percent, 0.0);
+                let judged =
+                    self.thrust
+                        .judge_relative(&mut self.scratch, thrust_g, percent, floor_g);
                 let fired = self
                     .thrust
                     .counted(WatchRule::Thrust, judged, time_us, THRUST_SAMPLES);
@@ -720,6 +781,59 @@ impl Watch {
         }
     }
 
+    /// **A vibration block**, each axis's 50 ms level in mg: `Some` when `watch_vibration` fires,
+    /// on the first axis, in x, y, z order, whose level has run above its band for 0.5 s.
+    pub fn vibration(&mut self, block: &VibrationBlock) -> Option<Fired> {
+        if !self.vibration_on() {
+            return None;
+        }
+        match self.stage {
+            Stage::Idle | Stage::Fired => None,
+            Stage::Seeding { since_us } => {
+                for axis in Axis::ALL {
+                    let level_mg = block.levels_mg[axis.index()] as f64;
+                    self.vibration[axis.index()].seed(since_us, block.time_us, level_mg);
+                }
+                None
+            }
+            Stage::Armed { since_us } if block.time_us < since_us => None,
+            Stage::Armed { .. } => {
+                let percent = self.parameters.watch_vibration_percent as f64;
+                // The floor in g, the levels in mg.
+                let floor_mg = self.parameters.watch_vibration_floor_g as f64 * 1000.0;
+                let mut fired = None;
+                // Every axis is judged and noted, so that each one's largest excursion is kept,
+                // even after another has fired in this block.
+                for axis in Axis::ALL {
+                    let series = &mut self.vibration[axis.index()];
+                    let level_mg = block.levels_mg[axis.index()] as f64;
+                    let judged =
+                        match series.judge_relative(&mut self.scratch, level_mg, percent, floor_mg)
+                        {
+                            Some(judged) => judged,
+                            None => continue,
+                        };
+                    // A block missing -- the stream begun again, a block of fewer than two
+                    // samples, or the main loop away longer than the blocks kept -- breaks the
+                    // run: the hold counts only blocks seen, so that one wild sample on each side
+                    // of a gap is never 0.5 s.
+                    series.broken_by_gap(block.time_us, BLOCK_US);
+                    series.note(block.time_us, &judged, BLOCK_US);
+                    let held = match series.outside_for_us() {
+                        Some(lasted_us) => lasted_us >= VIBRATION_HOLD_US,
+                        None => false,
+                    };
+                    if held && fired.is_none() {
+                        let mut found = series.fired(WatchRule::Vibration, &judged, block.time_us);
+                        found.axis = Some(axis);
+                        fired = Some(found);
+                    }
+                }
+                self.fire(fired)
+            }
+        }
+    }
+
     /// Each rule's largest excursion so far in the dwell, as a share of its band.
     pub fn excursions(&self) -> Excursions {
         Excursions {
@@ -727,6 +841,7 @@ impl Watch {
             power: narrow(self.power.largest()),
             sound: narrow(self.highest_sound(Series::largest)),
             speed: narrow(self.speed.largest()),
+            vibration: narrow(self.highest_vibration(Series::largest)),
         }
     }
 
@@ -747,7 +862,7 @@ impl Watch {
                 None => continue,
             };
             let nearness = match rule {
-                WatchRule::Sound => wider(share, 0.0),
+                WatchRule::Sound | WatchRule::Vibration => wider(share, 0.0),
                 WatchRule::Thrust | WatchRule::Power | WatchRule::Speed => share.abs(),
             };
             match nearest {
@@ -791,6 +906,10 @@ impl Watch {
 
     fn speed_on(&self) -> bool {
         self.parameters.watch_speed_percent > 0.0
+    }
+
+    fn vibration_on(&self) -> bool {
+        self.parameters.watch_vibration_percent > 0.0
     }
 
     /// **Whether enough microphones hold above their bands at `now_us`**: two, or every one kept
@@ -838,6 +957,22 @@ impl Watch {
         highest
     }
 
+    /// **The highest share among the three axes**, by `share_of`, as [`Watch::highest_sound`].
+    fn highest_vibration(&self, share_of: fn(&Series) -> Option<f64>) -> Option<f64> {
+        let mut highest: Option<f64> = None;
+        for series in &self.vibration {
+            let share = match share_of(series) {
+                Some(share) => share,
+                None => continue,
+            };
+            highest = match highest {
+                Some(best) if best >= share => Some(best),
+                _ => Some(share),
+            };
+        }
+        highest
+    }
+
     /// A rule's latest share; `None` for a rule that is off or has judged nothing yet.
     fn share_now(&self, rule: WatchRule) -> Option<f64> {
         match rule {
@@ -845,6 +980,7 @@ impl Watch {
             WatchRule::Power => self.power.latest(),
             WatchRule::Sound => self.highest_sound(Series::latest),
             WatchRule::Speed => self.speed.latest(),
+            WatchRule::Vibration => self.highest_vibration(Series::latest),
         }
     }
 }
@@ -858,7 +994,7 @@ fn narrow(share: Option<f64>) -> Option<f32> {
 }
 
 /// **The `stop` line's value for a rule that fired**: the signed excursion, in % or in dB for
-/// sound.
+/// sound; the vibration rule's axis is the banner's, not the value's.
 ///
 /// To a tenth, the sign always written: `-48.0` for a 48 % fall of thrust, `+10.4` for a level
 /// 10.4 dB over its median. The `+` in a format asks for the sign of a positive number too.

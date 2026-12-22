@@ -166,6 +166,12 @@ function setupTests() {
   check("setup: a value sent: trimmed, '-' for empty, a decimal comma in a number only",
     [draftValue("top_rpm", " 14000 "), draftValue("mass_g", "3,02"), draftValue("name", "  "), draftValue("description", " Two blades, PLA "), draftValue("name", "a,b")],
     ["14000", "3.02", "-", "Two blades, PLA", "a,b"]);
+  check("setup: the vibration's three sent for the experiment, a decimal comma as a point, empty as -",
+    [setCommand("watch_vibration_percent", draftValue("watch_vibration_percent", " 150,5 ")).line,
+     setCommand("watch_vibration_floor_g", draftValue("watch_vibration_floor_g", "0,5")).line,
+     setCommand("vibration_limit_g", draftValue("vibration_limit_g", "15,5")).line,
+     setCommand("vibration_limit_g", draftValue("vibration_limit_g", "")).line],
+    ["experiment set watch_vibration_percent=150.5", "experiment set watch_vibration_floor_g=0.5", "experiment set vibration_limit_g=15.5", "experiment set vibration_limit_g=-"]);
   check("setup: the zero at the top's turn sent as the tick box says, yes or no",
     [setCommand("top_turn_zero", draftValue("top_turn_zero", "no")).line, setCommand("top_turn_zero", draftValue("top_turn_zero", "yes")).line],
     ["experiment set top_turn_zero=no", "experiment set top_turn_zero=yes"]);
@@ -325,6 +331,7 @@ function runTests() {
   check("run: a phase in words, an unknown one as it is", [phaseWords("save"), phaseWords("coast"), phaseWords("-")], ["saving the last dwell", "coast", "-"]);
   check("run: flags split at commas, '-' for none", [flagList("watch_armed,above_9v"), flagList("-"), flagList("unsettled;aborted")], [["watch_armed", "above_9v"], [], ["unsettled", "aborted"]]);
   check("run: flags in words, the dry run left to its mark, an unknown one as it is", flagWords(["dry_run", "link_drop", "new_flag"]), ["this page missed some status lines", "new_flag"]);
+  check("run: the vibration rule named as the others are", watchWords("watch_vibration", "75"), "vibration, 75 % of its band");
   check("run: the watch's rule and share; power in W; the table's rounding",
     [watchWords("watch_power", "18"), watchWords("watch_sound", "-"), watchWords("-", "-"), powerWords(3019), powerWords(null), fixed(23.904, 2), fixed(3.01944, 2), fixed(71.204, 1), fixed(null, 1)],
     ["power, 18 % of its band", "sound", "-", "3.02 W", "-", "23.90", "3.02", "71.2", "-"]);

@@ -3,7 +3,8 @@
 # propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 
 """Each room sensor's own reading in the analyzer, and each made the room's by the board: points.csv's
-last columns, set side by side with the room's, on experiments tools/fake_experiment.py makes.
+columns after the watch's (the vibration rule's column follows them from firmware 0.6), set side by
+side with the room's, on experiments tools/fake_experiment.py makes.
 
     python3 -B -m unittest tools/test_room_sensors.py         # from the repository's root
     uv run python -B -m unittest tools/test_room_sensors.py   # through uv, on any system
@@ -70,8 +71,12 @@ CORRECTED_HEADER = ("| Sensor | Its own (°C) | Its offset (°C) | Made the room
 def quiet_setup(**changes):
     """**The fake's default setup with one microphone**, which keeps the files small, **as firmware 0.4
     wrote it**, without the parts made the room's, and `changes`: the classes of firmware 0.5's
-    columns ask for them with `corrected_columns=True`."""
-    return dataclasses.replace(fake_experiment.Setup(microphones=("bottom",), corrected_columns=False), **changes)
+    columns ask for them with `corrected_columns=True`. Without the vibration's watch and ceiling
+    either, whose `watch_vibration` column firmware 0.6 appends after the parts made the room's, so
+    that the room sensors' columns are points.csv's last here, as firmware 0.4 and 0.5 wrote them
+    (test_analyze.py's `VibrationLimits` reads a folder with it)."""
+    return dataclasses.replace(fake_experiment.Setup(microphones=("bottom",), corrected_columns=False,
+                                                     vibration_limits=False), **changes)
 
 
 def read_text(path):
@@ -124,6 +129,26 @@ def column_values(points, name):
         cell = row[position] if position < len(row) else ""
         values.append(float(cell) if cell != "" else None)
     return values
+
+
+def assert_in_turn(test, header, names, last=False):
+    """**`names` in a CSV header one after another, in their order**, the first found by its name
+    wherever the header has it: columns appended in turn, each run after the one before; with
+    `last`, the header's last columns too."""
+    start = header.index(names[0])
+    test.assertEqual(tuple(header[start:start + len(names)]), tuple(names), header)
+    if last:
+        test.assertEqual(start + len(names), len(header), header)
+
+
+def cells_named(header, row, names):
+    """**A row's cells under the columns `names`**, each found by its name in `header`, never by its
+    place, so that a column appended later moves nothing read here; a row cut short reads empty."""
+    cells = []
+    for name in names:
+        position = header.index(name)
+        cells.append(row[position] if position < len(row) else "")
+    return cells
 
 
 def present(values):
@@ -291,13 +316,16 @@ class WithTheColumns(Temporary):
 
     def test_the_analyzers_points_csv_carries_them_last(self):
         rows = csv_rows(os.path.join(self.out, "points.csv"))
-        # The parts' own, then each made the room's, empty for a folder from firmware 0.4.
-        self.assertEqual(tuple(rows[0][-10:-5]), air.ROOM_SENSOR_COLUMNS)
-        self.assertEqual(tuple(rows[0][-5:]), air.ROOM_CORRECTED_COLUMNS)
+        header = rows[0]
+        # The parts' own, then each made the room's, then the watch's vibration column alone, which
+        # firmware 0.6 appended after them: each found by its name, in its turn, right after the
+        # room's air and the wake's columns, which were the last before them, and last of all.
+        assert_in_turn(self, header, analyze.AIR_AND_WAKE_COLUMNS[-1:] + air.ROOM_SENSOR_COLUMNS
+                       + air.ROOM_CORRECTED_COLUMNS + analyze.APPENDED_UNCHECKED_COLUMNS, last=True)
+        # Each made the room's empty for a folder from firmware 0.4, and the vibration's with them.
+        later = air.ROOM_CORRECTED_COLUMNS + analyze.APPENDED_UNCHECKED_COLUMNS
         for row in rows[1:]:
-            self.assertEqual(row[-5:], [""] * 5)
-        # After the room's air and the wake's columns, which were the last before them.
-        self.assertEqual(rows[0][-11], analyze.AIR_AND_WAKE_COLUMNS[-1])
+            self.assertEqual(cells_named(header, row, later), [""] * len(later))
         for name in air.ROOM_SENSOR_COLUMNS:
             own = column_values(self.points, name)
             written = [float(row[rows[0].index(name)]) for row in rows[1:]]
@@ -395,11 +423,14 @@ class BeforeTheColumns(Temporary):
                 self.assertEqual(values[name], "", name)
         room = column_values(self.points, "room_temperature_c")
         self.assertEqual(float(values["room_temperature_low_c"]), min(room))
-        # The analyzer's points.csv: the parts' own, then each made the room's, all empty here.
+        # The analyzer's points.csv: the parts' own, then each made the room's, then the watch's
+        # vibration column, all empty here, in a folder from before all three.
         points = csv_rows(os.path.join(self.out, "points.csv"))
-        self.assertEqual(tuple(points[0][-10:]), air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS)
+        header = points[0]
+        appended = air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS + analyze.APPENDED_UNCHECKED_COLUMNS
+        assert_in_turn(self, header, appended, last=True)
         for row in points[1:]:
-            self.assertEqual(row[-10:], [""] * 10)
+            self.assertEqual(cells_named(header, row, appended), [""] * len(appended))
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         member = document["experiments"][0]["room_sensor_readings"]
@@ -822,7 +853,12 @@ class MadeTheRooms(Temporary):
 
     def test_the_analyzers_points_csv_carries_them_last(self):
         rows = csv_rows(os.path.join(self.out, "points.csv"))
-        self.assertEqual(tuple(rows[0][-5:]), air.ROOM_CORRECTED_COLUMNS)
+        # After the parts' own, and before the watch's vibration column alone, which firmware 0.6
+        # appended after them and a folder from 0.5 leaves empty: each found by its name.
+        assert_in_turn(self, rows[0], air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS
+                       + analyze.APPENDED_UNCHECKED_COLUMNS, last=True)
+        for row in rows[1:]:
+            self.assertEqual(cells_named(rows[0], row, analyze.APPENDED_UNCHECKED_COLUMNS), [""])
         for name in air.ROOM_CORRECTED_COLUMNS:
             made = column_values(self.points, name)
             written = [float(row[rows[0].index(name)]) if row[rows[0].index(name)] else None for row in rows[1:]]

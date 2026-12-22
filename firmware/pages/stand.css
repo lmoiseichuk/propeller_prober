@@ -295,7 +295,7 @@ p.rehearsal { margin: 0 0 0.5rem; }
 .field-message { margin: 0; font-size: 0.875rem; }
 .form-grid .check-row, .confirm .check-row { display: flex; gap: 0.5rem; align-items: center; }
 #view-setup input[type="checkbox"], #view-experiments input[type="checkbox"], #view-run input[type="checkbox"] { width: 1.5rem; height: 1.5rem; min-height: 0; margin: 0; }
-#setup-findings h3, #setup-conditions h3 { margin: 0.75rem 0 0.25rem; font-size: 1rem; }
+#setup-findings h3, #setup-conditions h3, #setup-vibration h3 { margin: 0.75rem 0 0.25rem; font-size: 1rem; }
 /* The base's conditions beside today's: a warned row in a warning's tint, and named so in its last
    cell, so that the mark does not rest on colour alone. */
 .conditions { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

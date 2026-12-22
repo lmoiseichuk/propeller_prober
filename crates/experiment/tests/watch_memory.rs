@@ -2,9 +2,10 @@
 //!
 //! **What the watch holds, and for how long** (src/watch.rs; protocol.md, "The watch"): through a
 //! point the watch keeps every sample of its dwell for the running medians -- the cell's ten a
-//! second, the INA226's about fifteen, each microphone's twenty 50 ms levels and twenty speeds --
-//! with the settle's last 2 s before them, and a buffer to work the medians in: some 13 KB for a
-//! 10 s dwell with three microphones, three times that for 30 s. On the board that is internal RAM,
+//! second, the INA226's about fifteen, each microphone's twenty 50 ms levels, twenty speeds and
+//! each vibration axis's twenty 50 ms levels -- with the settle's last 2 s before them, and a
+//! buffer to work the medians in: some 20 KB for a 10 s dwell with three microphones and three
+//! axes, under three times that for 30 s. On the board that is internal RAM,
 //! which the Wi-Fi and the end of the run's report share (firmware/src/report.rs), and the
 //! sequence holds its watch until the run's files are closed. **Once the dwell is disarmed nothing
 //! reads those samples again** -- the excursions are kept as numbers, and the next settle forgets
@@ -21,7 +22,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use experiment::watch::Watch;
-use experiment::{Kind, Position, RunParameters, SoundBlock, SpeedSample};
+use experiment::{Kind, Position, RunParameters, SoundBlock, SpeedSample, VibrationBlock};
 
 // --- the allocator that counts --------------------------------------------------------------------
 
@@ -103,6 +104,7 @@ const TARGET_RPM: f32 = 8000.0;
 const THRUST_G: f64 = 23.9;
 const POWER_W: f64 = 3.02;
 const LEVEL_DB: f32 = 70.0;
+const VIBRATION_MG: [f32; 3] = [1_400.0, 5_300.0, 1_000.0];
 
 /// **Every source's samples from `first_us` to `last_us`**, at its own rate, steady: none fires.
 fn feed(watch: &mut Watch, first_us: i64, last_us: i64) {
@@ -132,6 +134,11 @@ fn feed(watch: &mut Watch, first_us: i64, last_us: i64) {
             weight: 50,
         };
         assert_eq!(watch.speed(&sample), None);
+        let block = VibrationBlock {
+            time_us: line_us,
+            levels_mg: VIBRATION_MG,
+        };
+        assert_eq!(watch.vibration(&block), None);
         line_us += LINE_PERIOD_US;
     }
 }
@@ -169,7 +176,7 @@ fn held_through_points(parameters: &RunParameters, kind: Kind, dwell_s: i64) -> 
 fn the_watch_gives_its_samples_back_when_the_dwell_ends() {
     let parameters = fixtures::calibrated();
     // A propeller's point, every rule on: the default 10 s dwell, then the longest, 30 s.
-    for (dwell_s, most_while_dwelling) in [(10, 16 * 1024), (30, 48 * 1024)] {
+    for (dwell_s, most_while_dwelling) in [(10, 24 * 1024), (30, 64 * 1024)] {
         let (peak, kept) = held_through_points(&parameters, Kind::Propeller, dwell_s);
         eprintln!("a propeller's {dwell_s} s dwell: {peak} bytes at most, {kept} kept after it");
         assert!(

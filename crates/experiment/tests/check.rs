@@ -12,7 +12,7 @@ mod fixtures;
 
 use experiment::check::{self, BaseConditions, Board, Checked, Conditions, Level, ThrustLimits};
 use experiment::json::{self, Json};
-use experiment::{draft, plan, Kind, Position, RunParameters, Setup};
+use experiment::{draft, plan, Kind, Position, RunParameters, Setup, VibrationLimits};
 
 /// A day, in milliseconds.
 const DAY_MS: i64 = 86_400_000;
@@ -60,7 +60,7 @@ fn a_good_bench() -> Board {
 /// **A baseline's draft**, as `experiment new kind=baseline` makes it, on a bench with nothing on
 /// the motor.
 fn a_baseline() -> Setup {
-    draft::new(Kind::Baseline, 10, None)
+    draft::new(Kind::Baseline, 10, VibrationLimits::default(), None)
 }
 
 /// A bench with nothing on the motor, for a baseline.

@@ -105,7 +105,7 @@ pub const AHT20_TEMPERATURE_OFFSET: &str = "calibration.aht20_temperature_offset
 /// `counts_per_gram`, `empty_counts` and `moving_mass_g`, or a boot would load
 /// the calibration and then wipe it. [`Config::apply`] goes through this list
 /// in order, whatever order the file has.
-pub const KEPT: [&str; 32] = [
+pub const KEPT: [&str; 36] = [
     "pole_pairs",
     "shunt_milliohm",
     "throttle_margin",
@@ -132,12 +132,16 @@ pub const KEPT: [&str; 32] = [
     "dwell_s",
     "microphones",
     "watch_thrust_percent",
+    "watch_thrust_floor_g",
     "watch_power_percent",
     "watch_power_floor_w",
     "watch_sound_db",
     "watch_sound_ms",
     "watch_speed_percent",
     "watch_speed_ms",
+    "watch_vibration_percent",
+    "watch_vibration_floor_g",
+    "vibration_limit_g",
 ];
 
 /// `kv_source` until a baseline measures kv (protocol.md, the Readings row).

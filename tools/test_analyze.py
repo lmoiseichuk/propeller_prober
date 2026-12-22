@@ -92,6 +92,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 import analyze  # noqa: E402  (this folder's, loaded after the path is set)
 import fake_experiment  # noqa: E402
+from analyzer import vibration  # noqa: E402
 from matplotlib import image as matplotlib_image  # noqa: E402  (after analyze has chosen Agg)
 
 #: The window the tests change a number in: sweep 1's up leg, its second point.
@@ -8094,11 +8095,14 @@ class Wake(Temporary):
     def test_points_and_experiments_csv_gain_their_air_and_wake_columns(self):
         experiment, outcome = self.by_id[self.made.id]
         header, rows = csv_rows(self.out, "points.csv")
-        # The room sensors' own readings come after these, then each made the room's, last
-        # (test_room_sensors.py).
+        # The room sensors' own readings come after these, then each made the room's
+        # (test_room_sensors.py), and the watch's vibration column, appended after them, last.
         own = len(analyze.air.ROOM_SENSOR_COLUMNS) + len(analyze.air.ROOM_CORRECTED_COLUMNS)
-        self.assertEqual(header[-own:], list(analyze.air.ROOM_SENSOR_COLUMNS + analyze.air.ROOM_CORRECTED_COLUMNS))
-        self.assertEqual(header[-own - len(analyze.AIR_AND_WAKE_COLUMNS):-own],
+        appended = len(analyze.APPENDED_UNCHECKED_COLUMNS)
+        self.assertEqual(header[-appended:], list(analyze.APPENDED_UNCHECKED_COLUMNS))
+        self.assertEqual(header[-own - appended:-appended],
+                         list(analyze.air.ROOM_SENSOR_COLUMNS + analyze.air.ROOM_CORRECTED_COLUMNS))
+        self.assertEqual(header[-own - appended - len(analyze.AIR_AND_WAKE_COLUMNS):-own - appended],
                          ["air_pressure_pa", "air_temperature_c", "air_humidity_percent", "density_kg_m3",
                           "density_from", "wake_bound", "average_loading_pa", "local_loading_ratio"])
         written = [row for row in rows if row["experiment"] == self.made.id]
@@ -11604,6 +11608,210 @@ class BringUp(Temporary):
         self.assertNotIn("Loose recordings", report_of(out))
         with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
             self.assertIsNone(json.load(file)["bringup"])
+
+
+class VibrationLimits(Temporary):
+    """**The vibration's watch and ceiling, the thrust rule's floor and the run's stops** (doc/
+    analysis.md, "The analyzer"; tools/analyzer/vibration.py): config.json's own `vibration`, its
+    kept `watch_thrust_floor_g`, and each of its `stops` among the report's facts, a reason the
+    analyzer does not know shown as the board wrote it and never an error; points.csv's
+    `watch_vibration` column taken, and a folder without it as an earlier firmware's; and the
+    section on vibration, each dwell's levels against the ceiling with the watch's share."""
+
+    def made_with(self, name, *options):
+        """A fake experiment made by the fake's command line with `options`, one microphone: its
+        folder."""
+        place = os.path.join(self.folder, name)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(fake_experiment.main([place, "--microphones", "bottom", *options]), 0)
+        return os.path.join(place, "2026-12-06_1510_p08a")
+
+    def reported(self, folder, name):
+        """The analyzer run on `folder`: its exit status and report.md."""
+        out = os.path.join(self.folder, f"{name}_out")
+        status, _ = run_main([folder, "--out", out])
+        return status, report_of(out)
+
+    def test_a_run_the_watch_s_vibration_rule_stopped(self):
+        folder = self.made_with("watch", "--stopped-by", "watch_vibration", "--vibration")
+        status, report = self.reported(folder, "watch")
+        self.assertEqual(status, 0)
+        self.assertIn("- **Stops:** the watch's vibration rule, `+140.0` % (sweep 1, up leg, point 5)", report)
+        self.assertIn("Stopped by the watch: vibration y rose 140 % in 0.5 s at 7,000 RPM, sweep 1, up leg, point 5. "
+                      "Unplug the charger to inspect the propeller.", report)
+        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
+        self.assertIn("| `sweep 1, up leg, point 5 (7000 RPM)` |", section)
+        row = [line for line in section.splitlines() if "point 5 (7000 RPM)" in line][0]
+        self.assertTrue(row.endswith("| 1.400 |"), row)
+
+    def test_a_run_the_vibration_ceiling_stopped(self):
+        folder = self.made_with("ceiling", "--stopped-by", "vibration_high", "--vibration")
+        status, report = self.reported(folder, "ceiling")
+        self.assertEqual(status, 0)
+        self.assertIn("- **Stops:** the vibration ceiling: the y axis at 11.42 g RMS over 0.5 s, above its 11 g, at "
+                      "7,000 RPM (sweep 1, up leg, point 5)", report)
+        with open(os.path.join(folder, "config.json"), encoding="utf-8") as file:
+            stops = json.load(file)["stops"]
+        self.assertEqual([(stop["reason"], stop["value"]) for stop in stops], [("vibration_high", "y:11.42:11:7000")])
+        # The levels from the files, each dwell's highest against the 11 g ceiling.
+        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
+        self.assertIn("| x (g) | y (g) | z (g) | Highest, % of the ceiling | Watch (share) |", section)
+        self.assertRegex(section, r"\| [0-9]+ % \(x\) \|")
+
+    def test_a_stop_the_analyzer_does_not_know_is_shown_never_an_error(self):
+        folder = self.copy_of(fake_experiment.make_experiment(os.path.join(self.folder, "unknown_made"),
+                                                              quiet_setup(stopped_by="vibration_high")), "unknown")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["stops"].append({"time_us": 1, "reason": "a_new_limit", "value": "7|7", "sweep": None, "attempt": None,
+                                "leg": None, "point": None, "inspected_us": None})
+        config["stops"].append("not a stop")
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file, indent=2)
+        status, report = self.reported(folder, "unknown")
+        self.assertEqual(status, 0)
+        self.assertIn("; `a_new_limit`, a reason this analyzer does not know, value `7|7` (outside a sweep); an item "
+                      "that is not a stop", report)
+
+    def test_the_settings_among_the_facts_and_a_firmware_before_them(self):
+        folder = self.made_with("settings")
+        status, report = self.reported(folder, "settings")
+        self.assertEqual(status, 0)
+        self.assertIn("- **Thrust's floor:** 0.1 g (`watch_thrust_floor_g`)", report)
+        self.assertIn("- **Vibration's watch and ceiling:** the watch stops a dwell when an axis's 50 ms level runs "
+                      "over 100 % above its median, and at least 1 g above it, for 0.5 s; the ceiling stops the motor "
+                      "wherever it turns at 11 g RMS over 0.5 s on any axis (the experiment's own", report)
+        self.assertNotIn("- **Stops:**", report)
+        # Both off, set so for the experiment.
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["vibration"].update(watch_vibration_percent=0, vibration_limit_g=0)
+        config["parameters"]["watch_thrust_floor_g"] = 0
+        with open(path, "w", newline="\n", encoding="utf-8") as file:
+            json.dump(config, file, indent=2)
+        status, report = self.reported(folder, "settings_off")
+        self.assertEqual(status, 0)
+        self.assertIn("the watch's rule off (`watch_vibration_percent` 0); the ceiling off (`vibration_limit_g` 0)",
+                      report)
+        self.assertIn("- **Thrust's floor:** 0 g: the thrust rule's band its percentage alone", report)
+        # An earlier firmware's folder: no member, no kept parameters, no column, and no problem.
+        earlier = self.made_with("earlier", "--no-vibration-limits", "--vibration")
+        with open(os.path.join(earlier, "points.csv"), encoding="utf-8") as file:
+            self.assertNotIn("watch_vibration", file.readline())
+        status, report = self.reported(earlier, "earlier")
+        self.assertEqual(status, 0)
+        self.assertIn("- **Vibration's watch and ceiling:** neither: config.json has no `vibration` member", report)
+        self.assertIn("- **Thrust's floor:** none in config.json", report)
+        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
+        rows = [line for line in section.splitlines() if line.startswith("| `")]
+        self.assertEqual(len(rows), 9)
+        self.assertTrue(all(line.endswith("| – |") for line in rows), section)
+
+    def test_the_column_is_taken_and_never_checked(self):
+        folder = self.made_with("column", "--vibration")
+        analysis = analyze.analyze([folder])
+        experiment, outcome = analysis.experiments[0]
+        self.assertEqual(experiment.problems, [])
+        self.assertEqual(outcome["verdict"], "passed")
+        dwell = [row for row in experiment.rows if row.kind == "dwell"][0]
+        self.assertEqual(dwell.unchecked_columns["watch_vibration"], 0.2)
+
+    def test_the_analyzer_s_points_csv_appends_the_column_last(self):
+        # The watch's vibration column comes after each room sensor's reading made the room's in the
+        # analyzer's points.csv too, so that every column before keeps its place for a reader that
+        # counts them.
+        folder = self.made_with("appended", "--stopped-by", "watch_vibration", "--vibration")
+        out = os.path.join(self.folder, "appended_out")
+        status, _ = run_main([folder, "--out", out])
+        self.assertEqual(status, 0)
+        with open(os.path.join(out, "points.csv"), newline="", encoding="utf-8") as file:
+            rows = list(csv.reader(file))
+        header = rows[0]
+        self.assertEqual(header[-1], vibration.WATCH_COLUMN)
+        self.assertEqual(header.index("zero_line"), header.index("watch_speed") + 1)
+        self.assertEqual(header.count(vibration.WATCH_COLUMN), 1)
+        stopped = [row for row in rows[1:] if row[header.index("flags")].startswith("aborted")]
+        self.assertEqual([row[-1] for row in stopped], ["1.4"])
+
+    def test_the_section_marks_a_dwell_near_the_ceiling_and_never_divides_by_an_off_one(self):
+        writers = vibration.Writers(table=analyze.table_markdown, literal=analyze.literal, shown=analyze.shown)
+        found = {"watch_vibration_percent": 100.0, "watch_vibration_floor_g": 1.0, "vibration_limit_g": 11.0}
+        # 10.0 g is 91 % of the 11 g ceiling, near; 9.8 g is 89 %, not.
+        dwells = [vibration.Dwell("near", (1000.0, 10000.0, 2000.0), 0.5),
+                  vibration.Dwell("under", (1000.0, 9800.0, 2000.0), 0.5)]
+        section = vibration.markdown(dwells, found, writers)
+        self.assertIn("| 91 % (y) near | 0.500 |", section)
+        self.assertIn("| 89 % (y) | 0.500 |", section)
+        # 9.85 g is 89.55 %, shown as 90 %: near is judged on the number shown, so it is marked.
+        rounded = [vibration.Dwell("rounded", (1000.0, 9850.0, 2000.0), 0.5)]
+        self.assertIn("| 90 % (y) near | 0.500 |", vibration.markdown(rounded, found, writers))
+        # A dwell with a sample at ±16 g: its levels and its share bounds, marked ≥.
+        clipped = [vibration.Dwell("clipped", (1000.0, 11030.0, 2000.0), 0.5, clipped=True)]
+        self.assertIn("| ≥ 1.00 | ≥ 11.03 | ≥ 2.00 | ≥ 100 % (y) near | 0.500 |",
+                      vibration.markdown(clipped, found, writers))
+        # The ceiling off: a dash in its column, never a division by zero.
+        section = vibration.markdown(dwells, dict(found, vibration_limit_g=0.0), writers)
+        self.assertIn("| 10.00 | 2.00 | – | 0.500 |", section)
+        # No dwell with a level, no sensor: the sentence alone, no table and no limits.
+        section = vibration.markdown([vibration.Dwell("silent", (None, None, None), None)], found, writers)
+        self.assertIn("No dwell has a vibration level", section)
+        self.assertNotIn("| Dwell |", section)
+        self.assertNotIn("ceiling", section)
+        # A text where config.json should hold a number is no setting.
+        self.assertEqual(vibration.settings({"vibration": {"watch_vibration_percent": "100", "watch_vibration_floor_g": 1,
+                                                           "vibration_limit_g": True}}),
+                         {"watch_vibration_percent": None, "watch_vibration_floor_g": 1.0, "vibration_limit_g": None})
+
+    def test_the_thrust_floor_is_none_in_a_baseline(self):
+        # The thrust rule is off in a baseline, nothing lifting: its floor is said so, whatever
+        # config.json keeps, and a propeller's is the kept value.
+        parameters = {"watch_thrust_floor_g": 0.1}
+        self.assertEqual(vibration.thrust_floor_words(parameters, "baseline"),
+                         "none: the thrust rule is off in a baseline")
+        self.assertTrue(vibration.thrust_floor_words(parameters, "propeller").startswith("0.1 g"))
+        folder = self.made_with("baseline", "--kind", "baseline")
+        status, report = self.reported(folder, "baseline")
+        self.assertEqual(status, 0)
+        self.assertIn("- **Thrust's floor:** none: the thrust rule is off in a baseline", report)
+
+    def test_a_full_scale_warning_inside_a_dwell_marks_its_levels(self):
+        # The board's warning for a sample at ±16 g, at the third dwell's middle: that dwell's levels
+        # are bounds, marked ≥ in the section, and no other dwell's.
+        folder = self.made_with("clipped", "--vibration")
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        third = [row for row in experiment.rows if row.kind == "dwell"][2]
+        middle = (third.start_us + third.end_us) // 2
+        with open(os.path.join(folder, "events.csv"), "a", newline="", encoding="utf-8") as file:
+            csv.writer(file, lineterminator="\n").writerow(
+                [middle, "", "warning", f"warning time_us={middle} code=vibration_full_scale text=a sample at ±16 g"])
+        status, report = self.reported(folder, "clipped")
+        self.assertEqual(status, 0)
+        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
+        marked = [line for line in section.splitlines() if line.startswith("| `") and "≥" in line]
+        self.assertEqual(len(marked), 1, section)
+        self.assertIn(third.label, marked[0])
+
+    def test_each_stop_in_its_words(self):
+        literal = analyze.literal
+        stop = {"reason": "power_high", "value": "41.2", "sweep": 2, "attempt": 2, "leg": "down", "point": 3}
+        self.assertEqual(vibration.stop_words(stop, literal),
+                         "the hard power limit, `41.2` W (sweep 2, attempt 2, down leg, point 3)")
+        self.assertEqual(vibration.stop_words({"reason": "client", "value": "usb"}, literal),
+                         "a client's stop, `usb` (outside a sweep)")
+        self.assertEqual(vibration.stop_words({"reason": "vibration_high", "value": "z:16.00:15.5:-"}, literal),
+                         "the vibration ceiling: the z axis at 16.00 g RMS over 0.5 s, above its 15.5 g (outside a sweep)")
+        self.assertEqual(vibration.stop_words({"reason": "vibration_high", "value": "loud"}, literal),
+                         "the vibration ceiling: value `loud` (outside a sweep)")
+        for value in ("y:1:1", "w:1:1:1", "y:a:1:1", "y:1:1:x", "y:nan:1:1"):
+            self.assertIsNone(vibration.ceiling_value(value), value)
+        self.assertEqual(vibration.ceiling_value("x:1.5:11:2200"), ("x", 1.5, 11.0, 2200.0))
+        # Every reason the board's stop line may carry, the crate's StopReason's words, is known.
+        for reason in ("overspeed", "force_limit", "esc_silent", "ina226_silent", "no_rotation", "supply_high",
+                       "supply_low", "current_high", "power_high", "vibration_high", "heartbeat", "watch_thrust",
+                       "watch_power", "watch_sound", "watch_speed", "watch_vibration", "trip", "client"):
+            self.assertIn(reason, vibration.REASONS)
 
 
 def fake_experiment_samples(folder, name):

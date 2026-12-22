@@ -30,7 +30,8 @@
 //! | [`turning`] | the range rule, the power rule's soft limit (also from `f64` numbers, as config.json's text gives them), two unsettled points | The range rule; The supply |
 //! | [`speed_loop`] | the speed loop that motor.rs runs: its spin-up from rest -- three attempts, each from zero throttle, the first toward the lower of the lowest steady speed and the target, each next a step higher, the band and the 0.1 s that hand the motor to the loop with no bump, an attempt failed when AM32 gives it up or after 2 s, the warnings' words -- then the ramps and the PI, held at 252 or below after a spin-up until AM32 has forgotten its blind steps, and when the integral may grow; the decision of motor.rs's zero-reply rule, which waits for a spin-up's whole ladder | States; Limits, `no_rotation`; Parameters |
 //! | [`supply`] | the supply from the voltage the INA226 measures: the stand's range and an arming's limits from the voltage at rest, its speed cap and throttle ceiling, the charger's current from its table, the settings as the trigger's guide and a voltage's label, the watch on the trigger's switches that puts their map on the screen, and the guard that ends an experiment when the supply moves from its voltage | The supply; The screen |
-//! | [`watch`] | the four rules of the watch: medians, bands, excursions | The watch |
+//! | [`watch`] | the five rules of the watch: medians, bands, excursions | The watch |
+//! | [`vibration`] | the vibration sensor's samples in 50 ms blocks, each axis's level for the watch, and the ceiling's level over 0.5 s with its loudest block left out, so that one wild sample cannot stop a run; the ceiling's judgement and its stop's value | The watch; Limits |
 //! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
 //! | [`sequence`] | the run's step machine: observations in, orders out | An experiment; Steps; A stop; After a stop or a reset; The supply |
 //! | [`plant`] | a simulated motor, for the tests and the dry run | (the dry run, proposed beside it) |
@@ -92,6 +93,7 @@ pub mod strength;
 pub mod supply;
 pub mod turning;
 pub mod types;
+pub mod vibration;
 pub mod watch;
 pub mod window;
 

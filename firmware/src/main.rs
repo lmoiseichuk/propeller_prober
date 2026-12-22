@@ -32,7 +32,8 @@
 //!   every name answered with the stand's address, the captive portal;
 //! - **the tower's bus's thread** ([`tower`]): the SDP810 and the QMI8658C
 //!   on I2C1, between the DShot line's and the microphones', where it makes
-//!   that bus;
+//!   that bus, and the vibration's 50 ms blocks, which the watch's vibration
+//!   rule and the main loop's vibration ceiling read;
 //! - **the load cell's thread** ([`cell`]): the HX711.
 //!
 //! **One core.** The P4 runs on its first core alone (sdkconfig.defaults,

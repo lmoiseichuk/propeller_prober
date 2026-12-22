@@ -17,7 +17,7 @@ the stable toolchain.
 | Group | Source files | Test files |
 |---|---|---|
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
-| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs, src/speed_loop.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/watch_memory.rs, tests/window.rs, tests/supply.rs, tests/speed_loop.rs |
+| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/vibration.rs, src/window.rs, src/supply.rs, src/speed_loop.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/watch_memory.rs, tests/vibration.rs, tests/window.rs, tests/supply.rs, tests/speed_loop.rs |
 | C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
 | D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/axes.rs, src/air.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/axes.rs, tests/air.rs, tests/banner.rs |
 | E, the report | src/points_csv.rs, src/results.rs; examples/results.rs | tests/points_csv.rs, tests/results.rs, tests/results_memory.rs, tests/whole_run.rs |
@@ -60,7 +60,7 @@ corrected against protocol.md; its name and type stay.
   (`Flags::line_words`); points.csv's by `;`, empty for none (`Flags::words(";")`).
 - **Orders of fields** are protocol.md's: the telemetry record's fields are the line's keys in its
   order; `Means` follows points.csv's columns; `Position::ALL` is top, plane, bottom;
-  `WatchRule::ALL` thrust, power, sound, speed.
+  `WatchRule::ALL` thrust, power, sound, speed, vibration; `Axis::ALL` x, y, z.
 - **Megabytes** are 1,000,000 bytes, as protocol.md's figures are.
 - **"The example"** is protocol.md's 100 mm example; tests/fixtures/mod.rs has it as
   `the_100_mm_example()`, with `calibrated()`, protocol.md's defaults plus `pole_pairs` 7 and a
@@ -155,11 +155,12 @@ Each has `ALL` (every value, in protocol.md's order), `word(self) -> &'static st
 | `Kind` | `propeller`, `baseline` | An experiment |
 | `Direction` | `normal`, `reversed` | Steps, 1. Arm |
 | `Position` | `top`, `plane`, `bottom`; also `index(self) -> usize`, 0 to 2 | config.json, `microphone_buses` |
+| `Axis` | `x`, `y`, `z`, the stand's; also `index(self) -> usize`, 0 to 2 | Vibration; the vibration rule's and the ceiling's axis |
 | `MotorState` | `idle`, `arming`, `armed`, `run`, `stopped`; `Default` is `Idle` | States; the telemetry line's `state` |
 | `ExperimentState` | `idle`, `running`, `waiting`, `done`, `ended`; `Default` is `Idle` | the `experiment_state` reading |
 | `ConfigState` | `running`, `done`, `ended`, `interrupted` | config.json's `state` |
-| `WatchRule` | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed` | The watch |
-| `StopReason` | `overspeed`, `force_limit`, `esc_silent`, `ina226_silent`, `no_rotation`, `supply_high`, `supply_low`, `current_high`, `power_high`, `heartbeat`, `Watch(WatchRule)`, `trip`, `client`; also `needs_inspection(self) -> bool`, false only for `client` and `heartbeat` | Limits; After a stop |
+| `WatchRule` | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed`, `watch_vibration` | The watch |
+| `StopReason` | `overspeed`, `force_limit`, `esc_silent`, `ina226_silent`, `no_rotation`, `supply_high`, `supply_low`, `current_high`, `power_high`, `vibration_high`, `heartbeat`, `Watch(WatchRule)`, `trip`, `client`; also `needs_inspection(self) -> bool`, false only for `client` and `heartbeat` | Limits; After a stop |
 | `EventKind` | `start`, `silence`, `sweep`, `point`, `turn`, `range`, `power`, `zero_drift`, `inspected`, `retry`, `done`, `ended`, `interrupted`, `stopped` | Other lines, `event` (`stopped` proposed: it carries the banner); `silence` for both silences, the second's text `the silence after the sweeps, <dwell_s> s` |
 | `EventsRowKind` | `command`, `reply`, `boot`, `stop`, `warning`, `event`, `note`, `clock`, `client`, `card` | events.csv's `kind` |
 | `RowKind` | `silence`, `zero_before`, `dwell`, `zero_turn`, `zero_after`, `silence_after`; also `is_zero(self) -> bool` | points.csv's `kind`, as `WindowKind::word` prints it and points_csv.rs reads it back |
@@ -219,6 +220,7 @@ columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, printed to 0.1
 |---|---|---|
 | `SpeedSample` | `time_us`, `rpm: f32`, `weight: u32` | the speed the rules use: a record's electrical RPM ÷ `pole_pairs` weighted by its good replies, or the plant's in a dry run |
 | `SoundBlock` | `position`, `time_us`, `level_db: f32` | a microphone's 50 ms A-weighted level, before its offset, for the sound rule |
+| `VibrationBlock` | `time_us` (the block's end), `levels_mg: [f32; 3]` | each axis's RMS less its mean over a 50 ms block, in the stand's axes, for the vibration rule (src/vibration.rs makes it) |
 | `RoomRead` | `time_us`, `pressure_pa`, `temperature_c`, `humidity_percent`, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c`, `sht45_room_temperature_c`, `sht45_room_humidity_percent`, `bmp280_room_temperature_c` (each `Option<f32>`) | a once-a-second read of the room's air: the room's temperature the SHT45's made the room's with its offset, else the BMP280's with its own, the humidity the SHT45's alone; each part's own beside them, before any offset, and each made the room's with its own offset |
 | `Aht20Read` | `time_us`, `temperature_c`, `humidity_percent`, `room_temperature_c`, `room_humidity_percent` (`f32`) | one AHT20 measurement in a run, every 2 s, with the moment it was read: its own reading and the same made the room's with its offset, never the room's |
 | `SoundLevel` | `position`, `level_db: Option<f32>` (`None`: zeros, a silent microphone), `dropped_frames: u32` | one microphone's recording of a window, before its offset |
@@ -231,9 +233,10 @@ columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, printed to 0.1
 |---|---|
 | `PointNumbers` | `start_rpm`, `top_rpm`, `step_up_rpm`, `step_down_rpm` (`f32`), `down_offset_rpm: Option<f32>` (`None`: the down step) |
 | `Propeller` | `id: String` (`propeller=`), `diameter_mm: Option<f32>`, `blades: Option<u32>`, `mass_g: Option<f32>`, `material: String`, `layer_strength_mpa: Option<f32>`, `density_g_cm3: Option<f32>` |
-| `Setup` | `kind`, `direction: Direction`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `top_turn_zero: bool`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool` |
+| `Setup` | `kind`, `direction: Direction`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `top_turn_zero: bool`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool`, `vibration: VibrationLimits` |
+| `VibrationLimits` | `watch_percent`, `watch_floor_g`, `limit_g` (`f32`): the experiment's own watch on vibration and its ceiling, the draft's `watch_vibration_percent`, `watch_vibration_floor_g`, `vibration_limit_g`; `Default` 100, 1, 11 |
 | `Microphone` | `position`, `offset_db: f32`: a position recorded and its swap-test offset |
-| `RunParameters` | the parameters' own names: `pole_pairs: Option<u32>`, `shunt_milliohm`, `throttle_margin`, `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms: u32`, `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` (`Option<f32>`), `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w`, `charger_current_ma: u32`, `telemetry_period_ms: u32`, `kv`, `microphones: Vec<Microphone>`, `watch_thrust_percent`, `watch_power_percent`, `watch_power_floor_w`, `watch_sound_db`, `watch_sound_ms: u32`, `watch_speed_percent`, `watch_speed_ms: u32` |
+| `RunParameters` | the parameters' own names: `pole_pairs: Option<u32>`, `shunt_milliohm`, `throttle_margin`, `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms: u32`, `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` (`Option<f32>`), `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w`, `charger_current_ma: u32`, `telemetry_period_ms: u32`, `kv`, `microphones: Vec<Microphone>`, `watch_thrust_percent`, `watch_thrust_floor_g`, `watch_power_percent`, `watch_power_floor_w`, `watch_sound_db`, `watch_sound_ms: u32`, `watch_speed_percent`, `watch_speed_ms: u32`, `watch_vibration_percent`, `watch_vibration_floor_g` (the last two the kept parameters' as copied, which the sequence replaces with its setup's own; the ceiling is not here: the firmware hands the motor the setup's at the arming) |
 
 `RunParameters::default()` is protocol.md's table (pole pairs and calibration unset, the three
 microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_period_us()` and
@@ -254,8 +257,8 @@ microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_per
 | `Means` | `samples: u32`, then each `Option<f64>` in points.csv's order: `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba`, `wake_pa`, `wake_deviation_pa`, `vibration_x_mg`, `vibration_y_mg`, `vibration_z_mg`, `vibration_rate_hz`, `vibration_lost: Option<u32>`, `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, `esc_temperature_c`, then, after the watch's columns, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c`, `aht20_temperature_c`, `aht20_humidity_percent`, then each made the room's, `sht45_room_temperature_c`, `sht45_room_humidity_percent`, `bmp280_room_temperature_c`, `aht20_room_temperature_c`, `aht20_room_humidity_percent`; `Default` | a window's means |
 | `RoomNoise` | `position`, `before_dba`, `after_dba`, `floor_dba`, `change_db` (`f64`), `changed: bool` | one microphone's room over a run: its level in each silence less its offset, the floor their energy mean, after less before, and more than 3 dB apart |
 | `ZeroReading` | `cell_mean`, `current_a`, `wake_pa` (`Option<f64>`); `from_means(&Means)` | the last zero, which later windows are reckoned from as their rows are written, the silence after's from the zero after |
-| `Excursions` | `thrust`, `power`, `sound`, `speed` (`Option<f32>`) | each rule's largest excursion at a point, signed, as a share of its band: 1.0 is the edge |
-| `Fired` | `rule`, `excursion: f32` (signed %, or dB for sound: the stop's value), `over_us: i64` (from the last sample inside the band), `time_us` | a rule of the watch that fired |
+| `Excursions` | `thrust`, `power`, `sound`, `speed`, `vibration` (`Option<f32>`) | each rule's largest excursion at a point, signed, as a share of its band: 1.0 is the edge |
+| `Fired` | `rule`, `excursion: f32` (signed %, or dB for sound: the stop's value), `over_us: i64` (from the last sample inside the band), `time_us`, `axis: Option<Axis>` (the vibration rule's) | a rule of the watch that fired |
 
 ### Rows and lines
 
@@ -278,7 +281,7 @@ Option<Refusal>` (in the pass after an ordered speed was refused; never in a dry
 `speed: Option<SpeedSample>`; `motor: MotorSeen`; `recordings: Option<RecordingsBack>` (in the
 pass the last came back); `buffers_home: bool` (the last save done and every buffer back with its
 bus); `card_idle: bool` (no experiment card job outstanding); `card_failed: bool` (`warning
-card`); `screen_drawn: bool`; `sound_blocks: Vec<SoundBlock>`; `room: Option<RoomRead>`;
+card`); `screen_drawn: bool`; `sound_blocks: Vec<SoundBlock>`; `vibration_blocks: Vec<VibrationBlock>`; `room: Option<RoomRead>`;
 `aht20: Option<Aht20Read>` (a new AHT20 measurement, every 2 s in a run);
 `supply: Option<supply::Second>` (the supply's last second, its mean and its lowest, for the guard
 on the experiment's voltage). `Observed::at(now_us)` is a pass in which nothing happened: idle
@@ -363,11 +366,12 @@ Tests: PLA at 50, 75 and 100 mm: 29,706, 19,804 and 14,853 RPM, readme.md's 29,7
 
 | Item | Meaning |
 |---|---|
-| `SETTABLE: [&str; 23]` | every field `experiment set` takes, protocol.md's order -- the sweep's, `top_turn_zero` last among them -- then `dry_run`, `kind` and `direction` |
+| `SETTABLE: [&str; 26]` | every field `experiment set` takes, protocol.md's order -- the sweep's, `top_turn_zero` last among them, the vibration's three after the propeller's -- then `dry_run`, `kind` and `direction` |
 | `DWELL_S: RangeInclusive<u32> = 5..=30`, `SWEEPS = 1..=10`, `NAME_LONGEST = 40`, `LINE_LONGEST = 200` | the ranges |
+| `VIBRATION_PERCENT: RangeInclusive<f32> = 0.0..=1000.0`, `VIBRATION_FLOOR_G = 0.0..=16.0`, `VIBRATION_LIMIT_G = 0.0..=16.0` | the vibration's three ranges, the kept parameters' too |
 | `DRY_RUN_MARK: &str = "dry_"`, `fn has_dry_run_mark(&str) -> bool` | what a name may not begin with, in any case: a dry run's id carries it |
 | `struct SetOutcome { copy_points: bool }` | a `set` asked for the base's numbers: the firmware reads its config.json, then calls `copy_points` |
-| `fn new(Kind, dwell_s: u32, last: Option<&Setup>) -> Setup` | `experiment new` |
+| `fn new(Kind, dwell_s: u32, VibrationLimits, last: Option<&Setup>) -> Setup` | `experiment new`: the dwell and the vibration's three from the kept parameters |
 | `fn set(&mut Setup, &[(&str, &str)]) -> Result<SetOutcome, Refusal>` | `experiment set`, all or none, `bad_argument` |
 | `fn value(&Setup, field: &str) -> Option<String>` | a field as shown, `-` for none; a number as the shortest text that reads back as the same `f32`, never rounded |
 | `fn show(&Setup) -> Vec<String>` | `item draft <field>=<value>` lines |
@@ -443,14 +447,14 @@ at each setting's voltage, 11.25, 20.25, 27, 33.75 and 36 W, and its two forms a
 
 | Item | Meaning |
 |---|---|
-| `SEED_US: i64 = 2_000_000`, `ROBUST_FACTOR: f64 = 1.4826`, `BAND_DEVIATIONS: f64 = 6.0`, `SPEED_FLOOR_RPM: f32 = 150.0`, `THRUST_SAMPLES`, `POWER_RESULTS: u32 = 2`, `SOUND_MICROPHONES: usize = 2`, `SOUND_BLOCK_US: i64 = 50_000` | the rules' numbers |
+| `SEED_US: i64 = 2_000_000`, `ROBUST_FACTOR: f64 = 1.4826`, `BAND_DEVIATIONS: f64 = 6.0`, `SPEED_FLOOR_RPM: f32 = 150.0`, `THRUST_SAMPLES`, `POWER_RESULTS: u32 = 2`, `SOUND_MICROPHONES: usize = 2`, `SOUND_BLOCK_US: i64 = 50_000`, `VIBRATION_HOLD_US: i64 = 500_000` | the rules' numbers |
 | `struct Nearest { rule: WatchRule, percent: f32 }` | the status line's `watch_rule`, `watch_percent` |
 | `Watch::new(&RunParameters, Kind)` | thresholds and positions from the parameters; thrust off in a baseline |
 | `leave_out(Position)` | a microphone that read only zeros through the silence out |
 | `settling(now_us)` | a settle begins: samples now seed, the last 2 s kept |
 | `arm(now_us, set_point_rpm: f32, settled: bool)` | the dwell begins; `settled` false: speed against the seed's median, as at the throttle ceiling it never reaches its set point (proposed) |
 | `disarm() -> Excursions`, `armed() -> bool` | the dwell ends, the point's samples given back; `watch_armed` |
-| `thrust(time_us, f64)`, `power(time_us, f64)`, `sound(&SoundBlock)`, `speed(&SpeedSample)`, each `-> Option<Fired>` | the samples, seeding or watched |
+| `thrust(time_us, f64)`, `power(time_us, f64)`, `sound(&SoundBlock)`, `speed(&SpeedSample)`, `vibration(&VibrationBlock)`, each `-> Option<Fired>` | the samples, seeding or watched; the vibration rule's `Fired` names its axis |
 | `excursions() -> Excursions`, `nearest() -> Option<Nearest>` | the shares so far |
 | `fn stop_value(&Fired) -> String` | the stop line's value |
 | `fn median(&[f64]) -> Option<f64>`, `fn median_absolute_deviation(&[f64]) -> Option<f64>` | the statistics |
@@ -461,11 +465,38 @@ not; sound +10 dB for 200 ms at two of three microphones fires, at one of three 
 only one kept does; speed ±5 % and at least 150 RPM for 50 ms; power ±12 % and at least
 `watch_power_floor_w`, 1 W: +30 % at a baseline's 2 W passes, both the floor and the percentage
 must be passed, the band the larger of the two either side of 8.3 W, and a floor of 0 leaves the
-percentage alone; seeding from the settle's last 2 s;
+percentage alone; thrust ±15 % and at least `watch_thrust_floor_g`, 0.1 g: a dry run's noisiest
+dwell, replayed, passes its band with no floor and stays under a tenth of it at 0.1 g; vibration
++100 % and at least 1 g held 0.5 s fires naming its axis -- the first, x before y, when two hold
+together -- and 0.45 s, one wild block, two raised blocks across a gap, a block timed before the
+arming, a rise under the floor or a fall does not, a fall never the nearest rule; seeding from the
+settle's last 2 s;
 thrust off in a baseline; the excursion as a share of the band, and the nearest rule.
 tests/watch_memory.rs, with an allocator that counts: two points one after the other at the
-board's rates, a propeller's 10 s and 30 s dwells and a baseline's 10 s one, held under 16 KB and
-48 KB at most while they dwell, and nothing held once each is disarmed.
+board's rates, the vibration's blocks among them, a propeller's 10 s and 30 s dwells and a
+baseline's 10 s one, held under 24 KB and 64 KB at most while they dwell, and nothing held once
+each is disarmed.
+
+### src/vibration.rs (protocol.md, "The watch", "Limits")
+
+| Item | Meaning |
+|---|---|
+| `BLOCK_US: i64 = 50_000`, `WINDOW_BLOCKS: usize = 10`, `WINDOW_US: i64 = 500_000`, `MIN_BLOCK_SAMPLES: u32 = 2` | the blocks and the ceiling's window |
+| `fn rms_less_mean(samples: u64, sum: i64, square_sum: i64) -> Option<f64>` | the RMS less the mean in counts, exact in integers |
+| `struct WindowLevel { time_us, axis: Axis, level_mg: f32 }` | the ceiling's level at a block's end: the highest axis's over 0.5 s, its loudest block left out |
+| `struct Closed { block: Option<VibrationBlock>, window: Option<WindowLevel> }` | what a closed block gave |
+| `Blocks::new(counts_per_g: f32)`, `add(stand: [i16; 3], sample_us) -> Option<Closed>`, `forget()` | the tower's thread's blocks: no allocation |
+| `BLOCKS_KEPT: usize = 16`; `Published::new()` (a `const fn`; `Default`), `publish(Closed)`, `take(&mut seen: u64) -> Vec<VibrationBlock>`, `count() -> u64`, `window() -> Option<(u32, WindowLevel)>` | what the thread hands the main loop behind the firmware's lock: the newest blocks, each taken once, and the ceiling's level with its count |
+| `Ceiling::new()` (a `const fn`; `Default`), `experiment_limit_g: Option<f32>`, `limit_g(kept_limit_g) -> f32`, `judge(newest: Option<(u32, WindowLevel)>, running: bool, kept_limit_g) -> Option<(WindowLevel, f32)>` | motor.rs's side of the ceiling: the experiment's own from its arming to its disarming, else the kept one; each window judged once, only while the throttle turns the motor |
+| `fn above_ceiling(&WindowLevel, limit_g: f32) -> bool` | above the ceiling; 0 is off |
+| `fn stop_value(&WindowLevel, limit_g: f32, rpm: Option<f32>) -> String`, `fn read_stop_value(&str) -> Option<(Axis, f32, f32, Option<f32>)>` | `vibration_high`'s value, `y:11.42:11:5950`, and read back |
+
+Tests (tests/vibration.rs): the RMS less the mean exact; a steady sine gives its RMS in every block
+and every window; 0.5 s above the ceiling stops, a 0.1 s burst does not, 0 is off; one wild sample
+never raises the window's level, where all ten blocks would read 0.5 g; a gap of a block forgets the
+window; a block of one sample has no level; the stop's value written and read back; the published blocks
+taken once each, the newest sixteen after a long gap, the window counted; the motor's judgement,
+each window once and only while it runs, the experiment's own ceiling before the kept one.
 
 ### src/supply.rs (protocol.md, "The supply", "The screen", "After a stop or a reset")
 
@@ -716,7 +747,7 @@ The column orders are part of the interface.
 | Item | Meaning |
 |---|---|
 | `Telemetry::KEYS: [&str; 22]`, `line()`, `csv_header()`, `csv_row()` | the line, the header (the keys), the row (`-` empty) |
-| `PointsRow::COLUMNS: [&str; 46]`, `csv_header()`, `csv_row()` | points.csv; `attempt` after `sweep`; flags `;`; the means to six significant digits, the cell's mean count to 0.1 count; each room sensor's own reading after the watch's, then each made the room's last, to 0.01 |
+| `PointsRow::COLUMNS: [&str; 47]`, `csv_header()`, `csv_row()` | points.csv; `attempt` after `sweep`; flags `;`; the means to six significant digits, the cell's mean count to 0.1 count; each room sensor's own reading after the watch's, then each made the room's, to 0.01; the vibration rule's, `watch_vibration`, last |
 | `IndexRow::COLUMNS: [&str; 10]` (`file`, `sweep`, `attempt`, `leg`, `point`, `microphone`, `target_rpm`, `rpm`, `start_us`, `end_us`), `csv_header()`, `csv_row()` | index.csv |
 | `DwellLine::from_row(&PointsRow) -> Option<DwellLine>`, `line()` | the `dwell` line |
 | `EventsRow::COLUMNS: [&str; 4]`, `csv_header()`, `csv_row()`, `from_command(time_us, client, line)`, `from_board_line(emitted_us, client: Option<&str>, line)`, `boot(time_us, line)` | events.csv, which line becomes which row |
@@ -776,7 +807,7 @@ and `is_word`.
 | `TYPED: &str = "typed"` | `room_temperature_from` for a temperature typed at setup, which stands in only without either part |
 | `struct Resumption { time_us: i64, sweep: u32, attempt: u32, stops: u32, clock: Option<Clock> }` | one Retry by id: the new boot's moment, where the resumed run began as `Sequence::resumes_at` answers it -- (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run -- the stops recorded before it, the new boot's clock; a row belongs to the last resumption at or before its sweep and attempt, the silence counting as sweep 0, attempt 0, and the silence after as the sweep after the last, attempt 0; a stop to the boot its place in `stops` says |
 | `struct ExperimentMembers { id, setup, state: ConfigState, firmware, room_temperature_c, started, finished, clock: Option<Clock>, resumptions: Vec<Resumption>, supply, weighed_mass_g: Option<f64>, strength_limit_rpm, speed_cap_rpm, stops: Vec<StopRecord>, progress, sensors, microphones: Vec<Position>, room_noise: RoomNoiseRecord }` | an experiment's own members |
-| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_temperature_from` right after `room_temperature_c`, the sensor's name for a measured one, `TYPED` for a typed one, null with neither; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; six members a file written before them lacks read as it was: `direction` as `normal`, `room_temperature_from` as none, `supply.voltage_mv` as none, `sweep.top_turn_zero` as yes, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
+| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_temperature_from` right after `room_temperature_c`, the sensor's name for a measured one, `TYPED` for a typed one, null with neither; `vibration`, the setup's `VibrationLimits` under the draft's names, right after `sweep`, each held to the draft's range; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; seven members a file written before them lacks read as it was: `direction` as `normal`, `room_temperature_from` as none, `supply.voltage_mv` as none, `sweep.top_turn_zero` as yes, `vibration` as the watch's rule and the ceiling both off, its floor the default, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
 
 Tests: order kept, numbers kept as written, unknown members kept; the experiment's members written
 and read back, `resumptions`, `progress` and `room_noise` among them, a refused speed's stop as
@@ -784,7 +815,9 @@ and read back, `resumptions`, `progress` and `room_noise` among them, a refused 
 older file without it read as none and its setting standing in, one not a whole number named; an
 older file without `silence_after_kept` or `room_noise`; the levels kept to a thousandth; a wrong
 `silence_after_kept` or `room_noise` named; the room's temperature's part written beside it, the
-SHT45, the BMP280, `typed` and null, read back and written again as it was, a file without it none.
+SHT45, the BMP280, `typed` and null, read back and written again as it was, a file without it none;
+the vibration's three written and read back, a file without them both off, a value out of range or
+not a number named.
 
 ### src/members.rs (protocol.md, "config.json"; "Commands", `config`)
 

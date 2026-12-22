@@ -45,8 +45,8 @@ use experiment::{
     Aht20Read, ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen,
     MotorState, Observed, Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack,
     Refusal, RoomNoiseRecord, RoomRead, RunParameters, Save, Setup, SoundBlock, SoundLevel, Source,
-    SpeedSample, Stop, StopReason, StopRecord, Telemetry, VibrationSummary, WaitReason, WatchRule,
-    Window, WindowKind,
+    SpeedSample, Stop, StopReason, StopRecord, Telemetry, VibrationBlock, VibrationSummary,
+    WaitReason, WatchRule, Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -176,6 +176,9 @@ struct Bench {
     cell_shift_g: f64,
     /// A microphone that reads only zeros.
     silent: Vec<Position>,
+    /// **Each axis's vibration level times this**, x, y, z: 1 as the motor alone shakes the stand,
+    /// more for a propeller that loosens or cracks.
+    vibration_gain: [f64; 3],
     /// **An AHT20 that never answers**: no measurement reaches the run, as on a board without
     /// one, or one whose part stopped answering.
     aht20_silent: bool,
@@ -282,6 +285,7 @@ impl Bench {
             thrust_offset_g: 0.0,
             cell_shift_g: 0.0,
             silent: Vec::new(),
+            vibration_gain: [1.0; 3],
             aht20_silent: false,
             room_change_db: [0.0; 3],
             card_bytes_per_second: CARD_BYTES_PER_SECOND,
@@ -453,6 +457,22 @@ impl Bench {
                 });
             }
         }
+        // The vibration sensor's 50 ms blocks, one a line, each axis's level rising with the speed
+        // as the motor alone's did on the bench: y about 5 g at 20,000 RPM, x a quarter of it, z
+        // a fifth, over the still stand's 30 mg.
+        let mut vibration_blocks = Vec::new();
+        if line {
+            let y_mg = 30.0 + 5_000.0 * self.plant.speed_rpm() as f64 / 20_000.0;
+            let gain = self.vibration_gain;
+            vibration_blocks.push(VibrationBlock {
+                time_us: now_us,
+                levels_mg: [
+                    (gain[0] * y_mg / 4.0) as f32,
+                    (gain[1] * y_mg) as f32,
+                    (gain[2] * y_mg / 5.0) as f32,
+                ],
+            });
+        }
         let room = match self.crossed(SECOND_US) {
             true => Some(RoomRead {
                 time_us: now_us,
@@ -510,6 +530,7 @@ impl Bench {
             card_failed,
             screen_drawn,
             sound_blocks,
+            vibration_blocks,
             room,
             aht20,
             // The supply the records read, 9 V, steady: the guard on the run's 9 V stays quiet
@@ -1940,6 +1961,168 @@ fn a_stop_in_a_dwell_keeps_its_recording() {
             assert_eq!(stop.reason, StopReason::Watch(WatchRule::Thrust))
         }
         other => panic!("not a stop: {other:?}"),
+    }
+}
+
+/// **A propeller that shakes the stand twice as hard is stopped by the watch's vibration rule**,
+/// as any rule stops it (protocol.md, "The watch"): the motor alone's levels through point 6's
+/// settle, then y three times its level from 3 s into its dwell -- 2.03 g to 6.09 g at 8,000
+/// RPM, +200 % -- and 0.5 s later the stop `watch_vibration`, the banner naming the axis, the dwell
+/// kept and flagged `aborted` with its excursion past its band, and Retry asking for the
+/// inspection.
+#[test]
+fn the_vibration_rule_stops_a_run_as_the_watch_does() {
+    let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
+    let dwell = bench.run_into_dwell(Leg::Up, 6);
+    bench.run_for(3 * SECOND_US);
+    let rose_us = bench.now_us;
+    bench.vibration_gain = [1.0, 3.0, 1.0];
+    let stopped = bench.run_until(2 * SECOND_US, |bench| {
+        bench.sequence.state() == ExperimentState::Waiting
+    });
+    assert!(stopped, "the vibration rule did not fire");
+    // Ten blocks of 50 ms, the first in the pass after the rise.
+    assert!(
+        bench.now_us - rose_us >= 450_000,
+        "{}",
+        bench.now_us - rose_us
+    );
+    assert!(
+        bench.now_us - rose_us <= 560_000,
+        "{}",
+        bench.now_us - rose_us
+    );
+    let stops = bench.count(|order| match order {
+        Order::Stop {
+            reason: StopReason::Watch(WatchRule::Vibration),
+            value,
+        } => match value.parse::<f32>() {
+            Ok(excursion) => (excursion - 200.0).abs() < 2.0,
+            Err(_) => false,
+        },
+        _ => false,
+    });
+    assert_eq!(stops, 1);
+    let banner = bench.sequence.banner().expect("a banner while waiting");
+    assert!(
+        banner.starts_with("Stopped by the watch: vibration y rose 200 % in 0.5 s at 8,000 RPM"),
+        "{banner}"
+    );
+    assert!(banner.contains("sweep 1, up leg, point 6"), "{banner}");
+    assert!(banner.ends_with("Unplug the charger to inspect the propeller."));
+    bench.vibration_gain = [1.0; 3];
+    bench.run_for(12 * SECOND_US);
+    let mut aborted = Vec::new();
+    for row in bench.rows() {
+        if row.flags.contains(Flag::Aborted) {
+            aborted.push(row);
+        }
+    }
+    assert_eq!(aborted.len(), 1);
+    assert_eq!(aborted[0].window, dwell);
+    match aborted[0].watch.vibration {
+        Some(share) => assert!(share >= 1.0, "{share}"),
+        None => panic!("the vibration rule's excursion"),
+    }
+    match bench.sequence.retry(false, bench.now_us) {
+        Err(refusal) => assert_eq!(refusal.code, "inspection_needed"),
+        Ok(_) => panic!("a retry without the inspection"),
+    }
+}
+
+/// **The vibration's thresholds are the experiment's own**, its setup's, not the parameters the
+/// firmware copied: the same rise in a run whose setup turned the rule off (0 %) stops nothing,
+/// though the parameters handed over keep 100 %; and every row has no vibration excursion.
+#[test]
+fn the_vibration_rule_runs_with_the_setup_s_values() {
+    let mut setup = short_setup();
+    setup.vibration.watch_percent = 0.0;
+    let parameters = fixtures::calibrated();
+    assert_eq!(parameters.watch_vibration_percent, 100.0);
+    let mut bench = Bench::new(setup, parameters);
+    bench.run_into_dwell(Leg::Up, 2);
+    bench.vibration_gain = [3.0; 3];
+    bench.run_to_the_end();
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+    assert!(bench.sequence.stops().is_empty());
+    for row in bench.rows() {
+        assert_eq!(row.watch.vibration, None, "{:?}", row.window);
+    }
+}
+
+/// **The vibration rule's floor is the experiment's own too**: the setup's 5 g, not the 1 g of the
+/// parameters the firmware copied. The rise that stops a run at the defaults -- y three times its
+/// level from 3 s into point 6's dwell, 2.03 g to 6.09 g at 8,000 RPM, 4.06 g above its median --
+/// stays under the setup's floor: no stop, and the dwell's excursion 4.06 g of a 5 g band, where
+/// the parameters' floor would have made its band the median's 2.03 g and fired.
+#[test]
+fn the_vibration_rule_takes_the_setup_s_floor() {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.vibration.watch_floor_g = 5.0;
+    let parameters = fixtures::calibrated();
+    assert_eq!(parameters.watch_vibration_floor_g, 1.0);
+    let mut bench = Bench::new(setup, parameters);
+    let dwell = bench.run_into_dwell(Leg::Up, 6);
+    bench.run_for(3 * SECOND_US);
+    bench.vibration_gain = [1.0, 3.0, 1.0];
+    let stopped = bench.run_until(2 * SECOND_US, |bench| {
+        bench.sequence.state() == ExperimentState::Waiting
+    });
+    assert!(!stopped, "the vibration rule fired under the setup's floor");
+    bench.vibration_gain = [1.0; 3];
+    bench.run_for(12 * SECOND_US);
+    assert!(bench.sequence.stops().is_empty());
+    let mut found = None;
+    for row in bench.rows() {
+        if row.window == dwell {
+            found = Some(row);
+        }
+    }
+    let row = found.expect("point 6's row");
+    match row.watch.vibration {
+        // 4.06 g of 5 g, about 0.81: inside the band, where of the median's 2.03 g it is 2.
+        Some(share) => assert!(share > 0.7 && share < 0.9, "{share}"),
+        None => panic!("the vibration rule's excursion"),
+    }
+}
+
+/// **The vibration ceiling stops the run where the motor turns, a ramp too** (protocol.md,
+/// "Limits"): motor.rs's stop `vibration_high` on the way up to point 3 -- no dwell, the watch not
+/// armed -- reaches the run through the stops the motor counts, as the power limit's does: the
+/// run waits, its banner from the stop's value, the motor's speed in it and not the point's
+/// target, the stop kept in config.json's stops where it came, and Retry asks for the
+/// inspection.
+#[test]
+fn the_vibration_ceiling_stops_a_ramp_through_the_motor_s_stops() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    let ramping = bench.run_until(20 * 60 * SECOND_US, |bench| {
+        bench.sequence.phase() == Some(Phase::Ramp)
+            && bench.sequence.status(bench.now_us).point == Some(3)
+    });
+    assert!(ramping);
+    bench.motor_stop(StopReason::VibrationHigh, "y:11.42:11:4610");
+    bench.pass();
+    assert_eq!(bench.sequence.state(), ExperimentState::Waiting);
+    let banner = bench.sequence.banner().expect("a banner");
+    assert_eq!(
+        banner,
+        "Stopped by the vibration ceiling: the y axis at 11.42 g RMS over 0.5 s, above its 11 g, \
+         at 4,610 RPM, sweep 1, up leg, point 3. Unplug the charger to inspect the propeller."
+    );
+    let stops = bench.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    assert_eq!((stops[0].leg, stops[0].point), (Some(Leg::Up), Some(3)));
+    match &stops[0].why {
+        WaitReason::Stopped(stop) => {
+            assert_eq!(stop.reason, StopReason::VibrationHigh);
+            assert_eq!(stop.value, "y:11.42:11:4610");
+        }
+        other => panic!("not a stop: {other:?}"),
+    }
+    bench.run_for(2 * SECOND_US);
+    match bench.sequence.retry(false, bench.now_us) {
+        Err(refusal) => assert_eq!(refusal.code, "inspection_needed"),
+        Ok(_) => panic!("a retry without the inspection"),
     }
 }
 

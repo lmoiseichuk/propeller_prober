@@ -203,6 +203,44 @@ impl Position {
     }
 }
 
+/// **An axis of the stand** (protocol.md, "Vibration"): x, y or z, in the stand's axes, as
+/// points.csv's `vibration_x_mg` ... `vibration_z_mg` name them. The vibration rule of the watch
+/// and the vibration ceiling say which axis they fired on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+impl Axis {
+    /// All three, in points.csv's order.
+    pub const ALL: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
+
+    /// As the columns, the banner and the ceiling's stop print it: `x`, `y` or `z`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Axis::X => "x",
+            Axis::Y => "y",
+            Axis::Z => "z",
+        }
+    }
+
+    /// From that word; `None` for any other.
+    pub fn from_word(word: &str) -> Option<Axis> {
+        find(&Axis::ALL, word, Axis::word)
+    }
+
+    /// Its place in [`Axis::ALL`], 0 to 2, for an array kept per axis.
+    pub fn index(self) -> usize {
+        match self {
+            Axis::X => 0,
+            Axis::Y => 1,
+            Axis::Z => 2,
+        }
+    }
+}
+
 /// **The motor's state** as motor.rs keeps it and the telemetry line's `state` prints it
 /// (protocol.md, "States").
 ///
@@ -331,25 +369,29 @@ pub enum WatchRule {
     Power,
     Sound,
     Speed,
+    Vibration,
 }
 
 impl WatchRule {
-    /// All four, in protocol.md's order: points.csv's watch columns follow it.
-    pub const ALL: [WatchRule; 4] = [
+    /// All five, in protocol.md's order: points.csv's watch columns follow it, the vibration's
+    /// last, after the room sensors' columns, as it came after them.
+    pub const ALL: [WatchRule; 5] = [
         WatchRule::Thrust,
         WatchRule::Power,
         WatchRule::Sound,
         WatchRule::Speed,
+        WatchRule::Vibration,
     ];
 
     /// As the stop line, `trip rule=` and the status line's `watch_rule` print it:
-    /// `watch_thrust`, `watch_power`, `watch_sound` or `watch_speed`.
+    /// `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed` or `watch_vibration`.
     pub fn word(self) -> &'static str {
         match self {
             WatchRule::Thrust => "watch_thrust",
             WatchRule::Power => "watch_power",
             WatchRule::Sound => "watch_sound",
             WatchRule::Speed => "watch_speed",
+            WatchRule::Vibration => "watch_vibration",
         }
     }
 
@@ -375,6 +417,7 @@ pub enum StopReason {
     SupplyLow,
     CurrentHigh,
     PowerHigh,
+    VibrationHigh,
     Heartbeat,
     Watch(WatchRule),
     Trip,
@@ -383,7 +426,7 @@ pub enum StopReason {
 
 impl StopReason {
     /// Every reason, in protocol.md's table's order.
-    pub const ALL: [StopReason; 16] = [
+    pub const ALL: [StopReason; 18] = [
         StopReason::Overspeed,
         StopReason::ForceLimit,
         StopReason::EscSilent,
@@ -393,18 +436,20 @@ impl StopReason {
         StopReason::SupplyLow,
         StopReason::CurrentHigh,
         StopReason::PowerHigh,
+        StopReason::VibrationHigh,
         StopReason::Heartbeat,
         StopReason::Watch(WatchRule::Thrust),
         StopReason::Watch(WatchRule::Power),
         StopReason::Watch(WatchRule::Sound),
         StopReason::Watch(WatchRule::Speed),
+        StopReason::Watch(WatchRule::Vibration),
         StopReason::Trip,
         StopReason::Client,
     ];
 
     /// As the `stop` line prints it: `overspeed`, `force_limit`, `esc_silent`, `ina226_silent`,
-    /// `no_rotation`, `supply_high`, `supply_low`, `current_high`, `power_high`, `heartbeat`,
-    /// `watch_thrust` ... `watch_speed`, `trip`, `client`.
+    /// `no_rotation`, `supply_high`, `supply_low`, `current_high`, `power_high`,
+    /// `vibration_high`, `heartbeat`, `watch_thrust` ... `watch_vibration`, `trip`, `client`.
     pub fn word(self) -> &'static str {
         match self {
             StopReason::Overspeed => "overspeed",
@@ -416,6 +461,7 @@ impl StopReason {
             StopReason::SupplyLow => "supply_low",
             StopReason::CurrentHigh => "current_high",
             StopReason::PowerHigh => "power_high",
+            StopReason::VibrationHigh => "vibration_high",
             StopReason::Heartbeat => "heartbeat",
             StopReason::Watch(rule) => rule.word(),
             StopReason::Trip => "trip",
@@ -1029,6 +1075,18 @@ pub struct SoundBlock {
     pub level_db: f32,
 }
 
+/// **The vibration sensor's 50 ms block**, from the tower's thread, for the vibration rule of the
+/// watch (protocol.md, "The watch"): each axis's RMS less its mean over the block's samples, in
+/// the stand's axes, in mg -- points.csv's `vibration_x_mg` ... `vibration_z_mg` over 50 ms
+/// instead of a window (the crate's vibration.rs makes it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VibrationBlock {
+    /// When the block ended: its first sample's moment plus 50 ms.
+    pub time_us: i64,
+    /// x, y and z, in [`Axis::ALL`]'s order.
+    pub levels_mg: [f32; 3],
+}
+
 /// **One once-a-second read of the room's air**, with its time (protocol.md, "Analysis", The
 /// room's air): each `None` without its sensor. `temperature_c` and `humidity_percent` are the
 /// room's: the temperature the SHT45's made the room's with its offset while it answers, else the
@@ -1159,6 +1217,33 @@ pub struct Setup {
     /// **A dry run**, a rehearsal in which the motor never turns: the ESC armed at zero throttle
     /// only, the speed simulated by plant.rs, everything else recorded for real and marked.
     pub dry_run: bool,
+    /// **The vibration's watch and ceiling for this experiment**, `watch_vibration_percent`,
+    /// `watch_vibration_floor_g` and `vibration_limit_g`: a new draft's from the kept parameters
+    /// of the same names, as its dwell is from `dwell_s`, then set for it alone.
+    pub vibration: VibrationLimits,
+}
+
+/// **The vibration's three settings** (protocol.md, "The watch" and "Limits"), the draft's
+/// fields of the kept parameters' names: the watch's band, `watch_percent` of a block's running
+/// median and at least `watch_floor_g` above it, and the ceiling, `limit_g` of RMS over 0.5 s on
+/// any axis. A percentage or a ceiling of 0 turns its rule off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VibrationLimits {
+    pub watch_percent: f32,
+    pub watch_floor_g: f32,
+    pub limit_g: f32,
+}
+
+/// **protocol.md's defaults**: the band twice the median -- 100 % of it above it -- and at least
+/// 1 g above it, and the ceiling at 11 g. The measured levels they rest on are protocol.md's.
+impl Default for VibrationLimits {
+    fn default() -> VibrationLimits {
+        VibrationLimits {
+            watch_percent: 100.0,
+            watch_floor_g: 1.0,
+            limit_g: 11.0,
+        }
+    }
 }
 
 /// **A microphone recorded in the run**: its position, and its offset in dB from the swap test
@@ -1197,6 +1282,9 @@ pub struct RunParameters {
     /// The positions recorded, `microphones`, each with its offset.
     pub microphones: Vec<Microphone>,
     pub watch_thrust_percent: f32,
+    /// **The thrust rule's floor**, in g: an excursion must pass it as well as the percentage, so
+    /// that a dry run's thrust, the load cell's noise about 0 g, is not stopped on that noise.
+    pub watch_thrust_floor_g: f32,
     pub watch_power_percent: f32,
     /// **The power rule's floor**, in W: an excursion must pass it as well as the percentage, so
     /// that the motor alone's few watts are not stopped on the INA226's scatter.
@@ -1205,6 +1293,12 @@ pub struct RunParameters {
     pub watch_sound_ms: u32,
     pub watch_speed_percent: f32,
     pub watch_speed_ms: u32,
+    /// **The vibration rule's band**: the kept parameters' values as the firmware copies them,
+    /// which the sequence replaces with the experiment's own, its setup's [`VibrationLimits`],
+    /// before its watch reads them. The ceiling is not here: the motor judges it, and the
+    /// firmware hands it the setup's own at the arming (motor.rs), one path for it.
+    pub watch_vibration_percent: f32,
+    pub watch_vibration_floor_g: f32,
 }
 
 /// **protocol.md's defaults** ("Parameters"): `pole_pairs` and the calibration not set, the three
@@ -1240,12 +1334,15 @@ impl Default for RunParameters {
             kv: 2900.0,
             microphones,
             watch_thrust_percent: 15.0,
+            watch_thrust_floor_g: 0.1,
             watch_power_percent: 12.0,
             watch_power_floor_w: 1.0,
             watch_sound_db: 10.0,
             watch_sound_ms: 200,
             watch_speed_percent: 5.0,
             watch_speed_ms: 50,
+            watch_vibration_percent: 100.0,
+            watch_vibration_floor_g: 1.0,
         }
     }
 }
@@ -1436,7 +1533,8 @@ pub struct Means {
     pub aht20_humidity_percent: Option<f64>,
     /// **Each room sensor's reading made the room's** with its own offset from config.json, the
     /// means of the same reads: the SHT45's temperature and humidity, the BMP280's temperature, the
-    /// AHT20's temperature and humidity -- points.csv's last columns, after the parts' own.
+    /// AHT20's temperature and humidity -- points.csv's columns after the parts' own, the vibration
+    /// rule's `watch_vibration` after them.
     pub sht45_room_temperature_c: Option<f64>,
     pub sht45_room_humidity_percent: Option<f64>,
     pub bmp280_room_temperature_c: Option<f64>,
@@ -1515,14 +1613,17 @@ impl ZeroReading {
 }
 
 /// **Each rule's largest excursion at a point, signed, as a share of its band**: points.csv's
-/// `watch_thrust` ... `watch_speed` (protocol.md, "The CSV files"), the headroom bring-up reads.
-/// 1.0 is the band's edge, where the rule fires; `None` for a rule that was off or had no sample.
+/// `watch_thrust` ... `watch_vibration` (protocol.md, "The CSV files"), the headroom bring-up
+/// reads. 1.0 is the band's edge, where the rule fires; `None` for a rule that was off or had no
+/// sample.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Excursions {
     pub thrust: Option<f32>,
     pub power: Option<f32>,
     pub sound: Option<f32>,
     pub speed: Option<f32>,
+    /// The highest of the three axes', as sound's is the highest of the microphones'.
+    pub vibration: Option<f32>,
 }
 
 /// **A rule of the watch that fired** (protocol.md, "The watch"; "A stop").
@@ -1537,6 +1638,9 @@ pub struct Fired {
     pub over_us: i64,
     /// When it fired.
     pub time_us: i64,
+    /// The axis the vibration rule fired on, for the banner's "vibration y rose 140 %"; `None`
+    /// for every other rule.
+    pub axis: Option<Axis>,
 }
 
 // --- rows and lines ---------------------------------------------------------------------------
@@ -1668,6 +1772,8 @@ pub struct Observed {
     pub screen_drawn: bool,
     /// New 50 ms levels, per live microphone.
     pub sound_blocks: Vec<SoundBlock>,
+    /// The vibration sensor's new 50 ms blocks, each axis's level.
+    pub vibration_blocks: Vec<VibrationBlock>,
     /// A new once-a-second read of the room's air.
     pub room: Option<RoomRead>,
     /// A new AHT20 measurement, one every 2 s while the experiment runs.
@@ -1694,6 +1800,7 @@ impl Observed {
             card_failed: false,
             screen_drawn: true,
             sound_blocks: Vec::new(),
+            vibration_blocks: Vec::new(),
             room: None,
             aht20: None,
             supply: None,

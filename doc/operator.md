@@ -132,6 +132,51 @@ setup. Type the diameter it measures, not the one in the file's name. What it mo
 It ends with exit status 0 when the propeller can be spun as it is, 1 when something is to change,
 2 for a mistake in the command line.
 
+## Set the vibration's limits for a propeller
+
+The board stops a run on its own when the stand shakes too hard ([the watch and the
+limits](protocol.md#limits-the-watch-and-stops)), two ways, each a stop that asks for the
+propeller's inspection before Retry, its words on the run page and on the screen:
+
+- **The watch on vibration**, in each dwell: an axis's level over 50 ms more than twice its median
+  at that point, and at least 1 g above it, for half a second: a propeller loosening or cracking.
+  `watch_vibration_percent` is how far above the median, 100 % by default, and
+  `watch_vibration_floor_g` the least rise, 1 g, so that the motor alone's low speeds, 0.03 to
+  0.4 g, do not stop on a doubling of nothing.
+- **The vibration ceiling**, wherever the motor turns, between points too: any axis above
+  `vibration_limit_g`, 11 g RMS by default, over half a second.
+
+**What the stand has measured**, each axis's RMS: the motor alone from 0.03-0.18 g at 2,200 RPM to
+5.3-5.6 g on y at 18,700-19,250 RPM (x 1.4 g, z 1.0 g); the standard three-blade 100 mm propeller
+0.15 g at 2,200 RPM and 0.9 g at 5,200, then a resonance at 6,700 RPM going up, where y rose within
+the dwell from 3 g to 12 g over half a second, the dwell's whole window reading 9.9 g; 11.15 g over
+half a second coming down at 5,950 RPM; and, in an earlier run, 14.5 g over a whole dwell at
+9,700 RPM, its samples at the sensor's ±16 g, so the true levels were higher. It finished both runs
+without damage. **The defaults stop it** going up at 6,700 RPM, the ceiling and the watch both: the
+watch sees x rise fourfold within the dwell, as a loosening would. For a propeller that shakes like
+it, turn both off for its experiment, or raise them; a ceiling of 16 g is never reached, as no RMS
+the sensor reads can pass it, so it is the same as 0, and anything under about 15 g may stop this
+one. Every number here is a first guess from those runs, to be refined as more propellers are
+measured.
+
+**For one experiment**: the Set up page's step 4, *The vibration's watch and ceiling*, its three
+fields, each with its "?"; or on the console, after `experiment new`, as
+[the README](../README.md#from-the-command-line)'s standard propeller does:
+
+```
+experiment set vibration_limit_g=0 watch_vibration_percent=0
+```
+
+The experiment's config.json keeps what it ran with, in `vibration`, and Retry by id uses it.
+
+**As the defaults** every new experiment starts from: the Settings page, its parameters of the same
+names, then Save; or `set vibration_limit_g=12` and `save` on the console. A draft made before the
+change keeps its own; make a new one to take them.
+
+**The thrust's floor**, `watch_thrust_floor_g`, 0.1 g by default, is a default only: the watch on
+thrust needs a fall or a rise of 15 % and of 0.1 g at least, so that a dry run, whose thrust is the
+load cell's noise about 0 g, runs to its end.
+
 ## Get an experiment off the stand
 
 At the stand, with [the safety rules](readme.md#safety): run the experiment from the pages

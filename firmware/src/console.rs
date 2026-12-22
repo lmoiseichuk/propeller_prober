@@ -854,6 +854,8 @@ impl Stand {
                 heartbeat,
                 thrust: cell_thrust(&self.cell, cell_sample, cell_count, &self.parameters),
                 propeller_g: propeller_g(&self.cell, &self.parameters),
+                // The ceiling's newest 0.5 s, for the motor's vibration ceiling.
+                vibration: tower::ceiling_window(),
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
             // The supply's last second, its mean and its lowest: the switches' watch and an
@@ -4662,6 +4664,7 @@ fn current_inputs(stand: &Stand) -> Inputs {
         heartbeat: Heartbeat::Console { last_line_us: stand.console_line_us },
         thrust: cell_thrust(&stand.cell, shared.cell, shared.cell_count, &stand.parameters),
         propeller_g: propeller_g(&stand.cell, &stand.parameters),
+        vibration: tower::ceiling_window(),
     }
 }
 

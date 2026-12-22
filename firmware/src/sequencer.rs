@@ -441,6 +441,8 @@ struct Run {
     room_reads: u32,
     /// The AHT20's readings seen, to tell a new one, as the room's.
     aht20_reads: u32,
+    /// The vibration's 50 ms blocks seen, by the tower's count: only later ones go to the watch.
+    vibration_blocks_seen: u64,
     /// **Orders a command gave** -- Retry's, End's, `trip`'s -- carried out at the next pass's
     /// start, where the motor and the recorder are lent: a pass later, about a millisecond.
     deferred: Vec<Order>,
@@ -1068,8 +1070,8 @@ impl Sequencer {
     }
 
     /// **`experiment new kind=propeller|baseline`**: a new draft, every field at its default (the
-    /// crate's `draft::new`), the dwell from the parameter `dwell_s`. It replaces any draft there
-    /// was.
+    /// crate's `draft::new`), the dwell from the parameter `dwell_s` and the vibration's watch and
+    /// ceiling from the kept parameters of their names. It replaces any draft there was.
     fn new_draft(&mut self, arguments: &str, context: &Context) {
         if self.base_read.is_some() {
             refuse("new", "busy", "a set waits for its base's numbers from the card");
@@ -1103,7 +1105,7 @@ impl Sequencer {
         // protocol.md takes a new draft from the last setup too, the newest experiment's
         // config.json; reading it back is the base's milestone's, so every field starts at its
         // default here (`None`).
-        self.draft = Some(draft::new(kind, context.parameters.dwell_s, None));
+        self.draft = Some(draft::new(kind, context.parameters.dwell_s, context.parameters.vibration_limits(), None));
         // Such a draft names no base, so the conditions kept for the last one's go: a read still
         // under way answers no one, its channel dropped with them.
         self.base = None;
@@ -1819,6 +1821,7 @@ impl Run {
             redraw: false,
             room_reads: live.room.reads,
             aht20_reads: live.aht20_reads,
+            vibration_blocks_seen: tower::blocks_count(),
             deferred: Vec::new(),
             confirm_inspection,
             stops_seen: live.motor.stops(),
@@ -1993,6 +1996,9 @@ impl Run {
             // milestone: its sound rule hears nothing yet. Its power rule reads the records'
             // INA226 results, its speed rule the speed above.
             sound_blocks: Vec::new(),
+            // The vibration sensor's 50 ms blocks closed since the last pass, each axis's level
+            // in the stand's axes, from the tower's thread: the watch's vibration rule.
+            vibration_blocks: tower::take_blocks(&mut self.vibration_blocks_seen),
             room,
             aht20,
             // The supply's last second: the guard on the experiment's voltage reads it.
@@ -2076,9 +2082,12 @@ impl Run {
             Some(rest_mv) => live.config.charger_current_ma_at_rest(rest_mv),
             None => None,
         };
+        // The experiment's own vibration ceiling, its setup's, in force from this arming on: the
+        // motor's limits judge it in every phase, ramps included (motor.rs).
+        let vibration_limit_g = self.sequence.setup().vibration.limit_g;
         let armed = match self.dry_run {
-            true => live.motor.arm_zero_only(speed_cap_rpm, charger_current_ma, direction),
-            false => live.motor.arm_turning(speed_cap_rpm, charger_current_ma, direction),
+            true => live.motor.arm_zero_only(speed_cap_rpm, charger_current_ma, direction, vibration_limit_g),
+            false => live.motor.arm_turning(speed_cap_rpm, charger_current_ma, direction, vibration_limit_g),
         };
         if let Err((code, text)) = armed {
             self.arm_failed = Some(Refusal { code, text });
@@ -2856,12 +2865,17 @@ fn run_parameters(parameters: &Parameters, config: &Config) -> RunParameters {
         kv: parameters.kv,
         microphones,
         watch_thrust_percent: parameters.watch_thrust_percent,
+        watch_thrust_floor_g: parameters.watch_thrust_floor_g,
         watch_power_percent: parameters.watch_power_percent,
         watch_power_floor_w: parameters.watch_power_floor_w,
         watch_sound_db: parameters.watch_sound_db,
         watch_sound_ms: parameters.watch_sound_ms,
         watch_speed_percent: parameters.watch_speed_percent,
         watch_speed_ms: parameters.watch_speed_ms,
+        // The kept defaults: the run's step machine puts its setup's own over them. The ceiling
+        // goes to the motor at the arming instead, the setup's (`arm`).
+        watch_vibration_percent: parameters.watch_vibration_percent,
+        watch_vibration_floor_g: parameters.watch_vibration_floor_g,
     }
 }
 

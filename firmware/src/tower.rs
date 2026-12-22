@@ -71,6 +71,22 @@
 //! line, so that every line's `wake_pa` is the mean of the same number of
 //! reads, covering its period evenly.
 //!
+//! ## The blocks: the watch's levels and the ceiling's
+//!
+//! Every sample kept also goes, in the stand's axes, into the experiment
+//! crate's vibration.rs blocks ([`Blocks`]), which allocate nothing: each
+//! 50 ms block's level on each axis, for the watch's vibration rule, and the
+//! ceiling's level over the last 0.5 s, its loudest block left out on each
+//! axis, for motor.rs's `vibration_limit_g` (protocol.md, "The watch" and
+//! "Limits"). They are published as each block closes, after the sample that
+//! closed it, so straight after a burst, into fixed arrays under one lock
+//! ([`take_blocks`], [`ceiling_window`]). **Only kept samples go in**: a
+//! sample lost, overtaken or unread adds nothing, and the lost-sample
+//! counter's jumps of 256 when a poll's byte is misread are counts, never
+//! values; one wild sample, a corrupt byte of a burst, lands in one block,
+//! which the ceiling leaves out and the watch's 0.5 s outlasts (vibration.rs
+//! says why).
+//!
 //! ## The recording
 //!
 //! A [`Vibration`] handle, kept by the recorder as each microphone's is,
@@ -90,6 +106,9 @@ use esp_idf_svc::sys::EspError;
 // The sensor's axes in the stand's, the rule config.json's text is read by, and stand.md's set:
 // crates/experiment's axes.rs, where `cargo test` runs them on the desktop.
 use experiment::axes::{Axes, FIXED_AXES};
+// The 50 ms blocks and the ceiling's 0.5 s, crates/experiment's vibration.rs, tested there.
+use experiment::vibration::{Blocks, Closed, Published, WindowLevel};
+use experiment::VibrationBlock;
 
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
 use crate::drivers::bus::{self, Owner};
@@ -664,6 +683,39 @@ impl LineSums {
     }
 }
 
+// --- the vibration's blocks, for the watch and the ceiling ------------------------------
+
+/// **The blocks as the thread last closed them**, the experiment crate's [`Published`]: fixed
+/// arrays written in place, so that publishing allocates nothing.
+static PUBLISHED: Mutex<Published> = Mutex::new(Published::new());
+
+/// **A closed block published**, by the thread.
+fn publish_block(closed: Closed) {
+    locked(&PUBLISHED).publish(closed);
+}
+
+/// **The blocks closed since `seen`**, oldest first, at most the newest the crate keeps, and
+/// `seen` moved on to the newest: an experiment's watch takes them each pass (crate::sequencer).
+/// The lock is held only to copy them out: `Published` is `Copy`, a few hundred bytes, so `*`
+/// copies it and the guard, a temporary of the statement, unlocks at its `;`. The `Vec` is then
+/// made from the copy, so that no allocation happens under the lock the tower's thread takes
+/// after every burst.
+pub fn take_blocks(seen: &mut u64) -> Vec<VibrationBlock> {
+    let published = *locked(&PUBLISHED);
+    published.take(seen)
+}
+
+/// The blocks closed since boot, for a run to take only those after its start.
+pub fn blocks_count() -> u64 {
+    locked(&PUBLISHED).count()
+}
+
+/// **The ceiling's newest level and its count**, for motor.rs's `vibration_high`; `None` before
+/// ten blocks have run.
+pub fn ceiling_window() -> Option<(u32, WindowLevel)> {
+    locked(&PUBLISHED).window()
+}
+
 // --- what the thread tells the main loop --------------------------------------------
 
 /// **The tower as its thread last published it**, once a second, for the
@@ -990,6 +1042,7 @@ pub fn spawn<Controller: I2c>(
     drop(locked(&WARNINGS));
     drop(locked(&GRID));
     drop(locked(&AXES));
+    drop(locked(&PUBLISHED));
 
     let buffer = Block::allocate(file_bytes(CAPACITY_FRAMES));
     // Channels of one: one recording at a time goes out, and one comes back.
@@ -1160,6 +1213,8 @@ struct Tower {
     /// When the last transaction returned, for the gap before the next.
     last_return_us: i64,
     next_publish_us: i64,
+    /// **The 50 ms blocks and the ceiling's 0.5 s** of the samples kept, in the stand's axes.
+    blocks: Blocks,
 }
 
 impl Tower {
@@ -1201,6 +1256,7 @@ impl Tower {
             vibration_full_scale_us: i64::MIN / 2,
             last_return_us: now,
             next_publish_us: now + PUBLISH_US,
+            blocks: Blocks::new(qmi8658::COUNTS_PER_G),
         }
     }
 
@@ -1424,6 +1480,11 @@ impl Tower {
             warn("vibration_full_scale", "a sample at ±16 g: this window's vibration RMS is a bound".to_string());
         }
         let stand = self.axes.stand(axes);
+        // The sample into its block, in the stand's axes, at its own moment; a block it closed
+        // published for the watch and the ceiling.
+        if let Some(closed) = self.blocks.add(stand, sample_us) {
+            publish_block(closed);
+        }
         let lost_so_far = self.lost;
         let done = match self.recording.as_mut() {
             Some(recording) => recording.add(count, stand, sample_us, lost_so_far),
@@ -1628,6 +1689,8 @@ impl Tower {
             }
         };
         self.last_return_us = now_us();
+        // A stream begun again starts its blocks afresh: no window runs across the gap.
+        self.blocks.forget();
         self.qmi_health.address = Some(address);
         self.qmi_health.revision = Some(revision);
         self.qmi_health.problem = None;

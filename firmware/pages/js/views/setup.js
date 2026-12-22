@@ -18,7 +18,8 @@ import { shown, numberOf, buildCommand, withDecimalPoint, sameValue, groupDigits
 
 /** The fields that take a number: a decimal comma goes as a point, for the board's C locale. */
 const NUMBERS = ["diameter_mm", "blades", "mass_g", "layer_strength_mpa", "density_g_cm3", "start_rpm", "top_rpm",
-  "step_up_rpm", "step_down_rpm", "down_offset_rpm", "dwell_s", "sweeps", "room_temperature_c"];
+  "step_up_rpm", "step_down_rpm", "down_offset_rpm", "dwell_s", "sweeps", "room_temperature_c",
+  "watch_vibration_percent", "watch_vibration_floor_g", "vibration_limit_g"];
 /** The longest description: what a line leaves after its command. */
 export const DESCRIPTION_LONGEST = LONGEST_COMMAND_BYTES - "experiment set description=".length;
 const CHECK_AFTER_MS = 300;  // one check for a burst of changes, this long after the last
@@ -44,6 +45,9 @@ const FIELD_HELP = {
   dwell_s: "How long each point records once the speed has settled, in seconds: 5 to 30.",
   sweeps: "How many times the whole sweep, up and down, runs: more sweeps show how repeatable each point is.",
   top_turn_zero: "Ticked, the default: at the top the motor comes down to the start, stops, and the load cell is zeroed before the down leg, so a mount that moved in the up leg is caught. Cleared: the motor runs straight on from the top into the down leg, quicker and with no stop from speed, but the down leg's thrust then rests on the zero before the up leg, and the check warns of it, or notes it in a baseline.",
+  watch_vibration_percent: "The watch on vibration, for this experiment: in a dwell, an axis's level over 50 ms this far above its running median, in percent of it, for 0.5 s, stops the run and asks for the propeller's inspection; 100, the default, is twice the median: a loosening or a crack shakes the stand harder. A resonance that builds within a dwell fires it too, as the standard propeller's at 6,700 RPM does. 0 turns it off. A new experiment starts from the device's default, on Settings.",
+  watch_vibration_floor_g: "And the rise must be at least this many g, 1 by default, so that the motor alone's low speeds, 0.03 to 0.4 g RMS, do not stop on a doubling of nothing. A new experiment starts from the device's default, on Settings.",
+  vibration_limit_g: "The vibration ceiling, for this experiment: any axis above it, in g RMS over 0.5 s, stops the motor wherever it turns, the ramps between points included. 11 g by default: the motor alone reached 5.6 g at 19,000 RPM. The standard three-blade 100 mm propeller reached 12 g over 0.5 s at its resonance going up, at 6,700 RPM, and 14.5 g over a whole dwell at 9,700 RPM with its samples clipped, so 11 g stops it: for such a propeller turn the ceiling off, 0, and the watch with it. The sensor clips at 16 g, where a pure vibration reads 11.3 g RMS, so 16 g is never reached: the same as 0. A first guess, to be refined.",
   room_temperature_c: "Typed only while neither the SHT45 nor the BMP280 answers: otherwise the board takes the SHT45's reading plus config.json's calibration.room_temperature_offset_c at Start, or while the SHT45 does not answer the BMP280's plus calibration.bmp280_temperature_offset_c.",
 };
 const KINDS = {

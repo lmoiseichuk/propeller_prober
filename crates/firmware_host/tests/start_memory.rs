@@ -13,22 +13,23 @@
 //! twice the room here, so these are bounds of the board's, its text's bytes the same.
 //!
 //! - **README.txt** (crates/experiment's `files::readme`): some 14 KB of text for a dry run,
-//!   13.8 KB since points.csv's five columns made the room's were explained in it, built a push at
-//!   a time, its `String` doubling its room as it grew: 22 KB held once done, 36 KB at its peak
-//!   while it moved. Made by the folder's job through folder_texts.rs, `readme`:
-//!   every byte of it PSRAM's, none of internal RAM; made as it was before, outside the placing,
-//!   every byte internal RAM's.
+//!   13.9 KB since points.csv's five columns made the room's and then its `watch_vibration` were
+//!   explained in it, built a push at a time, its `String` doubling its room as it grew: 22 KB held
+//!   once done, 36 KB at its peak while it moved. Made by the folder's job through folder_texts.rs,
+//!   `readme`: every byte of it PSRAM's, none of internal RAM; made as it was before, outside the
+//!   placing, every byte internal RAM's.
 //! - **config.json's text** (folder_texts.rs, `config_json`, around config.rs's
 //!   `Config::experiment_text`), made by the job after README.txt, and again before each save and
 //!   at the run's end: the device's keys as a save would write them, parsed again with the
 //!   experiment's members added, rendered. With the stand's first baseline's config.json, 3 KB, as
-//!   the device's file and its members: some 3 KB written, 23 KB at its peak, all of it PSRAM's.
+//!   the device's file and its members: some 3.5 KB written, 23.5 KB at its peak, all of it
+//!   PSRAM's.
 //! - **The device's part** (journal.rs, `Device`): the board's copy of config.json, some 9 KB here,
 //!   internal RAM, made once at Start on the main loop.
-//! - **The CSV files' headers**: 25 to 668 bytes each, points.csv's the longest, under 2 KB at
+//! - **The CSV files' headers**: 25 to 684 bytes each, points.csv's the longest, under 2 KB at
 //!   their peaks, internal RAM.
 //! - **The run's step machine** (crates/experiment, `Sequence`), boxed at Start and kept through the
-//!   run: some 4 KB of internal RAM.
+//!   run: some 5 KB of internal RAM.
 //!
 //! **What only the board shows**: journal.rs and sequencer.rs need ESP-IDF and are not compiled
 //! here, so that the job's calling folder_texts.rs, rather than making either text itself, and the
@@ -48,7 +49,7 @@ use experiment::json::{self, Json};
 use experiment::sequence::{Begin, Sequence};
 use experiment::{
     Direction, EventsRow, HealthRow, IndexRow, Kind, PointNumbers, PointsRow, Propeller,
-    RoomNoiseRecord, RunParameters, Setup, Telemetry,
+    RoomNoiseRecord, RunParameters, Setup, Telemetry, VibrationLimits,
 };
 use firmware_host::config::Config;
 use firmware_host::folder_texts;
@@ -199,6 +200,7 @@ fn the_dry_runs_setup() -> Setup {
         base: None,
         points_from: None,
         dry_run: true,
+        vibration: VibrationLimits::default(),
     }
 }
 
@@ -226,9 +228,10 @@ fn members() -> json::ExperimentMembers {
 
 #[test]
 fn what_start_makes_and_where() {
-    // README.txt, for a dry run and a real one: 13.8 KB since points.csv's columns made the room's
-    // were explained in it, its column of names five characters wider for their longest name, and
-    // 35.7 KB at its peak, made by the job in PSRAM, not a byte of internal RAM; its text, the
+    // README.txt, for a dry run and a real one: 13.9 KB and 13.8 KB since points.csv's columns made
+    // the room's were explained in it, its column of names five characters wider for their longest
+    // name, and then `watch_vibration`, 105 bytes more; 35.7 KB at its peak, which those 105 bytes
+    // left where it was; made by the job in PSRAM, not a byte of internal RAM; its text, the
     // answer, is PSRAM's too. **The bounds leave room for the next columns**, 16 KB of text and
     // 40 KB at the peak: PSRAM has megabytes to spare, and the bounds are here to show the text
     // growing, which a bound a few hundred bytes above today's would trip at the next column
@@ -301,12 +304,14 @@ fn what_start_makes_and_where() {
     assert_eq!(taken.psram_peak, 0);
     drop(copy);
 
-    // config.json's text, on the card's thread: some 3 KB written, 23.0 KB at its peak, under the
+    // config.json's text, on the card's thread: 3.5 KB written, 23.5 KB at its peak, under the
     // 24 KB bound, the parsed tree of the device's part most of it; PSRAM's, every byte, the text
     // among them. The peak was 19.4 KB until `room_temperature_from` came: the 33rd member at the
     // top of the file, it doubles the parsed tree's list of members from 32 places to 64 as it
     // goes in, some 3.6 KB more for a moment, in PSRAM, which has megabytes to spare. The next
-    // top-level member adds a place, not another doubling, until the 65th.
+    // top-level member adds a place, not another doubling, until the 65th: the vibration's watch
+    // and ceiling, `vibration`, the 34th, with their four kept parameters among the device's keys,
+    // added 0.5 KB to the peak, from 23.0 KB.
     let members = members();
     let (text, taken) =
         measured(|| folder_texts::config_json(&device, &parameters, &kv_source, &members));
@@ -333,7 +338,9 @@ fn what_start_makes_and_where() {
     drop(again);
     drop(text);
 
-    // The run's step machine, boxed at Start and kept through the run: about 4 KB of internal RAM.
+    // The run's step machine, boxed at Start and kept through the run: about 5 KB of internal RAM,
+    // 5.0 KB since the watch's vibration rule came, a running series of its own for each axis, and
+    // 4.5 KB before.
     let begin = Begin {
         id: ID.to_string(),
         setup: the_dry_runs_setup(),

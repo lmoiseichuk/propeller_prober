@@ -5,7 +5,8 @@
 //! `set` name them. The kept ones ([`crate::config::KEPT`]) load from the
 //! card's config.json at boot, and `save` writes them there.
 
-use experiment::draft::DWELL_S;
+use experiment::draft::{DWELL_S, VIBRATION_FLOOR_G, VIBRATION_LIMIT_G, VIBRATION_PERCENT};
+use experiment::VibrationLimits;
 
 /// Why a `set` was refused: the error's code and its words.
 pub type Refusal = (&'static str, String);
@@ -250,6 +251,12 @@ pub const RULES: &[Rule] = &[
         about: "The watch on thrust: a sample this far from its point's median, twice running, stops the run; not used in a baseline. 0 turns it off.",
     },
     Rule {
+        name: "watch_thrust_floor_g",
+        takes: Takes::Real(0.0, 10.0),
+        disarmed: false,
+        about: "The watch on thrust's floor in grams: a sample must also be this far from its point's median, so that a dry run's thrust, the load cell's noise about 0 g, is not stopped on that noise. 0 leaves the percentage alone.",
+    },
+    Rule {
         name: "watch_power_percent",
         takes: Takes::Real(0.0, 100.0),
         disarmed: false,
@@ -284,6 +291,27 @@ pub const RULES: &[Rule] = &[
         takes: Takes::Whole(0, 10_000),
         disarmed: false,
         about: "How long the speed must stay that far off before the watch stops the run, in milliseconds.",
+    },
+    // The vibration's three: the defaults a new experiment's draft starts from, which `experiment
+    // set` changes for that experiment alone. Their ranges are the draft's, written once in the
+    // experiment crate's draft.rs.
+    Rule {
+        name: "watch_vibration_percent",
+        takes: Takes::Real(*VIBRATION_PERCENT.start(), *VIBRATION_PERCENT.end()),
+        disarmed: false,
+        about: "The watch on vibration: an axis's level over 50 ms this far above its point's median, in percent of it, for 0.5 s, stops the run; 100 is twice the median. 0 turns it off. A new experiment starts from it.",
+    },
+    Rule {
+        name: "watch_vibration_floor_g",
+        takes: Takes::Real(*VIBRATION_FLOOR_G.start(), *VIBRATION_FLOOR_G.end()),
+        disarmed: false,
+        about: "The watch on vibration's floor in g: the level must also be this far above its median, so that the motor alone's low speeds, 0.03 to 0.4 g, do not stop on a doubling of nothing. A new experiment starts from it.",
+    },
+    Rule {
+        name: "vibration_limit_g",
+        takes: Takes::Real(*VIBRATION_LIMIT_G.start(), *VIBRATION_LIMIT_G.end()),
+        disarmed: false,
+        about: "The vibration ceiling in g RMS: any axis above it over 0.5 s stops the motor wherever it turns, ramps included. The motor alone reached 5.6 g, the standard propeller 12 g at a resonance and 14.5 g over a dwell. 0 turns it off, as 16 does, which no reading can pass. A new experiment starts from it.",
     },
 ];
 
@@ -365,12 +393,16 @@ pub struct Parameters {
     pub dwell_s: u32,
     pub microphones: String,
     pub watch_thrust_percent: f32,
+    pub watch_thrust_floor_g: f32,
     pub watch_power_percent: f32,
     pub watch_power_floor_w: f32,
     pub watch_sound_db: f32,
     pub watch_sound_ms: u32,
     pub watch_speed_percent: f32,
     pub watch_speed_ms: u32,
+    pub watch_vibration_percent: f32,
+    pub watch_vibration_floor_g: f32,
+    pub vibration_limit_g: f32,
 }
 
 impl Parameters {
@@ -411,12 +443,27 @@ impl Parameters {
             dwell_s: 10,
             microphones: "top,plane,bottom".to_string(),
             watch_thrust_percent: 15.0,
+            watch_thrust_floor_g: 0.1,
             watch_power_percent: 12.0,
             watch_power_floor_w: 1.0,
             watch_sound_db: 10.0,
             watch_sound_ms: 200,
             watch_speed_percent: 5.0,
             watch_speed_ms: 50,
+            // The experiment crate's defaults, the setup's: one place for the three numbers.
+            watch_vibration_percent: VibrationLimits::default().watch_percent,
+            watch_vibration_floor_g: VibrationLimits::default().watch_floor_g,
+            vibration_limit_g: VibrationLimits::default().limit_g,
+        }
+    }
+
+    /// **The vibration's three as a new draft takes them** (the experiment crate's
+    /// `draft::new`), as it takes its dwell from `dwell_s`.
+    pub fn vibration_limits(&self) -> VibrationLimits {
+        VibrationLimits {
+            watch_percent: self.watch_vibration_percent,
+            watch_floor_g: self.watch_vibration_floor_g,
+            limit_g: self.vibration_limit_g,
         }
     }
 
@@ -457,12 +504,16 @@ impl Parameters {
             "dwell_s" => self.dwell_s.to_string(),
             "microphones" => self.microphones.clone(),
             "watch_thrust_percent" => number(self.watch_thrust_percent, 1),
+            "watch_thrust_floor_g" => number(self.watch_thrust_floor_g, 3),
             "watch_power_percent" => number(self.watch_power_percent, 1),
             "watch_power_floor_w" => number(self.watch_power_floor_w, 2),
             "watch_sound_db" => number(self.watch_sound_db, 1),
             "watch_sound_ms" => self.watch_sound_ms.to_string(),
             "watch_speed_percent" => number(self.watch_speed_percent, 1),
             "watch_speed_ms" => self.watch_speed_ms.to_string(),
+            "watch_vibration_percent" => number(self.watch_vibration_percent, 1),
+            "watch_vibration_floor_g" => number(self.watch_vibration_floor_g, 2),
+            "vibration_limit_g" => number(self.vibration_limit_g, 2),
             _ => return None,
         };
         Some(shown)
@@ -551,12 +602,16 @@ impl Parameters {
                 }
             }
             "watch_thrust_percent" => self.watch_thrust_percent = take_real(text)?,
+            "watch_thrust_floor_g" => self.watch_thrust_floor_g = take_real(text)?,
             "watch_power_percent" => self.watch_power_percent = take_real(text)?,
             "watch_power_floor_w" => self.watch_power_floor_w = take_real(text)?,
             "watch_sound_db" => self.watch_sound_db = take_real(text)?,
             "watch_sound_ms" => self.watch_sound_ms = take_whole(text)?,
             "watch_speed_percent" => self.watch_speed_percent = take_real(text)?,
             "watch_speed_ms" => self.watch_speed_ms = take_whole(text)?,
+            "watch_vibration_percent" => self.watch_vibration_percent = take_real(text)?,
+            "watch_vibration_floor_g" => self.watch_vibration_floor_g = take_real(text)?,
+            "vibration_limit_g" => self.vibration_limit_g = take_real(text)?,
             "throttle_max" | "feed_forward" | "supply_min_mv" => {
                 return Err(("bad_argument", format!("{name} is set by the board, at arm")));
             }

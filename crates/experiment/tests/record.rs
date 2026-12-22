@@ -249,11 +249,11 @@ fn a_header_line_is_its_header_and_line_end_in_one_exact_block() {
 
 /// **points.csv's header in protocol.md's column order** ("The CSV files"), its table's rows one
 /// after another, with the `attempt` proposed beside them after `sweep`, the room sensors' own
-/// readings after the watch's, and each made the room's last, each appended so that no column
-/// before them moved.
+/// readings after the watch's, each made the room's after those, and the vibration rule's last,
+/// each appended so that no column before them moved.
 #[test]
 fn the_points_header_is_in_protocols_column_order() {
-    let protocols_rows: [&[&str]; 12] = [
+    let protocols_rows: [&[&str]; 13] = [
         &["sweep", "leg", "index", "kind"],
         &["target_rpm", "start_us", "end_us", "samples"],
         &["flags"],
@@ -297,6 +297,8 @@ fn the_points_header_is_in_protocols_column_order() {
             "aht20_room_temperature_c",
             "aht20_room_humidity_percent",
         ],
+        // The vibration rule's, appended last as it came last.
+        &["watch_vibration"],
     ];
     let mut expected = Vec::new();
     for row in protocols_rows {
@@ -393,6 +395,7 @@ fn the_silences_row() {
         ("bmp280_room_temperature_c", "22.00"),
         ("aht20_room_temperature_c", ""),
         ("aht20_room_humidity_percent", ""),
+        ("watch_vibration", ""),
     ];
     for (column, value) in expected {
         assert_eq!(cell(&printed, column), value, "{column} in {printed}");
@@ -555,6 +558,7 @@ fn a_dwells_row() -> PointsRow {
             power: Some(0.18),
             sound: Some(0.05),
             speed: Some(-0.5),
+            vibration: Some(0.25),
         },
     }
 }
@@ -621,6 +625,7 @@ fn a_dwells_row_every_column() {
         ("bmp280_room_temperature_c", "21.63"),
         ("aht20_room_temperature_c", "24.18"),
         ("aht20_room_humidity_percent", "39.00"),
+        ("watch_vibration", "0.250"),
     ] {
         assert_eq!(cell(&printed, column), value, "{column} in {printed}");
     }
@@ -1148,7 +1153,7 @@ fn record_keeps_its_signatures() {
     let _: fn() -> String = HealthRow::csv_header;
     let _: fn(&HealthRow) -> String = HealthRow::csv_row;
     let _: fn(&HealthRow) -> String = HealthRow::status_fields;
-    let _: [&str; 46] = PointsRow::COLUMNS;
+    let _: [&str; 47] = PointsRow::COLUMNS;
     let _: fn(&str) -> String = experiment::record::header_line;
     let _: fn() -> String = PointsRow::csv_header;
     let _: fn(&PointsRow) -> String = PointsRow::csv_row;

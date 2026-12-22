@@ -272,7 +272,7 @@ from matplotlib.ticker import MaxNLocator, NullFormatter  # noqa: E402
 
 # The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
 # folder first on its path, so that they load wherever the analyzer is run from.
-from analyzer import air, bringup, health, report_html  # noqa: E402
+from analyzer import air, bringup, health, report_html, vibration  # noqa: E402
 # The setup's rule for the command that opens a file with the system's own program, which the last
 # lines give when no browser starts from here: one rule, the setup's, for both.
 from setup_host import is_wsl, open_command  # noqa: E402
@@ -281,7 +281,7 @@ from setup_host import is_wsl, open_command  # noqa: E402
 import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -580,6 +580,11 @@ TELEMETRY_SOURCES = {
 #: calibration.room_temperature_offset_c ([`room_temperature_offset`]): nothing here adds it again.
 UNCHECKED_COLUMNS = ("room_pressure_pa", "room_temperature_c", "room_humidity_percent",
                      "watch_thrust", "watch_power", "watch_sound", "watch_speed")
+#: **points.csv's unchecked columns a later firmware appended after the room sensors' readings made
+#: the room's**: the watch's vibration rule's, from firmware 0.6 ([`vibration.WATCH_COLUMN`]). Read
+#: as the others are, and appended last in the analyzer's own points.csv in turn, so that every
+#: column before keeps its place there too.
+APPENDED_UNCHECKED_COLUMNS = (vibration.WATCH_COLUMN,)
 
 #: **Each CSV file's columns** (protocol.md, "The CSV files"), as the experiment engine's crate prints
 #: them (record.rs): telemetry.csv's header is the telemetry line's keys, points.csv's protocol.md's
@@ -598,13 +603,16 @@ POINTS_COLUMNS = ("sweep", "leg", "index", "kind", "target_rpm", "start_us", "en
 INDEX_COLUMNS = ("file", "sweep", "leg", "point", "microphone", "target_rpm", "rpm", "start_us", "end_us")
 EVENTS_COLUMNS = ("time_us", "client", "kind", "text")
 #: Each file's columns, required and allowed beside them: the crate's `attempt` after `sweep`
-#: (decision D3), which tells a retried sweep's rows from the stopped attempt's; and points.csv's
-#: room sensors' own readings, which firmware 0.4 appended and a folder from before it lacks
-#: ([`air.ROOM_SENSOR_COLUMNS`]), and each made the room's, which firmware 0.5 appended after them
-#: ([`air.ROOM_CORRECTED_COLUMNS`]): an analyzer before 0.16 reports those five as unknown.
+#: (decision D3), which tells a retried sweep's rows from the stopped attempt's; points.csv's room
+#: sensors' own readings, which firmware 0.4 appended and a folder from before it lacks
+#: ([`air.ROOM_SENSOR_COLUMNS`]); each made the room's, which firmware 0.5 appended after them
+#: ([`air.ROOM_CORRECTED_COLUMNS`]); and the watch's vibration rule's, which firmware 0.6 appended
+#: after those ([`APPENDED_UNCHECKED_COLUMNS`]): an analyzer before 0.16 reports the five made the
+#: room's as unknown, and one before 0.17 the vibration rule's.
 CSV_COLUMNS = {
     "telemetry.csv": (TELEMETRY_KEYS, ()),
-    "points.csv": (POINTS_COLUMNS, ("attempt",) + air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS),
+    "points.csv": (POINTS_COLUMNS, ("attempt",) + air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS
+                   + APPENDED_UNCHECKED_COLUMNS),
     "index.csv": (INDEX_COLUMNS, ("attempt",)),
     "events.csv": (EVENTS_COLUMNS, ()),
 }
@@ -722,7 +730,7 @@ REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "The experimen
                    "The board's numbers", "The board's report", "Files", health.HEADING, "Against speed", "Against the base",
                    "The wake's loading", "The wake", "Which is louder", "Loudness against thrust and power", "Sound per frequency",
                    "Spectra per point", "The loudest point", "The noise across the run", "The dwells and the silences",
-                   "The room", "The room's air", "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
+                   vibration.HEADING, "The room", "The room's air", "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
                    "Recordings overlaid", "The strongest peaks", "Each file's spectrum")
 #: **An experiment's id that is its section's heading as it is** ([`experiment_headings`]): ASCII
 #: letters, digits and `_`, in parts joined by single hyphens -- no `-` at either end, which VS
@@ -1393,7 +1401,8 @@ class PointsRow:
             if quantity in header:
                 self.board[quantity] = read_whole(row.get(quantity)) if how == "count" else read_number(row.get(quantity))
         self.columns = [quantity for quantity in QUANTITIES if quantity in header]
-        self.unchecked_columns = {name: read_number(row.get(name)) for name in UNCHECKED_COLUMNS if name in header}
+        unchecked = UNCHECKED_COLUMNS + APPENDED_UNCHECKED_COLUMNS
+        self.unchecked_columns = {name: read_number(row.get(name)) for name in unchecked if name in header}
         #: **Each room sensor's own reading over the window** as points.csv printed it, by column, those
         #: the file has: none from a firmware before 0.4 ([`air.ROOM_SENSOR_COLUMNS`]), and each made
         #: the room's by the board, none from a firmware before 0.5 ([`air.ROOM_CORRECTED_COLUMNS`]).
@@ -9092,8 +9101,10 @@ def points_table(analysis):
     # appended, so that every column before keeps its place.
     header += list(AIR_AND_WAKE_COLUMNS)
     # Each room sensor's own reading, as points.csv printed it, appended in turn: empty for a
-    # folder from a firmware before 0.4; then each made the room's, last: empty before 0.5.
+    # folder from a firmware before 0.4; then each made the room's: empty before 0.5.
     header += list(air.ROOM_SENSOR_COLUMNS) + list(air.ROOM_CORRECTED_COLUMNS)
+    # The watch's vibration rule's last, appended after them: empty for a folder from before 0.6.
+    header += list(APPENDED_UNCHECKED_COLUMNS)
     rows = []
     for experiment, outcome in analysis.experiments:
         disagreeing = {}
@@ -9117,6 +9128,7 @@ def points_table(analysis):
             values += [cell(row.derived.get(name)) for name in AIR_AND_WAKE_COLUMNS]
             values += [cell(row.room_sensor_columns.get(name))
                        for name in air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS]
+            values += [cell(row.unchecked_columns.get(name)) for name in APPENDED_UNCHECKED_COLUMNS]
             rows.append(values)
     return header, rows
 
@@ -10117,6 +10129,29 @@ def chart_name(owner, number, what, chart_format):
                 characters.append("_")
         part = "".join(characters) if kept else CHART_NAME_NO_ID
     return f"{part}_{number:02d}_{what}.{chart_format}"
+
+
+def vibration_markdown(experiment):
+    """**The report's section on vibration** (tools/analyzer/vibration.py): each dwell's level on
+    each axis as the tables draw it ([`chart_value`]), the analyzer's from its file or points.csv's,
+    and the watch's vibration column as points.csv printed it, beside the run's ceiling and band; a
+    dwell with a `vibration_full_scale` warning inside it in its own boot, a sample at ±16 g, its
+    levels bounds, as [`wake_bounds`] tells the wake's."""
+    moments = warning_moments(experiment, "vibration_full_scale")
+    dwells = []
+    for row in experiment.rows:
+        if row.kind != "dwell":
+            continue
+        levels = tuple(chart_value(row, column, experiment) for column in vibration.LEVEL_COLUMNS)
+        clipped = False
+        if row.has_window() and row.segment is not None:
+            for run, time_us in moments:
+                if run == row.segment and row.start_us <= time_us <= row.end_us:
+                    clipped = True
+        dwells.append(vibration.Dwell(label=row.label, levels_mg=levels,
+                                      watch_share=row.unchecked_columns.get(vibration.WATCH_COLUMN), clipped=clipped))
+    writers = vibration.Writers(table=table_markdown, literal=literal, shown=shown)
+    return vibration.markdown(dwells, vibration.settings(experiment.config), writers)
 
 
 def health_writers():
@@ -12024,6 +12059,11 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     head = head_numbers(experiment)
     facts.append(("Supply", supply_words(head)))
     facts.append(("Limits at the experiment's voltage", limits_words(head)))
+    # The watch's floor on thrust and the vibration's watch and ceiling, as the run had them, and
+    # its stops in words, a reason the analyzer does not know as the board wrote it.
+    facts.append(("Thrust's floor", vibration.thrust_floor_words(experiment.parameters, experiment.kind)))
+    facts.append(("Vibration's watch and ceiling", vibration.settings_words(vibration.settings(experiment.config))))
+    facts.append(("Stops", vibration.stops_words(experiment.config, literal)))
     # The room's temperature, said when the board added an offset to the SHT45's.
     facts.append(("Room's temperature", room_temperature_words(experiment)))
     # The room's noise: the floor from points.csv's silences, the listen from config.json's
@@ -12172,6 +12212,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
                      + ("; the wake from the zero line × 966 ÷ p, a dwell's alone." if with_wake else "."))
         parts.append(table_markdown("The dwells and the silences", header, rows,
                                     numeric=tuple(range(1, 8 + len(positions) + (2 if with_wake else 1)))))
+    # The vibration against the run's ceiling and its watch (tools/analyzer/vibration.py).
+    parts.append(vibration_markdown(experiment))
     if room["positions"]:
         room_rows = []
         for position in POSITIONS:

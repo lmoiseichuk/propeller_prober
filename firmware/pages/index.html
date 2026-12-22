@@ -177,6 +177,15 @@
         <label>Sweeps <input data-field="sweeps" inputmode="numeric" autocomplete="off"></label>
         <label class="check-row"><input type="checkbox" data-field="top_turn_zero"> A zero at the top: the motor stops between the legs</label>
       </div>
+      <div id="setup-vibration">
+        <h3>The vibration's watch and ceiling</h3>
+        <p class="hint">For this experiment alone, from the device's defaults on Settings: a first guess from the stand's measured levels, to be refined.</p>
+        <div class="form-grid">
+          <label>Watch: a rise over the point's median, % <input data-field="watch_vibration_percent" inputmode="decimal" autocomplete="off"></label>
+          <label>Watch: and at least, g <input data-field="watch_vibration_floor_g" inputmode="decimal" autocomplete="off"></label>
+          <label>Ceiling, g RMS <input data-field="vibration_limit_g" inputmode="decimal" autocomplete="off"></label>
+        </div>
+      </div>
     </div>
     <div class="panel">
       <h2>5. The room</h2>

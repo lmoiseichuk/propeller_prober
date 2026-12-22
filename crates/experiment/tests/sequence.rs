@@ -316,6 +316,7 @@ impl Driver {
             card_failed: self.card_failed,
             screen_drawn: self.screen_drawn,
             sound_blocks: Vec::new(),
+            vibration_blocks: Vec::new(),
             room: None,
             aht20: None,
             supply: steady(self.supply_mv),

@@ -1,0 +1,27 @@
+time_us,client,kind,text
+25978662,usb,command,experiment start
+25978662,usb,reply,"check level=warning code=base_supply text=the supply is at 14951 mV today and was 9133 mV at the base, over 10 % apart"
+25978662,usb,reply,"check level=warning code=base_firmware text=the firmware differs from the base's: 0.4.2672130 today, 0.1.3671f96 then"
+26241052,usb,reply,ok experiment start id=2026-12-22_0948_tor3f110
+26239291,,event,"event time_us=26239291 kind=start text=propeller tor3f110: 1 sweep of 7 points up and 6 down, dwell 10 s"
+26276469,usb,note,"experiment note text=15%20V%20from%20a%20100%20W%20charger;%20started%20at%203,700%20RPM%20with%20motor.lowest_steady_rpm%202,700:%20136%20at%209%20V%20did%20not%20start%20this%20propeller"
+26278584,usb,reply,ok experiment note
+26513283,,event,"event time_us=26513283 kind=silence text=the silence, 10 s"
+36955331,,event,event time_us=36955331 kind=sweep text=sweep 1 of 1
+46569310,,event,"event time_us=46569310 kind=point text=sweep 1 of 1, up leg, point 1 of 7: 3700 RPM"
+63045499,,event,"event time_us=63045499 kind=point text=sweep 1 of 1, up leg, point 2 of 7: 5200 RPM"
+77765385,,event,"event time_us=77765385 kind=point text=sweep 1 of 1, up leg, point 3 of 7: 6700 RPM"
+104194306,,event,"event time_us=104194306 kind=point text=sweep 1 of 1, up leg, point 4 of 7: 8200 RPM"
+130625378,,event,event time_us=130625378 kind=turn text=sweep 1 of 1: the up leg ends at 8200 RPM
+131401685,,warning,warning time_us=131401685 code=card_slow text=experiments/2026-12-22_0948_tor3f110/audio/sweep1_up_04_plane.wav took 640 ms to write
+131966445,,warning,warning time_us=131966445 code=card_slow text=experiments/2026-12-22_0948_tor3f110/audio/sweep1_up_04_top.wav took 557 ms to write
+132614046,,warning,warning time_us=132614046 code=card_slow text=experiments/2026-12-22_0948_tor3f110/audio/sweep1_up_04_bottom.wav took 638 ms to write
+145269317,,event,"event time_us=145269317 kind=point text=sweep 1 of 1, down leg, point 1 of 3: 7450 RPM"
+175085349,,event,"event time_us=175085349 kind=point text=sweep 1 of 1, down leg, point 2 of 3: 5950 RPM"
+175836836,,warning,warning time_us=175836836 code=card_slow text=experiments/2026-12-22_0948_tor3f110/audio/sweep1_down_01_plane.wav took 609 ms to write
+176424213,,warning,warning time_us=176424213 code=card_slow text=experiments/2026-12-22_0948_tor3f110/audio/sweep1_down_01_top.wav took 580 ms to write
+202265408,,event,"event time_us=202265408 kind=point text=sweep 1 of 1, down leg, point 3 of 3: 4450 RPM"
+228619281,,event,event time_us=228619281 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart
+231962264,,event,"event time_us=231962264 kind=silence text=the silence after the sweeps, 10 s"
+242311324,,event,"event time_us=242311324 kind=done text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 63.3, plane 64.4, bottom 66.8 dB(A), the two within 3 dB of each other"
+243458420,,event,"event time_us=243458420 kind=report text=2026-12-22_0948_tor3f110: results.json written, 7 dwells, in 126 ms; the card's thread kept 8732 bytes of its stack; begun with 162 KB of internal RAM free, 124 KB of it DMA-capable, 68 KB in one piece"

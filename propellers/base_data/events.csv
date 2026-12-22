@@ -1,53 +1,57 @@
 time_us,client,kind,text
-16076418,usb,command,experiment start
-16076418,usb,reply,"check level=warning code=weighed_mass text=the weighed mass, -1.65 g, is under -0.5 g: a lead caught, or a stale calibration"
-16433799,usb,reply,ok experiment start id=2026-12-21_1809_base05
-16432701,,event,"event time_us=16432701 kind=start text=baseline base05: 1 sweep of 13 points up and 12 down, dwell 10 s"
-16759752,,event,"event time_us=16759752 kind=silence text=the silence, 10 s"
-27130695,,event,event time_us=27130695 kind=sweep text=sweep 1 of 1
-27761649,,warning,warning time_us=27761649 code=card_slow text=experiments/2026-12-21_1809_base05/audio/silence_plane.wav took 526 ms to write
-37115723,,event,"event time_us=37115723 kind=point text=sweep 1 of 1, up leg, point 1 of 13: 2200 RPM"
-53690694,,event,"event time_us=53690694 kind=point text=sweep 1 of 1, up leg, point 2 of 13: 3700 RPM"
-67840694,,event,"event time_us=67840694 kind=point text=sweep 1 of 1, up leg, point 3 of 13: 5200 RPM"
-81790694,,event,"event time_us=81790694 kind=point text=sweep 1 of 1, up leg, point 4 of 13: 6700 RPM"
-95740694,,event,"event time_us=95740694 kind=point text=sweep 1 of 1, up leg, point 5 of 13: 8200 RPM"
-109690694,,event,"event time_us=109690694 kind=point text=sweep 1 of 1, up leg, point 6 of 13: 9700 RPM"
-123690694,,event,"event time_us=123690694 kind=point text=sweep 1 of 1, up leg, point 7 of 13: 11200 RPM"
-124827351,,warning,warning time_us=124827351 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_up_06_bottom.wav took 527 ms to write
-137640702,,event,"event time_us=137640702 kind=point text=sweep 1 of 1, up leg, point 8 of 13: 12700 RPM"
-138339008,,warning,warning time_us=138339008 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_up_07_plane.wav took 548 ms to write
-138961319,,warning,warning time_us=138961319 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_up_07_top.wav took 616 ms to write
-139531707,,warning,warning time_us=139531707 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_up_07_bottom.wav took 565 ms to write
-151642608,,event,"event time_us=151642608 kind=point text=sweep 1 of 1, up leg, point 9 of 13: 14200 RPM"
-152353234,,warning,warning time_us=152353234 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_up_08_plane.wav took 620 ms to write
-152907034,,warning,warning time_us=152907034 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_up_08_top.wav took 547 ms to write
-165591164,,event,"event time_us=165591164 kind=point text=sweep 1 of 1, up leg, point 10 of 13: 15700 RPM"
-179590711,,event,"event time_us=179590711 kind=point text=sweep 1 of 1, up leg, point 11 of 13: 17200 RPM"
-193590715,,event,"event time_us=193590715 kind=point text=sweep 1 of 1, up leg, point 12 of 13: 18700 RPM"
-207590694,,event,"event time_us=207590694 kind=point text=sweep 1 of 1, up leg, point 13 of 13: 20000 RPM"
-221491194,,event,event time_us=221491194 kind=turn text=sweep 1 of 1: the up leg ends at 20000 RPM
-247516695,,event,"event time_us=247516695 kind=point text=sweep 1 of 1, down leg, point 1 of 12: 19250 RPM"
-269840694,,event,"event time_us=269840694 kind=point text=sweep 1 of 1, down leg, point 2 of 12: 17750 RPM"
-271230653,,warning,warning time_us=271230653 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_01_bottom.wav took 619 ms to write
-284590700,,event,"event time_us=284590700 kind=point text=sweep 1 of 1, down leg, point 3 of 12: 16250 RPM"
-285297228,,warning,warning time_us=285297228 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_02_plane.wav took 564 ms to write
-285936627,,warning,warning time_us=285936627 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_02_top.wav took 632 ms to write
-286514295,,warning,warning time_us=286514295 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_02_bottom.wav took 571 ms to write
-299340700,,event,"event time_us=299340700 kind=point text=sweep 1 of 1, down leg, point 4 of 12: 14750 RPM"
-314090694,,event,"event time_us=314090694 kind=point text=sweep 1 of 1, down leg, point 5 of 12: 13250 RPM"
-328860696,,event,"event time_us=328860696 kind=point text=sweep 1 of 1, down leg, point 6 of 12: 11750 RPM"
-343611704,,event,"event time_us=343611704 kind=point text=sweep 1 of 1, down leg, point 7 of 12: 10250 RPM"
-358640597,,event,"event time_us=358640597 kind=point text=sweep 1 of 1, down leg, point 8 of 12: 8750 RPM"
-373340709,,event,"event time_us=373340709 kind=point text=sweep 1 of 1, down leg, point 9 of 12: 7250 RPM"
-388121224,,event,"event time_us=388121224 kind=point text=sweep 1 of 1, down leg, point 10 of 12: 5750 RPM"
-389033134,,warning,warning time_us=389033134 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_09_plane.wav took 539 ms to write
-389629279,,warning,warning time_us=389629279 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_09_top.wav took 591 ms to write
-402840694,,event,"event time_us=402840694 kind=point text=sweep 1 of 1, down leg, point 11 of 12: 4250 RPM"
-403573756,,warning,warning time_us=403573756 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_10_plane.wav took 641 ms to write
-404175207,,warning,warning time_us=404175207 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_10_top.wav took 595 ms to write
-404827070,,warning,warning time_us=404827070 code=card_slow text=experiments/2026-12-21_1809_base05/audio/sweep1_down_10_bottom.wav took 646 ms to write
-417541170,,event,"event time_us=417541170 kind=point text=sweep 1 of 1, down leg, point 12 of 12: 2750 RPM"
-441116694,,event,event time_us=441116694 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart
-444403705,,event,"event time_us=444403705 kind=silence text=the silence after the sweeps, 10 s"
-454808772,,event,"event time_us=454808772 kind=done text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 61.3, plane 62.0, bottom 64.9 dB(A), the two within 3 dB of each other"
-455850694,,event,"event time_us=455850694 kind=report text=2026-12-21_1809_base05: results.json not written, 56 KB free: report id=2026-12-21_1809_base05 writes it later"
+25946082,usb,command,experiment start
+25946082,usb,reply,"check level=warning code=weighed_mass text=the weighed mass, -1.68 g, is under -0.5 g: a lead caught, or a stale calibration"
+26227851,usb,reply,ok experiment start id=2026-12-22_1432_base061
+26225275,,event,"event time_us=26225275 kind=start text=baseline base061: 1 sweep of 13 points up and 12 down, dwell 10 s"
+26240237,usb,note,"experiment note text=motor%20alone,%20holder%20off,%20the%20cell%20re-zeroed%20(empty_counts%20-166090):%20firmware%200.6.1's%20reference%20for%20the%20two-core%20test"
+26242032,usb,reply,ok experiment note
+26519283,,event,"event time_us=26519283 kind=silence text=the silence, 10 s"
+36938068,,event,event time_us=36938068 kind=sweep text=sweep 1 of 1
+46571304,,event,"event time_us=46571304 kind=point text=sweep 1 of 1, up leg, point 1 of 13: 2200 RPM"
+63048286,,event,"event time_us=63048286 kind=point text=sweep 1 of 1, up leg, point 2 of 13: 3700 RPM"
+77148313,,event,"event time_us=77148313 kind=point text=sweep 1 of 1, up leg, point 3 of 13: 5200 RPM"
+91148094,,event,"event time_us=91148094 kind=point text=sweep 1 of 1, up leg, point 4 of 13: 6700 RPM"
+91843213,,warning,warning time_us=91843213 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_03_plane.wav took 580 ms to write
+92508583,,warning,warning time_us=92508583 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_03_top.wav took 656 ms to write
+93093237,,warning,warning time_us=93093237 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_03_bottom.wav took 576 ms to write
+105146276,,event,"event time_us=105146276 kind=point text=sweep 1 of 1, up leg, point 5 of 13: 8200 RPM"
+105904746,,warning,warning time_us=105904746 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_04_plane.wav took 640 ms to write
+106512906,,warning,warning time_us=106512906 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_04_top.wav took 599 ms to write
+107170662,,warning,warning time_us=107170662 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_04_bottom.wav took 646 ms to write
+119098210,,event,"event time_us=119098210 kind=point text=sweep 1 of 1, up leg, point 6 of 13: 9700 RPM"
+119843323,,warning,warning time_us=119843323 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_05_plane.wav took 629 ms to write
+133048376,,event,"event time_us=133048376 kind=point text=sweep 1 of 1, up leg, point 7 of 13: 11200 RPM"
+146998287,,event,"event time_us=146998287 kind=point text=sweep 1 of 1, up leg, point 8 of 13: 12700 RPM"
+160948242,,event,"event time_us=160948242 kind=point text=sweep 1 of 1, up leg, point 9 of 13: 14200 RPM"
+174898358,,event,"event time_us=174898358 kind=point text=sweep 1 of 1, up leg, point 10 of 13: 15700 RPM"
+188848376,,event,"event time_us=188848376 kind=point text=sweep 1 of 1, up leg, point 11 of 13: 17200 RPM"
+202798293,,event,"event time_us=202798293 kind=point text=sweep 1 of 1, up leg, point 12 of 13: 18700 RPM"
+203598610,,warning,warning time_us=203598610 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_11_plane.wav took 659 ms to write
+204193026,,warning,warning time_us=204193026 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_11_top.wav took 588 ms to write
+204880919,,warning,warning time_us=204880919 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_11_bottom.wav took 678 ms to write
+216779284,,event,"event time_us=216779284 kind=point text=sweep 1 of 1, up leg, point 13 of 13: 20000 RPM"
+217552298,,warning,warning time_us=217552298 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_12_plane.wav took 573 ms to write
+230698251,,event,event time_us=230698251 kind=turn text=sweep 1 of 1: the up leg ends at 20000 RPM
+256721302,,event,"event time_us=256721302 kind=point text=sweep 1 of 1, down leg, point 1 of 12: 19250 RPM"
+278948244,,event,"event time_us=278948244 kind=point text=sweep 1 of 1, down leg, point 2 of 12: 17750 RPM"
+293698281,,event,"event time_us=293698281 kind=point text=sweep 1 of 1, down leg, point 3 of 12: 16250 RPM"
+308428294,,event,"event time_us=308428294 kind=point text=sweep 1 of 1, down leg, point 4 of 12: 14750 RPM"
+323198223,,event,"event time_us=323198223 kind=point text=sweep 1 of 1, down leg, point 5 of 12: 13250 RPM"
+337930293,,event,"event time_us=337930293 kind=point text=sweep 1 of 1, down leg, point 6 of 12: 11750 RPM"
+339474528,,warning,warning time_us=339474528 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_05_bottom.wav took 675 ms to write
+352660286,,event,"event time_us=352660286 kind=point text=sweep 1 of 1, down leg, point 7 of 12: 10250 RPM"
+353415855,,warning,warning time_us=353415855 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_06_plane.wav took 611 ms to write
+354092826,,warning,warning time_us=354092826 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_06_top.wav took 664 ms to write
+354728858,,warning,warning time_us=354728858 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_06_bottom.wav took 628 ms to write
+367400327,,event,"event time_us=367400327 kind=point text=sweep 1 of 1, down leg, point 8 of 12: 8750 RPM"
+382128220,,event,"event time_us=382128220 kind=point text=sweep 1 of 1, down leg, point 9 of 12: 7250 RPM"
+396858365,,event,"event time_us=396858365 kind=point text=sweep 1 of 1, down leg, point 10 of 12: 5750 RPM"
+411598208,,event,"event time_us=411598208 kind=point text=sweep 1 of 1, down leg, point 11 of 12: 4250 RPM"
+426338377,,event,"event time_us=426338377 kind=point text=sweep 1 of 1, down leg, point 12 of 12: 2750 RPM"
+449971283,,event,event time_us=449971283 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart
+453311275,,event,"event time_us=453311275 kind=silence text=the silence after the sweeps, 10 s"
+463669197,,warning,"warning time_us=463669197 code=room_changed text=the room changed between the silence and the silence after: the top microphone 4.8 dB quieter, 69.4 to 64.6 dB(A), the plane microphone 4.3 dB quieter, 68.4 to 64.1 dB(A); equipment started or stopped nearby? The room's floor, their energy mean, held at neither end"
+463658239,,event,"event time_us=463658239 kind=done text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 67.6, plane 66.7, bottom 67.8 dB(A), the two more than 3 dB apart at the top and plane microphones"
+464784756,,warning,warning time_us=464784756 code=card_slow text=experiments/2026-12-22_1432_base061/audio/silence_after_top.wav took 672 ms to write
+465384690,,warning,warning time_us=465384690 code=card_slow text=experiments/2026-12-22_1432_base061/audio/silence_after_bottom.wav took 595 ms to write
+465769043,,event,"event time_us=465769043 kind=report text=2026-12-22_1432_base061: results.json written, 25 dwells, in 159 ms; the card's thread kept 8780 bytes of its stack; begun with 168 KB of internal RAM free, 129 KB of it DMA-capable, 72 KB in one piece"

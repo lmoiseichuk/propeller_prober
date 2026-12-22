@@ -1,4 +1,4 @@
-propeller_prober experiment 2026-12-21_1809_base05, format version 1
+propeller_prober experiment 2026-12-22_1432_base061, format version 1
 
 This folder is one experiment of the propeller_prober test stand: a propeller, or the motor alone in
 a baseline, measured at each point of its sweeps. Every file is in an open format any tool reads
@@ -14,12 +14,14 @@ last, attempt 0. doc/protocol.md in the propeller_prober repository specifies ev
 Files
   README.txt     this file
   config.json    the device's keys with the values the experiment ran with, then its own: its id,
-                 kind, state, clock, resumptions, supply, propeller, sweep, progress, stops and the
-                 sensors found at its start
+                 kind, state, clock, resumptions, supply, propeller, sweep, vibration, progress,
+                 stops and the sensors found at its start
   telemetry.csv  every telemetry line
   points.csv     one row per dwell, per zero and for each silence: the board's means and levels
   index.csv      one row per recorded file, added once the file is whole
   events.csv     commands with their clients, replies, stops, warnings, events and notes
+  health.csv     the board's health once a second: its load, its free memory and the chip's
+                 temperature
   audio/         one WAV file per dwell and microphone, and each silence's
   vibration/     one WAV file per dwell, and each silence's; none without the vibration sensor
   results.json   the report's numbers: written when the experiment ends, and again by the console's
@@ -80,48 +82,81 @@ prints as - an empty cell.
 
 points.csv: one row per dwell, per zero and for each silence, as each window ends; every mean over
 its window, reckoned from the last zero before it.
-  sweep                  the sweep, from 1; empty for the silences
-  attempt                the sweep's attempt, from 1: a sweep run again after a stop is the next
-  leg                    up or down; empty for a zero and the silences
-  index                  the point's place in its leg, from 1
-  kind                   dwell, silence, zero_before, zero_turn, zero_after or silence_after
-  target_rpm             the point's target, in RPM
-  start_us               when the window opened
-  end_us                 when it closed: a moment counts from start_us up to, and not at, end_us
-  samples                the HX711's samples in the window
-  flags                  separated by semicolons: unsettled, aborted, throttle_limited, in_range,
-                         near_power, zero_drift, card_error, room_changed on the silence after's row
-                         when the two silences are more than 3 dB apart at a microphone, and dry_run
-                         on every row of a dry run
-  thrust_g               thrust from the last zero, in g, to six significant digits
-  cell_mean              the HX711's mean count, to 0.1 count
-  cell_deviation         its standard deviation, in counts
-  rpm                    the mean speed, weighted by the ESC's good replies, in RPM; the simulated
-                         motor's in a dry run
-  supply_v               the mean supply voltage, in V
-  current_a              the mean current, in A
-  power_w                the mean of the voltage times the current, in W
-  power_less_idle_w      the same less the voltage times the last zero's idle current, in W
-  sound_top_dba          the top microphone's A-weighted level less its offset, in dB, to 0.001
-  sound_plane_dba        the plane microphone's
-  sound_bottom_dba       the bottom microphone's
-  wake_pa                the wake's pressure less the last zero's, in Pa, to 0.001; for a zero and
-                         the silences, the mean as read
-  wake_deviation_pa      the standard deviation of the lines' wake_pa in the window, in Pa
-  vibration_x_mg         the x axis's RMS less its mean, in the stand's axes, in mg, to 0.001
-  vibration_y_mg         the y axis's
-  vibration_z_mg         the z axis's
-  vibration_rate_hz      the vibration sensor's measured rate, in Hz, to 0.001
-  vibration_lost         the vibration samples lost in the window, 0 expected
-  room_pressure_pa       the room's pressure, the mean of once-a-second reads, in Pa, to 0.1
-  room_temperature_c     the room's temperature, in degrees Celsius, to 0.01
-  room_humidity_percent  the room's relative humidity, in percent, to 0.01
-  esc_temperature_c      the ESC's temperature, the mean of its packets, in degrees Celsius, to 0.1
-  watch_thrust           the thrust rule's largest excursion at the point, signed, as a share of its
-                         band: 1 is the band's edge, where the rule fires
-  watch_power            the power rule's
-  watch_sound            the sound rule's
-  watch_speed            the speed rule's
+  sweep                        the sweep, from 1; empty for the silences
+  attempt                      the sweep's attempt, from 1: a sweep run again after a stop is the
+                               next
+  leg                          up or down; empty for a zero and the silences
+  index                        the point's place in its leg, from 1
+  kind                         dwell, silence, zero_before, zero_turn, zero_after or silence_after
+  target_rpm                   the point's target, in RPM
+  start_us                     when the window opened
+  end_us                       when it closed: a moment counts from start_us up to, and not at,
+                               end_us
+  samples                      the HX711's samples in the window
+  flags                        separated by semicolons: unsettled, aborted, throttle_limited,
+                               in_range, near_power, zero_drift, card_error, room_changed on the
+                               silence after's row when the two silences are more than 3 dB apart at
+                               a microphone, and dry_run on every row of a dry run
+  thrust_g                     thrust from the last zero, in g, to six significant digits
+  cell_mean                    the HX711's mean count, to 0.1 count
+  cell_deviation               its standard deviation, in counts
+  rpm                          the mean speed, weighted by the ESC's good replies, in RPM; the
+                               simulated motor's in a dry run
+  supply_v                     the mean supply voltage, in V
+  current_a                    the mean current, in A
+  power_w                      the mean of the voltage times the current, in W
+  power_less_idle_w            the same less the voltage times the last zero's idle current, in W
+  sound_top_dba                the top microphone's A-weighted level less its offset, in dB, to
+                               0.001
+  sound_plane_dba              the plane microphone's
+  sound_bottom_dba             the bottom microphone's
+  wake_pa                      the wake's pressure less the last zero's, in Pa, to 0.001; for a zero
+                               and the silences, the mean as read
+  wake_deviation_pa            the standard deviation of the lines' wake_pa in the window, in Pa
+  vibration_x_mg               the x axis's RMS less its mean, in the stand's axes, in mg, to 0.001
+  vibration_y_mg               the y axis's
+  vibration_z_mg               the z axis's
+  vibration_rate_hz            the vibration sensor's measured rate, in Hz, to 0.001
+  vibration_lost               the vibration samples lost in the window, 0 expected
+  room_pressure_pa             the room's pressure, the mean of once-a-second reads, in Pa, to 0.1
+  room_temperature_c           the room's temperature, the SHT45's plus config.json's
+                               calibration.room_temperature_offset_c, or while the SHT45 gave
+                               nothing the BMP280's plus calibration.bmp280_temperature_offset_c, in
+                               degrees Celsius, to 0.01
+  room_humidity_percent        the room's relative humidity, the SHT45's at the room's temperature,
+                               in percent, to 0.01
+  esc_temperature_c            the ESC's temperature, the mean of its packets, in degrees Celsius,
+                               to 0.1
+  watch_thrust                 the thrust rule's largest excursion at the point, signed, as a share
+                               of its band: 1 is the band's edge, where the rule fires
+  watch_power                  the power rule's
+  watch_sound                  the sound rule's
+  watch_speed                  the speed rule's
+  sht45_temperature_c          the SHT45's own temperature, before the offset, the mean of
+                               once-a-second reads, in degrees Celsius, to 0.01; empty without the
+                               SHT45
+  sht45_humidity_percent       the SHT45's own relative humidity, at its own temperature, in
+                               percent, to 0.01
+  bmp280_temperature_c         the BMP280's own temperature, its die's, the mean of once-a-second
+                               reads, in degrees Celsius, to 0.01; empty without the BMP280
+  aht20_temperature_c          the AHT20's temperature, the mean of its measurements, one every 2 s,
+                               in degrees Celsius, to 0.01; empty without a reading in the window
+                               that its self-test passed; never the room's
+  aht20_humidity_percent       the AHT20's relative humidity, in percent, to 0.01
+  sht45_room_temperature_c     the SHT45's temperature made the room's, its own plus config.json's
+                               calibration.room_temperature_offset_c, the mean of once-a-second
+                               reads, in degrees Celsius, to 0.01; empty without the SHT45
+  sht45_room_humidity_percent  the SHT45's relative humidity moved to that temperature, in percent,
+                               to 0.01
+  bmp280_room_temperature_c    the BMP280's temperature made the room's, its own plus
+                               calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01;
+                               empty without the BMP280
+  aht20_room_temperature_c     the AHT20's temperature made the room's, its own plus
+                               calibration.aht20_temperature_offset_c, in degrees Celsius, to 0.01;
+                               never the room's
+  aht20_room_humidity_percent  the AHT20's relative humidity moved to that temperature, in percent,
+                               to 0.01
+  watch_vibration              the vibration rule's, read as watch_thrust's: its highest axis
 
 index.csv: one row per recorded file, once the file is whole.
   file        the file's path in this folder
@@ -143,4 +178,19 @@ the other files hold, and the heartbeat command.
            board's own lines
   kind     command, reply, boot, stop, warning, event, note, clock, client or card
   text     the line as it was, any passphrase hidden
+
+health.csv: one row a second from Start to the run's last rows, the board's health; the status line
+ends with the same values, under the same names.
+  time_us           when the values were read: the moment the idle task's counter was read
+  cpu_percent       the share of the time since the reading before, a second, that the core did not
+                    spend in FreeRTOS's idle task, in percent, to 0.1; empty in the first second
+                    after boot, and for a second whose two readings disagree
+  internal_free_kb  the internal RAM free, in KB of 1,024 bytes
+  internal_min_kb   the least internal RAM free since boot, or since the last memory command=reset
+                    before the run, each internal heap's own low-water mark summed, which can be
+                    less than was ever free at one moment, in KB
+  psram_free_kb     the PSRAM free, in KB; empty without PSRAM
+  chip_c            the chip's own temperature sensor, in degrees Celsius, in the driver's
+                    whole-degree steps less its calibration's tenths, printed to 0.1; empty without
+                    the sensor
 

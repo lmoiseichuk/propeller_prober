@@ -21,11 +21,11 @@
 //! - **config.json's text** (folder_texts.rs, `config_json`, around config.rs's
 //!   `Config::experiment_text`), made by the job after README.txt, and again before each save and
 //!   at the run's end: the device's keys as a save would write them, parsed again with the
-//!   experiment's members added, rendered. With the stand's first baseline's config.json, 3 KB, as
-//!   the device's file and its members: some 3.5 KB written, 23.5 KB at its peak, all of it
-//!   PSRAM's.
-//! - **The device's part** (journal.rs, `Device`): the board's copy of config.json, some 9 KB here,
-//!   internal RAM, made once at Start on the main loop.
+//!   experiment's members added, rendered. With the config.json of the base run kept in the
+//!   repository, 3.5 KB, as the device's file and its members: some 3.5 KB written, 22.3 KB at its
+//!   peak, all of it PSRAM's.
+//! - **The device's part** (journal.rs, `Device`): the board's copy of config.json, some 10 KB
+//!   here, internal RAM, made once at Start on the main loop.
 //! - **The CSV files' headers**: 25 to 684 bytes each, points.csv's the longest, under 2 KB at
 //!   their peaks, internal RAM.
 //! - **The run's step machine** (crates/experiment, `Sequence`), boxed at Start and kept through the
@@ -164,9 +164,10 @@ fn measured<T>(work: impl FnOnce() -> T) -> (T, Taken) {
 /// The dry run's id, as the board dated it.
 const ID: &str = "2026-12-21_2211_dry_health";
 
-/// **The stand's first baseline's config.json**, as the board wrote it at its end: the device's
-/// keys, then the experiment's members. Read here as the device's file and as the members a Start
-/// writes, which have the same shape at Start but for the state and the progress.
+/// **The config.json of the base run kept in the repository** (propellers/base_data), as the board
+/// wrote it at its end: the device's keys, then the experiment's members. Read here as the device's
+/// file and as the members a Start writes, which have the same shape at Start but for the state and
+/// the progress.
 const BASELINE_CONFIG: &str = include_str!("../../../propellers/base_data/config.json");
 
 /// **The dry run's sweep**, as the stand's setup page sent it: 2,200 to 20,000 RPM, 1,500 up and
@@ -304,14 +305,15 @@ fn what_start_makes_and_where() {
     assert_eq!(taken.psram_peak, 0);
     drop(copy);
 
-    // config.json's text, on the card's thread: 3.5 KB written, 23.5 KB at its peak, under the
+    // config.json's text, on the card's thread: 3.5 KB written, 22.3 KB at its peak, under the
     // 24 KB bound, the parsed tree of the device's part most of it; PSRAM's, every byte, the text
-    // among them. The peak was 19.4 KB until `room_temperature_from` came: the 33rd member at the
-    // top of the file, it doubles the parsed tree's list of members from 32 places to 64 as it
-    // goes in, some 3.6 KB more for a moment, in PSRAM, which has megabytes to spare. The next
-    // top-level member adds a place, not another doubling, until the 65th: the vibration's watch
-    // and ceiling, `vibration`, the 34th, with their four kept parameters among the device's keys,
-    // added 0.5 KB to the peak, from 23.0 KB.
+    // among them. The base's file has all 34 members at its top already, `room_temperature_from`
+    // and `vibration` the newest, so that its parse gives the tree's list of members its 64 places
+    // and each member put in replaces its own, in its place. A file of 32, written before those
+    // two came, puts the 33rd in, which doubles the list from 32 places to 64 as it goes in, the
+    // old list held beside the new for a moment: the base's file without the two peaks at 23.6 KB,
+    // in PSRAM, which has megabytes to spare. The next top-level member adds a place, not another
+    // doubling, until the 65th.
     let members = members();
     let (text, taken) =
         measured(|| folder_texts::config_json(&device, &parameters, &kv_source, &members));

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="561.3pt" height="416.7pt" viewBox="0 0 561.3 416.7" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="464.5pt" height="416.7pt" viewBox="0 0 464.5 416.7" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -20,7 +20,7 @@
  </defs>
  <g id="figure_1">
   <g id="patch_1">
-   <path d="M 0 416.7 L 561.3 416.7 L 561.3 0 L 0 0 z" style="fill: #fcfcfb"/>
+   <path d="M 0 416.7 L 464.5 416.7 L 464.5 0 L 0 0 z" style="fill: #fcfcfb"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -277,15 +277,29 @@
    </g>
    <g id="legend_2">
     <g id="line2d_38">
-     <path d="M 468.5 222.7 L 474.9 222.7 L 481.3 222.7 " style="fill: none; stroke: #2a78d6; stroke-width: 1.5; stroke-linecap: square"/>
+     <path style="fill: none; stroke: #2a78d6; stroke-width: 1.5; stroke-linecap: square"/>
     </g>
     <g id="text_18">
      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="487.7" y="225.5">free</text>
     </g>
     <g id="line2d_39">
-     <path d="M 468.5 234.7 L 474.9 234.7 L 481.3 234.7 " style="fill: none; stroke: #898781; stroke-width: 1.5; stroke-linecap: square"/>
+     <path style="fill: none; stroke: #898781; stroke-width: 1.5; stroke-linecap: square"/>
     </g>
     <g id="text_19">
+     <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="487.7" y="237.5">least since boot</text>
+    </g>
+   </g>
+   <g id="legend_3">
+    <g id="line2d_40">
+     <path style="fill: none; stroke: #2a78d6; stroke-width: 1.5; stroke-linecap: square"/>
+    </g>
+    <g id="text_20">
+     <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="487.7" y="225.5">free</text>
+    </g>
+    <g id="line2d_41">
+     <path style="fill: none; stroke: #898781; stroke-width: 1.5; stroke-linecap: square"/>
+    </g>
+    <g id="text_21">
      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="487.7" y="237.5">least since boot</text>
     </g>
    </g>
@@ -308,59 +322,59 @@
    </g>
    <g id="matplotlib.axis_7">
     <g id="xtick_16">
-     <g id="line2d_40"/>
-     <g id="text_20">
+     <g id="line2d_42"/>
+     <g id="text_22">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="73.8" y="393.1">0</text>
      </g>
     </g>
     <g id="xtick_17">
-     <g id="line2d_41"/>
-     <g id="text_21">
+     <g id="line2d_43"/>
+     <g id="text_23">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="158.3" y="393.1">50</text>
      </g>
     </g>
     <g id="xtick_18">
-     <g id="line2d_42"/>
-     <g id="text_22">
+     <g id="line2d_44"/>
+     <g id="text_24">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="242.9" y="393.1">100</text>
      </g>
     </g>
     <g id="xtick_19">
-     <g id="line2d_43"/>
-     <g id="text_23">
+     <g id="line2d_45"/>
+     <g id="text_25">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="327.5" y="393.1">150</text>
      </g>
     </g>
     <g id="xtick_20">
-     <g id="line2d_44"/>
-     <g id="text_24">
+     <g id="line2d_46"/>
+     <g id="text_26">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="412" y="393.1">200</text>
      </g>
     </g>
-    <g id="text_25">
+    <g id="text_27">
      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="256.4" y="407.1">Time into the run (s)</text>
     </g>
    </g>
    <g id="matplotlib.axis_8">
     <g id="ytick_8">
-     <g id="line2d_45">
+     <g id="line2d_47">
       <path d="M 55.5 382 L 457.3 382 " clip-path="url(#p8096bb2733)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
-     <g id="line2d_46"/>
-     <g id="text_26">
+     <g id="line2d_48"/>
+     <g id="text_28">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="52" y="385.8">0</text>
      </g>
     </g>
     <g id="ytick_9">
-     <g id="line2d_47">
+     <g id="line2d_49">
       <path d="M 55.5 339.9 L 457.3 339.9 " clip-path="url(#p8096bb2733)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
-     <g id="line2d_48"/>
-     <g id="text_27">
+     <g id="line2d_50"/>
+     <g id="text_29">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="52" y="343.7">10000</text>
      </g>
     </g>
-    <g id="text_28">
+    <g id="text_30">
      <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="14" y="343.4" transform="rotate(-90 14 343.4)">PSRAM free (KB)</text>
     </g>
    </g>
@@ -370,7 +384,7 @@
    <g id="patch_32">
     <path d="M 55.5 382 L 457.3 382 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
-   <g id="line2d_49">
+   <g id="line2d_51">
     <path d="M 73.8 304.8 L 437.8 304.8 L 437.8 304.8 " clip-path="url(#p8096bb2733)" style="fill: none; stroke: #2a78d6; stroke-width: 1.5; stroke-linecap: square"/>
    </g>
   </g>

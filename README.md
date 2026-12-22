@@ -35,7 +35,7 @@ tools/fetch.py <port> <base id> <folder>    # and its base's, which the analysis
 uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<base id> --open   # against its base, among the inputs: <id>_and_1_more_analysis/
 uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<other id> <folder>/<base id> --base <base id> --out compare_analysis --open   # two or more, each fetched as above, every one against one base: who is who, their charts and tables against it
 uv run --locked --python 3.13 tools/analyze.py <folder>/<other id> <folder>/<id> --base <id> --out other_against_id_analysis   # <other id> against <id>: <id> as the base, at equal speed and at equal thrust
-uv run --locked --python 3.13 tools/analyze.py propellers/standard_3fins_100mm_data propellers/base_data --out std3f100_analysis --open   # the worked example, from the repository's own data
+uv run --locked --python 3.13 tools/analyze.py propellers/standard_3fins_100mm_data propellers/base_data --base 2026-12-22_1432_base061 --out std3f100_analysis --open   # the worked example, from the repository's own data, against the base kept there
 xdg-open propellers/standard_3fins_100mm_report/report.html   # its report as committed; report.md is the same in Markdown
 ```
 
@@ -145,7 +145,8 @@ An experiment's folder, copied over USB by tools/fetch.py ([above](#from-the-com
 the card, goes to the analyzer as a pack does. [propellers/](propellers) keeps each propeller's STL
 file and, once it has run, its experiment's folder as the board wrote it, `<the STL file's
 name>_data/`, and the analyzer's output for it, `<the STL file's name>_report/`, made with the
-base's folder, `base_data/`, among the inputs; the base's own analysis is `base_report/`.
+base's folder, `base_data/`, among the inputs and the base named with `--base`; the base's own
+analysis is `base_report/`.
 
 ## Safety
 
@@ -158,12 +159,14 @@ following a run. Read [the rules](doc/readme.md#safety) before the first run.
 ## Status
 
 Built, and running whole experiments, as of 2026-12-21, when the first base and the first
-propeller ran, each kept in [propellers/](propellers) with its analysis. The base is the motor
-alone, nothing on its shaft, from 2,200 to 20,000 RPM at 9 V, 13 points up and 12 down. The
-propeller, the standard three-blade 100 mm print in PLA, ran on the base's points until the soft
-power limit, 20.55 W, turned the up leg at its 11,200 RPM point, where the motor held about 10,790
-RPM and 38 g of thrust; at equal speed it was 9 dB(A) louder than the motor alone on the
-microphones' mean, up to 15 dB, in one sweep.
+propeller ran. The propeller is kept in [propellers/](propellers) with its analysis, against the
+base kept there, run again on 2026-12-22 once the empty cell's reading, moved by about 7 g, had
+been set again. The base is the motor alone, nothing on its shaft, from 2,200 to 20,000 RPM at
+9 V, 13 points up and 12 down, every one settled. The propeller, the standard three-blade 100 mm
+print in PLA, ran on the first base's points, the same targets, until the soft power limit,
+20.55 W, turned the up leg at its 11,200 RPM point, where the motor held about 10,790 RPM and 38 g
+of thrust; at equal speed it was 8 dB(A) louder than the motor alone on the microphones' mean, on
+average, from 3 dB quieter to 17 dB louder, in one sweep.
 
 **Working on the board:** the load cell's HX711, calibrated; the INA226; the three microphones;
 the vibration sensor, the QMI8658C, which a propeller drives to its ±16 g full scale; the ESC on
@@ -178,7 +181,7 @@ module, the BMP280's pressure offset not yet set from a weather station's; and t
 temperature not yet held to a thermometer's ([bring-up](doc/bringup.md#the-rooms-air)). Their
 readings are in every experiment's files, but not yet to be trusted. Bring-up's microphone swap
 test and tap test are still to do too, and kv is still the nominal 2,900 RPM/V where the base
-measured 3,213, to be set from it ([bring-up](doc/bringup.md#the-first-baseline)).
+measured 3,203, to be set from it ([bring-up](doc/bringup.md#the-first-baseline)).
 
 **Open:**
 
@@ -218,7 +221,7 @@ marked where it is used; what is still to measure is in
 The stand is built and has run its first base and its first propeller, so a review helps most on
 what they show, the choices behind them and the estimates still standing:
 
-- **The first data:** [the base's report](propellers/base_report/report.md) and [the first
+- **The data:** [the base's report](propellers/base_report/report.md) and [the first
   propeller's](propellers/standard_3fins_100mm_report/report.md), each beside the folder it was
   made from.
 - **By interest:** propellers, [readme.md](doc/readme.md) and [analysis.md](doc/analysis.md);

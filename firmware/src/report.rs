@@ -109,7 +109,7 @@ pub const LEAST_DMA_FREE_BYTES: usize = BUFFER_COUNT * BUFFER_PIECE_BYTES;
 /// of its memory is in PSRAM: crates/firmware_host's tests/report_memory.rs counts the buffers and
 /// not a byte beside them for the stand's own base run and for the shapes the experiment crate's
 /// tests/results_memory.rs measures, the largest damaged file, a config.json of 16 KB and a
-/// description of 12 KB among them -- where the report took 19 KB of internal RAM for that base
+/// description of 12 KB among them -- where the report took 19 KB of internal RAM for the old base
 /// run, and some 42 KB for the largest damaged file, before its work moved to PSRAM. Beside them,
 /// 2 KB of ESP-IDF's own, in C, and the job's: FatFs's 512 bytes for a long name while it opens a
 /// file; no buffer of the SD driver's, as the card's DMA takes every whole sector straight into the

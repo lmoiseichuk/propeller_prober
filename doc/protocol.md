@@ -203,7 +203,8 @@ out the last ten's level, the quantity of points.csv's `vibration_x_mg` ... `vib
 firmware 0.6.0, which worked them out in the tower's thread, lost about one more vibration sample
 a block than 0.5.0; they are the same to the bit either way.
 **11 g RMS by default** (`vibration_limit_g`): twice the motor alone's highest
-measured level, y 5.3-5.6 g at 18,700-19,250 RPM (x 1.4 g, z 1.0 g), and about where a pure
+level in the base of 2026-12-21, y 5.3-5.6 g at 18,700-19,250 RPM (x 1.4 g, z 1.0 g) -- the base
+kept since 2026-12-22, with the screws holding the motor replaced, reads at most 1.8 g -- and about where a pure
 vibration clips the sensor's ±16 g, 11.3 g RMS. **The defaults stop the standard three-blade
 100 mm propeller**, the ceiling and the watch's vibration rule both, on its up leg at 6,700 RPM: its
 recordings replayed through the blocks, y rose within that dwell from 3 g to 12 g, a resonance, its

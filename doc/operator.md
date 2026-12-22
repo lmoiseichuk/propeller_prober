@@ -146,8 +146,10 @@ propeller's inspection before Retry, its words on the run page and on the screen
 - **The vibration ceiling**, wherever the motor turns, between points too: any axis above
   `vibration_limit_g`, 11 g RMS by default, over half a second.
 
-**What the stand has measured**, each axis's RMS: the motor alone from 0.03-0.18 g at 2,200 RPM to
-5.3-5.6 g on y at 18,700-19,250 RPM (x 1.4 g, z 1.0 g); the standard three-blade 100 mm propeller
+**What the stand has measured**, each axis's RMS: the motor alone, in the base of 2026-12-21, from
+0.03-0.18 g at 2,200 RPM to 5.3-5.6 g on y at 18,700-19,250 RPM (x 1.4 g, z 1.0 g); in the base
+kept now, of 2026-12-22, after the screws holding the motor were replaced, 0.8 g on y at 18,700 RPM
+and 1.8 g at most, at 13,250 RPM; the standard three-blade 100 mm propeller
 0.15 g at 2,200 RPM and 0.9 g at 5,200, then a resonance at 6,700 RPM going up, where y rose within
 the dwell from 3 g to 12 g over half a second, the dwell's whole window reading 9.9 g; 11.15 g over
 half a second coming down at 5,950 RPM; and, in an earlier run, 14.5 g over a whole dwell at

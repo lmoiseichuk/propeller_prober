@@ -130,10 +130,10 @@ const CSV_FILES: [&str; 5] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::IN
 /// **Made once, and shared, never copied again**: the run's journal, Start's job and each
 /// config.json write of the run hold it in an `Arc`, a count of its holders beside one value,
 /// which `Arc::clone` raises without copying anything and the last holder's drop frees. The
-/// board's copy of config.json is a tree of several KB of internal RAM (9 KB on a 64-bit desktop
-/// for the stand's first baseline's: crates/firmware_host's tests/start_memory.rs); copied whole,
-/// it was made twice at Start, and once more for every config.json written, before each save
-/// among them.
+/// board's copy of config.json is a tree of several KB of internal RAM (10 KB on a 64-bit desktop
+/// for the base run kept in the repository: crates/firmware_host's tests/start_memory.rs); copied
+/// whole, it was made twice at Start, and once more for every config.json written, before each
+/// save among them.
 pub struct Device {
     pub config: Config,
     pub parameters: Parameters,

@@ -12,7 +12,7 @@
     "dshot_frames_per_s": 1000,
     "cell_rating_g": 100,
     "counts_per_gram": -18817,
-    "empty_counts": -35527,
+    "empty_counts": -166090,
     "moving_mass_g": 11.67,
     "range_percent": 90,
     "force_limit_percent": 110,
@@ -27,35 +27,45 @@
     "dwell_s": 10,
     "microphones": "top,plane,bottom",
     "watch_thrust_percent": 15,
+    "watch_thrust_floor_g": 0.1,
     "watch_power_percent": 12,
     "watch_power_floor_w": 1,
     "watch_sound_db": 10,
     "watch_sound_ms": 200,
     "watch_speed_percent": 5,
-    "watch_speed_ms": 50
+    "watch_speed_ms": 50,
+    "watch_vibration_percent": 100,
+    "watch_vibration_floor_g": 1,
+    "vibration_limit_g": 11
   },
   "microphone_buses": {"top": 1, "plane": 0, "bottom": 2},
   "charger_current_ma": {"5": 3000, "9": 3000, "12": 3000, "15": 3000, "20": 3000},
-  "calibration": {"room_pressure_offset_pa": 0},
+  "calibration": {
+    "room_pressure_offset_pa": 0,
+    "room_temperature_offset_c": -3,
+    "bmp280_temperature_offset_c": -3,
+    "aht20_temperature_offset_c": 0
+  },
   "stand": {"wake_radius_mm": 15, "vibration_axes": "-x,y,-z", "wake_height_mm": 102},
   "motor": {
-    "pole_pairs_check": "rotation line in the vibration, 41.72 Hz at 15099 eRPM: 6.03",
+    "pole_pairs_check": "prop: rotation and blade-passing lines in vibration, 1234-2309 RPM: 5.95-6.05",
     "lowest_steady_rpm": 1800
   },
   "kind": "baseline",
   "direction": "normal",
-  "id": "2026-12-21_1809_base05",
-  "name": "base05",
+  "id": "2026-12-22_1432_base061",
+  "name": "base061",
   "state": "done",
   "dry_run": "no",
-  "firmware": "0.1.3671f96",
+  "firmware": "0.6.e36223b",
   "description": "",
-  "room_temperature_c": 29.016174,
-  "started": "2026-12-21T18:09:38-05:00",
-  "finished": "2026-12-21T18:16:57-05:00",
-  "clock": {"set_time_us": 220287, "unix_ms": 1797894562810, "utc_offset_min": -300, "by": "usb"},
+  "room_temperature_c": 26.678413,
+  "room_temperature_from": "SHT45",
+  "started": "2026-12-22T14:32:40-05:00",
+  "finished": "2026-12-22T14:39:57-05:00",
+  "clock": {"set_time_us": 309927, "unix_ms": 1797967934522, "utc_offset_min": -300, "by": "usb"},
   "resumptions": [],
-  "supply": {"voltage_mv": 9133, "setting_v": 9, "start_mv": 9133, "end_mv": 9131},
+  "supply": {"voltage_mv": 8962, "setting_v": 9, "start_mv": 8962, "end_mv": 8963},
   "propeller": {
     "id": "",
     "diameter_mm": null,
@@ -64,7 +74,7 @@
     "material": "",
     "layer_strength_mpa": null,
     "density_g_cm3": null,
-    "weighed_mass_g": -1.652,
+    "weighed_mass_g": -1.692,
     "strength_limit_rpm": null
   },
   "sweep": {
@@ -75,8 +85,14 @@
     "down_offset_rpm": 750,
     "dwell_s": 10,
     "sweeps": 1,
+    "top_turn_zero": "yes",
     "speed_cap_rpm": 20600,
     "points_from": null
+  },
+  "vibration": {
+    "watch_vibration_percent": 100,
+    "watch_vibration_floor_g": 1,
+    "vibration_limit_g": 11
   },
   "base": null,
   "progress": {
@@ -97,8 +113,8 @@
   "room_noise": {
     "listen_dba": {"top": null, "plane": null, "bottom": null},
     "listen_age_s": null,
-    "silence_dba": {"top": 61.253, "plane": 61.707, "bottom": 64.824},
-    "silence_after_dba": {"top": 61.254, "plane": 62.219, "bottom": 64.884},
-    "floor_dba": {"top": 61.253, "plane": 61.971, "bottom": 64.854}
+    "silence_dba": {"top": 69.405, "plane": 68.367, "bottom": 68.922},
+    "silence_after_dba": {"top": 64.626, "plane": 64.106, "bottom": 66.303},
+    "floor_dba": {"top": 67.642, "plane": 66.740, "bottom": 67.807}
   }
 }

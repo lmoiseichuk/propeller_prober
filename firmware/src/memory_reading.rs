@@ -110,6 +110,15 @@ pub fn scratch_fields(psram_blocks: u32, largest_bytes: u32, internal_blocks: u3
     format!("scratch=fatfs psram_blocks={psram_blocks} largest_bytes={largest_bytes} internal_blocks={internal_blocks}")
 }
 
+/// **The download chunk's line's fields**, after `item memory ` (web.rs, `CHUNK_BYTES`): the
+/// length of the block of the RAM the DMA reaches that the download thread holds for good, 0 while
+/// it holds none. It grows whenever the heap has a longer piece, up to 64 KB, so RAM freed in the
+/// L2MEM may show here before it shows as free bytes: the L2MEM's `free_bytes` and this length
+/// together are what a change in the firmware's use of that memory moved.
+pub fn chunk_fields(bytes: usize) -> String {
+    format!("chunk=download bytes={bytes}")
+}
+
 /// **`ok memory`'s fields**: how many regions ESP-IDF holds, when the low-water marks count from,
 /// µs since boot, 0 for boot itself, and the walks' times.
 pub fn done_fields(regions: usize, least_since_us: i64, walks: &Walks) -> String {

@@ -7,7 +7,8 @@
 
 use firmware_host::dma_memory::{place, Place};
 use firmware_host::memory_reading::{
-    caps_fields, done_fields, region_fields, scratch_fields, totals, walks, Region, Totals, Walks,
+    caps_fields, chunk_fields, done_fields, region_fields, scratch_fields, totals, walks, Region,
+    Totals, Walks,
 };
 
 // --- the flags, as ESP-IDF v5.5.5's esp_heap_caps.h numbers them ------------------------------------
@@ -219,6 +220,9 @@ fn the_lines_fields() {
         scratch_fields(9, 32_768, 0),
         "scratch=fatfs psram_blocks=9 largest_bytes=32768 internal_blocks=0"
     );
+    // The download chunk at its longest, and none held.
+    assert_eq!(chunk_fields(65_536), "chunk=download bytes=65536");
+    assert_eq!(chunk_fields(0), "chunk=download bytes=0");
     assert_eq!(
         done_fields(
             6,

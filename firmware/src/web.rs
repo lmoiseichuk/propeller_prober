@@ -201,6 +201,29 @@ const CHUNK_BYTES: usize = 64 * 1024;
 /// there is none.
 const LEAST_CHUNK_BYTES: usize = 4 * 1024;
 
+/// **The download chunk's length**, in bytes, 0 while the download thread holds none: kept by that
+/// thread each time it takes its chunk or a longer one ([`serve_downloads`]), read by the `memory`
+/// command (crate::memory). The chunk is held for good and grows to the longest piece of the RAM
+/// the DMA reaches that the heap gives, up to [`CHUNK_BYTES`], so RAM freed in that memory can show
+/// here first, as a longer chunk, rather than as free bytes: `memory` lists the two together. An
+/// atomic, as a `static` may change only through one or a lock, and a lock is more than a length
+/// needs.
+static CHUNK_HELD_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// The download chunk's length now, in bytes; 0 while none is held.
+pub fn chunk_held_bytes() -> usize {
+    CHUNK_HELD_BYTES.load(Ordering::Acquire)
+}
+
+/// Keep the length of the chunk held, or 0 for none, for [`chunk_held_bytes`].
+fn note_chunk(chunk: &Option<DmaBlock>) {
+    let length = match chunk {
+        Some(block) => block.length(),
+        None => 0,
+    };
+    CHUNK_HELD_BYTES.store(length, Ordering::Release);
+}
+
 /// Fill `bytes` from a file, as far as it goes: a short read is not its end.
 pub(crate) fn read_full(file: &mut File, bytes: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
@@ -2057,10 +2080,12 @@ fn serve_downloads(incoming: Receiver<Download>) {
     // the heap gives, or none, which is `None` here rather than the end of
     // the program (crate::placement, `DmaBlock`).
     let mut storage = longer_chunk(None);
+    note_chunk(&storage);
     for download in incoming {
         // A chunk shorter than CHUNK_BYTES, or none: a longer one asked for,
         // as the heap may have room now, the one held kept unless it gives it.
         storage = longer_chunk(storage);
+        note_chunk(&storage);
         // `as_mut` lends the block inside the `Option`, which keeps it for
         // the next download.
         let streamed = match storage.as_mut() {

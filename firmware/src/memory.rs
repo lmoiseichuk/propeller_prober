@@ -12,7 +12,10 @@
 //!   region=...` line for each region, named from drivers/dma_memory.rs's map, with its first
 //!   address, as ESP-IDF's boot log prints it, the same three numbers, its own, and how long its
 //!   walk took; an `item memory scratch=fatfs` line, FatFs's blocks moved to PSRAM while the card's
-//!   thread made a folder or wrote a file (drivers/fatfs_scratch.rs); then `ok memory regions=<n>
+//!   thread made a folder or wrote a file (drivers/fatfs_scratch.rs); an `item memory
+//!   chunk=download` line, the length of the download thread's chunk (crate::web), which takes the
+//!   longest piece of the L2MEM the heap gives, up to 64 KB, and so may hold RAM freed there before
+//!   it shows as free; then `ok memory regions=<n>
 //!   least_since_us=<n> walk_us=<n> longest_walk_us=<n>`, the moment the low-water marks count
 //!   from, 0 for boot, and the walks' times, all of them and the longest.
 //! - **`memory command=reset`**: every region's low-water mark set to its free bytes now, ESP-IDF's
@@ -44,6 +47,7 @@ use crate::drivers::dma_memory;
 use crate::drivers::fatfs_scratch;
 use crate::lines;
 use crate::memory_reading::{self, Region};
+use crate::web;
 
 /// **The most regions read**: the P4's boot makes six, the L2MEM's three, the LP RAM's, the TCM's
 /// and PSRAM's (`heap_init` in the boot log). More are counted in `ok memory`'s `regions` but
@@ -78,7 +82,7 @@ const CAPS: [(&str, u32); 3] = [
 ];
 
 /// **One reading of the heap**: the regions, how many there are, whether ESP-IDF's list read as
-/// this firmware was built to read it, and the FatFs scratch's counts.
+/// this firmware was built to read it, the FatFs scratch's counts and the download chunk's length.
 pub struct Reading {
     regions: [Region; MOST_REGIONS],
     /// Regions ESP-IDF holds; the first `MOST_REGIONS` of them are read.
@@ -86,6 +90,7 @@ pub struct Reading {
     /// False when the component stopped at a region whose heap lies outside it.
     readable: bool,
     scratch: fatfs_scratch::Counts,
+    chunk_bytes: usize,
 }
 
 impl Reading {
@@ -95,8 +100,8 @@ impl Reading {
     }
 }
 
-/// **The heap now**: every region's numbers and the FatFs scratch's counts, read without
-/// allocating anything.
+/// **The heap now**: every region's numbers, the FatFs scratch's counts and the download chunk's
+/// length, read without allocating anything.
 pub fn read() -> Reading {
     let mut raw = [RawRegion::default(); MOST_REGIONS];
     let mut readable = false;
@@ -116,11 +121,12 @@ pub fn read() -> Reading {
             walk_us: region.walk_us,
         };
     }
-    Reading { regions, count, readable, scratch: fatfs_scratch::counts() }
+    Reading { regions, count, readable, scratch: fatfs_scratch::counts(), chunk_bytes: web::chunk_held_bytes() }
 }
 
-/// **`memory`'s lines**: a line for each capability, one for each region, the FatFs scratch's,
-/// then `ok memory`. `least_since_us` is when the low-water marks were last reset, 0 for boot.
+/// **`memory`'s lines**: a line for each capability, one for each region, the FatFs scratch's, the
+/// download chunk's, then `ok memory`. `least_since_us` is when the low-water marks were last
+/// reset, 0 for boot.
 pub fn say(reading: &Reading, least_since_us: i64) {
     // A guard clause: a list not read as it was written is no reading, and none of it is printed.
     if !reading.readable {
@@ -147,6 +153,7 @@ pub fn say(reading: &Reading, least_since_us: i64) {
         "item memory {}",
         memory_reading::scratch_fields(scratch.psram_blocks, scratch.largest_bytes, scratch.internal_blocks)
     );
+    lines::say!("item memory {}", memory_reading::chunk_fields(reading.chunk_bytes));
     let walks = memory_reading::walks(reading.regions());
     lines::ok("memory", &memory_reading::done_fields(reading.count, least_since_us, &walks));
 }

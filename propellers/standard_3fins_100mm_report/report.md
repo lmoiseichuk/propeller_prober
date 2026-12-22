@@ -1,6 +1,6 @@
 # Propeller analysis
 
-propeller_prober's analyzer 0.10.0, a first cut, made 2026-12-21T19:15:53-05:00: 2 experiment(s) and 0 loose recording(s) from `propellers/standard_3fins_100mm_data`, `propellers/base_data`.
+propeller_prober's analyzer 0.14.0, a first cut, made 2026-12-22T01:48:27-05:00: 2 experiment(s) and 0 loose recording(s) from `propellers/standard_3fins_100mm_data`, `propellers/base_data`.
 
 ## Experiments
 
@@ -29,6 +29,16 @@ Every experiment with levels that turned, its settled points, each the mean of i
 
 ![The level above 18 kHz against thrust](charts/together_04_above_18khz_against_thrust.svg)
 
+**The wake.** The wake probe's reading at its mouth, less its zero line and × 966 ÷ p, of every experiment that turned with the probe in place: against speed and against thrust.
+
+**The wake against speed.** 2 experiments, each settled point's wake, the mean of its dwells', against its measured speed; a baseline's the motor's own.
+
+![The wake against speed](charts/together_05_wake_against_speed.svg)
+
+**The wake against thrust.** 2 experiments, each settled point's wake, the mean of its dwells', against its thrust from the zero line: at equal thrust, a higher wake is a ring more loaded; a baseline's column near 0 g, the cell's noise, as it makes no thrust.
+
+![The wake against thrust](charts/together_06_wake_against_thrust.svg)
+
 ## `2026-12-21_1901_std3f100`
 
 > **The room changed:** between the silence and the silence after, top 3.5 dB quieter, plane 3.3 dB quieter, bottom 3.1 dB quieter. Its floor, their energy mean, held at neither end: equipment started or stopped nearby?
@@ -36,16 +46,19 @@ Every experiment with levels that turned, its settled points, each the mean of i
 - **Kind:** `propeller`
 - **Name:** `std3f100`
 - **Propeller:** `standard_3fins_100mm`
+- **Diameter:** 100 mm (config.json's `propeller.diameter_mm`; the wake's average loading, ratio and r/R rest on it)
 - **State:** `done`
 - **Firmware:** `0.1.3671f96`
 - **Started:** `2026-12-21T19:01:55-05:00`
 - **Sweeps:** `1`
 - **Dwell:** `10 s`
+- **Zero at the top's turn:** yes: each sweep set to stop for a zero between its legs
 - **Where:** `propellers/standard_3fins_100mm_data`
 - **Sensors:** cell: calibrated; wake: `SDP810-500Pa`; vibration: yes; microphones: `top, plane, bottom`
 - **Supply:** 9,132 mV, near the 9 V setting; the charger 3,000 mA; the motor's unloaded top 26,483 RPM (kv × V)
 - **Limits at the experiment's voltage:** the throttle ceiling 1325 of 1999 (while armed, the board works it out again at each INA226 result from the loaded voltage, so under load it was higher by the supply's sag); the soft limit 20.55 W; the range rule at 101.67 g lifting, -77.05 g pushing; the force stop at 121.67 g lifting, -97.05 g pushing; the cell rated 100 g; the propeller weighed 1.276 g
 - **Room's floor:** top 62.9, plane 63.2, bottom 65.5 dB(A), the energy mean of the two silences
+- **Air:** ρ 1.1721 to 1.1821 kg/m³ over the run (CIPM-2007), from 1018.45 to 1018.58 hPa, 25.07 to 27.44 °C and 53.7 to 58.0 % over its 18 windows: from the BMP280's pressure as read -- its offset, `calibration.room_pressure_offset_pa`, is 0 Pa, not yet set against a weather station (bring-up, "The room's air") -- and the SHT45's temperature and humidity
 - **Base:** `2026-12-21_1809_base05` (from config.json; drawn in grey)
 
 ### The board's numbers
@@ -70,27 +83,31 @@ Every experiment with levels that turned, its settled points, each the mean of i
 
 telemetry.csv: 5327 lines over 266.3 s, 0 dropped. Microphone offsets: `none in config.json's calibration: 0 dB assumed`.
 
+### Board health
+
+No health.csv: recorded from firmware 0.2 on.
+
 ### Against speed
 
 **Thrust against speed.** Thrust from the zero line, straight between the zeros either side of each dwell. The base, `2026-12-21_1809_base05`, as a thin grey line without markers.
 
-![Thrust against speed](charts/2026-12-21_1901_std3f100_05_thrust_against_speed.svg)
+![Thrust against speed](charts/2026-12-21_1901_std3f100_07_thrust_against_speed.svg)
 
 **Electrical power against speed.** The mean of V × I at the ESC, from the INA226's results in each window. The base, `2026-12-21_1809_base05`, as a thin grey line without markers.
 
-![Electrical power against speed](charts/2026-12-21_1901_std3f100_06_power_against_speed.svg)
+![Electrical power against speed](charts/2026-12-21_1901_std3f100_08_power_against_speed.svg)
 
 **The top microphone's A-weighted level against speed.** From each dwell's WAV file through the board's A-weighting, less the position's offset; the dotted line is the room's floor, the energy mean of the silences before and after the sweeps. The room changed by -3.5 dB between the silences at this microphone: the floor held at neither end. The base, `2026-12-21_1809_base05`, as a thin grey line without markers.
 
-![The top microphone's A-weighted level against speed](charts/2026-12-21_1901_std3f100_07_sound_top_against_speed.svg)
+![The top microphone's A-weighted level against speed](charts/2026-12-21_1901_std3f100_09_sound_top_against_speed.svg)
 
 **The plane microphone's A-weighted level against speed.** From each dwell's WAV file through the board's A-weighting, less the position's offset; the dotted line is the room's floor, the energy mean of the silences before and after the sweeps. The room changed by -3.3 dB between the silences at this microphone: the floor held at neither end. The base, `2026-12-21_1809_base05`, as a thin grey line without markers.
 
-![The plane microphone's A-weighted level against speed](charts/2026-12-21_1901_std3f100_08_sound_plane_against_speed.svg)
+![The plane microphone's A-weighted level against speed](charts/2026-12-21_1901_std3f100_10_sound_plane_against_speed.svg)
 
 **The bottom microphone's A-weighted level against speed.** From each dwell's WAV file through the board's A-weighting, less the position's offset; the dotted line is the room's floor, the energy mean of the silences before and after the sweeps. The room changed by -3.1 dB between the silences at this microphone: the floor held at neither end. The base, `2026-12-21_1809_base05`, as a thin grey line without markers.
 
-![The bottom microphone's A-weighted level against speed](charts/2026-12-21_1901_std3f100_09_sound_bottom_against_speed.svg)
+![The bottom microphone's A-weighted level against speed](charts/2026-12-21_1901_std3f100_11_sound_bottom_against_speed.svg)
 
 ### Against the base
 
@@ -164,23 +181,23 @@ Every point's comparison: its speed, thrust and power, the microphones' mean dB(
 
 **The A-weighted level against thrust.** Each settled point's A-weighted level, from its WAV files through the board's A-weighting, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`), against its thrust from the zero line, each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds: a panel per microphone, their levels on one axis. The base is not set against this axis, so it is not drawn.
 
-![The A-weighted level against thrust](charts/2026-12-21_1901_std3f100_10_level_against_thrust.svg)
+![The A-weighted level against thrust](charts/2026-12-21_1901_std3f100_12_level_against_thrust.svg)
 
 **The A-weighted level against electrical power.** Each settled point's A-weighted level, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`), against its electrical power, the mean of V × I at the ESC, each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds: a panel per microphone, their levels on one axis. The base is not set against this axis, so it is not drawn.
 
-![The A-weighted level against electrical power](charts/2026-12-21_1901_std3f100_11_level_against_power.svg)
+![The A-weighted level against electrical power](charts/2026-12-21_1901_std3f100_13_level_against_power.svg)
 
 **Thrust per watt against thrust.** Each settled point's thrust per watt, the zero line's thrust over its electrical power less the ESC's idle draw, against its thrust, the fair way to read it, each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds. The base is not set against this axis, so it is not drawn.
 
-![Thrust per watt against thrust](charts/2026-12-21_1901_std3f100_12_grams_per_watt_against_thrust.svg)
+![Thrust per watt against thrust](charts/2026-12-21_1901_std3f100_14_grams_per_watt_against_thrust.svg)
 
 **The level above 18 kHz against speed.** Each settled point's level above 18 kHz, above most adults' hearing: unweighted, from 18 kHz to the file's Nyquist frequency, 24 kHz at 48,000 a second, from its Welch power, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`), each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds. The INMP441-class microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz reads low, by an amount the part does not specify: set propeller against propeller at one microphone, both meet the same response. Nothing above the Nyquist frequency is recorded. The base, `2026-12-21_1809_base05`, as a thin grey line without markers.
 
-![The level above 18 kHz against speed](charts/2026-12-21_1901_std3f100_13_above_18khz_against_speed.svg)
+![The level above 18 kHz against speed](charts/2026-12-21_1901_std3f100_15_above_18khz_against_speed.svg)
 
 **The blade-passing tone against speed.** Each settled point's blade-passing tone, 3 × its dwells' measured speed ÷ 60, its level the greatest band within 2 % of it, and at least a band either side, per band of 2.93 Hz, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`), each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds. The base, `2026-12-21_1809_base05`, as a thin grey line without markers, its tone at the same order of its own speed.
 
-![The blade-passing tone against speed](charts/2026-12-21_1901_std3f100_14_bpf_against_speed.svg)
+![The blade-passing tone against speed](charts/2026-12-21_1901_std3f100_16_bpf_against_speed.svg)
 
 ### Sound per frequency
 
@@ -188,11 +205,11 @@ Each settled point's one-third-octave bands (IEC 61260-1, base ten), A-weighted,
 
 **The A-weighted one-third-octave bands.** 12 settled points, in speed order; a colour every 5 dB from 10 to 105 dB(A).
 
-![The A-weighted one-third-octave bands](charts/2026-12-21_1901_std3f100_15_third_octave_map.svg)
+![The A-weighted one-third-octave bands](charts/2026-12-21_1901_std3f100_17_third_octave_map.svg)
 
 **Each band against the base at equal speed.** Each band's delta, its A-weighted level less the base's, `2026-12-21_1809_base05`'s, at the point's speed, interpolated between the base's two settled points nearest in speed: red where this experiment is louder, blue where it is quieter, on a scale symmetric about 0 in steps of 5 dB, each centred on a multiple of it, to ±37.5 dB, which 90 % of the deltas lie within; a delta beyond it takes the end's colour; a cell with no base value, outside its range, hatched. An A-weighted delta equals the unweighted one only where the sound sits at the same frequencies on both sides: where a tone moves within its band, as tones do at equal thrust, the weighting's slope across the band moves the delta too, by up to the 3 to 6 dB it climbs across a band below 100 Hz. comparisons.csv holds both.
 
-![Each band against the base at equal speed](charts/2026-12-21_1901_std3f100_16_band_deltas_at_equal_speed.svg)
+![Each band against the base at equal speed](charts/2026-12-21_1901_std3f100_18_band_deltas_at_equal_speed.svg)
 
 ### Spectra per point
 
@@ -203,51 +220,51 @@ Each settled point's spectra, a chart each in speed order: above, each microphon
 
 **The point of 2200 RPM.** 2,200 RPM measured, 1 dwell; dotted, the base's point of 2200 RPM, 2,200 RPM measured, +0.0 %.
 
-![The point of 2200 RPM](charts/2026-12-21_1901_std3f100_17_point_spectrum.svg)
+![The point of 2200 RPM](charts/2026-12-21_1901_std3f100_19_point_spectrum.svg)
 
 **The point of 2950 RPM.** 2,951 RPM measured, 1 dwell; the base has no settled point within 5 % of its speed, so it is not drawn.
 
-![The point of 2950 RPM](charts/2026-12-21_1901_std3f100_18_point_spectrum.svg)
+![The point of 2950 RPM](charts/2026-12-21_1901_std3f100_20_point_spectrum.svg)
 
 **The point of 3700 RPM.** 3,700 RPM measured, 1 dwell; dotted, the base's point of 3700 RPM, 3,700 RPM measured, -0.0 %.
 
-![The point of 3700 RPM](charts/2026-12-21_1901_std3f100_19_point_spectrum.svg)
+![The point of 3700 RPM](charts/2026-12-21_1901_std3f100_21_point_spectrum.svg)
 
 **The point of 4450 RPM.** 4,450 RPM measured, 1 dwell; dotted, the base's point of 4250 RPM, 4,250 RPM measured, -4.5 %.
 
-![The point of 4450 RPM](charts/2026-12-21_1901_std3f100_20_point_spectrum.svg)
+![The point of 4450 RPM](charts/2026-12-21_1901_std3f100_22_point_spectrum.svg)
 
 **The point of 5200 RPM.** 5,200 RPM measured, 1 dwell; dotted, the base's point of 5200 RPM, 5,201 RPM measured, +0.0 %.
 
-![The point of 5200 RPM](charts/2026-12-21_1901_std3f100_21_point_spectrum.svg)
+![The point of 5200 RPM](charts/2026-12-21_1901_std3f100_23_point_spectrum.svg)
 
 **The point of 5950 RPM.** 5,950 RPM measured, 1 dwell; dotted, the base's point of 5750 RPM, 5,750 RPM measured, -3.4 %.
 
-![The point of 5950 RPM](charts/2026-12-21_1901_std3f100_22_point_spectrum.svg)
+![The point of 5950 RPM](charts/2026-12-21_1901_std3f100_24_point_spectrum.svg)
 
 **The point of 6700 RPM.** 6,696 RPM measured, 1 dwell; dotted, the base's point of 6700 RPM, 6,700 RPM measured, +0.1 %.
 
-![The point of 6700 RPM](charts/2026-12-21_1901_std3f100_23_point_spectrum.svg)
+![The point of 6700 RPM](charts/2026-12-21_1901_std3f100_25_point_spectrum.svg)
 
 **The point of 7450 RPM.** 7,451 RPM measured, 1 dwell; dotted, the base's point of 7250 RPM, 7,250 RPM measured, -2.7 %.
 
-![The point of 7450 RPM](charts/2026-12-21_1901_std3f100_24_point_spectrum.svg)
+![The point of 7450 RPM](charts/2026-12-21_1901_std3f100_26_point_spectrum.svg)
 
 **The point of 8200 RPM.** 8,199 RPM measured, 1 dwell; dotted, the base's point of 8200 RPM, 8,200 RPM measured, +0.0 %.
 
-![The point of 8200 RPM](charts/2026-12-21_1901_std3f100_25_point_spectrum.svg)
+![The point of 8200 RPM](charts/2026-12-21_1901_std3f100_27_point_spectrum.svg)
 
 **The point of 8950 RPM.** 8,950 RPM measured, 1 dwell; dotted, the base's point of 8750 RPM, 8,750 RPM measured, -2.2 %.
 
-![The point of 8950 RPM](charts/2026-12-21_1901_std3f100_26_point_spectrum.svg)
+![The point of 8950 RPM](charts/2026-12-21_1901_std3f100_28_point_spectrum.svg)
 
 **The point of 9700 RPM.** 9,700 RPM measured, 1 dwell; dotted, the base's point of 9700 RPM, 9,699 RPM measured, -0.0 %.
 
-![The point of 9700 RPM](charts/2026-12-21_1901_std3f100_27_point_spectrum.svg)
+![The point of 9700 RPM](charts/2026-12-21_1901_std3f100_29_point_spectrum.svg)
 
 **The point of 10450 RPM.** 10,448 RPM measured, 1 dwell; dotted, the base's point of 10250 RPM, 10,251 RPM measured, -1.9 %.
 
-![The point of 10450 RPM](charts/2026-12-21_1901_std3f100_28_point_spectrum.svg)
+![The point of 10450 RPM](charts/2026-12-21_1901_std3f100_30_point_spectrum.svg)
 
 </details>
 
@@ -262,7 +279,7 @@ The settled dwell with the greatest A-weighted level at any microphone, each lev
 
 **The loudest point's spectrum.** Welch's method over the whole recording, Hann windows of 16,384 samples at 48 kHz, as long at another rate, overlapping by half: the level in each band of 2.93 Hz, a tone at its own level, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`). The base, `2026-12-21_1809_base05`, at its `sweep 1, down leg, point 7 (10250 RPM)`, as thinner grey lines beneath, each microphone's. The tones from the measured speed, 10,448 RPM, as dashed rules.
 
-![The loudest point's spectrum](charts/2026-12-21_1901_std3f100_29_loudest_spectrum.svg)
+![The loudest point's spectrum](charts/2026-12-21_1901_std3f100_31_loudest_spectrum.svg)
 
 Each tone's level, the greatest band within 2 % of its frequency, and at least a band either side, at each microphone: the base's at the same order of its own measured speed, and the difference, the experiment less the base.
 
@@ -288,37 +305,100 @@ Every recorded window in the order measured, 15 in all, one column each: the sil
 
 **The top microphone's noise across the run.** 15 windows.
 
-![The top microphone's noise across the run](charts/2026-12-21_1901_std3f100_30_noise_map_top.svg)
+![The top microphone's noise across the run](charts/2026-12-21_1901_std3f100_32_noise_map_top.svg)
 
 **The plane microphone's noise across the run.** 15 windows.
 
-![The plane microphone's noise across the run](charts/2026-12-21_1901_std3f100_31_noise_map_plane.svg)
+![The plane microphone's noise across the run](charts/2026-12-21_1901_std3f100_33_noise_map_plane.svg)
 
 **The bottom microphone's noise across the run.** 15 windows.
 
-![The bottom microphone's noise across the run](charts/2026-12-21_1901_std3f100_32_noise_map_bottom.svg)
+![The bottom microphone's noise across the run](charts/2026-12-21_1901_std3f100_34_noise_map_bottom.svg)
+
+### The wake's loading
+
+The wake is the SDP810's mean at the mouth -- the P+ barb's open end, facing up into the wake -- less its zero line, straight between the zeros either side of each dwell, × 966 ÷ p for the window's pressure p in hPa: Sensirion calibrates the part at 966 hPa, so in a room at p hPa it reads p ÷ 966 of the true pressure (protocol.md, "Analysis"), here × 0.9484 to 0.9485.
+
+By momentum theory the total-pressure rise at the mouth is the **local loading** of the ring of the disc its air came through.
+
+The mouth, 15 mm from the motor's axis and 102 mm above the base (config.json's `stand.wake_radius_mm` and `stand.wake_height_mm`), lies 48 mm below the propeller's plane, 0.96 R for the 100 mm of config.json's `propeller.diameter_mm`; there the slipstream has narrowed to 0.769 of its radius at the disc (actuator-disc theory, tools/stand.py's contraction), so the air at the mouth came through the disc at r = 19.5 mm, **r/R = 0.39**.
+
+The **average loading** is the thrust from the zero line over the disc's area, T ÷ (π D² ÷ 4); the **ratio**, the wake over it, is that ring's share of the load: above 1 the ring carries more than the average, below 1 less. Both rest on config.json's diameter, 100 mm: the average loading goes as 1 ÷ D², so a diameter 1 % off moves every ratio 2 %, and r/R about 1 %; the print's own diameter is worth measuring. A dwell is given a ratio only where its average loading is at least 4 times each zero's uncertainty under it, so that neither zero alone moves the ratio by more than a quarter: the wake's, ±0.5 Pa, so 2 Pa at least; and the cell's, the largest step from one zero to the next in the dwell's sweep, which the zero line, straight between them, may have put anywhere: sweep 1's 1.190 g, its zero after flagged `zero_drift`, 1.49 Pa at this diameter, so 5.95 Pa (*The zeros*). 3 dwell(s) lie under it and have no ratio. Across the settled points the ratio runs 0.88 to 1.22; the run's, the wakes summed over the average loadings summed, so that each point counts by its load, is **1.157**; one sweep, so no spread to check: bring-up expects the sweeps to agree within a few percent.
+
+**The wake against speed.** Each dwell's wake, its legs and sweeps as the speed charts draw them, an unsettled dwell too. The base, `2026-12-21_1809_base05`, as a thin grey line without markers, its wake the motor's own.
+
+![The wake against speed](charts/2026-12-21_1901_std3f100_35_wake_against_speed.svg)
+
+**The wake against thrust.** Each dwell's wake against its thrust from the zero line. The base, a baseline, makes no thrust, so it is not drawn here; it is in the chart against speed.
+
+![The wake against thrust](charts/2026-12-21_1901_std3f100_36_wake_against_thrust.svg)
+
+**The local loading against thrust.** Each dwell's ratio, its wake over its average loading, T ÷ (π D² ÷ 4), against its thrust; the dotted line is the average, 1. The base, a baseline, makes no thrust and has no ratio, so it is not drawn here; it is in the chart against speed.
+
+![The local loading against thrust](charts/2026-12-21_1901_std3f100_37_local_loading_against_thrust.svg)
+
+**Each settled point**, the mean of its settled dwells over its legs and sweeps: the wake less its zero line, the correction at the point's pressure, the wake corrected, and the standard deviation of telemetry's 50 ms lines in each dwell, as read -- the wake's unsteadiness slower than about 10 Hz, the blades' passing averaged out by the lines; the room's pressure and the air's density. Then the average loading and the ratio, the point's wakes summed over its average loadings summed.
+
+| Target (RPM) | Speed (RPM) | Thrust (g) | Less zero (Pa) | × 966 ÷ p | Wake (Pa) | Deviation as read (Pa) | Pressure (hPa) | Density (kg/m³) | Average loading (Pa) | Ratio |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2200 | 2200 | 1.79 | 1.776 | 0.9485 | 1.685 | 0.469 | 1018.45 | 1.1721 | 2.236 | – |
+| 2950 | 2951 | 4.26 | 3.799 | 0.9484 | 3.603 | 0.903 | 1018.58 | 1.1821 | 5.316 | – |
+| 3700 | 3700 | 3.98 | 5.412 | 0.9485 | 5.134 | 1.188 | 1018.45 | 1.1722 | 4.964 | – |
+| 4450 | 4450 | 7.67 | 8.871 | 0.9484 | 8.413 | 1.913 | 1018.57 | 1.1821 | 9.574 | 0.879 |
+| 5200 | 5200 | 8.36 | 11.509 | 0.9485 | 10.916 | 2.579 | 1018.47 | 1.1729 | 10.435 | 1.046 |
+| 5950 | 5950 | 11.83 | 17.252 | 0.9484 | 16.361 | 3.497 | 1018.57 | 1.1821 | 14.767 | 1.108 |
+| 6700 | 6696 | 14.62 | 19.525 | 0.9485 | 18.519 | 4.110 | 1018.50 | 1.1740 | 18.250 | 1.015 |
+| 7450 | 7451 | 17.95 | 28.182 | 0.9484 | 26.727 | 5.509 | 1018.58 | 1.1819 | 22.413 | 1.192 |
+| 8200 | 8199 | 21.87 | 34.806 | 0.9484 | 33.011 | 6.495 | 1018.52 | 1.1753 | 27.309 | 1.209 |
+| 8950 | 8950 | 26.54 | 41.499 | 0.9484 | 39.358 | 6.468 | 1018.56 | 1.1815 | 33.135 | 1.188 |
+| 9700 | 9700 | 30.69 | 49.493 | 0.9484 | 46.940 | 8.585 | 1018.54 | 1.1769 | 38.320 | 1.225 |
+| 10450 | 10448 | 35.77 | 55.750 | 0.9484 | 52.874 | 8.399 | 1018.54 | 1.1808 | 44.663 | 1.184 |
+
+**Against the base at equal speed.** `2026-12-21_1809_base05`'s wake at each settled point's measured speed, interpolated; "no base" outside its range. A baseline is set against the speed alone: it makes no thrust, and its wake, the motor's own, is the background the propeller's stands on.
+
+<details>
+<summary>The wake against the base: 12 rows</summary>
+
+| Target (RPM) | Speed (RPM) | Wake (Pa) | Base (Pa) | Δ wake (Pa) |
+|---:|---:|---:|---:|---:|
+| 2200 | 2200 | 1.68 | no base |  |
+| 2950 | 2951 | 3.60 | 0.00 | 3.60 |
+| 3700 | 3700 | 5.13 | 0.00 | 5.13 |
+| 4450 | 4450 | 8.41 | 0.00 | 8.41 |
+| 5200 | 5200 | 10.92 | 0.00 | 10.91 |
+| 5950 | 5950 | 16.36 | 0.01 | 16.35 |
+| 6700 | 6696 | 18.52 | 0.01 | 18.51 |
+| 7450 | 7451 | 26.73 | 0.02 | 26.71 |
+| 8200 | 8199 | 33.01 | 0.02 | 32.99 |
+| 8950 | 8950 | 39.36 | 0.02 | 39.34 |
+| 9700 | 9700 | 46.94 | 0.01 | 46.93 |
+| 10450 | 10448 | 52.87 | 0.01 | 52.86 |
+
+</details>
+
+**What the wake cannot tell.** The mouth reads one ring of the disc, at one place round it, not the disc: the ratio says how that ring is loaded against the average, not how the rest of the disc is. Swirl meets the mouth at about 10-30° (an estimate), and its own dynamic pressure adds tan² of that angle to the reading, about 3 % at 10° and 33 % at 30°; the bare barb reads within 1 % only within about ±20° of the flow, a coned sleeve within ±28° (Gracey; stand.md recommends the sleeve); turbulence adds a few percent, which no dwell's mean removes; the motor and its seat bend the wake's core, so the ring is an estimate from actuator-disc theory, not a measurement; and the probe itself sounds in each wake. So the ratio's absolute value carries these errors: propellers are set against each other at equal diameter, where the mouth samples the same ring and meets them alike.
 
 ### The dwells and the silences
 
-The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over the other, where that power is above zero.
+The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over the other, where that power is above zero; the wake from the zero line × 966 ÷ p, a dwell's alone.
 
-| Point | Speed (RPM) | Thrust (g) | Power (W) | Less idle (W) | Current (A) | Supply (V) | g/W less idle | top dB(A) | plane dB(A) | bottom dB(A) | ESC (°C) | Flags | Check |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `the silence` | – | – | 0.214 | – | 0.0234 | 9.1314 | – | 64.27 | 64.55 | 66.82 | – |  | ✓ |
-| `sweep 1, up leg, point 1 (2200 RPM)` | 2199.9 | 1.791 | 0.655 | 0.438 | 0.0718 | 9.1259 | 4.087 | 71.16 | 75.30 | 72.40 | 33.7 |  | ✓ |
-| `sweep 1, up leg, point 2 (3700 RPM)` | 3700.2 | 3.976 | 1.408 | 1.189 | 0.1544 | 9.1164 | 3.343 | 78.90 | 82.47 | 81.95 | 33.7 |  | ✓ |
-| `sweep 1, up leg, point 3 (5200 RPM)` | 5199.6 | 8.357 | 2.920 | 2.701 | 0.3210 | 9.0970 | 3.095 | 88.50 | 90.09 | 89.52 | 33.9 |  | ✓ |
-| `sweep 1, up leg, point 4 (6700 RPM)` | 6695.7 | 14.616 | 5.818 | 5.597 | 0.6423 | 9.0576 | 2.611 | 90.01 | 93.32 | 97.62 | 33.9 |  | ✓ |
-| `sweep 1, up leg, point 5 (8200 RPM)` | 8198.9 | 21.871 | 9.858 | 9.636 | 1.0953 | 9.0004 | 2.270 | 92.14 | 93.43 | 103.60 | 34.0 |  | ✓ |
-| `sweep 1, up leg, point 6 (9700 RPM)` | 9699.7 | 30.690 | 16.121 | 15.900 | 1.8088 | 8.9123 | 1.930 | 95.70 | 94.21 | 107.91 | 34.2 |  | ✓ |
-| `sweep 1, up leg, point 7 (11200 RPM)` | 10787.4 | 38.420 | 22.580 | 22.358 | 2.5596 | 8.8219 | 1.718 | 99.03 | 97.51 | 110.19 | 35.4 | `unsettled, throttle_limited, near_power` | ✓ |
-| `sweep 1, down leg, point 1 (10450 RPM)` | 10447.7 | 35.769 | 20.333 | 20.109 | 2.2968 | 8.8526 | 1.779 | 98.13 | 96.70 | 110.40 | 35.0 |  | ✓ |
-| `sweep 1, down leg, point 2 (8950 RPM)` | 8950.4 | 26.538 | 12.721 | 12.496 | 1.4200 | 8.9583 | 2.124 | 93.75 | 94.64 | 105.64 | 35.1 |  | ✓ |
-| `sweep 1, down leg, point 3 (7450 RPM)` | 7451.0 | 17.950 | 7.477 | 7.253 | 0.8281 | 9.0292 | 2.475 | 90.09 | 92.81 | 101.15 | 34.4 |  | ✓ |
-| `sweep 1, down leg, point 4 (5950 RPM)` | 5950.3 | 11.827 | 4.424 | 4.201 | 0.4877 | 9.0724 | 2.815 | 90.11 | 91.98 | 94.28 | 34.1 |  | ✓ |
-| `sweep 1, down leg, point 5 (4450 RPM)` | 4449.9 | 7.668 | 2.086 | 1.864 | 0.2291 | 9.1063 | 4.114 | 85.63 | 87.71 | 90.05 | 33.3 |  | ✓ |
-| `sweep 1, down leg, point 6 (2950 RPM)` | 2950.6 | 4.257 | 0.998 | 0.777 | 0.1094 | 9.1205 | 5.478 | 78.53 | 80.58 | 82.44 | 33.1 |  | ✓ |
-| `the silence after` | – | 0.089 | 0.213 | – | 0.0233 | 9.1308 | – | 60.76 | 61.29 | 63.71 | – | `room_changed` | ✓ |
+| Point | Speed (RPM) | Thrust (g) | Power (W) | Less idle (W) | Current (A) | Supply (V) | g/W less idle | top dB(A) | plane dB(A) | bottom dB(A) | Wake (Pa) | ESC (°C) | Flags | Check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `the silence` | – | – | 0.214 | – | 0.0234 | 9.1314 | – | 64.27 | 64.55 | 66.82 | – | – |  | ✓ |
+| `sweep 1, up leg, point 1 (2200 RPM)` | 2199.9 | 1.791 | 0.655 | 0.438 | 0.0718 | 9.1259 | 4.087 | 71.16 | 75.30 | 72.40 | 1.685 | 33.7 |  | ✓ |
+| `sweep 1, up leg, point 2 (3700 RPM)` | 3700.2 | 3.976 | 1.408 | 1.189 | 0.1544 | 9.1164 | 3.343 | 78.90 | 82.47 | 81.95 | 5.134 | 33.7 |  | ✓ |
+| `sweep 1, up leg, point 3 (5200 RPM)` | 5199.6 | 8.357 | 2.920 | 2.701 | 0.3210 | 9.0970 | 3.095 | 88.50 | 90.09 | 89.52 | 10.916 | 33.9 |  | ✓ |
+| `sweep 1, up leg, point 4 (6700 RPM)` | 6695.7 | 14.616 | 5.818 | 5.597 | 0.6423 | 9.0576 | 2.611 | 90.01 | 93.32 | 97.62 | 18.519 | 33.9 |  | ✓ |
+| `sweep 1, up leg, point 5 (8200 RPM)` | 8198.9 | 21.871 | 9.858 | 9.636 | 1.0953 | 9.0004 | 2.270 | 92.14 | 93.43 | 103.60 | 33.011 | 34.0 |  | ✓ |
+| `sweep 1, up leg, point 6 (9700 RPM)` | 9699.7 | 30.690 | 16.121 | 15.900 | 1.8088 | 8.9123 | 1.930 | 95.70 | 94.21 | 107.91 | 46.940 | 34.2 |  | ✓ |
+| `sweep 1, up leg, point 7 (11200 RPM)` | 10787.4 | 38.420 | 22.580 | 22.358 | 2.5596 | 8.8219 | 1.718 | 99.03 | 97.51 | 110.19 | 56.602 | 35.4 | `unsettled, throttle_limited, near_power` | ✓ |
+| `sweep 1, down leg, point 1 (10450 RPM)` | 10447.7 | 35.769 | 20.333 | 20.109 | 2.2968 | 8.8526 | 1.779 | 98.13 | 96.70 | 110.40 | 52.874 | 35.0 |  | ✓ |
+| `sweep 1, down leg, point 2 (8950 RPM)` | 8950.4 | 26.538 | 12.721 | 12.496 | 1.4200 | 8.9583 | 2.124 | 93.75 | 94.64 | 105.64 | 39.358 | 35.1 |  | ✓ |
+| `sweep 1, down leg, point 3 (7450 RPM)` | 7451.0 | 17.950 | 7.477 | 7.253 | 0.8281 | 9.0292 | 2.475 | 90.09 | 92.81 | 101.15 | 26.727 | 34.4 |  | ✓ |
+| `sweep 1, down leg, point 4 (5950 RPM)` | 5950.3 | 11.827 | 4.424 | 4.201 | 0.4877 | 9.0724 | 2.815 | 90.11 | 91.98 | 94.28 | 16.361 | 34.1 |  | ✓ |
+| `sweep 1, down leg, point 5 (4450 RPM)` | 4449.9 | 7.668 | 2.086 | 1.864 | 0.2291 | 9.1063 | 4.114 | 85.63 | 87.71 | 90.05 | 8.413 | 33.3 |  | ✓ |
+| `sweep 1, down leg, point 6 (2950 RPM)` | 2950.6 | 4.257 | 0.998 | 0.777 | 0.1094 | 9.1205 | 5.478 | 78.53 | 80.58 | 82.44 | 3.603 | 33.1 |  | ✓ |
+| `the silence after` | – | 0.089 | 0.213 | – | 0.0233 | 9.1308 | – | 60.76 | 61.29 | 63.71 | – | – | `room_changed` | ✓ |
 
 ### The room
 
@@ -329,6 +409,31 @@ Each microphone's A-weighted level in the silence before the sweeps and in the s
 | top | 64.27 | 60.76 | -3.51 | 62.86 | **yes** |
 | plane | 64.55 | 61.29 | -3.25 | 63.22 | **yes** |
 | bottom | 66.82 | 63.71 | -3.11 | 65.53 | **yes** |
+
+### The room's air
+
+Each window's air, the means of the BMP280's and the SHT45's reads inside it, the pressure with the BMP280's offset from a weather station (`calibration.room_pressure_offset_pa`), and the air's density from them by CIPM-2007 (Picard and others); an input that is missing is replaced alone, standard pressure for the BMP280's, config.json's temperature for the SHT45's, and 50 % humidity, as the last column says.
+
+| Window | Pressure (hPa) | Temperature (°C) | Humidity (%) | Density (kg/m³) | From |
+|---|---:|---:|---:|---:|---|
+| `the silence` | 1018.49 | 27.39 | 54.68 | 1.1722 | measured |
+| `sweep 1, the zero before` | 1018.48 | 27.43 | 54.27 | 1.1721 | measured |
+| `sweep 1, up leg, point 1 (2200 RPM)` | 1018.45 | 27.44 | 53.92 | 1.1721 | measured |
+| `sweep 1, up leg, point 2 (3700 RPM)` | 1018.45 | 27.41 | 53.71 | 1.1722 | measured |
+| `sweep 1, up leg, point 3 (5200 RPM)` | 1018.47 | 27.26 | 54.04 | 1.1729 | measured |
+| `sweep 1, up leg, point 4 (6700 RPM)` | 1018.50 | 27.01 | 54.34 | 1.1740 | measured |
+| `sweep 1, up leg, point 5 (8200 RPM)` | 1018.52 | 26.68 | 54.95 | 1.1753 | measured |
+| `sweep 1, up leg, point 6 (9700 RPM)` | 1018.54 | 26.30 | 55.75 | 1.1769 | measured |
+| `sweep 1, up leg, point 7 (11200 RPM)` | 1018.55 | 25.62 | 57.04 | 1.1798 | measured |
+| `sweep 1, the zero at the turn` | 1018.55 | 25.45 | 57.31 | 1.1805 | measured |
+| `sweep 1, down leg, point 1 (10450 RPM)` | 1018.54 | 25.37 | 57.30 | 1.1808 | measured |
+| `sweep 1, down leg, point 2 (8950 RPM)` | 1018.56 | 25.21 | 57.45 | 1.1815 | measured |
+| `sweep 1, down leg, point 3 (7450 RPM)` | 1018.58 | 25.12 | 57.99 | 1.1819 | measured |
+| `sweep 1, down leg, point 4 (5950 RPM)` | 1018.57 | 25.08 | 57.94 | 1.1821 | measured |
+| `sweep 1, down leg, point 5 (4450 RPM)` | 1018.57 | 25.07 | 57.83 | 1.1821 | measured |
+| `sweep 1, down leg, point 6 (2950 RPM)` | 1018.58 | 25.08 | 57.76 | 1.1821 | measured |
+| `sweep 1, the zero after` | 1018.58 | 25.13 | 57.57 | 1.1819 | measured |
+| `the silence after` | 1018.58 | 25.20 | 57.45 | 1.1816 | measured |
 
 ### The zeros
 
@@ -438,11 +543,13 @@ Each zero's cell mean, its drift since the zero before, the armed ESC's idle cur
 - **Started:** `2026-12-21T18:09:38-05:00`
 - **Sweeps:** `1`
 - **Dwell:** `10 s`
+- **Zero at the top's turn:** yes: each sweep set to stop for a zero between its legs
 - **Where:** `propellers/base_data`
 - **Sensors:** cell: calibrated; wake: `SDP810-500Pa`; vibration: yes; microphones: `top, plane, bottom`
 - **Supply:** 9,133 mV, near the 9 V setting; the charger 3,000 mA; the motor's unloaded top 26,486 RPM (kv × V)
 - **Limits at the experiment's voltage:** the throttle ceiling 1866 of 1999 (while armed, the board works it out again at each INA226 result from the loaded voltage, so under load it was higher by the supply's sag); the soft limit 20.55 W; the range rule at 101.67 g lifting, -78.33 g pushing; the force stop at 121.67 g lifting, -98.33 g pushing; the cell rated 100 g; the propeller weighed -1.652 g
 - **Room's floor:** top 61.3, plane 62.0, bottom 64.9 dB(A), the energy mean of the two silences
+- **Air:** ρ 1.1612 to 1.1636 kg/m³ over the run (CIPM-2007), from 1016.57 to 1016.68 hPa, 29.04 to 29.62 °C and 49.6 to 50.1 % over its 30 windows: from the BMP280's pressure as read -- its offset, `calibration.room_pressure_offset_pa`, is 0 Pa, not yet set against a weather station (bring-up, "The room's air") -- and the SHT45's temperature and humidity
 - **kv measured:** `3,213 RPM/V, over the upper 13 of its 25 settled points; it ran with 2,900 (nominal), +10.8 %`
 
 ### The board's numbers
@@ -467,27 +574,31 @@ Each zero's cell mean, its drift since the zero before, the armed ESC's idle cur
 
 telemetry.csv: 8774 lines over 438.7 s, 0 dropped. Microphone offsets: `none in config.json's calibration: 0 dB assumed`.
 
+### Board health
+
+No health.csv: recorded from firmware 0.2 on.
+
 ### Against speed
 
 **Thrust against speed.** Thrust from the zero line, straight between the zeros either side of each dwell.
 
-![Thrust against speed](charts/2026-12-21_1809_base05_33_thrust_against_speed.svg)
+![Thrust against speed](charts/2026-12-21_1809_base05_38_thrust_against_speed.svg)
 
 **Electrical power against speed.** The mean of V × I at the ESC, from the INA226's results in each window.
 
-![Electrical power against speed](charts/2026-12-21_1809_base05_34_power_against_speed.svg)
+![Electrical power against speed](charts/2026-12-21_1809_base05_39_power_against_speed.svg)
 
 **The top microphone's A-weighted level against speed.** From each dwell's WAV file through the board's A-weighting, less the position's offset; the dotted line is the room's floor, the energy mean of the silences before and after the sweeps.
 
-![The top microphone's A-weighted level against speed](charts/2026-12-21_1809_base05_35_sound_top_against_speed.svg)
+![The top microphone's A-weighted level against speed](charts/2026-12-21_1809_base05_40_sound_top_against_speed.svg)
 
 **The plane microphone's A-weighted level against speed.** From each dwell's WAV file through the board's A-weighting, less the position's offset; the dotted line is the room's floor, the energy mean of the silences before and after the sweeps.
 
-![The plane microphone's A-weighted level against speed](charts/2026-12-21_1809_base05_36_sound_plane_against_speed.svg)
+![The plane microphone's A-weighted level against speed](charts/2026-12-21_1809_base05_41_sound_plane_against_speed.svg)
 
 **The bottom microphone's A-weighted level against speed.** From each dwell's WAV file through the board's A-weighting, less the position's offset; the dotted line is the room's floor, the energy mean of the silences before and after the sweeps.
 
-![The bottom microphone's A-weighted level against speed](charts/2026-12-21_1809_base05_37_sound_bottom_against_speed.svg)
+![The bottom microphone's A-weighted level against speed](charts/2026-12-21_1809_base05_42_sound_bottom_against_speed.svg)
 
 ### Loudness against thrust and power
 
@@ -495,11 +606,11 @@ Not drawn against thrust: a baseline makes no thrust, so its cell reads only its
 
 **The A-weighted level against electrical power.** Each settled point's A-weighted level, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`), against its electrical power, the mean of V × I at the ESC, each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds: a panel per microphone, their levels on one axis.
 
-![The A-weighted level against electrical power](charts/2026-12-21_1809_base05_38_level_against_power.svg)
+![The A-weighted level against electrical power](charts/2026-12-21_1809_base05_43_level_against_power.svg)
 
 **The level above 18 kHz against speed.** Each settled point's level above 18 kHz, above most adults' hearing: unweighted, from 18 kHz to the file's Nyquist frequency, 24 kHz at 48,000 a second, from its Welch power, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`), each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds. The INMP441-class microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz reads low, by an amount the part does not specify: set propeller against propeller at one microphone, both meet the same response. Nothing above the Nyquist frequency is recorded.
 
-![The level above 18 kHz against speed](charts/2026-12-21_1809_base05_39_above_18khz_against_speed.svg)
+![The level above 18 kHz against speed](charts/2026-12-21_1809_base05_44_above_18khz_against_speed.svg)
 
 ### Sound per frequency
 
@@ -507,7 +618,7 @@ Each settled point's one-third-octave bands (IEC 61260-1, base ten), A-weighted,
 
 **The A-weighted one-third-octave bands.** 25 settled points, in speed order; a colour every 5 dB from 5 to 95 dB(A).
 
-![The A-weighted one-third-octave bands](charts/2026-12-21_1809_base05_40_third_octave_map.svg)
+![The A-weighted one-third-octave bands](charts/2026-12-21_1809_base05_45_third_octave_map.svg)
 
 ### Spectra per point
 
@@ -518,103 +629,103 @@ Each settled point's spectra, a chart each in speed order: above, each microphon
 
 **The point of 2200 RPM.** 2,200 RPM measured, 1 dwell.
 
-![The point of 2200 RPM](charts/2026-12-21_1809_base05_41_point_spectrum.svg)
+![The point of 2200 RPM](charts/2026-12-21_1809_base05_46_point_spectrum.svg)
 
 **The point of 2750 RPM.** 2,750 RPM measured, 1 dwell.
 
-![The point of 2750 RPM](charts/2026-12-21_1809_base05_42_point_spectrum.svg)
+![The point of 2750 RPM](charts/2026-12-21_1809_base05_47_point_spectrum.svg)
 
 **The point of 3700 RPM.** 3,700 RPM measured, 1 dwell.
 
-![The point of 3700 RPM](charts/2026-12-21_1809_base05_43_point_spectrum.svg)
+![The point of 3700 RPM](charts/2026-12-21_1809_base05_48_point_spectrum.svg)
 
 **The point of 4250 RPM.** 4,250 RPM measured, 1 dwell.
 
-![The point of 4250 RPM](charts/2026-12-21_1809_base05_44_point_spectrum.svg)
+![The point of 4250 RPM](charts/2026-12-21_1809_base05_49_point_spectrum.svg)
 
 **The point of 5200 RPM.** 5,201 RPM measured, 1 dwell.
 
-![The point of 5200 RPM](charts/2026-12-21_1809_base05_45_point_spectrum.svg)
+![The point of 5200 RPM](charts/2026-12-21_1809_base05_50_point_spectrum.svg)
 
 **The point of 5750 RPM.** 5,750 RPM measured, 1 dwell.
 
-![The point of 5750 RPM](charts/2026-12-21_1809_base05_46_point_spectrum.svg)
+![The point of 5750 RPM](charts/2026-12-21_1809_base05_51_point_spectrum.svg)
 
 **The point of 6700 RPM.** 6,700 RPM measured, 1 dwell.
 
-![The point of 6700 RPM](charts/2026-12-21_1809_base05_47_point_spectrum.svg)
+![The point of 6700 RPM](charts/2026-12-21_1809_base05_52_point_spectrum.svg)
 
 **The point of 7250 RPM.** 7,250 RPM measured, 1 dwell.
 
-![The point of 7250 RPM](charts/2026-12-21_1809_base05_48_point_spectrum.svg)
+![The point of 7250 RPM](charts/2026-12-21_1809_base05_53_point_spectrum.svg)
 
 **The point of 8200 RPM.** 8,200 RPM measured, 1 dwell.
 
-![The point of 8200 RPM](charts/2026-12-21_1809_base05_49_point_spectrum.svg)
+![The point of 8200 RPM](charts/2026-12-21_1809_base05_54_point_spectrum.svg)
 
 **The point of 8750 RPM.** 8,750 RPM measured, 1 dwell.
 
-![The point of 8750 RPM](charts/2026-12-21_1809_base05_50_point_spectrum.svg)
+![The point of 8750 RPM](charts/2026-12-21_1809_base05_55_point_spectrum.svg)
 
 **The point of 9700 RPM.** 9,699 RPM measured, 1 dwell.
 
-![The point of 9700 RPM](charts/2026-12-21_1809_base05_51_point_spectrum.svg)
+![The point of 9700 RPM](charts/2026-12-21_1809_base05_56_point_spectrum.svg)
 
 **The point of 10250 RPM.** 10,251 RPM measured, 1 dwell.
 
-![The point of 10250 RPM](charts/2026-12-21_1809_base05_52_point_spectrum.svg)
+![The point of 10250 RPM](charts/2026-12-21_1809_base05_57_point_spectrum.svg)
 
 **The point of 11200 RPM.** 11,199 RPM measured, 1 dwell.
 
-![The point of 11200 RPM](charts/2026-12-21_1809_base05_53_point_spectrum.svg)
+![The point of 11200 RPM](charts/2026-12-21_1809_base05_58_point_spectrum.svg)
 
 **The point of 11750 RPM.** 11,750 RPM measured, 1 dwell.
 
-![The point of 11750 RPM](charts/2026-12-21_1809_base05_54_point_spectrum.svg)
+![The point of 11750 RPM](charts/2026-12-21_1809_base05_59_point_spectrum.svg)
 
 **The point of 12700 RPM.** 12,700 RPM measured, 1 dwell.
 
-![The point of 12700 RPM](charts/2026-12-21_1809_base05_55_point_spectrum.svg)
+![The point of 12700 RPM](charts/2026-12-21_1809_base05_60_point_spectrum.svg)
 
 **The point of 13250 RPM.** 13,251 RPM measured, 1 dwell.
 
-![The point of 13250 RPM](charts/2026-12-21_1809_base05_56_point_spectrum.svg)
+![The point of 13250 RPM](charts/2026-12-21_1809_base05_61_point_spectrum.svg)
 
 **The point of 14200 RPM.** 14,200 RPM measured, 1 dwell.
 
-![The point of 14200 RPM](charts/2026-12-21_1809_base05_57_point_spectrum.svg)
+![The point of 14200 RPM](charts/2026-12-21_1809_base05_62_point_spectrum.svg)
 
 **The point of 14750 RPM.** 14,750 RPM measured, 1 dwell.
 
-![The point of 14750 RPM](charts/2026-12-21_1809_base05_58_point_spectrum.svg)
+![The point of 14750 RPM](charts/2026-12-21_1809_base05_63_point_spectrum.svg)
 
 **The point of 15700 RPM.** 15,702 RPM measured, 1 dwell.
 
-![The point of 15700 RPM](charts/2026-12-21_1809_base05_59_point_spectrum.svg)
+![The point of 15700 RPM](charts/2026-12-21_1809_base05_64_point_spectrum.svg)
 
 **The point of 16250 RPM.** 16,249 RPM measured, 1 dwell.
 
-![The point of 16250 RPM](charts/2026-12-21_1809_base05_60_point_spectrum.svg)
+![The point of 16250 RPM](charts/2026-12-21_1809_base05_65_point_spectrum.svg)
 
 **The point of 17200 RPM.** 17,200 RPM measured, 1 dwell.
 
-![The point of 17200 RPM](charts/2026-12-21_1809_base05_61_point_spectrum.svg)
+![The point of 17200 RPM](charts/2026-12-21_1809_base05_66_point_spectrum.svg)
 
 **The point of 17750 RPM.** 17,748 RPM measured, 1 dwell.
 
-![The point of 17750 RPM](charts/2026-12-21_1809_base05_62_point_spectrum.svg)
+![The point of 17750 RPM](charts/2026-12-21_1809_base05_67_point_spectrum.svg)
 
 **The point of 18700 RPM.** 18,701 RPM measured, 1 dwell.
 
-![The point of 18700 RPM](charts/2026-12-21_1809_base05_63_point_spectrum.svg)
+![The point of 18700 RPM](charts/2026-12-21_1809_base05_68_point_spectrum.svg)
 
 **The point of 19250 RPM.** 19,250 RPM measured, 1 dwell.
 
-![The point of 19250 RPM](charts/2026-12-21_1809_base05_64_point_spectrum.svg)
+![The point of 19250 RPM](charts/2026-12-21_1809_base05_69_point_spectrum.svg)
 
 **The point of 20000 RPM.** 19,999 RPM measured, 1 dwell.
 
-![The point of 20000 RPM](charts/2026-12-21_1809_base05_65_point_spectrum.svg)
+![The point of 20000 RPM](charts/2026-12-21_1809_base05_70_point_spectrum.svg)
 
 </details>
 
@@ -632,7 +743,7 @@ The settled dwell with the greatest A-weighted level at any microphone, each lev
 
 **The loudest point's spectrum.** Welch's method over the whole recording, Hann windows of 16,384 samples at 48 kHz, as long at another rate, overlapping by half: the level in each band of 2.93 Hz, a tone at its own level, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`). The tones from the measured speed, 10,251 RPM, as dashed rules.
 
-![The loudest point's spectrum](charts/2026-12-21_1809_base05_66_loudest_spectrum.svg)
+![The loudest point's spectrum](charts/2026-12-21_1809_base05_71_loudest_spectrum.svg)
 
 Each tone's level, the greatest band within 2 % of its frequency, and at least a band either side, at each microphone.
 
@@ -661,49 +772,94 @@ Every recorded window in the order measured, 27 in all, one column each: the sil
 
 **The top microphone's noise across the run.** 27 windows.
 
-![The top microphone's noise across the run](charts/2026-12-21_1809_base05_67_noise_map_top.svg)
+![The top microphone's noise across the run](charts/2026-12-21_1809_base05_72_noise_map_top.svg)
 
 **The plane microphone's noise across the run.** 27 windows.
 
-![The plane microphone's noise across the run](charts/2026-12-21_1809_base05_68_noise_map_plane.svg)
+![The plane microphone's noise across the run](charts/2026-12-21_1809_base05_73_noise_map_plane.svg)
 
 **The bottom microphone's noise across the run.** 27 windows.
 
-![The bottom microphone's noise across the run](charts/2026-12-21_1809_base05_69_noise_map_bottom.svg)
+![The bottom microphone's noise across the run](charts/2026-12-21_1809_base05_74_noise_map_bottom.svg)
+
+### The wake
+
+The wake is the SDP810's mean at the mouth -- the P+ barb's open end, facing up into the wake -- less its zero line, straight between the zeros either side of each dwell, × 966 ÷ p for the window's pressure p in hPa: Sensirion calibrates the part at 966 hPa, so in a room at p hPa it reads p ÷ 966 of the true pressure (protocol.md, "Analysis"), here × 0.9502 to 0.9503.
+
+A baseline's wake is the motor's own, no propeller turning: it reads zero throughout, within ±0.5 Pa of its zero line at every dwell, as it should -- the probe in place and the probe lifted out read alike.
+
+**The wake against speed.** Each dwell's wake, its legs and sweeps as the speed charts draw them, an unsettled dwell too.
+
+![The wake against speed](charts/2026-12-21_1809_base05_75_wake_against_speed.svg)
+
+**Each settled point**, the mean of its settled dwells over its legs and sweeps: the wake less its zero line, the correction at the point's pressure, the wake corrected, and the standard deviation of telemetry's 50 ms lines in each dwell, as read -- the wake's unsteadiness slower than about 10 Hz, the blades' passing averaged out by the lines; the room's pressure and the air's density.
+
+<details>
+<summary>The wake at each settled point: 25 rows</summary>
+
+| Target (RPM) | Speed (RPM) | Less zero (Pa) | × 966 ÷ p | Wake (Pa) | Deviation as read (Pa) | Pressure (hPa) | Density (kg/m³) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2200 | 2200 | -0.001 | 0.9502 | -0.001 | 0.005 | 1016.67 | 1.1634 |
+| 2750 | 2750 | 0.000 | 0.9502 | 0.000 | 0.006 | 1016.65 | 1.1613 |
+| 3700 | 3700 | -0.001 | 0.9502 | -0.001 | 0.005 | 1016.65 | 1.1634 |
+| 4250 | 4250 | -0.002 | 0.9502 | -0.002 | 0.006 | 1016.63 | 1.1614 |
+| 5200 | 5201 | 0.004 | 0.9502 | 0.004 | 0.011 | 1016.64 | 1.1634 |
+| 5750 | 5750 | 0.011 | 0.9502 | 0.010 | 0.011 | 1016.62 | 1.1615 |
+| 6700 | 6700 | 0.012 | 0.9502 | 0.012 | 0.011 | 1016.62 | 1.1632 |
+| 7250 | 7250 | 0.015 | 0.9502 | 0.014 | 0.013 | 1016.60 | 1.1614 |
+| 8200 | 8200 | 0.019 | 0.9502 | 0.018 | 0.014 | 1016.61 | 1.1631 |
+| 8750 | 8750 | 0.022 | 0.9502 | 0.021 | 0.017 | 1016.59 | 1.1614 |
+| 9700 | 9699 | 0.008 | 0.9502 | 0.007 | 0.018 | 1016.61 | 1.1630 |
+| 10250 | 10251 | 0.014 | 0.9502 | 0.013 | 0.023 | 1016.59 | 1.1615 |
+| 11200 | 11199 | 0.005 | 0.9502 | 0.005 | 0.022 | 1016.60 | 1.1631 |
+| 11750 | 11750 | 0.004 | 0.9502 | 0.004 | 0.024 | 1016.58 | 1.1616 |
+| 12700 | 12700 | -0.001 | 0.9502 | -0.001 | 0.027 | 1016.59 | 1.1631 |
+| 13250 | 13251 | -0.005 | 0.9503 | -0.005 | 0.026 | 1016.57 | 1.1617 |
+| 14200 | 14200 | -0.006 | 0.9502 | -0.006 | 0.030 | 1016.58 | 1.1630 |
+| 14750 | 14750 | -0.006 | 0.9503 | -0.006 | 0.031 | 1016.57 | 1.1619 |
+| 15700 | 15702 | -0.012 | 0.9502 | -0.011 | 0.033 | 1016.59 | 1.1629 |
+| 16250 | 16249 | 0.027 | 0.9502 | 0.025 | 0.040 | 1016.58 | 1.1620 |
+| 17200 | 17200 | 0.037 | 0.9502 | 0.035 | 0.039 | 1016.59 | 1.1627 |
+| 17750 | 17748 | 0.041 | 0.9503 | 0.039 | 0.040 | 1016.57 | 1.1621 |
+| 18700 | 18701 | 0.047 | 0.9502 | 0.045 | 0.047 | 1016.59 | 1.1627 |
+| 19250 | 19250 | 0.059 | 0.9502 | 0.056 | 0.046 | 1016.58 | 1.1621 |
+| 20000 | 19999 | 0.052 | 0.9503 | 0.050 | 0.050 | 1016.57 | 1.1625 |
+
+</details>
 
 ### The dwells and the silences
 
-The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over the other, where that power is above zero.
+The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over the other, where that power is above zero; the wake from the zero line × 966 ÷ p, a dwell's alone.
 
-| Point | Speed (RPM) | Thrust (g) | Power (W) | Less idle (W) | Current (A) | Supply (V) | g/W less idle | top dB(A) | plane dB(A) | bottom dB(A) | ESC (°C) | Flags | Check |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `the silence` | – | – | 0.213 | – | 0.0234 | 9.1318 | – | 61.25 | 61.71 | 64.82 | – |  | ✓ |
-| `sweep 1, up leg, point 1 (2200 RPM)` | 2199.9 | -0.016 | 0.540 | 0.325 | 0.0592 | 9.1291 | -0.050 | 72.51 | 78.95 | 73.23 | 34.7 |  | ✓ |
-| `sweep 1, up leg, point 2 (3700 RPM)` | 3700.0 | -0.036 | 0.787 | 0.571 | 0.0862 | 9.1254 | -0.063 | 79.47 | 83.85 | 82.66 | 35.1 |  | ✓ |
-| `sweep 1, up leg, point 3 (5200 RPM)` | 5201.0 | -0.056 | 1.027 | 0.812 | 0.1126 | 9.1228 | -0.069 | 84.30 | 87.23 | 83.27 | 35.1 |  | ✓ |
-| `sweep 1, up leg, point 4 (6700 RPM)` | 6700.0 | -0.066 | 1.253 | 1.038 | 0.1374 | 9.1187 | -0.063 | 87.11 | 90.20 | 86.84 | 35.2 |  | ✓ |
-| `sweep 1, up leg, point 5 (8200 RPM)` | 8199.8 | -0.073 | 1.496 | 1.282 | 0.1642 | 9.1144 | -0.057 | 85.29 | 87.86 | 88.67 | 35.3 |  | ✓ |
-| `sweep 1, up leg, point 6 (9700 RPM)` | 9698.9 | -0.067 | 1.734 | 1.519 | 0.1902 | 9.1121 | -0.044 | 81.95 | 87.83 | 90.78 | 36.0 |  | ✓ |
-| `sweep 1, up leg, point 7 (11200 RPM)` | 11199.5 | -0.044 | 2.080 | 1.866 | 0.2284 | 9.1074 | -0.023 | 87.60 | 88.93 | 90.70 | 36.0 |  | ✓ |
-| `sweep 1, up leg, point 8 (12700 RPM)` | 12700.3 | -0.037 | 2.309 | 2.095 | 0.2536 | 9.1049 | -0.018 | 87.12 | 88.94 | 88.27 | 36.3 |  | ✓ |
-| `sweep 1, up leg, point 9 (14200 RPM)` | 14200.0 | -0.048 | 2.476 | 2.262 | 0.2720 | 9.1027 | -0.021 | 89.32 | 88.69 | 89.40 | 36.5 |  | ✓ |
-| `sweep 1, up leg, point 10 (15700 RPM)` | 15701.8 | -0.045 | 2.640 | 2.427 | 0.2901 | 9.1005 | -0.018 | 84.01 | 85.60 | 86.58 | 36.6 |  | ✓ |
-| `sweep 1, up leg, point 11 (17200 RPM)` | 17200.5 | -0.002 | 2.821 | 2.608 | 0.3101 | 9.0966 | -0.001 | 88.41 | 90.57 | 89.88 | 36.8 |  | ✓ |
-| `sweep 1, up leg, point 12 (18700 RPM)` | 18700.7 | 0.012 | 2.970 | 2.757 | 0.3265 | 9.0962 | 0.004 | 81.89 | 84.35 | 85.69 | 37.3 |  | ✓ |
-| `sweep 1, up leg, point 13 (20000 RPM)` | 19998.9 | 0.016 | 3.089 | 2.876 | 0.3396 | 9.0951 | 0.006 | 80.77 | 82.23 | 84.88 | 37.5 |  | ✓ |
-| `sweep 1, down leg, point 1 (19250 RPM)` | 19250.0 | 0.026 | 3.089 | 2.877 | 0.3397 | 9.0935 | 0.009 | 78.12 | 80.64 | 84.24 | 37.4 |  | ✓ |
-| `sweep 1, down leg, point 2 (17750 RPM)` | 17748.1 | 0.065 | 2.873 | 2.661 | 0.3159 | 9.0956 | 0.024 | 82.93 | 89.52 | 89.88 | 37.3 |  | ✓ |
-| `sweep 1, down leg, point 3 (16250 RPM)` | 16249.1 | 0.046 | 2.639 | 2.427 | 0.2901 | 9.0987 | 0.019 | 79.74 | 87.06 | 85.82 | 37.3 |  | ✓ |
-| `sweep 1, down leg, point 4 (14750 RPM)` | 14750.3 | 0.056 | 2.422 | 2.211 | 0.2662 | 9.1018 | 0.025 | 88.27 | 86.02 | 87.01 | 37.3 |  | ✓ |
-| `sweep 1, down leg, point 5 (13250 RPM)` | 13251.0 | 0.086 | 2.214 | 2.002 | 0.2432 | 9.1045 | 0.043 | 88.75 | 89.31 | 90.32 | 37.6 |  | ✓ |
-| `sweep 1, down leg, point 6 (11750 RPM)` | 11750.3 | 0.098 | 1.987 | 1.775 | 0.2181 | 9.1085 | 0.055 | 89.85 | 93.59 | 92.23 | 37.5 |  | ✓ |
-| `sweep 1, down leg, point 7 (10250 RPM)` | 10250.7 | 0.090 | 1.760 | 1.548 | 0.1932 | 9.1096 | 0.058 | 86.18 | 89.74 | 94.06 | 37.0 |  | ✓ |
-| `sweep 1, down leg, point 8 (8750 RPM)` | 8750.0 | 0.084 | 1.500 | 1.288 | 0.1646 | 9.1135 | 0.065 | 80.35 | 88.83 | 82.96 | 37.3 |  | ✓ |
-| `sweep 1, down leg, point 9 (7250 RPM)` | 7250.0 | 0.069 | 1.340 | 1.128 | 0.1470 | 9.1165 | 0.061 | 84.58 | 88.61 | 86.94 | 37.3 |  | ✓ |
-| `sweep 1, down leg, point 10 (5750 RPM)` | 5749.6 | 0.057 | 1.083 | 0.871 | 0.1188 | 9.1192 | 0.066 | 82.87 | 83.93 | 84.30 | 37.1 |  | ✓ |
-| `sweep 1, down leg, point 11 (4250 RPM)` | 4249.9 | 0.043 | 0.849 | 0.637 | 0.0931 | 9.1216 | 0.068 | 74.55 | 80.37 | 79.92 | 37.2 |  | ✓ |
-| `sweep 1, down leg, point 12 (2750 RPM)` | 2750.5 | 0.027 | 0.615 | 0.403 | 0.0674 | 9.1251 | 0.068 | 69.87 | 73.57 | 76.20 | 37.0 |  | ✓ |
-| `the silence after` | – | -0.009 | 0.208 | – | 0.0228 | 9.1308 | – | 61.25 | 62.22 | 64.89 | – |  | ✓ |
+| Point | Speed (RPM) | Thrust (g) | Power (W) | Less idle (W) | Current (A) | Supply (V) | g/W less idle | top dB(A) | plane dB(A) | bottom dB(A) | Wake (Pa) | ESC (°C) | Flags | Check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `the silence` | – | – | 0.213 | – | 0.0234 | 9.1318 | – | 61.25 | 61.71 | 64.82 | – | – |  | ✓ |
+| `sweep 1, up leg, point 1 (2200 RPM)` | 2199.9 | -0.016 | 0.540 | 0.325 | 0.0592 | 9.1291 | -0.050 | 72.51 | 78.95 | 73.23 | -0.001 | 34.7 |  | ✓ |
+| `sweep 1, up leg, point 2 (3700 RPM)` | 3700.0 | -0.036 | 0.787 | 0.571 | 0.0862 | 9.1254 | -0.063 | 79.47 | 83.85 | 82.66 | -0.001 | 35.1 |  | ✓ |
+| `sweep 1, up leg, point 3 (5200 RPM)` | 5201.0 | -0.056 | 1.027 | 0.812 | 0.1126 | 9.1228 | -0.069 | 84.30 | 87.23 | 83.27 | 0.004 | 35.1 |  | ✓ |
+| `sweep 1, up leg, point 4 (6700 RPM)` | 6700.0 | -0.066 | 1.253 | 1.038 | 0.1374 | 9.1187 | -0.063 | 87.11 | 90.20 | 86.84 | 0.012 | 35.2 |  | ✓ |
+| `sweep 1, up leg, point 5 (8200 RPM)` | 8199.8 | -0.073 | 1.496 | 1.282 | 0.1642 | 9.1144 | -0.057 | 85.29 | 87.86 | 88.67 | 0.018 | 35.3 |  | ✓ |
+| `sweep 1, up leg, point 6 (9700 RPM)` | 9698.9 | -0.067 | 1.734 | 1.519 | 0.1902 | 9.1121 | -0.044 | 81.95 | 87.83 | 90.78 | 0.007 | 36.0 |  | ✓ |
+| `sweep 1, up leg, point 7 (11200 RPM)` | 11199.5 | -0.044 | 2.080 | 1.866 | 0.2284 | 9.1074 | -0.023 | 87.60 | 88.93 | 90.70 | 0.005 | 36.0 |  | ✓ |
+| `sweep 1, up leg, point 8 (12700 RPM)` | 12700.3 | -0.037 | 2.309 | 2.095 | 0.2536 | 9.1049 | -0.018 | 87.12 | 88.94 | 88.27 | -0.001 | 36.3 |  | ✓ |
+| `sweep 1, up leg, point 9 (14200 RPM)` | 14200.0 | -0.048 | 2.476 | 2.262 | 0.2720 | 9.1027 | -0.021 | 89.32 | 88.69 | 89.40 | -0.006 | 36.5 |  | ✓ |
+| `sweep 1, up leg, point 10 (15700 RPM)` | 15701.8 | -0.045 | 2.640 | 2.427 | 0.2901 | 9.1005 | -0.018 | 84.01 | 85.60 | 86.58 | -0.011 | 36.6 |  | ✓ |
+| `sweep 1, up leg, point 11 (17200 RPM)` | 17200.5 | -0.002 | 2.821 | 2.608 | 0.3101 | 9.0966 | -0.001 | 88.41 | 90.57 | 89.88 | 0.035 | 36.8 |  | ✓ |
+| `sweep 1, up leg, point 12 (18700 RPM)` | 18700.7 | 0.012 | 2.970 | 2.757 | 0.3265 | 9.0962 | 0.004 | 81.89 | 84.35 | 85.69 | 0.045 | 37.3 |  | ✓ |
+| `sweep 1, up leg, point 13 (20000 RPM)` | 19998.9 | 0.016 | 3.089 | 2.876 | 0.3396 | 9.0951 | 0.006 | 80.77 | 82.23 | 84.88 | 0.050 | 37.5 |  | ✓ |
+| `sweep 1, down leg, point 1 (19250 RPM)` | 19250.0 | 0.026 | 3.089 | 2.877 | 0.3397 | 9.0935 | 0.009 | 78.12 | 80.64 | 84.24 | 0.056 | 37.4 |  | ✓ |
+| `sweep 1, down leg, point 2 (17750 RPM)` | 17748.1 | 0.065 | 2.873 | 2.661 | 0.3159 | 9.0956 | 0.024 | 82.93 | 89.52 | 89.88 | 0.039 | 37.3 |  | ✓ |
+| `sweep 1, down leg, point 3 (16250 RPM)` | 16249.1 | 0.046 | 2.639 | 2.427 | 0.2901 | 9.0987 | 0.019 | 79.74 | 87.06 | 85.82 | 0.025 | 37.3 |  | ✓ |
+| `sweep 1, down leg, point 4 (14750 RPM)` | 14750.3 | 0.056 | 2.422 | 2.211 | 0.2662 | 9.1018 | 0.025 | 88.27 | 86.02 | 87.01 | -0.006 | 37.3 |  | ✓ |
+| `sweep 1, down leg, point 5 (13250 RPM)` | 13251.0 | 0.086 | 2.214 | 2.002 | 0.2432 | 9.1045 | 0.043 | 88.75 | 89.31 | 90.32 | -0.005 | 37.6 |  | ✓ |
+| `sweep 1, down leg, point 6 (11750 RPM)` | 11750.3 | 0.098 | 1.987 | 1.775 | 0.2181 | 9.1085 | 0.055 | 89.85 | 93.59 | 92.23 | 0.004 | 37.5 |  | ✓ |
+| `sweep 1, down leg, point 7 (10250 RPM)` | 10250.7 | 0.090 | 1.760 | 1.548 | 0.1932 | 9.1096 | 0.058 | 86.18 | 89.74 | 94.06 | 0.013 | 37.0 |  | ✓ |
+| `sweep 1, down leg, point 8 (8750 RPM)` | 8750.0 | 0.084 | 1.500 | 1.288 | 0.1646 | 9.1135 | 0.065 | 80.35 | 88.83 | 82.96 | 0.021 | 37.3 |  | ✓ |
+| `sweep 1, down leg, point 9 (7250 RPM)` | 7250.0 | 0.069 | 1.340 | 1.128 | 0.1470 | 9.1165 | 0.061 | 84.58 | 88.61 | 86.94 | 0.014 | 37.3 |  | ✓ |
+| `sweep 1, down leg, point 10 (5750 RPM)` | 5749.6 | 0.057 | 1.083 | 0.871 | 0.1188 | 9.1192 | 0.066 | 82.87 | 83.93 | 84.30 | 0.010 | 37.1 |  | ✓ |
+| `sweep 1, down leg, point 11 (4250 RPM)` | 4249.9 | 0.043 | 0.849 | 0.637 | 0.0931 | 9.1216 | 0.068 | 74.55 | 80.37 | 79.92 | -0.002 | 37.2 |  | ✓ |
+| `sweep 1, down leg, point 12 (2750 RPM)` | 2750.5 | 0.027 | 0.615 | 0.403 | 0.0674 | 9.1251 | 0.068 | 69.87 | 73.57 | 76.20 | 0.000 | 37.0 |  | ✓ |
+| `the silence after` | – | -0.009 | 0.208 | – | 0.0228 | 9.1308 | – | 61.25 | 62.22 | 64.89 | – | – |  | ✓ |
 
 ### The room
 
@@ -714,6 +870,43 @@ Each microphone's A-weighted level in the silence before the sweeps and in the s
 | top | 61.25 | 61.25 | +0.00 | 61.25 | no |
 | plane | 61.71 | 62.22 | +0.51 | 61.97 | no |
 | bottom | 64.82 | 64.89 | +0.06 | 64.85 | no |
+
+### The room's air
+
+Each window's air, the means of the BMP280's and the SHT45's reads inside it, the pressure with the BMP280's offset from a weather station (`calibration.room_pressure_offset_pa`), and the air's density from them by CIPM-2007 (Picard and others); an input that is missing is replaced alone, standard pressure for the BMP280's, config.json's temperature for the SHT45's, and 50 % humidity, as the last column says.
+
+| Window | Pressure (hPa) | Temperature (°C) | Humidity (%) | Density (kg/m³) | From |
+|---|---:|---:|---:|---:|---|
+| `the silence` | 1016.68 | 29.04 | 50.08 | 1.1636 | measured |
+| `sweep 1, the zero before` | 1016.67 | 29.07 | 49.85 | 1.1635 | measured |
+| `sweep 1, up leg, point 1 (2200 RPM)` | 1016.67 | 29.09 | 49.84 | 1.1634 | measured |
+| `sweep 1, up leg, point 2 (3700 RPM)` | 1016.65 | 29.11 | 49.77 | 1.1634 | measured |
+| `sweep 1, up leg, point 3 (5200 RPM)` | 1016.64 | 29.11 | 49.65 | 1.1634 | measured |
+| `sweep 1, up leg, point 4 (6700 RPM)` | 1016.62 | 29.13 | 49.66 | 1.1632 | measured |
+| `sweep 1, up leg, point 5 (8200 RPM)` | 1016.61 | 29.16 | 49.72 | 1.1631 | measured |
+| `sweep 1, up leg, point 6 (9700 RPM)` | 1016.61 | 29.17 | 49.74 | 1.1630 | measured |
+| `sweep 1, up leg, point 7 (11200 RPM)` | 1016.60 | 29.16 | 49.72 | 1.1631 | measured |
+| `sweep 1, up leg, point 8 (12700 RPM)` | 1016.59 | 29.16 | 49.77 | 1.1631 | measured |
+| `sweep 1, up leg, point 9 (14200 RPM)` | 1016.58 | 29.18 | 49.83 | 1.1630 | measured |
+| `sweep 1, up leg, point 10 (15700 RPM)` | 1016.59 | 29.20 | 49.85 | 1.1629 | measured |
+| `sweep 1, up leg, point 11 (17200 RPM)` | 1016.59 | 29.23 | 49.84 | 1.1627 | measured |
+| `sweep 1, up leg, point 12 (18700 RPM)` | 1016.59 | 29.24 | 49.76 | 1.1627 | measured |
+| `sweep 1, up leg, point 13 (20000 RPM)` | 1016.57 | 29.28 | 49.75 | 1.1625 | measured |
+| `sweep 1, the zero at the turn` | 1016.57 | 29.33 | 49.68 | 1.1623 | measured |
+| `sweep 1, down leg, point 1 (19250 RPM)` | 1016.58 | 29.37 | 49.73 | 1.1621 | measured |
+| `sweep 1, down leg, point 2 (17750 RPM)` | 1016.57 | 29.37 | 49.79 | 1.1621 | measured |
+| `sweep 1, down leg, point 3 (16250 RPM)` | 1016.58 | 29.40 | 49.76 | 1.1620 | measured |
+| `sweep 1, down leg, point 4 (14750 RPM)` | 1016.57 | 29.42 | 49.87 | 1.1619 | measured |
+| `sweep 1, down leg, point 5 (13250 RPM)` | 1016.57 | 29.46 | 49.79 | 1.1617 | measured |
+| `sweep 1, down leg, point 6 (11750 RPM)` | 1016.58 | 29.50 | 49.57 | 1.1616 | measured |
+| `sweep 1, down leg, point 7 (10250 RPM)` | 1016.59 | 29.53 | 49.57 | 1.1615 | measured |
+| `sweep 1, down leg, point 8 (8750 RPM)` | 1016.59 | 29.54 | 49.56 | 1.1614 | measured |
+| `sweep 1, down leg, point 9 (7250 RPM)` | 1016.60 | 29.56 | 49.61 | 1.1614 | measured |
+| `sweep 1, down leg, point 10 (5750 RPM)` | 1016.62 | 29.54 | 49.58 | 1.1615 | measured |
+| `sweep 1, down leg, point 11 (4250 RPM)` | 1016.63 | 29.55 | 49.62 | 1.1614 | measured |
+| `sweep 1, down leg, point 12 (2750 RPM)` | 1016.65 | 29.58 | 49.62 | 1.1613 | measured |
+| `sweep 1, the zero after` | 1016.65 | 29.60 | 49.56 | 1.1612 | measured |
+| `the silence after` | 1016.64 | 29.62 | 49.56 | 1.1612 | measured |
 
 ### The zeros
 

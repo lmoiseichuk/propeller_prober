@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="578pt" height="509.4pt" viewBox="0 0 578 509.4" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 509.4 L 578 509.4 L 578 0 L 0 0 z" style="fill: #fcfcfb"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 38.8 312.8 L 440.5 312.8 L 440.5 96.8 L 38.8 96.8 z" style="fill: #fcfcfb"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 424.6 312.8 L 440.5 312.8 L 440.5 96.8 L 424.6 96.8 z" clip-path="url(#p8c471e5ba7)" style="fill: #e1e0d9"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="xtick_1">
+     <g id="line2d_1"/>
+    </g>
+    <g id="xtick_2">
+     <g id="line2d_2"/>
+    </g>
+    <g id="xtick_3">
+     <g id="line2d_3"/>
+    </g>
+    <g id="xtick_4">
+     <g id="line2d_4"/>
+    </g>
+    <g id="xtick_5">
+     <g id="line2d_5"/>
+    </g>
+    <g id="xtick_6">
+     <g id="line2d_6"/>
+    </g>
+    <g id="xtick_7">
+     <g id="line2d_7"/>
+    </g>
+    <g id="xtick_8">
+     <g id="line2d_8"/>
+    </g>
+    <g id="xtick_9">
+     <g id="line2d_9"/>
+    </g>
+    <g id="xtick_10">
+     <g id="line2d_10"/>
+    </g>
+   </g>
+   <g id="matplotlib.axis_2">
+    <g id="ytick_1">
+     <g id="line2d_11">
+      <path d="M 38.8 300.4 L 440.5 300.4 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_12"/>
+     <g id="text_1">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="304.2">30</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_13">
+      <path d="M 38.8 249.8 L 440.5 249.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_14"/>
+     <g id="text_2">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="253.6">45</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_15">
+      <path d="M 38.8 199.2 L 440.5 199.2 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_16"/>
+     <g id="text_3">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="203">60</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_17">
+      <path d="M 38.8 148.7 L 440.5 148.7 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_18"/>
+     <g id="text_4">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="152.5">75</text>
+     </g>
+    </g>
+    <g id="ytick_5">
+     <g id="line2d_19">
+      <path d="M 38.8 98.1 L 440.5 98.1 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_20"/>
+     <g id="text_5">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="101.9">90</text>
+     </g>
+    </g>
+    <g id="text_6">
+     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="16.2" y="204.8" transform="rotate(-90 16.2 204.8)">Loudest 2.93 Hz band (dB SPL)</text>
+    </g>
+   </g>
+   <g id="line2d_21">
+    <path d="M 195.5 312.8 L 195.5 96.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="line2d_22">
+    <path d="M 234.2 312.8 L 234.2 96.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="line2d_23">
+    <path d="M 256.8 312.8 L 256.8 96.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="line2d_24">
+    <path d="M 272.8 312.8 L 272.8 96.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="line2d_25">
+    <path d="M 285.2 312.8 L 285.2 96.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="line2d_26">
+    <path d="M 295.4 312.8 L 295.4 96.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="line2d_27">
+    <path d="M 295.4 96.8 L 295.4 44.6 " style="fill: none; stroke-dasharray: 1.6,1.6; stroke-dashoffset: 0; stroke: #52514e; stroke-width: 0.8"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 38.8 312.8 L 38.8 96.8 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 38.8 312.8 L 440.5 312.8 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_28">
+    <path d="M 46.1 196.7 L 49.3 196.7 L 50.9 204.9 L 57.3 204.9 L 58.9 222.9 L 62.2 222.9 L 63.8 238.3 L 68.6 238.3 L 70.2 233.9 L 73.4 233.9 L 75 232.5 L 78.3 232.5 L 79.9 227.2 L 83.1 227.2 L 84.7 228.5 L 86.3 228.5 L 87.9 233.7 L 89.5 233.7 L 91.1 233.5 L 94.4 233.5 L 96 238.8 L 97.6 238.8 L 99.2 241.3 L 100.8 241.3 L 102.4 240.8 L 104 239.8 L 105.6 239.8 L 107.2 246 L 108.9 246 L 110.5 253.3 L 112.1 251.8 L 113.7 251.8 L 115.3 253.6 L 116.9 252.8 L 118.5 252.8 L 120.1 247.8 L 121.7 244.1 L 123.3 246.6 L 125 246.6 L 126.6 255.2 L 128.2 264.9 L 129.8 264 L 131.4 264.9 L 133 263.3 L 134.6 256.7 L 136.2 263.9 L 137.8 267.3 L 139.4 262.7 L 142.7 241.9 L 144.3 205.8 L 145.9 188.7 L 147.5 267.7 L 149.1 274.5 L 150.7 280.6 L 152.3 280.8 L 153.9 274.8 L 155.6 273.5 L 157.2 268.5 L 158.8 271.3 L 160.4 271.9 L 162 277.5 L 163.6 277.2 L 165.2 271.3 L 166.8 274 L 168.4 276.4 L 170 276 L 171.7 258.2 L 173.3 264.5 L 174.9 267.2 L 176.5 264.5 L 178.1 256.9 L 179.7 257.3 L 181.3 244.9 L 182.9 239.3 L 184.5 247.2 L 186.1 222.1 L 187.8 238.9 L 189.4 243.6 L 191 243.9 L 192.6 253.8 L 194.2 142.4 L 195.8 154.4 L 197.4 259.4 L 199 276.8 L 200.6 272.4 L 202.2 252.3 L 203.9 273.5 L 205.5 279.4 L 207.1 281.7 L 208.7 275.6 L 210.3 274.3 L 211.9 268.6 L 213.5 261.7 L 215.1 258.2 L 216.7 260.2 L 218.3 270.5 L 220 266.6 L 221.6 246.5 L 223.2 231.1 L 224.8 273.5 L 226.4 236.9 L 228 274.1 L 229.6 273.6 L 231.2 279.3 L 232.8 197.2 L 234.4 201.3 L 236.1 281.5 L 237.7 274.9 L 239.3 274.1 L 240.9 281.2 L 242.5 283.4 L 244.1 272.3 L 245.7 272 L 247.3 276.3 L 248.9 278.9 L 250.5 269.7 L 252.2 280.9 L 253.8 279.3 L 255.4 277.3 L 257 257.3 L 258.6 286.8 L 260.2 269.5 L 261.8 276.2 L 263.4 284.8 L 265 280.7 L 266.6 289.5 L 268.3 275.6 L 269.9 289.1 L 271.5 273.1 L 273.1 264.9 L 274.7 290.2 L 276.3 282.5 L 277.9 287.7 L 279.5 282.1 L 281.1 263.8 L 282.8 269.2 L 284.4 254.2 L 286 275.8 L 289.2 262.1 L 290.8 273.3 L 292.4 246.9 L 294 264.2 L 295.6 234.9 L 297.2 276.4 L 298.9 248.9 L 300.5 261.6 L 302.1 268.6 L 303.7 239.1 L 305.3 246.2 L 306.9 241.9 L 308.5 242.7 L 310.1 261.7 L 311.7 248.1 L 313.3 267 L 315 245 L 316.6 267.4 L 318.2 236.6 L 319.8 259.6 L 321.4 259 L 323 252 L 324.6 247.6 L 326.2 247.5 L 327.8 247.4 L 331.1 274.6 L 332.7 267.2 L 334.3 233.8 L 335.9 272.7 L 337.5 244.8 L 339.1 248.4 L 340.7 261.1 L 342.3 256.8 L 343.9 248.5 L 345.5 239.5 L 347.2 244.5 L 348.8 240.7 L 350.4 225.1 L 352 215.4 L 353.6 214.7 L 355.2 243.1 L 356.8 206.4 L 358.4 212.2 L 360 206.7 L 361.6 248.7 L 363.3 248.5 L 364.9 246.6 L 366.5 245.5 L 368.1 236.7 L 369.7 229 L 371.3 249.8 L 372.9 189.6 L 374.5 252.6 L 376.1 240.3 L 377.7 247.4 L 379.4 239.9 L 381 233.6 L 382.6 229.6 L 384.2 202.1 L 385.8 274 L 387.4 279.2 L 389 285.6 L 390.6 293.4 L 392.2 289.1 L 393.8 306.1 L 395.5 231.5 L 397.1 300.6 L 398.7 296.8 L 400.3 289.8 L 401.9 286.1 L 403.5 255.5 L 405.1 251.5 L 406.7 241 L 408.3 237.3 L 409.9 258.1 L 411.6 265.7 L 413.2 255.4 L 414.8 249.7 L 416.4 278.9 L 418 280.1 L 419.6 276 L 421.2 267.1 L 422.8 253.4 L 424.4 263.4 L 426.1 250.2 L 427.7 223.8 L 429.3 262.2 L 430.9 245 L 432.5 219.6 L 434.1 212.1 L 437.3 136.8 L 438.9 186 L 440.5 165.8 L 440.5 165.8 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #2a78d6; stroke-width: 1.3; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_29">
+    <path d="M 46.1 190.5 L 49.3 190.5 L 50.9 204.3 L 57.3 204.3 L 58.9 221.3 L 62.2 221.3 L 63.8 218.2 L 68.6 218.2 L 70.2 226.9 L 73.4 226.9 L 75 231.4 L 78.3 231.4 L 79.9 222.4 L 83.1 222.4 L 84.7 224.4 L 86.3 224.4 L 87.9 231.3 L 89.5 231.3 L 91.1 225.9 L 94.4 225.9 L 96 226.5 L 97.6 226.5 L 99.2 239.7 L 100.8 239.7 L 102.4 236.2 L 104 229.6 L 105.6 229.6 L 107.2 239.7 L 108.9 239.7 L 110.5 250.3 L 112.1 236.6 L 113.7 236.6 L 115.3 241 L 116.9 250.7 L 118.5 250.7 L 120.1 242.9 L 121.7 239.3 L 123.3 245.6 L 125 245.6 L 126.6 250.9 L 128.2 246.8 L 129.8 252.5 L 131.4 256.4 L 133 247.7 L 134.6 247.4 L 136.2 261.1 L 137.8 254.3 L 139.4 249.2 L 141.1 250.7 L 142.7 240.4 L 144.3 204.2 L 145.9 187.7 L 147.5 253.7 L 149.1 260.4 L 150.7 275.1 L 152.3 262.2 L 153.9 271.7 L 155.6 259.4 L 157.2 263.9 L 158.8 266.3 L 160.4 260.7 L 162 267 L 163.6 263.5 L 165.2 265.6 L 166.8 261.4 L 168.4 267.7 L 170 263.5 L 171.7 251.2 L 173.3 256.6 L 174.9 256.2 L 176.5 259.1 L 178.1 251.2 L 179.7 253.9 L 181.3 243.2 L 182.9 239.1 L 184.5 245.1 L 186.1 232.2 L 187.8 245.4 L 189.4 243.2 L 191 243.5 L 192.6 246.3 L 194.2 132.2 L 195.8 144.2 L 197.4 247.7 L 199 268.8 L 200.6 270.7 L 202.2 247.5 L 203.9 269.3 L 205.5 273.4 L 207.1 266.9 L 208.7 267 L 210.3 267.5 L 215.1 251.8 L 216.7 254.7 L 218.3 260.7 L 220 270.3 L 221.6 241.6 L 223.2 224.8 L 224.8 262.9 L 226.4 238.9 L 228 273.1 L 229.6 276.4 L 231.2 281 L 232.8 218.6 L 234.4 222.8 L 236.1 285.8 L 237.7 283.5 L 239.3 282.8 L 240.9 263.7 L 242.5 268 L 244.1 274.4 L 245.7 276.1 L 247.3 268.4 L 248.9 272.4 L 250.5 228.5 L 252.2 276.4 L 253.8 280.8 L 255.4 265.9 L 257 230.9 L 258.6 287.3 L 260.2 274.2 L 261.8 270.1 L 263.4 278.7 L 265 291.2 L 266.6 285.3 L 268.3 259.6 L 269.9 280.7 L 271.5 262.8 L 273.1 262.2 L 274.7 278.2 L 276.3 276 L 277.9 273.1 L 279.5 257.4 L 281.1 254.7 L 282.8 258.1 L 284.4 246.9 L 286 267.2 L 287.6 271.5 L 289.2 254.3 L 290.8 260.9 L 292.4 252 L 294 273.9 L 295.6 242.4 L 297.2 281.5 L 298.9 257 L 300.5 252.3 L 302.1 256.2 L 303.7 246.8 L 305.3 263.2 L 306.9 255 L 308.5 251.4 L 310.1 270.6 L 311.7 252.1 L 313.3 265.7 L 315 274.4 L 316.6 268.6 L 318.2 253.5 L 319.8 244.4 L 321.4 240.3 L 323 248.2 L 324.6 243.5 L 326.2 241.4 L 327.8 227.5 L 329.4 243.1 L 331.1 256.6 L 332.7 260 L 334.3 217 L 335.9 276.4 L 337.5 250.7 L 339.1 264.2 L 340.7 243.8 L 342.3 233.4 L 343.9 251.5 L 345.5 246.6 L 347.2 259.6 L 348.8 240.5 L 350.4 234.5 L 352 223.2 L 353.6 215.3 L 355.2 236.9 L 356.8 209 L 358.4 204.9 L 360 201.1 L 361.6 239.7 L 363.3 253 L 364.9 250.4 L 366.5 246.1 L 368.1 245.6 L 369.7 226.4 L 371.3 215.2 L 372.9 169.1 L 374.5 247.6 L 376.1 248.1 L 377.7 259 L 379.4 260.8 L 381 260.4 L 382.6 236.4 L 384.2 231.3 L 385.8 269.4 L 387.4 263.2 L 389 281.5 L 390.6 271.6 L 392.2 274.7 L 393.8 277.5 L 395.5 235.1 L 397.1 278.5 L 398.7 271.9 L 400.3 279.7 L 401.9 265.6 L 403.5 264.3 L 405.1 223.8 L 406.7 254 L 408.3 234.1 L 409.9 231.9 L 411.6 233.9 L 413.2 229.3 L 414.8 229.4 L 416.4 247.3 L 418 252.4 L 419.6 260.2 L 421.2 249.1 L 422.8 236.1 L 424.4 238.1 L 426.1 237.8 L 427.7 216.1 L 429.3 234.6 L 430.9 235.8 L 432.5 191 L 434.1 194 L 435.7 163.7 L 437.3 112.1 L 438.9 177.3 L 440.5 143.3 L 440.5 143.3 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #eb6834; stroke-width: 1.3; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_30">
+    <path d="M 46.1 190.9 L 49.3 190.9 L 50.9 203 L 57.3 203 L 58.9 220.4 L 62.2 220.4 L 63.8 222.3 L 68.6 222.3 L 70.2 227.9 L 73.4 227.9 L 75 229.6 L 78.3 229.6 L 79.9 223.1 L 83.1 223.1 L 84.7 224.3 L 86.3 224.3 L 87.9 229.3 L 89.5 229.3 L 91.1 225.1 L 94.4 225.1 L 96 225.9 L 97.6 225.9 L 99.2 235.5 L 100.8 235.5 L 102.4 233.6 L 104 228 L 105.6 228 L 107.2 238 L 108.9 238 L 110.5 248.7 L 112.1 234.7 L 113.7 234.7 L 115.3 238.8 L 116.9 249.2 L 118.5 249.2 L 120.1 241.1 L 121.7 237.5 L 123.3 245.4 L 125 245.4 L 126.6 250 L 128.2 244.5 L 129.8 238.4 L 131.4 241.8 L 133 247.4 L 134.6 246.3 L 136.2 259.4 L 137.8 253.3 L 139.4 248.6 L 141.1 250.4 L 142.7 239.8 L 144.3 203.2 L 145.9 186.5 L 147.5 251.4 L 149.1 257.4 L 150.7 270.3 L 152.3 258.7 L 153.9 268.8 L 155.6 255 L 157.2 260.3 L 158.8 264.3 L 160.4 257 L 162 258.1 L 163.6 257 L 165.2 258.3 L 166.8 258.1 L 168.4 260.6 L 170 256.1 L 171.7 246.4 L 173.3 251.4 L 174.9 251.4 L 176.5 255.1 L 178.1 247.6 L 179.7 249.9 L 181.3 239.2 L 182.9 236.2 L 184.5 243.5 L 186.1 241.9 L 187.8 247.4 L 189.4 243.6 L 191 243.3 L 192.6 240.5 L 194.2 120 L 195.8 132.1 L 197.4 232.4 L 199 247.8 L 200.6 259.7 L 202.2 243.2 L 203.9 259.6 L 205.5 261.2 L 207.1 252.7 L 208.7 256.2 L 210.3 256.4 L 211.9 253.8 L 213.5 252 L 215.1 247.4 L 216.7 251.3 L 218.3 249.6 L 220 264.3 L 221.6 238.2 L 223.2 221.4 L 224.8 256 L 226.4 241.2 L 228 261.3 L 229.6 264.8 L 231.2 266.8 L 232.8 227.2 L 234.4 230.8 L 236.1 270.1 L 237.7 269 L 239.3 261.9 L 240.9 260.6 L 242.5 265.6 L 244.1 268.2 L 245.7 261.3 L 247.3 251.6 L 248.9 255.6 L 250.5 240.4 L 252.2 257.8 L 253.8 257 L 255.4 252.2 L 257 224.9 L 258.6 274.5 L 260.2 257 L 261.8 263.6 L 263.4 257.8 L 265 260.9 L 266.6 256.1 L 268.3 247.4 L 269.9 247.7 L 271.5 231.3 L 273.1 227.9 L 274.7 249.5 L 276.3 251.5 L 277.9 252.4 L 279.5 247 L 281.1 234.8 L 282.8 241.5 L 284.4 213.6 L 286 247.5 L 287.6 233.2 L 289.2 223.5 L 290.8 239.4 L 292.4 218 L 294 253.9 L 295.6 223.1 L 297.2 240.8 L 298.9 240.3 L 300.5 243.9 L 302.1 262.2 L 303.7 225.3 L 305.3 230.5 L 306.9 221.5 L 308.5 221.5 L 310.1 235.3 L 311.7 212.9 L 313.3 249.2 L 315 231.2 L 316.6 255.4 L 318.2 247.6 L 319.8 253.5 L 321.4 245.6 L 323 238.8 L 324.6 258.6 L 326.2 256.8 L 327.8 245.9 L 329.4 239.6 L 331.1 247.3 L 332.7 245.1 L 334.3 206.1 L 335.9 262.4 L 337.5 257.9 L 339.1 262 L 342.3 221 L 343.9 228.4 L 345.5 206.8 L 347.2 222.1 L 348.8 219.1 L 350.4 197.4 L 352 212 L 353.6 225.3 L 355.2 222.6 L 356.8 216.4 L 358.4 194.9 L 360 189.9 L 361.6 234.8 L 363.3 239.3 L 364.9 219.2 L 366.5 217.7 L 368.1 225.7 L 369.7 243.3 L 371.3 231.8 L 372.9 192 L 374.5 247.5 L 376.1 245.6 L 377.7 257.4 L 379.4 257.1 L 381 212.6 L 382.6 223.7 L 384.2 210.9 L 385.8 248 L 387.4 243.4 L 389 256.5 L 390.6 272.2 L 392.2 269 L 393.8 245.3 L 395.5 183.6 L 397.1 253.8 L 398.7 248.8 L 400.3 271.1 L 401.9 264.8 L 403.5 239 L 405.1 216.7 L 406.7 228.7 L 408.3 229.2 L 409.9 241.1 L 411.6 238.8 L 413.2 239.4 L 414.8 240.7 L 416.4 263.3 L 418 240.1 L 419.6 260.8 L 421.2 266.5 L 422.8 244.6 L 424.4 273 L 426.1 257.6 L 427.7 221.3 L 429.3 246.1 L 430.9 242.3 L 432.5 202.2 L 434.1 207.1 L 435.7 162.7 L 437.3 110.3 L 438.9 186.9 L 440.5 189 L 440.5 189 " clip-path="url(#p8c471e5ba7)" style="fill: none; stroke: #1baf7a; stroke-width: 1.3; stroke-linecap: square"/>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(420.3 110.2)">above</text>
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(418.8 119.8)">18 kHz</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(197.6 94.6) rotate(-90)">shaft</text>
+   </g>
+   <g id="text_9">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(236.2 94.6) rotate(-90)">2×shaft</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(258.8 94.6) rotate(-90)">3×shaft</text>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(274.9 94.6) rotate(-90)">4×shaft</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(287.3 94.6) rotate(-90)">5×shaft</text>
+   </g>
+   <g id="text_13">
+    <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #52514e" transform="translate(297.5 44.6) rotate(-90)">electrical</text>
+   </g>
+   <g id="legend_1">
+    <g id="line2d_31">
+     <path d="M 452.7 108.6 L 464.4 108.6 L 476.1 108.6 " style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: square"/>
+    </g>
+    <g id="text_14">
+     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="483.3" y="111.7">top 82.9 dB(A)</text>
+    </g>
+    <g id="line2d_32">
+     <path d="M 452.7 122.1 L 464.4 122.1 L 476.1 122.1 " style="fill: none; stroke: #eb6834; stroke-width: 2; stroke-linecap: square"/>
+    </g>
+    <g id="text_15">
+     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="483.3" y="125.2">plane 89.5 dB(A)</text>
+    </g>
+    <g id="line2d_33">
+     <path d="M 452.7 135.6 L 464.4 135.6 L 476.1 135.6 " style="fill: none; stroke: #1baf7a; stroke-width: 2; stroke-linecap: square"/>
+    </g>
+    <g id="text_16">
+     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="483.3" y="138.7">bottom 89.9 dB(A)</text>
+    </g>
+   </g>
+  </g>
+  <g id="axes_2">
+   <g id="patch_6">
+    <path d="M 38.8 469.8 L 440.5 469.8 L 440.5 325.8 L 38.8 325.8 z" style="fill: #fcfcfb"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 424.6 469.8 L 440.5 469.8 L 440.5 325.8 L 424.6 325.8 z" clip-path="url(#p070f580118)" style="fill: #e1e0d9"/>
+   </g>
+   <g id="matplotlib.axis_3">
+    <g id="xtick_11">
+     <g id="line2d_34"/>
+     <g id="text_17">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="45.3" y="480.9">20</text>
+     </g>
+    </g>
+    <g id="xtick_12">
+     <g id="line2d_35"/>
+     <g id="text_18">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="96.4" y="480.9">50</text>
+     </g>
+    </g>
+    <g id="xtick_13">
+     <g id="line2d_36"/>
+     <g id="text_19">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="135.1" y="480.9">100</text>
+     </g>
+    </g>
+    <g id="xtick_14">
+     <g id="line2d_37"/>
+     <g id="text_20">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="173.7" y="480.9">200</text>
+     </g>
+    </g>
+    <g id="xtick_15">
+     <g id="line2d_38"/>
+     <g id="text_21">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="224.8" y="480.9">500</text>
+     </g>
+    </g>
+    <g id="xtick_16">
+     <g id="line2d_39"/>
+     <g id="text_22">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="263.4" y="480.9">1k</text>
+     </g>
+    </g>
+    <g id="xtick_17">
+     <g id="line2d_40"/>
+     <g id="text_23">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="302.1" y="480.9">2k</text>
+     </g>
+    </g>
+    <g id="xtick_18">
+     <g id="line2d_41"/>
+     <g id="text_24">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="353.2" y="480.9">5k</text>
+     </g>
+    </g>
+    <g id="xtick_19">
+     <g id="line2d_42"/>
+     <g id="text_25">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="391.8" y="480.9">10k</text>
+     </g>
+    </g>
+    <g id="xtick_20">
+     <g id="line2d_43"/>
+     <g id="text_26">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="430.4" y="480.9">20k</text>
+     </g>
+    </g>
+    <g id="text_27">
+     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="239.7" y="494.9">Frequency (Hz)</text>
+    </g>
+   </g>
+   <g id="matplotlib.axis_4">
+    <g id="ytick_6">
+     <g id="line2d_44">
+      <path d="M 38.8 458.4 L 440.5 458.4 " clip-path="url(#p070f580118)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_45"/>
+     <g id="text_28">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="462.2">15</text>
+     </g>
+    </g>
+    <g id="ytick_7">
+     <g id="line2d_46">
+      <path d="M 38.8 429.9 L 440.5 429.9 " clip-path="url(#p070f580118)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_47"/>
+     <g id="text_29">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="433.7">30</text>
+     </g>
+    </g>
+    <g id="ytick_8">
+     <g id="line2d_48">
+      <path d="M 38.8 401.4 L 440.5 401.4 " clip-path="url(#p070f580118)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_49"/>
+     <g id="text_30">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="405.2">45</text>
+     </g>
+    </g>
+    <g id="ytick_9">
+     <g id="line2d_50">
+      <path d="M 38.8 372.9 L 440.5 372.9 " clip-path="url(#p070f580118)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_51"/>
+     <g id="text_31">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="376.7">60</text>
+     </g>
+    </g>
+    <g id="ytick_10">
+     <g id="line2d_52">
+      <path d="M 38.8 344.5 L 440.5 344.5 " clip-path="url(#p070f580118)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_53"/>
+     <g id="text_32">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="35.3" y="348.3">75</text>
+     </g>
+    </g>
+    <g id="text_33">
+     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="16.2" y="397.8" transform="rotate(-90 16.2 397.8)">One-third-octave band (dB(A))</text>
+    </g>
+   </g>
+   <g id="patch_8">
+    <path d="M 38.8 469.8 L 38.8 325.8 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 38.8 469.8 L 440.5 469.8 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 38.8 466 L 38.8 466 L 51.6 466 L 51.6 464.4 L 64.5 464.4 L 64.5 462.6 L 77.3 462.6 L 77.3 449.4 L 90.1 449.4 L 90.1 444.1 L 103 444.1 L 103 440.1 L 115.8 440.1 L 115.8 432.8 L 128.6 432.8 L 128.6 430.1 L 141.5 430.1 L 141.5 398.3 L 154.3 398.3 L 154.3 422.8 L 167.2 422.8 L 167.2 411 L 180 411 L 180 393.3 L 192.8 393.3 L 192.8 354.2 L 205.7 354.2 L 205.7 396.3 L 218.5 396.3 L 218.5 387.1 L 231.3 387.1 L 231.3 373.8 L 244.2 373.8 L 244.2 389.5 L 257 389.5 L 257 390.4 L 269.8 390.4 L 269.8 385.6 L 282.7 385.6 L 282.7 376.1 L 295.5 376.1 L 295.5 370.3 L 308.4 370.3 L 308.4 371.7 L 321.2 371.7 L 321.2 366 L 334 366 L 334 363.9 L 346.9 363.9 L 346.9 349.4 L 359.7 349.4 L 359.7 353.1 L 372.5 353.1 L 372.5 356.4 L 385.4 356.4 L 385.4 377.3 L 398.2 377.3 L 398.2 367.5 L 411.1 367.5 L 411.1 373.2 L 423.9 373.2 L 423.9 344.3 L 436.7 344.3 L 436.7 344.3 " clip-path="url(#p070f580118)" style="fill: none; stroke: #2a78d6; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 38.8 463.3 L 38.8 463.3 L 51.6 463.3 L 51.6 463.2 L 64.5 463.2 L 64.5 457.9 L 77.3 457.9 L 77.3 447.3 L 90.1 447.3 L 90.1 440.2 L 103 440.2 L 103 434.5 L 115.8 434.5 L 115.8 429.6 L 128.6 429.6 L 128.6 424.9 L 141.5 424.9 L 141.5 397.5 L 154.3 397.5 L 154.3 417.8 L 167.2 417.8 L 167.2 407.3 L 180 407.3 L 180 394.4 L 192.8 394.4 L 192.8 348.5 L 205.7 348.5 L 205.7 392.3 L 218.5 392.3 L 218.5 385 L 231.3 385 L 231.3 383.6 L 244.2 383.6 L 244.2 380.2 L 257 380.2 L 257 388.2 L 269.8 388.2 L 269.8 379.1 L 282.7 379.1 L 282.7 373.5 L 295.5 373.5 L 295.5 372.2 L 308.4 372.2 L 308.4 369 L 321.2 369 L 321.2 359.1 L 334 359.1 L 334 365 L 346.9 365 L 346.9 347.6 L 359.7 347.6 L 359.7 346 L 372.5 346 L 372.5 359.9 L 385.4 359.9 L 385.4 374.5 L 398.2 374.5 L 398.2 361.1 L 411.1 361.1 L 411.1 360.1 L 423.9 360.1 L 423.9 337.6 L 436.7 337.6 L 436.7 337.6 " clip-path="url(#p070f580118)" style="fill: none; stroke: #eb6834; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 38.8 463.3 L 38.8 463.3 L 51.6 463.3 L 51.6 462.8 L 64.5 462.8 L 64.5 458.6 L 77.3 458.6 L 77.3 447.1 L 90.1 447.1 L 90.1 439.2 L 103 439.2 L 103 433.5 L 115.8 433.5 L 115.8 428.7 L 128.6 428.7 L 128.6 422.7 L 141.5 422.7 L 141.5 396.8 L 154.3 396.8 L 154.3 414.5 L 167.2 414.5 L 167.2 404.5 L 180 404.5 L 180 393.9 L 192.8 393.9 L 192.8 341.6 L 205.7 341.6 L 205.7 388.2 L 218.5 388.2 L 218.5 382.2 L 231.3 382.2 L 231.3 383.7 L 244.2 383.7 L 244.2 376 L 257 376 L 257 375.8 L 269.8 375.8 L 269.8 366.8 L 282.7 366.8 L 282.7 359.1 L 295.5 359.1 L 295.5 359.3 L 308.4 359.3 L 308.4 361.5 L 321.2 361.5 L 321.2 357.6 L 334 357.6 L 334 352.6 L 346.9 352.6 L 346.9 342.8 L 359.7 342.8 L 359.7 346.3 L 372.5 346.3 L 372.5 356.8 L 385.4 356.8 L 385.4 355.1 L 398.2 355.1 L 398.2 356.9 L 411.1 356.9 L 411.1 362.3 L 423.9 362.3 L 423.9 333.4 L 436.7 333.4 L 436.7 333.4 " clip-path="url(#p070f580118)" style="fill: none; stroke: #1baf7a; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p8c471e5ba7">
+   <rect x="38.8" y="96.8" width="401.8" height="216"/>
+  </clipPath>
+  <clipPath id="p070f580118">
+   <rect x="38.8" y="325.8" width="401.8" height="144"/>
+  </clipPath>
+ </defs>
+</svg>

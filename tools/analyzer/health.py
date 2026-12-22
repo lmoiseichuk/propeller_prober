@@ -17,7 +17,7 @@ writes the report's section on it; tools/analyze.py calls it and places what it 
   the four values over the run, a table of each value's least, greatest and mean, and the flags in
   plain words.
 
-**The flags** ([`flags_of`]): the internal RAM's lowest under 64 KB, the least the board's report
+**The flags** ([`flags_of`]): the internal RAM's lowest under 48 KB, the least the board's report
 is begun with at a run's end (firmware/src/report.rs), or under 32 KB; the core over 90 % busy for
 more than a second, each row's load covering the time since the row before it; the chip over
 70 °C.
@@ -69,7 +69,7 @@ MALFORMED_NAMED_MOST = 5
 #: **The least internal RAM the board's report is begun with**, in KB: under it, at a run's end,
 #: results.json is not written and `report id=<id>` writes it later (firmware/src/report.rs,
 #: `LEAST_FREE_HEAP_BYTES`).
-REPORT_GUARD_KB = 64
+REPORT_GUARD_KB = 48
 #: **Internal RAM this low** leaves little before an allocation of the Wi-Fi's, the web server's or
 #: the card's fails.
 LOW_RAM_KB = 32

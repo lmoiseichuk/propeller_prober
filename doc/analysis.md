@@ -733,7 +733,7 @@ than 1,000 rows thinned to each stretch's least and greatest, so that a spike of
 shows; a table of each value's least, greatest and mean, and the rows that have it; and a note on
 where the internal RAM's lowest came from.
 
-**The flags**: the internal RAM's lowest during the run under 64 KB, the least the board's report
+**The flags**: the internal RAM's lowest during the run under 48 KB, the least the board's report
 is begun with at a run's end ([the report](protocol.md#the-report)), or under 32 KB, little left
 before an allocation fails. That lowest is the least of the once-a-second reads of what was free
 and of the heaps' low-water marks where they fell during the run, each boot from its own first row,

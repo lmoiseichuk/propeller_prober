@@ -1278,21 +1278,21 @@ def health_rows(setup, windows):
     """**health.csv's rows**: one a second from Start, on the board's own second, to the run's
     `done`, each the board's health as plausible values from the time alone: the load about 21 %,
     14 more inside a recording and 6 more in the 1.5 s after it, the save, with a ripple; the
-    internal RAM from 71 KB, a KB less a minute, 6 KB less in a save, its low-water mark since boot
-    66 KB until it falls under that; the PSRAM level; the chip from 41 °C towards 47, 0.8 more in a
+    internal RAM from 55 KB, a KB less a minute, 6 KB less in a save, its low-water mark since boot
+    50 KB until it falls under that, so that a run dips under the report's 48 KB; the PSRAM level; the chip from 41 °C towards 47, 0.8 more in a
     recording. Printed as the crate prints them: the load and the temperature to 0.1, the KB
     whole."""
     recording = [(window.start_us, window.end_us) for window in windows if window.records()]
     end_us = windows[-1].end_us + 100_000
     rows = []
-    least_kb = 66
+    least_kb = 50
     second = 0
     time_us = setup.start_us + HEALTH_PHASE_US
     while time_us <= end_us:
         inside = any(start <= time_us < end for start, end in recording)
         saving = any(end <= time_us < end + 1_500_000 for _, end in recording)
         cpu = 21.0 + 1.5 * math.sin(0.7 * second) + (14.0 if inside else 0.0) + (6.0 if saving else 0.0)
-        free_kb = 71 - second // 60 - (6 if saving else 0)
+        free_kb = 55 - second // 60 - (6 if saving else 0)
         least_kb = min(least_kb, free_kb - 2)
         chip = 41.0 + 6.0 * (1.0 - math.exp(-second / 200.0)) + (0.8 if inside else 0.0)
         rows.append([str(time_us), f"{cpu:.1f}", str(free_kb), str(least_kb), str(HEALTH_PSRAM_FREE_KB),

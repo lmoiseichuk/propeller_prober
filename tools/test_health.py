@@ -13,7 +13,7 @@ temperature once a second (doc/protocol.md, "The board's health"); the fake writ
 unless told not to. The tests: the section "Board health" after the experiment's files, its chart
 linked and drawn, its table, experiments.csv's appended columns and analysis.json's `health`, each
 from the fake's own rows; an experiment without health.csv saying so and nothing more; each flag --
-the internal RAM under the report's 64 KB and under 32 KB, from the reads or the heaps' low-water
+the internal RAM under the report's 48 KB and under 32 KB, from the reads or the heaps' low-water
 marks, the CPU over 90 % for longer than a second, a late reading covering the time since the row
 before, the chip over 70 °C -- raised at its edge and not short of it; "nothing to flag" claiming
 only what was read; a line the board would not print a problem with the folder, named and left
@@ -173,7 +173,7 @@ class WithHealth(Temporary):
         self.assertIn(links[0].split("/")[1], self.charts)
         chart = read_text(os.path.join(self.out, *links[0].split("/")))
         for label in ("CPU load (%)", "Chip (°C)", "Internal RAM free (KB)", "PSRAM free (KB)", "up legs",
-                      "down legs", "the silences", "64 KB, the report's guard", "90 %", "70 °C"):
+                      "down legs", "the silences", "48 KB, the report's guard", "90 %", "70 °C"):
             self.assertIn(label, chart)
 
     def test_the_table_holds_each_values_least_greatest_and_mean(self):
@@ -216,7 +216,7 @@ class WithHealth(Temporary):
         self.assertEqual(member["boots"], 1)
         self.assertEqual(member["values"]["chip_c"]["greatest"], max(self.column("chip_c")))
         self.assertEqual(member["values"]["internal_min_kb"]["rows"], len(self.rows))
-        # The fake's saves dip the internal RAM under the report's 64 KB.
+        # The fake's saves dip the internal RAM under the report's 48 KB.
         self.assertEqual([flag["code"] for flag in member["flags"]], ["report_guard"])
         self.assertEqual(document["experiments"][0]["summary"]["cpu_percent_max"], max(self.column("cpu_percent")))
 
@@ -225,7 +225,7 @@ class WithHealth(Temporary):
         lowest = self.outcome["health"]["lowest_internal_kb"]
         self.assertLess(lowest, health.REPORT_GUARD_KB)
         self.assertIn("**Flags:**", section)
-        self.assertIn(f"- internal RAM fell to {lowest} KB by its heaps' low-water marks, under the 64 KB the board's "
+        self.assertIn(f"- internal RAM fell to {lowest} KB by its heaps' low-water marks, under the 48 KB the board's "
                       "report is begun with", section)
         self.assertNotIn("Nothing to flag", section)
         self.assertIn(f"The internal RAM's lowest during the run, {lowest} KB, comes from the heaps' low-water marks",
@@ -343,25 +343,25 @@ class Flags(Temporary):
             for row in rows:
                 row["internal_free_kb"] = "70"
                 row["internal_min_kb"] = "66"
-            rows[20]["internal_free_kb"] = "63"
+            rows[20]["internal_free_kb"] = "47"
         codes, words, outcome, _ = self.flags_after("guard", one_dip)
         self.assertEqual(codes, ["report_guard"])
-        self.assertIn("internal RAM fell to 63 KB, under the 64 KB the board's report is begun with", words[0])
-        self.assertEqual(outcome["health"]["lowest_internal_kb"], 63)
+        self.assertIn("internal RAM fell to 47 KB, under the 48 KB the board's report is begun with", words[0])
+        self.assertEqual(outcome["health"]["lowest_internal_kb"], 47)
 
-    def test_internal_ram_at_64_kb_flags_nothing(self):
+    def test_internal_ram_at_48_kb_flags_nothing(self):
         def at_the_guard(rows):
-            rows[20]["internal_free_kb"] = "64"
+            rows[20]["internal_free_kb"] = "48"
         codes, _, outcome, _ = self.flags_after("at_guard", at_the_guard)
         self.assertEqual(codes, [])
-        self.assertEqual(outcome["health"]["lowest_internal_kb"], 64)
+        self.assertEqual(outcome["health"]["lowest_internal_kb"], 48)
 
     def test_internal_ram_at_32_kb_is_under_the_guard_alone(self):
         def at_the_floor(rows):
             rows[30]["internal_free_kb"] = "32"
         codes, words, _, _ = self.flags_after("at_floor", at_the_floor)
         self.assertEqual(codes, ["report_guard"])
-        self.assertTrue(words[0].startswith("internal RAM fell to 32 KB, under the 64 KB"), words[0])
+        self.assertTrue(words[0].startswith("internal RAM fell to 32 KB, under the 48 KB"), words[0])
 
     def test_internal_ram_under_32_kb(self):
         def starved(rows):
@@ -388,10 +388,10 @@ class Flags(Temporary):
         def fell(rows):
             for number, row in enumerate(rows):
                 row["internal_free_kb"] = "70"
-                row["internal_min_kb"] = "66" if number < 40 else "50"
+                row["internal_min_kb"] = "66" if number < 40 else "40"
         codes, words, outcome, _ = self.flags_after("fell", fell)
         self.assertEqual(codes, ["report_guard"])
-        self.assertEqual(outcome["health"]["lowest_internal_kb"], 50)
+        self.assertEqual(outcome["health"]["lowest_internal_kb"], 40)
 
     def test_each_boots_marks_from_its_own_first_row(self):
         # The second boot's mark begins lower than the first's ended: its boot's own, not a fall in
@@ -412,7 +412,7 @@ class Flags(Temporary):
         boots[0][7]["internal_free_kb"] = 39
         summary = health.summarize(boots)
         self.assertEqual((summary["lowest_internal_kb"], summary["lowest_internal_from"]), (39, "reads"))
-        self.assertTrue(summary["flags"][0]["words"].startswith("internal RAM fell to 39 KB, under the 64 KB"),
+        self.assertTrue(summary["flags"][0]["words"].startswith("internal RAM fell to 39 KB, under the 48 KB"),
                         summary["flags"][0]["words"])
 
     def test_nothing_to_flag_claims_only_what_was_read(self):
@@ -422,7 +422,7 @@ class Flags(Temporary):
         codes, _, _, report = self.flags_after("no_chip", no_chip)
         self.assertEqual(codes, [])
         section = section_of(report, "### Board health")
-        self.assertIn("✓ Nothing to flag: internal RAM stayed at 64 KB or more, the CPU under 90 % or there for a "
+        self.assertIn("✓ Nothing to flag: internal RAM stayed at 48 KB or more, the CPU under 90 % or there for a "
                       "second at most. Not read in any row: the chip's temperature.", section)
         self.assertNotIn("70 °C or less", section)
 

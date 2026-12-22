@@ -9,11 +9,13 @@
 //! **Why not a `Vec`**: std's allocator, `malloc`, never reaches PSRAM in this build
 //! (sdkconfig.defaults, `CONFIG_SPIRAM_USE_CAPS_ALLOC`, so that no other buffer moves there): only
 //! ESP-IDF's `heap_caps_aligned_calloc` asked for `MALLOC_CAP_SPIRAM` does -- and the firmware's
-//! own allocator for the work of one task at a time inside `placement::in_psram`, the report's on
-//! the card's thread and a pack's on the download thread, never at once, whose blocks no DMA
-//! reaches (crate::placement). So a block is a raw pointer and a length, as ESP-IDF gives
-//! them, aligned to the cache line for the card's DMA, and its methods hand out ordinary slices
-//! over it: the rest of the code never sees the pointer.
+//! own allocator for the work of one task at a time inside `placement::in_psram`, on the card's
+//! thread the report's and an experiment's README.txt and config.json texts (crate::folder_texts),
+//! and a pack's on the download thread, never at once (crate::placement). No DMA reads into those
+//! blocks; the two texts, like the recordings, are written to the card from them, and never read
+//! into. So a block is a raw pointer and a length, as ESP-IDF gives them, aligned to the cache
+//! line for the card's DMA, and its methods hand out ordinary slices over it: the rest of the code
+//! never sees the pointer.
 //!
 //! **A block moves, it is never shared**: whoever owns the value is the only one that can reach
 //! its bytes, and sending it to another thread moves that ownership with it. Rust's ownership is

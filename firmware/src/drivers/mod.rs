@@ -20,6 +20,7 @@ pub mod dshot;
 pub mod dshot_reply;
 pub mod esc_telemetry;
 pub mod esc_telemetry_packet;
+pub mod fatfs_scratch;
 pub mod hx711;
 pub mod ili9341;
 pub mod ina226;

@@ -1,0 +1,120 @@
+//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
+//!
+//! **The `memory` command's arithmetic and words** (protocol.md, "Commands"): the heap's regions as
+//! memory.rs reads them from ESP-IDF, summed by capability as ESP-IDF's own `heap_caps_get_info`
+//! sums them, and each line's fields. Plain arithmetic with no ESP-IDF, so crates/firmware_host
+//! compiles this file on the desktop and tests it there; memory.rs holds the reads.
+//!
+//! **Each region's own numbers, and their sums.** ESP-IDF keeps a heap for each region of memory
+//! it hands out -- on the P4 the L2MEM's three, the LP RAM's, the TCM's and PSRAM's -- each with
+//! its free bytes, its largest free block and its low-water mark, the least it has had free since
+//! boot. A capability's numbers are those of the regions that answer it: free and least summed,
+//! the largest block the largest of any one region, as no allocation spans two. The summed least
+//! can be less than was ever free at one moment, each region's least coming at its own; a region's
+//! own least is exact. So the region lines say which memory ran short, and when the sum alone
+//! cannot.
+
+/// **One heap region**, as memory.rs reads it from ESP-IDF (components/heap_regions).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Region {
+    /// Its first address, as ESP-IDF's boot log prints it (`heap_init: At <start> len ...`), and
+    /// the address after its last byte.
+    pub start: usize,
+    pub end: usize,
+    /// Every `MALLOC_CAP_` flag it answers, at any of its priorities.
+    pub caps: u32,
+    /// Free now; the largest block one allocation can have now; the least free since boot, or
+    /// since the last `memory command=reset`.
+    pub free_bytes: usize,
+    pub largest_bytes: usize,
+    pub least_bytes: usize,
+    /// How long ESP-IDF's walk of its blocks took, in µs, from before its lock was asked for to
+    /// after it was given back: the interrupts were off for at most that long.
+    pub walk_us: u32,
+}
+
+/// **A capability's numbers**: those of every region that answers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Totals {
+    /// The regions that answer it.
+    pub regions: u32,
+    /// Their free bytes and their least, summed; the largest block of any one of them.
+    pub free_bytes: usize,
+    pub largest_bytes: usize,
+    pub least_bytes: usize,
+}
+
+/// **The regions that answer every flag of `caps`, summed**, as ESP-IDF's `heap_caps_get_info`
+/// sums them: a region answers when all of `caps` is among its flags (`heap_caps_match`).
+pub fn totals(regions: &[Region], caps: u32) -> Totals {
+    let mut totals = Totals::default();
+    for region in regions {
+        // A guard clause: a region without every flag asked for is not counted.
+        if region.caps & caps != caps {
+            continue;
+        }
+        totals.regions += 1;
+        totals.free_bytes += region.free_bytes;
+        totals.least_bytes += region.least_bytes;
+        totals.largest_bytes = totals.largest_bytes.max(region.largest_bytes);
+    }
+    totals
+}
+
+/// **A capability's line's fields**, after `item memory `: `caps=internal regions=5
+/// free_bytes=70528 largest_bytes=31744 least_bytes=65000`.
+pub fn caps_fields(word: &str, totals: &Totals) -> String {
+    format!(
+        "caps={word} regions={} free_bytes={} largest_bytes={} least_bytes={}",
+        totals.regions, totals.free_bytes, totals.largest_bytes, totals.least_bytes
+    )
+}
+
+/// **A region's line's fields**, after `item memory `: its memory in one word (drivers/
+/// dma_memory.rs, `Place::region_word`), its first address in hex as the boot log prints it, its
+/// size, then its numbers and its walk's time: `region=lp_ram start=0x5010808C size_bytes=32628
+/// free_bytes=... walk_us=...`.
+pub fn region_fields(word: &str, region: &Region) -> String {
+    // `saturating_sub`: a region read wrong, its end before its start, is 0 bytes long, never a
+    // wrapped number.
+    let size_bytes = region.end.saturating_sub(region.start);
+    format!(
+        "region={word} start=0x{:08X} size_bytes={size_bytes} free_bytes={} largest_bytes={} least_bytes={} walk_us={}",
+        region.start, region.free_bytes, region.largest_bytes, region.least_bytes, region.walk_us
+    )
+}
+
+/// **The walks' times**: every region's together, how long the reading held the main loop, and the
+/// longest one region's, the longest the interrupts were off at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Walks {
+    pub total_us: u32,
+    pub longest_us: u32,
+}
+
+/// **The regions' walks, added up and the longest found.** `saturating_add`: a sum past `u32`'s
+/// range stays at its top, never wraps round to a small number.
+pub fn walks(regions: &[Region]) -> Walks {
+    let mut walks = Walks::default();
+    for region in regions {
+        walks.total_us = walks.total_us.saturating_add(region.walk_us);
+        walks.longest_us = walks.longest_us.max(region.walk_us);
+    }
+    walks
+}
+
+/// **The FatFs scratch's line's fields**, after `item memory ` (drivers/fatfs_scratch.rs): the
+/// blocks FatFs took from PSRAM while the card's thread made a folder or wrote a file, since boot,
+/// the largest of them, and those PSRAM could not give, which went to internal RAM.
+pub fn scratch_fields(psram_blocks: u32, largest_bytes: u32, internal_blocks: u32) -> String {
+    format!("scratch=fatfs psram_blocks={psram_blocks} largest_bytes={largest_bytes} internal_blocks={internal_blocks}")
+}
+
+/// **`ok memory`'s fields**: how many regions ESP-IDF holds, when the low-water marks count from,
+/// µs since boot, 0 for boot itself, and the walks' times.
+pub fn done_fields(regions: usize, least_since_us: i64, walks: &Walks) -> String {
+    format!(
+        "regions={regions} least_since_us={least_since_us} walk_us={} longest_walk_us={}",
+        walks.total_us, walks.longest_us
+    )
+}

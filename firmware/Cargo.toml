@@ -112,3 +112,12 @@ bindings_header = "components/single_core/include/single_core.h"
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["components/wifi_init_fix"]
 
+# The heap's regions one by one, each its free, its largest block and its least, for the `memory`
+# command (src/memory.rs).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/heap_regions"]
+
+# FatFs's own allocations, while the card's thread makes a folder or writes a file, taken from
+# PSRAM: the 32 KB that clears a new folder's cluster (src/drivers/fatfs_scratch.rs).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/fatfs_scratch"]

@@ -71,6 +71,7 @@ use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
 use crate::drivers::microphone::{self, Microphone};
 use crate::lines::{self, Fixed, Maybe};
+use crate::memory;
 use crate::motor::{Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
 use crate::readings::{self, CellSample, EscPacket, Ina226Result};
@@ -533,6 +534,10 @@ pub struct Stand {
     /// **The board's health** (health.rs): read once a second in [`Stand::pass`],
     /// its last record the status line's end.
     health: Health,
+    /// **When the heap's low-water marks were last reset**, µs since boot: 0
+    /// until a `memory command=reset` (memory.rs), which the health's least free and
+    /// `memory`'s count from.
+    memory_least_since_us: i64,
     /// The experiment: its draft and the `experiment` commands (sequencer.rs).
     /// The experiment's setup and run, on the heap: about 7.4 KB, which built on the main
     /// task's stack with the rest of the Stand overflowed its 16 KB at boot. `Box` puts the value
@@ -652,6 +657,7 @@ impl Stand {
             // The chip's temperature sensor installed now, at boot, and read once, so that its
             // settling never falls in a run (health.rs).
             health: Health::start(),
+            memory_least_since_us: 0,
             sequencer: Box::new(Sequencer::new()),
         }
     }
@@ -2038,7 +2044,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 31] = [
+static COMMANDS: [Command<Stand>; 32] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps, from rest after a spin-up (USB)", speed),
@@ -2107,6 +2113,12 @@ static COMMANDS: [Command<Stand>; 31] = [
         report_command,
     ),
     command("clients", "", "the live clients", clients),
+    command(
+        "memory",
+        "[command=get|reset]",
+        "the heap: internal, DMA and PSRAM, then each region, its free, largest block and least; or every region's least reset to its free now",
+        memory_command,
+    ),
     command(
         "wifi",
         "set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address> | status | defaults | on | off",
@@ -3466,6 +3478,9 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         "report" => true,
         "card" | "wifi" => second != "status",
         "config" => second == "set",
+        // The heap's low-water marks are health.csv's `internal_min_kb`: a reset
+        // in a run would move them under the run's own rows.
+        "memory" => second == "command=reset",
         _ => false,
     }
 }
@@ -3582,6 +3597,31 @@ fn clients(stand: &mut Stand, _rest: &str) {
         );
     }
     lines::ok("clients", "");
+}
+
+/// **`memory [command=get]`; `memory command=reset`** (protocol.md, "Commands"; memory.rs): the
+/// heap by capability and region by region, every number read before the
+/// first line goes out; or every region's low-water mark set to its free
+/// bytes now, the moment kept for `memory`'s `least_since_us`. The command is
+/// a field, `command=`, as `sensor`'s is; a bare `memory` is `command=get`.
+/// `reset` is refused in an experiment ([`refused_in_an_experiment`]). The
+/// words are matched as one trimmed `&str`, which allocates nothing before the
+/// reading.
+fn memory_command(stand: &mut Stand, rest: &str) {
+    match rest.trim() {
+        "" | "command=get" => {
+            let reading = memory::read();
+            memory::say(&reading, stand.memory_least_since_us);
+        }
+        "command=reset" => match memory::reset() {
+            Ok(()) => {
+                stand.memory_least_since_us = lines::now_us();
+                lines::ok("memory", &format!("command=reset least_since_us={}", stand.memory_least_since_us));
+            }
+            Err(why) => lines::error("memory", "failed", &format!("ESP-IDF did not reset the low-water marks: {why}")),
+        },
+        _ => lines::error("memory", "syntax", "memory [command=get] | memory command=reset"),
+    }
 }
 
 /// An `event` line of kind `client`: a browser came, went or was lost.

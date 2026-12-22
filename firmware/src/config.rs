@@ -657,6 +657,36 @@ impl Config {
         copy.render()
     }
 
+    /// **An experiment's config.json, whole**: [`Config::experiment_base`], then
+    /// the experiment's own members after the device's keys, each put in with
+    /// the crate's `upsert`, so that a member of the device's file under one
+    /// of their names is replaced in its place, never doubled (the crate's
+    /// `experiment_members`). Run on the card's thread by Start's job and by
+    /// each config.json write of the run (crate::journal); crates/firmware_host
+    /// measures what it allocates (tests/start_memory.rs).
+    pub fn experiment_text(&self, parameters: &Parameters, kv_source: &str, members: &json::ExperimentMembers) -> String {
+        let base = self.experiment_base(parameters, kv_source);
+        let mut top = match json::parse(&base) {
+            Ok(json::Json::Object(top)) => top,
+            // The device's text is the firmware's own writing: never anything else. Should it
+            // be, the experiment's members stand alone.
+            _ => Vec::new(),
+        };
+        // The base's text, parsed, is let go now rather than at the function's end: its 3 KB
+        // are not held beside the members and the text rendered from them.
+        drop(base);
+        // Each member after the one before it: the first after the device's last.
+        let mut previous: Option<String> = match top.last() {
+            Some((key, _)) => Some(key.clone()),
+            None => None,
+        };
+        for (key, value) in json::experiment_members(members) {
+            json::upsert(&mut top, &key, value, previous.as_deref());
+            previous = Some(key);
+        }
+        json::render(&top)
+    }
+
     /// **The values the board used, put where it did not use the file's**
     /// ([`Config::taken`]), so that an experiment's config.json records what its
     /// recordings were made with: an offset it refused becomes `null`, the 0 dB

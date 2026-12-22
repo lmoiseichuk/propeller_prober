@@ -1040,7 +1040,7 @@ impl Sequencer {
             resumptions,
         };
         let kv_source = device.kv_source();
-        let device = Device { config: device, parameters, kv_source };
+        let device = Arc::new(Device { config: device, parameters, kv_source });
         // The folder's rows from now on, appended to its files: the command first, which came
         // before the folder was open.
         self.journal.open(&members.id, device, now_us);
@@ -1354,20 +1354,24 @@ impl Sequencer {
             supply_voltage_mv: supply::steady_voltage(context.supply_rest_mv, supply_second, newest_mv),
         };
         let sequence = Box::new(Sequence::new(begin));
-        let device = Device {
+        // The one copy of the device's part, shared by the journal and the folder's job
+        // (journal.rs, `Device`).
+        let device = Arc::new(Device {
             config: context.config.clone(),
             parameters: context.parameters.clone(),
             kv_source: context.config.kv_source(),
-        };
+        });
         // The folder's rows from now on: this command first, then the check's lines, which the
         // operator accepted, then every line until its end.
-        self.journal.open(&id, device.clone(), now);
+        self.journal.open(&id, Arc::clone(&device), now);
         self.journal.command(now, &context.asker, context.line);
         for line in &check_lines {
             self.journal.kept_reply(now, &context.asker, line);
         }
         let members = members_of(&sequence, &facts, ConfigState::Running, None, false);
-        let folder = Folder { id, readme: readme(sequence.id(), setup.dry_run), device, members };
+        // README.txt's text is made by the job, once the folder is on the card: `readme` is
+        // handed over as the function itself, not its 11 KB of text (journal.rs, `Folder`).
+        let folder = Folder { id, readme, device, members };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
         match self.journal.make_folder(folder, gate.clone(), Some(jobs)) {
             Some(answer) => {

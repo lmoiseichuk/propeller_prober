@@ -13,10 +13,13 @@
 //! reaches, so that the L2 memory, which the DMA buffers of the card and of the Wi-Fi need, has
 //! less -- and the report at a run's end (crate::report) works through config.json, points.csv and
 //! events.csv with the experiment crate's own types, up to some 30 KB of them for a damaged file,
-//! none of it touched by a DMA; and a pack (crate::pack, on web.rs's download thread) lists every
-//! file it sends, a name, a path and an entry each, a few dozen KB for an experiment and its base.
-//! Inside [`in_psram`] those blocks go to PSRAM, of which the recordings leave megabytes, and
-//! internal RAM keeps only what must be there.
+//! none of it touched by a DMA; a pack (crate::pack, on web.rs's download thread) lists every
+//! file it sends, a name, a path and an entry each, a few dozen KB for an experiment and its base;
+//! and an experiment's README.txt and config.json are made on the card's thread at Start, and
+//! config.json again before each save and at the run's end, some 33 KB and 19 KB at their peaks
+//! (crate::folder_texts). Inside [`in_psram`] those blocks go to PSRAM, of which the recordings
+//! leave megabytes, and internal RAM keeps only what must be there. The two texts are then written
+//! to the card from PSRAM, as the recordings are, and nothing is ever read into them.
 //!
 //! ## How
 //!
@@ -195,9 +198,10 @@ unsafe fn psram_realloc(block: *mut u8, layout: Layout, new_size: usize) -> *mut
 /// and to internal RAM as before when it has none. Its answer is handed back as it is; the blocks
 /// in it stay where they were made.
 ///
-/// **One task at a time**: the card's thread's report and the download thread's packs are the
-/// users, and never run at once, as each holds the card against the other (crate::web,
-/// `hold_card` and `begin_download`). Were a second task to call it while the first's work runs,
+/// **One task at a time**: the card's thread's report and an experiment's texts
+/// (crate::folder_texts), and the download thread's packs, are the users, and never run at once,
+/// as a report and an experiment each hold the card against downloads, and a download against
+/// them (crate::web, `hold_card` and `begin_download`). Were a second task to call it while the first's work runs,
 /// it would run its work with no placing of its own, its blocks in internal RAM as before, rather
 /// than take the first's away from it. A call nested inside `work`, on the placing task, changes nothing: its
 /// blocks go to PSRAM too, and the place is given back only when the outer call returns.

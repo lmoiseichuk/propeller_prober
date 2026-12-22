@@ -837,8 +837,9 @@ fn health_column(name: &str) -> Option<&'static str> {
         }
         "internal_free_kb" => "the internal RAM free, in KB of 1,024 bytes",
         "internal_min_kb" => {
-            "the least internal RAM free since boot, each internal heap's own low-water mark \
-             summed, which can be less than was ever free at one moment, in KB"
+            "the least internal RAM free since boot, or since the last memory command=reset \
+             before the run, each internal heap's own low-water mark summed, which can be less \
+             than was ever free at one moment, in KB"
         }
         "psram_free_kb" => "the PSRAM free, in KB; empty without PSRAM",
         "chip_c" => {

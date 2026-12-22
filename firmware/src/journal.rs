@@ -77,6 +77,8 @@ use experiment::{files, ConfigState, EventsRow, EventsRowKind, HealthRow, IndexR
 use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::drivers::card::{self, Card};
+use crate::drivers::fatfs_scratch;
+use crate::folder_texts;
 use crate::lines;
 use crate::parameters::Parameters;
 use crate::psram::Block;
@@ -124,7 +126,14 @@ const CSV_FILES: [&str; 5] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::IN
 /// device's config.json, as read at boot or at a mount, and as `config set` and `save` last wrote
 /// it; the parameters in use; and `kv_source`. It runs with the values it started with
 /// (protocol.md, "Parameters"), so later changes do not reach it.
-#[derive(Clone)]
+///
+/// **Made once, and shared, never copied again**: the run's journal, Start's job and each
+/// config.json write of the run hold it in an `Arc`, a count of its holders beside one value,
+/// which `Arc::clone` raises without copying anything and the last holder's drop frees. The
+/// board's copy of config.json is a tree of several KB of internal RAM (9 KB on a 64-bit desktop
+/// for the stand's first baseline's: crates/firmware_host's tests/start_memory.rs); copied whole,
+/// it was made twice at Start, and once more for every config.json written, before each save
+/// among them.
 pub struct Device {
     pub config: Config,
     pub parameters: Parameters,
@@ -137,8 +146,14 @@ pub type Refused = (&'static str, String);
 /// **What Start's job is given**: the folder's files, made on the card's thread.
 pub struct Folder {
     pub id: String,
-    pub readme: String,
-    pub device: Device,
+    /// **README.txt's text, as a function of the id and whether the run is a dry run**
+    /// (sequencer.rs, `readme`), called by the job once the folder is made, in PSRAM
+    /// (crate::folder_texts, `readme`), its text written and let go before config.json's is made. Made at Start on the main loop, its 22 KB
+    /// of internal RAM were held until the job's end, through the folder's making and
+    /// config.json's. `fn` is a plain function's type, a pointer to code that captures nothing,
+    /// so the job holds no memory for it.
+    pub readme: fn(&str, bool) -> String,
+    pub device: Arc<Device>,
     pub members: ExperimentMembers,
 }
 
@@ -182,7 +197,7 @@ struct Rows {
 struct Open {
     /// `experiments/<id>`, relative to the card's root.
     folder: String,
-    device: Device,
+    device: Arc<Device>,
     /// The tap's end: every line and command, as events.csv rows (lines.rs).
     tap: Receiver<EventsRow>,
     events: String,
@@ -242,7 +257,7 @@ impl Journal {
     /// **A folder is open from now on**, `experiments/<id>`, not yet on the card: the tap opens, so
     /// that the command that started it and every line after it are its events.csv rows, and
     /// telemetry rows are taken.
-    pub fn open(&mut self, id: &str, device: Device, now_us: i64) {
+    pub fn open(&mut self, id: &str, device: Arc<Device>, now_us: i64) {
         if let Some(rows) = self.filling.as_mut() {
             rows.used = 0;
         }
@@ -493,7 +508,8 @@ impl Journal {
             return false;
         };
         let path = card::path(&format!("{}/{}", open.folder, files::CONFIG_JSON));
-        let device = open.device.clone();
+        // A second holder of the one copy, for the card's thread: nothing copied.
+        let device = Arc::clone(&open.device);
         let failed = self.failed.clone();
         self.send(jobs, move |card: &mut Card| {
             if !card.mounted() {
@@ -775,26 +791,11 @@ fn write_rows(card: &mut Card, folder: &str, rows: Waiting<'_>, home: &Sender<Ro
 }
 
 /// **An experiment's config.json**: the device's keys with the values it ran with, then its own
-/// members after them, each put in with `upsert`, so that a member of the device's file under one
-/// of their names is replaced in its place, never doubled (the crate's `experiment_members`).
+/// members after them, made in PSRAM (crate::folder_texts, `config_json`, which says why, and
+/// which crates/firmware_host counts on the desktop). Run on the card's thread alone: at Start,
+/// before each save and at the run's end.
 fn config_text(device: &Device, members: &ExperimentMembers) -> String {
-    let base = device.config.experiment_base(&device.parameters, &device.kv_source);
-    let mut top = match json::parse(&base) {
-        Ok(Json::Object(top)) => top,
-        // The device's text is the firmware's own writing: never anything else. Should it be,
-        // the experiment's members stand alone.
-        _ => Vec::new(),
-    };
-    // Each member after the one before it: the first after the device's last.
-    let mut previous: Option<String> = match top.last() {
-        Some((key, _)) => Some(key.clone()),
-        None => None,
-    };
-    for (key, value) in json::experiment_members(members) {
-        json::upsert(&mut top, &key, value, previous.as_deref());
-        previous = Some(key);
-    }
-    json::render(&top)
+    folder_texts::config_json(&device.config, &device.parameters, &device.kv_source, members)
 }
 
 /// **Start's job**: the marker first, then the folder, README.txt, config.json and the five CSV
@@ -837,7 +838,9 @@ fn make_folder(card: &mut Card, folder: &Folder) -> Result<(), Refused> {
             ),
         ));
     }
-    if let Err(error) = fs::create_dir_all(card::path(files::FOLDER)) {
+    // Each folder made with FatFs's 32 KB for its cluster in PSRAM, never internal RAM
+    // (drivers/fatfs_scratch.rs): experiments/ only on a card that has none yet.
+    if let Err(error) = fatfs_scratch::create_dir_all(card::path(files::FOLDER)) {
         return Err(("card_error", format!("{}/ not made: {error}", files::FOLDER)));
     }
     if let Err(error) = write_whole(&marker, format!("{}\n", folder.id).as_bytes()) {
@@ -857,12 +860,20 @@ fn make_folder(card: &mut Card, folder: &Folder) -> Result<(), Refused> {
 /// **The folder's files**, after the marker: the folder, README.txt and config.json written
 /// atomically, then each CSV file with its header row.
 fn make_files(path: &str, folder: &Folder) -> Result<(), String> {
-    if let Err(error) = fs::create_dir(path) {
+    // The one folder every Start makes, its new cluster cleared from PSRAM
+    // (drivers/fatfs_scratch.rs).
+    if let Err(error) = fatfs_scratch::create_dir(path) {
         return Err(format!("{} not made: {error}", files::folder(&folder.id)));
     }
-    let readme = format!("{path}/{}", files::README_TXT);
-    if let Err(error) = config::write_atomically(&readme, &folder.readme) {
-        return Err(format!("{}: not written: {error}", files::README_TXT));
+    // README.txt made now, after the folder, in PSRAM (crate::folder_texts, `readme`): some 11 KB
+    // of text, grown a push at a time to 22 KB of room and 33 KB at its peak, only ever written
+    // to the card. Written, then let go at the block's end, before config.json's text is made.
+    {
+        let readme = format!("{path}/{}", files::README_TXT);
+        let text = folder_texts::readme(folder.readme, &folder.id, folder.members.setup.dry_run);
+        if let Err(error) = config::write_atomically(&readme, &text) {
+            return Err(format!("{}: not written: {error}", files::README_TXT));
+        }
     }
     let config_json = format!("{path}/{}", files::CONFIG_JSON);
     if let Err(error) = config::write_atomically(&config_json, &config_text(&folder.device, &folder.members)) {
@@ -956,18 +967,28 @@ fn save_files(card: &mut Card, folder: &str, save: &Save, recordings: Recordings
 /// **One recording's file**: `<path>.new` made in the recording's folder, written in one write
 /// from its PSRAM buffer, synced and closed; then renamed to `<path>`, a file of that name removed
 /// first, as FatFs renames onto no name that exists.
+///
+/// **FatFs's own blocks in PSRAM throughout** (drivers/fatfs_scratch.rs, `writing`): `audio/` and
+/// `vibration/`, made at a run's first save, each have their new cluster cleared from a 32 KB
+/// buffer of FatFs's, and so does a folder that a new name fills, which a run's many saves may
+/// do; every path's long name takes 512 bytes. All of it only ever written to the card, never
+/// read into. The closure returns the `io::Result`, so that `?` inside it ends the closure, and
+/// `writing` hands its answer back as it is.
 fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = Path::new(path).parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let new_path = format!("{path}{}", files::NEW_SUFFIX);
-    write_whole(&new_path, bytes)?;
-    match fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    fs::rename(&new_path, path)
+    fatfs_scratch::writing(|| {
+        // Nothing made at the saves after the first: the folder is there.
+        if let Some(parent) = Path::new(path).parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let new_path = format!("{path}{}", files::NEW_SUFFIX);
+        write_whole(&new_path, bytes)?;
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        fs::rename(&new_path, path)
+    })
 }
 
 // --- Retry by id, and a note after the end ----------------------------------------------------

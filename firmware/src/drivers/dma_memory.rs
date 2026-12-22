@@ -24,12 +24,15 @@
 //! nothing else). How often that is depends on the buffer: a `String` or a `Vec` one time in
 //! sixteen, as the heap aligns to 4 bytes; and FatFs's own scratch buffer for clearing a
 //! folder's new cluster, malloc()'s too, one time in sixteen, but of up to 32 KB written in one
-//! go. ESP-IDF 5.5.6 checks the memory too; drivers/card.rs gives 5.5.5 the same check, from
-//! [`dma_takes`], so that any such buffer goes through the driver's own DMA buffer instead. The
-//! firmware's own buffers for the card's bulk reads and writes -- `card test`'s, `file get`'s,
-//! the downloads' and the report's -- are asked of L2MEM, on a line (crate::placement,
-//! `DmaBlock`), and the longest of them in halves ([`longest_of`], [`smaller_piece`]); `file
-//! get`'s alone, without a piece of L2MEM, takes any internal RAM, the slow way round then.
+//! go -- now taken from PSRAM, on a cache line, while the card's thread makes a folder or writes a
+//! file (drivers/fatfs_scratch.rs), and malloc()'s only in any other FatFs call that makes a
+//! cluster, or where PSRAM has none to give. ESP-IDF 5.5.6 checks the memory too; drivers/card.rs
+//! gives 5.5.5 the same check, from [`dma_takes`], so that any such buffer goes through the
+//! driver's own DMA buffer instead. The firmware's own buffers for the card's bulk reads and
+//! writes -- `card test`'s, `file get`'s, the downloads' and the report's -- are asked of L2MEM,
+//! on a line (crate::placement, `DmaBlock`), and the longest of them in halves ([`longest_of`],
+//! [`smaller_piece`]); `file get`'s alone, without a piece of L2MEM, takes any internal RAM, the
+//! slow way round then.
 //!
 //! Plain arithmetic with no ESP-IDF, so crates/firmware_host compiles this file on the desktop
 //! and tests it there; drivers/card.rs checks at compile time that its ranges are ESP-IDF's.
@@ -132,6 +135,22 @@ impl Place {
             Place::Tcm => "TCM, internal but out of the DMA's and the cache sync's reach",
             Place::UncachedInternal => "internal RAM through its uncached alias, out of the cache sync's reach",
             Place::Elsewhere => "no memory the heap gives",
+        }
+    }
+
+    /// **The memory in one word**, for the `memory` command's `region=` (protocol.md,
+    /// "Commands"), as a line's value holds no space: `l2mem`, `psram`, `lp_ram` and `tcm` for
+    /// the four the heap gives. ESP-IDF's boot log calls the L2MEM's regions `RAM` and
+    /// `RETENT_RAM`, the LP RAM's `RTCRAM` and the TCM's `SPM`.
+    pub fn region_word(&self) -> &'static str {
+        match self {
+            Place::InternalDma => "l2mem",
+            Place::Psram => "psram",
+            Place::Flash => "flash",
+            Place::LpRam => "lp_ram",
+            Place::Tcm => "tcm",
+            Place::UncachedInternal => "l2mem_uncached",
+            Place::Elsewhere => "elsewhere",
         }
     }
 }

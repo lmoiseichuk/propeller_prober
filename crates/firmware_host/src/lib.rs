@@ -25,7 +25,12 @@
 //! download chunk's ask for a longer one, and the words of the `busy` that ends the search;
 //! tests/health_reading.rs health_reading.rs's, the board's health: the core's load from two
 //! readings of FreeRTOS's idle counter across its wrap, bytes as KB, the chip's temperature kept
-//! or not.
+//! or not; tests/memory_reading.rs memory_reading.rs's, the `memory` command's sums of the heap's
+//! regions by capability, as ESP-IDF sums them, its walks' times and its lines;
+//! tests/start_memory.rs, with an allocator that counts PSRAM's blocks and internal RAM's apart,
+//! what an experiment's Start makes in memory and where: README.txt and config.json's text
+//! through folder_texts.rs, in PSRAM, and the CSV headers, the device's part and the run's step
+//! machine, in internal RAM.
 //! examples/report.rs
 //! runs report.rs on a card's folder, for tools/test_results.py. Nothing here goes into the board's
 //! image.
@@ -45,11 +50,12 @@
 //! report.rs uses config.rs's bound and the same card, its files through the card's
 //! `CardFile`, which counts where each read and write lands, and `crate::placement`, the other
 //! stand-in, [`placement`], which only marks the work that the board's allocator puts in PSRAM
-//! and makes the report's DMA buffers as plain `Vec`s, noted by their addresses;
+//! and makes the report's DMA buffers as plain `Vec`s, noted by their addresses; folder_texts.rs
+//! uses config.rs, parameters.rs and the same stand-in;
 //! captive.rs, boot_button.rs, channels.rs, health_reading.rs, bmp280_search.rs,
-//! microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs and dma_memory.rs use nothing
-//! but the standard library; aht20_frame.rs uses crc8.rs, both drivers' files, compiled at this
-//! crate's root.
+//! microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs, dma_memory.rs and
+//! memory_reading.rs use nothing but the standard library; aht20_frame.rs uses crc8.rs, both
+//! drivers' files, compiled at this crate's root.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
 // `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
@@ -98,6 +104,14 @@ pub mod channels;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/health_reading.rs"]
 pub mod health_reading;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/memory_reading.rs"]
+pub mod memory_reading;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/folder_texts.rs"]
+pub mod folder_texts;
 
 // Seven of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's

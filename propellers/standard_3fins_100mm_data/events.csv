@@ -1,0 +1,95 @@
+time_us,client,kind,text
+15857661,usb,command,experiment start
+16142723,usb,reply,ok experiment start id=2026-12-21_1901_std3f100
+16141266,,event,"event time_us=16141266 kind=start text=propeller std3f100: 1 sweep of 9 points up and 8 down, dwell 10 s"
+16395333,,event,"event time_us=16395333 kind=silence text=the silence, 10 s"
+26842301,,event,event time_us=26842301 kind=sweep text=sweep 1 of 1
+27342360,,warning,"warning time_us=27342360 code=esc_silent text=no reply half a second into arming: the line held low 0.1 s, then try 2 of 3"
+37015337,,event,"event time_us=37015337 kind=point text=sweep 1 of 1, up leg, point 1 of 9: 2200 RPM"
+51392340,,event,"event time_us=51392340 kind=point text=sweep 1 of 1, up leg, point 2 of 9: 3700 RPM"
+65392309,,event,"event time_us=65392309 kind=point text=sweep 1 of 1, up leg, point 3 of 9: 5200 RPM"
+79550472,,event,"event time_us=79550472 kind=point text=sweep 1 of 1, up leg, point 4 of 9: 6700 RPM"
+86918819,,warning,warning time_us=86918819 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+87921970,,warning,warning time_us=87921970 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+88922730,,warning,warning time_us=88922730 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+89926436,,warning,warning time_us=89926436 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+90928392,,warning,warning time_us=90928392 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+91931199,,warning,warning time_us=91931199 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+92934489,,warning,warning time_us=92934489 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+93793348,,event,"event time_us=93793348 kind=point text=sweep 1 of 1, up leg, point 5 of 9: 8200 RPM"
+93936448,,warning,warning time_us=93936448 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+94940803,,warning,warning time_us=94940803 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+107892293,,event,"event time_us=107892293 kind=point text=sweep 1 of 1, up leg, point 6 of 9: 9700 RPM"
+108312603,,warning,warning time_us=108312603 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+109874454,,warning,warning time_us=109874454 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+110961937,,warning,warning time_us=110961937 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+111988427,,warning,warning time_us=111988427 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+112990833,,warning,warning time_us=112990833 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+114482492,,warning,warning time_us=114482492 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+116410939,,warning,warning time_us=116410939 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+117528498,,warning,warning time_us=117528498 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+118582708,,warning,warning time_us=118582708 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+120272176,,warning,warning time_us=120272176 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+122292300,,event,"event time_us=122292300 kind=point text=sweep 1 of 1, up leg, point 7 of 9: 11200 RPM"
+123008096,,warning,warning time_us=123008096 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/sweep1_up_06_plane.wav took 565 ms to write
+123388626,,warning,warning time_us=123388626 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+123650919,,warning,warning time_us=123650919 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/sweep1_up_06_top.wav took 636 ms to write
+124203096,,warning,warning time_us=124203096 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/sweep1_up_06_bottom.wav took 546 ms to write
+124401827,,warning,warning time_us=124401827 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+125438446,,warning,warning time_us=125438446 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+126500632,,warning,warning time_us=126500632 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+137233476,,warning,warning time_us=137233476 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+141771941,,warning,warning time_us=141771941 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+145270904,,warning,warning time_us=145270904 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+148723383,,event,event time_us=148723383 kind=power text=sweep 1 of 1: the soft power limit reached at 11200 RPM: the up leg turns
+148723383,,event,event time_us=148723383 kind=turn text=sweep 1 of 1: the up leg ends at 11200 RPM
+149453689,,warning,warning time_us=149453689 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/sweep1_up_07_plane.wav took 627 ms to write
+149646541,,warning,warning time_us=149646541 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+150026819,,warning,warning time_us=150026819 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/sweep1_up_07_top.wav took 568 ms to write
+150648483,,warning,warning time_us=150648483 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+166016378,,event,"event time_us=166016378 kind=point text=sweep 1 of 1, down leg, point 1 of 6: 10450 RPM"
+177600642,,warning,warning time_us=177600642 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+179427403,,warning,warning time_us=179427403 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+180698384,,warning,warning time_us=180698384 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+181771298,,warning,warning time_us=181771298 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+182921894,,warning,warning time_us=182921894 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+183974770,,warning,warning time_us=183974770 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+184792293,,event,"event time_us=184792293 kind=point text=sweep 1 of 1, down leg, point 2 of 6: 8950 RPM"
+184974524,,warning,warning time_us=184974524 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+186170559,,warning,warning time_us=186170559 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+188935574,,warning,warning time_us=188935574 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+190470945,,warning,warning time_us=190470945 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+191571068,,warning,warning time_us=191571068 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+193124527,,warning,warning time_us=193124527 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+194444448,,warning,warning time_us=194444448 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+195490900,,warning,warning time_us=195490900 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+196810919,,warning,warning time_us=196810919 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+198772406,,warning,warning time_us=198772406 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+199943348,,event,"event time_us=199943348 kind=point text=sweep 1 of 1, down leg, point 3 of 6: 7450 RPM"
+215042294,,event,"event time_us=215042294 kind=point text=sweep 1 of 1, down leg, point 4 of 6: 5950 RPM"
+215632479,,warning,warning time_us=215632479 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+216636518,,warning,warning time_us=216636518 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+217638442,,warning,warning time_us=217638442 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+218640431,,warning,warning time_us=218640431 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+219641976,,warning,warning time_us=219641976 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+220644398,,warning,warning time_us=220644398 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+221646490,,warning,warning time_us=221646490 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+222649480,,warning,warning time_us=222649480 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+223650903,,warning,warning time_us=223650903 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+224654499,,warning,warning time_us=224654499 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+225655424,,warning,warning time_us=225655424 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+226658449,,warning,warning time_us=226658449 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+227660759,,warning,warning time_us=227660759 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+228662442,,warning,warning time_us=228662442 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+229662490,,warning,warning time_us=229662490 code=vibration_full_scale text=a sample at ±16 g: this window's vibration RMS is a bound
+229943312,,event,"event time_us=229943312 kind=point text=sweep 1 of 1, down leg, point 5 of 6: 4450 RPM"
+244742306,,event,"event time_us=244742306 kind=point text=sweep 1 of 1, down leg, point 6 of 6: 2950 RPM"
+260828740,,warning,warning time_us=260828740 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/sweep1_down_06_bottom.wav took 565 ms to write
+268516337,,event,event time_us=268516337 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart
+271804320,,event,"event time_us=271804320 kind=silence text=the silence after the sweeps, 10 s"
+282220473,,warning,"warning time_us=282220473 code=room_changed text=the room changed between the silence and the silence after: the top microphone 3.5 dB quieter, 64.3 to 60.8 dB(A), the plane microphone 3.3 dB quieter, 64.5 to 61.3 dB(A), the bottom microphone 3.1 dB quieter, 66.8 to 63.7 dB(A); equipment started or stopped nearby? The room's floor, their energy mean, held at neither end"
+282210433,,event,"event time_us=282210433 kind=done text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 62.9, plane 63.2, bottom 65.5 dB(A), the two more than 3 dB apart at the top, plane and bottom microphones"
+282833027,,warning,warning time_us=282833027 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/silence_after_bottom.wav took 526 ms to write
+283452905,,warning,warning time_us=283452905 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/silence_after_plane.wav took 616 ms to write
+284014790,,warning,warning time_us=284014790 code=card_slow text=experiments/2026-12-21_1901_std3f100/audio/silence_after_top.wav took 559 ms to write
+284208293,,event,"event time_us=284208293 kind=report text=2026-12-21_1901_std3f100: results.json not written, 55 KB free: report id=2026-12-21_1901_std3f100 writes it later"

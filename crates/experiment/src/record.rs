@@ -270,21 +270,25 @@ impl Telemetry {
 // --- the board's health: the status line's end and health.csv -----------------------------------
 
 impl HealthRow {
-    /// **health.csv's columns, in its order**: the time the values were read, then the five
-    /// values, whose names the status line's last five fields carry too (protocol.md, "The
-    /// board's health").
-    pub const COLUMNS: [&'static str; 6] = [
+    /// **health.csv's columns, in its order**: the time the values were read, then the seven
+    /// values, whose names the status line's last seven fields carry too (protocol.md, "The
+    /// board's health"). **Each core's load comes last**, `cpu0_percent` and `cpu1_percent`, from
+    /// firmware 0.7 on: appended, so that every column before keeps its place for a reader that
+    /// counts them, and a file of an earlier firmware has the first six alone.
+    pub const COLUMNS: [&'static str; 8] = [
         "time_us",
         "cpu_percent",
         "internal_free_kb",
         "internal_min_kb",
         "psram_free_kb",
         "chip_c",
+        "cpu0_percent",
+        "cpu1_percent",
     ];
 
     /// **The record's values in [`HealthRow::COLUMNS`]' order**, each worked out once for both
-    /// prints: the load and the temperature to 0.1, the memory in whole KB.
-    fn values(&self) -> [Option<String>; 6] {
+    /// prints: the loads and the temperature to 0.1, the memory in whole KB.
+    fn values(&self) -> [Option<String>; 8] {
         [
             Some(self.time_us.to_string()),
             decimals(widen(self.cpu_percent), TENTHS),
@@ -292,17 +296,20 @@ impl HealthRow {
             integer(self.internal_min_kb),
             integer(self.psram_free_kb),
             decimals(widen(self.chip_c), TENTHS),
+            decimals(widen(self.cpu0_percent), TENTHS),
+            decimals(widen(self.cpu1_percent), TENTHS),
         ]
     }
 
     /// **The status line's last fields**: `cpu_percent=37.4 internal_free_kb=70
-    /// internal_min_kb=61 psram_free_kb=18214 chip_c=45.3`, `-` for no value; the line has its
-    /// own `time_us`, so the record's is left out. They come last, after `flags`, so that a
-    /// reader of the line before them, which takes fields by their names, reads it as before.
+    /// internal_min_kb=61 psram_free_kb=18214 chip_c=45.3 cpu0_percent=21.0 cpu1_percent=37.4`,
+    /// `-` for no value; the line has its own `time_us`, so the record's is left out. They come
+    /// last, after `flags`, so that a reader of the line before them, which takes fields by their
+    /// names, reads it as before.
     pub fn status_fields(&self) -> String {
         let values = self.values();
-        // `[1..]` is the slice from the second element to the end: the five values without the
-        // time, beside the five names without `time_us`.
+        // `[1..]` is the slice from the second element to the end: the seven values without the
+        // time, beside the seven names without `time_us`.
         fields(&HealthRow::COLUMNS[1..], &values[1..])
     }
 

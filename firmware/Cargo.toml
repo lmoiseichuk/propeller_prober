@@ -1,6 +1,6 @@
 [package]
 name = "firmware"
-version = "0.6.1"
+version = "0.7.0"
 authors = ["Leonid Moiseichuk"]
 edition = "2021"
 license = "MIT"
@@ -96,11 +96,10 @@ remote_component = { name = "espressif/esp_wifi_remote", version = "1.6.5" }
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/esp_hosted", version = "3.1.0" }
 
-# The P4 on one core (sdkconfig.defaults): the two dual-core FreeRTOS functions esp-idf-hal calls
-# on every ESP32-P4, declared for the bindings and defined on the single-core critical section.
+# Every FreeRTOS task made for no core made for core 0, the system's: ESP-Hosted's among them,
+# which has no option for a core (components/unpinned_tasks; src/main.rs, "Two cores").
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["components/single_core"]
-bindings_header = "components/single_core/include/single_core.h"
+component_dirs = ["components/unpinned_tasks"]
 
 # esp_wifi_init given the Wi-Fi task's stack size that esp-idf-svc 0.53 leaves at 0: ESP-Hosted 3.x
 # forwards it to the C6 (components/wifi_init_fix).

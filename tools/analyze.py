@@ -283,7 +283,7 @@ from setup_host import is_wsl, open_command  # noqa: E402
 import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -9269,9 +9269,12 @@ def experiment_summary(experiment, outcome, present_ids):
     # the range of its windows' means, and the offset in use.
     sensors = room_sensors_summary(experiment)
     summary.update(air.sensor_summary_columns(sensors))
-    # Each part made the room's by the board, last, appended in turn: empty for a folder from a
-    # firmware before 0.5.
+    # Each part made the room's by the board, appended in turn: empty for a folder from a firmware
+    # before 0.5.
     summary.update(air.corrected_summary_columns(sensors["corrected"]))
+    # Each core's greatest load, last, appended in turn: empty for a folder from a firmware before
+    # 0.7, which ran one core.
+    summary.update(health.core_summary_columns(outcome.get("health")))
     return summary
 
 

@@ -210,18 +210,25 @@ and, over more propellers, the vibration's watch and ceiling, whose defaults are
 the motor alone and the standard propeller ([limits](protocol.md#limits)), and the thrust watch's
 0.1 g floor, from the dry runs' noise ([the watch](protocol.md#the-watch)).
 
-**One core or two.** The firmware runs the P4 on one core (`CONFIG_FREERTOS_UNICORE`,
-firmware/sdkconfig.defaults), where every experiment so far was proven: through the toroidal
-propeller's run of 2026-12-22, [the board's health](protocol.md#the-boards-health) measured it
-46-84 % busy from second to second (propellers/toroidal_3fins_100mm_data, health.csv). The stand's
-board can run two cores: a test image ran clean on both for 30 minutes of Wi-Fi downloads beside a
-WebSocket client. **The move to two needs** each thread placed (pinned) on a core; what was made
-for one core looked at again: the HX711's critical section, which turns the interrupts off through
-each clock's high phase (firmware/src/drivers/hx711.rs, firmware/components/single_core), the
-channels between threads (firmware/src/channels.rs) and the health's load, read from one idle task
-(firmware/src/health_reading.rs); then a soak under Wi-Fi downloads, from RAM (`GET /noise`,
-firmware/src/web.rs) and from the card, beside a WebSocket client, and a dry run on the stand. The
-firmware stays on one core until then.
+**Two cores.** Answered: from firmware 0.7 the P4 runs both of its cores, the system's work on
+core 0 -- the Wi-Fi through ESP-Hosted and lwIP, the web server, the card, the USB console's
+driver, the telnet console and the display -- and the measurement's on core 1 -- the DShot line and
+the speed loop, the tower, the microphones, the load cell, the internal bus, the ESC's telemetry
+and the main loop with its limits, the experiment and every console command (firmware/src/main.rs,
+"Two cores"). Every experiment before it ran on one core, which [the board's
+health](protocol.md#the-boards-health) measured 46-84 % busy from second to second through the
+toroidal propeller's run of 2026-12-22 (propellers/toroidal_3fins_100mm_data, health.csv); a test
+image of the stand's board ran clean on both cores for 30 minutes of Wi-Fi downloads beside a
+WebSocket client. What was made for one core was looked at again: the HX711's critical section is
+now the dual-core one, a spinlock of its own that nothing else takes
+(firmware/src/drivers/hx711.rs); the channels between threads hold across the cores
+(firmware/src/channels.rs, tested on the desktop with both ends on threads of their own, and under
+Miri for their memory orderings); and the health reads each core's idle task on its own core,
+health.csv's `cpu0_percent` and `cpu1_percent` beside `cpu_percent`, now the busier core's. **The
+evidence is still to come from the board**: the threads' cores (`memory command=tasks`), a soak
+under Wi-Fi downloads, from RAM (`GET /noise`, firmware/src/web.rs) and from the card, beside a
+WebSocket client, and a dry run on the stand compared with 0.6.1's for samples lost, the cell's
+results, the ESC's replies, each core's load and no `lease_lapsed`.
 
 ## References
 

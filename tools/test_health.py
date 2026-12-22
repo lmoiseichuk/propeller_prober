@@ -20,8 +20,10 @@ only what was read; a line the board would not print a problem with the folder, 
 out; two boots on one time axis; the phases shaded on the boot they happened in, legs merged per
 sweep and never across a reset; the chart's axes, its restart rule and its empty panels; a long
 run's chart thinned to each stretch's least and greatest; a run with no dwell, its sentence under
-its own heading; and the fake's other files the same bytes with health.csv or without. Each class
-makes its folders in a temporary folder of its own and removes it afterwards.
+its own heading; the fake's other files the same bytes with health.csv or without; and a file of
+firmware 0.7 on, two cores', each core's load read, checked, drawn, tabled and summed, the busier
+core's flagged, a one-core file read as before. Each class makes its folders in a temporary folder
+of its own and removes it afterwards.
 """
 import csv
 import dataclasses
@@ -210,9 +212,13 @@ class WithHealth(Temporary):
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         member = document["experiments"][0]["health"]
-        self.assertEqual(set(member), {"recorded", "rows", "boots", "seconds", "values", "lowest_internal_kb",
+        self.assertEqual(set(member), {"recorded", "rows", "boots", "seconds", "values", "cores", "lowest_internal_kb",
                                        "lowest_internal_from", "busy", "flags"})
         self.assertTrue(member["recorded"])
+        # The fake writes a one-core file, as firmware before 0.7: no core's own load.
+        self.assertEqual(member["cores"], 1)
+        self.assertIsNone(member["values"]["cpu0_percent"])
+        self.assertIsNone(member["values"]["cpu1_percent"])
         # The fake's marks fall below every read: the lowest is theirs, and says so.
         self.assertEqual(member["lowest_internal_from"], "low_water_marks")
         self.assertEqual(member["rows"], len(self.rows))
@@ -720,6 +726,124 @@ class Boots(Temporary):
         self.assertEqual(summary["boots"], 2)
         self.assertEqual([flag["words"] for flag in summary["flags"]],
                          ["the CPU was over 90 % busy for 2 s from 2 s into boot 2's rows, 95.0 % at most"])
+
+
+class TwoCores(Temporary):
+    """**A health.csv of firmware 0.7 on**, two cores': each core's load in two columns appended,
+    `cpu_percent` the busier core's. Read, drawn, tabled and summed as such; a one-core file reads
+    as it always did."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made = fake_experiment.make_experiment(os.path.join(cls.folder, "made"), quiet_setup())
+        cls.folder_two = cls.two_core_copy(cls.made, "two")
+        cls.experiment, cls.outcome, cls.out, cls.report = cls.analyzed(cls.folder_two, "two_out")
+
+    @classmethod
+    def two_core_copy(cls, made, name):
+        """A copy of the experiment whose health.csv has each core's load appended: core 1's the
+        fake's `cpu_percent`, the busier, and core 0's half of it; an empty load empty in both."""
+        parent = os.path.join(cls.folder, name)
+        copied = os.path.join(parent, made.id)
+        shutil.copytree(made.folder, copied)
+        rows = health_rows(copied)
+        load = rows[0].index("cpu_percent")
+        written = [rows[0] + list(health.CORE_COLUMNS)]
+        for row in rows[1:]:
+            core_1 = row[load]
+            core_0 = f"{float(core_1) / 2:.1f}" if core_1 else ""
+            written.append(row + [core_0, core_1])
+        write_health(copied, written)
+        return copied
+
+    def loads(self, name):
+        """A column of the two-core health.csv, as numbers, its empty cells left out."""
+        rows = health_rows(self.folder_two)
+        position = rows[0].index(name)
+        return [float(row[position]) for row in rows[1:] if row[position]]
+
+    def test_read_with_no_problem_each_core_summed(self):
+        self.assertEqual(self.experiment.problems, [])
+        member = self.outcome["health"]
+        self.assertEqual(member["cores"], 2)
+        for name in health.CORE_COLUMNS:
+            values = self.loads(name)
+            self.assertEqual(member["values"][name]["greatest"], max(values), name)
+            self.assertEqual(member["values"][name]["rows"], len(values), name)
+
+    def test_the_section_names_both_cores(self):
+        section = section_of(self.report, "### Board health")
+        self.assertIn("The CPU's load is the share of each second its busier core spent outside its FreeRTOS idle "
+                      "task, each core's own beside it", section)
+        self.assertNotIn("its one core", section)
+        core_0 = self.loads("cpu0_percent")
+        self.assertIn(f"| Core 0 load, the system's (%) | {min(core_0):.1f} | {max(core_0):.1f} |", section)
+        self.assertIn("| Core 1 load, the measurement's (%) |", section)
+        self.assertIn("| CPU load, the busier core (%) |", section)
+        self.assertIn("core 0's load muted under core 1's", section)
+        link = re.findall(r"\((charts/[^)]+_board_health\.svg)\)", section)[0]
+        chart = read_text(os.path.join(self.out, *link.split("/")))
+        for label in ("core 1, the measurement", "core 0, the system", "CPU load (%)"):
+            self.assertIn(label, chart)
+
+    def test_experiments_csv_ends_with_each_cores_greatest(self):
+        with open(os.path.join(self.out, "experiments.csv"), newline="", encoding="utf-8") as file:
+            rows = list(csv.reader(file))
+        count = len(health.CORE_SUMMARY_COLUMNS)
+        self.assertEqual(tuple(rows[0][-count:]), health.CORE_SUMMARY_COLUMNS)
+        values = dict(zip(rows[0], rows[1]))
+        self.assertEqual(float(values["cpu0_percent_max"]), max(self.loads("cpu0_percent")))
+        self.assertEqual(float(values["cpu1_percent_max"]), max(self.loads("cpu1_percent")))
+        # The busier core's greatest stays where it was, the first of the health's four.
+        self.assertEqual(float(values["cpu_percent_max"]), max(self.loads("cpu_percent")))
+
+    def test_a_one_core_file_reads_as_before(self):
+        _, outcome, out, report = self.analyzed(self.made.folder, "one_out")
+        self.assertEqual(outcome["health"]["cores"], 1)
+        section = section_of(report, "### Board health")
+        self.assertIn("its one core spent outside FreeRTOS's idle task", section)
+        self.assertNotIn("Core 0 load", section)
+        self.assertIn("| CPU load (%) |", section)
+        with open(os.path.join(out, "experiments.csv"), newline="", encoding="utf-8") as file:
+            rows = list(csv.reader(file))
+        self.assertEqual(rows[1][-len(health.CORE_SUMMARY_COLUMNS):], [""] * len(health.CORE_SUMMARY_COLUMNS))
+        self.assertEqual(health.core_summary_columns(None), dict.fromkeys(health.CORE_SUMMARY_COLUMNS))
+
+    def test_a_busy_spell_names_the_busier_core(self):
+        boots = [[{"time_us": 1_000_000 * second, "cpu_percent": 95.0 if second in (5, 6, 7) else 30.0,
+                   "internal_free_kb": 70, "internal_min_kb": 66, "psram_free_kb": 100, "chip_c": 40.0,
+                   "cpu0_percent": 20.0, "cpu1_percent": 95.0 if second in (5, 6, 7) else 30.0}
+                  for second in range(2, 20)]]
+        summary = health.summarize(boots)
+        self.assertEqual(summary["cores"], 2)
+        self.assertEqual([flag["words"] for flag in summary["flags"]],
+                         ["the busier core was over 90 % busy for 3 s from 2 s into the run, 95.0 % at most"])
+        calm = [[dict(row, cpu_percent=30.0, cpu1_percent=30.0) for row in boots[0]]]
+        summary = health.summarize(calm)
+        summary["series"] = calm
+        self.assertIn("the busier core under 90 % or there for a second at most",
+                      health.nothing_to_flag_words(summary))
+
+    def test_a_cores_load_is_checked_as_the_cpus(self):
+        header = ",".join(health.COLUMNS + health.CORE_COLUMNS)
+        lines = ["1000000,40.0,70,66,100,40.0,12.5,40.0", "2000000,40.0,70,66,100,40.0,100.5,40.0",
+                 "3000000,40.0,70,66,100,40.0,12.5,busy", "4000000,,70,66,100,40.0,,"]
+        boots, problems = health.read((header + "\n" + "\n".join(lines) + "\n").encode())
+        self.assertEqual(problems, ["health.csv line 3: cpu0_percent 100.5 is outside 0 to 100: left out",
+                                    "health.csv line 4: cpu1_percent busy is not a number: left out"])
+        self.assertEqual(boots, [[{"time_us": 1_000_000, "cpu_percent": 40.0, "internal_free_kb": 70,
+                                   "internal_min_kb": 66, "psram_free_kb": 100, "chip_c": 40.0,
+                                   "cpu0_percent": 12.5, "cpu1_percent": 40.0},
+                                  {"time_us": 4_000_000, "cpu_percent": None, "internal_free_kb": 70,
+                                   "internal_min_kb": 66, "psram_free_kb": 100, "chip_c": 40.0,
+                                   "cpu0_percent": None, "cpu1_percent": None}]])
+        # One core's column alone is no problem either: each is read where it is.
+        boots, problems = health.read((",".join(health.COLUMNS + ("cpu1_percent",)) + "\n"
+                                       "1000000,40.0,70,66,100,40.0,40.0\n").encode())
+        self.assertEqual(problems, [])
+        self.assertEqual(boots[0][0]["cpu1_percent"], 40.0)
+        self.assertNotIn("cpu0_percent", boots[0][0])
 
 
 class Reading(unittest.TestCase):

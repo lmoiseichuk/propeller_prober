@@ -37,11 +37,13 @@
 //!   [`std::mem::forget`] rather than drop it.
 //! - **One bring-up a boot.** The C6's start consumes the modem peripheral;
 //!   once it has failed, the Wi-Fi stays down until the next restart.
-//! - **esp_hosted's SDIO tasks would start above the DShot line's thread**,
-//!   at 22, and once the link runs it answers a failed SDIO transfer by
-//!   restarting the board. The first is mended here: sdkconfig.defaults
-//!   starts them at 18, and the bring-up checks them by name
-//!   ([`HOSTED_PRIORITY`]); its two RPC tasks start at 5 and are left
+//! - **esp_hosted's SDIO tasks would start at 22 on either core**, and once
+//!   the link runs it answers a failed SDIO transfer by restarting the
+//!   board. The first is mended: components/unpinned_tasks makes all of
+//!   esp_hosted's tasks for core 0, the system's (crate::cores), away from
+//!   the DShot line and the tower on core 1, and sdkconfig.defaults starts
+//!   its SDIO tasks at 18, level with lwIP's, which the bring-up checks by
+//!   name ([`HOSTED_PRIORITY`]); its two RPC tasks start at 5 and are left
 //!   there. The second is why a card mount is refused while armed with the
 //!   Wi-Fi on (console.rs).
 //!
@@ -107,12 +109,13 @@ use esp_idf_svc::wifi::{BlockingWifi, EspWifi, WifiDeviceId, WifiDriver};
 use screen::QrGrid;
 
 use crate::channels::{self, Receiver, Sender};
+use crate::cores;
 use crate::dns;
 use crate::drivers::card;
 use crate::drivers::dshot::LINE;
 use crate::journal;
 use crate::lines;
-use crate::placement;
+use crate::placement::{self, Stack};
 use crate::report;
 use crate::telnet;
 use crate::web;
@@ -172,12 +175,11 @@ const KEY_DEVID: &CStr = c"devid";
 
 /// **Why NVS is refused to the calling thread**, if it is: `what`, refused on a thread whose stack
 /// is in PSRAM (crate::placement, "Threads on PSRAM stacks"). Every NVS read and write is a flash
-/// operation, which turns the cache off, and PSRAM with it; on one core ESP-IDF does not check that
-/// the task making one has its stack in internal RAM, and such a thread would fault at its first
-/// push to the stack. None reaches NVS today -- the main loop, the Wi-Fi's thread and the card's
-/// thread do, all on internal stacks -- so this stops a call added later, from a web page's
-/// handler, say, with a refusal in place of a restart. One register read; the reason's text is
-/// made only for a refusal.
+/// operation, which turns the cache off, and PSRAM with it; ESP-IDF stops the board at an
+/// assertion when the task making one has its stack in PSRAM. None reaches NVS today -- the main
+/// loop, the Wi-Fi's thread and the card's thread do, all on internal stacks -- so this stops a
+/// call added later, from a web page's handler, say, with a refusal in place of a restart. One
+/// register read; the reason's text is made only for a refusal.
 fn nvs_refusal(what: &str) -> Option<String> {
     match placement::stack_in_psram() {
         true => Some(format!("{what} refused: NVS is never reached from a thread whose stack is in PSRAM, as it turns the cache off")),
@@ -207,10 +209,11 @@ const LARGEST_CODE_VERSION: u8 = 10;
 /// they carry its requests and events, not the frames.
 const HOSTED_TASKS: [&CStr; 4] = [c"sdio_rx_buf", c"sdio_read", c"sdio_process_rx", c"sdio_write"];
 
-/// The priority they are set to: below the DShot line's thread (20) and the
-/// tower's (19), so that a burst of Wi-Fi traffic can never delay a frame to
-/// the ESC or the tower's stream; level with lwIP's (18); above the
-/// microphones' readers (10) and everything else.
+/// The priority they are set to: level with lwIP's (18), under esp_timer's
+/// (22), above the card's thread, the web server's and the display's, on
+/// core 0, where every one of them runs (crate::cores). The DShot line, the
+/// tower and the microphones are on core 1, which a burst of Wi-Fi traffic
+/// never reaches; every test of the Wi-Fi ran at this priority.
 const HOSTED_PRIORITY: u32 = 18;
 
 // --- the settings ----------------------------------------------------------------------
@@ -310,8 +313,8 @@ impl Settings {
     /// could leave some settings new and some old: `wifi status` and the
     /// screen's codes then show what the board took.
     ///
-    /// **A flash write stalls the core's cache for a moment**: the console
-    /// refuses it while the ESC is armed.
+    /// **A flash write stalls both cores for a moment**, their caches off:
+    /// the console refuses it while the ESC is armed.
     pub fn store(&self) -> Result<(), String> {
         if let Some(why) = nvs_refusal("keeping the Wi-Fi's settings") {
             return Err(why);
@@ -536,7 +539,7 @@ fn keep_devid(mac: &[u8; 6]) {
     if nvs::get_u32(NAMESPACE, KEY_DEVID) == Some(devid) {
         return;
     }
-    // A flash write stops the core's code in flash for a while: never while
+    // A flash write stops both cores' code in flash for a while: never while
     // frames go to the ESC. The next bring-up writes it.
     if LINE.sending.load(Ordering::Relaxed) {
         return;
@@ -779,10 +782,11 @@ pub fn spawn(
         running: None,
         on: false,
     };
-    let spawned = std::thread::Builder::new()
-        .name("wifi".into())
-        .stack_size(STACK_BYTES)
-        .spawn(move || run(radio, incoming));
+    // On core 0, the system's (crate::cores), at pthread's default priority,
+    // on an internal stack, as it reads and writes NVS (crate::placement).
+    let spawned = placement::spawn("wifi", c"wifi", STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
+        run(radio, incoming)
+    });
     match spawned {
         Ok(_) => Ok(Wifi { requests }),
         Err(error) => Err(format!("the Wi-Fi's thread did not start: {error}")),
@@ -1432,8 +1436,8 @@ fn report(heard: &[Heard], from: u8, to: u8, current: u8, took: Duration) {
     );
 }
 
-/// **Set esp_hosted's tasks to [`HOSTED_PRIORITY`]**, below the DShot
-/// line's thread; answers how many were found. They are found by name, as
+/// **Set esp_hosted's tasks to [`HOSTED_PRIORITY`]**, level with lwIP's on
+/// core 0; answers how many were found. They are found by name, as
 /// esp_hosted keeps their handles to itself.
 fn set_hosted_priorities() -> usize {
     let mut placed = 0;

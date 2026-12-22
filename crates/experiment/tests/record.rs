@@ -1064,7 +1064,8 @@ fn the_status_lines_experiment_fields() {
 
 // --- the board's health ------------------------------------------------------------------------
 
-/// **protocol.md's health record**: the status line's example ends with these five fields.
+/// **protocol.md's health record**: the status line's example ends with these seven fields, the
+/// busier core core 1.
 fn protocols_health() -> HealthRow {
     HealthRow {
         time_us: 296_750_112,
@@ -1073,6 +1074,8 @@ fn protocols_health() -> HealthRow {
         internal_min_kb: Some(61),
         psram_free_kb: Some(18_214),
         chip_c: Some(45.26),
+        cpu0_percent: Some(20.96),
+        cpu1_percent: Some(37.44),
     }
 }
 
@@ -1082,7 +1085,20 @@ fn protocols_health() -> HealthRow {
 fn the_health_header_and_the_status_lines_last_fields() {
     assert_eq!(
         HealthRow::csv_header(),
-        "time_us,cpu_percent,internal_free_kb,internal_min_kb,psram_free_kb,chip_c"
+        "time_us,cpu_percent,internal_free_kb,internal_min_kb,psram_free_kb,chip_c,cpu0_percent,\
+         cpu1_percent"
+    );
+    // Each core's load after the six columns of the firmware before it, which keep their places.
+    assert_eq!(
+        HealthRow::COLUMNS[..6],
+        [
+            "time_us",
+            "cpu_percent",
+            "internal_free_kb",
+            "internal_min_kb",
+            "psram_free_kb",
+            "chip_c"
+        ]
     );
     let line = format!("status {}", protocols_health().status_fields());
     let (name, fields) = line_fields(&line);
@@ -1101,9 +1117,13 @@ fn the_health_fields_and_row_of_protocols_record() {
     let health = protocols_health();
     assert_eq!(
         health.status_fields(),
-        "cpu_percent=37.4 internal_free_kb=70 internal_min_kb=61 psram_free_kb=18214 chip_c=45.3"
+        "cpu_percent=37.4 internal_free_kb=70 internal_min_kb=61 psram_free_kb=18214 chip_c=45.3 \
+         cpu0_percent=21.0 cpu1_percent=37.4"
     );
-    assert_eq!(health.csv_row(), "296750112,37.4,70,61,18214,45.3");
+    assert_eq!(
+        health.csv_row(),
+        "296750112,37.4,70,61,18214,45.3,21.0,37.4"
+    );
     // The two prints carry the same values, cell by cell.
     let cells = csv_cells(&health.csv_row());
     let (_, fields) = line_fields(&format!("status {}", health.status_fields()));
@@ -1122,15 +1142,17 @@ fn a_health_record_without_values_prints_dashes_and_empty_cells() {
     };
     assert_eq!(
         empty.status_fields(),
-        "cpu_percent=- internal_free_kb=- internal_min_kb=- psram_free_kb=- chip_c=-"
+        "cpu_percent=- internal_free_kb=- internal_min_kb=- psram_free_kb=- chip_c=- \
+         cpu0_percent=- cpu1_percent=-"
     );
-    assert_eq!(empty.csv_row(), "1000000,,,,,");
+    assert_eq!(empty.csv_row(), "1000000,,,,,,,");
     let broken = HealthRow {
         cpu_percent: Some(f32::NAN),
         chip_c: Some(f32::INFINITY),
+        cpu0_percent: Some(f32::NEG_INFINITY),
         ..protocols_health()
     };
-    assert_eq!(broken.csv_row(), "296750112,,70,61,18214,");
+    assert_eq!(broken.csv_row(), "296750112,,70,61,18214,,,37.4");
     // A load of 0 and of 100 print as numbers: 0 is a value here, not a missing one.
     let ends = HealthRow {
         cpu_percent: Some(0.0),
@@ -1149,7 +1171,7 @@ fn a_health_record_without_values_prints_dashes_and_empty_cells() {
 #[test]
 fn record_keeps_its_signatures() {
     use experiment::{DwellLine, EventsRow, IndexRow, PointsRow, RunStatus};
-    let _: [&str; 6] = HealthRow::COLUMNS;
+    let _: [&str; 8] = HealthRow::COLUMNS;
     let _: fn() -> String = HealthRow::csv_header;
     let _: fn(&HealthRow) -> String = HealthRow::csv_row;
     let _: fn(&HealthRow) -> String = HealthRow::status_fields;

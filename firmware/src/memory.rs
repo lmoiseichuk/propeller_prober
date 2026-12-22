@@ -40,13 +40,31 @@
 //! **A reading that cannot be trusted is not printed**: the component reads a structure private to
 //! ESP-IDF, and stops, saying so, at a region whose heap does not lie inside it
 //! (components/heap_regions); `memory` then answers `error memory code=failed` and nothing else.
+//!
+//! ## The tasks: `memory command=tasks`
+//!
+//! **Every FreeRTOS task, with the core it runs on** (crate::cores): an `item memory task=...` line
+//! for each, its name, its core, `0`, `1`, or `any` for one that may run on either, its priority
+//! and the least its stack has had free since it started, then `ok memory command=tasks` with the
+//! tasks counted by core and how long the listing took. The stacks are most of the internal RAM in
+//! use (crate::placement), hence this command's.
+//!
+//! **What it costs**: FreeRTOS's `uxTaskGetSystemState` lists the tasks inside its dual-core
+//! critical section, the interrupts off on this core, the main loop's core 1, and the other core's
+//! scheduler held, and finds each stack's least free by scanning it from its end, a byte at a time:
+//! a millisecond or so for some forty tasks, estimated, some of their stacks in PSRAM. The tower's
+//! stream and the DShot line would lose that time, so it is refused while the ESC is armed, while
+//! a recording runs and in an experiment (console.rs), and its time is printed, `walk_us`, as the
+//! regions' walks are.
+
+use core::ffi::c_char;
 
 use esp_idf_svc::sys;
 
 use crate::drivers::dma_memory;
 use crate::drivers::fatfs_scratch;
 use crate::lines;
-use crate::memory_reading::{self, Region};
+use crate::memory_reading::{self, Region, Task};
 use crate::web;
 
 /// **The most regions read**: the P4's boot makes six, the L2MEM's three, the LP RAM's, the TCM's
@@ -172,4 +190,87 @@ pub fn reset() -> Result<(), String> {
             Err(name.to_string_lossy().to_string())
         }
     }
+}
+
+/// **Room for tasks made between the count and the list**: FreeRTOS fills nothing when its list
+/// does not fit the room given.
+const SPARE_TASKS: usize = 8;
+
+/// **The tasks as FreeRTOS lists them now**, each copied out at once (`memory command=tasks`, the
+/// module's notes), and how long the listing took, in µs; `None` when FreeRTOS's list did not fit
+/// its room, more than [`SPARE_TASKS`] tasks made between the count and the list, which no boot of
+/// this board comes near.
+pub fn tasks() -> Option<(Vec<Task>, u32)> {
+    // SAFETY: a FreeRTOS count, a word read.
+    let count = unsafe { sys::uxTaskGetNumberOfTasks() } as usize;
+    let room = count + SPARE_TASKS;
+    // Room for `room` entries, none of them made yet: FreeRTOS writes them, and `set_len` below
+    // makes the ones it wrote the vector's.
+    let mut listed: Vec<sys::TaskStatus_t> = Vec::with_capacity(room);
+    let started_us = lines::now_us();
+    // SAFETY: FreeRTOS writes at most `room` entries into the vector's room, which holds them, and
+    // answers how many it wrote, 0 when they did not fit; the total run time it may also answer
+    // is not asked for (null).
+    let written = unsafe { sys::uxTaskGetSystemState(listed.as_mut_ptr(), room as u32, core::ptr::null_mut()) } as usize;
+    // `as u32`: a walk of milliseconds; `max(0)` against a clock that cannot go back anyway.
+    let walk_us = (lines::now_us() - started_us).max(0) as u32;
+    if written == 0 || written > room {
+        return None;
+    }
+    // SAFETY: FreeRTOS wrote the first `written` entries, within the vector's room.
+    unsafe { listed.set_len(written) };
+    let mut tasks = Vec::with_capacity(written);
+    for status in &listed {
+        // tskNO_AFFINITY, or anything but a core's number, is a task that may run on either.
+        let core = match status.xCoreID {
+            0 => Some(0),
+            1 => Some(1),
+            _ => None,
+        };
+        tasks.push(Task {
+            name: task_name(status.pcTaskName),
+            core,
+            // Its own priority, not one a mutex lends it for a moment.
+            priority: status.uxBasePriority,
+            stack_least_bytes: status.usStackHighWaterMark,
+        });
+    }
+    Some((tasks, walk_us))
+}
+
+/// **A task's name, copied out of its control block**: at most FreeRTOS's longest name's bytes,
+/// up to the first NUL. FreeRTOS hands a pointer into the task's own block, which a task that
+/// ends meanwhile frees: the copy is taken at once and never reads past those bytes, so at worst
+/// such a task's name prints as other bytes (memory_reading.rs, `task_name_word`).
+fn task_name(name: *const c_char) -> String {
+    // A guard clause: no name at all.
+    if name.is_null() {
+        return "-".to_string();
+    }
+    let mut bytes = [0u8; sys::CONFIG_FREERTOS_MAX_TASK_NAME_LEN as usize];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        // SAFETY: FreeRTOS keeps a task's name in its control block, in an array of
+        // CONFIG_FREERTOS_MAX_TASK_NAME_LEN bytes, so these reads stay inside it; they stop at its
+        // NUL. `add` steps the pointer by `index` bytes.
+        let value = unsafe { *name.add(index) } as u8;
+        if value == 0 {
+            break;
+        }
+        *byte = value;
+    }
+    memory_reading::task_name_word(&bytes)
+}
+
+/// **`memory command=tasks`'s lines**: one for each task, then `ok memory command=tasks`; or the
+/// error when FreeRTOS's list did not fit.
+pub fn say_tasks(listed: Option<(Vec<Task>, u32)>) {
+    let Some((tasks, walk_us)) = listed else {
+        lines::error("memory", "failed", "FreeRTOS's list of the tasks did not fit the room given for it");
+        return;
+    };
+    for task in &tasks {
+        lines::say!("item memory {}", memory_reading::task_fields(task));
+    }
+    let counts = memory_reading::task_counts(&tasks);
+    lines::ok("memory", &memory_reading::tasks_done_fields(&counts, walk_us));
 }

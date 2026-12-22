@@ -70,8 +70,9 @@
 //!
 //! The driver fills one DMA buffer of 480 frames (10 ms) after another, in a
 //! ring of 8; its interrupt queues each full one, up to 7. This module's
-//! thread reads exactly one buffer at a time, so a read never leaves half a
-//! buffer behind, and with each one:
+//! thread, on core 1, the measurement's (crate::cores), reads exactly one
+//! buffer at a time, so a read never leaves half a buffer behind, and with
+//! each one:
 //!
 //! - **converts and filters** every sample ([`crate::weighting`]);
 //! - **keeps the levels**: the A-weighted level of each 50 ms block, the
@@ -116,7 +117,6 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use std::sync::{Mutex, MutexGuard};
 
-use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2s::I2s;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
@@ -124,6 +124,7 @@ use esp_idf_svc::sys::{self, esp, EspError};
 
 use super::microphone_verdict::{self, Health};
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
+use crate::cores;
 use crate::psram::Block;
 use crate::wav;
 use crate::weighting::AWeighting;
@@ -203,8 +204,8 @@ const EXPECTED_MCLK_HZ: u32 = 12_288_000;
 const EXPECTED_BCLK_HZ: u32 = 3_072_000;
 
 /// **The reader threads' FreeRTOS priority: 10**, above the main loop's 6
-/// and the sensor threads' 5, below the DShot line's 20, which shares their
-/// core. A pass takes about 0.15 ms of each 10 ms.
+/// and the sensor threads' 5, below the DShot line's 20 and the tower's 19,
+/// which share their core, core 1. A pass takes about 0.15 ms of each 10 ms.
 const PRIORITY: u8 = 10;
 
 /// Each reader thread's stack: its state (about 7 KB with the samples of a
@@ -1142,13 +1143,16 @@ pub fn start<I2S: I2s>(
         1 => c"microphone1",
         _ => c"microphone2",
     };
-    // Under the DShot line's and the tower's threads, which outrank it, and
-    // above the main loop's.
+    // On core 1, the measurement's (crate::cores), under the DShot line's
+    // and the tower's threads, which outrank it, and above the main loop's.
+    // The channel's interrupt is core 1's too: ESP-IDF allocated it above,
+    // in `i2s_channel_init_std_mode`, on the core of the task that set the
+    // channel up, the main task, which runs on core 1 (sdkconfig.defaults).
     let configuration = ThreadSpawnConfiguration {
         name: Some(name),
         stack_size: STACK_BYTES,
         priority: PRIORITY,
-        pin_to_core: Some(Core::Core0),
+        pin_to_core: Some(cores::MEASUREMENT),
         ..Default::default()
     };
     configuration.set().map_err(|error| failed(bus, error))?;

@@ -59,9 +59,13 @@
 //!
 //! ## Threads
 //!
-//! - **the server's task**, ESP-IDF's, at priority 5, below the
-//!   main loop's 6: the handlers below, the WebSocket's frames, and every
-//!   write to a WebSocket's socket, which the sender queues to it;
+//! All of them on core 0, the system's (crate::cores), with the Wi-Fi's
+//! tasks and lwIP's; the main loop, which runs the browsers' lines, is on
+//! core 1.
+//!
+//! - **the server's task**, ESP-IDF's, at priority 5: the handlers below,
+//!   the WebSocket's frames, and every write to a WebSocket's socket, which
+//!   the sender queues to it;
 //! - **`ws_out`**: takes the queued lines, and every 500 ms a ping for each
 //!   browser, and hands each browser's batch to the server's task;
 //! - **`download`**: streams one file at a time from the card, on its own
@@ -90,13 +94,14 @@ use esp_idf_svc::sys::{self, esp};
 
 use crate::captive;
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
+use crate::cores;
 use crate::drivers::dma_memory;
 use crate::files;
 use crate::journal;
 use crate::lines;
 use crate::pack;
 use crate::pages;
-use crate::placement::{self, DmaBlock};
+use crate::placement::{self, DmaBlock, Stack};
 use crate::report;
 
 // --- sizes and limits --------------------------------------------------------------
@@ -775,11 +780,12 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
     // `..Default::default()`, so a field a later ESP-IDF adds stops the build
     // here rather than arriving as a zero.
     let config = sys::httpd_config_t {
-        // Below the main loop's 6.
+        // pthread's default, as the other threads of the system's core have.
         task_priority: 5,
         stack_size: SERVER_STACK_BYTES,
-        // Core 0, the one the firmware runs on.
-        core_id: 0,
+        // Core 0, the system's (crate::cores): ESP-IDF's server takes a core's number, which
+        // `cores::number` reads from esp-idf-hal's `Core`; `as i32` is the C field's type.
+        core_id: cores::number(cores::SYSTEM) as i32,
         // Zero would ask for a stack from memory with no capabilities, which
         // none has (garden's portal learned this as ESP_ERR_HTTPD_TASK).
         // PSRAM (SERVER_STACK_BYTES): ESP-IDF's server makes its task with
@@ -860,16 +866,19 @@ static THREADS_STARTED: AtomicBool = AtomicBool::new(false);
 /// for as long as the firmware runs.
 fn start_threads() -> Result<(), String> {
     let (downloads, incoming_downloads) = channels::sync_channel::<Download>(1);
-    let spawned = std::thread::Builder::new()
-        .name("download".into())
-        .stack_size(DOWNLOAD_STACK_BYTES)
-        .spawn(move || serve_downloads(incoming_downloads));
+    // On internal RAM, as it reads the card (crate::placement, "Threads on PSRAM stacks"); the
+    // pages and the WebSocket's sender on PSRAM. All three on the system's core.
+    let spawned = placement::spawn("wifi", c"download", DOWNLOAD_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
+        serve_downloads(incoming_downloads)
+    });
     if let Err(error) = spawned {
         return Err(format!("the download thread did not start: {error}"));
     }
     *lock_downloads() = Some(downloads);
     let (page_replies, incoming_pages) = channels::sync_channel::<PageReply>(PAGES_WAITING);
-    let spawned = placement::spawn_on_psram("wifi", c"pages", PAGES_STACK_BYTES, placement::DEFAULT_PRIORITY, move || serve_pages(incoming_pages));
+    let spawned = placement::spawn("wifi", c"pages", PAGES_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
+        serve_pages(incoming_pages)
+    });
     if let Err(error) = spawned {
         return Err(format!("the pages thread did not start: {error}"));
     }
@@ -877,7 +886,7 @@ fn start_threads() -> Result<(), String> {
         Ok(mut guard) => *guard = Some(page_replies),
         Err(poisoned) => *poisoned.into_inner() = Some(page_replies),
     }
-    let spawned = placement::spawn_on_psram("wifi", c"ws_out", SENDER_STACK_BYTES, placement::DEFAULT_PRIORITY, send_lines);
+    let spawned = placement::spawn("wifi", c"ws_out", SENDER_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, send_lines);
     match spawned {
         Ok(_) => Ok(()),
         Err(error) => Err(format!("the WebSocket's sender did not start: {error}")),
@@ -1004,8 +1013,8 @@ const NOISE_LARGEST_KB: usize = 102_400;
 
 /// **`GET /noise?kb=<n>`**: n KB (1 MB without `kb`) of one byte repeated, sent from internal
 /// RAM at full speed by the download thread. The radio's sending alone, with no card and no
-/// file system: the board's Wi-Fi load test, as a soak of two cores would run it beside card
-/// downloads and a WebSocket client (doc/readme.md, "One core or two"). A download as any other:
+/// file system: the board's Wi-Fi load test, as the soak of the two cores runs it beside card
+/// downloads and a WebSocket client (doc/readme.md, "Two cores"). A download as any other:
 /// refused while a recording or an experiment holds the card (409) and while another download
 /// runs (503), and the server's own task stays free for the WebSockets meanwhile.
 unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err_t {

@@ -544,6 +544,9 @@ pub struct Stand {
     next_second_us: i64,
     telemetry_silent_warned: bool,
     bad_replies_warned: bool,
+    /// The DShot line's count of frames its lapsed lease turned to zero throttle, as the last
+    /// second found it, for `lease_lapsed`.
+    lapsed_seen: u32,
     restart_at_us: Option<i64>,
     /// When the next picture is due, and until when the test bars stay.
     next_screen_us: i64,
@@ -699,6 +702,7 @@ impl Stand {
             next_second_us: 0,
             telemetry_silent_warned: false,
             bad_replies_warned: false,
+            lapsed_seen: 0,
             restart_at_us: None,
             next_screen_us: 0,
             screen_test_until_us: None,
@@ -1583,6 +1587,20 @@ impl Stand {
             lines::warning("bad_replies", &format!("{bad} of {} replies failed in the last second", good + bad));
         }
         self.bad_replies_warned = failing;
+        // Frames the DShot line sent at zero throttle since the last second because its lease
+        // lapsed (drivers/dshot.rs): this loop renews it by 250 ms on every pass, so a lapse
+        // means two of its passes came more than 250 ms apart, the loop held between them. Said
+        // here, at the second after, once the loop runs again. `wrapping_sub`: the count is a u32
+        // since boot, which may wrap.
+        let lapsed = LINE.lapsed.load(Ordering::Relaxed);
+        let lapsed_since = lapsed.wrapping_sub(self.lapsed_seen);
+        self.lapsed_seen = lapsed;
+        if lapsed_since > 0 {
+            lines::warning(
+                "lease_lapsed",
+                &format!("{lapsed_since} DShot frames at zero throttle since the last second: the main loop was held for over 250 ms"),
+            );
+        }
         // Frames lost on a microphone's bus since the last second.
         if self.recorder.overruns() {
             self.telemetry_flags.audio_overrun = true;
@@ -2272,8 +2290,8 @@ static COMMANDS: [Command<Stand>; 32] = [
     command("clients", "", "the live clients", clients),
     command(
         "memory",
-        "[command=get|reset]",
-        "the heap: internal, DMA and PSRAM, then each region, its free, largest block and least; or every region's least reset to its free now",
+        "[command=get|reset|tasks]",
+        "the heap: internal, DMA and PSRAM, then each region, its free, largest block and least; or every region's least reset to its free now; or every task, its core, priority and least stack free (not while armed)",
         memory_command,
     ),
     command(
@@ -4265,8 +4283,9 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         "card" | "wifi" => second != "status",
         "config" => second == "set",
         // The heap's low-water marks are health.csv's `internal_min_kb`: a reset
-        // in a run would move them under the run's own rows.
-        "memory" => second == "command=reset",
+        // in a run would move them under the run's own rows. The tasks' list
+        // holds both cores' scheduling for a millisecond or so (memory.rs).
+        "memory" => second == "command=reset" || second == "command=tasks",
         // `sensor command=probe` is `probe`, which talks on the internal bus;
         // `list` and `get` read what the threads published, and in an
         // experiment never read the AHT20.
@@ -4392,9 +4411,11 @@ fn clients(stand: &mut Stand, _rest: &str) {
 /// **`memory [command=get]`; `memory command=reset`** (protocol.md, "Commands"; memory.rs): the
 /// heap by capability and region by region, every number read before the
 /// first line goes out; or every region's low-water mark set to its free
-/// bytes now, the moment kept for `memory`'s `least_since_us`. The command is
+/// bytes now, the moment kept for `memory`'s `least_since_us`; `tasks`, every
+/// FreeRTOS task with its core (memory.rs, "The tasks"). The command is
 /// a field, `command=`, as `sensor`'s is; a bare `memory` is `command=get`.
-/// `reset` is refused in an experiment ([`refused_in_an_experiment`]). The
+/// `reset` and `tasks` are refused in an experiment
+/// ([`refused_in_an_experiment`]), and `tasks` while the ESC is armed. The
 /// words are matched as one trimmed `&str`, which allocates nothing before the
 /// reading.
 fn memory_command(stand: &mut Stand, rest: &str) {
@@ -4410,7 +4431,26 @@ fn memory_command(stand: &mut Stand, rest: &str) {
             }
             Err(why) => lines::error("memory", "failed", &format!("ESP-IDF did not reset the low-water marks: {why}")),
         },
-        _ => lines::error("memory", "syntax", "memory [command=get] | memory command=reset"),
+        "command=tasks" => {
+            // Guard clauses: the list holds both cores' scheduling, this core's
+            // interrupts off, for a millisecond or so, which the DShot line and
+            // the tower's stream on this core would lose: never while armed, nor
+            // while a recording runs, whose stream that moment would be.
+            if stand.motor.armed() {
+                lines::error("memory", "armed", "disarm first: listing the tasks holds both cores' scheduling for a millisecond or so");
+                return;
+            }
+            if !stand.recorder.idle() {
+                lines::error(
+                    "memory",
+                    "busy",
+                    "not while a recording runs or its files are written: listing the tasks holds both cores' scheduling for a millisecond or so",
+                );
+                return;
+            }
+            memory::say_tasks(memory::tasks());
+        }
+        _ => lines::error("memory", "syntax", "memory [command=get] | memory command=reset | memory command=tasks"),
     }
 }
 
@@ -4574,18 +4614,18 @@ fn wifi_set(stand: &mut Stand, arguments: &str) {
 }
 
 /// **Why a setting may not be written to NVS now**, if it may not: a flash
-/// write stalls the core's cache for milliseconds, which the DShot line
-/// must never see, and a recording's microphones and a zero's or an
-/// average's cell should not.
+/// write stalls both cores, their caches off, for milliseconds, which the
+/// DShot line must never see, and a recording's microphones and a zero's or
+/// an average's cell should not.
 fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     if stand.motor.armed() {
-        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls the core"));
+        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls both cores"));
     }
     if !stand.recorder.idle() {
-        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls the core"));
+        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls both cores"));
     }
     if stand.cell.averaging() {
-        return Some(("busy", "not while a zero or an average runs: a flash write stalls the core"));
+        return Some(("busy", "not while a zero or an average runs: a flash write stalls both cores"));
     }
     None
 }

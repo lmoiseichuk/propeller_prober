@@ -26,9 +26,9 @@
 //!
 //! ## Made on the tower's thread
 //!
-//! The bus is made on the tower's own thread, pinned to its core
+//! The bus is made on the tower's own thread, pinned to its core, core 1
 //! ([`crate::tower`]), for the reason [`super::bus`] gives in "Made on its
-//! owner's thread, pinned to one core".
+//! owner's thread, pinned to its core".
 
 use super::bus::{Bus, Wiring};
 

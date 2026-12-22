@@ -11,9 +11,11 @@
 //! The HX711 pulls DT low when a result is ready, at the end of its conversion
 //! of about 100 ms: that moment is the telemetry line's `cell_time_us`. A
 //! falling-edge interrupt on DT stamps it to the microsecond and wakes the
-//! thread, `cell`, at priority 7, which clocks the result out
-//! ([`Hx711::read`]). The thread runs under the tower's and above the main
-//! loop's 6, for the 50-75 µs of a read ten times a second.
+//! thread, `cell`, on core 1, the measurement's (crate::cores), at priority
+//! 7, which clocks the result out ([`Hx711::read`]). The thread runs under
+//! the tower's and above the main loop's 6, for the 50-75 µs of a read ten
+//! times a second, and installs the GPIO interrupt service itself, so that
+//! DT's interrupt is core 1's too.
 //!
 //! - ESP-IDF's GPIO driver turns the pin's interrupt off each time it fires
 //!   (esp-idf-hal does, against an interrupt storm), which suits the bits that
@@ -62,12 +64,12 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::{InputPin, InterruptType, OutputPin};
 use esp_idf_svc::hal::task::notification::{Notification, Notifier};
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, EspError};
 
+use crate::cores;
 use crate::drivers::hx711::{self, Hx711};
 use crate::lines;
 use crate::parameters::Parameters;
@@ -79,7 +81,8 @@ pub const PART: &str = "hx711";
 
 /// **The thread's FreeRTOS priority: 7**: above the main loop (6) for the
 /// moments of a read, and under the tower's (19), which a read never
-/// preempts; only its interrupts-off windows can delay the tower's.
+/// preempts; only its interrupts-off windows can delay the tower's, as the
+/// two share core 1.
 const PRIORITY: u8 = 7;
 
 const STACK_BYTES: usize = 6 * 1024;
@@ -147,11 +150,13 @@ fn health() -> MutexGuard<'static, hx711::Health> {
 pub fn spawn(clock: impl OutputPin + 'static, data: impl InputPin + 'static) -> Result<(), EspError> {
     let hx711 = Hx711::new(clock, data)?;
     drop(health());
+    // Core 1, the measurement's: the thread installs DT's interrupt there
+    // (`run`, the first `enable_interrupt`).
     let configuration = ThreadSpawnConfiguration {
         name: Some(c"cell"),
         stack_size: STACK_BYTES,
         priority: PRIORITY,
-        pin_to_core: Some(Core::Core0),
+        pin_to_core: Some(cores::MEASUREMENT),
         ..Default::default()
     };
     configuration.set()?;

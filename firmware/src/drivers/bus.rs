@@ -28,7 +28,7 @@
 //! SAFETY note saying why it is sound. The driver hands out a handle for the
 //! bus and one for each part's address; [`Bus`] keeps them.
 //!
-//! ## Made on its owner's thread, pinned to one core
+//! ## Made on its owner's thread, pinned to its core
 //!
 //! The driver's interrupt is allocated on the core that makes the bus, and
 //! its handler announces the end of a read *before* it copies the bytes from
@@ -36,9 +36,10 @@
 //! run until the handler has returned, so it always finds its bytes in
 //! place; a thread on the other core could look too early, at a buffer the
 //! bytes have not reached yet. So each bus is made on the thread that uses
-//! it, pinned to one core ([`spawn_owner`]). Rust then keeps it
-//! there: its handles are raw pointers, which may not cross threads, so a
-//! `Bus` is not `Send` and the compiler refuses to move it to another thread.
+//! it, pinned to its core ([`spawn_owner`]): both buses' owners are on core
+//! 1, the measurement's (crate::cores). Rust then keeps the bus there: its
+//! handles are raw pointers, which may not cross threads, so a `Bus` is not
+//! `Send` and the compiler refuses to move it to another thread.
 //!
 //! ## What a failure answers
 //!
@@ -363,7 +364,7 @@ pub struct Owner {
 const START_WAIT: Duration = Duration::from_secs(1);
 
 /// **Start a bus's owner thread**: pinned to its core, it makes the bus
-/// there (see "Made on its owner's thread, pinned to one core" above), says
+/// there (see "Made on its owner's thread, pinned to its core" above), says
 /// whether that worked, then hands the bus to `run`, which keeps it for
 /// good. Answers once the thread has said: the bus's error when it did not
 /// start.
@@ -379,7 +380,7 @@ where
     // The thread's word on its bus: a channel with room for that one
     // message, so that the thread never waits to send it.
     let (started, answer) = channels::sync_channel::<Result<(), EspError>>(1);
-    let configuration = placement::thread_configuration(owner.name, owner.stack_bytes, owner.priority, Some(owner.core), owner.stack);
+    let configuration = placement::thread_configuration(owner.name, owner.stack_bytes, owner.priority, owner.core, owner.stack);
     configuration.set()?;
     // The stack size given to std as well: std passes its own to pthread,
     // which would override the configuration's.

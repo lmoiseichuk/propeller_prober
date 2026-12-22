@@ -210,9 +210,10 @@ empty (`idle`, every value `None`). Fields, the line's keys in its order:
 
 `HealthRow`, the main board's health once a second (protocol.md, "The board's health"), read by
 the firmware's health.rs; `Default` is empty (time 0, every value `None`). Fields, health.csv's
-columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, printed to 0.1;
-`internal_free_kb`, `internal_min_kb`, `psram_free_kb: Option<u32>`, KB of 1,024 bytes;
-`chip_c: Option<f32>`, printed to 0.1.
+columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, the busier core's load, printed
+to 0.1; `internal_free_kb`, `internal_min_kb`, `psram_free_kb: Option<u32>`, KB of 1,024 bytes;
+`chip_c: Option<f32>`, printed to 0.1; `cpu0_percent`, `cpu1_percent: Option<f32>`, each core's
+load, printed to 0.1, appended from firmware 0.7 on.
 
 ### Measurements beside the record
 
@@ -765,7 +766,7 @@ The column orders are part of the interface.
 | `fn header_line(header: &str) -> String` | a CSV file's header and its line end in one block of exactly their length, as the board writes it at Start and where a folder has none, never the double a growing `format!` holds |
 | `fn field<'a>(line: &'a str, key: &str) -> Option<&'a str>` | a field's value in a line, looked for only before its `text=` or `description=`: an events.csv row's time, and the report's stop reasons and warning codes (results.rs) |
 | `RunStatus::experiment_fields() -> String` | `experiment= ... remaining_s=`, the status line's run of them |
-| `HealthRow::COLUMNS: [&str; 6]` (`time_us`, `cpu_percent`, `internal_free_kb`, `internal_min_kb`, `psram_free_kb`, `chip_c`), `csv_header()`, `csv_row()`, `status_fields() -> String` | health.csv, and the status line's last five fields, the same values under the same names, the line's own `time_us` in place of the record's |
+| `HealthRow::COLUMNS: [&str; 8]` (`time_us`, `cpu_percent`, `internal_free_kb`, `internal_min_kb`, `psram_free_kb`, `chip_c`, `cpu0_percent`, `cpu1_percent`), `csv_header()`, `csv_row()`, `status_fields() -> String` | health.csv, and the status line's last seven fields, the same values under the same names, the line's own `time_us` in place of the record's |
 
 Tests: the telemetry line and its CSV row carry the same values; the header is the keys; `-`
 becomes empty; the points.csv header in protocol.md's column order; a dwell's row, its cell mean of

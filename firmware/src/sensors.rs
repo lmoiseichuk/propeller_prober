@@ -54,19 +54,19 @@
 //! **One thread owns the bus**, so no two transfers ever overlap and no lock
 //! is held across one; a probe asked from the console comes to it as a
 //! message and its answer goes back the same way. The thread makes the bus
-//! itself, pinned to the one core, as the master driver needs
-//! ([`crate::drivers::bus`], "Made on its owner's thread, pinned to one
-//! core").
+//! itself, pinned to core 1, the measurement's, as the master driver needs
+//! ([`crate::drivers::bus`], "Made on its owner's thread, pinned to its
+//! core"), so that the bus's interrupt is core 1's too.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::sys::EspError;
 
 use crate::channels::{self, Receiver, Sender};
+use crate::cores;
 use crate::drivers::bmp280::{self, Bmp280};
 use crate::drivers::bmp280_search;
 use crate::drivers::bus::{self, Bus, Owner};
@@ -193,15 +193,15 @@ const AHT20_ROOM_READS: u32 = (aht20::LEAST_INTERVAL_US / ROOM_PERIOD_US) as u32
 // the AHT20's least interval, which a period that does not divide it evenly would break.
 const _: () = assert!(AHT20_ROOM_READS as i64 * ROOM_PERIOD_US >= aht20::LEAST_INTERVAL_US);
 
-/// The bus's owner thread: under the main loop, which outranks it, and the
-/// DShot line and the microphones; at
-/// the threads' default priority, 5, under the main loop's 6, and with the
-/// 10 KB of stack it always had. Its transfers wait on the bus asleep, so it
-/// takes little of the core. **Its stack in PSRAM** (crate::placement,
+/// The bus's owner thread: on core 1, the measurement's (crate::cores), under
+/// the main loop, which outranks it, and the DShot line, the tower and the
+/// microphones; at the threads' default priority, 5, under the main loop's 6,
+/// and with the 10 KB of stack it always had. Its transfers wait on the bus
+/// asleep, so it takes little of the core. **Its stack in PSRAM** (crate::placement,
 /// "Threads on PSRAM stacks"): it reaches no flash operation and reads no
 /// card, and the INA226's results, a reading every 67.7 ms, wait for the bus,
 /// not for a cache miss on the thread's stack.
-const OWNER: Owner = Owner { name: c"sensors", core: Core::Core0, priority: 5, stack_bytes: 10 * 1024, stack: Stack::Psram };
+const OWNER: Owner = Owner { name: c"sensors", core: cores::MEASUREMENT, priority: 5, stack_bytes: 10 * 1024, stack: Stack::Psram };
 
 /// **Start the bus's owner** on I2C0 and its two pins; the sender takes probe
 /// requests to it.
@@ -226,8 +226,10 @@ pub fn spawn_bus<Controller: I2c>(
 /// Start the ESC telemetry pad's reader, at pthread's default priority, on a
 /// PSRAM stack (crate::placement, "Threads on PSRAM stacks"): UART1's driver
 /// copies the pad's bytes to it with the CPU, from a ring buffer of its own.
+/// On core 1, the measurement's (crate::cores), where main.rs installed
+/// UART1's driver, and so its interrupt.
 pub fn spawn_esc_telemetry(mut pad: EscTelemetry) {
-    placement::spawn_on_psram("esc_telemetry", c"esc_telemetry", 6 * 1024, placement::DEFAULT_PRIORITY, move || loop {
+    placement::spawn("esc_telemetry", c"esc_telemetry", 6 * 1024, placement::DEFAULT_PRIORITY, cores::MEASUREMENT, Stack::Psram, move || loop {
         match pad.poll(20) {
             Received::Packet(packet) => {
                 let mut shared = readings::lock();

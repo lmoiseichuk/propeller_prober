@@ -107,8 +107,9 @@ use esp_idf_svc::sys::{self, EspError};
 
 use super::dma_memory;
 use crate::channels::{self, Sender};
+use crate::cores;
 use crate::lines;
-use crate::placement::DmaBlock;
+use crate::placement::{self, DmaBlock, Stack};
 
 // --- what the build must have --------------------------------------------------
 
@@ -1611,42 +1612,45 @@ fn say_rerouted() {
 /// what it found, then runs the jobs it is sent, one at a time, for as long
 /// as the firmware runs. VO4's peripheral is moved into the thread, which
 /// makes the [`Card`] there.
-pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> io::Result<Jobs> {
+///
+/// **On core 0, the system's** (crate::cores), at pthread's default priority,
+/// on an internal stack, as it reads the card (crate::placement, "Threads on
+/// PSRAM stacks"): the mount installs the SDMMC host's driver there, and with
+/// it the host's interrupt, which the C6's SDIO link shares (the module's
+/// notes, "The shared host"). Why it did not start, in words.
+pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> Result<Jobs, String> {
     let (sender, incoming) = channels::channel::<Job>();
-    std::thread::Builder::new()
-        .name("card".into())
-        .stack_size(STACK_BYTES)
-        .spawn(move || {
-            // This thread's task, first, so that the mount's transfers are
-            // already its own ([`on_card_thread`]).
-            // SAFETY: FreeRTOS's question about the task that asks it.
-            let task = unsafe { sys::xTaskGetCurrentTaskHandle() } as usize;
-            CARD_TASK.store(task, Ordering::Release);
-            let mut card = Card::new(io_supply);
-            card.mount();
-            // The mount and its free-space scan are counted as a job is.
+    placement::spawn("card", c"card", STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
+        // This thread's task, first, so that the mount's transfers are
+        // already its own ([`on_card_thread`]).
+        // SAFETY: FreeRTOS's question about the task that asks it.
+        let task = unsafe { sys::xTaskGetCurrentTaskHandle() } as usize;
+        CARD_TASK.store(task, Ordering::Release);
+        let mut card = Card::new(io_supply);
+        card.mount();
+        // The mount and its free-space scan are counted as a job is.
+        say_rerouted();
+        publish(&card);
+        // A `for` over a Receiver waits for each job in turn, and ends
+        // only when every `Jobs` has been dropped.
+        for job in incoming {
+            // Each job's own record: a failed transfer, and the buffers
+            // sent round, are said for the job that made them. A failed
+            // transfer of the boot's mount, or of `refresh_space`'s, is
+            // cleared here unsaid: the mount says its failure as the
+            // card's state, which [`publish`] carries, and
+            // `refresh_space` reads nothing from the card once the
+            // mount's scan is done, a failure leaving the last count.
+            *failed_transfer() = None;
+            REROUTED.store(0, Ordering::Release);
+            REROUTED_FIRST.store(0, Ordering::Release);
+            job(&mut card);
+            card.refresh_space();
+            // After `refresh_space`, so that its transfers, too, are said
+            // with the job's.
             say_rerouted();
             publish(&card);
-            // A `for` over a Receiver waits for each job in turn, and ends
-            // only when every `Jobs` has been dropped.
-            for job in incoming {
-                // Each job's own record: a failed transfer, and the buffers
-                // sent round, are said for the job that made them. A failed
-                // transfer of the boot's mount, or of `refresh_space`'s, is
-                // cleared here unsaid: the mount says its failure as the
-                // card's state, which [`publish`] carries, and
-                // `refresh_space` reads nothing from the card once the
-                // mount's scan is done, a failure leaving the last count.
-                *failed_transfer() = None;
-                REROUTED.store(0, Ordering::Release);
-                REROUTED_FIRST.store(0, Ordering::Release);
-                job(&mut card);
-                card.refresh_space();
-                // After `refresh_space`, so that its transfers, too, are said
-                // with the job's.
-                say_rerouted();
-                publish(&card);
-            }
-        })?;
+        }
+    })?;
     Ok(Jobs { sender })
 }

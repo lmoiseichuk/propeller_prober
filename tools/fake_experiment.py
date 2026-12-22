@@ -1501,7 +1501,9 @@ def readme_text(identifier, dry_run, health=False):
     return "\n".join(lines) + "\n"
 
 
-#: **health.csv's columns** (the crate's record.rs, `HealthRow::COLUMNS`).
+#: **health.csv's columns** (the crate's record.rs, `HealthRow::COLUMNS`), as a firmware before 0.7,
+#: which ran one core, wrote them: without each core's load, the last two from 0.7 on, which
+#: tools/test_health.py appends for a two-core file.
 HEALTH_COLUMNS = ("time_us", "cpu_percent", "internal_free_kb", "internal_min_kb", "psram_free_kb", "chip_c")
 #: The board reads its health on its own second, this far after Start's microsecond.
 HEALTH_PHASE_US = 400_000

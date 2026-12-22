@@ -333,7 +333,13 @@ class WithTheColumns(Temporary):
 
     def test_experiments_csv_appends_the_summary_after_the_boards_health(self):
         rows = csv_rows(os.path.join(self.out, "experiments.csv"))
-        # The parts made the room's last, after the parts' own: every one empty for firmware 0.4's.
+        # Each core's greatest load last of all, empty for a firmware of one core's, as the fake's.
+        cores = len(health.CORE_SUMMARY_COLUMNS)
+        self.assertEqual(tuple(rows[0][-cores:]), health.CORE_SUMMARY_COLUMNS)
+        self.assertEqual(rows[1][-cores:], [""] * cores)
+        rows = [row[:-cores] for row in rows]
+        # The parts made the room's last before them, after the parts' own: every one empty for
+        # firmware 0.4's.
         corrected = len(air.CORRECTED_SUMMARY_COLUMNS)
         self.assertEqual(tuple(rows[0][-corrected:]), air.CORRECTED_SUMMARY_COLUMNS)
         self.assertEqual(rows[1][-corrected:], [""] * corrected)
@@ -866,6 +872,10 @@ class MadeTheRooms(Temporary):
 
     def test_experiments_csv_appends_them_last(self):
         rows = csv_rows(os.path.join(self.out, "experiments.csv"))
+        # Last but each core's load, which analyzer 0.19 appended after them.
+        cores = len(health.CORE_SUMMARY_COLUMNS)
+        self.assertEqual(tuple(rows[0][-cores:]), health.CORE_SUMMARY_COLUMNS)
+        rows = [row[:-cores] for row in rows]
         corrected = len(air.CORRECTED_SUMMARY_COLUMNS)
         self.assertEqual(tuple(rows[0][-corrected:]), air.CORRECTED_SUMMARY_COLUMNS)
         self.assertEqual(tuple(rows[0][-corrected - len(air.SENSOR_SUMMARY_COLUMNS):-corrected]),

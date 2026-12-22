@@ -18,9 +18,10 @@
 //! the host takes nothing of for 500 ms stops the file with `stalled`, where
 //! the console's usual path would have dropped bytes from its middle and
 //! said nothing. After each piece the card's thread sleeps one tick: the
-//! board runs on one core, and a file of a few hundred pieces sent back to
-//! back kept the idle task from running for the task watchdog's 3 s, which
-//! restarted the board in the middle of a 10 s recording's file.
+//! task watchdog watches the idle task of each core, the card's thread's
+//! core 0 among them, and a file of a few hundred pieces sent back to back
+//! kept the idle task from running for the watchdog's 3 s, which restarted
+//! the board in the middle of a 10 s recording's file.
 
 use std::fs;
 use std::io::Read;

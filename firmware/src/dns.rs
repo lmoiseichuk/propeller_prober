@@ -37,8 +37,9 @@ use std::sync::{Mutex, MutexGuard};
 use esp_idf_svc::sys;
 
 use crate::captive;
+use crate::cores;
 use crate::lines;
-use crate::placement;
+use crate::placement::{self, Stack};
 
 /// DNS's own port.
 const PORT: u16 = 53;
@@ -121,7 +122,10 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
     record.running = Some(Running { socket, generation });
     // The lock goes before the thread starts, which takes it itself on its way out.
     drop(record);
-    let spawned = placement::spawn_on_psram("wifi", c"dns", STACK_BYTES, placement::DEFAULT_PRIORITY, move || serve(socket, generation, address));
+    // The system's core, on a PSRAM stack (crate::placement, "Threads on PSRAM stacks").
+    let spawned = placement::spawn("wifi", c"dns", STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
+        serve(socket, generation, address)
+    });
     match spawned {
         Ok(_) => Ok(()),
         Err(error) => {

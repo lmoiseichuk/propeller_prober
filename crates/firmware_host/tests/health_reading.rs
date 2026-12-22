@@ -1,13 +1,13 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The firmware's health_reading.rs on the desktop**: the core's load from two readings of
-//! FreeRTOS's 32-bit idle counter -- an idle second, a busy one, a share between, across the
-//! counter's wrap, and the readings it refuses -- a heap's bytes as whole KB, and which of the
-//! temperature sensor's answers are kept. health.csv and the status line print what these give
-//! (crates/experiment's record.rs).
+//! **The firmware's health_reading.rs on the desktop**: a core's load from two readings of its
+//! FreeRTOS 32-bit idle counter -- an idle second, a busy one, a share between, across the
+//! counter's wrap, and the readings it refuses -- the busier of the two cores' loads, a heap's
+//! bytes as whole KB, and which of the temperature sensor's answers are kept. health.csv and the
+//! status line print what these give (crates/experiment's record.rs).
 
 use firmware_host::health_reading::{
-    chip_celsius, kilobytes, load_percent, IdleReading, IDLE_OVER_SPAN_US, LONGEST_SPAN_US,
+    busier, chip_celsius, kilobytes, load_percent, IdleReading, IDLE_OVER_SPAN_US, LONGEST_SPAN_US,
 };
 
 /// A reading at `time_us`, the idle counter at `idle_us`.
@@ -116,6 +116,32 @@ fn a_load_stays_within_0_and_100() {
             None => panic!("{idle_us}: no load"),
         }
     }
+}
+
+/// **The busier core's load is the greater of the two**, whichever core it is, and none unless
+/// both cores were read: a core with no load could be the busier.
+#[test]
+fn the_busier_core_is_the_board_s_load() {
+    assert_eq!(busier([Some(21.0), Some(37.4)]), Some(37.4));
+    assert_eq!(busier([Some(88.5), Some(12.0)]), Some(88.5));
+    assert_eq!(busier([Some(50.0), Some(50.0)]), Some(50.0));
+    assert_eq!(busier([Some(0.0), Some(0.0)]), Some(0.0));
+    assert_eq!(busier([None, Some(37.4)]), None);
+    assert_eq!(busier([Some(21.0), None]), None);
+    assert_eq!(busier([None, None]), None);
+}
+
+/// **Each core's load from its own counter**: the same second, core 0 idle for three quarters of
+/// it and core 1 for a tenth, read a microsecond apart as the board reads them, one on each core.
+#[test]
+fn each_core_s_load_from_its_own_counter_and_the_busier_of_them() {
+    let core_0 = load_percent(reading(5_000_003, 40_000), reading(6_000_004, 790_000));
+    let core_1 = load_percent(reading(5_000_000, 7_000), reading(6_000_001, 107_000));
+    let core_0_load = core_0.unwrap_or(f32::NAN);
+    let core_1_load = core_1.unwrap_or(f32::NAN);
+    assert!((core_0_load - 25.0).abs() < 1e-3, "{core_0_load}");
+    assert!((core_1_load - 90.0).abs() < 1e-3, "{core_1_load}");
+    assert_eq!(busier([core_0, core_1]), core_1);
 }
 
 /// **Bytes as whole KB of 1,024**, rounded down, as the board's warnings print them.

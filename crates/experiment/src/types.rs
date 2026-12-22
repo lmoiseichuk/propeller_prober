@@ -1022,20 +1022,23 @@ pub struct Telemetry {
 // --- the board's health -----------------------------------------------------------------------
 
 /// **The main board's health, once a second** (protocol.md, "The board's health"): how busy its
-/// one core was, the internal RAM and the PSRAM free, and the chip's temperature, read by the
-/// firmware's health.rs. One record, two prints, as the telemetry record's: the end of the status
-/// line ([`HealthRow::status_fields`]) and a row of an experiment's health.csv
-/// ([`HealthRow::csv_row`]), so that the two cannot disagree. record.rs prints it.
+/// busier core was, the internal RAM and the PSRAM free, the chip's temperature, and how busy each
+/// of its two cores was, read by the firmware's health.rs. One record, two prints, as the
+/// telemetry record's: the end of the status line ([`HealthRow::status_fields`]) and a row of an
+/// experiment's health.csv ([`HealthRow::csv_row`]), so that the two cannot disagree. record.rs
+/// prints it.
 ///
-/// `None` is a value the board could not read: the load before its second reading of the idle
+/// `None` is a value the board could not read: a load before its second reading of the idle
 /// task's counter, the PSRAM without PSRAM, the temperature without its sensor; printed `-` in
 /// the line and an empty cell in the file, never a zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HealthRow {
-    /// When the values were read, µs since boot: the moment the idle task's counter was read.
+    /// When the values were read, µs since boot: the moment the main loop's core's idle task's
+    /// counter was read.
     pub time_us: i64,
-    /// The share of the core's time not spent in FreeRTOS's idle task since the reading before, a
-    /// second, in %: printed to 0.1.
+    /// **The busier core's load**: the greater of [`HealthRow::cpu0_percent`] and
+    /// [`HealthRow::cpu1_percent`], `None` unless both were read, in %: printed to 0.1. Before
+    /// firmware 0.7, which ran one core, that core's load.
     pub cpu_percent: Option<f32>,
     /// The internal RAM free now, and the least it has been since boot, each internal heap's own
     /// low-water mark summed, in KB of 1,024 bytes, rounded down.
@@ -1046,6 +1049,12 @@ pub struct HealthRow {
     /// The chip's own temperature sensor, in °C: the driver's whole degrees less its calibration's
     /// tenths, printed to 0.1.
     pub chip_c: Option<f32>,
+    /// **Each core's load**: the share of core 0's time, the system's, and of core 1's, the
+    /// measurement's, not spent in its FreeRTOS idle task since the reading before, a second, in
+    /// %: printed to 0.1. From firmware 0.7 on, after the other values, so that every column
+    /// before keeps its place.
+    pub cpu0_percent: Option<f32>,
+    pub cpu1_percent: Option<f32>,
 }
 
 // --- what the board measures, beside the telemetry record -------------------------------------

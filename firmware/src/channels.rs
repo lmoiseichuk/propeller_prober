@@ -7,30 +7,35 @@
 //! ## Why not std's `mpsc`
 //!
 //! **std's channels wait for each other by spinning**, which is right on a desktop and wrong on
-//! one core with strict priorities. A message goes in two steps: the sender claims a slot (an
-//! atomic compare-and-swap moves the tail), then writes the message and marks the slot written.
-//! A receiver that finds a slot claimed but not yet marked spins until it is. The unbounded
-//! channel's (std's `sync/mpmc/list.rs`, `Slot::wait_write`) backs off into
-//! `thread::yield_now`, which ESP-IDF answers with `vTaskDelay(0)`: it gives the core only to
-//! a task of the same priority or higher. The bounded channel's (`array.rs`, `start_recv`) does
-//! not even yield.
+//! a core whose threads take turns by strict priority, as each of this board's two does. A
+//! message goes in two steps: the sender claims a slot (an atomic compare-and-swap moves the
+//! tail), then writes the message and marks the slot written. A receiver that finds a slot
+//! claimed but not yet marked spins until it is. The unbounded channel's (std's
+//! `sync/mpmc/list.rs`, `Slot::wait_write`) backs off into `thread::yield_now`, which ESP-IDF
+//! answers with `vTaskDelay(0)`: it gives the core only to a task of the same priority or
+//! higher. The bounded channel's (`array.rs`, `start_recv`) does not even yield.
 //!
-//! So when a thread of higher priority preempts a lower one between its two steps and then
-//! reads the same channel, it spins for good: the lower thread, the only one that can finish
-//! the message, never runs again. On this board the main loop (priority 6) reads every answer
-//! the card's thread (priority 5) sends, the telemetry block coming home after each write and a
-//! save's answer among them; the microphones' threads (10) and the tower's (19) read the
-//! requests the main loop sends them. A spinning main loop starves the idle task too, and the
-//! task watchdog restarts the board three seconds later with both named and the core busy; a
-//! spinning tower or microphone thread starves everything under it the same way.
+//! So when a thread of higher priority preempts a lower one **on the same core** between its two
+//! steps and then reads the same channel, it spins for good: the lower thread, the only one that
+//! can finish the message, never runs again. On this board the microphones' threads (10) and the
+//! tower's (19) read the requests the main loop (6) sends them, all three on core 1. A spinning
+//! tower or microphone thread starves everything under it on its core, the idle task too, and
+//! the task watchdog restarts the board three seconds later.
 //!
-//! **Seen on the stand** (2026-12-21, two dry runs, each restarted by the task watchdog in its
-//! first minutes): in the second, the dump had the main loop running in `vPortYield`, and on its
-//! stack the return addresses into `Slot::wait_write` from `try_recv` on a save's answer
-//! channel, and into `yield_now` from `Slot::wait_write`. The card's thread rarely sits between
-//! the two steps when the main loop's tick comes; both restarts followed a window's end or a
-//! save, whose megabytes of PSRAM traffic likely leave the code between the two steps to be
-//! fetched again from flash, which widens the gap.
+//! **Across the two cores** the spin ends, but only when the other core runs the lower thread
+//! again, and it burns its own core meanwhile. The main loop, on core 1, reads every answer the
+//! card's thread, on core 0, sends -- the telemetry block coming home after each write and a
+//! save's answer among them -- and the card's thread runs under the Wi-Fi's tasks there: a
+//! download's burst of them would hold the main loop spinning, its limits with it, for as long
+//! as it lasts.
+//!
+//! **Seen on the stand** (2026-12-21, two dry runs on the firmware's single core of then, each
+//! restarted by the task watchdog in its first minutes): in the second, the dump had the main loop
+//! running in `vPortYield`, and on its stack the return addresses into `Slot::wait_write` from
+//! `try_recv` on a save's answer channel, and into `yield_now` from `Slot::wait_write`. The card's
+//! thread rarely sits between the two steps when the main loop's tick comes; both restarts
+//! followed a window's end or a save, whose megabytes of PSRAM traffic likely leave the code
+//! between the two steps to be fetched again from flash, which widens the gap.
 //!
 //! ## What is used instead
 //!
@@ -38,7 +43,44 @@
 //! pthread mutex, which is a FreeRTOS mutex with **priority inheritance**: a thread that finds
 //! it held blocks, and lends its priority to the holder, which then finishes its few
 //! instructions in the queue, lets go and drops back. Nobody spins; the worst a high thread
-//! waits is a low one's push or pop.
+//! waits is a low one's push or pop, on its own core.
+//!
+//! **Across the two cores** the mutex works the same, and the wait can be longer. FreeRTOS's
+//! dual-core kernel keeps its queues and their lists under its own lock, and lends a waiting
+//! thread's priority to a holder on the other core as on its own: **the waiter's own priority, no
+//! more**. A main loop (6) that finds a channel's lock held by the card's thread (5) lifts that
+//! thread to 6 on core 0, above the card's, the web server's and the display's threads, but still
+//! below ESP-Hosted's and lwIP's tasks (18) and esp_timer's (22); and the kernel does not interrupt
+//! core 0 for it at once, so the holder runs again at core 0's next switch. So the main loop can
+//! wait out a burst of the Wi-Fi's work there before the push or pop it waits for is done, as on
+//! one core it waited out the same burst running on its own core. The threads above it on core 1,
+//! the DShot line's, the tower's, the microphones' and the cell's, share no channel with core 0:
+//! theirs run to and from the main loop alone (main.rs, "Two cores").
+//!
+//! **What crosses the cores, and in what order.** A message moves only under the lock, whose
+//! take and release order every access to the queue on both cores, as a lock's acquire and
+//! release do in Rust's memory model. The counts read without it are [`Receiver::try_recv`]'s:
+//! `queued`, changed under the lock with `Release`, and `senders`, changed without it with
+//! `AcqRel`. **`queued` is only a hint**: a count a step behind costs a look, never a message, as
+//! the queue itself is read under the lock; its `Acquire` carries nothing that answer rests on.
+//! **`senders` carries the one answer the counts give alone**, `Disconnected`, across the cores:
+//! the senders' count is read first, with `Acquire`, and every sender's pushes happen before its
+//! count goes down, with `Release` (the decrement's `AcqRel`); a read that finds the count's last
+//! value, 0, sees every one of those pushes, as each change of the count is a read-modify-write
+//! that carries the ones before it along (Rust's "release sequence"). `queued` read after it then
+//! counts every message the senders left. With `Relaxed` in place of either `Acquire` or
+//! `Release` there, `try_recv` could answer `Disconnected` with the last message still queued.
+//!
+//! **How it is tested** (crates/firmware_host, tests/channels.rs): both ends on threads of their
+//! own, on a desktop's several cores, many thousands of times, check the order of the steps -- the
+//! two loads of `try_recv` swapped fail there. They cannot check the orderings: an x86 desktop
+//! keeps its loads and stores in order whatever the code asks, and the tests pass there with
+//! `Relaxed` everywhere. **Miri**, Rust's interpreter, runs the same tests against Rust's own
+//! memory model, where a `Relaxed` load may still return an older value
+//! (`cargo +nightly miri test --test channels`): it fails them, in every one of 32 seeds tried,
+//! with `try_recv`'s load of `senders` made `Relaxed`, and with the lock left out of
+//! [`Shared::sender_gone`], a wake lost. The decrement's `Release` it does not catch: made
+//! `Relaxed`, the tests still passed every seed tried, so that one rests on the argument above.
 //!
 //! **An empty channel is answered without the lock**: [`Receiver::try_recv`] reads two atomic
 //! counts first, so the threads that look at a channel on every pass -- the tower's thousands

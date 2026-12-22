@@ -2,8 +2,9 @@
 //!
 //! **The `memory` command's arithmetic and words** (protocol.md, "Commands"): the heap's regions as
 //! memory.rs reads them from ESP-IDF, summed by capability as ESP-IDF's own `heap_caps_get_info`
-//! sums them, and each line's fields. Plain arithmetic with no ESP-IDF, so crates/firmware_host
-//! compiles this file on the desktop and tests it there; memory.rs holds the reads.
+//! sums them, and each line's fields; and `memory command=tasks`'s, every task with its core.
+//! Plain arithmetic with no ESP-IDF, so crates/firmware_host compiles this file on the desktop and
+//! tests it there; memory.rs holds the reads.
 //!
 //! **Each region's own numbers, and their sums.** ESP-IDF keeps a heap for each region of memory
 //! it hands out -- on the P4 the L2MEM's three, the LP RAM's, the TCM's and PSRAM's -- each with
@@ -125,5 +126,95 @@ pub fn done_fields(regions: usize, least_since_us: i64, walks: &Walks) -> String
     format!(
         "regions={regions} least_since_us={least_since_us} walk_us={} longest_walk_us={}",
         walks.total_us, walks.longest_us
+    )
+}
+
+// --- the tasks: `memory command=tasks` ----------------------------------------------------------
+
+/// **One task as FreeRTOS lists it** (memory.rs, `uxTaskGetSystemState`): its name, the core it is
+/// pinned to, `None` for one that may run on either, its own priority, and the least its stack has
+/// had free since it started, FreeRTOS's high-water mark, which ESP-IDF counts in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Task {
+    pub name: String,
+    pub core: Option<u32>,
+    pub priority: u32,
+    pub stack_least_bytes: u32,
+}
+
+/// **A task's name as one word of a line**: its bytes up to the first NUL, at most
+/// `CONFIG_FREERTOS_MAX_TASK_NAME_LEN` of them as FreeRTOS keeps them; every byte that is not a
+/// printable ASCII character, or that is `=`, which would end a key, made `_`; `-` for an empty
+/// name. A task that ended while it was listed may leave bytes that are not its name's: they print
+/// as what they are, never past the bytes given.
+pub fn task_name_word(bytes: &[u8]) -> String {
+    let mut word = String::with_capacity(bytes.len());
+    for &byte in bytes {
+        if byte == 0 {
+            break;
+        }
+        // `is_ascii_graphic`: `!` to `~`, every printable character but the space.
+        match byte.is_ascii_graphic() && byte != b'=' {
+            true => word.push(byte as char),
+            false => word.push('_'),
+        }
+    }
+    if word.is_empty() {
+        return "-".to_string();
+    }
+    word
+}
+
+/// **A task's core in a word**: its number, or `any` for a task that may run on either core.
+pub fn core_word(core: Option<u32>) -> String {
+    match core {
+        Some(number) => number.to_string(),
+        None => "any".to_string(),
+    }
+}
+
+/// **A task's line's fields**, after `item memory `: `task=dshot core=1 priority=20
+/// stack_least_bytes=3412`.
+pub fn task_fields(task: &Task) -> String {
+    format!(
+        "task={} core={} priority={} stack_least_bytes={}",
+        task_name_word(task.name.as_bytes()),
+        core_word(task.core),
+        task.priority,
+        task.stack_least_bytes
+    )
+}
+
+/// **The tasks counted by core**: on core 0, on core 1, and on either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TaskCounts {
+    pub tasks: u32,
+    pub core0: u32,
+    pub core1: u32,
+    pub any: u32,
+}
+
+/// **How many tasks there are on each core**; a core numbered past 1, which no task of this
+/// board's has, counts with neither.
+pub fn task_counts(tasks: &[Task]) -> TaskCounts {
+    let mut counts = TaskCounts::default();
+    for task in tasks {
+        counts.tasks += 1;
+        match task.core {
+            Some(0) => counts.core0 += 1,
+            Some(1) => counts.core1 += 1,
+            Some(_) => {}
+            None => counts.any += 1,
+        }
+    }
+    counts
+}
+
+/// **`ok memory command=tasks`'s fields**: the tasks listed and by core, and how long FreeRTOS's
+/// listing held the scheduler, in µs.
+pub fn tasks_done_fields(counts: &TaskCounts, walk_us: u32) -> String {
+    format!(
+        "command=tasks tasks={} core0={} core1={} any={} walk_us={walk_us}",
+        counts.tasks, counts.core0, counts.core1, counts.any
     )
 }

@@ -3,11 +3,13 @@
 //! **The firmware's memory_reading.rs on the desktop**: the `memory` command's sums of the heap's
 //! regions by capability, as ESP-IDF's `heap_caps_get_info` sums them, against the regions of the
 //! board's own boot with each one's flags as ESP-IDF v5.5.5's memory_layout.c gives the P4 them;
-//! each region named by drivers/dma_memory.rs's map; and each line's fields.
+//! each region named by drivers/dma_memory.rs's map; and each line's fields; and `memory
+//! command=tasks`'s, every task with its core.
 
 use firmware_host::dma_memory::{place, Place};
 use firmware_host::memory_reading::{
-    caps_fields, chunk_fields, done_fields, region_fields, scratch_fields, totals, walks, Region,
+    caps_fields, chunk_fields, core_word, done_fields, region_fields, scratch_fields, task_counts,
+    task_fields, task_name_word, tasks_done_fields, totals, walks, Region, Task, TaskCounts,
     Totals, Walks,
 };
 
@@ -256,4 +258,86 @@ fn the_walks_add_up_and_the_longest_is_one_regions() {
         ..Region::default()
     };
     assert_eq!(walks(&[slow, slow]).total_us, u32::MAX);
+}
+
+// --- the tasks: `memory command=tasks` -------------------------------------------------------------
+
+/// A task of the board's, as memory.rs copies it out of FreeRTOS's list.
+fn task(name: &str, core: Option<u32>, priority: u32, stack_least_bytes: u32) -> Task {
+    Task {
+        name: name.to_string(),
+        core,
+        priority,
+        stack_least_bytes,
+    }
+}
+
+/// **A task's name as one word**: up to its NUL, every byte a line could not carry made `_`, and
+/// an empty name `-`.
+#[test]
+fn a_task_s_name_as_one_word() {
+    // FreeRTOS keeps a name in 16 bytes, NUL after it.
+    let mut kept = [0u8; 16];
+    kept[..5].copy_from_slice(b"dshot");
+    assert_eq!(task_name_word(&kept), "dshot");
+    assert_eq!(task_name_word(b"sdio_process_rx\0"), "sdio_process_rx");
+    // A name that fills the 16 bytes, no NUL: all of them, never a byte past.
+    assert_eq!(task_name_word(b"0123456789abcdef"), "0123456789abcdef");
+    // A space, an `=` and a byte that is not ASCII would break the line's key=value fields.
+    assert_eq!(task_name_word(b"two words=x\xff\0"), "two_words_x_");
+    assert_eq!(task_name_word(b"\0garbage"), "-");
+    assert_eq!(task_name_word(b""), "-");
+}
+
+/// **Each task's line, and the tasks counted by core**: the board's own, a few of each core's and
+/// one that may run on either.
+#[test]
+fn the_task_lines_and_the_counts_by_core() {
+    assert_eq!(core_word(Some(0)), "0");
+    assert_eq!(core_word(Some(1)), "1");
+    assert_eq!(core_word(None), "any");
+    let tasks = [
+        task("dshot", Some(1), 20, 3_412),
+        task("tower", Some(1), 19, 2_208),
+        task("main", Some(1), 6, 21_000),
+        task("card", Some(0), 5, 9_800),
+        task("sdio_read", Some(0), 18, 1_900),
+        task("IDLE0", Some(0), 0, 600),
+        task("IDLE1", Some(1), 0, 640),
+        task("floating", None, 5, 1_000),
+    ];
+    assert_eq!(
+        task_fields(&tasks[0]),
+        "task=dshot core=1 priority=20 stack_least_bytes=3412"
+    );
+    assert_eq!(
+        task_fields(&tasks[7]),
+        "task=floating core=any priority=5 stack_least_bytes=1000"
+    );
+    let counts = task_counts(&tasks);
+    assert_eq!(
+        counts,
+        TaskCounts {
+            tasks: 8,
+            core0: 3,
+            core1: 4,
+            any: 1
+        }
+    );
+    assert_eq!(
+        tasks_done_fields(&counts, 850),
+        "command=tasks tasks=8 core0=3 core1=4 any=1 walk_us=850"
+    );
+    // No tasks, nothing counted; a core past 1 counts as neither.
+    assert_eq!(task_counts(&[]), TaskCounts::default());
+    let odd = task_counts(&[task("odd", Some(7), 1, 1)]);
+    assert_eq!(
+        odd,
+        TaskCounts {
+            tasks: 1,
+            core0: 0,
+            core1: 0,
+            any: 0
+        }
+    );
 }

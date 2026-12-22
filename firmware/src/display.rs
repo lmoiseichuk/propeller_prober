@@ -30,7 +30,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::Ets;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::hal::gpio::{AnyOutputPin, InputPin, OutputPin, PinDriver};
@@ -46,6 +45,7 @@ use mipidsi::options::{ColorOrder, Orientation, Rotation};
 use mipidsi::{Builder, NoResetPin};
 use screen::{BootHeld, Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen, Switches, BAND_ROWS, HEIGHT, WIDTH};
 
+use crate::cores;
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
 use crate::placement::{self, Stack};
@@ -277,8 +277,39 @@ pub fn drawn(number: u32) -> bool {
 /// The ILI9341, as mipidsi drives it here.
 type Panel = mipidsi::Display<PanelLink, ILI9341Rgb565, NoResetPin>;
 
-/// Start the SPI bus and the panel, then the display's thread.
+/// The stack of the short thread that installs the display's drivers on core
+/// 0 ([`start`]).
+const SET_UP_STACK_BYTES: usize = 8 * 1024;
+
+/// **Start the SPI bus and the panel, then the display's thread, all on core
+/// 0**, the system's (crate::cores): the SPI driver's interrupt, which ends
+/// each of the display's transfers, is allocated on the core that installs
+/// the driver, and the main task, which calls this, runs on core 1. So the
+/// drivers are installed by a short thread on core 0 ([`set_up`]), which
+/// starts the display's thread there too. Why it did not start, in words.
+///
+/// The peripheral and the pins move to that thread: `Send` says their types
+/// may, as esp-idf-hal's peripherals' types all may.
 pub fn start(
+    spi: impl SpiAnyPins + Send + 'static,
+    clock: impl OutputPin + Send + 'static,
+    data_out: impl OutputPin + Send + 'static,
+    data_in: impl InputPin + Send + 'static,
+    chip_select: impl OutputPin + Send + 'static,
+    data_command: impl OutputPin + Send + 'static,
+) -> Result<(), String> {
+    let set = cores::run_on(cores::SYSTEM, c"display_up", SET_UP_STACK_BYTES, move || {
+        set_up(spi, clock, data_out, data_in, chip_select, data_command)
+    })?;
+    match set {
+        Ok(()) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// **The SPI bus, the panel's link and the display's thread**, made on the
+/// thread [`start`] runs on core 0.
+fn set_up(
     spi: impl SpiAnyPins + 'static,
     clock: impl OutputPin + 'static,
     data_out: impl OutputPin + 'static,
@@ -301,17 +332,18 @@ pub fn start(
     // No chip select of their own: the link drives it (drivers/ili9341.rs).
     let writer = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &writes)?;
     let reader = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &reads)?;
-    // The link's buffer, which the SPI's DMA sends from, made here on the
-    // main loop's thread: internal RAM, as the thread's own blocks are not.
+    // The link's buffer, which the SPI's DMA sends from, made here on a
+    // thread with an internal stack: internal RAM, as the display thread's
+    // own blocks are not (crate::placement).
     let interface = PanelLink::new(writer, reader, PinDriver::output(data_command)?, PinDriver::output(chip_select)?, 4096)?;
 
-    // A low priority: the main loop's limits and the DShot line's thread
-    // both come first. **On a PSRAM stack** (crate::placement, "Threads on
+    // A low priority, the lowest of core 0's threads: the Wi-Fi, the card
+    // and the web server come first. **On a PSRAM stack** (crate::placement, "Threads on
     // PSRAM stacks"): off the real-time path, it reaches no flash operation
     // and reads no card, and its SPI's DMA sends from the link's buffer
     // above, internal RAM; its band, 10 KB, and the text layout's blocks go
     // to PSRAM with its stack.
-    let configuration = placement::thread_configuration(c"display", STACK_BYTES, 3, Some(Core::Core0), Stack::Psram);
+    let configuration = placement::thread_configuration(c"display", STACK_BYTES, 3, cores::SYSTEM, Stack::Psram);
     configuration.set()?;
     // The stack size given to std too: std passes its own (about 3 KB by
     // default) to pthread, which overrides the configuration's, and a

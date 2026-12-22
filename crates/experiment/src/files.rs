@@ -878,11 +878,13 @@ fn events_column(name: &str) -> Option<&'static str> {
 /// **health.csv's columns** (protocol.md, "The board's health").
 fn health_column(name: &str) -> Option<&'static str> {
     let meaning = match name {
-        "time_us" => "when the values were read: the moment the idle task's counter was read",
+        "time_us" => {
+            "when the values were read: the moment the main loop's core's idle task's counter \
+             was read"
+        }
         "cpu_percent" => {
-            "the share of the time since the reading before, a second, that the core did not \
-             spend in FreeRTOS's idle task, in percent, to 0.1; empty in the first second after \
-             boot, and for a second whose two readings disagree"
+            "the busier core's load, the greater of cpu0_percent and cpu1_percent, in percent, \
+             to 0.1; empty when either is"
         }
         "internal_free_kb" => "the internal RAM free, in KB of 1,024 bytes",
         "internal_min_kb" => {
@@ -894,6 +896,12 @@ fn health_column(name: &str) -> Option<&'static str> {
         "chip_c" => {
             "the chip's own temperature sensor, in degrees Celsius, in the driver's whole-degree \
              steps less its calibration's tenths, printed to 0.1; empty without the sensor"
+        }
+        "cpu0_percent" | "cpu1_percent" => {
+            "the share of the time since the reading before, a second, that core 0, the \
+             system's, or core 1, the measurement's, did not spend in its FreeRTOS idle task, in \
+             percent, to 0.1; empty in the first second after boot, and for a second whose two \
+             readings disagree"
         }
         _ => return None,
     };

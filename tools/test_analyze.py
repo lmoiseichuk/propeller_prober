@@ -8152,10 +8152,12 @@ class Wake(Temporary):
                 self.assertEqual((row["average_loading_pa"], row["local_loading_ratio"]), ("", ""))
         header, rows = csv_rows(self.out, "experiments.csv")
         # The board's health's four columns come after these (tools/analyzer/health.py), then the room
-        # sensors', then each made the room's, last (test_room_sensors.py).
-        sensors = len(analyze.air.SENSOR_SUMMARY_COLUMNS) + len(analyze.air.CORRECTED_SUMMARY_COLUMNS)
+        # sensors', then each made the room's (test_room_sensors.py), then each core's load, last.
+        sensors = (len(analyze.air.SENSOR_SUMMARY_COLUMNS) + len(analyze.air.CORRECTED_SUMMARY_COLUMNS)
+                   + len(analyze.health.CORE_SUMMARY_COLUMNS))
         self.assertEqual(header[-sensors:],
-                         list(analyze.air.SENSOR_SUMMARY_COLUMNS + analyze.air.CORRECTED_SUMMARY_COLUMNS))
+                         list(analyze.air.SENSOR_SUMMARY_COLUMNS + analyze.air.CORRECTED_SUMMARY_COLUMNS
+                              + analyze.health.CORE_SUMMARY_COLUMNS))
         header = header[:-sensors]
         self.assertEqual(header[-4:], list(analyze.health.SUMMARY_COLUMNS))
         self.assertEqual(header[-17:-4], ["air_pressure_low_hpa", "air_pressure_high_hpa", "density_low_kg_m3",

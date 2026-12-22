@@ -66,14 +66,17 @@
 //!
 //! **Which threads may**, each checked against three rules:
 //!
-//! - **It never runs while the cache is off.** On this one core the cache is off only inside a
-//!   flash operation -- an NVS read or write, which the Wi-Fi's settings make -- and the task that
-//!   makes one suspends the scheduler first: no other task runs until the cache is back. So a thread
-//!   that never makes one itself, and only such a thread, never meets a cache-off window. ESP-IDF
-//!   checks this on two cores; on one it does not, and a thread that broke the rule would fault on
-//!   its first push to the stack. So wifi.rs's NVS reads and writes, the firmware's only flash
-//!   operations after the boot's, each refuse with a warning on a thread whose stack is in PSRAM
-//!   ([`stack_in_psram`]).
+//! - **It never runs while the cache is off.** The cache is off only inside a flash operation --
+//!   an NVS read or write, which the Wi-Fi's settings make -- and before it turns the cache off,
+//!   the task that makes one stops the scheduler on its own core and holds the other core in
+//!   ESP-IDF's IPC task, which spins in internal RAM with its interrupts off until the cache is
+//!   back: no other task runs on either core meanwhile, and a task the IPC task preempted saved
+//!   its registers to its stack while the cache was still on. So a thread that never makes a flash
+//!   operation itself, and only such a thread, never meets a cache-off window. ESP-IDF checks the
+//!   rule on two cores: a flash operation from a task whose stack is in PSRAM stops the board at
+//!   an assertion. wifi.rs's NVS reads and writes, the firmware's only flash operations after the
+//!   boot's, each refuse with a warning on such a thread ([`stack_in_psram`]) first, so that a call
+//!   added later is a refusal in place of a restart.
 //! - **No DMA writes into what it owns**: no card read lands in PSRAM (the P4's erratum APM-560,
 //!   above), so such a thread never reads the card, into its stack or into its heap blocks. A DMA
 //!   may read from them: card writes come from PSRAM already, the recordings'.
@@ -306,13 +309,13 @@ pub enum Stack {
 pub const DEFAULT_PRIORITY: u8 = sys::CONFIG_PTHREAD_TASK_PRIO_DEFAULT as u8;
 
 /// **The settings a thread is started with**: its FreeRTOS name, its stack's size and memory, its
-/// priority, and its core, `None` for pthread's default, any. esp-idf-hal hands these to
-/// pthread through `esp_pthread_set_cfg`, which keeps them for the calling thread's next
-/// `std::thread` spawn; the caller sets them, spawns, and sets the defaults back
+/// priority, and its core (crate::cores). esp-idf-hal hands these to pthread through
+/// `esp_pthread_set_cfg`, which keeps them for the calling thread's next `std::thread` spawn;
+/// the caller sets them, spawns, and sets the defaults back
 /// (`ThreadSpawnConfiguration::default().set()`), as every thread's start in this firmware does.
 /// The fields not given here are pthread's defaults: today only whether the new thread's own
 /// threads inherit these settings, which none does.
-pub fn thread_configuration(name: &'static CStr, stack_bytes: usize, priority: u8, core: Option<Core>, stack: Stack) -> ThreadSpawnConfiguration {
+pub fn thread_configuration(name: &'static CStr, stack_bytes: usize, priority: u8, core: Core, stack: Stack) -> ThreadSpawnConfiguration {
     let defaults = ThreadSpawnConfiguration::default();
     let stack_alloc_caps = match stack {
         Stack::Internal => defaults.stack_alloc_caps,
@@ -322,23 +325,34 @@ pub fn thread_configuration(name: &'static CStr, stack_bytes: usize, priority: u
         Stack::Psram => MallocCap::Spiram | MallocCap::Cap8bit,
     };
     // `..defaults` fills every field not named from `defaults`, Rust's struct update syntax.
-    ThreadSpawnConfiguration { name: Some(name), stack_size: stack_bytes, priority, pin_to_core: core, stack_alloc_caps, ..defaults }
+    // `Some(core)`: pinned to that core. `None` would be pthread's default core, which
+    // sdkconfig.defaults makes core 0; every thread here names its own instead.
+    ThreadSpawnConfiguration { name: Some(name), stack_size: stack_bytes, priority, pin_to_core: Some(core), stack_alloc_caps, ..defaults }
 }
 
-/// **Start a thread on a PSRAM stack**, `name` as FreeRTOS and std's panic messages give it, at
-/// `priority`, on any core: the settings set, the thread spawned, the defaults set back. Its
-/// handle, or why it did not start. `code` is the caller's warning code (protocol.md, the
-/// `warning` line), for settings that could not be set back.
+/// **Start a thread**: `name` as FreeRTOS and std's panic messages give it, `stack_bytes` of
+/// stack in `stack`'s memory, at `priority`, pinned to `core` (crate::cores): the settings set,
+/// the thread spawned, the defaults set back. Its handle, or why it did not start. `code` is the
+/// caller's warning code (protocol.md, the `warning` line), for settings that could not be set
+/// back.
 ///
 /// `Body` is the thread's work, a closure called once (`FnOnce`), which may move to another thread
 /// (`Send`) and borrows nothing that could end before it does (`'static`); `Answer` is what it
 /// gives back, which the handle's `join` hands over.
-pub fn spawn_on_psram<Body, Answer>(code: &str, name: &'static CStr, stack_bytes: usize, priority: u8, body: Body) -> Result<JoinHandle<Answer>, String>
+pub fn spawn<Body, Answer>(
+    code: &str,
+    name: &'static CStr,
+    stack_bytes: usize,
+    priority: u8,
+    core: Core,
+    stack: Stack,
+    body: Body,
+) -> Result<JoinHandle<Answer>, String>
 where
     Body: FnOnce() -> Answer + Send + 'static,
     Answer: Send + 'static,
 {
-    if let Err(error) = thread_configuration(name, stack_bytes, priority, None, Stack::Psram).set() {
+    if let Err(error) = thread_configuration(name, stack_bytes, priority, core, stack).set() {
         return Err(format!("thread settings refused: {error}"));
     }
     // The stack's size given to std too: std passes its own to pthread, which would override the

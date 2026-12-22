@@ -10,12 +10,14 @@
 //!
 //! ## One thread owns the bus
 //!
-//! Its thread, `tower`, runs at priority 19, under the DShot line's (20) and
-//! above esp_hosted's (18) and the microphones' (10), and makes the bus itself
-//! ([`bus::spawn_owner`]), as the internal bus's owner does
-//! ([`crate::sensors`]). It shares the one core with everything else: the
-//! cell's reads, which turn the interrupts off for a few microseconds a bit,
-//! can delay its interrupt by as much (a thing to watch on the bench).
+//! Its thread, `tower`, runs on core 1, the measurement's (crate::cores), at
+//! priority 19, under the DShot line's (20) and above the microphones' (10),
+//! and makes the bus itself ([`bus::spawn_owner`]), so that the bus's
+//! interrupt is core 1's too, as the internal bus's owner does
+//! ([`crate::sensors`]). The Wi-Fi, the card and the web server are on core
+//! 0 and never preempt it. On core 1 the cell's reads, which turn the
+//! interrupts off for a few microseconds a bit, can delay its interrupt by as
+//! much (a thing to watch on the bench).
 //! **It never prints**: a console line can block, and every microsecond counts
 //! here. What it has to say goes to [`take_warnings`], which the main loop
 //! prints, and into [`Status`], which the probes read.
@@ -105,7 +107,6 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::sys::EspError;
@@ -119,6 +120,7 @@ use experiment::vibration::{Accumulator, Handover, Levels, Published, WindowLeve
 use experiment::VibrationBlock;
 
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
+use crate::cores;
 use crate::drivers::bus::{self, Owner};
 use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
@@ -135,8 +137,8 @@ use crate::wav;
 pub const PARTS: [&str; 2] = ["sdp810", "qmi8658c"];
 
 /// **The thread's FreeRTOS priority: 19**, under the DShot line's 20 on the
-/// same core, above the microphones' 10. A microphone thread runs while this
-/// one waits on the bus, which is most of the time.
+/// same core, core 1, above the microphones' 10. A microphone thread runs
+/// while this one waits on the bus, which is most of the time.
 const PRIORITY: u8 = 19;
 
 const STACK_BYTES: usize = 10 * 1024;
@@ -1096,11 +1098,11 @@ impl Recording {
 
 // --- the thread -------------------------------------------------------------------
 
-/// **The tower's thread**: under the DShot line's thread, as [`PRIORITY`]
-/// says; the bus is made on it ([`bus::spawn_owner`]). Its stack in internal
-/// RAM: it is on the real-time path (crate::placement, "Threads on PSRAM
-/// stacks").
-const OWNER: Owner = Owner { name: c"tower", core: Core::Core0, priority: PRIORITY, stack_bytes: STACK_BYTES, stack: Stack::Internal };
+/// **The tower's thread**: on core 1, the measurement's, under the DShot
+/// line's thread, as [`PRIORITY`] says; the bus is made on it
+/// ([`bus::spawn_owner`]). Its stack in internal RAM: it is on the real-time
+/// path (crate::placement, "Threads on PSRAM stacks").
+const OWNER: Owner = Owner { name: c"tower", core: cores::MEASUREMENT, priority: PRIORITY, stack_bytes: STACK_BYTES, stack: Stack::Internal };
 
 /// **Start the tower's thread** on I2C1 and its two pins, and answer the
 /// vibration sensor's handle for the recorder.

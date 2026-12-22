@@ -191,8 +191,10 @@ measured 3,213, to be set from it ([bring-up](doc/bringup.md#the-first-baseline)
 - **The analysis** beyond [what the analyzer does](#what-it-produces): the rest of
   [analysis.md](doc/analysis.md).
 
-**One core.** The firmware runs the P4 on one core, where every experiment so far was proven: its
-threads take turns by priority alone ([one core or two](doc/readme.md#open-questions)).
+**Two cores.** From firmware 0.7 the P4 runs both of its cores: the Wi-Fi, the card, the web
+server and the display on core 0, the DShot line, the sensors and the main loop on core 1; the
+board's own evidence for it, a soak and a dry run, is still to come
+([two cores](doc/readme.md#open-questions)).
 
 The documents' figures come from datasheets, sellers' listings, measurements and computation, each
 marked where it is used; what is still to measure is in
@@ -267,6 +269,7 @@ cd crates/screen && cargo run --example preview   # every screen to PNG, each la
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
 cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors
+cd crates/firmware_host && MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test --test channels   # the channels' memory orderings, under Miri
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the

@@ -13,11 +13,13 @@
 //!   0.1 µs after a rising edge; **a 25th** selects channel A at a gain of 128
 //!   for the next conversion and sends DT high again. (26 or 27 would select
 //!   the others: never more than 25 here.)
-//! - **SCK high for more than 60 µs powers it down**, and low again resets it
-//!   to channel A at 128. [`Hx711::reset`] does it on purpose; a clock's high
-//!   phase must never come near it, so each runs with this core's interrupts
-//!   off, about 1.5 µs ([`Hx711::read`]). The low phases have no limit, and
-//!   run with interrupts on.
+//! - **SCK high for more than 60 µs powers it down** (the datasheet asks for
+//!   the high phase to stay under 50 µs), and low again resets it to channel
+//!   A at 128. [`Hx711::reset`] does it on purpose; a clock's high phase must
+//!   never come near it, so each runs in a critical section, this core's
+//!   interrupts off, about 1.5 µs once its code is in the cache
+//!   ([`CLOCK_HIGH`] says what a read's first pulse may take). The low
+//!   phases have no limit, and run with interrupts on.
 //! - After power-up or a reset its results settle in 400 ms (RATE low).
 //!
 //! A result is 24 bits of two's complement, saturating at 0x800000 and
@@ -46,8 +48,27 @@ pub const NOMINAL_INTERVAL_US: i64 = 100_000;
 const RATE_LOWEST_HZ: f32 = 8.0;
 const RATE_HIGHEST_HZ: f32 = 12.5;
 
-/// **The critical section around each clock's high phase.** On the P4, run
-/// on one core, it turns the interrupts off (components/single_core). esp-idf-hal's
+/// **The critical section around each clock's high phase**, esp-idf-hal's
+/// `IsrCriticalSection`: on the P4's two cores, FreeRTOS's dual-core one
+/// (`xPortEnterCriticalTimeout` and `vPortExitCriticalMultiCore`), which
+/// turns this core's interrupts off and takes a spinlock, a `portMUX_TYPE`,
+/// of its own. Nothing else takes this one, so the other core never waits on
+/// it and entering it never waits either. Nor can the other core stall this
+/// one inside it: a flash write there holds this core through ESP-IDF's IPC
+/// task, which an interrupt starts, and this core's interrupts wait for the
+/// section's end.
+///
+/// **The high phase is about 1.5 µs once its code is in the cache.** That
+/// code runs from flash: [`Hx711::clock_pulse`], and the pins' writes and
+/// read, which esp-idf-hal makes through ESP-IDF's `gpio_set_level` and
+/// `gpio_get_level` (`CONFIG_GPIO_CTRL_FUNC_IN_IRAM` is off). A read comes
+/// every 100 ms, so its first pulse may find a line of that code gone from
+/// the cache and wait inside the section for it to be fetched from flash, a
+/// few microseconds each, and longer while core 0's work shares the same
+/// cache and flash. A few such fetches still stay far inside the
+/// datasheet's 50 µs, but how long that first pulse takes is not measured on
+/// the board: the cell's lost results and `hx711_late` in the Wi-Fi soak and
+/// the dry run are what would show a pulse that came near it. esp-idf-hal's
 /// `task::CriticalSection` would not do: that is a mutex, which an interrupt
 /// ignores.
 static CLOCK_HIGH: IsrCriticalSection = IsrCriticalSection::new();

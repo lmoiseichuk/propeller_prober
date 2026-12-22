@@ -3,24 +3,27 @@
 """**The board's health over a run** (doc/analysis.md, "The board's health"; doc/protocol.md, "The
 board's health").
 
-From firmware 0.2 on, the board reads its own health once a second -- how busy its one core was,
+From firmware 0.2 on, the board reads its own health once a second -- how busy its core was,
 its internal RAM free now and the least since boot, its PSRAM free, and its chip's temperature --
-and an experiment keeps every second's in health.csv. This module reads that file, sums it up and
-writes the report's section on it; tools/analyze.py calls it and places what it gives:
+and an experiment keeps every second's in health.csv. From firmware 0.7 on the board runs two
+cores: the load is then the busier core's, and each core's own follows in two columns of their
+own, appended ([`CORE_COLUMNS`]). This module reads that file, sums it up and writes the report's
+section on it; tools/analyze.py calls it and places what it gives:
 
 - [`examine`]: health.csv read and checked, a malformed line a problem with the folder, and summed
   up, the outcome's `health`; an experiment without the file, as every one before firmware 0.2,
   gets [`MISSING_WORDS`] and nothing else;
-- [`summary_columns`]: experiments.csv's columns, appended after the others;
+- [`summary_columns`]: experiments.csv's columns, appended after the others, and
+  [`core_summary_columns`], each core's, appended after every other;
 - [`document`]: analysis.json's `health`;
 - [`markdown`]: the report's section, "Board health", after the experiment's "Files": a chart of
-  the four values over the run, a table of each value's least, greatest and mean, and the flags in
-  plain words.
+  the four values over the run, each core's load in the CPU's panel where the file has them, a
+  table of each value's least, greatest and mean, and the flags in plain words.
 
 **The flags** ([`flags_of`]): the internal RAM's lowest under 48 KB, the least the board's report
-is begun with at a run's end (firmware/src/report.rs), or under 32 KB; the core over 90 % busy for
-more than a second, each row's load covering the time since the row before it; the chip over
-70 °C.
+is begun with at a run's end (firmware/src/report.rs), or under 32 KB; the core, or the busier of
+two, over 90 % busy for more than a second, each row's load covering the time since the row before
+it; the chip over 70 °C.
 
 Nothing here imports the analyzer, which is the program: the analyzer hands in its experiment, as
 read, and its own writers of Markdown and charts ([`Writers`]), so that the section reads and looks
@@ -41,15 +44,24 @@ from matplotlib.patches import Patch
 
 #: The file, in the experiment's folder.
 HEALTH_CSV = "health.csv"
-#: **Its columns**, the crate's `HealthRow::COLUMNS`: the time the values were read, then the five
-#: values, whose names the status line's last fields carry too.
+#: **Its columns**, the crate's `HealthRow::COLUMNS` but the last two: the time the values were
+#: read, then the five values, whose names the status line's last fields carry too. Every file has
+#: them.
 COLUMNS = ("time_us", "cpu_percent", "internal_free_kb", "internal_min_kb", "psram_free_kb", "chip_c")
-VALUES = COLUMNS[1:]
+#: **Each core's load**, the crate's last two columns, from firmware 0.7 on, which runs two cores:
+#: core 0 the system's, core 1 the measurement's. A file of an earlier firmware, one core's, has
+#: neither, and reads as it always did: its rows have no such values, not empty ones. With them,
+#: `cpu_percent` is the busier core's.
+CORE_COLUMNS = ("cpu0_percent", "cpu1_percent")
+#: **The first firmware with two cores**, as `<major>.<minor>`.
+FIRST_TWO_CORE_FIRMWARE = "0.7"
+VALUES = COLUMNS[1:] + CORE_COLUMNS
 #: The values counted in whole KB, 0 or more; the others are numbers to 0.1.
 KILOBYTE_VALUES = ("internal_free_kb", "internal_min_kb", "psram_free_kb")
 #: **The other values' ranges**, outside which a cell is malformed: a load is a share, and the
 #: sensor reads -40 to 125 °C.
-VALUE_RANGES = {"cpu_percent": (0.0, 100.0), "chip_c": (-40.0, 125.0)}
+VALUE_RANGES = {"cpu_percent": (0.0, 100.0), "chip_c": (-40.0, 125.0), "cpu0_percent": (0.0, 100.0),
+                "cpu1_percent": (0.0, 100.0)}
 #: **A whole number as the board prints one**: digits alone, as `time_us` and every KB are.
 WHOLE = re.compile(r"[0-9]+")
 #: **A number as the board prints one**: digits, a minus sign before them for a value below 0, a
@@ -116,10 +128,18 @@ MEMORY_PANELS = ("internal_free_kb", "psram_free_kb")
 #: least since boot, the heaps' low-water marks summed, under what was free at each read.
 SECOND_LINES = {"internal_free_kb": ("internal_min_kb", "free", "least since boot")}
 
-#: **The table's rows**: each value with its words and the decimals it is shown to.
-TABLE_ROWS = (("cpu_percent", "CPU load (%)", 1), ("internal_free_kb", "Internal RAM free (KB)", None),
+#: **The table's rows**: each value with its words and the decimals it is shown to. Each core's
+#: own only where some row has it, from firmware 0.7 on; the CPU's then named the busier core's
+#: ([`TWO_CORE_WORDS`]).
+TABLE_ROWS = (("cpu_percent", "CPU load (%)", 1), ("cpu0_percent", "Core 0 load, the system's (%)", 1),
+              ("cpu1_percent", "Core 1 load, the measurement's (%)", 1),
+              ("internal_free_kb", "Internal RAM free (KB)", None),
               ("internal_min_kb", "Internal RAM, least since boot (KB)", None),
               ("psram_free_kb", "PSRAM free (KB)", None), ("chip_c", "Chip temperature (°C)", 1))
+#: **What a two-core file changes in the words**: the CPU's row in the table, the CPU's panel's two
+#: lines, core 1's and core 0's muted, with their legend's words, in place of the one.
+TWO_CORE_WORDS = {"cpu_percent": "CPU load, the busier core (%)"}
+CORE_LINES = (("cpu1_percent", "core 1, the measurement's"), ("cpu0_percent", "core 0, the system's"))
 
 
 @dataclasses.dataclass
@@ -152,6 +172,9 @@ def malformed_words(row_cells, header):
         return f"time_us {time_text or 'empty'} is not a whole number of µs", None
     values = {"time_us": int(time_text)}
     for name in VALUES:
+        # A core's column only where the file has it: a file of one core's has no such value at all.
+        if name in CORE_COLUMNS and name not in header:
+            continue
         text = cells.get(name, "").strip()
         if text in ("", "-"):
             values[name] = None
@@ -192,7 +215,7 @@ def read(data):
         return [], [f"{HEALTH_CSV} is empty: not even its header"]
     header = [name.strip() for name in lines[0]]
     missing = [name for name in COLUMNS if name not in header]
-    unknown = [name for name in header if name not in COLUMNS]
+    unknown = [name for name in header if name not in COLUMNS + CORE_COLUMNS]
     twice = sorted(set(name for name in header if header.count(name) > 1))
     if missing:
         problems.append(f"{HEALTH_CSV} lacks the column(s) protocol.md gives it: {', '.join(missing)}")
@@ -230,8 +253,9 @@ def read(data):
 
 def statistics(boots, name):
     """**One value's least, greatest and mean** over every row that has it, and how many do; None
-    when none does. In plain Python numbers, as experiments.csv and analysis.json write them."""
-    values = [row[name] for rows in boots for row in rows if row[name] is not None]
+    when none does, as for a core's load in a file of one core's, whose rows have no such key. In
+    plain Python numbers, as experiments.csv and analysis.json write them."""
+    values = [row[name] for rows in boots for row in rows if row.get(name) is not None]
     if not values:
         return None
     return {"least": min(values), "greatest": max(values), "mean": sum(values) / len(values), "rows": len(values)}
@@ -337,11 +361,20 @@ def internal_words(lowest, source):
     return f"internal RAM fell to {lowest} KB"
 
 
+def cpu_words(summary):
+    """**What the CPU's load is the load of**, in words: "the CPU" for a file of one core's, "the
+    busier core" for one of two, whose `cpu_percent` is the busier core's."""
+    if summary.get("cores", 1) == 2:
+        return "the busier core"
+    return "the CPU"
+
+
 def flags_of(summary):
     """**The flags, in plain words** (doc/analysis.md, "The board's health"), each with its code:
     `report_guard` and `low_ram` for the internal RAM's lowest under [`REPORT_GUARD_KB`] or
-    [`LOW_RAM_KB`] (the second in place of the first), `busy` for each spell of the core over
-    [`BUSY_PERCENT`] for longer than a second, `hot` for the chip over [`HOT_C`]."""
+    [`LOW_RAM_KB`] (the second in place of the first), `busy` for each spell of the core, or the
+    busier of two, over [`BUSY_PERCENT`] for longer than a second, `hot` for the chip over
+    [`HOT_C`]."""
     flags = []
     lowest = summary["lowest_internal_kb"]
     said = internal_words(lowest, summary["lowest_internal_from"])
@@ -355,7 +388,7 @@ def flags_of(summary):
                                "been the run's end, results.json would have been left for `report id=<id>`"})
     for spell in summary["busy"]:
         flags.append({"code": "busy",
-                      "words": f"the CPU was over {BUSY_PERCENT:g} % busy for {spell['seconds']:.0f} s from "
+                      "words": f"{cpu_words(summary)} was over {BUSY_PERCENT:g} % busy for {spell['seconds']:.0f} s from "
                                f"{moment_words(spell['boot'], spell['from_s'], summary['boots'])}, "
                                f"{spell['greatest']:.1f} % at most"})
     chip = summary["values"].get("chip_c")
@@ -366,14 +399,17 @@ def flags_of(summary):
 
 def summarize(boots):
     """**health.csv summed up**: its rows, boots and seconds, each value's least, greatest and mean,
-    the internal RAM's lowest during the run and where it came from, the busy spells and the
-    flags."""
+    how many cores the board ran, 2 where some row has a core's own load (firmware 0.7 on) and 1
+    otherwise, the internal RAM's lowest during the run and where it came from, the busy spells and
+    the flags."""
     rows = sum(len(each) for each in boots)
     seconds = sum((each[-1]["time_us"] - each[0]["time_us"]) / 1e6 for each in boots if each)
     lowest, source = lowest_internal(boots)
-    summary = {"recorded": True, "rows": rows, "boots": len(boots), "seconds": seconds,
-               "values": {name: statistics(boots, name) for name in VALUES},
-               "lowest_internal_kb": lowest, "lowest_internal_from": source, "busy": busy_spells(boots)}
+    values = {name: statistics(boots, name) for name in VALUES}
+    cores = 2 if any(values[name] is not None for name in CORE_COLUMNS) else 1
+    summary = {"recorded": True, "rows": rows, "boots": len(boots), "seconds": seconds, "values": values,
+               "cores": cores, "lowest_internal_kb": lowest, "lowest_internal_from": source,
+               "busy": busy_spells(boots)}
     summary["flags"] = flags_of(summary)
     return summary
 
@@ -492,17 +528,37 @@ def summary_columns(health):
     return columns
 
 
+#: **experiments.csv's columns of each core's greatest load**, appended after every other column,
+#: so that every column before keeps its place; empty without health.csv, and for a folder of a
+#: firmware before 0.7, one core's.
+CORE_SUMMARY_COLUMNS = ("cpu0_percent_max", "cpu1_percent_max")
+
+
+def core_summary_columns(health):
+    """**The experiment's row's columns of each core's load in experiments.csv**, in
+    [`CORE_SUMMARY_COLUMNS`]' order, each None, an empty cell, where nothing was read."""
+    columns = dict.fromkeys(CORE_SUMMARY_COLUMNS)
+    if not health or not health.get("recorded"):
+        return columns
+    for name, column in zip(CORE_COLUMNS, CORE_SUMMARY_COLUMNS):
+        statistics_of = health["values"].get(name)
+        if statistics_of is not None:
+            columns[column] = statistics_of["greatest"]
+    return columns
+
+
 def document(health):
     """**analysis.json's `health`**: whether health.csv was there, and, when it was, its rows, boots
-    and seconds, each value's least, greatest, mean and rows, the internal RAM's lowest during the
-    run and where it came from ([`FROM_READS`] or [`FROM_LOW_WATER_MARKS`]), the busy spells and
-    the flags; without it, the words the report gives. The rows themselves stay in health.csv."""
+    and seconds, each value's least, greatest, mean and rows, each core's null for a file of one
+    core's, how many cores the board ran, the internal RAM's lowest during the run and where it came
+    from ([`FROM_READS`] or [`FROM_LOW_WATER_MARKS`]), the busy spells and the flags; without it,
+    the words the report gives. The rows themselves stay in health.csv."""
     if not health:
         return None
     if not health.get("recorded"):
         return {"recorded": False, "words": health["words"]}
-    return {name: health[name] for name in ("recorded", "rows", "boots", "seconds", "values", "lowest_internal_kb",
-                                            "lowest_internal_from", "busy", "flags")}
+    return {name: health[name] for name in ("recorded", "rows", "boots", "seconds", "values", "cores",
+                                            "lowest_internal_kb", "lowest_internal_from", "busy", "flags")}
 
 
 def thinned(times, values):
@@ -542,12 +598,30 @@ def timeline(boots):
     return offsets, starts
 
 
+def panel_lines(name, cores, colours):
+    """**A panel's lines**, each (its value, its colour, its order on the panel), and its legend's
+    words, (colour, words) each, none for a panel of one line: the panel's value; with the internal
+    RAM's, its least since boot, muted under it ([`SECOND_LINES`]); and in the CPU's panel of a
+    two-core file, each core's load, core 1's and core 0's muted under it ([`CORE_LINES`]), in
+    place of the busier core's, which is the higher of the two at every moment."""
+    if name == "cpu_percent" and cores == 2:
+        (first, first_words), (second, second_words) = CORE_LINES
+        return ([(first, colours["line"], 3), (second, colours["muted"], 2.5)],
+                [(colours["line"], first_words), (colours["muted"], second_words)])
+    second = SECOND_LINES.get(name)
+    if second is None:
+        return [(name, colours["line"], 3)], []
+    return ([(name, colours["line"], 3), (second[0], colours["muted"], 2.5)],
+            [(colours["line"], second[1]), (colours["muted"], second[2])])
+
+
 def chart(health, writers, chart_format):
     """**The board's health over the run**: four panels on one time axis, top to bottom the CPU's
-    load, the chip's temperature, the internal RAM free and the PSRAM free, each a line of its own on
-    an axis of its own, the memories' from 0, the internal RAM's least since boot a muted line under
-    what was free, the flags' thresholds dotted, a panel with no value saying so; the silences and
-    the legs shaded behind, a restart a rule. Its file's content in `chart_format`."""
+    load, each core's of a two-core file, the chip's temperature, the internal RAM free and the
+    PSRAM free, each a line of its own on an axis of its own, the memories' from 0, the internal
+    RAM's least since boot a muted line under what was free, the flags' thresholds dotted, a panel
+    with no value saying so; the silences and the legs shaded behind, a restart a rule. Its file's
+    content in `chart_format`."""
     boots = health["series"]
     offsets, restarts = timeline(boots)
     total_s = max((offset + (rows[-1]["time_us"] - first_us) / 1e6 for (offset, first_us), rows in zip(offsets, boots)
@@ -569,15 +643,13 @@ def chart(health, writers, chart_format):
             for start in restarts:
                 axes.axvline(start / scale, color=colours["secondary"], linewidth=1.0, zorder=1)
             # The panel's own line, and its second, muted, under it, where it has one.
-            lines = [(name, colours["line"], 3)]
-            second = SECOND_LINES.get(name)
-            if second is not None:
-                lines.append((second[0], colours["muted"], 2.5))
+            lines, legend_words = panel_lines(name, health.get("cores", 1), colours)
             drawn = False
             for value_name, colour, order in lines:
                 for (offset, first_us), rows in zip(offsets, boots):
                     times = [(offset + (row["time_us"] - first_us) / 1e6) / scale for row in rows]
-                    points = thinned(times, [row[value_name] for row in rows])
+                    # `get`: a core's load is no key at all in a row of a one-core file.
+                    points = thinned(times, [row.get(value_name) for row in rows])
                     if points:
                         axes.plot([point[0] for point in points], [point[1] for point in points], color=colour,
                                   linewidth=1.5, solid_joinstyle="round", zorder=order)
@@ -600,12 +672,16 @@ def chart(health, writers, chart_format):
             # Every tick the number itself: never matplotlib's offset, `+1.821e4` above the panel and
             # 0 2 4 beside it, for values that vary by a few in thousands.
             axes.ticklabel_format(axis="y", style="plain", useOffset=False)
-            if second is not None:
+            if legend_words:
                 # Beside the panel, as the report's other charts place a legend, clear of the lines.
-                axes.legend(handles=[Line2D([], [], color=colours["line"], linewidth=1.5, label=second[1]),
-                                     Line2D([], [], color=colours["muted"], linewidth=1.5, label=second[2])],
-                            loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8, labelcolor=colours["secondary"],
-                            handlelength=1.6)
+                legend = axes.legend(handles=[Line2D([], [], color=colour, linewidth=1.5, label=words)
+                                              for colour, words in legend_words],
+                                     loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8,
+                                     labelcolor=colours["secondary"], handlelength=1.6)
+                # Kept as one of the panel's own artists: matplotlib keeps one `legend()` a panel, and
+                # the run's phases' legend, made on the top panel last, would otherwise replace the
+                # CPU's two cores' there.
+                axes.add_artist(legend)
             axes.set_ylabel(label, fontsize=9)
             for side in ("top", "right"):
                 axes.spines[side].set_visible(False)
@@ -643,10 +719,17 @@ def markdown(experiment_id, health, charts, writers):
         parts.append(words[0].upper() + words[1:] + ".")
         return "\n\n".join(parts)
     boots = health["boots"]
+    two_cores = health.get("cores", 1) == 2
+    if two_cores:
+        load_words = ("The CPU's load is the share of each second its busier core spent outside its FreeRTOS idle "
+                      "task, each core's own beside it: core 0 runs the system's work, the Wi-Fi, the card, the web "
+                      "server and the display, and core 1 the measurement's, the DShot line, the sensors and the "
+                      "main loop")
+    else:
+        load_words = "The CPU's load is the share of each second its one core spent outside FreeRTOS's idle task"
     parts.append(f"The main board's own state, once a second, from health.csv: {health['rows']} rows over "
-                 f"{health['seconds']:.0f} s" + (f" in {boots} boots" if boots > 1 else "") + ". The CPU's load is "
-                 "the share of each second its one core spent outside FreeRTOS's idle task; the chip's temperature is "
-                 "its own sensor's, the silicon's, above the board's.")
+                 f"{health['seconds']:.0f} s" + (f" in {boots} boots" if boots > 1 else "") + f". {load_words}; "
+                 "the chip's temperature is its own sensor's, the silicon's, above the board's.")
     if not health["rows"]:
         parts.append("No row with a time: nothing to draw.")
         return "\n\n".join(parts)
@@ -656,12 +739,19 @@ def markdown(experiment_id, health, charts, writers):
     else:
         parts.append(nothing_to_flag_words(health))
     link = charts.add(experiment_id, "board_health", chart(health, writers, charts.format))
+    cores_words = ", core 0's load muted under core 1's" if two_cores else ""
     parts.append(writers.figure("The board's health over the run",
                                 "Each value as read once a second, a long run's lines thinned to each stretch's least "
-                                "and greatest, the internal RAM's least since boot muted under what was free; the "
-                                "flags' thresholds dotted; the silences and the legs shaded, from points.csv.", link))
+                                f"and greatest{cores_words}, the internal RAM's least since boot muted under what was "
+                                "free; the flags' thresholds dotted; the silences and the legs shaded, from "
+                                "points.csv.", link))
     rows = []
     for name, words, places in TABLE_ROWS:
+        # Each core's row only for a two-core file; the CPU's then named the busier core's.
+        if name in CORE_COLUMNS and not two_cores:
+            continue
+        if two_cores:
+            words = TWO_CORE_WORDS.get(name, words)
         values = health["values"][name]
         if values is None:
             rows.append([words, "–", "–", "–", "0"])
@@ -687,7 +777,7 @@ def nothing_to_flag_words(health):
     else:
         unread.append("the internal RAM")
     if health["values"]["cpu_percent"] is not None:
-        kept.append(f"the CPU under {BUSY_PERCENT:g} % or there for a second at most")
+        kept.append(f"{cpu_words(health)} under {BUSY_PERCENT:g} % or there for a second at most")
     else:
         unread.append("the CPU's load")
     if health["values"]["chip_c"] is not None:

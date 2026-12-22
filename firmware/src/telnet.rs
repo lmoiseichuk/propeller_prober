@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use esp_idf_svc::sys;
 
-use crate::placement;
+use crate::cores;
+use crate::placement::{self, Stack};
 use crate::web::{self, ClientId, Recipients};
 
 /// Telnet's own port: `telnet <address>` needs no other.
@@ -59,7 +60,9 @@ pub fn start() -> Result<(), String> {
         Ok(listener) => listener,
         Err(error) => return Err(format!("port {PORT} not opened: {error}")),
     };
-    let spawned = placement::spawn_on_psram("wifi", c"telnet", LISTENER_STACK_BYTES, placement::DEFAULT_PRIORITY, move || {
+    // The listener and each reader on the system's core, on PSRAM stacks (crate::placement,
+    // "Threads on PSRAM stacks").
+    let spawned = placement::spawn("wifi", c"telnet", LISTENER_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
         // `incoming` waits for each connection in turn, for ever.
         for connection in listener.incoming() {
             match connection {
@@ -88,7 +91,9 @@ fn accept(stream: TcpStream) {
         refuse(stream);
         return;
     };
-    let spawned = placement::spawn_on_psram("wifi", c"telnet_in", READER_STACK_BYTES, placement::DEFAULT_PRIORITY, move || read_lines(stream, client));
+    let spawned = placement::spawn("wifi", c"telnet_in", READER_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
+        read_lines(stream, client)
+    });
     if spawned.is_err() {
         // No reader: the slot goes back at once, and the stream was moved into the closure
         // that never ran, which dropped it and closed the connection.

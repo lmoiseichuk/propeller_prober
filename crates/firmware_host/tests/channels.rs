@@ -8,8 +8,29 @@
 //! messages a receiver leaves dropped as it goes, which is how a card job dropped unrun gives
 //! its recordings back.
 //!
-//! What the desktop cannot show is the reason for the module, one core with strict priorities:
-//! channels.rs's notes argue it from std's source.
+//! **Both ends on threads of their own**, as the board's main loop on core 1 and its card's thread
+//! on core 0 are: on a desktop of several cores the threads run at once, so the steps of a push and
+//! a look can meet in every order, which the tests below drive many thousands of times: a
+//! receiver that polls with `try_recv` sees every message once, in order, and the end only after
+//! the last; a request and its answer cross between two threads with no wake lost; a receiver
+//! waiting in `recv` is woken when the last sender goes; a sender waiting for room is let go when
+//! the receiver goes. That checks the order of the steps.
+//!
+//! **The memory orderings need Miri**, Rust's interpreter: an x86 desktop keeps loads and stores in
+//! order whatever the code asks, so these tests pass there with every `Acquire` and `Release` of
+//! channels.rs made `Relaxed`, which the P4's RISC-V cores would not forgive. Miri runs the same
+//! tests against Rust's own memory model, where a `Relaxed` load may still return an older value,
+//! and decides at random which thread takes each next step; each test then runs a few rounds
+//! (`rounds`), and a wake lost shows as a deadlock, which Miri reports, or as a wait run to its
+//! timeout. channels.rs's notes say which of its orderings Miri catches. Its seed picks the
+//! interleaving, so several seeds look further:
+//!
+//! ```text
+//! MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test --test channels
+//! ```
+//!
+//! What neither can show is the reason for the module, a core's threads taking turns by strict
+//! priority: channels.rs's notes argue it from std's source.
 
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -22,6 +43,18 @@ use firmware_host::channels::{
 /// A little longer than a thread takes to start and block: the waits below are about order,
 /// not speed.
 const MOMENT: Duration = Duration::from_millis(50);
+
+/// **How many times a test meets its two threads**: many thousands on the desktop, where the
+/// threads run at once and two steps meet in a rare order only now and then; a few under Miri,
+/// which runs every step itself, slowly, and picks at random which thread takes the next, so that
+/// a few rounds already meet the steps in many orders. `cfg!(miri)` is `true` only when Miri runs
+/// the test; a `const fn`, so that a count can size a constant.
+const fn rounds(desktop: u32, under_miri: u32) -> u32 {
+    match cfg!(miri) {
+        true => under_miri,
+        false => desktop,
+    }
+}
 
 #[test]
 fn messages_come_out_in_the_order_they_went_in() {
@@ -224,7 +257,8 @@ fn a_full_channel_makes_send_wait_for_room() {
 #[test]
 fn many_senders_on_many_threads_each_message_arrives_once() {
     const THREADS: usize = 8;
-    const EACH: usize = 10_000;
+    // `as usize`: a count of messages, far inside either type.
+    const EACH: usize = rounds(10_000, 20) as usize;
     let (sender, receiver) = channels::sync_channel::<usize>(16);
     // All start together, so that they meet in the channel as much as they can.
     let barrier = Arc::new(Barrier::new(THREADS));
@@ -262,4 +296,141 @@ fn many_senders_on_many_threads_each_message_arrives_once() {
         assert!(matches!(joined.join(), Ok(true)));
     }
     assert!(seen.iter().all(|arrived| *arrived));
+}
+
+/// **A receiver that polls with `try_recv`, while the sender sends on another thread**, as the
+/// main loop polls the card's answers: every message arrives once and in order, and
+/// `Disconnected` comes only after the last, though the counts it looks at first are read without
+/// the lock.
+#[test]
+fn polling_on_one_thread_while_another_sends_sees_every_message_then_the_end() {
+    const MESSAGES: u32 = rounds(200_000, 200);
+    let (sender, receiver) = channels::channel::<u32>();
+    let sending = thread::spawn(move || {
+        for number in 0..MESSAGES {
+            if sender.send(number).is_err() {
+                return false;
+            }
+        }
+        // The sender goes here, its last message already queued.
+        true
+    });
+    let mut next = 0;
+    loop {
+        match receiver.try_recv() {
+            Ok(number) => {
+                assert_eq!(number, next, "a message out of order, or lost");
+                next += 1;
+            }
+            Err(TryRecvError::Empty) => std::hint::spin_loop(),
+            Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    assert_eq!(next, MESSAGES, "the end came before the last message");
+    assert!(matches!(sending.join(), Ok(true)));
+}
+
+/// **The end never overtakes the last message**: a sender that sends once and goes, on a thread
+/// of its own, again and again, each time against a receiver polling on this one. A
+/// `Disconnected` read before the message would lose it; channels.rs's notes say why it cannot.
+#[test]
+fn the_end_never_overtakes_the_last_message() {
+    for round in 0..rounds(100_000, 30) {
+        let (sender, receiver) = channels::channel::<u32>();
+        let sending = thread::spawn(move || {
+            let _ = sender.send(round);
+        });
+        let mut got = None;
+        loop {
+            match receiver.try_recv() {
+                Ok(number) => got = Some(number),
+                Err(TryRecvError::Empty) => std::hint::spin_loop(),
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        assert_eq!(
+            got,
+            Some(round),
+            "round {round}: the end before the message"
+        );
+        assert!(sending.join().is_ok());
+    }
+}
+
+/// **A request and its answer, across two threads**, as the main loop asks the card's thread
+/// and waits for its answer: each request on a bounded channel of one, each answer back on a
+/// channel of its own kind; no wake is lost, so no wait comes near its timeout.
+#[test]
+fn requests_and_answers_cross_between_two_threads_with_no_wake_lost() {
+    const ROUNDS: u32 = rounds(20_000, 50);
+    let (requests, incoming) = channels::sync_channel::<u32>(1);
+    let (answers, answered) = channels::sync_channel::<u32>(1);
+    let worker = thread::spawn(move || {
+        // A `for` over the receiver: each request in turn, until the asker goes.
+        for request in &incoming {
+            if answers.send(request * 2).is_err() {
+                return;
+            }
+        }
+    });
+    for round in 0..ROUNDS {
+        assert!(requests.send(round).is_ok());
+        match answered.recv_timeout(Duration::from_secs(5)) {
+            Ok(answer) => assert_eq!(answer, round * 2),
+            Err(error) => panic!("round {round}: no answer ({error:?})"),
+        }
+    }
+    drop(requests);
+    assert!(worker.join().is_ok());
+}
+
+/// **The last sender going on another thread wakes a receiver waiting for a message**, as the
+/// card's thread waits in `for job in incoming` for the main loop's next job. channels.rs's
+/// `sender_gone` sends that wake under the queue's lock: sent without it, it could fall between
+/// the receiver's look at the count of senders and its wait, and be lost. The window is a few
+/// instructions wide, so both threads leave a barrier together, each a step from its part, to
+/// meet in it as often as they can; the desktop still meets it rarely, Miri over several seeds.
+/// **A lost wake shows as time**: the wait then runs to its timeout, and `recv_timeout`, looking
+/// again, finds the end all the same, so the test asks for the end well before the timeout, never
+/// hanging as a wait with none would.
+#[test]
+fn a_waiting_receiver_is_woken_when_the_last_sender_goes_on_another_thread() {
+    const PATIENCE: Duration = Duration::from_secs(5);
+    for round in 0..rounds(20_000, 40) {
+        let (sender, receiver) = channels::channel::<u32>();
+        let start = Arc::new(Barrier::new(2));
+        let receiver_start = start.clone();
+        let waiting = thread::spawn(move || {
+            receiver_start.wait();
+            let started = Instant::now();
+            let answer = receiver.recv_timeout(PATIENCE);
+            (answer, started.elapsed())
+        });
+        start.wait();
+        drop(sender);
+        // `join` hands back what the thread answered, in an `Ok`, or its panic, in an `Err`.
+        match waiting.join() {
+            Ok((Err(RecvTimeoutError::Disconnected), waited)) if waited < PATIENCE => {}
+            Ok((Err(RecvTimeoutError::Disconnected), waited)) => {
+                panic!("round {round}: the end came only after {waited:?}, the wake lost")
+            }
+            other => panic!("round {round}: {other:?} in place of the end"),
+        }
+    }
+}
+
+/// **A sender waiting for room is let go when the receiver goes**, on another thread, its message
+/// handed back: a full channel never holds a sender for good.
+#[test]
+fn a_sender_waiting_for_room_is_let_go_when_the_receiver_goes() {
+    let (sender, receiver) = channels::sync_channel(1);
+    assert!(sender.send("first").is_ok());
+    let sending = thread::spawn(move || sender.send("second"));
+    // Long enough for the sender to be waiting for room.
+    thread::sleep(MOMENT);
+    drop(receiver);
+    match sending.join() {
+        Ok(sent) => assert_eq!(sent, Err(SendError("second"))),
+        Err(_) => panic!("the sending thread panicked"),
+    }
 }

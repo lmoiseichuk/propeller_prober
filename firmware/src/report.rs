@@ -54,9 +54,10 @@
 //! one frame alone, [`write_new`]'s; the thread's stack is sized for the whole path
 //! (drivers/card.rs, `STACK_BYTES`).
 //!
-//! **Time**: the card's thread is every card job's, and the task watchdog watches the idle task,
-//! which runs only while every thread above it sleeps (main.rs: 3 s, on the one core); so each file
-//! is read through [`Paced`], which sleeps 1 ms after every 16 KB, and the idle task runs then.
+//! **Time**: the card's thread is every card job's, and the task watchdog watches each core's idle
+//! task, which runs only while every thread above it on its core sleeps (main.rs: 3 s; the card's
+//! thread is on core 0); so each file is read through [`Paced`], which sleeps 1 ms after every 16
+//! KB, and core 0's idle task runs then.
 //! points.csv is read twice, the summary before the dwells; the largest run the check allows, about
 //! 250 KB of it, takes an estimated 1 to 2 s in all, well under the 10 s that Start and Retry by id
 //! wait for a card job to begin.

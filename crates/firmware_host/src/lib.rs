@@ -18,16 +18,20 @@
 //! drivers/dshot_reply.rs's, the ESC's answer to a DShot frame as AM32 sends it, a speed or none;
 //! tests/esc_telemetry.rs drivers/esc_telemetry_packet.rs's, the ESC's telemetry packet as AM32
 //! builds it, its CRC and the finding of its start; tests/channels.rs channels.rs's, the
-//! firmware's channels between threads, std's interface on a lock and a condition variable;
-//! tests/dma_memory.rs drivers/dma_memory.rs's, where on the P4 the card's DMA may take a buffer
-//! as it is and where ESP-IDF's cache sync refuses one, against the heap's regions of the board's
+//! firmware's channels between threads, std's interface on a lock and a condition variable, both
+//! ends on threads of their own as on the board's two cores, and run again under Miri for the
+//! memory orderings a desktop cannot show, `cargo +nightly miri test --test channels`;
+//! tests/dma_memory.rs
+//! drivers/dma_memory.rs's, where on the P4 the card's DMA may take a buffer as it is and where
+//! ESP-IDF's cache sync refuses one, against the heap's regions of the board's
 //! own boot, and the search for a buffer for the card, `card test`'s and a download's, its length
 //! halved down to the least, run against a heap of the test's own that counts the asks, a short
 //! download chunk's ask for a longer one, and the words of the `busy` that ends the search;
-//! tests/health_reading.rs health_reading.rs's, the board's health: the core's load from two
-//! readings of FreeRTOS's idle counter across its wrap, bytes as KB, the chip's temperature kept
-//! or not; tests/memory_reading.rs memory_reading.rs's, the `memory` command's sums of the heap's
-//! regions by capability, as ESP-IDF sums them, its walks' times and its lines;
+//! tests/health_reading.rs health_reading.rs's, the board's health: a core's load from two
+//! readings of its FreeRTOS idle counter across its wrap, the busier core's, bytes as KB, the
+//! chip's temperature kept or not; tests/memory_reading.rs memory_reading.rs's, the `memory`
+//! command's sums of the heap's regions by capability, as ESP-IDF sums them, its walks' times and
+//! its lines, and `memory command=tasks`'s lines;
 //! tests/start_memory.rs, with an allocator that counts PSRAM's blocks and internal RAM's apart,
 //! what an experiment's Start makes in memory and where: README.txt and config.json's text
 //! through folder_texts.rs, in PSRAM, and the CSV headers, the device's part and the run's step

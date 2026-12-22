@@ -1,6 +1,6 @@
 [package]
 name = "firmware"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Leonid Moiseichuk"]
 edition = "2021"
 license = "MIT"

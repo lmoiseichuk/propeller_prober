@@ -205,6 +205,14 @@ empty (`idle`, every value `None`). Fields, the line's keys in its order:
 | `cell_time_us` | `Option<i64>` | `recording` | `Option<u32>`, see below |
 | `cell_raw` | `Option<i32>` | `flags` | `Flags` |
 
+### The board's health
+
+`HealthRow`, the main board's health once a second (protocol.md, "The board's health"), read by
+the firmware's health.rs; `Default` is empty (time 0, every value `None`). Fields, health.csv's
+columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, printed to 0.1;
+`internal_free_kb`, `internal_min_kb`, `psram_free_kb: Option<u32>`, KB of 1,024 bytes;
+`chip_c: Option<f32>`, printed to 0.1.
+
 ### Measurements beside the record
 
 | Type | Fields | Meaning |
@@ -672,7 +680,7 @@ tests/plant.rs.
 
 ## D, the files
 
-### src/record.rs (protocol.md, "Telemetry and status lines", "The CSV files", "Other lines")
+### src/record.rs (protocol.md, "Telemetry and status lines", "The CSV files", "The board's health", "Other lines")
 
 The column orders are part of the interface.
 
@@ -685,17 +693,20 @@ The column orders are part of the interface.
 | `EventsRow::COLUMNS: [&str; 4]`, `csv_header()`, `csv_row()`, `from_command(time_us, client, line)`, `from_board_line(emitted_us, client: Option<&str>, line)`, `boot(time_us, line)` | events.csv, which line becomes which row |
 | `fn field<'a>(line: &'a str, key: &str) -> Option<&'a str>` | a field's value in a line, looked for only before its `text=` or `description=`: an events.csv row's time, and the report's stop reasons and warning codes (results.rs) |
 | `RunStatus::experiment_fields() -> String` | `experiment= ... remaining_s=`, the status line's run of them |
+| `HealthRow::COLUMNS: [&str; 6]` (`time_us`, `cpu_percent`, `internal_free_kb`, `internal_min_kb`, `psram_free_kb`, `chip_c`), `csv_header()`, `csv_row()`, `status_fields() -> String` | health.csv, and the status line's last five fields, the same values under the same names, the line's own `time_us` in place of the record's |
 
 Tests: the telemetry line and its CSV row carry the same values; the header is the keys; `-`
 becomes empty; the points.csv header in protocol.md's column order; a dwell's row, its cell mean of
 1,234,567.8 counts printed whole to 0.1; the `dwell` line; the silence after's points.csv and
-index.csv rows, their place cells empty and `room_changed` printed.
+index.csv rows, their place cells empty and `room_changed` printed; the health record's
+status fields and health.csv row carry the same values, `-` and empty for none, a value that is
+not finite as none.
 
 ### src/files.rs (protocol.md, "Data files", "Audio", "Vibration")
 
 | Item | Meaning |
 |---|---|
-| `FOLDER`, `RUNNING_MARKER` (`experiments/running.txt`), `README_TXT`, `INDEX_CSV`, `CONFIG_JSON`, `TELEMETRY_CSV`, `POINTS_CSV`, `EVENTS_CSV`, `RESULTS_JSON`, `AUDIO_FOLDER`, `VIBRATION_FOLDER`, `NEW_SUFFIX`, `DRY_RUN_FIRST_LINE`, `HIDDEN` (`&str`); `FORMAT_VERSION: u32 = 1` | names; `results.json` the board's report |
+| `FOLDER`, `RUNNING_MARKER` (`experiments/running.txt`), `README_TXT`, `INDEX_CSV`, `CONFIG_JSON`, `TELEMETRY_CSV`, `POINTS_CSV`, `EVENTS_CSV`, `HEALTH_CSV`, `RESULTS_JSON`, `AUDIO_FOLDER`, `VIBRATION_FOLDER`, `NEW_SUFFIX`, `DRY_RUN_FIRST_LINE`, `HIDDEN` (`&str`); `FORMAT_VERSION: u32 = 1` | names; `results.json` the board's report |
 | `struct LocalTime { year: i32, month, day, hour, minute, second: u32 }` | a local wall-clock moment |
 | `fn local_time(&Clock, now_us) -> LocalTime`, `iso_8601(&Clock, now_us) -> String` | dating a moment |
 | `fn unix_ms_from_iso_8601(&str) -> Option<i64>` | a moment as `iso_8601` writes it, or with `Z`, back to Unix milliseconds, the offset taken off; `None` for any other text or a date not in the calendar, which `days_from_civil` dated back by `civil_from_days` tells |

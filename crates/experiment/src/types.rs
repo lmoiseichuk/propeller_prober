@@ -973,6 +973,35 @@ pub struct Telemetry {
     pub flags: Flags,
 }
 
+// --- the board's health -----------------------------------------------------------------------
+
+/// **The main board's health, once a second** (protocol.md, "The board's health"): how busy its
+/// one core was, the internal RAM and the PSRAM free, and the chip's temperature, read by the
+/// firmware's health.rs. One record, two prints, as the telemetry record's: the end of the status
+/// line ([`HealthRow::status_fields`]) and a row of an experiment's health.csv
+/// ([`HealthRow::csv_row`]), so that the two cannot disagree. record.rs prints it.
+///
+/// `None` is a value the board could not read: the load before its second reading of the idle
+/// task's counter, the PSRAM without PSRAM, the temperature without its sensor; printed `-` in
+/// the line and an empty cell in the file, never a zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HealthRow {
+    /// When the values were read, µs since boot: the moment the idle task's counter was read.
+    pub time_us: i64,
+    /// The share of the core's time not spent in FreeRTOS's idle task since the reading before, a
+    /// second, in %: printed to 0.1.
+    pub cpu_percent: Option<f32>,
+    /// The internal RAM free now, and the least it has been since boot, each internal heap's own
+    /// low-water mark summed, in KB of 1,024 bytes, rounded down.
+    pub internal_free_kb: Option<u32>,
+    pub internal_min_kb: Option<u32>,
+    /// The PSRAM free now, in KB of 1,024 bytes, rounded down.
+    pub psram_free_kb: Option<u32>,
+    /// The chip's own temperature sensor, in °C: the driver's whole degrees less its calibration's
+    /// tenths, printed to 0.1.
+    pub chip_c: Option<f32>,
+}
+
 // --- what the board measures, beside the telemetry record -------------------------------------
 
 /// **A speed for the rules**: the settle test, the speed watch and the window's speed mean. From a

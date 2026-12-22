@@ -45,6 +45,31 @@ CONFIG_FREERTOS_HZ=1000
 # revision runs two cores clean. Kept until two cores have been soaked on the stand's board.
 CONFIG_FREERTOS_UNICORE=y
 
+# FreeRTOS's run-time statistics, for the board's health (src/health.rs; protocol.md, "The
+# board's health"): the core's load is 100 % less the idle task's share of each second, read from
+# the idle task's counter alone (ulTaskGetIdleRunTimeCounter), never a walk of every task. **What
+# it costs**, estimated, not yet measured on the board: at every switch between tasks the
+# scheduler reads esp_timer's clock once (esp_timer_impl_get_time, a snapshot of the system timer
+# it waits for) and adds the outgoing task's time to its counter. At some 25,000 switches a second
+# while the tower's bus streams, that is about 1 % of the core at 0.4 µs a read, up to 2.5 % at a
+# whole microsecond. The clock is esp_timer's, in microseconds, the only one the RISC-V port
+# offers; the counters are 32 bits, ESP-IDF's default, and wrap every 71.6 minutes, which
+# health_reading.rs's arithmetic takes in its stride. In internal RAM: the image's own grew by
+# 1,184 bytes (measured on the build, 2026-12-21: the scheduler's code in IRAM and the
+# temperature sensor's driver with it); each task's control block gains about 12 bytes, some 400
+# for the firmware's tasks; and the trace facility the statistics select adds 8 bytes to every
+# FreeRTOS queue, semaphore and mutex, a Rust Mutex's among them, and 4 to every event group and
+# stream buffer. About 1.6 KB in all, and those 8 bytes apiece more, not yet measured on the board.
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+# **No FreeRTOS software timers**, which nothing in the firmware uses (esp_timer is another
+# thing): without the statistics the linker left them out, and the scheduler started no timer
+# task. The statistics select the trace facility, whose event-group functions name a timer call,
+# and that alone would link FreeRTOS's timers in and start their task, its 2 KB stack, queue and
+# code in internal RAM for nothing; ESP-IDF's help for this option names that very case. A timer
+# used one day fails the link, loudly, and this line goes then.
+CONFIG_FREERTOS_USE_TIMERS=n
+
 # The card (doc/bringup.md, "Before the first run"): long file names, since
 # protocol.md's names are not 8.3, with FatFs's working buffer on the heap.
 CONFIG_FATFS_LFN_HEAP=y

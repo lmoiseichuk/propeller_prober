@@ -20,7 +20,7 @@
 //!
 //! | Module | What it holds | protocol.md |
 //! |---|---|---|
-//! | [`types`] | the types every module shares: legs, phases, stop reasons, the telemetry record, the setup, points and windows, the rows, the step machine's [`Observed`] and [`Order`] | throughout |
+//! | [`types`] | the types every module shares: legs, phases, stop reasons, the telemetry record, the board's health record, the setup, points and windows, the rows, the step machine's [`Observed`] and [`Order`] | throughout |
 //! | [`points`] | the five numbers made into a sweep's two legs, and a down leg from a top turned early | Points |
 //! | [`plan`] | an experiment's size on the card, its duration, and the time left | Points; Audio; Vibration |
 //! | [`strength`] | the speed limit of a printed propeller | readme.md, Printed-propeller strength |
@@ -34,7 +34,7 @@
 //! | [`window`] | the window rules, the means, the zero line, `zero_drift`, the room between the two silences | Analysis; Steps |
 //! | [`sequence`] | the run's step machine: observations in, orders out | An experiment; Steps; A stop; After a stop or a reset; The supply |
 //! | [`plant`] | a simulated motor, for the tests and the dry run | (the dry run, proposed beside it) |
-//! | [`record`] | the telemetry line and its CSV row, the points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment fields | Telemetry and status lines; The CSV files; Other lines |
+//! | [`record`] | the telemetry line and its CSV row, the points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment fields, the board's health as the status line's last fields and as its health.csv row | Telemetry and status lines; The CSV files; The board's health; Other lines |
 //! | [`files`] | folder and file names, an experiment's id and the test of one, README.txt, CSV quoting, the passphrase's redaction, cutting a file back to its last line, a moment dated and read back | Data files; Audio; Vibration; config.json |
 //! | [`points_csv`] | points.csv read back a line at a time: its header by name, each row's kind, place, window, flags and means; the cells of a CSV line, events.csv's too | The CSV files |
 //! | [`results`] | the board's report, results.json: the run's summary -- its duration, its points planned and recorded, its flags, the card space it takes, each quantity's least and greatest, the best thrust per watt, the room, the stops and warnings -- and every dwell, streamed from points.csv, config.json, events.csv and the folder's size | The report |

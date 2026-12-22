@@ -1,8 +1,10 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **The lines and the rows, printed**: the telemetry line and its telemetry.csv row, the
-//! points.csv, index.csv and events.csv rows, the `dwell` line, and the status line's experiment
-//! fields (protocol.md, "Telemetry and status lines", "The CSV files", "Other lines").
+//! points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment
+//! fields, and the board's health, the status line's last fields and its health.csv row
+//! (protocol.md, "Telemetry and status lines", "The CSV files", "The board's health", "Other
+//! lines").
 //!
 //! **One record, two prints.** A [`Telemetry`] record prints as the line, `key=value` fields with
 //! `-` for no value, and as a CSV row whose header is the same keys in the same order, `-` an
@@ -33,8 +35,8 @@
 
 use crate::files::{csv_field, redact};
 use crate::types::{
-    DwellLine, EventsRow, EventsRowKind, Flags, IndexRow, PointsRow, RunStatus, Telemetry,
-    WindowKind,
+    DwellLine, EventsRow, EventsRowKind, Flags, HealthRow, IndexRow, PointsRow, RunStatus,
+    Telemetry, WindowKind,
 };
 use crate::window::six_significant_digits;
 
@@ -247,6 +249,56 @@ impl Telemetry {
     }
 
     /// **The record's telemetry.csv row**: the line's values in the same order, `-` an empty cell.
+    pub fn csv_row(&self) -> String {
+        csv_row(&self.values())
+    }
+}
+
+// --- the board's health: the status line's end and health.csv -----------------------------------
+
+impl HealthRow {
+    /// **health.csv's columns, in its order**: the time the values were read, then the five
+    /// values, whose names the status line's last five fields carry too (protocol.md, "The
+    /// board's health").
+    pub const COLUMNS: [&'static str; 6] = [
+        "time_us",
+        "cpu_percent",
+        "internal_free_kb",
+        "internal_min_kb",
+        "psram_free_kb",
+        "chip_c",
+    ];
+
+    /// **The record's values in [`HealthRow::COLUMNS`]' order**, each worked out once for both
+    /// prints: the load and the temperature to 0.1, the memory in whole KB.
+    fn values(&self) -> [Option<String>; 6] {
+        [
+            Some(self.time_us.to_string()),
+            decimals(widen(self.cpu_percent), TENTHS),
+            integer(self.internal_free_kb),
+            integer(self.internal_min_kb),
+            integer(self.psram_free_kb),
+            decimals(widen(self.chip_c), TENTHS),
+        ]
+    }
+
+    /// **The status line's last fields**: `cpu_percent=37.4 internal_free_kb=70
+    /// internal_min_kb=61 psram_free_kb=18214 chip_c=45.3`, `-` for no value; the line has its
+    /// own `time_us`, so the record's is left out. They come last, after `flags`, so that a
+    /// reader of the line before them, which takes fields by their names, reads it as before.
+    pub fn status_fields(&self) -> String {
+        let values = self.values();
+        // `[1..]` is the slice from the second element to the end: the five values without the
+        // time, beside the five names without `time_us`.
+        fields(&HealthRow::COLUMNS[1..], &values[1..])
+    }
+
+    /// **health.csv's header**: the columns, separated by commas.
+    pub fn csv_header() -> String {
+        csv_header(&HealthRow::COLUMNS)
+    }
+
+    /// **The record's health.csv row**: the values in the columns' order, no value an empty cell.
     pub fn csv_row(&self) -> String {
         csv_row(&self.values())
     }

@@ -20,6 +20,10 @@
 //!   30 s window and its lead make about 70 KB, which internal RAM cannot spare beside the Wi-Fi;
 //!   protocol.md budgets 256 KB.
 //! - **points.csv and events.csv**: small strings in internal RAM, a few KB between two writes.
+//! - **health.csv**, the board's health once a second (health.rs), about 40 bytes a row: a small
+//!   string in internal RAM too, some 1.2 KB through a 30 s window. It is appended with the rest,
+//!   and begun with its header where the folder has none: an experiment begun on a firmware before
+//!   it, and resumed by Retry by id on this one.
 //! - **index.csv**: written by the save that wrote the files, after them, so that a row is there
 //!   only for a file that is whole.
 //!
@@ -68,7 +72,7 @@ use experiment::json::{self, ExperimentMembers, Json};
 use experiment::members::InUse;
 use experiment::sequence;
 use experiment::supply;
-use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
+use experiment::{files, ConfigState, EventsRow, EventsRowKind, HealthRow, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
 
 use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
@@ -112,8 +116,9 @@ pub const GATE_WAITING: u8 = 0;
 pub const GATE_MAKING: u8 = 1;
 pub const GATE_GIVEN_UP: u8 = 2;
 
-/// The CSV files an experiment's folder holds, each begun with its header at Start.
-const CSV_FILES: [&str; 4] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::INDEX_CSV, files::EVENTS_CSV];
+/// The CSV files an experiment's folder holds, each begun with its header at Start, and each cut
+/// back to its last whole line by the boot's recovery.
+const CSV_FILES: [&str; 5] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::INDEX_CSV, files::EVENTS_CSV, files::HEALTH_CSV];
 
 /// **The device's part of an experiment's config.json**, copied at Start: the board's copy of the
 /// device's config.json, as read at boot or at a mount, and as `config set` and `save` last wrote
@@ -182,9 +187,11 @@ struct Open {
     tap: Receiver<EventsRow>,
     events: String,
     points: String,
+    /// health.csv's rows waiting, one a second (health.rs).
+    health: String,
     /// Whether the folder is on the card: rows are written only once it is.
     made: bool,
-    /// Whether telemetry rows are still taken: not after the end's last write.
+    /// Whether telemetry rows, and the health's, are still taken: not after the end's last write.
     telemetry: bool,
     last_write_us: i64,
 }
@@ -250,6 +257,7 @@ impl Journal {
             tap: lines::open_tap(),
             events: String::new(),
             points: String::new(),
+            health: String::new(),
             made: false,
             telemetry: true,
             last_write_us: now_us,
@@ -270,7 +278,8 @@ impl Journal {
         self.open = None;
     }
 
-    /// **No more telemetry rows**: the end's last write has taken them.
+    /// **No more telemetry rows, nor health rows**: the end's last write has taken them, so that
+    /// a row a second cannot keep the run's close writing.
     pub fn stop_telemetry(&mut self) {
         if let Some(open) = self.open.as_mut() {
             open.telemetry = false;
@@ -293,14 +302,14 @@ impl Journal {
         fail(&self.failed, problem);
     }
 
-    /// **Rows wait to be written**: points.csv's, events.csv's or telemetry's.
+    /// **Rows wait to be written**: points.csv's, events.csv's, health.csv's or telemetry's.
     pub fn rows_wait(&self) -> bool {
         let telemetry = match &self.filling {
             Some(rows) => rows.used > 0,
             None => false,
         };
         match &self.open {
-            Some(open) => telemetry || !open.points.is_empty() || !open.events.is_empty(),
+            Some(open) => telemetry || !open.points.is_empty() || !open.events.is_empty() || !open.health.is_empty(),
             None => false,
         }
     }
@@ -351,6 +360,19 @@ impl Journal {
         bytes[rows.used..end - 1].copy_from_slice(row.as_bytes());
         bytes[end - 1] = b'\n';
         rows.used = end;
+    }
+
+    /// **A health.csv row**, once a second while the folder is open and its telemetry rows are
+    /// taken: from Start, before its folder is on the card too, to the end's last write. It waits
+    /// in internal RAM with the other rows, and is written with them, never inside a window.
+    pub fn health(&mut self, row: &HealthRow) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if !open.telemetry {
+            return;
+        }
+        push_line(&mut open.health, &row.csv_row());
     }
 
     /// **A points.csv row**, the sequence's.
@@ -425,9 +447,9 @@ impl Journal {
         }
     }
 
-    /// **The rows waiting, written now**: one job appends telemetry's block, points.csv's rows and
-    /// events.csv's. The telemetry block goes only when the other is home to take its place; else
-    /// its rows wait for the next write. Answers whether a job was sent.
+    /// **The rows waiting, written now**: one job appends telemetry's block, points.csv's rows,
+    /// events.csv's and health.csv's. The telemetry block goes only when the other is home to take
+    /// its place; else its rows wait for the next write. Answers whether a job was sent.
     pub fn write_rows(&mut self, now_us: i64, jobs: Option<&card::Jobs>) -> bool {
         self.take_home();
         self.drain();
@@ -439,6 +461,7 @@ impl Journal {
         }
         let points = core::mem::take(&mut open.points);
         let events = core::mem::take(&mut open.events);
+        let health = core::mem::take(&mut open.health);
         open.last_write_us = now_us;
         let folder = open.folder.clone();
         // The swap: the filling block out, the spare one in its place, when it is home.
@@ -450,7 +473,7 @@ impl Journal {
             }
             _ => None,
         };
-        if telemetry.is_none() && points.is_empty() && events.is_empty() {
+        if telemetry.is_none() && points.is_empty() && events.is_empty() && health.is_empty() {
             return false;
         }
         let (home, coming) = channels::channel::<Rows>();
@@ -458,7 +481,10 @@ impl Journal {
             self.away = Some(coming);
         }
         let failed = self.failed.clone();
-        self.send(jobs, move |card: &mut Card| write_rows(card, &folder, telemetry, &points, &events, &home, &failed))
+        self.send(jobs, move |card: &mut Card| {
+            let rows = Waiting { telemetry, points: &points, events: &events, health: &health };
+            write_rows(card, &folder, rows, &home, &failed)
+        })
     }
 
     /// **config.json written again**, from `members`: atomically, as `<name>.new` then renamed.
@@ -682,17 +708,21 @@ fn write_whole(path: &str, bytes: &[u8]) -> io::Result<()> {
 
 // --- on the card's thread ---------------------------------------------------------------------
 
-/// **The rows written**: telemetry's block, points.csv's rows, events.csv's, each appended; the
-/// block sent home, written or not.
-fn write_rows(
-    card: &mut Card,
-    folder: &str,
+/// **The rows one write takes to the card**: telemetry's block, if it goes, and the other files'
+/// rows, each an empty string when none wait. A struct with a lifetime, `'a`, as it borrows the
+/// strings of the job that owns them: it cannot outlive them.
+struct Waiting<'a> {
     telemetry: Option<Rows>,
-    points: &str,
-    events: &str,
-    home: &Sender<Rows>,
-    failed: &AtomicBool,
-) {
+    points: &'a str,
+    events: &'a str,
+    health: &'a str,
+}
+
+/// **The rows written**: telemetry's block, points.csv's rows, events.csv's and health.csv's, each
+/// appended, health.csv begun with its header where the folder has none; the block sent home,
+/// written or not.
+fn write_rows(card: &mut Card, folder: &str, rows: Waiting<'_>, home: &Sender<Rows>, failed: &AtomicBool) {
+    let Waiting { telemetry, points, events, health } = rows;
     if !card.mounted() {
         fail(failed, &format!("{folder}: rows not written: no card mounted"));
     }
@@ -710,6 +740,13 @@ fn write_rows(
         }
         let path = card::path(&format!("{folder}/{name}"));
         match append(&path, text.as_bytes()) {
+            Ok(()) => {}
+            Err(error) => fail(failed, &format!("{path}: rows not written: {error}")),
+        }
+    }
+    if !health.is_empty() && card.mounted() {
+        let path = card::path(&format!("{folder}/{}", files::HEALTH_CSV));
+        match append_or_begin(&path, &HealthRow::csv_header(), health) {
             Ok(()) => {}
             Err(error) => fail(failed, &format!("{path}: rows not written: {error}")),
         }
@@ -743,7 +780,7 @@ fn config_text(device: &Device, members: &ExperimentMembers) -> String {
     json::render(&top)
 }
 
-/// **Start's job**: the marker first, then the folder, README.txt, config.json and the four CSV
+/// **Start's job**: the marker first, then the folder, README.txt, config.json and the five CSV
 /// files with their headers, in that order, so that a reset at any moment leaves a marker the boot
 /// finds before anything it would have to recover.
 ///
@@ -829,6 +866,7 @@ fn csv_header(name: &str) -> String {
         files::TELEMETRY_CSV => Telemetry::csv_header(),
         files::POINTS_CSV => PointsRow::csv_header(),
         files::INDEX_CSV => IndexRow::csv_header(),
+        files::HEALTH_CSV => HealthRow::csv_header(),
         _ => EventsRow::csv_header(),
     }
 }
@@ -1132,7 +1170,7 @@ pub fn recover(card: &mut Card, boot: &(i64, String)) -> Option<Recovered> {
         push_line(&mut rows, &row.csv_row());
     }
     let events_path = format!("{path}/{}", files::EVENTS_CSV);
-    if let Err(error) = append_or_begin(&events_path, &rows) {
+    if let Err(error) = append_or_begin(&events_path, &EventsRow::csv_header(), &rows) {
         done.push(format!("{} not appended: {error}", files::EVENTS_CSV));
     }
     let _ = fs::remove_file(&recovering);
@@ -1261,11 +1299,13 @@ fn remove_new_files(directory: &str) -> u32 {
     removed
 }
 
-/// **Rows appended to events.csv**, its header first when the reset came before it was written.
-fn append_or_begin(path: &str, rows: &str) -> io::Result<()> {
+/// **Rows appended to a CSV file, `header` first when the file is empty or not there**: events.csv
+/// when the reset came before its header was written, health.csv in a folder begun on a firmware
+/// before it. Synced, closed when the function ends.
+fn append_or_begin(path: &str, header: &str, rows: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     if file.metadata()?.len() == 0 {
-        file.write_all(format!("{}\n", EventsRow::csv_header()).as_bytes())?;
+        file.write_all(format!("{header}\n").as_bytes())?;
     }
     file.write_all(rows.as_bytes())?;
     file.sync_all()

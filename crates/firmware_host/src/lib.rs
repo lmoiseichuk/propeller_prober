@@ -20,7 +20,10 @@
 //! firmware's channels between threads, std's interface on a lock and a condition variable;
 //! tests/dma_memory.rs drivers/dma_memory.rs's, where on the P4 the card's DMA may take a buffer
 //! as it is and where ESP-IDF's cache sync refuses one, against the heap's regions of the board's
-//! own boot.
+//! own boot;
+//! tests/health_reading.rs health_reading.rs's, the board's health: the core's load from two
+//! readings of FreeRTOS's idle counter across its wrap, bytes as KB, the chip's temperature kept
+//! or not.
 //! examples/report.rs
 //! runs report.rs on a card's folder, for tools/test_results.py. Nothing here goes into the board's
 //! image.
@@ -38,7 +41,7 @@
 //! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
 //! else it and parameters.rs use comes from crates/experiment, as it does in the firmware.
 //! report.rs uses config.rs's bounded read and the same card; captive.rs, boot_button.rs,
-//! channels.rs, bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs,
+//! channels.rs, health_reading.rs, bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs,
 //! esc_telemetry_packet.rs and dma_memory.rs use nothing but the standard library; aht20_frame.rs
 //! uses crc8.rs, both drivers' files, compiled at this crate's root.
 
@@ -85,6 +88,10 @@ pub mod report;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/channels.rs"]
 pub mod channels;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/health_reading.rs"]
+pub mod health_reading;
 
 // Seven of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's

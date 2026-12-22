@@ -26,6 +26,10 @@
 //! `Telemetry`), then printed to the clients that asked, and handed to the
 //! sequencer, whose experiment writes every one into telemetry.csv.
 //!
+//! **The board's health, every second** (health.rs): read at the pass's
+//! second, whatever runs, printed at the status line's end, and handed to the
+//! sequencer, whose experiment writes it into health.csv.
+//!
 //! **In an experiment** (sequencer.rs) the run owns the card, the flash, the
 //! internal bus and the screen: every command that would touch them answers
 //! `experiment_running` ([`refused_in_an_experiment`]), and every command a
@@ -60,6 +64,7 @@ use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::display::{self, BootHeldShown, CodesShown, IdleShown, Shown, SwitchesShown};
 use crate::files;
+use crate::health::Health;
 use crate::journal;
 use crate::drivers::card::{self, Card};
 use crate::drivers::dshot::{self, LINE};
@@ -525,6 +530,9 @@ pub struct Stand {
     config_writes: Vec<Receiver<Written>>,
     /// `restart` answered, waiting for the recorder and the card's jobs.
     restart_pending: bool,
+    /// **The board's health** (health.rs): read once a second in [`Stand::pass`],
+    /// its last record the status line's end.
+    health: Health,
     /// The experiment: its draft and the `experiment` commands (sequencer.rs).
     /// The experiment's setup and run, on the heap: about 7.4 KB, which built on the main
     /// task's stack with the rest of the Stand overflowed its 16 KB at boot. `Box` puts the value
@@ -641,6 +649,9 @@ impl Stand {
             set_since_boot: Vec::new(),
             config_writes: Vec::new(),
             restart_pending: false,
+            // The chip's temperature sensor installed now, at boot, and read once, so that its
+            // settling never falls in a run (health.rs).
+            health: Health::start(),
             sequencer: Box::new(Sequencer::new()),
         }
     }
@@ -799,6 +810,13 @@ impl Stand {
             self.esc_bad_last_second = esc_bad.wrapping_sub(self.esc_bad_seen);
             self.esc_bad_seen = esc_bad;
             self.second_warnings(now);
+            // The board's health over the second: counters and a register read, a few
+            // microseconds, kept for the status line and given to the experiment's health.csv,
+            // which writes it with its other rows, never inside a window (journal.rs). Timed by
+            // its own read of the clock, not `now`: the load's second runs from one read of the
+            // idle task's counter to the next (health.rs).
+            let health = self.health.read();
+            self.sequencer.health(&health);
         }
 
         // The flags of this pass, into both lines' intervals.
@@ -1650,11 +1668,16 @@ impl Stand {
                 None,
             ),
         };
+        // **The board's health last**, after `flags` (protocol.md, "The board's
+        // health"): the last second's record, the experiment crate's print of it,
+        // the same values health.csv holds. A reader of the line before them takes
+        // fields by name, and reads it as before.
+        let health_fields = self.health.last().status_fields();
         lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
              state={} {experiment_fields} target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
              esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule={} \
-             watch_percent={} clients={} flags={}",
+             watch_percent={} clients={} flags={} {health_fields}",
             self.status_sequence,
             self.clock_text(now),
             Maybe(inputs.supply_mv.map(|millivolts| millivolts.round() as i64)),

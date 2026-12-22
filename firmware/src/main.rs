@@ -6,7 +6,8 @@
 //! What runs, and where (all of it on one core: see below):
 //! - **the main loop**, here: the console, the motor's states and limits, the
 //!   experiment ([`sequencer`]) and its journal's decisions ([`journal`]),
-//!   the lines, about once a millisecond ([`console::Stand::pass`]);
+//!   the lines, about once a millisecond ([`console::Stand::pass`]), and the
+//!   board's own health once a second ([`health`]);
 //! - **the bus's thread** ([`sensors`]), where it makes the internal I2C
 //!   bus: the INA226, the room's air and the probes of them and of the
 //!   AHT20;
@@ -59,6 +60,8 @@ mod display;
 mod dns;
 mod drivers;
 mod files;
+mod health;
+mod health_reading;
 mod journal;
 mod lines;
 mod motor;

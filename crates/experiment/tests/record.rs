@@ -4,7 +4,8 @@
 //! "The CSV files", "Other lines"): protocol.md's telemetry line word for word, the line and its
 //! telemetry.csv row carrying the same values, the header the line's keys, `-` an empty cell;
 //! points.csv's header in protocol.md's column order and its rows; index.csv; the `dwell` line;
-//! which line becomes which events.csv row; the status line's experiment fields.
+//! which line becomes which events.csv row; the status line's experiment fields; the board's
+//! health, the status line's last fields and its health.csv row, one record printed twice.
 //!
 //! **Means printed by window.rs's rule**: a mean prints to six significant digits by
 //! `window::six_significant_digits`, so the tests of a row or a line holding such a mean call it
@@ -13,9 +14,9 @@
 
 use experiment::window::six_significant_digits;
 use experiment::{
-    DwellLine, EventsRow, EventsRowKind, Excursions, ExperimentState, Flag, Flags, IndexRow, Leg,
-    Means, MotorState, Phase, Point, PointsRow, Position, RunStatus, Source, Telemetry, Window,
-    WindowKind,
+    DwellLine, EventsRow, EventsRowKind, Excursions, ExperimentState, Flag, Flags, HealthRow,
+    IndexRow, Leg, Means, MotorState, Phase, Point, PointsRow, Position, RunStatus, Source,
+    Telemetry, Window, WindowKind,
 };
 
 /// **One CSV row read back as a tool reads it** (RFC 4180): cells between commas, a quoted
@@ -984,11 +985,97 @@ fn the_status_lines_experiment_fields() {
     );
 }
 
+// --- the board's health ------------------------------------------------------------------------
+
+/// **protocol.md's health record**: the status line's example ends with these five fields.
+fn protocols_health() -> HealthRow {
+    HealthRow {
+        time_us: 296_750_112,
+        cpu_percent: Some(37.44),
+        internal_free_kb: Some(70),
+        internal_min_kb: Some(61),
+        psram_free_kb: Some(18_214),
+        chip_c: Some(45.26),
+    }
+}
+
+/// **health.csv's header and the status line's last fields name the same values**, in the same
+/// order, the line without the time it has of its own.
+#[test]
+fn the_health_header_and_the_status_lines_last_fields() {
+    assert_eq!(
+        HealthRow::csv_header(),
+        "time_us,cpu_percent,internal_free_kb,internal_min_kb,psram_free_kb,chip_c"
+    );
+    let line = format!("status {}", protocols_health().status_fields());
+    let (name, fields) = line_fields(&line);
+    assert_eq!(name, "status");
+    let mut keys = Vec::new();
+    for (key, _) in &fields {
+        keys.push(key.as_str());
+    }
+    assert_eq!(keys, HealthRow::COLUMNS[1..].to_vec());
+}
+
+/// **protocol.md's health values, word for word**: the load and the temperature to 0.1, the
+/// memory whole; the row the same values with the time first.
+#[test]
+fn the_health_fields_and_row_of_protocols_record() {
+    let health = protocols_health();
+    assert_eq!(
+        health.status_fields(),
+        "cpu_percent=37.4 internal_free_kb=70 internal_min_kb=61 psram_free_kb=18214 chip_c=45.3"
+    );
+    assert_eq!(health.csv_row(), "296750112,37.4,70,61,18214,45.3");
+    // The two prints carry the same values, cell by cell.
+    let cells = csv_cells(&health.csv_row());
+    let (_, fields) = line_fields(&format!("status {}", health.status_fields()));
+    for (index, (_, value)) in fields.iter().enumerate() {
+        assert_eq!(&cells[index + 1], value);
+    }
+}
+
+/// **Nothing read prints `-` in the line and an empty cell in the row**, never a zero; a value
+/// that is not a number, a defect upstream, prints as none.
+#[test]
+fn a_health_record_without_values_prints_dashes_and_empty_cells() {
+    let empty = HealthRow {
+        time_us: 1_000_000,
+        ..HealthRow::default()
+    };
+    assert_eq!(
+        empty.status_fields(),
+        "cpu_percent=- internal_free_kb=- internal_min_kb=- psram_free_kb=- chip_c=-"
+    );
+    assert_eq!(empty.csv_row(), "1000000,,,,,");
+    let broken = HealthRow {
+        cpu_percent: Some(f32::NAN),
+        chip_c: Some(f32::INFINITY),
+        ..protocols_health()
+    };
+    assert_eq!(broken.csv_row(), "296750112,,70,61,18214,");
+    // A load of 0 and of 100 print as numbers: 0 is a value here, not a missing one.
+    let ends = HealthRow {
+        cpu_percent: Some(0.0),
+        ..protocols_health()
+    };
+    assert_eq!(csv_cells(&ends.csv_row())[1], "0.0");
+    let full = HealthRow {
+        cpu_percent: Some(100.0),
+        ..protocols_health()
+    };
+    assert_eq!(csv_cells(&full.csv_row())[1], "100.0");
+}
+
 /// **record.rs's interface, held still** (tests/types.rs says how): the rows and lines, printed.
 /// A signature whose answer borrows from an argument is written with `for<'a>`.
 #[test]
 fn record_keeps_its_signatures() {
     use experiment::{DwellLine, EventsRow, IndexRow, PointsRow, RunStatus};
+    let _: [&str; 6] = HealthRow::COLUMNS;
+    let _: fn() -> String = HealthRow::csv_header;
+    let _: fn(&HealthRow) -> String = HealthRow::csv_row;
+    let _: fn(&HealthRow) -> String = HealthRow::status_fields;
     let _: [&str; 36] = PointsRow::COLUMNS;
     let _: fn() -> String = PointsRow::csv_header;
     let _: fn(&PointsRow) -> String = PointsRow::csv_row;

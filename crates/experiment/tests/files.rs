@@ -8,7 +8,7 @@
 
 use experiment::files::{self, LocalTime};
 use experiment::{
-    Clock, EventsRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
+    Clock, EventsRow, HealthRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
 };
 
 /// A dwell's window kind: `sweep`, `attempt`, `leg`, the point's place `index`.
@@ -369,11 +369,12 @@ fn listed_columns(readme: &str, heading: &str) -> Vec<String> {
 #[test]
 fn readme_lists_every_column_of_every_file_in_its_order() {
     let readme = files::readme("2026-12-06_1510_p08a", false);
-    let tables: [(&str, Vec<&str>); 4] = [
+    let tables: [(&str, Vec<&str>); 5] = [
         ("telemetry.csv:", Telemetry::KEYS.to_vec()),
         ("points.csv:", PointsRow::COLUMNS.to_vec()),
         ("index.csv:", IndexRow::COLUMNS.to_vec()),
         ("events.csv:", EventsRow::COLUMNS.to_vec()),
+        ("health.csv:", HealthRow::COLUMNS.to_vec()),
     ];
     for (heading, columns) in tables {
         assert_eq!(listed_columns(&readme, heading), columns, "{heading}");
@@ -400,6 +401,7 @@ fn readme_says_the_id_the_format_version_and_the_layout() {
         files::POINTS_CSV,
         files::INDEX_CSV,
         files::EVENTS_CSV,
+        files::HEALTH_CSV,
         audio.as_str(),
         vibration.as_str(),
         files::RESULTS_JSON,
@@ -588,7 +590,7 @@ fn an_experiment_id_is_a_date_a_time_and_a_name() {
 fn files_keep_their_signatures() {
     use experiment::files::{self, LocalTime};
     use experiment::{Clock, Position, WindowKind};
-    let _: [&str; 14] = [
+    let _: [&str; 15] = [
         files::FOLDER,
         files::RUNNING_MARKER,
         files::README_TXT,
@@ -597,6 +599,7 @@ fn files_keep_their_signatures() {
         files::TELEMETRY_CSV,
         files::POINTS_CSV,
         files::EVENTS_CSV,
+        files::HEALTH_CSV,
         files::RESULTS_JSON,
         files::AUDIO_FOLDER,
         files::VIBRATION_FOLDER,

@@ -8,7 +8,7 @@
 //! experiments/running.txt        the running experiment's id, removed at its end
 //! experiments/<id>/              <id> = <YYYY-MM-DD>_<HHMM>_<name>, or _dry_<name>
 //!   README.txt                   the layout, units and format version; a dry run says so first
-//!   index.csv  config.json  telemetry.csv  points.csv  events.csv
+//!   index.csv  config.json  telemetry.csv  points.csv  events.csv  health.csv
 //!   audio/sweep2_down_07_plane.wav       a dwell's, per microphone
 //!   audio/sweep2_retry1_down_07_plane.wav  its first retry's
 //!   audio/silence_bottom.wav             the silence's
@@ -32,7 +32,7 @@
 use crate::draft::is_name;
 use crate::plan::{AUDIO_BYTES_PER_SECOND, WAV_HEADER_BYTES};
 use crate::types::{
-    Clock, EventsRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
+    Clock, EventsRow, HealthRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
 };
 
 /// The experiments' folder, at the card's root.
@@ -50,6 +50,12 @@ pub const CONFIG_JSON: &str = "config.json";
 pub const TELEMETRY_CSV: &str = "telemetry.csv";
 pub const POINTS_CSV: &str = "points.csv";
 pub const EVENTS_CSV: &str = "events.csv";
+
+/// **The board's health once a second** (protocol.md, "The board's health"): its load, its free
+/// memory and the chip's temperature, a row a second from Start to the run's last rows. A folder
+/// begun before the firmware that writes it has none, and Retry by id of one begins it with its
+/// header at its first row.
+pub const HEALTH_CSV: &str = "health.csv";
 
 /// **The board's report** (protocol.md, "The report"): the run's summary and its dwells, made from
 /// points.csv, config.json and events.csv by results.rs, which the results page draws.
@@ -468,6 +474,11 @@ pub fn readme(id: &str, dry_run: bool) -> String {
             "commands with their clients, replies, stops, warnings, events and notes",
         ),
         (
+            HEALTH_CSV,
+            "the board's health once a second: its load, its free memory and the chip's \
+             temperature",
+        ),
+        (
             audio.as_str(),
             "one WAV file per dwell and microphone, and each silence's",
         ),
@@ -519,6 +530,13 @@ pub fn readme(id: &str, dry_run: bool) -> String {
          lines, whose content the other files hold, and the heartbeat command.",
         &EventsRow::COLUMNS,
         events_column,
+    );
+    columns(
+        &mut out,
+        "health.csv: one row a second from Start to the run's last rows, the board's health; the \
+         status line ends with the same values, under the same names.",
+        &HealthRow::COLUMNS,
+        health_column,
     );
     out
 }
@@ -803,6 +821,30 @@ fn events_column(name: &str) -> Option<&'static str> {
         }
         "kind" => "command, reply, boot, stop, warning, event, note, clock, client or card",
         "text" => "the line as it was, any passphrase hidden",
+        _ => return None,
+    };
+    Some(meaning)
+}
+
+/// **health.csv's columns** (protocol.md, "The board's health").
+fn health_column(name: &str) -> Option<&'static str> {
+    let meaning = match name {
+        "time_us" => "when the values were read: the moment the idle task's counter was read",
+        "cpu_percent" => {
+            "the share of the time since the reading before, a second, that the core did not \
+             spend in FreeRTOS's idle task, in percent, to 0.1; empty in the first second after \
+             boot, and for a second whose two readings disagree"
+        }
+        "internal_free_kb" => "the internal RAM free, in KB of 1,024 bytes",
+        "internal_min_kb" => {
+            "the least internal RAM free since boot, each internal heap's own low-water mark \
+             summed, which can be less than was ever free at one moment, in KB"
+        }
+        "psram_free_kb" => "the PSRAM free, in KB; empty without PSRAM",
+        "chip_c" => {
+            "the chip's own temperature sensor, in degrees Celsius, in the driver's whole-degree \
+             steps less its calibration's tenths, printed to 0.1; empty without the sensor"
+        }
         _ => return None,
     };
     Some(meaning)

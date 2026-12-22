@@ -114,7 +114,7 @@ use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
 use experiment::supply::{self, Second};
 use experiment::{
-    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Listened, Microphone, MotorSeen,
+    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, HealthRow, Kind, Leg, Listened, Microphone, MotorSeen,
     MotorState, Observed, Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord, RoomRead, RunParameters, RunStatus, Save, Setup,
     SpeedSample, Telemetry, WaitReason, WatchRule, Window,
 };
@@ -639,6 +639,12 @@ impl Sequencer {
     pub fn telemetry(&mut self, record: Telemetry) {
         self.journal.telemetry(&record);
         self.record = Some(record);
+    }
+
+    /// **The board's health, once a second** (health.rs): health.csv's row while a folder is open,
+    /// a dry run's too, from Start to the run's last rows. The step machine never reads it.
+    pub fn health(&mut self, row: &HealthRow) {
+        self.journal.health(row);
     }
 
     /// **An experiment the boot's recovery found interrupted**: the last experiment from now on.

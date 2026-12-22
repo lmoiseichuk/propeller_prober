@@ -186,7 +186,7 @@ settled points; this firmware does not work it out yet: the analyzer does
 | the speed above 105 % of `speed_cap_rpm` for 100 ms | `overspeed` | RPM |
 | the cell's net load ([The range rule](#the-range-rule)), lifting or pushing, above `force_limit_percent` of `cell_rating_g` in two samples running: 110 g on the cell either way with the defaults, 825 g with a 750 g cell | `force_limit` | g |
 | the throttle above zero and no good reply from the ESC for 100 ms (an unpowered ESC, a broken signal wire), or no INA226 result for 300 ms, about four, on which every voltage, current and power limit and the throttle ceiling depend | `esc_silent`, `ina226_silent` | ms |
-| the throttle above zero and every good reply from the ESC reporting zero speed, or none ([The ESC's speed and packet](#the-escs-speed-and-packet)), for 500 ms, and during a [spin-up](#states) for 2 s, as long as it waits, which from rest it ends first (after `throttle`, the 2 s count from that earlier rise, and this rule may end it, its value then 2,001 or more): a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears; or a spin-up that holds no speed in 2 s, a motor left in the ESC's open-loop start or one that never turned, its throttle stepped up twice | `no_rotation` | ms; for the spin-up, since it began |
+| the throttle above zero and every good reply from the ESC reporting zero speed, or none ([The ESC's speed and packet](#the-escs-speed-and-packet)), for 500 ms, but during a [spin-up](#states) for 6.6 s, its three attempts' 2 s and the two pauses between, so that the attempts, each counted from its own rise from zero throttle and none longer than 2.1 s, end first: a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears; or a spin-up whose three attempts all failed, each given up by the ESC or holding no speed in 2 s and none then -- a motor left in the ESC's open-loop start, one that never turned, a heavy propeller the ESC could not start -- each failure a `no_rotation` warning, and the stop followed by one that names the attempts' throttles | `no_rotation` | ms; for the spin-up, since its first attempt began |
 | the supply above `supply_max_mv`, or, while the throttle is above zero, below the floor: `supply_min_mv` less 0.54 Ω × the current ([The supply](#the-supply)) | `supply_high`, `supply_low` | mV |
 | the current above `current_max_ma` for 200 ms | `current_high` | mA |
 | the power at the ESC above `power_hard_limit_w` for 200 ms: the hard limit | `power_high` | W |
@@ -199,12 +199,14 @@ the motor every 22.5 ms, and its reply, the period of its last six steps, reads 
 0.16 s (computed), and below 917 electrical RPM, 153 RPM on the bench's motor, its sine start-up
 being off ([bring-up](bringup.md#the-escs-settings)). A motor that does turn in that open-loop
 start, slower than AM32 hears its back-EMF, reports its slow speed instead, about 1,000 to 1,500
-electrical RPM on the bench's motor, for 2.4 s at throttle 60 before AM32 gives up: the spin-up
-stops it first, at 2 s. With the motor alone and the standard propeller every start reported a
+electrical RPM on the bench's motor, for 2.4 s at throttle 60 before AM32 gives up: a spin-up's
+attempt ends first, at 2 s. With the motor alone and the standard propeller every start reported a
 speed within 50 ms; a printed propeller of 6 g, 110 mm across, started at 136 reported none for
 about its first 0.3 s, and twice in three starts a speed near 0.3 s and then zeros, which stopped
-the motor at 0.8 s while AM32 was still starting it. So during a spin-up the zeros are the spin-up's
-to judge: it steps its throttle on them, and gives up at its own 2 s.
+the motor at 0.8 s while AM32 was still starting it. Once AM32 has given a start up, drawing its
+idle current, a higher throttle with no zero between does not make it try again, and a zero does.
+So during a spin-up the zeros are the spin-up's to judge: they fail an attempt, which pauses at zero
+throttle and tries again a step higher, three attempts in all.
 
 ### The watch
 
@@ -749,7 +751,7 @@ with the values it started with; those marked *disarmed* change only while the E
 | `idle` | none | still; the ESC disarmed | `arm`: to `arming`; the state after every reset: the motor never turns without `arm`, then `speed` or `throttle` |
 | `arming` | zero throttle | still | after `arm_ms`: to `armed` if the ESC answered, else to `idle` with `esc_silent` |
 | `armed` | zero throttle | still or coasting | a target or throttle above zero: to `run`; `disarm`: to `idle`; a stop: to `stopped` |
-| `run` | the speed loop's throttle, from rest the spin-up's | turning | `speed rpm=0`: to `armed`; a stop: to `stopped` |
+| `run` | the speed loop's throttle; from rest the spin-up's, zero in its pauses | turning, or being started | `speed rpm=0`: to `armed`; a stop: to `stopped` |
 | `stopped` | zero throttle, so that the coast shows in the telemetry; none, the line held low, after `esc_runaway` | coasting, then still | `arm`: to `arming`, answered `inspection_needed` as [After a stop](#after-a-stop-or-a-reset) says; `disarm`: to `idle` |
 | any, while the supply reads below the floor ([The supply](#the-supply): the ESC unpowered, the board on USB alone) | none, the line held low, so that no current flows into the ESC's signal pad | still | |
 
@@ -758,40 +760,53 @@ the set point's ramp, and a throttle that moves through AM32's open-loop start l
 `speed` above zero from the open loop -- after arming, `speed rpm=0` or `throttle`, and so at each
 leg's first point and after a Retry -- with no speed reported, one below config.json's
 `motor.lowest_steady_rpm`, or one above `speed_cap_rpm` (a garbled reply), first aims at the lower
-of `motor.lowest_steady_rpm` and the target, and holds one throttle, `feed_forward` × that speed,
-rounded, at least 1 and at most `throttle_max`, in every pass until it steps (below): the throttle
-that turns the unloaded motor at about that speed, 136 at 9.13 V for a 2,900 kv motor whose lowest
-steady speed is 1,800 RPM. The set point reads 0 meanwhile. Once the latest reply, read at every
-pass of the main loop, about once a millisecond, has reported a speed in the band for 0.1 s -- from
-half the speed aimed at, but never below 3,000 electrical RPM ÷ `pole_pairs`, about twice the
-fastest AM32's open-loop start reported on the bench, to twice it -- the loop takes over with no
-bump: its set point the median of the last five replies, its integral the throttle held less
-`feed_forward` × that set point, then the ramp to the target. A reply out of the band, or a pass
-with none, starts the 0.1 s again. **Every reply zero, or none, for 0.5 s** -- since the spin-up's
-first throttle, its last reply above zero, or its last step -- **steps the throttle up by half the
-first throttle, twice at most**, more torque for a heavy propeller that AM32 has not yet caught:
-136, 204 and 252 at 9.13 V, 83, 125 and 166 at 15 V; never past 252, the throttle whose DShot value,
-299, is the last under the 300 at which AM32's stuck-rotor protection allows a start 10 blind steps
-instead of 100, and never past `throttle_max`. A reply above zero keeps the throttle, since one that
-moves while AM32 turns the motor can lose it; a step takes that risk where it cannot see it, as AM32
+of `motor.lowest_steady_rpm` and the target, and starts the motor in **up to three attempts, each
+from zero throttle** (after `throttle` the first too, the throttle zero for 0.3 s before it). An
+attempt holds one throttle in every pass, the first `feed_forward` × that speed, rounded, at least 1
+and at most `throttle_max`: the throttle that turns the unloaded motor at about that speed, 136 at
+9.13 V for a 2,900 kv motor whose lowest steady speed is 1,800 RPM. The set point reads 0 meanwhile.
+Once the latest reply, read at every pass of the main loop, about once a millisecond, has reported a
+speed in the band for 0.1 s -- from half the speed aimed at, but never below 3,000 electrical RPM ÷
+`pole_pairs`, about twice the fastest AM32's open-loop start reported on the bench, to twice it --
+the loop takes over with no bump: its set point the median of the last five replies, its integral
+the throttle held less `feed_forward` × that set point, then the ramp to the target. A reply out of
+the band, or a pass with none, starts the 0.1 s again. **An attempt has failed** when the ESC has
+given it up -- every reply zero, or none, for 0.25 s, counted from the later of the end of its first
+0.25 s and its last sign of turning, replies above zero 5 ms running, so that a single garbled reply
+keeps nothing alive -- or when it has held no speed in 2 s and holds none then, a hold under way at
+2 s getting its 0.1 s. Then **zero throttle for 0.3 s**, the ESC armed and its frames going on, the
+motor coasting, and the next attempt **half the first throttle higher**: 136, 204 and 252 at 9.13 V,
+83, 125 and 166 at 15 V; never past 252, the throttle whose DShot value, 299, is the last under the
+300 at which AM32's stuck-rotor protection allows a start 10 blind steps instead of 100, and never
+past `throttle_max`. Each failure is a `no_rotation` warning: `start attempt 1 of 3 at throttle 136
+failed after 0.55 s, its replies zero from 0.30 s on: zero throttle for 0.3 s, then attempt 2 at
+204`. **Each attempt starts from zero** because AM32 gives a failed start up, at its idle current,
+and tries again only after zero throttle: measured on a 6 g printed propeller, whose start at 136
+AM32 gave up after about 0.3 s, which 204 and 252 with no zero between did not revive, and which
+started at 200 from rest. A reply above zero keeps an attempt's throttle, since one that moves while
+AM32 turns the motor can lose it; a failure judged on zeros takes a risk it cannot see, as AM32
 replies zero below 153 RPM even while it turns the rotor. The hand-over then takes the throttle
 held, with no bump as before, and **for the next 1,000 zero crosses**, about 28 revolutions of a
 motor with 6 pole pairs, counted from the replies' speeds, each at most the set point, **the loop's
 throttle stays at 252 or below**, `throttle_limited` while that holds it: AM32 forgets its count of
 blind steps after 1,000 zero crosses, or after 100 while its input, the throttle + 47, is under 200;
-from an input of 300 it cuts the motor once that count has passed 10, and after a step the count may
-be 20 or more while the loop, its integral from the throttle held, would ask past 252 within a
-fraction of a second. A spin-up handed over above 252, below about 5 V, gets no such hold. A motor a
-step started may first turn faster than the speed aimed at, up to twice it unloaded: with a speed
-cap set just over a low target, an `overspeed` stop. No speed held within 2 s of the spin-up's first
-throttle: a `no_rotation` stop ([Limits](#limits)), whose 0.5 s of zeros waits for the spin-up
-meanwhile. A jammed propeller is so driven for 2 s, not 0.5 s: at 252 about 1.15 V on the motor at
-any supply, 1.7 to 2.9 A in its windings, 6 to 10 mN·m, about half of what a 6 g propeller needed at
-6,700 RPM, 3 to 5 J over the 2 s, and about 0.2 to 0.4 A from a 9 V supply (estimates, from the
-motor's 0.4 Ω at bring-up and the 0.66 Ω its 6,700 RPM point gives). A motor turning between its
-lowest steady speed and the speed cap is taken by the loop at its speed, with no spin-up. A new
-target during the spin-up changes the target alone. Every stop acts through the spin-up as through
-the loop, and a dry run's arming never reaches it.
+from an input of 300 it cuts the motor once that count has passed 10, and after a raised attempt the
+count may be 20 or more while the loop, its integral from the throttle held, would ask past 252
+within a fraction of a second. A spin-up handed over above 252, below about 5 V, gets no such hold.
+A motor a raised attempt started may first turn faster than the speed aimed at, up to twice it
+unloaded: with a speed cap set just over a low target, an `overspeed` stop. The third attempt
+failed: a `no_rotation` stop ([Limits](#limits)), its value the ms since the first attempt began,
+then a `no_rotation` warning that names the attempts, `start attempt 3 of 3 at throttle 252 failed
+after 0.50 s, its replies zero throughout: the motor did not start in 3 attempts, at throttle 136,
+204 and 252`; the rule of 0.5 s of zeros waits for the attempts meanwhile. A jammed propeller is so
+driven for 1.5 s, 0.5 s at each throttle, the stop 2.1 s after the first rise, where it once was for
+0.5 s: at 252 about 1.15 V on the motor at any supply, 1.7 to 2.9 A in its windings, 6 to 10 mN·m,
+about half of what a 6 g propeller needed at 6,700 RPM, 2 to 3 J over the 1.5 s, and about 0.2 to
+0.4 A from a 9 V supply (estimates, from the motor's 0.4 Ω at bring-up and the 0.66 Ω its 6,700 RPM
+point gives). A motor turning between its lowest steady speed and the speed cap is taken by the loop
+at its speed, with no spin-up. A new target during the spin-up changes the target alone. Every stop
+acts through the spin-up as through the loop, in an attempt or a pause, and a dry run's
+arming never reaches it.
 
 **A dry run's arming** ([The dry run](#the-dry-run)) goes through the same states, its throttle
 always 0: it never reaches `run`, and from its `arming` to its `disarm` no target or throttle above
@@ -853,5 +868,5 @@ low-voltage cutoff stay off ([bring-up](bringup.md#the-escs-settings)).
 | `event time_us=<n> kind=<kind> text=<words>` | the sequencer's progress: `start`, `silence` (each silence's window: `the silence, <dwell_s> s`, then `the silence after the sweeps, <dwell_s> s`), `sweep`, `point`, `turn`, `range` and `power` (the up leg turned by [the range or the power rule](#the-range-rule)), `zero_drift`, `stopped` (the run waits after a stop: its text the stopped page's sentence, the banner), `inspected`, `retry`, `done` (with each microphone's floor, [Steps](#steps), 6), `ended` (what ended it: End, a card that failed, the supply moving from its voltage, [The supply](#the-supply), or real runs off), `interrupted`; and `clock`, `client`, `card` (also at boot: how long the mount and the free-space scan took, and a save a power cut interrupted, finished; and after a card job that gave the card buffers its DMA cannot take, in the LP RAM or the TCM, which the SD driver copied through its own buffer, `probe card`'s own test buffers aside: how many, and where the first lay, `a buffer given to the card lay where its DMA cannot take it, at 0x<address>, in <memory>: copied through the SD driver's own buffer`), `report` (results.json written, at a run's end and on `report`: `<id>: results.json written, <n> dwells, in <ms> ms`; or not, `<id>: results.json not written (<code>): <why>`; either ending `; the card's thread kept <n> bytes of its stack; begun with <m> KB of internal RAM free, <d> KB of it DMA-capable, <k> KB in one piece`, the least of its stack that thread has had free since it started, and the internal RAM free as the report began, the part of it the DMA reaches and that part's largest piece, for bring-up; and at a run's end with less internal RAM free than a report may take, `<id>: results.json not written, <n> KB free: report id=<id> writes it later`, or with enough free but too little of it that the DMA reaches for the report's buffers, `<id>: results.json not written, <n> KB free, <d> KB of it DMA-capable, <k> KB in one piece: report id=<id> writes it later`, or with the buffers no longer to be had as the job began, `<id>: results.json not written (busy): <why>: report id=<id> writes it later`) |
 | `dwell sweep=<n> leg=<up\|down> point=<n> rpm=<n> thrust_g=<x> power_w=<x> sound_top_dba=<x> sound_plane_dba=<x> sound_bottom_dba=<x> flags=<words>` | when a dwell's analysis ends: what the run page draws as the sweep goes |
 | `stop time_us=<n> reason=<reason> value=<value>` | the board stopped the motor: [Limits](#limits) lists the reasons and values |
-| `warning time_us=<n> code=<code> text=<words>` | something is wrong, and the motor runs on: `hx711_late`; `i2c` (naming the device; a part that holds its bus low silences the rest of that bus, on the internal one the INA226, whose silence stops the motor (`ina226_silent`), so the board clocks a bus free, nine clocks on SCL, at boot and after this warning); `bad_replies` (over 10 % of the ESC's replies failed in the last second); `audio_overrun`; `microphone_silent` (a microphone read only zeros through the silence: unplugged, or its lead broken; the experiment goes on without it, its zeros kept out of the watch and the analysis); `pushing` (a dwell's mean thrust below zero by over 1 % of `cell_rating_g`, once a run: the propeller presses the motor down, turning the wrong way for its blades or mounted upside down; the run goes on, the force stop guarding the cell both ways); `room_changed` (a microphone's level in the silence after more than 3 dB from its level in the silence, each such microphone named with the change and both levels: equipment started or stopped nearby, and the room's floor, their energy mean, held at neither end; the silence after's row is flagged, and the run is done as usual); `wake_silent` (the SDP810 not answering at boot, or no good read for 1 s although its stream was restarted: the experiment goes on without the wake's pressure, which no limit or rule of the watch reads); `wake_full_scale` (a read beyond the SDP810's ±500 Pa, its output railing at about ±546 Pa: that window's mean is then a bound); `vibration_silent` (the vibration sensor not answering at boot or Start, or its counter still for 100 ms: the experiment runs on without vibration, which no limit or rule of the watch reads); `vibration_full_scale` (a sample at ±16 g: that window's RMS is a bound); `esc_telemetry_silent` (no good telemetry packet for 1 s while frames go to the ESC: its telemetry lead or that lead's return; the experiment runs on without the ESC's temperature, which no limit or rule of the watch reads); `room_silent` (the BMP280 or the SHT45 not answering, or another chip at the BMP280's address, its chip id named: the experiment runs on, the density then from what answers, with a typed temperature or standard pressure in place of the one missing); `link_full` (naming the client); `esc_runaway` (no slowing 0.5 s after a stop: the frames stopped; unplug the charger); `supply` (the voltage held at rest moved more than 10 % from the one before); `config` (the device's config.json unreadable: the built-in defaults in use; a kept parameter in it refused; or a member the board reads itself that it cannot take, `microphone_buses`, `calibration.microphone_offsets_db`, `stand.vibration_axes` or `calibration.room_temperature_offset_c`, named with why and with what is used instead); `card` (a write failed, the card is full, or a recording's files were not written in 15 s, its thread stuck: the experiment ends after the dwell, the motor coming down to the start before its zero throttle, as at a leg's end, [A stop](#a-stop); when a transfer to the card failed in the job, the text ends with the first one, `; the card's first failed transfer: <command>, <n> bytes from 0x<address>, in <memory>: <ESP-IDF's error>`, `into` for `from` in a read's, and `, which the cache sync refuses` before the error when ESP-IDF's cache sync could not take its buffer); `card_slow` (a write over 500 ms); `journal_full` (rows an experiment's telemetry.csv or events.csv could not keep, their PSRAM block or channel full, with how many: the gap shows in `sequence`); `card_low` (under 1 GB free); `wifi` (the Wi-Fi did not start: USB only; or a part of it did not start, or stopped, named in the text -- the web server, the telnet console, the captive portal's DNS responder -- the access point running on); and at boot, a part of the board that did not start: `nvs`, `boot` (the peripherals), `dshot` (the DShot line or its thread: no frames at all), `esc_telemetry` (UART1), `display` (also a panel that reset itself and was set up again, or bands of a picture not sent, tried again with the next), `card` (its thread did not start), `microphone` (an I2S bus that did not start, or a recording given up on that came back late), `chip_temperature` (the chip's temperature sensor: `chip_c` stays empty, [The board's health](#the-boards-health)) |
+| `warning time_us=<n> code=<code> text=<words>` | something is wrong, and the motor runs on: `hx711_late`; `i2c` (naming the device; a part that holds its bus low silences the rest of that bus, on the internal one the INA226, whose silence stops the motor (`ina226_silent`), so the board clocks a bus free, nine clocks on SCL, at boot and after this warning); `bad_replies` (over 10 % of the ESC's replies failed in the last second); `no_rotation` (a [spin-up](#states)'s start attempt failed, given up by the ESC or holding no speed in 2 s: zero throttle for 0.3 s, then the next attempt, a step higher; after the third, following its `no_rotation` stop, the attempts' throttles named); `audio_overrun`; `microphone_silent` (a microphone read only zeros through the silence: unplugged, or its lead broken; the experiment goes on without it, its zeros kept out of the watch and the analysis); `pushing` (a dwell's mean thrust below zero by over 1 % of `cell_rating_g`, once a run: the propeller presses the motor down, turning the wrong way for its blades or mounted upside down; the run goes on, the force stop guarding the cell both ways); `room_changed` (a microphone's level in the silence after more than 3 dB from its level in the silence, each such microphone named with the change and both levels: equipment started or stopped nearby, and the room's floor, their energy mean, held at neither end; the silence after's row is flagged, and the run is done as usual); `wake_silent` (the SDP810 not answering at boot, or no good read for 1 s although its stream was restarted: the experiment goes on without the wake's pressure, which no limit or rule of the watch reads); `wake_full_scale` (a read beyond the SDP810's ±500 Pa, its output railing at about ±546 Pa: that window's mean is then a bound); `vibration_silent` (the vibration sensor not answering at boot or Start, or its counter still for 100 ms: the experiment runs on without vibration, which no limit or rule of the watch reads); `vibration_full_scale` (a sample at ±16 g: that window's RMS is a bound); `esc_telemetry_silent` (no good telemetry packet for 1 s while frames go to the ESC: its telemetry lead or that lead's return; the experiment runs on without the ESC's temperature, which no limit or rule of the watch reads); `room_silent` (the BMP280 or the SHT45 not answering, or another chip at the BMP280's address, its chip id named: the experiment runs on, the density then from what answers, with a typed temperature or standard pressure in place of the one missing); `link_full` (naming the client); `esc_runaway` (no slowing 0.5 s after a stop: the frames stopped; unplug the charger); `supply` (the voltage held at rest moved more than 10 % from the one before); `config` (the device's config.json unreadable: the built-in defaults in use; a kept parameter in it refused; or a member the board reads itself that it cannot take, `microphone_buses`, `calibration.microphone_offsets_db`, `stand.vibration_axes` or `calibration.room_temperature_offset_c`, named with why and with what is used instead); `card` (a write failed, the card is full, or a recording's files were not written in 15 s, its thread stuck: the experiment ends after the dwell, the motor coming down to the start before its zero throttle, as at a leg's end, [A stop](#a-stop); when a transfer to the card failed in the job, the text ends with the first one, `; the card's first failed transfer: <command>, <n> bytes from 0x<address>, in <memory>: <ESP-IDF's error>`, `into` for `from` in a read's, and `, which the cache sync refuses` before the error when ESP-IDF's cache sync could not take its buffer); `card_slow` (a write over 500 ms); `journal_full` (rows an experiment's telemetry.csv or events.csv could not keep, their PSRAM block or channel full, with how many: the gap shows in `sequence`); `card_low` (under 1 GB free); `wifi` (the Wi-Fi did not start: USB only; or a part of it did not start, or stopped, named in the text -- the web server, the telnet console, the captive portal's DNS responder -- the access point running on); and at boot, a part of the board that did not start: `nvs`, `boot` (the peripherals), `dshot` (the DShot line or its thread: no frames at all), `esc_telemetry` (UART1), `display` (also a panel that reset itself and was set up again, or bands of a picture not sent, tried again with the next), `card` (its thread did not start), `microphone` (an I2S bus that did not start, or a recording given up on that came back late), `chip_temperature` (the chip's temperature sensor: `chip_c` stays empty, [The board's health](#the-boards-health)) |
 | `item`, `check`, `file_data`, `file_end` | in answer to the command that asked, to that client only ([Commands](#commands)) |

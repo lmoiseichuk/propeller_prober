@@ -8,14 +8,21 @@
 //! `telemetry` lines the bench printed, a 50 ms mean each, from the pass the throttle rose: the
 //! loop's failed start from rest, and AM32's starts at manual throttles 60, 100 and 140. The
 //! spin-up holds one throttle while AM32 is in its open-loop start, never the loop's climb; it
-//! hands over at the speed held, with no bump; it gives up at 2 s; a reply of no speed, none at
-//! all, or AM32's open-loop speed is never taken for a start; and the loop then ramps and
-//! regulates as it always did. A heavy propeller's starts, a printed toroid of 6 g on the same
-//! bench, add the zeros: every reply zero for 0.5 s steps the spin-up's throttle, twice at most
-//! and never past 252, and motor.rs's zero-reply rule, modelled here in motor.rs's order of a
-//! pass, leaves those zeros to the spin-up and its 2 s.
+//! hands over at the speed held, with no bump; a reply of no speed, none at all, or AM32's
+//! open-loop speed is never taken for a start; and the loop then ramps and regulates as it always
+//! did. A heavy propeller's starts, a printed toroid of 6 g on the same bench, add the ladder: AM32
+//! gives a failed start up and tries again only after zero throttle, so an attempt judged failed --
+//! its replies zero for 0.25 s after its first 0.25 s and since its last sign of turning, or no
+//! speed held in 2 s and none holding then -- is followed by 0.3 s at zero throttle and the next, a
+//! step higher, three in all and never past 252, then the stop with words that name them; after
+//! `throttle`, 0.3 s at zero comes before the first attempt too. The toroid's own traces are
+//! replayed through a model of AM32 that plays a start at each rise from zero, and motor.rs's
+//! zero-reply rule and its limits, modelled here in motor.rs's order of a pass, leave the attempts'
+//! zeros to the ladder and act in any attempt or pause.
 
-use experiment::speed_loop::{self, LoopParameters, SpeedLoop, Step};
+use experiment::speed_loop::{
+    self, FailedAttempt, Failure, LoopParameters, SpeedLoop, Step, ATTEMPTS,
+};
 
 /// The motor's lowest steady speed, config.json's `motor.lowest_steady_rpm` on the bench.
 const LOWEST_STEADY_RPM: f32 = 1_800.0;
@@ -62,6 +69,7 @@ fn bench() -> LoopParameters {
 fn from_rest(target_rpm: f32) -> SpeedLoop {
     SpeedLoop::from_open_loop(
         Some(0.0),
+        0,
         target_rpm,
         LOWEST_STEADY_RPM,
         POLE_PAIRS,
@@ -98,6 +106,26 @@ const THROTTLE_60: [u32; 52] = [
     1_300, 1_302, 1_302, 1_287, 1_247, 1_290, 1_303, 1_265, 1_243, 1_292, 1_302, 1_258, 1_268,
     1_298, 1_303, 1_295, 1_229, 1_265, 1_229, 1_431, 1_347, 1_277, 1_246, 1_260, 1_261, 1_296,
     1_302, 1_302, 1_302, 1_303, 1_305, 1_305, 1_304, 1_271, 1_291, 0, 0, 0, 0,
+];
+
+/// **The toroid at manual throttle 136 from rest**: AM32 turned it for about 0.25 s, near 1,300
+/// electrical RPM and 113 mA, then gave the start up with 136 still held -- the line of 418 half
+/// way -- and replied zero at the ESC's idle current, 24 mA.
+const TOROID_136: [u32; 12] = [2_618, 1_086, 1_240, 1_295, 1_307, 418, 0, 0, 0, 0, 0, 0];
+
+/// **The toroid at 136 again, after 2 s at zero throttle**: AM32 tried again, 0.35 s of replies
+/// above zero -- a garbled line among them, 59,267, and one in the band, 9,700 -- and gave up
+/// again.
+const TOROID_136_AGAIN: [u32; 12] = [553, 1_042, 59_267, 9_700, 968, 1_027, 981, 0, 0, 0, 0, 0];
+
+/// **The toroid at manual throttle 200 from rest, a start**: AM32's open loop for about 0.7 s,
+/// scattered replies -- a garbled line, 133,873, and two single lines in the band, 12,147 and
+/// 8,259 -- then a clean climb, in the band from 1.35 s.
+const TOROID_200: [u32; 40] = [
+    1_544, 3_481, 1_198, 12_147, 133_873, 1_364, 1_635, 1_471, 1_272, 975, 5_210, 8_259, 1_307,
+    2_502, 2_155, 1_911, 2_044, 2_288, 2_323, 2_449, 2_698, 2_976, 3_376, 3_688, 4_138, 4_596,
+    5_142, 5_536, 6_090, 6_599, 7_057, 7_509, 7_907, 8_238, 8_557, 8_858, 9_059, 9_285, 9_468,
+    9_627,
 ];
 
 /// **The speed in RPM at a moment of a trace**: its line's electrical RPM, held for the line's
@@ -178,19 +206,52 @@ fn throttle_of(step: Step) -> u16 {
     }
 }
 
-/// The module's numbers.
+/// **The throttle a pass sends**: a throttle as it is; a failed attempt's zero, which its pause
+/// then holds; and the zero of the stop that a give-up is. `Keep` comes only after a hand-over,
+/// with no fresh reply, and a test that meets it here fails.
+fn sent(step: Step) -> u16 {
+    match step {
+        Step::Throttle { throttle, .. } => throttle,
+        Step::AttemptFailed { .. } | Step::GiveUp { .. } => 0,
+        Step::Keep => panic!("no throttle kept in a spin-up"),
+    }
+}
+
+/// **The failed attempts of a run of passes**, in order, each with the pass that judged it.
+fn failures(passes: &[Pass]) -> Vec<(i64, FailedAttempt)> {
+    let mut failed = Vec::new();
+    for pass in passes {
+        match pass.step {
+            Step::AttemptFailed {
+                failed: attempt, ..
+            }
+            | Step::GiveUp {
+                failed: attempt, ..
+            } => failed.push((pass.time_us, attempt)),
+            _ => {}
+        }
+    }
+    failed
+}
+
+/// The module's numbers; the ladder at its longest, three attempts of 2 s and two pauses, 6.6 s.
 #[test]
 fn the_numbers_are_the_modules() {
     assert_eq!(speed_loop::FLOOR_SHARE, 0.5);
     assert_eq!(speed_loop::FLOOR_ELECTRICAL_RPM, 3_000.0);
     assert_eq!(speed_loop::CEILING_SHARE, 2.0);
     assert_eq!(speed_loop::HOLD_US, 100_000);
-    assert_eq!(speed_loop::TIMEOUT_US, 2_000_000);
     assert_eq!(speed_loop::MEDIAN_OF, 5);
     assert_eq!(speed_loop::STILL_LIMIT_MS, 500);
-    assert_eq!(speed_loop::STILL_US, 500_000);
     assert_eq!(speed_loop::STEP_SHARE, 0.5);
     assert_eq!(speed_loop::MAX_STEPS, 2);
+    assert_eq!(ATTEMPTS, 3);
+    assert_eq!(speed_loop::ATTEMPT_GRACE_US, 250_000);
+    assert_eq!(speed_loop::GIVEN_UP_US, 250_000);
+    assert_eq!(speed_loop::TURNING_RUN_US, 5_000);
+    assert_eq!(speed_loop::ATTEMPT_US, 2_000_000);
+    assert_eq!(speed_loop::PAUSE_US, 300_000);
+    assert_eq!(speed_loop::LADDER_US, 6_600_000);
     assert_eq!(speed_loop::STEP_CEILING_THROTTLE, 252);
     assert_eq!(speed_loop::CLEARING_CROSSES, 1_000.0);
     assert_eq!(speed_loop::CROSSES_PER_ELECTRICAL_TURN, 6.0);
@@ -206,20 +267,49 @@ fn the_interface() {
     let _: fn(f32, f32, f32) -> bool = speed_loop::integrates;
     let _: fn(&SpeedLoop, u32) -> bool = SpeedLoop::still_too_long;
     let _: fn(u16, u32, u32) -> u16 = speed_loop::spin_up_throttle;
+    let _: fn(FailedAttempt, u16) -> String = speed_loop::attempt_failed_words;
+    let _: fn(FailedAttempt, [u16; ATTEMPTS]) -> String = speed_loop::gave_up_words;
     let _: fn() -> SpeedLoop = SpeedLoop::off;
-    let _: fn(Option<f32>, f32, f32, u32, u32) -> SpeedLoop = SpeedLoop::from_open_loop;
+    let _: fn(Option<f32>, u16, f32, f32, u32, u32) -> SpeedLoop = SpeedLoop::from_open_loop;
     let _: fn(&SpeedLoop) -> f32 = SpeedLoop::set_point_rpm;
     let _: fn(&SpeedLoop) -> bool = SpeedLoop::spinning_up;
     let _: fn(&mut SpeedLoop, i64, Option<f32>, f32, f32, &LoopParameters) -> Step =
         SpeedLoop::pass;
+    let failed = FailedAttempt {
+        attempt: 1,
+        throttle: 136,
+        ran_us: 500_000,
+        turned_us: None,
+        why: Failure::GivenUp,
+    };
+    let _: (usize, u16, i64, Option<i64>, Failure) = (
+        failed.attempt,
+        failed.throttle,
+        failed.ran_us,
+        failed.turned_us,
+        failed.why,
+    );
     match Step::Keep {
         Step::Throttle { throttle, limited } => {
             let _: (u16, bool) = (throttle, limited);
         }
         Step::Keep => {}
-        Step::GiveUp { waited_ms } => {
-            let _: i64 = waited_ms;
+        Step::AttemptFailed {
+            failed,
+            next_throttle,
+        } => {
+            let _: (FailedAttempt, u16) = (failed, next_throttle);
         }
+        Step::GiveUp {
+            waited_ms,
+            failed,
+            throttles,
+        } => {
+            let _: (i64, FailedAttempt, [u16; ATTEMPTS]) = (waited_ms, failed, throttles);
+        }
+    }
+    match Failure::GivenUp {
+        Failure::GivenUp | Failure::NotHeld => {}
     }
     let off = SpeedLoop::off();
     assert_eq!(off.set_point_rpm(), 0.0);
@@ -259,8 +349,14 @@ fn the_start_throttle_is_feed_forward_times_the_lowest_steady_speed() {
 /// where 113 turns the motor, hands over.
 #[test]
 fn the_spin_up_aims_no_higher_than_the_target() {
-    let mut mistyped =
-        SpeedLoop::from_open_loop(Some(0.0), TARGET_RPM, 18_000.0, POLE_PAIRS, SPEED_CAP_RPM);
+    let mut mistyped = SpeedLoop::from_open_loop(
+        Some(0.0),
+        0,
+        TARGET_RPM,
+        18_000.0,
+        POLE_PAIRS,
+        SPEED_CAP_RPM,
+    );
     assert_eq!(
         throttle_of(mistyped.pass(0, Some(0.0), PASS_S, TARGET_RPM, &bench())),
         226
@@ -374,6 +470,7 @@ fn a_spin_up_is_needed_below_the_lowest_steady_speed_and_above_the_cap() {
 
     let turning = SpeedLoop::from_open_loop(
         Some(3_000.0),
+        0,
         6_000.0,
         LOWEST_STEADY_RPM,
         POLE_PAIRS,
@@ -383,6 +480,7 @@ fn a_spin_up_is_needed_below_the_lowest_steady_speed_and_above_the_cap() {
     assert_eq!(turning.set_point_rpm(), 3_000.0);
     let garbled = SpeedLoop::from_open_loop(
         Some(5_000_000.0),
+        0,
         6_000.0,
         LOWEST_STEADY_RPM,
         POLE_PAIRS,
@@ -390,45 +488,74 @@ fn a_spin_up_is_needed_below_the_lowest_steady_speed_and_above_the_cap() {
     );
     assert!(garbled.spinning_up());
     assert_eq!(garbled.set_point_rpm(), 0.0);
-    let unknown =
-        SpeedLoop::from_open_loop(None, 6_000.0, LOWEST_STEADY_RPM, POLE_PAIRS, SPEED_CAP_RPM);
+    let unknown = SpeedLoop::from_open_loop(
+        None,
+        0,
+        6_000.0,
+        LOWEST_STEADY_RPM,
+        POLE_PAIRS,
+        SPEED_CAP_RPM,
+    );
     assert!(unknown.spinning_up());
 }
 
 /// **The failing ramp cannot happen**: through the loop's failed start -- AM32's open loop at
 /// 1,000 to 1,500 electrical RPM, the motor lost, its last reply above zero at 399 ms, then zeros
-/// -- the spin-up sends 136 while AM32 reports a speed and for 0.5 s of zeros after, where the
-/// loop climbed 1, 14, 32 ... 161 and wound up to 572; then its two steps, 204 at 899 ms and 252
-/// at 1,399 ms, and nothing else; the set point stays 0, no motor still in AM32's open loop is
-/// handed to the loop, and the timeout ends it at 2 s.
+/// -- the spin-up sends 136 while AM32 reports a speed and for 0.25 s of zeros after, where the
+/// loop climbed 1, 14, 32 ... 161 and wound up to 572; the attempt fails at 649 ms, and the trace's
+/// zeros, replayed by the time alone, fail the next two at 204 and 252 after 0.5 s each, with
+/// 0.3 s at zero throttle before each; nothing else is sent, the set point stays 0, no motor still
+/// in AM32's open loop is handed to the loop, and the ladder gives up at 2,249 ms.
 #[test]
 fn the_failing_ramp_cannot_happen() {
     let mut speed_loop = from_rest(TARGET_RPM);
-    let passes = run(&mut speed_loop, TARGET_RPM, 3_000_000, |time_us| {
+    let passes = run(&mut speed_loop, TARGET_RPM, 10_000_000, |time_us| {
         Some(trace_rpm(&FAILED_START, time_us))
     });
-    assert_eq!(passes.len(), 2_001);
-    for pass in &passes[..2_000] {
+    assert_eq!(passes.len(), 2_250);
+    for pass in &passes {
         let throttle = match pass.time_us {
-            0..=898_999 => 136,
-            899_000..=1_398_999 => 204,
-            _ => 252,
+            0..=648_999 => 136,
+            949_000..=1_448_999 => 204,
+            1_749_000..=2_248_999 => 252,
+            _ => 0,
         };
-        assert_eq!(
-            pass.step,
-            Step::Throttle {
-                throttle,
-                limited: false
-            },
-            "at {} us",
-            pass.time_us
-        );
+        assert_eq!(sent(pass.step), throttle, "at {} us", pass.time_us);
         assert_eq!(pass.set_point_rpm, 0.0);
         assert!(pass.spinning_up);
     }
-    let last = passes[2_000];
-    assert_eq!(last.time_us, 2_000_000);
-    assert_eq!(last.step, Step::GiveUp { waited_ms: 2_000 });
+    let mut judged = Vec::new();
+    for (time_us, failed) in failures(&passes) {
+        judged.push((
+            time_us,
+            failed.attempt,
+            failed.throttle,
+            failed.ran_us,
+            failed.turned_us,
+        ));
+    }
+    assert_eq!(
+        judged,
+        vec![
+            (649_000, 1, 136, 649_000, Some(399_000)),
+            (1_449_000, 2, 204, 500_000, None),
+            (2_249_000, 3, 252, 500_000, None),
+        ]
+    );
+    assert_eq!(
+        passes[2_249].step,
+        Step::GiveUp {
+            waited_ms: 2_249,
+            failed: FailedAttempt {
+                attempt: 3,
+                throttle: 252,
+                ran_us: 500_000,
+                turned_us: None,
+                why: Failure::GivenUp,
+            },
+            throttles: [136, 204, 252],
+        }
+    );
 }
 
 /// **The good manual start, reproduced, with no bump**: the speeds manual throttle 140 gave from
@@ -527,96 +654,162 @@ fn the_slowest_start_seen_hands_over_inside_the_timeout() {
     assert_eq!(handed.set_point_rpm, 5_600.0 / POLE_PAIRS as f32);
 }
 
-/// **The timeout**: the speeds manual throttle 60 gave, AM32's open loop at about 1,300
-/// electrical RPM for 2.45 s, below the band all along. The spin-up holds its throttle to 1.999 s
-/// and gives up at 2 s, before AM32 gives up its own open loop, its value the 2,000 ms waited.
-/// Every reply reads a speed, so it never steps: a throttle that moves while AM32 turns the
-/// motor in its open loop can lose it.
+/// **An attempt left in AM32's open loop fails at 2 s**: the speeds manual throttle 60 gave, AM32's
+/// open loop at about 1,300 electrical RPM for 2.45 s, below the band all along. The attempt holds
+/// 136 to 1.999 s -- every reply reads a speed, a sign of turning, so it is never taken for a
+/// start given up, and its throttle never moves while AM32 turns the motor -- and fails at 2 s, no
+/// speed held, before AM32 gives up its own open loop. Replayed at every start, as AM32 would if
+/// each attempt left it in its open loop, the ladder runs to its longest, three attempts of 2 s
+/// and two pauses, and gives up at 6.6 s, its value the 6,600 ms waited.
 #[test]
-fn a_motor_left_in_am32_s_open_loop_times_out_at_2_s() {
+fn an_attempt_left_in_am32_s_open_loop_fails_at_2_s() {
     let mut speed_loop = from_rest(TARGET_RPM);
-    let passes = run(&mut speed_loop, TARGET_RPM, 3_000_000, |time_us| {
+    let passes = run(&mut speed_loop, TARGET_RPM, 2_000_000, |time_us| {
         Some(trace_rpm(&THROTTLE_60, time_us))
     });
-    assert_eq!(spinning(&passes).len(), 2_001);
     for pass in &passes[..2_000] {
         assert_eq!(throttle_of(pass.step), 136, "at {} us", pass.time_us);
     }
-    let last = passes[passes.len() - 1];
-    assert_eq!(last.time_us, 2_000_000);
-    assert_eq!(last.step, Step::GiveUp { waited_ms: 2_000 });
+    assert_eq!(
+        passes[2_000].step,
+        Step::AttemptFailed {
+            failed: FailedAttempt {
+                attempt: 1,
+                throttle: 136,
+                ran_us: 2_000_000,
+                turned_us: Some(2_000_000),
+                why: Failure::NotHeld,
+            },
+            next_throttle: 204,
+        }
+    );
+
+    let mut am32 = Am32::new(vec![trace(&THROTTLE_60)]);
+    let (ending, passes, _) = start_under_motor_rules(&mut am32, rules());
+    assert_eq!(
+        ending,
+        Ending::GaveUp {
+            at_us: 6_600_000,
+            waited_ms: 6_600
+        }
+    );
+    assert_eq!(
+        6_600_000,
+        speed_loop::LADDER_US,
+        "the longest ladder is LADDER_US"
+    );
+    let mut judged = Vec::new();
+    for (time_us, failed) in failures(&passes) {
+        judged.push((time_us, failed.throttle, failed.why));
+    }
+    assert_eq!(
+        judged,
+        vec![
+            (2_000_000, 136, Failure::NotHeld),
+            (4_300_000, 204, Failure::NotHeld),
+            (6_600_000, 252, Failure::NotHeld),
+        ]
+    );
 }
 
 /// **AM32's open loop is never a start, whatever the lowest steady speed**: the band's floor is
 /// never below 3,000 electrical RPM, 500 RPM at 6 pole pairs, so with a lowest steady speed of
 /// 300 or 400 RPM -- in the member's range -- manual throttle 60's open loop, 200 to 240 RPM,
-/// still times out at 2 s; at the bench's 1,800 the floor is half of it, 900 RPM.
+/// replayed at every start, is never handed over, and every attempt fails at 2 s; at the bench's
+/// 1,800 the floor is half of it, 900 RPM.
 #[test]
 fn am32_s_open_loop_is_never_a_start_whatever_the_lowest_steady_speed() {
     assert_eq!(speed_loop::band(300.0, POLE_PAIRS), (500.0, 600.0));
     assert_eq!(speed_loop::band(400.0, POLE_PAIRS), (500.0, 800.0));
     assert_eq!(speed_loop::band(1_800.0, POLE_PAIRS), (900.0, 3_600.0));
     for lowest_steady_rpm in [300.0, 400.0] {
-        let mut speed_loop = SpeedLoop::from_open_loop(
+        let speed_loop = SpeedLoop::from_open_loop(
             Some(0.0),
+            0,
             TARGET_RPM,
             lowest_steady_rpm,
             POLE_PAIRS,
             SPEED_CAP_RPM,
         );
-        let passes = run(&mut speed_loop, TARGET_RPM, 3_000_000, |time_us| {
-            Some(trace_rpm(&THROTTLE_60, time_us))
-        });
-        assert!(hand_over(&passes).is_none(), "at {lowest_steady_rpm} RPM");
-        let last = passes[passes.len() - 1];
+        let mut am32 = Am32::new(vec![trace(&THROTTLE_60)]);
+        let (ending, _, _) = under_motor_rules(speed_loop, TARGET_RPM, &mut am32, rules());
         assert_eq!(
-            (last.time_us, last.step),
-            (2_000_000, Step::GiveUp { waited_ms: 2_000 }),
+            ending,
+            Ending::GaveUp {
+                at_us: 6_600_000,
+                waited_ms: 6_600
+            },
             "at {lowest_steady_rpm} RPM"
         );
     }
 }
 
-/// **The timeout and the steps count from the spin-up's first pass**, not from any clock before
-/// it: a spin-up that begins at 5 s, every reply zero, steps at 5.5 s and 6 s and gives up at 7 s.
+/// **The ladder counts from the spin-up's first pass**, not from any clock before it: a spin-up
+/// that begins at 5 s, every reply zero, sends 136 to 5.499 s, fails at 5.5 s, sends 0 to
+/// 5.799 s, 204 from 5.8 s, fails at 6.3 s, 252 from 6.6 s, and gives up at 7.1 s, 2,100 ms after
+/// it began.
 #[test]
-fn the_timeout_counts_from_the_first_pass() {
+fn the_ladder_counts_from_the_first_pass() {
     let mut speed_loop = from_rest(TARGET_RPM);
     let mut pass = |time_us| speed_loop.pass(time_us, Some(0.0), PASS_S, TARGET_RPM, &bench());
     assert_eq!(throttle_of(pass(5_000_000)), 136);
     assert_eq!(throttle_of(pass(5_499_000)), 136);
-    assert_eq!(throttle_of(pass(5_500_000)), 204);
-    assert_eq!(throttle_of(pass(5_999_000)), 204);
-    assert_eq!(throttle_of(pass(6_000_000)), 252);
-    assert_eq!(throttle_of(pass(6_999_000)), 252);
-    assert_eq!(pass(7_000_000), Step::GiveUp { waited_ms: 2_000 });
+    assert!(matches!(pass(5_500_000), Step::AttemptFailed { .. }));
+    assert_eq!(throttle_of(pass(5_799_000)), 0);
+    assert_eq!(throttle_of(pass(5_800_000)), 204);
+    assert_eq!(throttle_of(pass(6_299_000)), 204);
+    assert!(matches!(pass(6_300_000), Step::AttemptFailed { .. }));
+    assert_eq!(throttle_of(pass(6_599_000)), 0);
+    assert_eq!(throttle_of(pass(6_600_000)), 252);
+    assert_eq!(throttle_of(pass(7_099_000)), 252);
+    match pass(7_100_000) {
+        Step::GiveUp { waited_ms, .. } => assert_eq!(waited_ms, 2_100),
+        other => panic!("not a give-up: {other:?}"),
+    }
 }
 
 /// **No rotation**: every reply reads zero -- a phase lead open, a jammed propeller. The spin-up
-/// never hands over: 136 for 0.5 s, 204 for 0.5 s, 252 for 1 s, never more, and it gives up at
-/// 2 s, `no_rotation`, before motor.rs's zero-reply rule, whose limit during a spin-up is the
-/// same 2 s, counted from the same first pass, and passed only after it.
+/// never hands over: 136 for 0.5 s, zero throttle for 0.3 s, 204 for 0.5 s, zero for 0.3 s, 252
+/// for 0.5 s, never more, and it gives up 2.1 s after it began, `no_rotation`, with words that
+/// name the three throttles; motor.rs's zero-reply rule, which waits the whole ladder during a
+/// spin-up, never acts first.
 #[test]
 fn no_rotation_is_never_a_start() {
     let mut speed_loop = from_rest(TARGET_RPM);
-    let passes = run(&mut speed_loop, TARGET_RPM, 3_000_000, |_| Some(0.0));
-    assert_eq!(passes.len(), 2_001);
-    for pass in &passes[..2_000] {
+    let passes = run(&mut speed_loop, TARGET_RPM, 10_000_000, |_| Some(0.0));
+    assert_eq!(passes.len(), 2_101);
+    for pass in &passes {
         assert!(pass.spinning_up);
         let throttle = match pass.time_us {
             0..=499_999 => 136,
-            500_000..=999_999 => 204,
-            _ => 252,
+            800_000..=1_299_999 => 204,
+            1_600_000..=2_099_999 => 252,
+            _ => 0,
         };
-        assert_eq!(throttle_of(pass.step), throttle, "at {} us", pass.time_us);
+        assert_eq!(sent(pass.step), throttle, "at {} us", pass.time_us);
     }
-    assert_eq!(passes[2_000].step, Step::GiveUp { waited_ms: 2_000 });
-    let (ending, _) = start_under_motor_rules(|_| Some(0.0), SpeedLoop::still_too_long);
+    let (failed, throttles) = match passes[2_100].step {
+        Step::GiveUp {
+            waited_ms,
+            failed,
+            throttles,
+        } => {
+            assert_eq!(waited_ms, 2_100);
+            (failed, throttles)
+        }
+        other => panic!("not a give-up: {other:?}"),
+    };
+    assert_eq!(
+        speed_loop::gave_up_words(failed, throttles),
+        "start attempt 3 of 3 at throttle 252 failed after 0.50 s, its replies zero throughout: \
+         the motor did not start in 3 attempts, at throttle 136, 204 and 252"
+    );
+    let (ending, _, _) = start_under_motor_rules(&mut ByTime(|_| Some(0.0)), rules());
     assert_eq!(
         ending,
         Ending::GaveUp {
-            at_us: 2_000_000,
-            waited_ms: 2_000
+            at_us: 2_100_000,
+            waited_ms: 2_100
         }
     );
 }
@@ -645,20 +838,32 @@ fn a_pass_with_no_reply_starts_the_hold_again() {
 /// **The hand-over's median is the new run's alone**, however slow the main loop: passes 20 ms
 /// apart at 3,000 RPM for 80 ms, a pass with no reply, then passes 100 ms apart at 1,700 RPM --
 /// two replies in the new run when it hands over, and three of the old run's 3,000 still in the
-/// ring, which would make the median 3,000 were they counted.
+/// ring, which would make the median 3,000 were they counted. The old run of four replies too,
+/// 60 ms, which leaves the ring's next slot its last: the new run fills it from its first slot,
+/// the one its median reads first.
 #[test]
 fn the_hand_overs_median_is_the_new_runs_alone() {
-    let mut speed_loop = from_rest(TARGET_RPM);
-    for time_us in [0, 20_000, 40_000, 60_000, 80_000] {
+    for old_run in [
+        &[0, 20_000, 40_000, 60_000, 80_000][..],
+        &[0, 20_000, 40_000, 60_000][..],
+    ] {
+        let mut speed_loop = from_rest(TARGET_RPM);
+        for time_us in old_run {
+            assert!(speed_loop.spinning_up());
+            speed_loop.pass(*time_us, Some(3_000.0), 0.02, TARGET_RPM, &bench());
+        }
+        speed_loop.pass(90_000, None, 0.01, TARGET_RPM, &bench());
+        speed_loop.pass(100_000, Some(1_700.0), 0.01, TARGET_RPM, &bench());
         assert!(speed_loop.spinning_up());
-        speed_loop.pass(time_us, Some(3_000.0), 0.02, TARGET_RPM, &bench());
+        speed_loop.pass(200_000, Some(1_700.0), 0.1, TARGET_RPM, &bench());
+        assert!(!speed_loop.spinning_up());
+        assert_eq!(
+            speed_loop.set_point_rpm(),
+            1_700.0,
+            "after {} replies",
+            old_run.len()
+        );
     }
-    speed_loop.pass(90_000, None, 0.01, TARGET_RPM, &bench());
-    speed_loop.pass(100_000, Some(1_700.0), 0.01, TARGET_RPM, &bench());
-    assert!(speed_loop.spinning_up());
-    speed_loop.pass(200_000, Some(1_700.0), 0.1, TARGET_RPM, &bench());
-    assert!(!speed_loop.spinning_up());
-    assert_eq!(speed_loop.set_point_rpm(), 1_700.0);
 }
 
 /// **A garbled reply out of the band is never taken for the speed**: AM32's 2 µs period,
@@ -719,6 +924,7 @@ fn the_integral_grows_only_while_the_motor_reports_a_speed() {
 
     let mut stalled = SpeedLoop::from_open_loop(
         Some(TARGET_RPM),
+        0,
         TARGET_RPM,
         LOWEST_STEADY_RPM,
         POLE_PAIRS,
@@ -741,6 +947,7 @@ fn the_loop_ramps_and_regulates_as_it_always_did() {
     let turning = || {
         SpeedLoop::from_open_loop(
             Some(3_000.0),
+            0,
             6_000.0,
             LOWEST_STEADY_RPM,
             POLE_PAIRS,
@@ -809,6 +1016,7 @@ fn a_whole_start_on_a_model_of_the_bench_motor() {
         throttle = match step {
             Step::Throttle { throttle, .. } => throttle as f32,
             Step::Keep => throttle,
+            Step::AttemptFailed { .. } => panic!("an attempt failed at {time_us} us"),
             Step::GiveUp { .. } => panic!("gave up at {time_us} us"),
         };
         match (handed_at_us, speed_loop.spinning_up()) {
@@ -838,58 +1046,169 @@ fn a_whole_start_on_a_model_of_the_bench_motor() {
     assert!((throttle - 217.0).abs() <= 2.0, "{throttle}");
 }
 
-// --- a heavy propeller: the zeros and the steps ----------------------------------------------
+// --- a heavy propeller: the ladder, in motor.rs's order of a pass ----------------------------
 
-/// **How a start from rest ends**, in motor.rs's order of a pass.
+/// **What answers the loop's passes in a test**: the ESC's reply in a pass, and the throttle the
+/// pass sent, which a model of AM32 may act on.
+trait Esc {
+    fn reply(&mut self, time_us: i64) -> Option<f32>;
+    fn sent(&mut self, time_us: i64, throttle: u16);
+}
+
+/// **Replies by the time alone**, whatever the throttle: a trace from the first pass, or a model
+/// of a rotor caught at a moment.
+struct ByTime<F>(F);
+
+/// `impl<F: ...>` implements the trait for every closure type `F` of that shape at once.
+impl<F: Fn(i64) -> Option<f32>> Esc for ByTime<F> {
+    fn reply(&mut self, time_us: i64) -> Option<f32> {
+        (self.0)(time_us)
+    }
+
+    fn sent(&mut self, _time_us: i64, _throttle: u16) {}
+}
+
+/// **A start's replies, by the time since the throttle rose**: a closure on the heap, `dyn` so
+/// that starts made by different closures fit one `Vec`.
+type Start = Box<dyn Fn(i64) -> Option<f32>>;
+
+/// **A trace as a start**: its lines from the rise.
+fn trace(lines: &'static [u32]) -> Start {
+    Box::new(move |since_us| Some(trace_rpm(lines, since_us)))
+}
+
+/// **AM32 as the toroid showed it**: each rise of the throttle from zero plays the next of
+/// `starts`, the last again once they are played, from the pass that sent it; a throttle that
+/// rises with no zero between plays on where it was -- AM32 does not try again -- and at zero
+/// throttle every reply reads zero, the rotor coasting below what a reply carries.
+struct Am32 {
+    starts: Vec<Start>,
+    /// How many starts have been played: 0 before the first rise.
+    played: usize,
+    rose_us: i64,
+    throttle: u16,
+}
+
+impl Am32 {
+    fn new(starts: Vec<Start>) -> Am32 {
+        Am32 {
+            starts,
+            played: 0,
+            rose_us: 0,
+            throttle: 0,
+        }
+    }
+}
+
+impl Esc for Am32 {
+    fn reply(&mut self, time_us: i64) -> Option<f32> {
+        match (self.throttle, self.played) {
+            (0, _) | (_, 0) => Some(0.0),
+            (_, played) => {
+                let start = &self.starts[(played - 1).min(self.starts.len() - 1)];
+                start(time_us - self.rose_us)
+            }
+        }
+    }
+
+    fn sent(&mut self, time_us: i64, throttle: u16) {
+        if self.throttle == 0 && throttle > 0 {
+            self.played += 1;
+            self.rose_us = time_us;
+        }
+        self.throttle = throttle;
+    }
+}
+
+/// **How a start ends**, in motor.rs's order of a pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ending {
     /// motor.rs's zero-reply rule stopped the motor, `no_rotation`, its value the ms still.
     ZeroReplyRule { at_us: i64, still_ms: i64 },
-    /// The spin-up gave up, `no_rotation`, its value the ms since it began.
+    /// The ladder gave up, `no_rotation`, its value the ms since it began.
     GaveUp { at_us: i64, waited_ms: i64 },
     /// The loop took the motor, at the throttle the spin-up held.
     HandedOver { at_us: i64, throttle: u16 },
+    /// Another limit stopped the motor, the throttle sent before it then.
+    Limit { at_us: i64, throttle: u16 },
 }
 
-/// **A start from rest toward 2,200 RPM, a run's first point, in motor.rs's order of a pass**: its
-/// limits first, the zero-reply rule among them -- the ms since the throttle's rise in the first
-/// pass, or since the last reply above zero, handed to `stops` with the loop, as motor.rs hands
-/// them to [`SpeedLoop::still_too_long`] -- then the loop's pass. A reply above zero stamps the
-/// time first, as the DShot thread does before the pass reads it. `stops` is that method, or a
-/// stand-in for the rule as it was, 500 ms whatever the loop does. Bounded at 10 s, so that a
-/// start that never ends fails the test rather than hanging it.
-fn start_under_motor_rules(
-    speed_at: impl Fn(i64) -> Option<f32>,
-    stops: impl Fn(&SpeedLoop, u32) -> bool,
-) -> (Ending, Vec<Pass>) {
-    let target_rpm = 2_200.0;
-    let mut speed_loop = from_rest(target_rpm);
+/// **The rules of motor.rs a test models**: the zero-reply rule's decision -- the loop's
+/// [`SpeedLoop::still_too_long`], or the rule as it was -- how many ms the rule's clock runs ahead
+/// of the passes' (motor.rs reads the ms since boot, the loop the pass's µs), and a limit -- any
+/// of the current, the power, the force or the heartbeat -- that stops the motor from a moment on.
+#[derive(Clone, Copy)]
+struct Rules {
+    still_too_long: fn(&SpeedLoop, u32) -> bool,
+    ahead_ms: i64,
+    limit_from_us: Option<i64>,
+}
+
+/// motor.rs's rules as they are: the loop's decision, one clock, no other limit.
+fn rules() -> Rules {
+    Rules {
+        still_too_long: SpeedLoop::still_too_long,
+        ahead_ms: 0,
+        limit_from_us: None,
+    }
+}
+
+/// The zero-reply rule as it was: more than 0.5 s, whatever the loop does.
+fn the_old_rule(_speed_loop: &SpeedLoop, still_ms: u32) -> bool {
+    still_ms > 500
+}
+
+/// **A start in motor.rs's order of a pass**, one a millisecond: the reply, stamped by the DShot
+/// thread first; the limits, any of them at once, in an attempt or a pause; the zero-reply rule,
+/// judged only with the throttle above zero, its ms counted from the throttle's rise from zero or
+/// from the last reply above zero since, handed to `rules.still_too_long`; then the loop's pass,
+/// and the throttle it answers, which starts the rule's count afresh when it rises from zero and
+/// ends it at zero, as motor.rs's `set_throttle` does. Bounded at 10 s, so that a start that never
+/// ends fails the test rather than hanging it. Answers how it ended, every pass, and the loop.
+fn under_motor_rules(
+    mut speed_loop: SpeedLoop,
+    target_rpm: f32,
+    esc: &mut dyn Esc,
+    rules: Rules,
+) -> (Ending, Vec<Pass>, SpeedLoop) {
     let mut passes = Vec::new();
-    let mut last_turning_us: Option<i64> = None;
+    let mut throttle: u16 = 0;
+    let mut rose_us: Option<i64> = None;
+    let mut turned_since_rise_us: Option<i64> = None;
     let mut time_us = 0;
     while time_us <= 10_000_000 {
-        let rpm = speed_at(time_us);
+        let rpm = esc.reply(time_us);
         match rpm {
-            Some(rpm) if rpm > 0.0 => last_turning_us = Some(time_us),
+            Some(rpm) if rpm > 0.0 => turned_since_rise_us = Some(time_us),
             _ => {}
         }
-        // The throttle rises in the first pass, after its limits: the rule judges from the next.
-        if time_us > 0 {
-            let still_us = match last_turning_us {
-                Some(last_turning_us) => time_us - last_turning_us,
-                None => time_us,
-            };
-            let still_ms = still_us / 1_000;
-            // `try_from`: the ms still, at most 10,000 here, fit a `u32`, as motor.rs's do.
-            let still_ms_u32 = u32::try_from(still_ms).expect("the ms still fit a u32");
-            if stops(&speed_loop, still_ms_u32) {
+        match rules.limit_from_us {
+            Some(from_us) if time_us >= from_us => {
                 return (
-                    Ending::ZeroReplyRule {
+                    Ending::Limit {
                         at_us: time_us,
-                        still_ms,
+                        throttle,
                     },
                     passes,
-                );
+                    speed_loop,
+                )
+            }
+            _ => {}
+        }
+        if let Some(rose_us) = rose_us {
+            let from_us = match turned_since_rise_us {
+                Some(turned_us) => turned_us,
+                None => rose_us,
+            };
+            let still_ms = (time_us - from_us) / 1_000 + rules.ahead_ms;
+            // `try_from`: the ms still, at most 10,000 here, fit a `u32`, as motor.rs's do.
+            let still_ms_u32 = u32::try_from(still_ms).expect("the ms still fit a u32");
+            if (rules.still_too_long)(&speed_loop, still_ms_u32) {
+                let ending = Ending::ZeroReplyRule {
+                    at_us: time_us,
+                    still_ms,
+                };
+                return (ending, passes, speed_loop);
             }
         }
         let step = speed_loop.pass(time_us, rpm, PASS_S, target_rpm, &bench());
@@ -899,35 +1218,45 @@ fn start_under_motor_rules(
             set_point_rpm: speed_loop.set_point_rpm(),
             spinning_up: speed_loop.spinning_up(),
         });
-        match step {
-            Step::GiveUp { waited_ms } => {
-                return (
-                    Ending::GaveUp {
-                        at_us: time_us,
-                        waited_ms,
-                    },
-                    passes,
-                )
+        let next = match step {
+            Step::Throttle { throttle, .. } => throttle,
+            Step::Keep => throttle,
+            Step::AttemptFailed { .. } => 0,
+            Step::GiveUp { waited_ms, .. } => {
+                let ending = Ending::GaveUp {
+                    at_us: time_us,
+                    waited_ms,
+                };
+                return (ending, passes, speed_loop);
             }
-            Step::Throttle { throttle, .. } if !speed_loop.spinning_up() => {
-                return (
-                    Ending::HandedOver {
-                        at_us: time_us,
-                        throttle,
-                    },
-                    passes,
-                )
+        };
+        // motor.rs's `set_throttle`: a rise from zero starts the rule's count afresh, and zero
+        // ends it.
+        match (throttle, next) {
+            (_, 0) => rose_us = None,
+            (0, _) => {
+                rose_us = Some(time_us);
+                turned_since_rise_us = None;
             }
             _ => {}
+        }
+        throttle = next;
+        esc.sent(time_us, throttle);
+        if !speed_loop.spinning_up() {
+            let ending = Ending::HandedOver {
+                at_us: time_us,
+                throttle,
+            };
+            return (ending, passes, speed_loop);
         }
         time_us += PASS_US;
     }
     panic!("no ending in 10 s");
 }
 
-/// The zero-reply rule as it was: more than 0.5 s, whatever the loop does.
-fn the_old_rule(_speed_loop: &SpeedLoop, still_ms: u32) -> bool {
-    still_ms > 500
+/// **A start from rest toward 2,200 RPM, a run's first point, under motor.rs's rules**.
+fn start_under_motor_rules(esc: &mut dyn Esc, rules: Rules) -> (Ending, Vec<Pass>, SpeedLoop) {
+    under_motor_rules(from_rest(2_200.0), 2_200.0, esc, rules)
 }
 
 /// **The slowest speed AM32's reply carries**, in RPM: a period of 65,408 µs, the longest its
@@ -969,22 +1298,33 @@ fn heavy_lost(last_us: i64) -> impl Fn(i64) -> Option<f32> {
     }
 }
 
-/// **The zero-reply rule, as the loop decides it for motor.rs**: during a spin-up it waits the
-/// spin-up's own 2 s, stopping at 2,001 ms and not at 2,000; outside one -- the loop off, as at
-/// arming, a stop or under `throttle`; the loop entered at a turning motor; and after a spin-up's
-/// hand-over -- it stops at 501 ms and not at 500.
+/// **The zero-reply rule, as the loop decides it for motor.rs**: during a spin-up, in an attempt
+/// or a pause, it waits the whole ladder, 6.6 s, stopping at 6,601 ms and not at 6,600; outside
+/// one -- the loop off, as at arming, a stop or under `throttle`; the loop entered at a turning
+/// motor; and after a spin-up's hand-over -- it stops at 501 ms and not at 500. **Why the wait**:
+/// a jammed rotor's attempt fails at 0.5 s of zeros, and the rule as it was, 0.5 s, judged on
+/// motor.rs's ms clock a millisecond ahead of the passes', stops the motor in that same pass, at
+/// 501 ms still, before the ladder can try again; the loop's decision lets the ladder give up
+/// at 2.1 s.
 #[test]
-fn the_zero_reply_rule_waits_for_the_spin_up() {
+fn the_zero_reply_rule_waits_for_the_whole_ladder() {
     let spinning_up = from_rest(TARGET_RPM);
     assert!(spinning_up.spinning_up());
-    assert!(!spinning_up.still_too_long(2_000));
-    assert!(spinning_up.still_too_long(2_001));
+    assert!(!spinning_up.still_too_long(6_600));
+    assert!(spinning_up.still_too_long(6_601));
+    let mut pausing = from_rest(TARGET_RPM);
+    let passes = run(&mut pausing, TARGET_RPM, 600_000, |_| Some(0.0));
+    assert_eq!(throttle_of(passes[600].step), 0);
+    assert!(pausing.spinning_up());
+    assert!(!pausing.still_too_long(6_600));
+    assert!(pausing.still_too_long(6_601));
 
     let mut handed_over = from_rest(TARGET_RPM);
     let passes = run(&mut handed_over, TARGET_RPM, 100_000, |_| Some(3_000.0));
     assert!(hand_over(&passes).is_some());
     let turning = SpeedLoop::from_open_loop(
         Some(3_000.0),
+        0,
         TARGET_RPM,
         LOWEST_STEADY_RPM,
         POLE_PAIRS,
@@ -995,63 +1335,354 @@ fn the_zero_reply_rule_waits_for_the_spin_up() {
         assert!(!speed_loop.still_too_long(0));
         assert!(!speed_loop.still_too_long(500));
         assert!(speed_loop.still_too_long(501));
-        assert!(speed_loop.still_too_long(2_001));
+        assert!(speed_loop.still_too_long(6_601));
+    }
+
+    let ahead = |still_too_long| Rules {
+        still_too_long,
+        ahead_ms: 1,
+        limit_from_us: None,
+    };
+    let (ending, _, _) = start_under_motor_rules(&mut ByTime(|_| Some(0.0)), ahead(the_old_rule));
+    assert_eq!(
+        ending,
+        Ending::ZeroReplyRule {
+            at_us: 500_000,
+            still_ms: 501
+        }
+    );
+    let (ending, _, _) =
+        start_under_motor_rules(&mut ByTime(|_| Some(0.0)), ahead(SpeedLoop::still_too_long));
+    assert_eq!(
+        ending,
+        Ending::GaveUp {
+            at_us: 2_100_000,
+            waited_ms: 2_100
+        }
+    );
+}
+
+/// **The toroid's failed starts at 136 are judged failed**, replayed from the bench's lines: from
+/// rest, the replies above zero to 0.3 s, then zero, judged at 549 ms, 0.25 s after the last sign
+/// of turning; after 2 s at zero, 0.35 s of replies above zero, a garbled line and a line in the
+/// band among them -- 50 ms in the band, never the 0.1 s of a hand-over -- judged at 599 ms. Each
+/// warning names the attempt, its throttle, when it was judged and from when its replies read
+/// zero, the pause and the next throttle.
+#[test]
+fn the_toroids_failed_starts_at_136_are_judged_failed() {
+    for (lines, judged_us, turned_us, words) in [
+        (
+            &TOROID_136,
+            549_000,
+            299_000,
+            "start attempt 1 of 3 at throttle 136 failed after 0.55 s, its replies zero from \
+             0.30 s on: zero throttle for 0.3 s, then attempt 2 at 204",
+        ),
+        (
+            &TOROID_136_AGAIN,
+            599_000,
+            349_000,
+            "start attempt 1 of 3 at throttle 136 failed after 0.60 s, its replies zero from \
+             0.35 s on: zero throttle for 0.3 s, then attempt 2 at 204",
+        ),
+    ] {
+        let mut speed_loop = from_rest(TARGET_RPM);
+        let passes = run(&mut speed_loop, TARGET_RPM, judged_us, |time_us| {
+            Some(trace_rpm(lines, time_us))
+        });
+        assert!(hand_over(&passes).is_none());
+        for pass in &passes[..passes.len() - 1] {
+            assert_eq!(throttle_of(pass.step), 136, "at {} us", pass.time_us);
+        }
+        let failed = FailedAttempt {
+            attempt: 1,
+            throttle: 136,
+            ran_us: judged_us,
+            turned_us: Some(turned_us),
+            why: Failure::GivenUp,
+        };
+        assert_eq!(
+            passes[passes.len() - 1].step,
+            Step::AttemptFailed {
+                failed,
+                next_throttle: 204
+            }
+        );
+        assert_eq!(speed_loop::attempt_failed_words(failed, 204), words);
     }
 }
 
-/// **The heavy propeller's two failed starts, reproduced, and what they get now**: under the rule
-/// as it was, the zero-reply rule stops them 784 and 828 ms after the rise, both at 501 ms -- the
-/// bench's stop lines, to the millisecond from the point's event. Now that rule waits, and the
-/// spin-up steps where it stopped: 204 at 783 and 827 ms, 252 0.5 s later; with no reply above
-/// zero after, it gives up at 2 s, `no_rotation`.
+/// **The toroid's start at 200 is a start, not a failure**, replayed from the bench's lines: 0.7 s
+/// of scattered replies, a garbled line and two single lines in the band among them, never 0.25 s
+/// without a sign of turning; in the band from 1.35 s, handed over at 1.45 s at the median of the
+/// last five replies, inside the attempt's 2 s. **Single wild replies both ways**: a single zero
+/// every 20 ms through its first 1.3 s changes nothing, as each breaks a run of replies above zero
+/// for a pass and the next run is a sign of turning again 5 ms on.
 #[test]
-fn the_heavy_propellers_failed_starts_get_the_spin_ups_2_s() {
-    for (last_us, stopped_us, first_step_us) in
-        [(283_000, 784_000, 783_000), (327_000, 828_000, 827_000)]
-    {
-        let (ending, _) = start_under_motor_rules(heavy_lost(last_us), the_old_rule);
-        assert_eq!(
-            ending,
-            Ending::ZeroReplyRule {
-                at_us: stopped_us,
-                still_ms: 501
-            }
-        );
+fn the_toroids_start_at_200_is_a_start() {
+    let gappy = |time_us: i64| match time_us < 1_300_000 && time_us % 20_000 == 10_000 {
+        true => Some(0.0),
+        false => Some(trace_rpm(&TOROID_200, time_us)),
+    };
+    let plain = |time_us: i64| Some(trace_rpm(&TOROID_200, time_us));
+    // Two closures of two types, made one `dyn Fn` reference type so that an array holds both.
+    let replies: [&dyn Fn(i64) -> Option<f32>; 2] = [&plain, &gappy];
+    for speed_at in replies {
+        let mut speed_loop = from_rest(TARGET_RPM);
+        let passes = run(&mut speed_loop, TARGET_RPM, 3_000_000, speed_at);
+        assert!(failures(&passes).is_empty());
+        let handed = hand_over(&passes).expect("handed over");
+        assert_eq!(handed.time_us, 1_450_000);
+        assert_eq!(throttle_of(handed.step), 136);
+        assert_eq!(handed.set_point_rpm, 6_090.0 / POLE_PAIRS as f32);
+    }
+}
 
-        let (ending, passes) =
-            start_under_motor_rules(heavy_lost(last_us), SpeedLoop::still_too_long);
+/// **A single wild reply among the zeros keeps no start alive**: the toroid's failed start at 136
+/// with a garbled reply of 600,000 electrical RPM in one pass at 450 ms, or in five running, 4 ms,
+/// is still judged at 549 ms; six running, 5 ms, are a sign of turning, and the zeros count from
+/// there, judged at 705 ms.
+#[test]
+fn a_single_wild_reply_keeps_no_start_alive() {
+    let judged_at = |wild_until_us: i64| {
+        let mut speed_loop = from_rest(TARGET_RPM);
+        let passes = run(&mut speed_loop, TARGET_RPM, 1_000_000, |time_us| {
+            match time_us >= 450_000 && time_us <= wild_until_us {
+                true => Some(600_000.0 / POLE_PAIRS as f32),
+                false => Some(trace_rpm(&TOROID_136, time_us)),
+            }
+        });
+        let (time_us, _) = failures(&passes)[0];
+        time_us
+    };
+    assert_eq!(judged_at(450_000), 549_000);
+    assert_eq!(judged_at(454_000), 549_000);
+    assert_eq!(judged_at(455_000), 705_000);
+}
+
+/// **A failed start at 136, then zero, then 204, starts on the second attempt**: AM32 replayed as
+/// the toroid showed it -- its failed start at 136, then its start at 200 after a zero. The model
+/// first shows the bench's experiment starts: a throttle raised from 136 to 204 with no zero
+/// between plays nothing new, the replies zero on. Through the loop the first attempt is judged
+/// at 549 ms, the pause sends 0 for 0.3 s, the second attempt sends 204 from 849 ms and is handed
+/// over at 2,299 ms, 1.45 s into it, with no bump: the loop's throttle at its set point is the
+/// 204 held, and from the hand-over it stays at 252 or below.
+#[test]
+fn a_failed_start_then_zero_then_204_starts_on_the_second_attempt() {
+    let mut am32 = Am32::new(vec![trace(&TOROID_136), trace(&TOROID_200)]);
+    am32.sent(0, 136);
+    assert!(am32.reply(100_000) > Some(0.0));
+    assert_eq!(am32.reply(600_000), Some(0.0));
+    am32.sent(600_000, 204);
+    assert_eq!(am32.reply(1_000_000), Some(0.0));
+
+    let mut am32 = Am32::new(vec![trace(&TOROID_136), trace(&TOROID_200)]);
+    let (ending, passes, mut speed_loop) = start_under_motor_rules(&mut am32, rules());
+    assert_eq!(
+        ending,
+        Ending::HandedOver {
+            at_us: 2_299_000,
+            throttle: 204
+        }
+    );
+    for pass in &passes {
+        let throttle = match pass.time_us {
+            0..=548_999 => 136,
+            549_000..=848_999 => 0,
+            _ => 204,
+        };
+        assert_eq!(sent(pass.step), throttle, "at {} us", pass.time_us);
+    }
+    let judged = failures(&passes);
+    assert_eq!(judged.len(), 1);
+    assert_eq!(
+        passes[549].step,
+        Step::AttemptFailed {
+            failed: FailedAttempt {
+                attempt: 1,
+                throttle: 136,
+                ran_us: 549_000,
+                turned_us: Some(299_000),
+                why: Failure::GivenUp,
+            },
+            next_throttle: 204
+        }
+    );
+    let set_point_rpm = 6_090.0 / POLE_PAIRS as f32;
+    assert_eq!(speed_loop.set_point_rpm(), set_point_rpm);
+    let next = speed_loop.pass(2_300_000, Some(set_point_rpm), PASS_S, 2_200.0, &bench());
+    assert_eq!(throttle_of(next), 204);
+}
+
+/// **The motor alone still starts at once, at 136**: manual throttle 140's start replayed through
+/// the model of AM32 under motor.rs's rules, handed over at 200 ms, no attempt failed.
+#[test]
+fn the_motor_alone_still_starts_at_136_at_once() {
+    let mut am32 = Am32::new(vec![trace(&THROTTLE_140)]);
+    let (ending, passes, _) = start_under_motor_rules(&mut am32, rules());
+    assert_eq!(
+        ending,
+        Ending::HandedOver {
+            at_us: 200_000,
+            throttle: 136
+        }
+    );
+    assert!(failures(&passes).is_empty());
+}
+
+/// **Three failed attempts stop the motor, and the words name them**: AM32 giving up each start
+/// as the toroid's at 136 did, 0.25 s after its last reply above zero at 0.3 s. Attempts at 136,
+/// 204 and 252, each judged 549 ms in, 0.3 s at zero between, and the give-up at 2,247 ms, its
+/// value the ms since the first attempt began; three `no_rotation` warnings, the last naming every
+/// throttle.
+#[test]
+fn three_failed_attempts_stop_the_motor_and_name_their_throttles() {
+    let mut am32 = Am32::new(vec![trace(&TOROID_136)]);
+    let (ending, passes, _) = start_under_motor_rules(&mut am32, rules());
+    assert_eq!(
+        ending,
+        Ending::GaveUp {
+            at_us: 2_247_000,
+            waited_ms: 2_247
+        }
+    );
+    let mut judged = Vec::new();
+    for (time_us, failed) in failures(&passes) {
+        judged.push((time_us, failed.attempt, failed.throttle, failed.ran_us));
+    }
+    assert_eq!(
+        judged,
+        vec![
+            (549_000, 1, 136, 549_000),
+            (1_398_000, 2, 204, 549_000),
+            (2_247_000, 3, 252, 549_000),
+        ]
+    );
+    let words = match passes[passes.len() - 1].step {
+        Step::GiveUp {
+            failed, throttles, ..
+        } => speed_loop::gave_up_words(failed, throttles),
+        other => panic!("not a give-up: {other:?}"),
+    };
+    assert_eq!(
+        words,
+        "start attempt 3 of 3 at throttle 252 failed after 0.55 s, its replies zero from 0.30 s \
+         on: the motor did not start in 3 attempts, at throttle 136, 204 and 252"
+    );
+    let words = match passes[1_398].step {
+        Step::AttemptFailed {
+            failed,
+            next_throttle,
+        } => speed_loop::attempt_failed_words(failed, next_throttle),
+        other => panic!("not a failed attempt: {other:?}"),
+    };
+    assert_eq!(
+        words,
+        "start attempt 2 of 3 at throttle 204 failed after 0.55 s, its replies zero from 0.30 s \
+         on: zero throttle for 0.3 s, then attempt 3 at 252"
+    );
+}
+
+/// **The words of an attempt that held no speed**: "no speed held", after its 2 s.
+#[test]
+fn the_words_of_an_attempt_that_held_no_speed() {
+    let failed = FailedAttempt {
+        attempt: 1,
+        throttle: 136,
+        ran_us: 2_000_000,
+        turned_us: Some(2_000_000),
+        why: Failure::NotHeld,
+    };
+    assert_eq!(
+        speed_loop::attempt_failed_words(failed, 204),
+        "start attempt 1 of 3 at throttle 136 failed after 2.00 s, no speed held: zero throttle \
+         for 0.3 s, then attempt 2 at 204"
+    );
+}
+
+/// **A limit acts in any attempt and in any pause**, judged first in each pass as motor.rs judges
+/// it: through the toroid's failed starts, a limit from 700 ms stops the motor in the pause after
+/// the first attempt, the throttle already 0; one from 900 ms in the second attempt, at 204; and
+/// the loop motor.rs then sets off holds nothing of the ladder: a `speed` from rest after a new
+/// arming starts again at attempt 1, 136.
+#[test]
+fn a_limit_acts_in_any_attempt_and_in_any_pause() {
+    for (limit_from_us, throttle) in [(700_000, 0), (900_000, 204), (100_000, 136)] {
+        let mut am32 = Am32::new(vec![trace(&TOROID_136)]);
+        let limited = Rules {
+            limit_from_us: Some(limit_from_us),
+            ..rules()
+        };
+        let (ending, passes, _) = start_under_motor_rules(&mut am32, limited);
         assert_eq!(
             ending,
-            Ending::GaveUp {
-                at_us: 2_000_000,
-                waited_ms: 2_000
+            Ending::Limit {
+                at_us: limit_from_us,
+                throttle
             }
         );
-        for pass in &passes[..2_000] {
-            let throttle = match pass.time_us {
-                time_us if time_us < first_step_us => 136,
-                time_us if time_us < first_step_us + 500_000 => 204,
-                _ => 252,
+        assert!(passes[passes.len() - 1].spinning_up);
+    }
+    let mut again = from_rest(TARGET_RPM);
+    assert_eq!(
+        throttle_of(again.pass(0, Some(0.0), PASS_S, TARGET_RPM, &bench())),
+        136
+    );
+}
+
+/// **The heavy propeller's two failed starts, reproduced, and what they get now**: the rule as it
+/// was stopped them 784 and 828 ms after the rise, 501 ms after their last reply above zero, as
+/// the bench's stop lines say, while AM32 had given them up. Now each attempt is judged 0.25 s
+/// after that last reply, at 533 and 577 ms, under the loop's rule and the old one alike, as its
+/// throttle then drops to zero, and the ladder tries 204 and 252, each a start AM32 makes again;
+/// these give them up as the first, and the ladder gives up at 2,199 and 2,331 ms.
+#[test]
+fn the_heavy_propellers_failed_starts_get_the_ladder() {
+    for (last_us, judged_us, gave_up_us) in
+        [(283_000, 533_000, 2_199_000), (327_000, 577_000, 2_331_000)]
+    {
+        let rules_both: [fn(&SpeedLoop, u32) -> bool; 2] =
+            [the_old_rule, SpeedLoop::still_too_long];
+        for still_too_long in rules_both {
+            let mut am32 = Am32::new(vec![Box::new(heavy_lost(last_us))]);
+            let chosen = Rules {
+                still_too_long,
+                ..rules()
             };
-            assert_eq!(throttle_of(pass.step), throttle, "at {} us", pass.time_us);
+            let (ending, passes, _) = start_under_motor_rules(&mut am32, chosen);
+            assert_eq!(
+                ending,
+                Ending::GaveUp {
+                    at_us: gave_up_us,
+                    waited_ms: gave_up_us / 1_000
+                }
+            );
+            let (first_us, first) = failures(&passes)[0];
+            assert_eq!(first_us, judged_us);
+            assert_eq!(first.turned_us, Some(last_us));
         }
     }
 }
 
 /// **The heavy propeller's good start, as a model, under both rules**: its first reply above
-/// zero at 334 ms, in the band from 936 ms, handed over 100 ms later at 136, no step taken -- a
-/// start both rules let through. The same start 0.2 s later, its first reply at 534 ms, is the
-/// one the rule as it was cut: stopped at 501 ms, nothing reported yet. Now it gets its first
-/// step at 500 ms and is handed over at 1,236 ms at 204 (the model ignoring the step's torque).
-/// That step lands on a rotor the model has caught at 410 ms but whose replies still read zero,
-/// below the 153 RPM AM32's reply carries: the risk the steps take where they cannot see it,
+/// zero at 334 ms, in the band from 936 ms, handed over 100 ms later at 136, no attempt failed --
+/// a start both rules let through. The same start 0.2 s later, its first reply at 534 ms, is the
+/// one the rule as it was cut at 501 ms: now its first attempt is judged at 500 ms with no sign of
+/// turning, and the second, 0.3 s later at 204, finds the rotor the model caught at 410 ms turning
+/// and is handed over at 1,236 ms (the model ignoring the throttle, its pause and its raise
+/// alike). That judgment lands on a rotor the model has caught but whose replies still read zero,
+/// below the 153 RPM AM32's reply carries: the risk the failures take where they cannot see it,
 /// which the bench has not yet shown either way.
 #[test]
 fn a_heavy_start_two_tenths_slower_is_no_longer_stopped() {
     // The two fn items, of two types, made one fn pointer type so that an array holds both.
-    let rules: [fn(&SpeedLoop, u32) -> bool; 2] = [the_old_rule, SpeedLoop::still_too_long];
-    for stops in rules {
-        let (ending, passes) = start_under_motor_rules(heavy_good_start(0), stops);
+    let rules_both: [fn(&SpeedLoop, u32) -> bool; 2] = [the_old_rule, SpeedLoop::still_too_long];
+    for still_too_long in rules_both {
+        let chosen = Rules {
+            still_too_long,
+            ..rules()
+        };
+        let (ending, passes, _) = start_under_motor_rules(&mut ByTime(heavy_good_start(0)), chosen);
         assert_eq!(
             ending,
             Ending::HandedOver {
@@ -1062,38 +1693,32 @@ fn a_heavy_start_two_tenths_slower_is_no_longer_stopped() {
         for pass in &passes {
             assert_eq!(throttle_of(pass.step), 136, "at {} us", pass.time_us);
         }
+        let (ending, passes, _) =
+            start_under_motor_rules(&mut ByTime(heavy_good_start(200_000)), chosen);
+        assert_eq!(
+            ending,
+            Ending::HandedOver {
+                at_us: 1_236_000,
+                throttle: 204
+            }
+        );
+        let (judged_us, failed) = failures(&passes)[0];
+        assert_eq!((judged_us, failed.turned_us), (500_000, None));
     }
-
-    let (ending, _) = start_under_motor_rules(heavy_good_start(200_000), the_old_rule);
-    assert_eq!(
-        ending,
-        Ending::ZeroReplyRule {
-            at_us: 501_000,
-            still_ms: 501
-        }
-    );
-    let (ending, _) = start_under_motor_rules(heavy_good_start(200_000), SpeedLoop::still_too_long);
-    assert_eq!(
-        ending,
-        Ending::HandedOver {
-            at_us: 1_236_000,
-            throttle: 204
-        }
-    );
 }
 
-/// **A heavy propeller caught after its first step, as a model**: the first failed start's
-/// zeros, the step to 204 at 783 ms, the rotor caught 0.2 s later and speeding up at 1.5 times
-/// the good start's 1,240 RPM/s, as 204 is 1.5 times 136. Handed over inside the 2 s, at 204,
-/// with no bump: the loop's throttle at its set point is the 204 held.
+/// **A heavy propeller caught by its second attempt, as a model**: the first failed start's
+/// zeros, its attempt judged at 533 ms, 204 from 833 ms, the rotor caught 983 ms in and speeding
+/// up at 1.5 times the good start's 1,240 RPM/s, as 204 is 1.5 times 136. Handed over inside the
+/// attempt's 2 s, at 204, with no bump: the loop's throttle at its set point is the 204 held.
 #[test]
-fn a_heavy_propeller_caught_after_a_step_hands_over_with_no_bump() {
+fn a_heavy_propeller_caught_by_its_second_attempt_hands_over_with_no_bump() {
     let speed_at = |time_us: i64| match time_us {
         264_000..=283_000 => Some(300.0),
         0..=983_000 => Some(0.0),
         _ => am32_reply(1_860.0 * (time_us - 983_000) as f32 / 1.0e6),
     };
-    let (ending, passes) = start_under_motor_rules(speed_at, SpeedLoop::still_too_long);
+    let (ending, passes, mut speed_loop) = start_under_motor_rules(&mut ByTime(speed_at), rules());
     assert_eq!(
         ending,
         Ending::HandedOver {
@@ -1101,91 +1726,299 @@ fn a_heavy_propeller_caught_after_a_step_hands_over_with_no_bump() {
             throttle: 204
         }
     );
-    let handed = passes[passes.len() - 1];
+    let (judged_us, _) = failures(&passes)[0];
+    assert_eq!(judged_us, 533_000);
     // The median of the last five replies, the speed at 1,565 ms.
-    assert_eq!(handed.set_point_rpm, speed_at(1_565_000).expect("a reply"));
+    let set_point_rpm = speed_at(1_565_000).expect("a reply");
+    assert_eq!(speed_loop.set_point_rpm(), set_point_rpm);
     // The speed loop again, the motor at the set point: the ramp's first step, 2 RPM, asks its
     // feed-forward, 0.15, and kp × 2, 0.14, above the 204 held, which rounds to 204.
-    let mut speed_loop = SpeedLoop::from_open_loop(
-        Some(0.0),
-        2_200.0,
-        LOWEST_STEADY_RPM,
-        POLE_PAIRS,
-        SPEED_CAP_RPM,
-    );
-    for pass in &passes {
-        speed_loop.pass(
-            pass.time_us,
-            speed_at(pass.time_us),
-            PASS_S,
-            2_200.0,
-            &bench(),
-        );
-    }
-    assert!(!speed_loop.spinning_up());
-    let next = speed_loop.pass(
-        1_568_000,
-        Some(handed.set_point_rpm),
-        PASS_S,
-        2_200.0,
-        &bench(),
-    );
+    let next = speed_loop.pass(1_568_000, Some(set_point_rpm), PASS_S, 2_200.0, &bench());
     assert_eq!(throttle_of(next), 204);
 }
 
-/// **A step's hand-over has no bump**: every reply zero for 0.5 s, the step to 204, then a steady
-/// 1,700 RPM from the next pass: the loop takes over 100 ms later at 1,700 and 204, its integral
-/// 204 less `feed_forward` × 1,700, so that its throttle there is 204.
+/// **A hand-over at the second attempt has no bump**: every reply zero for 0.5 s, the attempt
+/// failed, 0.3 s at zero, then 204 and a steady 1,700 RPM: the loop takes over 100 ms later at
+/// 1,700 and 204, its integral 204 less `feed_forward` × 1,700, so that its throttle there is 204.
 #[test]
-fn a_hand_over_after_a_step_takes_the_stepped_throttle() {
+fn a_hand_over_at_the_second_attempt_takes_its_throttle() {
     let mut speed_loop = from_rest(TARGET_RPM);
     // Run to the hand-over's pass, and no further, so that the next pass is the loop's first.
     let passes = run(
         &mut speed_loop,
         TARGET_RPM,
-        601_000,
+        900_000,
         |time_us| match time_us {
             0..=500_000 => Some(0.0),
             _ => Some(1_700.0),
         },
     );
     let handed = hand_over(&passes).expect("handed over");
-    assert_eq!(handed.time_us, 601_000);
+    assert_eq!(handed.time_us, 900_000);
     assert_eq!(throttle_of(handed.step), 204);
     assert_eq!(handed.set_point_rpm, 1_700.0);
-    let next = speed_loop.pass(602_000, Some(1_700.0), PASS_S, TARGET_RPM, &bench());
+    let next = speed_loop.pass(901_000, Some(1_700.0), PASS_S, TARGET_RPM, &bench());
     assert_eq!(throttle_of(next), 204);
 }
 
-/// **What counts as still**: no fresh reply, and a speed that is not a number, count as zero; a
-/// single reply above zero, however small or garbled, starts the half second again.
+/// **What counts as a sign of turning, and what does not**: no fresh reply and a speed that is not
+/// a number count as zero, and an attempt with nothing else is judged at 500 ms; a single reply
+/// above zero, however small, or a run of five passes, 4 ms, is no sign; a run of six, 5 ms, is
+/// one, and the zeros count from its last pass, 405 ms, judged at 655 ms; a sign inside the
+/// attempt's first 0.25 s puts nothing off, judged at 500 ms; one at 300 to 305 ms, at 555 ms.
 #[test]
-fn a_reply_above_zero_starts_the_half_second_again() {
-    let throttle_at = |speed_at: &dyn Fn(i64) -> Option<f32>, at_us: i64| {
+fn what_counts_as_a_sign_of_turning() {
+    let judged_at = |speed_at: &dyn Fn(i64) -> Option<f32>| {
         let mut speed_loop = from_rest(TARGET_RPM);
-        let passes = run(&mut speed_loop, TARGET_RPM, at_us, speed_at);
-        throttle_of(passes[passes.len() - 1].step)
+        let passes = run(&mut speed_loop, TARGET_RPM, 1_000_000, speed_at);
+        let (time_us, _) = failures(&passes)[0];
+        time_us
     };
-    let none = |_: i64| None;
-    assert_eq!(throttle_at(&none, 499_000), 136);
-    assert_eq!(throttle_at(&none, 500_000), 204);
-    let not_a_number = |_: i64| Some(f32::NAN);
-    assert_eq!(throttle_at(&not_a_number, 500_000), 204);
-    let one_reply = |time_us: i64| match time_us {
-        400_000 => Some(1.0),
-        _ => Some(0.0),
+    let run_of = |from_us: i64, to_us: i64| {
+        move |time_us: i64| match time_us >= from_us && time_us <= to_us {
+            true => Some(1.0),
+            false => Some(0.0),
+        }
     };
-    assert_eq!(throttle_at(&one_reply, 899_000), 136);
-    assert_eq!(throttle_at(&one_reply, 900_000), 204);
-    assert_eq!(throttle_at(&one_reply, 1_399_000), 204);
-    assert_eq!(throttle_at(&one_reply, 1_400_000), 252);
+    assert_eq!(judged_at(&|_| None), 500_000);
+    assert_eq!(judged_at(&|_| Some(f32::NAN)), 500_000);
+    assert_eq!(judged_at(&run_of(400_000, 400_000)), 500_000);
+    assert_eq!(judged_at(&run_of(400_000, 404_000)), 500_000);
+    assert_eq!(judged_at(&run_of(400_000, 405_000)), 655_000);
+    assert_eq!(judged_at(&run_of(100_000, 105_000)), 500_000);
+    assert_eq!(judged_at(&run_of(300_000, 305_000)), 555_000);
 }
 
-/// **The steps' throttles**: half the start throttle a step, twice at most, so at most twice the
-/// start throttle -- `feed_forward` × the band's ceiling, 3,600 RPM; never past 252, whose DShot
-/// value, 299, is the last under AM32's 300; a start throttle above 252, a supply under about
-/// 5 V, kept as it is; and the ceiling of the pass over all. 136, 204 and 252 at 9.132 V; 83, 125
-/// and 166 at 15 V; 248 and 252 at 5 V; 276, unstepped, at 4.5 V.
+/// **Each attempt starts afresh**: nothing of the last one's hold or signs of turning carries
+/// over the pause. Every reply zero but a single one in the band, 1,700 RPM, in the pass at 500 ms
+/// that judges the first attempt given up -- one pass, no sign of turning -- and 1,700 again from
+/// 800 ms: the hold that single reply began does not carry over, and the second attempt, at 204
+/// from 800 ms, holds the band from its own first pass and is handed over 0.1 s later, not at once.
+/// And replies at 300 RPM to the second attempt's first pass, zeros after: that pass begins a run
+/// of its own, no sign, and the attempt is judged at 0.5 s with its replies zero throughout.
+#[test]
+fn each_attempt_starts_afresh() {
+    let mut speed_loop = from_rest(TARGET_RPM);
+    let passes = run(
+        &mut speed_loop,
+        TARGET_RPM,
+        1_000_000,
+        |time_us| match time_us {
+            500_000 => Some(1_700.0),
+            0..=799_999 => Some(0.0),
+            _ => Some(1_700.0),
+        },
+    );
+    let (failed_us, failed) = failures(&passes)[0];
+    assert_eq!(
+        (failed_us, failed.why, failed.turned_us),
+        (500_000, Failure::GivenUp, None)
+    );
+    let handed = hand_over(&passes).expect("handed over");
+    assert_eq!(handed.time_us, 900_000);
+    assert_eq!(throttle_of(handed.step), 204);
+    assert_eq!(handed.set_point_rpm, 1_700.0);
+
+    let mut speed_loop = from_rest(TARGET_RPM);
+    let passes = run(&mut speed_loop, TARGET_RPM, 2_800_000, |time_us| {
+        match time_us <= 2_300_000 {
+            true => Some(300.0),
+            false => Some(0.0),
+        }
+    });
+    let mut judged = Vec::new();
+    for (time_us, failed) in failures(&passes) {
+        judged.push((time_us, failed.why, failed.turned_us));
+    }
+    assert_eq!(
+        judged,
+        vec![
+            (2_000_000, Failure::NotHeld, Some(2_000_000)),
+            (2_800_000, Failure::GivenUp, None),
+        ]
+    );
+}
+
+/// **A hold under way at 2 s gets its 0.1 s**: replies at 300 RPM, turning but below the band,
+/// then from 1.95 s in it, 1,700 RPM: the first attempt is 50 ms into its hold at 2 s, and is
+/// handed over at 2.05 s at 136, no attempt failed, rather than cut to zero throttle and started
+/// again a step higher. The same with a reply out of the band at 2.03 s, 300 RPM: the hold ends
+/// there, and the attempt with it, no speed held, after 2.03 s; then the pause and 204.
+#[test]
+fn a_hold_under_way_at_2_s_gets_its_tenth_of_a_second() {
+    let mut speed_loop = from_rest(TARGET_RPM);
+    let passes = run(&mut speed_loop, TARGET_RPM, 3_000_000, |time_us| {
+        match time_us < 1_950_000 {
+            true => Some(300.0),
+            false => Some(1_700.0),
+        }
+    });
+    assert!(failures(&passes).is_empty());
+    let handed = hand_over(&passes).expect("handed over");
+    assert_eq!(handed.time_us, 2_050_000);
+    assert_eq!(throttle_of(handed.step), 136);
+    assert_eq!(handed.set_point_rpm, 1_700.0);
+
+    let mut speed_loop = from_rest(TARGET_RPM);
+    let passes = run(&mut speed_loop, TARGET_RPM, 2_400_000, |time_us| {
+        match time_us < 1_950_000 || time_us == 2_030_000 {
+            true => Some(300.0),
+            false => Some(1_700.0),
+        }
+    });
+    let (failed_us, failed) = failures(&passes)[0];
+    assert_eq!(
+        (failed_us, failed.ran_us, failed.why),
+        (2_030_000, 2_030_000, Failure::NotHeld)
+    );
+    assert_eq!(sent(passes[2_329].step), 0);
+    assert_eq!(sent(passes[2_330].step), 204);
+}
+
+/// **After `throttle`, the first attempt too rises from zero**: `speed` with the open loop's
+/// throttle at 136 and every reply zero -- the toroid's manual start that AM32 gave up, 136 still
+/// held -- sends zero for 0.3 s, then 136, 204 and 252 as from rest, and gives up 2.1 s after the
+/// first attempt began, the zero before it not counted; the zero-reply rule waits the ladder's
+/// 6.6 s in that first pause too. Any throttle above zero, 1 as well, is ended so; from rest, the
+/// open loop's throttle 0, the first pass sends 136, with no wait; a motor turning between the
+/// lowest steady speed and the cap is taken by the loop at its speed, whatever the throttle.
+///
+/// **Why**, on the model of AM32: manual throttle 136 from rest, the toroid's failed start, given
+/// up by 0.3 s; `speed` at 0.6 s, 136 still held. Zero first, AM32 hears the first attempt and
+/// tries again, as it did on the bench after a zero -- the attempt's replies read above zero to
+/// 0.35 s -- and the second attempt's start at 204 is handed over, at 2.65 s. Taken as from zero,
+/// as when the first attempt kept the throttle the open loop left, AM32 hears nothing at the first
+/// attempt, its replies zero throughout, and the start needs the third, at 252, handed over at
+/// 3.15 s: an attempt lost, and the start 0.5 s later.
+#[test]
+fn after_throttle_the_first_attempt_too_rises_from_zero() {
+    let after_throttle = |throttle| {
+        SpeedLoop::from_open_loop(
+            Some(0.0),
+            throttle,
+            TARGET_RPM,
+            LOWEST_STEADY_RPM,
+            POLE_PAIRS,
+            SPEED_CAP_RPM,
+        )
+    };
+    let mut speed_loop = after_throttle(136);
+    assert!(speed_loop.spinning_up());
+    assert_eq!(speed_loop.set_point_rpm(), 0.0);
+    let mut first_pause = speed_loop.clone();
+    assert_eq!(
+        throttle_of(first_pause.pass(0, Some(0.0), PASS_S, TARGET_RPM, &bench())),
+        0
+    );
+    assert!(!first_pause.still_too_long(6_600));
+    assert!(first_pause.still_too_long(6_601));
+    let passes = run(&mut speed_loop, TARGET_RPM, 10_000_000, |_| Some(0.0));
+    assert_eq!(passes.len(), 2_401);
+    for pass in &passes {
+        assert!(pass.spinning_up);
+        let throttle = match pass.time_us {
+            300_000..=799_999 => 136,
+            1_100_000..=1_599_999 => 204,
+            1_900_000..=2_399_999 => 252,
+            _ => 0,
+        };
+        assert_eq!(sent(pass.step), throttle, "at {} us", pass.time_us);
+    }
+    match passes[2_400].step {
+        Step::GiveUp {
+            waited_ms,
+            throttles,
+            ..
+        } => assert_eq!((waited_ms, throttles), (2_100, [136, 204, 252])),
+        other => panic!("not a give-up: {other:?}"),
+    }
+    for (throttle, first) in [(1, 0), (0, 136)] {
+        let mut speed_loop = after_throttle(throttle);
+        assert_eq!(
+            throttle_of(speed_loop.pass(0, Some(0.0), PASS_S, TARGET_RPM, &bench())),
+            first,
+            "after throttle {throttle}"
+        );
+    }
+    let turning = SpeedLoop::from_open_loop(
+        Some(3_000.0),
+        217,
+        TARGET_RPM,
+        LOWEST_STEADY_RPM,
+        POLE_PAIRS,
+        SPEED_CAP_RPM,
+    );
+    assert!(!turning.spinning_up());
+    assert_eq!(turning.set_point_rpm(), 3_000.0);
+
+    let replayed = |throttle| {
+        let mut am32 = Am32::new(vec![
+            trace(&TOROID_136),
+            trace(&TOROID_136_AGAIN),
+            trace(&TOROID_200),
+        ]);
+        am32.sent(-600_000, 136);
+        assert_eq!(am32.reply(0), Some(0.0));
+        under_motor_rules(after_throttle(throttle), TARGET_RPM, &mut am32, rules())
+    };
+    let (ending, passes, _) = replayed(136);
+    assert_eq!(
+        ending,
+        Ending::HandedOver {
+            at_us: 2_649_000,
+            throttle: 204
+        }
+    );
+    let mut judged = Vec::new();
+    for (time_us, failed) in failures(&passes) {
+        judged.push((time_us, failed.throttle, failed.turned_us));
+    }
+    assert_eq!(judged, vec![(899_000, 136, Some(349_000))]);
+
+    let (ending, passes, _) = replayed(0);
+    assert_eq!(
+        ending,
+        Ending::HandedOver {
+            at_us: 3_149_000,
+            throttle: 252
+        }
+    );
+    let mut judged = Vec::new();
+    for (time_us, failed) in failures(&passes) {
+        judged.push((time_us, failed.throttle, failed.turned_us));
+    }
+    assert_eq!(
+        judged,
+        vec![(500_000, 136, None), (1_399_000, 204, Some(349_000))]
+    );
+}
+
+/// **An attempt given up at its last moment is named given up**: replies above zero to 1.75 s,
+/// zeros after, so that its 0.25 s of zeros and its 2 s end in the same pass; the warning says
+/// what AM32 did, its replies zero from 1.75 s on, rather than that no speed was held.
+#[test]
+fn an_attempt_given_up_at_its_last_moment_is_named_given_up() {
+    let mut speed_loop = from_rest(TARGET_RPM);
+    let passes = run(&mut speed_loop, TARGET_RPM, 2_000_000, |time_us| {
+        match time_us <= 1_750_000 {
+            true => Some(300.0),
+            false => Some(0.0),
+        }
+    });
+    let (failed_us, failed) = failures(&passes)[0];
+    assert_eq!(failed_us, 2_000_000);
+    assert_eq!(
+        speed_loop::attempt_failed_words(failed, 204),
+        "start attempt 1 of 3 at throttle 136 failed after 2.00 s, its replies zero from 1.75 s \
+         on: zero throttle for 0.3 s, then attempt 2 at 204"
+    );
+}
+
+/// **The attempts' throttles**: half the start throttle a step, twice at most, so at most twice
+/// the start throttle -- `feed_forward` × the band's ceiling, 3,600 RPM; never past 252, whose
+/// DShot value, 299, is the last under AM32's 300; a start throttle above 252, a supply under
+/// about 5 V, kept as it is; and the ceiling of the pass over all. 136, 204 and 252 at 9.132 V;
+/// 83, 125 and 166 at 15 V; 248 and 252 at 5 V; 276, three times, at 4.5 V.
 #[test]
 fn the_steps_are_half_the_start_throttle_twice_and_never_past_252() {
     let step = |start, steps| speed_loop::spin_up_throttle(start, steps, THROTTLE_MAX);
@@ -1218,10 +2051,11 @@ fn the_steps_are_half_the_start_throttle_twice_and_never_past_252() {
     assert_eq!(speed_loop::spin_up_throttle(1, 2, THROTTLE_MAX), 2);
 }
 
-/// **A ceiling below a step holds it**, `throttle_limited`: every reply zero, the ceiling 200,
-/// the first step's 204 sent as 200, limited, and 252 too.
+/// **A ceiling below an attempt's throttle holds it**, `throttle_limited`: every reply zero, the
+/// ceiling 200, the second attempt's 204 sent as 200, limited, and named so in the first's
+/// warning, and the third's 252 too.
 #[test]
-fn the_ceiling_holds_the_steps() {
+fn the_ceiling_holds_every_attempt() {
     let mut low = bench();
     low.throttle_max = 200;
     let mut speed_loop = from_rest(TARGET_RPM);
@@ -1232,25 +2066,30 @@ fn the_ceiling_holds_the_steps() {
             limited: false
         }
     );
-    for time_us in [500_000, 1_000_000] {
+    for (failed_us, next_us) in [(500_000, 800_000), (1_300_000, 1_600_000)] {
+        match speed_loop.pass(failed_us, Some(0.0), PASS_S, TARGET_RPM, &low) {
+            Step::AttemptFailed { next_throttle, .. } => assert_eq!(next_throttle, 200),
+            other => panic!("at {failed_us} us: {other:?}"),
+        }
         assert_eq!(
-            speed_loop.pass(time_us, Some(0.0), PASS_S, TARGET_RPM, &low),
+            speed_loop.pass(next_us, Some(0.0), PASS_S, TARGET_RPM, &low),
             Step::Throttle {
                 throttle: 200,
                 limited: true
             },
-            "at {time_us} us"
+            "at {next_us} us"
         );
     }
 }
 
 // --- after the hand-over: 252 at most until AM32 has forgotten its blind steps -------------
 
-/// **A stepped hand-over at a steady 2,000 RPM, then the loop toward 6,000**: every reply zero
-/// for 0.5 s, the step to 204, then 2,000 RPM from the next pass, in the band, handed over 100 ms
-/// later, at 601 ms, at 204 and a set point of 2,000. Then one loop pass a millisecond, the reply
-/// whatever `after` answers for the pass's count since the hand-over, 1 the first, up to `passes`;
-/// the loop's steps, the first the loop's own, at index 0.
+/// **A hand-over at the second attempt, at a steady 2,000 RPM, then the loop toward 6,000**: every
+/// reply zero for 0.5 s, the first attempt failed, 0.3 s at zero, the second at 204, then
+/// 2,000 RPM, in the band, handed over 100 ms later, at 900 ms, at 204 and a set point of 2,000.
+/// Then one loop pass a millisecond, the reply whatever `after` answers for the pass's count since
+/// the hand-over, 1 the first, up to `passes`; the loop's steps, the first the loop's own, at
+/// index 0.
 fn after_a_stepped_hand_over(after: impl Fn(i64) -> Option<f32>, passes: i64) -> Vec<Step> {
     after_a_stepped_hand_over_with(after, passes, PASS_US, &bench())
 }
@@ -1264,19 +2103,19 @@ fn after_a_stepped_hand_over_with(
     parameters: &LoopParameters,
 ) -> Vec<Step> {
     let mut speed_loop = from_rest(6_000.0);
-    let handed = run(&mut speed_loop, 6_000.0, 601_000, |time_us| match time_us {
+    let handed = run(&mut speed_loop, 6_000.0, 900_000, |time_us| match time_us {
         0..=500_000 => Some(0.0),
         _ => Some(2_000.0),
     });
     let handed = hand_over(&handed).expect("handed over");
-    assert_eq!(handed.time_us, 601_000);
+    assert_eq!(handed.time_us, 900_000);
     assert_eq!(throttle_of(handed.step), 204);
     assert_eq!(handed.set_point_rpm, 2_000.0);
     let mut steps = Vec::new();
     // `as f32` then a division: the pass's time in seconds, as motor.rs hands it over.
     let elapsed_s = pass_us as f32 / 1.0e6;
     for count in 1..=passes {
-        let time_us = 601_000 + count * pass_us;
+        let time_us = 900_000 + count * pass_us;
         steps.push(speed_loop.pass(time_us, after(count), elapsed_s, 6_000.0, parameters));
     }
     steps
@@ -1387,6 +2226,7 @@ fn the_hold_never_lifts_a_lower_ceiling() {
 fn no_hold_without_a_spin_up_nor_after_one_above_252() {
     let mut turning = SpeedLoop::from_open_loop(
         Some(4_000.0),
+        0,
         6_000.0,
         LOWEST_STEADY_RPM,
         POLE_PAIRS,
@@ -1504,16 +2344,17 @@ fn heavy_rotor(rpm: f32, throttle: f32) -> f32 {
 }
 
 /// **The case the hold is for, on that rotor**: from rest toward 2,200 RPM, a run's first point,
-/// every reply zero for 0.5 s and the step to 204, the rotor caught 0.1 s later and following the
-/// throttle sent from there, AM32 replying zero below 153 RPM. It is handed over at 204 near
-/// 1,000 RPM, and the loop, its integral 204 less `feed_forward` × that slow set point, asks more
-/// than 252 within 0.25 s -- where AM32, its count of 20 blind steps or more not yet forgotten,
-/// would cut the motor -- and is held at 252, `throttle_limited`, until the rotor has made the
-/// 1,000 zero crosses, 28 revolutions, 1 s after the hand-over; past 252 only after that. The
-/// same integral then carries the motor about 8 % past 2,200 -- 12 % on this model with no hold,
-/// the loop climbing past 252 at once -- and it is within 0.5 % of 2,200 from 5 s on.
+/// every reply zero for 0.5 s and the first attempt failed, the rotor never caught by it; the
+/// second at 204 from 0.8 s, the rotor caught 0.1 s later and following the throttle sent from
+/// there, AM32 replying zero below 153 RPM. It is handed over at 204 near 1,000 RPM, and the
+/// loop, its integral 204 less `feed_forward` × that slow set point, asks more than 252 within
+/// 0.25 s -- where AM32, its count of blind steps not yet forgotten, would cut the motor -- and is
+/// held at 252, `throttle_limited`, until the rotor has made the 1,000 zero crosses,
+/// 28 revolutions, 1 s after the hand-over; past 252 only after that. The same integral then
+/// carries the motor about 8 % past 2,200 -- 12 % on this model with no hold, the loop climbing
+/// past 252 at once -- and it is within 0.5 % of 2,200 from 5 s on.
 #[test]
-fn a_heavy_rotor_caught_after_a_step_is_held_at_252_for_28_revolutions() {
+fn a_heavy_rotor_caught_by_a_second_attempt_is_held_at_252_for_28_revolutions() {
     let target_rpm = 2_200.0;
     let needed = speed_loop::CLEARING_CROSSES / (6.0 * POLE_PAIRS as f32);
     let mut speed_loop = from_rest(target_rpm);
@@ -1526,8 +2367,10 @@ fn a_heavy_rotor_caught_after_a_step_is_held_at_252_for_28_revolutions() {
     let mut time_us = 0;
     while time_us <= 6_000_000 {
         let step = speed_loop.pass(time_us, am32_reply(rpm), PASS_S, target_rpm, &bench());
+        // The failed attempt's pass sends zero, as its pause does.
         let (throttle, limited) = match step {
             Step::Throttle { throttle, limited } => (throttle, limited),
+            Step::AttemptFailed { .. } => (0, false),
             other => panic!("at {time_us} us: {other:?}"),
         };
         // Revolutions from the pass after the hand-over, as the loop counts its crosses.
@@ -1549,7 +2392,7 @@ fn a_heavy_rotor_caught_after_a_step_is_held_at_252_for_28_revolutions() {
                 first_above_252 = Some(time_us);
             }
         }
-        if time_us >= 600_000 {
+        if time_us >= 900_000 {
             rpm = heavy_rotor(rpm, f32::from(throttle));
         }
         highest_rpm = highest_rpm.max(rpm);

@@ -43,26 +43,41 @@
 //! throttle climbs from 1 with the set point's ramp, and a throttle that keeps
 //! moving through AM32's open-loop start loses the motor. So `speed` from the
 //! open loop with the motor at rest, or below config.json's
-//! `motor.lowest_steady_rpm`, starts a spin-up first: one throttle,
-//! `feed_forward` × the lower of that speed and the target, held until the ESC
-//! reports a speed held, then the loop takes over from that speed with no
-//! bump, its throttle at 252 or below for the next 1,000 zero crosses; every
-//! reply zero for 0.5 s, the throttle a step higher, twice at most and never
-//! past 252; not held in 2 s, a `no_rotation` stop. The spin-up and the loop
+//! `motor.lowest_steady_rpm`, starts a spin-up first: a ladder of three
+//! attempts at most, each from zero throttle -- after `throttle` the first too,
+//! the throttle zero for 0.3 s before it -- the first at `feed_forward` × the
+//! lower of that speed and the target, 136 on the bench, the next two a step
+//! higher, 204 and 252, never past 252. An attempt holds its throttle until the
+//! ESC reports a speed held, then the loop takes over from that speed with no
+//! bump, its throttle at 252 or below for the next 1,000 zero crosses. An
+//! attempt has failed once AM32 has given it up -- every reply zero for 0.25 s
+//! after its first 0.25 s and since its last sign of turning -- or once it has
+//! held no speed in 2 s and holds none then: then zero throttle for 0.3 s, the
+//! ESC armed, and the next attempt, each failure said in a `no_rotation`
+//! warning; after the third, a `no_rotation` stop. **Each from zero, because
+//! AM32 gives a failed start up and tries again only after zero throttle**:
+//! measured on a 6 g printed propeller, whose start at 136 AM32 gave up after
+//! about 0.3 s, which the throttle stepped to 204 and 252 with no zero between
+//! did not revive, and which started at 200 from rest. The spin-up and the loop
 //! -- its ramps, its PI, when its integral may grow -- are crates/experiment's
 //! speed_loop.rs, a [`SpeedLoop`] kept here, tested on the desktop with the
-//! bench's starts, a heavy propeller's among them. What stays here has no
+//! bench's starts, the heavy propeller's among them. What stays here has no
 //! host test, only the build: `speed` entering it from the open loop with the
-//! speed of the latest reply, each pass handing it that speed and sending the
-//! throttle it answers or stopping the motor, the zero-reply rule's ms handed
-//! to it, and every stop, arming, `throttle` and `speed rpm=0` setting it off.
-//! Every stop acts through the spin-up as through the loop: the limits are
-//! judged first in each pass. **The zero-reply rule alone waits for a
-//! spin-up**: its 0.5 s becomes the spin-up's 2 s while one is under way, as
-//! the loop decides (`SpeedLoop::still_too_long`), so that the spin-up, which
-//! steps its throttle on those zeros, judges them -- a heavy propeller replies
-//! zero for longer than the motor alone, and was stopped 0.8 s into a start
-//! AM32 was still making.
+//! speed of the latest reply and the throttle the open loop left, each pass
+//! handing it that speed and sending the throttle it answers -- zero for a
+//! failed attempt, with its warning, and through the pause after -- or stopping
+//! the motor, the zero-reply rule's ms handed to it, and every stop, arming,
+//! `throttle` and `speed rpm=0` setting it off. Every stop acts through the
+//! spin-up as through the loop, in an attempt and in a pause alike: the limits
+//! are judged first in each pass. A pause is zero throttle in `run`, the
+//! control still the loop's: the rules that need the throttle above zero --
+//! `esc_silent`, the zero-reply rule, the lower supply stop -- wait in it as
+//! they do armed, and the next attempt's rise starts the zero-reply rule's
+//! count afresh. **The zero-reply rule waits for the whole ladder**: its 0.5 s
+//! becomes the ladder's 6.6 s while a spin-up is under way, as the loop decides
+//! (`SpeedLoop::still_too_long`), so that the attempts, which fail on those
+//! zeros and end first, judge them; with its own 0.5 s it would race an attempt
+//! that fails at 0.5 s of zeros, on two clocks.
 
 use core::sync::atomic::Ordering;
 
@@ -71,8 +86,9 @@ use core::sync::atomic::Ordering;
 // watch (console.rs) and an experiment's guard, and tested on the desktop. `self` in the braces
 // brings in the module's own name too, so that its items read `supply::floor_mv` here.
 use experiment::supply::{self, matching_setting};
-// The speed loop and its spin-up from rest, crates/experiment's speed_loop.rs.
-use experiment::speed_loop::{LoopParameters, SpeedLoop, Step};
+// The speed loop and its spin-up from rest, crates/experiment's speed_loop.rs;
+// `self` brings in the module's name too, for the words of its warnings.
+use experiment::speed_loop::{self, LoopParameters, SpeedLoop, Step};
 use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
@@ -581,10 +597,12 @@ impl Motor {
         if self.control != Control::Speed {
             // From the open loop -- after arming, `speed rpm=0` or `throttle`:
             // the loop at the motor's speed, or a spin-up first, as the crate's
-            // rule decides from the latest fresh reply. Under speed control
-            // already, a new target changes the target alone, a spin-up
-            // under way included.
-            self.speed_loop = SpeedLoop::from_open_loop(Motor::rpm(parameters), target, lowest_steady_rpm, pole_pairs, parameters.speed_cap_rpm);
+            // rule decides from the latest fresh reply. The throttle the open
+            // loop left goes with it: above zero, after `throttle`, the
+            // spin-up begins at zero throttle, so that its first attempt rises
+            // from zero as the others do. Under speed control already, a new
+            // target changes the target alone, a spin-up under way included.
+            self.speed_loop = SpeedLoop::from_open_loop(Motor::rpm(parameters), self.throttle, target, lowest_steady_rpm, pole_pairs, parameters.speed_cap_rpm);
         }
         self.control = Control::Speed;
         self.target_rpm = target;
@@ -1015,9 +1033,11 @@ impl Motor {
             }
             // Every good reply at zero speed for 500 ms since the throttle rose:
             // no turning reply since the rise counts from the rise, one counts
-            // from the last. During a spin-up, as long as the spin-up waits,
-            // 2 s: it steps its throttle on these zeros and from rest gives up
-            // first, at its own 2 s, `no_rotation` too (the module's comment).
+            // from the last. During a spin-up, 6.6 s, its three attempts' 2 s
+            // and the two pauses between: its attempts fail on these zeros and
+            // end first, each then pausing at zero throttle, where this rule is
+            // not judged, and each next attempt's rise counts afresh (the
+            // module's comment).
             // The loop decides, so that the rule is host-tested whole: this
             // hands it the ms and acts on the answer.
             if let Some(rose_ms) = self.throttle_rose_ms {
@@ -1046,10 +1066,18 @@ impl Motor {
     /// **The speed loop's pass** (crates/experiment's speed_loop.rs): the
     /// spin-up's while there is one, then the ramps and the PI. It answers a
     /// throttle, sent here with its `throttle_limited` flag -- a spin-up's
-    /// steps, and the hold at 252 after its hand-over, included; nothing, with
-    /// no fresh reply, the throttle staying where it was; or, from a spin-up
-    /// that held no speed in 2 s, a `no_rotation` stop, its value the ms
-    /// waited -- a motor that did not start.
+    /// attempts, the zero of its pauses, and the hold at 252 after its
+    /// hand-over, included; nothing, with no fresh reply, the throttle staying
+    /// where it was; a start attempt that failed: zero throttle, then its
+    /// `no_rotation` warning, the pause's passes answering zero after it; or,
+    /// once the last attempt has failed, a `no_rotation` stop, its value the
+    /// ms since the first attempt began -- a motor that did not start -- then
+    /// the warning that names every attempt.
+    ///
+    /// **The throttle goes to zero before a warning is printed**, as a stop's
+    /// does before its line, so that a console slow to take the line cannot
+    /// hold the throttle up; the words are built only in that pass, as every
+    /// warning's are.
     fn speed_loop_pass(&mut self, parameters: &Parameters, now: i64, elapsed_s: f32) {
         let loop_parameters = LoopParameters {
             feed_forward: parameters.feed_forward,
@@ -1066,7 +1094,20 @@ impl Motor {
                 self.set_throttle(throttle);
             }
             Step::Keep => {}
-            Step::GiveUp { waited_ms } => self.stop(StopReason::NoRotation, &waited_ms.to_string(), now),
+            // The pause: zero throttle, the ESC armed, the state `run` and the
+            // control the loop's, which answers zero in the passes after this
+            // until the next attempt.
+            Step::AttemptFailed { failed, next_throttle } => {
+                self.throttle_limited = false;
+                self.set_throttle(0);
+                lines::warning("no_rotation", &speed_loop::attempt_failed_words(failed, next_throttle));
+            }
+            // The stop first, its zero throttle before any line; then the words
+            // that name the attempts, after the `stop` line they explain.
+            Step::GiveUp { waited_ms, failed, throttles } => {
+                self.stop(StopReason::NoRotation, &waited_ms.to_string(), now);
+                lines::warning("no_rotation", &speed_loop::gave_up_words(failed, throttles));
+            }
         }
     }
 

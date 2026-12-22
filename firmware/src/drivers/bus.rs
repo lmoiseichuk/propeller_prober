@@ -65,6 +65,7 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
 use crate::channels;
+use crate::placement::{self, Stack};
 
 /// **Where a bus is wired, and how fast and how patiently it runs**:
 /// everything that differs between the board's two buses.
@@ -348,6 +349,12 @@ pub struct Owner {
     pub priority: u8,
     /// Its stack, in bytes.
     pub stack_bytes: usize,
+    /// Its stack's memory (crate::placement, "Threads on PSRAM stacks"):
+    /// PSRAM only off the real-time path. The driver's interrupt copies a
+    /// read's bytes into the reader's buffer, on its stack, with the CPU,
+    /// never a DMA, and that interrupt is not an IRAM one: it never runs
+    /// while the cache is off.
+    pub stack: Stack,
 }
 
 /// How long the starting thread waits for the owner's word on its bus:
@@ -372,13 +379,7 @@ where
     // The thread's word on its bus: a channel with room for that one
     // message, so that the thread never waits to send it.
     let (started, answer) = channels::sync_channel::<Result<(), EspError>>(1);
-    let configuration = ThreadSpawnConfiguration {
-        name: Some(owner.name),
-        stack_size: owner.stack_bytes,
-        priority: owner.priority,
-        pin_to_core: Some(owner.core),
-        ..Default::default()
-    };
+    let configuration = placement::thread_configuration(owner.name, owner.stack_bytes, owner.priority, Some(owner.core), owner.stack);
     configuration.set()?;
     // The stack size given to std as well: std passes its own to pthread,
     // which would override the configuration's.

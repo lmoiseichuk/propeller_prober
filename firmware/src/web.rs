@@ -173,11 +173,16 @@ const SESSIONS: u16 = 12;
 const ROUTES: u16 = 8;
 
 /// The server task's stack: the handlers format text and hold a client's
-/// line on it.
+/// line on it. **In PSRAM**, with the pages thread's and the sender's
+/// (crate::placement, "Threads on PSRAM stacks"): lwIP copies their bytes
+/// with the CPU, the pages come from flash through the cache, a line goes to
+/// the main loop to run, and a file to the download thread to read, so none
+/// of the three reaches a flash operation or reads the card.
 const SERVER_STACK_BYTES: usize = 10 * 1024;
 
 /// The sender's stack, and the downloader's, which reads the card through
-/// FatFs and the SD driver as the card's thread does.
+/// FatFs and the SD driver as the card's thread does: the downloader's in
+/// internal RAM, as no card read lands in PSRAM.
 const SENDER_STACK_BYTES: usize = 6 * 1024;
 const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 
@@ -778,7 +783,11 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
         core_id: 0,
         // Zero would ask for a stack from memory with no capabilities, which
         // none has (garden's portal learned this as ESP_ERR_HTTPD_TASK).
-        task_caps: sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT,
+        // PSRAM (SERVER_STACK_BYTES): ESP-IDF's server makes its task with
+        // xTaskCreatePinnedToCoreWithCaps and deletes it with
+        // vTaskDeleteWithCaps whatever these are (its osal.h); only the
+        // stack's memory changes, its control block internal as before.
+        task_caps: sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT,
         max_req_hdr_len: sys::CONFIG_HTTPD_MAX_REQ_HDR_LEN as usize,
         max_uri_len: sys::CONFIG_HTTPD_MAX_URI_LEN as usize,
         server_port: 80,
@@ -861,10 +870,7 @@ fn start_threads() -> Result<(), String> {
     }
     *lock_downloads() = Some(downloads);
     let (page_replies, incoming_pages) = channels::sync_channel::<PageReply>(PAGES_WAITING);
-    let spawned = std::thread::Builder::new()
-        .name("pages".into())
-        .stack_size(PAGES_STACK_BYTES)
-        .spawn(move || serve_pages(incoming_pages));
+    let spawned = placement::spawn_on_psram("wifi", c"pages", PAGES_STACK_BYTES, placement::DEFAULT_PRIORITY, move || serve_pages(incoming_pages));
     if let Err(error) = spawned {
         return Err(format!("the pages thread did not start: {error}"));
     }
@@ -872,10 +878,7 @@ fn start_threads() -> Result<(), String> {
         Ok(mut guard) => *guard = Some(page_replies),
         Err(poisoned) => *poisoned.into_inner() = Some(page_replies),
     }
-    let spawned = std::thread::Builder::new()
-        .name("ws_out".into())
-        .stack_size(SENDER_STACK_BYTES)
-        .spawn(send_lines);
+    let spawned = placement::spawn_on_psram("wifi", c"ws_out", SENDER_STACK_BYTES, placement::DEFAULT_PRIORITY, send_lines);
     match spawned {
         Ok(_) => Ok(()),
         Err(error) => Err(format!("the WebSocket's sender did not start: {error}")),

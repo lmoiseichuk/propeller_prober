@@ -1,7 +1,8 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **Where the firmware's heap blocks go**: internal RAM, as `malloc` puts them, but for the work
-//! one thread runs inside [`in_psram`], whose blocks go to PSRAM.
+//! one thread runs inside [`in_psram`], and for the threads whose stacks are in PSRAM ([`Stack`]),
+//! whose blocks go to PSRAM. And **where a thread's stack goes** ([`thread_configuration`]).
 //!
 //! ## Why
 //!
@@ -28,7 +29,8 @@
 //! program then calls. [`Placing`] answers each with ESP-IDF's heap as std's own allocator does
 //! (std's `System`, the `malloc` above), but **while one task is the placing one**, [`PLACING`],
 //! a block that task asks for is taken from PSRAM with `heap_caps_malloc`, or from internal RAM
-//! as before when PSRAM has none to give. Every other task, the Wi-Fi's and the main loop's
+//! as before when PSRAM has none to give; and so is every block of a thread whose stack is in
+//! PSRAM (below, "Threads on PSRAM stacks"). Every other task, the Wi-Fi's and the main loop's
 //! among them, allocates exactly as it did. A block is freed the same way wherever it lies:
 //! ESP-IDF's `free` finds its heap by its address.
 //!
@@ -48,19 +50,57 @@
 //! sector at a time (`card_check_buffer`): safe, but slow, where a buffer of the L2 memory on a
 //! cache line goes to the DMA as it is, whole sectors at once.
 //!
-//! **The cost to everyone else is one atomic load an allocation**, and a FreeRTOS call only while
-//! a placing is on. The allocator itself allocates nothing and takes no lock of its own, so it can
-//! never call itself again.
+//! **The cost to everyone else is a read of the stack pointer and one atomic load an
+//! allocation**, and a FreeRTOS call only while a placing is on. The allocator itself allocates
+//! nothing and takes no lock of its own, so it can never call itself again.
+//!
+//! ## Threads on PSRAM stacks
+//!
+//! **A thread's stack is internal RAM by default**, as pthread allocates it, and the threads' stacks
+//! are the largest part of internal RAM in use: about 204 KB of the L2 memory's 519 KB of heap, by
+//! the sizes the firmware and ESP-IDF give them, all internal but ESP-Hosted's. A thread off the
+//! real-time path can have its stack in PSRAM instead ([`Stack::Psram`]): pthread allocates it
+//! there when the thread's settings ask for `MALLOC_CAP_SPIRAM` (ESP-IDF 5.3 and later), as
+//! [`thread_configuration`] does. **Every heap block such a thread makes goes to PSRAM with it**:
+//! the stack pointer is the marker, one register read in [`placing_here`], with no list of threads
+//! to keep. Its blocks fall back to internal RAM when PSRAM has none, as above.
+//!
+//! **Which threads may**, each checked against three rules:
+//!
+//! - **It never runs while the cache is off.** On this one core the cache is off only inside a
+//!   flash operation -- an NVS read or write, which the Wi-Fi's settings make -- and the task that
+//!   makes one suspends the scheduler first: no other task runs until the cache is back. So a thread
+//!   that never makes one itself, and only such a thread, never meets a cache-off window. ESP-IDF
+//!   checks this on two cores; on one it does not, and a thread that broke the rule would fault on
+//!   its first push to the stack. So wifi.rs's NVS reads and writes, the firmware's only flash
+//!   operations after the boot's, each refuse with a warning on a thread whose stack is in PSRAM
+//!   ([`stack_in_psram`]).
+//! - **No DMA writes into what it owns**: no card read lands in PSRAM (the P4's erratum APM-560,
+//!   above), so such a thread never reads the card, into its stack or into its heap blocks. A DMA
+//!   may read from them: card writes come from PSRAM already, the recordings'.
+//! - **It is off the real-time path**: a stack in PSRAM is reached through the cache, as flash's
+//!   code is, and a miss costs more than in the L2 memory. The DShot line, the tower's bus, the
+//!   load cell and the main loop keep internal stacks.
+//!
+//! The threads this firmware starts on PSRAM stacks, each saying why where it starts: the
+//! display's (crate::display), the internal bus's and the ESC pad's (crate::sensors), the web
+//! server's task and its pages and WebSocket sender (crate::web), the DNS responder (crate::dns)
+//! and the telnet console's listener and readers (crate::telnet). Not the card's thread or the
+//! download thread, which read the card; not the Wi-Fi's, which reads and writes NVS.
 
 use core::alloc::{GlobalAlloc, Layout};
-use core::ffi::c_void;
+use core::ffi::{c_void, CStr};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 use std::alloc::System;
+use std::thread::JoinHandle;
 
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
 use esp_idf_svc::sys;
 
 use crate::drivers::dma_memory;
+use crate::lines;
 
 /// **The firmware's global allocator.** `#[global_allocator]` makes this static the one every
 /// allocation of the program goes through, std's own included.
@@ -136,14 +176,36 @@ unsafe impl GlobalAlloc for Placing {
     }
 }
 
-/// **Whether the calling task's blocks go to PSRAM now**: it is the placing task. One atomic load
-/// while none is; FreeRTOS's handle of the running task only while one is.
+/// **Whether the calling task's blocks go to PSRAM now**: its stack is in PSRAM, or it is the
+/// placing task. A register read, then one atomic load while none is placing; FreeRTOS's handle of
+/// the running task only while one is.
 fn placing_here() -> bool {
+    // A guard clause: a thread on a PSRAM stack places every block of its own there (the module's
+    // notes, "Threads on PSRAM stacks").
+    if stack_in_psram() {
+        return true;
+    }
     let placing = PLACING.load(Ordering::Acquire);
     if placing.is_null() {
         return false;
     }
     current_task() == placing
+}
+
+/// **Whether the calling thread's stack is in PSRAM**: the stack pointer against PSRAM's window
+/// (drivers/dma_memory.rs, `PSRAM`, which drivers/card.rs checks against ESP-IDF's own at compile
+/// time). An interrupt's code runs on the interrupt stack, internal RAM, and answers `false`. Also
+/// wifi.rs's refusal of NVS on such a thread (the module's notes). `#[inline(always)]` puts the one
+/// instruction in each caller, the allocator's every call among them, with no call around it.
+#[inline(always)]
+pub(crate) fn stack_in_psram() -> bool {
+    let stack: usize;
+    // SAFETY: `asm!` runs the one RISC-V instruction written, `mv`, which copies the stack pointer
+    // register `sp` into the register the compiler picks for `stack` (`out(reg)`). The options
+    // promise what it does not do -- read or write memory (`nomem`), push to the stack (`nostack`),
+    // change flags (`preserves_flags`; RISC-V has none) -- so the compiler keeps all else as it was.
+    unsafe { core::arch::asm!("mv {}, sp", out(reg) stack, options(nomem, nostack, preserves_flags)) };
+    dma_memory::PSRAM.holds(stack)
 }
 
 /// **The running task's handle**, as a plain pointer, to compare.
@@ -227,6 +289,70 @@ impl Drop for Placed {
         if self.taken {
             PLACING.store(ptr::null_mut(), Ordering::Release);
         }
+    }
+}
+
+/// **Where a thread's stack lives** (the module's notes, "Threads on PSRAM stacks").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stack {
+    /// Internal RAM, pthread's default: a thread on the real-time path, or one that reads the
+    /// card, or one that reaches NVS, whose flash operations turn the cache off.
+    Internal,
+    /// PSRAM, and every heap block the thread makes with it.
+    Psram,
+}
+
+/// **pthread's default priority**, `CONFIG_PTHREAD_TASK_PRIO_DEFAULT`, 5: the one a thread started
+/// with std's own `spawn` gets, kept for the threads that had it before their stacks moved.
+pub const DEFAULT_PRIORITY: u8 = sys::CONFIG_PTHREAD_TASK_PRIO_DEFAULT as u8;
+
+/// **The settings a thread is started with**: its FreeRTOS name, its stack's size and memory, its
+/// priority, and its core, `None` for pthread's default, any. esp-idf-hal hands these to
+/// pthread through `esp_pthread_set_cfg`, which keeps them for the calling thread's next
+/// `std::thread` spawn; the caller sets them, spawns, and sets the defaults back
+/// (`ThreadSpawnConfiguration::default().set()`), as every thread's start in this firmware does.
+/// The fields not given here are pthread's defaults: today only whether the new thread's own
+/// threads inherit these settings, which none does.
+pub fn thread_configuration(name: &'static CStr, stack_bytes: usize, priority: u8, core: Option<Core>, stack: Stack) -> ThreadSpawnConfiguration {
+    let defaults = ThreadSpawnConfiguration::default();
+    let stack_alloc_caps = match stack {
+        Stack::Internal => defaults.stack_alloc_caps,
+        // `MallocCap` is one capability; `|` of two makes the set of them that the field holds
+        // (the enumset crate's `EnumSet`, through esp-idf-hal): MALLOC_CAP_SPIRAM and
+        // MALLOC_CAP_8BIT, PSRAM that takes byte writes, as a stack's does.
+        Stack::Psram => MallocCap::Spiram | MallocCap::Cap8bit,
+    };
+    // `..defaults` fills every field not named from `defaults`, Rust's struct update syntax.
+    ThreadSpawnConfiguration { name: Some(name), stack_size: stack_bytes, priority, pin_to_core: core, stack_alloc_caps, ..defaults }
+}
+
+/// **Start a thread on a PSRAM stack**, `name` as FreeRTOS and std's panic messages give it, at
+/// `priority`, on any core: the settings set, the thread spawned, the defaults set back. Its
+/// handle, or why it did not start. `code` is the caller's warning code (protocol.md, the
+/// `warning` line), for settings that could not be set back.
+///
+/// `Body` is the thread's work, a closure called once (`FnOnce`), which may move to another thread
+/// (`Send`) and borrows nothing that could end before it does (`'static`); `Answer` is what it
+/// gives back, which the handle's `join` hands over.
+pub fn spawn_on_psram<Body, Answer>(code: &str, name: &'static CStr, stack_bytes: usize, priority: u8, body: Body) -> Result<JoinHandle<Answer>, String>
+where
+    Body: FnOnce() -> Answer + Send + 'static,
+    Answer: Send + 'static,
+{
+    if let Err(error) = thread_configuration(name, stack_bytes, priority, None, Stack::Psram).set() {
+        return Err(format!("thread settings refused: {error}"));
+    }
+    // The stack's size given to std too: std passes its own to pthread, which would override the
+    // settings'.
+    let spawned = std::thread::Builder::new().name(name.to_string_lossy().into_owned()).stack_size(stack_bytes).spawn(body);
+    // Back to the defaults for any thread spawned after this one. A thread that started is
+    // answered as started even when this fails: its caller acts on that.
+    if let Err(error) = ThreadSpawnConfiguration::default().set() {
+        lines::warning(code, &format!("thread settings not restored after {}: {error}", name.to_string_lossy()));
+    }
+    match spawned {
+        Ok(handle) => Ok(handle),
+        Err(error) => Err(error.to_string()),
     }
 }
 

@@ -44,6 +44,7 @@ use crate::drivers::bus::{self, Bus, Owner};
 use crate::drivers::esc_telemetry::{EscTelemetry, Received};
 use crate::drivers::{aht20, aht20_frame, ina226, sht45};
 use crate::lines;
+use crate::placement::{self, Stack};
 use crate::readings::{self, Aht20Reading, EscPacket, Ina226Result};
 // A self-test's answer for one part, with the reading it took (sensor_lines.rs).
 use crate::sensor_lines::ProbeAnswer;
@@ -140,8 +141,11 @@ const ROOM_PERIOD_US: i64 = 1_000_000;
 /// DShot line and the microphones; at
 /// the threads' default priority, 5, under the main loop's 6, and with the
 /// 10 KB of stack it always had. Its transfers wait on the bus asleep, so it
-/// takes little of the core.
-const OWNER: Owner = Owner { name: c"sensors", core: Core::Core0, priority: 5, stack_bytes: 10 * 1024 };
+/// takes little of the core. **Its stack in PSRAM** (crate::placement,
+/// "Threads on PSRAM stacks"): it reaches no flash operation and reads no
+/// card, and the INA226's results, a reading every 67.7 ms, wait for the bus,
+/// not for a cache miss on the thread's stack.
+const OWNER: Owner = Owner { name: c"sensors", core: Core::Core0, priority: 5, stack_bytes: 10 * 1024, stack: Stack::Psram };
 
 /// **Start the bus's owner** on I2C0 and its two pins; the sender takes probe
 /// requests to it.
@@ -163,31 +167,30 @@ pub fn spawn_bus<Controller: I2c>(
     Ok(requests)
 }
 
-/// Start the ESC telemetry pad's reader.
+/// Start the ESC telemetry pad's reader, at pthread's default priority, on a
+/// PSRAM stack (crate::placement, "Threads on PSRAM stacks"): UART1's driver
+/// copies the pad's bytes to it with the CPU, from a ring buffer of its own.
 pub fn spawn_esc_telemetry(mut pad: EscTelemetry) {
-    std::thread::Builder::new()
-        .name("esc_telemetry".into())
-        .stack_size(6 * 1024)
-        .spawn(move || loop {
-            match pad.poll(20) {
-                Received::Packet(packet) => {
-                    let mut shared = readings::lock();
-                    shared.esc = Some(EscPacket {
-                        time_us: lines::now_us(),
-                        temperature_c: packet.temperature_c,
-                        voltage_mv: packet.voltage_centivolts as u32 * 10,
-                        current_ma: packet.current_centiamps as u32 * 10,
-                    });
-                    shared.esc_count = shared.esc_count.wrapping_add(1);
-                }
-                Received::BadChecksum => {
-                    let mut shared = readings::lock();
-                    shared.esc_bad = shared.esc_bad.wrapping_add(1);
-                }
-                Received::Nothing => {}
+    placement::spawn_on_psram("esc_telemetry", c"esc_telemetry", 6 * 1024, placement::DEFAULT_PRIORITY, move || loop {
+        match pad.poll(20) {
+            Received::Packet(packet) => {
+                let mut shared = readings::lock();
+                shared.esc = Some(EscPacket {
+                    time_us: lines::now_us(),
+                    temperature_c: packet.temperature_c,
+                    voltage_mv: packet.voltage_centivolts as u32 * 10,
+                    current_ma: packet.current_centiamps as u32 * 10,
+                });
+                shared.esc_count = shared.esc_count.wrapping_add(1);
             }
-        })
-        .expect("the ESC telemetry thread");
+            Received::BadChecksum => {
+                let mut shared = readings::lock();
+                shared.esc_bad = shared.esc_bad.wrapping_add(1);
+            }
+            Received::Nothing => {}
+        }
+    })
+    .expect("the ESC telemetry thread");
 }
 
 /// **The AHT20 measuring**, for a probe or a read, and when it started.

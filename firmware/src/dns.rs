@@ -38,6 +38,7 @@ use esp_idf_svc::sys;
 
 use crate::captive;
 use crate::lines;
+use crate::placement;
 
 /// DNS's own port.
 const PORT: u16 = 53;
@@ -47,7 +48,9 @@ const PORT: u16 = 53;
 /// whole: only the records after it are lost, which the answer leaves out anyway.
 const LARGEST_QUERY: usize = 512;
 
-/// The thread's stack: the datagram's 512 bytes on it, and the warning's line at worst.
+/// The thread's stack: the datagram's 512 bytes on it, and the warning's line at worst. In PSRAM
+/// (crate::placement, "Threads on PSRAM stacks"): lwIP copies each datagram in and out with the
+/// CPU, and the responder reaches no flash operation and no card.
 const STACK_BYTES: usize = 4 * 1024;
 
 /// **The responder that runs**: its socket's descriptor and the start that made it.
@@ -118,10 +121,7 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
     record.running = Some(Running { socket, generation });
     // The lock goes before the thread starts, which takes it itself on its way out.
     drop(record);
-    let spawned = std::thread::Builder::new()
-        .name("dns".into())
-        .stack_size(STACK_BYTES)
-        .spawn(move || serve(socket, generation, address));
+    let spawned = placement::spawn_on_psram("wifi", c"dns", STACK_BYTES, placement::DEFAULT_PRIORITY, move || serve(socket, generation, address));
     match spawned {
         Ok(_) => Ok(()),
         Err(error) => {

@@ -112,6 +112,7 @@ use crate::drivers::card;
 use crate::drivers::dshot::LINE;
 use crate::journal;
 use crate::lines;
+use crate::placement;
 use crate::report;
 use crate::telnet;
 use crate::web;
@@ -168,6 +169,21 @@ const KEY_ADDRESS: &CStr = c"address";
 const KEY_OFF: &CStr = c"off";
 /// The access point's MAC's last two bytes, as learned at the last start.
 const KEY_DEVID: &CStr = c"devid";
+
+/// **Why NVS is refused to the calling thread**, if it is: `what`, refused on a thread whose stack
+/// is in PSRAM (crate::placement, "Threads on PSRAM stacks"). Every NVS read and write is a flash
+/// operation, which turns the cache off, and PSRAM with it; on one core ESP-IDF does not check that
+/// the task making one has its stack in internal RAM, and such a thread would fault at its first
+/// push to the stack. None reaches NVS today -- the main loop, the Wi-Fi's thread and the card's
+/// thread do, all on internal stacks -- so this stops a call added later, from a web page's
+/// handler, say, with a refusal in place of a restart. One register read; the reason's text is
+/// made only for a refusal.
+fn nvs_refusal(what: &str) -> Option<String> {
+    match placement::stack_in_psram() {
+        true => Some(format!("{what} refused: NVS is never reached from a thread whose stack is in PSRAM, as it turns the cache off")),
+        false => None,
+    }
+}
 
 // --- the thread and its waits ----------------------------------------------------------
 
@@ -237,6 +253,11 @@ impl Settings {
     /// taken at its default. Reads only: safe while armed.
     pub fn load() -> Settings {
         let mut settings = Settings::defaults();
+        // A guard clause: the defaults, said in a warning, on a thread that may not reach NVS.
+        if let Some(why) = nvs_refusal("reading the Wi-Fi's settings") {
+            lines::warning("wifi", &why);
+            return settings;
+        }
         // A namespace never written cannot be opened read-only (NVS answers
         // ESP_ERR_NVS_NOT_FOUND): every setting is then its default.
         let stored = match nvs::Namespace::open_readonly(NAMESPACE) {
@@ -292,6 +313,9 @@ impl Settings {
     /// **A flash write stalls the core's cache for a moment**: the console
     /// refuses it while the ESC is armed.
     pub fn store(&self) -> Result<(), String> {
+        if let Some(why) = nvs_refusal("keeping the Wi-Fi's settings") {
+            return Err(why);
+        }
         let stored = match nvs::Namespace::open(NAMESPACE) {
             Ok(stored) => stored,
             Err(error) => return Err(format!("NVS did not open: {error}")),
@@ -377,6 +401,9 @@ impl Settings {
 /// `wifi defaults`: every setting but `off` back to its default for the next
 /// restart, by erasing its key.
 pub fn store_defaults() -> Result<(), String> {
+    if let Some(why) = nvs_refusal("erasing the Wi-Fi's settings") {
+        return Err(why);
+    }
     let stored = match nvs::Namespace::open(NAMESPACE) {
         Ok(stored) => stored,
         Err(error) => return Err(format!("NVS did not open: {error}")),
@@ -398,6 +425,9 @@ fn erase_settings(stored: &nvs::Namespace) -> Result<(), EspError> {
 
 /// `wifi on` and `wifi off`: the `off` setting alone, kept at once.
 pub fn store_off(off: bool) -> Result<(), String> {
+    if let Some(why) = nvs_refusal("keeping `wifi on` or `wifi off`") {
+        return Err(why);
+    }
     match nvs::set_u32(NAMESPACE, KEY_OFF, off as u32) {
         true => Ok(()),
         false => Err("NVS did not take the setting".to_string()),
@@ -487,6 +517,10 @@ fn devid_of(mac: &[u8; 6]) -> String {
 /// The DEVID as learned at the last start, from NVS: `None` until the
 /// Wi-Fi has run once.
 fn known_devid() -> Option<String> {
+    if let Some(why) = nvs_refusal("reading the DEVID") {
+        lines::warning("wifi", &why);
+        return None;
+    }
     let kept = nvs::get_u32(NAMESPACE, KEY_DEVID)?;
     let bytes = kept.to_be_bytes();
     Some(format!("{:02X}{:02X}", bytes[2], bytes[3]))
@@ -495,6 +529,10 @@ fn known_devid() -> Option<String> {
 /// Keep the DEVID in NVS, written only when it changed: once per board.
 fn keep_devid(mac: &[u8; 6]) {
     let devid = u32::from_be_bytes([0, 0, mac[4], mac[5]]);
+    if let Some(why) = nvs_refusal("keeping the DEVID") {
+        lines::warning("wifi", &why);
+        return;
+    }
     if nvs::get_u32(NAMESPACE, KEY_DEVID) == Some(devid) {
         return;
     }

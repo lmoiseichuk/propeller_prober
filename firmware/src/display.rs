@@ -48,6 +48,7 @@ use screen::{BootHeld, Check, Codes, Idle, Page, Recording, Rgb565, Run, Screen,
 
 use crate::drivers::ili9341::{self, PanelLink};
 use crate::lines;
+use crate::placement::{self, Stack};
 use crate::wifi::JoinCodes;
 
 /// The SPI clock: the ILI9341's 100 ns write cycle (its datasheet, 18.3.4).
@@ -300,17 +301,17 @@ pub fn start(
     // No chip select of their own: the link drives it (drivers/ili9341.rs).
     let writer = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &writes)?;
     let reader = SpiDeviceDriver::new(bus, None::<AnyOutputPin<'static>>, &reads)?;
+    // The link's buffer, which the SPI's DMA sends from, made here on the
+    // main loop's thread: internal RAM, as the thread's own blocks are not.
     let interface = PanelLink::new(writer, reader, PinDriver::output(data_command)?, PinDriver::output(chip_select)?, 4096)?;
 
     // A low priority: the main loop's limits and the DShot line's thread
-    // both come first.
-    let configuration = ThreadSpawnConfiguration {
-        name: Some(c"display"),
-        stack_size: STACK_BYTES,
-        priority: 3,
-        pin_to_core: Some(Core::Core0),
-        ..Default::default()
-    };
+    // both come first. **On a PSRAM stack** (crate::placement, "Threads on
+    // PSRAM stacks"): off the real-time path, it reaches no flash operation
+    // and reads no card, and its SPI's DMA sends from the link's buffer
+    // above, internal RAM; its band, 10 KB, and the text layout's blocks go
+    // to PSRAM with its stack.
+    let configuration = placement::thread_configuration(c"display", STACK_BYTES, 3, Some(Core::Core0), Stack::Psram);
     configuration.set()?;
     // The stack size given to std too: std passes its own (about 3 KB by
     // default) to pthread, which overrides the configuration's, and a

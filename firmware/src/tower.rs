@@ -97,6 +97,7 @@ use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
 use crate::drivers::tower_bus::{self, TowerBus};
 use crate::lines;
+use crate::placement::Stack;
 use crate::psram::Block;
 use crate::readings::{self, VibrationSums, WakeSums};
 use crate::wav;
@@ -960,8 +961,10 @@ impl Recording {
 // --- the thread -------------------------------------------------------------------
 
 /// **The tower's thread**: under the DShot line's thread, as [`PRIORITY`]
-/// says; the bus is made on it ([`bus::spawn_owner`]).
-const OWNER: Owner = Owner { name: c"tower", core: Core::Core0, priority: PRIORITY, stack_bytes: STACK_BYTES };
+/// says; the bus is made on it ([`bus::spawn_owner`]). Its stack in internal
+/// RAM: it is on the real-time path (crate::placement, "Threads on PSRAM
+/// stacks").
+const OWNER: Owner = Owner { name: c"tower", core: Core::Core0, priority: PRIORITY, stack_bytes: STACK_BYTES, stack: Stack::Internal };
 
 /// **Start the tower's thread** on I2C1 and its two pins, and answer the
 /// vibration sensor's handle for the recorder.

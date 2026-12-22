@@ -107,6 +107,31 @@ for you to look at. It ends with exit status 0 when ready, 1 when something is t
 Typed as `python3 tools/setup_host.py` before uv is installed, it says how to install uv; a Python
 older than 3.10, such as Ubuntu 20.04's, gets the same advice, as uv brings its own.
 
+## Check a propeller before printing
+
+A propeller's STL file, drawn by anyone, is a claim until it is measured. Run the check on it
+before printing, and again on each change:
+
+```
+uv run --locked --python 3.13 tools/propeller_check.py propellers/standard_3fins_100mm.stl
+```
+
+It says whether the print can be spun as it is, or what to change first, and the fields to type at
+setup. Type the diameter it measures, not the one in the file's name. What it most often asks:
+
+- **The bore**, too small for the M5 thread once a print loses about 0.1 mm: draw it 5.1 mm across
+  its flats (the check names the circle to draw for the bore's own number of sides), or open the
+  print with a 5 mm drill. A nut sunk into the hub is fine: the narrowest hole on the axis is the
+  bore.
+- **The unit**: an STL file has none. A model far under 50 mm across is probably in inches; scale
+  it to millimetres.
+- **The direction** comes from the model alone: a model that pulls turning counter-clockwise seen
+  from above pulls on the stand either face up. If a print pushes, check the motor's direction
+  ([First turns and stops](bringup.md#first-turns-and-stops)) before mirroring the model.
+
+It ends with exit status 0 when the propeller can be spun as it is, 1 when something is to change,
+2 for a mistake in the command line.
+
 ## Get an experiment off the stand
 
 At the stand, with [the safety rules](readme.md#safety): run the experiment from the pages

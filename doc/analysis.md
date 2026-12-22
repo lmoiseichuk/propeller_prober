@@ -188,6 +188,9 @@ flagged and left out; 3-10 dB above, it is corrected to L + 10 lg(1 − 10^(−�
 and 4,096 (11.7 Hz) for broadband: over a 10 s dwell a broadband bin scatters by −1.8/+1.5 dB and
 ±0.6 dB (95 %, computed), so bands and smoothed spectra are compared, never bins. A spectrogram of a
 dwell shows what its mean hides: the speed hunting, near tones beating, recirculation building.
+The 32,768-sample spectrum is built for loose recordings, each peak read between its bins by a
+parabola through the three bins' levels in dB ([bring-up's checks](#the-analyzer)); for an
+experiment's tones it is design.
 
 **Orders and the synchronous average.** Each recording is resampled to the shaft's angle (computed
 order tracking; Fyfe and Munck), keeping orders sharp as the speed wanders: 0.5 % spreads a 5 kHz
@@ -383,6 +386,9 @@ apart beyond the scatter); *no difference* (every interval spans zero).
 
 ```
 uv run tools/analyze.py INPUT ... [--base ID] [--zero-rule {auto,last,line}] [--out FOLDER] [--png] [--open] [--quiet]
+    [--electrical-rpm ID=RPM,...] [--blades N] [--swap-test S,A,B,C,D] [--tap-test TOP,ACROSS,ALONG]
+    [--moving-mass-g GRAMS] [--room-test ID] [--listen top=DBA,plane=DBA,bottom=DBA] [--vibration-test IDS]
+    [--display-test OFF,ON] [--overlay A,B]
 ```
 
 A command-line Python program, run on Windows, macOS and Linux alike through uv, which brings
@@ -396,9 +402,9 @@ UTF-8 with LF line ends on each system, its paths as the system joins them, a ba
 folders on Windows, and it prints in UTF-8 whatever the system's code page. It reads no file a
 computer adds to a folder it shows: macOS's .DS_Store and `._<name>`, Windows' Thumbs.db and
 desktop.ini. It takes ZIP packs, folders copied from the card and loose WAV files,
-such as bring-up's in manual/, of which it gives only spectra and levels, and for a vibration file
-each axis's mean in g, gravity's share, by which bring-up checks how the sensor lies, beside its RMS
-in mg and the samples lost. It finds each experiment by its config.json, its README.txt naming
+such as bring-up's in manual/, of which it gives levels, spectra and bring-up's checks (below), and
+for a vibration file each axis's mean in g, gravity's share, by which bring-up checks how the sensor
+lies, beside its RMS in mg and the samples lost, in the axes the board wrote it. It finds each experiment by its config.json, its README.txt naming
 format version 1, the only one the board has written, as another's files may mean something else,
 and its base by the pack's index: a missing base is named, on the terminal too with what to do --
 tick it with the experiment on the experiments page, or add its pack or folder -- and its deltas
@@ -421,6 +427,85 @@ charts; an analysis of other experiments or recordings the folder held is replac
 names them and says how to keep each, as every pack of a base and a propeller has the same name.
 The last lines it prints give report.html's full path, with the system's command to open it when
 `--open` finds no browser to start, and the exit status in words, a command-line mistake's too.
+**Bring-up's checks** ([bringup.md](bringup.md)), on the loose recordings, come in the report under
+*Loose recordings*: *Bring-up's checks*, what is not as expected first, then what to set and the
+checks' table; then *The pole count*, *The swap test*, *The tap test* and *Recordings overlaid*,
+each with its chart (`loose_NN_pole_count`, `loose_NN_swap_test`, `loose_NN_tap_<id>_<axis>`,
+`loose_NN_overlay_<a>_<b>`), *The strongest peaks* and *Each file's spectrum*, folded where long,
+each file's own charts keeping the numbers they had before these. Each file is grouped by the record
+id of its name, `<id>_<position>.wav` or `<id>_vibration.wav`, and of two files of one name, as a
+folder and its ZIP give them, only the first is read by the checks. **A microphone's start.** The
+board starts a microphone's bus for each recording, and the microphone's output falls from a large
+offset, about a quarter of full scale on the stand's first six files, then returns slowly over about
+2 s: all below 10 Hz, where it would be a loose file's unweighted level and peak, 20 to 30 dB above
+the sound's, and nothing of its A-weighted level or its bands (1 dB at most, the scatter of two
+stretches of noise). So a loose microphone file's unweighted level and peak are taken above 10 Hz,
+the file run forwards and backwards through Butterworth's high-pass of the second order, which takes
+0.8 dB at the lowest band's edge, 17.8 Hz; and its start is left out only where its sound above
+10 Hz has not settled: the 50 ms blocks before the first two in a row whose power above 10 Hz lies
+within 6 dB of the median of the second half's blocks, at most half the file, the seconds left out
+in its notes and its table (nothing on the six files). A file that settled before it began, as an
+experiment's does, loses nothing, so that a loose file's bands are a window's for the same file; a
+microphone's taps are looked for above 20 Hz. **The microphones' files.** Each gets the fine
+spectrum and its ten strongest peaks by the loudest point's rule, each read between the bins within
+0.016 of a bin and 0.33 dB, high (loose_peaks.csv); the access point's beacons' comb, a peak within
+±0.3 Hz of each of the first 200 multiples of 9.765625 Hz, five in a row a comb, as a room's own
+lines fall on single multiples by chance, a file of one value throughout not judged; and the
+display's lines near 60-80 Hz and 22.0-23.4 kHz, the three strongest in each band against the ten
+bins either side, record 35 held to no line standing 6 dB above record 34's spectrum there. Record
+33's A-weighted levels lie above the microphones' own 33 dB(A), each within 3 dB of `listen`'s level
+when `--listen` gives it, and within 3 dB of their mean. Records 34 and 35, and any pair given with
+`--overlay`, are overlaid, each band's difference given. **The vibration files** are held to
+bring-up's ranges in the axes the board wrote them, the stand's: no gap in the counter, a rate of
+1,700-1,975 Hz, each axis's mean within ±0.2 g of +1 g in z and 0 in x and y; and in the vibration
+sensor's own records, 51 to 60 or `--vibration-test`, a second long or more, 3-5 mg RMS on each axis,
+more in z, each axis's three strongest lines named with their RMS and the RMS without them, and z's
+strongest line from 47.5 to 354 Hz listed, near the vertical mode. Any other record's RMS is listed,
+not judged: the pole count's motor turns, the swap test's loudspeaker plays on the base, the tap
+test's stand is tapped. **The pole count** takes the records given with `--electrical-rpm`, and
+without it names records 21 to 23 when they are there and asks for their speeds. Its line f is the
+strongest whose frequency scales from record to record as the electrical RPM does within 1 %, none
+of the motor's own electrical tones, whole multiples of the electrical RPM ÷ 60, which scale too and
+would give pole pairs = blades ÷ m: pole pairs = blades × electrical RPM ÷ (60 f) in each record, and
+`set pole_pairs=<n>`, with `motor.pole_pairs_check`'s words, when two records or more agree within
+1 % on a whole number and no other line that scales in every record, within 10 dB of it, gives
+another, as the shaft's
+once-a-turn tone gives the blades times the count, another order of the tone, which the magnets
+counted through the bell decide. A record whose line misses is named with its own; one without a
+file or a line, with what to do. A motor with no more pole pairs than the propeller has blades,
+its blades' tone on its own electrical tone, cannot be counted so. **The swap test**, records 36 to
+40 or `--swap-test`: in each one-third-octave band from 100 Hz to 10 kHz where all four levels stand
+20 dB above the silence's, every one as bring-up asks, the modules' difference −(D before − D after)
+÷ 2 and the field's (D before + D after) ÷ 2, D the top's level less the other place's, each the
+mean over those bands; each offset, the top's module 0 dB, within ±3 dB, a repeat within 0.5 dB. One
+`config set` of `calibration.microphone_offsets_db.<position>` a microphone, in the board's sign,
+which takes it off the levels: a repeat's the tests' mean; none for an offset beyond ±3 dB, a faulty
+module or a blocked port, nor where repeats disagree. **The tap test**, records 41 to 43 or
+`--tap-test`: each tap a sample further from the median than ten times the median absolute
+deviation of the quietest 0.1 s, 0.5 s after the last and twice as far as the 50 ms that end 25 ms
+before it, in z, y and x in turn and in the sound; the 0.5 s after each, its second half tapered,
+zero-padded and the taps' powers averaged, the three strongest modes, each 10 dB above the median an
+octave either side and 3 dB above the stretches before the taps, where a steady line stands as high;
+none at full scale, ±16 g; the damping ratio ζ = σ ÷ (2π f) from the envelope of a band ±10 % about
+the strongest mode, σ the slope of its logarithm from 3 to 30 dB below its peak, within 10 % up to
+ζ = 0.035 and high beyond it (0.05 reads 0.061); in the side's sound, the holder's sway, its
+strongest mode from 200 Hz that is none of the vibration files', near stand.md's 702-820 Hz and not
+below 491 Hz; with `--moving-mass-g`, the parameter `moving_mass_g`, the cell's stiffness
+k = (M + 1.4 g) × (2π f)² and its deflection per gram of thrust; and `stand.modes_hz`, each record's
+mode in its own axis and each sway, with `stand.modes_date` to type, when every check of the test is
+as expected. **The tables.** bringup.csv has a row a check: `check`, `record_ids` (the records,
+separated by `;`), `position_or_axis`, `measured` (a number, or the modes' text in the
+`stand_modes` row), `unit`, `expected`, `verdict` (`as expected`, `not as expected`, or `not judged`
+for a number bring-up gives no range for), `note` and `to_set`; loose_peaks.csv has a row a peak:
+`record_id`, `file`, `position`, `rank`, `frequency_hz`, `level_db` and `above_floor_db`; each loose
+microphone file is a row of bands.csv of kind `loose`, its experiment empty and `record_id` and
+`file` in the last two columns; recordings.csv's last two columns are `record_id` and
+`start_left_out_s`. analysis.json's `loose_recordings` gain `record_id`, `position`,
+`start_left_out_s`, `z_bands_db`, `a_bands_db`, `above_18khz_db`, `fine` (the peaks, the comb and
+the display's lines), `tap` (the taps' times and each channel's modes, each [Hz, dB of the
+channel's units squared], and damping) and a vibration file's `vibration_full_scale`; its `bringup`,
+null without a loose recording, holds `settings`, `records`, `repeated`, `rows`, `pole_count`,
+`swap_tests`, `tap_test` and `overlays`. None of it changes the exit status.
 **The loudest point and the noise across the run**
 ([acoustics](#acoustics)) come in the report after each experiment's charts and deltas; in
 analysis.json, `loudest_point` (its dwell, loads and levels, its tones with the base's and the
@@ -540,7 +625,8 @@ neither the silence rows nor the member, the report says nothing about the room.
 | Window means; each microphone's A-weighted level | the power rule, the results page | recomputed and checked |
 | The room: each microphone's floor and its change between the silences | the `room_changed` flag and warning, the floors in `event kind=done`, config.json's `room_noise` | the flag checked; the floor and the change from its own levels, in the report |
 | The watch | in real time | its headroom, from points.csv |
-| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; a loose file's means in g and spectra; an experiment's spectra and orders design |
+| Vibration | each axis's RMS per window, the rate and the samples lost | the RMS and the gaps checked; a loose file's means in g and spectra, held to bring-up's ranges, and the tap test's modes, damping and the cell's stiffness; an experiment's spectra and orders design |
+| Bring-up's loose recordings: the pole count, the microphones and the swap test, the vibration sensor, the tap test | the recordings, `record id=<n>` into manual/ | yes: [bring-up's checks](#the-analyzer), each with what to set, in its report, bringup.csv, loose_peaks.csv and analysis.json's `bringup` |
 | The run's summary -- the points, each quantity's least and greatest, the best g/W, the room, the card's space, the stops and the warnings -- with basic charts against the speed and every dwell; ZIP packs | results.json and the results page ([the report](protocol.md#the-report)); the experiments page | checked member by member; read |
 | Deltas to the base, each point's mean and range across the sweeps, the base drawn beside the experiment | — | yes, in its report |
 | The loudest point's loads, levels, spectra and tones against the base's at equal speed; the noise across the run, every recorded window's spectrum in 1/24-octave bands | — | yes: the loudest point in its report, analysis.json, tones.csv and loudest_spectra.csv; the noise across the run in its report, analysis.json keeping only its microphones and its count of windows |

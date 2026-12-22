@@ -46,7 +46,10 @@ beside it, made from it, its tags its own, every link reaching its heading, ever
 input literal; the report's path printed, --open, the default output folder named after its input,
 plain words for a pack cut short, an absent base and the exit status; the zero rule found for each
 experiment; deltas.csv as the comparisons rule for a dry run and a baseline; README.txt's format
-version; a level at its room's floor a bound; and both programs as they run on Windows and macOS: the same
+version; a level at its room's floor a bound; bring-up's checks on loose recordings, each on synthetic files
+in the board's format whose answer is known -- the beacons' comb, the display's lines, the pole count,
+the swap test, the tap test, the vibration files, record 33, two records overlaid, a microphone's start
+left out -- each rule's test failing with the rule broken; and both programs as they run on Windows and macOS: the same
 bytes with Windows' defaults for open(), printing on another code page, no text file in the
 system's own encoding, the output refused by another case of its name, no two names differing only
 in case, no `/` joined into a path by hand, and matplotlib's Agg backend. Each class makes its
@@ -1090,7 +1093,7 @@ class MissingParts(Temporary):
         analysis = analyze.analyze([made.folder])
         experiment, outcome = analysis.experiments[0]
         written, charts = analyze.write_outputs(analysis, os.path.join(self.folder, name))
-        self.assertEqual(len(written), 15)
+        self.assertEqual(len(written), 17)
         self.assertTrue(charts)
         return experiment, outcome
 
@@ -1231,7 +1234,7 @@ class ReportFolder(Temporary):
                                                               "deltas.csv", "tones.csv",
                                                               "loudest_spectra.csv", "bands.csv", "point_bands.csv",
                                                               "point_spectra.csv", "comparisons.csv", "verdicts.csv",
-                                                              "analysis.json"]))
+                                                              "loose_peaks.csv", "bringup.csv", "analysis.json"]))
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         self.assertEqual(document["analyzer"]["version"], analyze.VERSION)
@@ -6142,10 +6145,13 @@ class Comparisons(Temporary):
                                                                               for nominal in analyze.THIRD_OCTAVE_NOMINAL]
         header, rows = csv_rows(self.out, "bands.csv")
         self.assertEqual(header, ["experiment", "sweep", "attempt", "leg", "index", "kind", "target_rpm", "rpm", "flags",
-                                  "position", "a_weighted_db", "unweighted_db", "above_18khz_db"] + bands)
-        # Every recorded window at every microphone: each silence and each dwell, two sweeps of nine.
+                                  "position", "a_weighted_db", "unweighted_db", "above_18khz_db"] + bands
+                         + ["record_id", "file"])
+        # Every recorded window at every microphone: each silence and each dwell, two sweeps of nine;
+        # the last two columns a loose file's alone.
         recorded = sum(1 for window in self.made.windows if window.records())
         self.assertEqual(len(rows), 2 * recorded * 3)
+        self.assertTrue(all(row["record_id"] == "" and row["file"] == "" for row in rows))
         silences = [row for row in rows if row["kind"] in analyze.SILENCES]
         self.assertTrue(silences and all(row["rpm"] == "" and row["z_1000"] != "" for row in silences))
         # Each A-weighted level the file's own less its offset, as recordings.csv writes it.
@@ -9352,7 +9358,8 @@ class AnySystem(Temporary):
         # no more than open() does, so the two programs' source is read instead: every `/` joined
         # by hand is one of SLASHES_JOINED_BY_HAND, each a name inside an experiment or a pack.
         found = set()
-        for program in ("analyze.py", "fake_experiment.py", os.path.join("analyzer", "report_html.py")):
+        for program in ("analyze.py", "fake_experiment.py", os.path.join("analyzer", "report_html.py"),
+                        os.path.join("analyzer", "bringup.py")):
             for function, expression in slashes_joined_by_hand(os.path.join(TOOLS, program)):
                 found.add((program, function, expression))
         self.assertEqual(found, SLASHES_JOINED_BY_HAND,
@@ -9370,6 +9377,1130 @@ class AnySystem(Temporary):
                                    encoding="utf-8", errors="replace")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stdout.strip().lower(), "agg")
+
+
+
+# --- bring-up's loose recordings (tools/analyzer/bringup.py; doc/bringup.md) -----------------------------
+
+#: The microphones' rate, and the vibration sensor's in the tap test's and the checks' files.
+BENCH_RATE_HZ = 48_000
+BENCH_VIBRATION_HZ = 1_880
+
+
+def amplitude_for(level_db):
+    """**A sine's amplitude in counts for its level in dB SPL** at the nominal sensitivity: a mean
+    square of A² ÷ 2."""
+    return math.sqrt(2.0) * 10.0 ** ((level_db - analyze.NOMINAL_DB) / 20.0)
+
+
+def noise_for(level_db, count, seed):
+    """**White noise of a level in dB SPL**, unweighted, at the nominal sensitivity, as counts."""
+    generator = numpy.random.default_rng(seed)
+    return generator.normal(0.0, 10.0 ** ((level_db - analyze.NOMINAL_DB) / 20.0), count)
+
+
+def sines(seconds, *tones):
+    """**A sum of sines**, each (Hz, dB SPL), `seconds` long at 48 kHz, as counts."""
+    times = numpy.arange(int(seconds * BENCH_RATE_HZ)) / BENCH_RATE_HZ
+    total = numpy.zeros(len(times))
+    for frequency_hz, level_db in tones:
+        total += amplitude_for(level_db) * numpy.sin(2.0 * math.pi * frequency_hz * times)
+    return total
+
+
+def write_microphone(folder, name, samples):
+    """A microphone's file in the board's format, its samples rounded to whole counts."""
+    fake_experiment.write_audio(os.path.join(folder, name), numpy.round(samples).astype(numpy.int64))
+
+
+def write_vibration_axes(folder, name, x, y, z, counter=None, rate_hz=BENCH_VIBRATION_HZ):
+    """A vibration file in the board's format, each axis in counts (2,048 a g), the counter stepping
+    by one unless given."""
+    axes = [numpy.round(values).astype(numpy.int64) for values in (x, y, z)]
+    if counter is None:
+        counter = numpy.arange(len(axes[0]))
+    fake_experiment.write_vibration(os.path.join(folder, name), axes, counter, rate_hz)
+
+
+def pulse_train(seconds, frequency_hz, height, noise_db, seed):
+    """**Short pulses at `frequency_hz`**, each one sample of `height` counts at the nearest sample, in
+    white noise: every harmonic of the rate at the same level, as a beacon's comb."""
+    samples = noise_for(noise_db, int(seconds * BENCH_RATE_HZ), seed)
+    period = BENCH_RATE_HZ / frequency_hz
+    for number in range(int(seconds * frequency_hz) + 1):
+        index = int(round(number * period))
+        if index < len(samples):
+            samples[index] += height
+    return samples
+
+
+def ring(seconds, rate_hz, frequency_hz, zeta, taps, height):
+    """**A mode's ring-down after each tap**: a decaying sine of natural frequency `frequency_hz` and
+    damping ratio `zeta`, `height` counts at its start, from each tap's moment on."""
+    times = numpy.arange(int(seconds * rate_hz)) / rate_hz
+    omega = 2.0 * math.pi * frequency_hz
+    sigma = zeta * omega
+    damped = omega * math.sqrt(1.0 - zeta ** 2)
+    total = numpy.zeros(len(times))
+    for moment in taps:
+        after = times >= moment
+        total[after] += height * numpy.exp(-sigma * (times[after] - moment)) * numpy.sin(damped * (times[after] - moment))
+    return total
+
+
+def pink_noise(seconds, lowest_hz, highest_hz, level_db, seed):
+    """**Pink noise between two frequencies**, its power falling 3 dB an octave, nothing outside, its
+    unweighted level `level_db`: white noise shaped in the frequency domain."""
+    count = int(seconds * BENCH_RATE_HZ)
+    generator = numpy.random.default_rng(seed)
+    spectrum = numpy.fft.rfft(generator.normal(0.0, 1.0, count))
+    frequencies = numpy.fft.rfftfreq(count, 1.0 / BENCH_RATE_HZ)
+    shape = numpy.zeros(len(frequencies))
+    inside = (frequencies >= lowest_hz) & (frequencies <= highest_hz)
+    shape[inside] = 1.0 / numpy.sqrt(frequencies[inside])
+    samples = numpy.fft.irfft(spectrum * shape, n=count)
+    return samples / numpy.std(samples) * 10.0 ** ((level_db - analyze.NOMINAL_DB) / 20.0)
+
+
+#: **The swap test's modules and field**: each module's sensitivity, the top's 0 dB, and the field at
+#: each place, the top's 2 dB louder; the offsets to find are the plane's 1.5 dB and the bottom's
+#: −0.8 dB, the field's difference 2.0 dB both times.
+SWAP_SENSITIVITY_DB = {"top": 0.0, "plane": 1.5, "bottom": -0.8}
+SWAP_FIELD_DB = {"top": 2.0, "plane": 0.0, "bottom": 0.0}
+
+
+def write_swap_test(folder, ids=(36, 37, 38, 39, 40), seconds=4.0, sensitivity=None, weak_db=None):
+    """**A swap test's five records**: the silence, the microphones' own noise alone, each file its
+    own; then the same pink noise, 200 Hz to 5 kHz, at each place through the module there, before and
+    after the top's module trades places with the plane's, then with the bottom's. The bands from 100
+    to 160 Hz and from 6.3 to 10 kHz hold only the microphones' own noise, which no sensitivity
+    scales: so the swap test must leave them out. `sensitivity` each module's, the top's 0 dB, by
+    default [`SWAP_SENSITIVITY_DB`]'s; `weak_db`, pink noise from 7 to 11 kHz too at that level, which
+    stands 13 to 18 dB above the silence in the 8 and 10 kHz bands, short of the 20 dB asked."""
+    if sensitivity is None:
+        sensitivity = SWAP_SENSITIVITY_DB
+    pink = pink_noise(seconds, 200.0, 5_000.0, 75.0, seed=5)
+    if weak_db is not None:
+        pink = pink + pink_noise(seconds, 7_000.0, 11_000.0, weak_db, seed=6)
+    modules = {ids[1]: {"top": "top", "plane": "plane", "bottom": "bottom"},
+               ids[2]: {"top": "plane", "plane": "top", "bottom": "bottom"},
+               ids[3]: {"top": "top", "plane": "plane", "bottom": "bottom"},
+               ids[4]: {"top": "bottom", "plane": "plane", "bottom": "top"}}
+    seed = 100
+    for position in analyze.POSITIONS:
+        seed += 1
+        write_microphone(folder, f"{ids[0]}_{position}.wav", noise_for(30.0, len(pink), seed))
+    for record, at in modules.items():
+        for place, module in at.items():
+            seed += 1
+            gain = 10.0 ** ((sensitivity[module] + SWAP_FIELD_DB[place]) / 20.0)
+            write_microphone(folder, f"{record}_{place}.wav", gain * pink + noise_for(30.0, len(pink), seed))
+
+
+def write_pole_count(folder, rpms=(8_400, 11_200, 14_000), ids=(21, 22, 23), seconds=10.0):
+    """**The pole count's three records**: the blade-passing tone of two blades and seven pole pairs,
+    2 × E ÷ (60 × 7) Hz at 76 dB, the motor's electrical tone E ÷ 60 Hz at 62 dB, in noise, for each
+    electrical RPM E; and the mains' 120 Hz at 80 dB, the loudest line, which does not move with the
+    throttle, as the stand's own first files hold one."""
+    for number, (record, rpm) in enumerate(zip(ids, rpms)):
+        samples = sines(seconds, (2.0 * rpm / (60.0 * 7.0), 76.0), (rpm / 60.0, 62.0), (120.0, 80.0))
+        samples += noise_for(40.0, len(samples), 200 + number)
+        write_microphone(folder, f"{record}_bottom.wav", samples)
+
+
+#: **The tap test's modes**: the vertical one in z at 180 Hz with a damping ratio of 0.02, an
+#: answer known by hand; the rocking ones in y and x at 420 and 610 Hz.
+TAP_MODES = {41: ("z", 180.0, 0.02), 42: ("y", 420.0, 0.03), 43: ("x", 610.0, 0.03)}
+TAP_MOMENTS = (0.5, 1.5, 2.5, 3.5)
+
+
+def write_tap_test(folder, seconds=5.0):
+    """**The tap test's three records**: each a vibration file at 1,880 Hz, its own axis ringing after
+    four taps a second apart, the others still, z at +1 g; and the motor's top's record a bottom
+    microphone's file ringing too, beginning as the stand's microphones do, from an offset of 0.29 of
+    full scale falling 20 dB in 0.2 s, then returning slowly, whose tail would be a tap of its own."""
+    count = int(seconds * BENCH_VIBRATION_HZ)
+    for number, (record, (axis, frequency_hz, zeta)) in enumerate(sorted(TAP_MODES.items())):
+        generator = numpy.random.default_rng(300 + number)
+        axes = {name: generator.normal(0.0, 3.0, count) for name in ("x", "y", "z")}
+        axes["z"] = axes["z"] + 2048.0
+        axes[axis] = axes[axis] + ring(seconds, BENCH_VIBRATION_HZ, frequency_hz, zeta, TAP_MOMENTS, 1500.0)
+        write_vibration_axes(folder, f"{record}_vibration.wav", axes["x"], axes["y"], axes["z"])
+    sound = ring(seconds, BENCH_RATE_HZ, 180.0, 0.02, TAP_MOMENTS, amplitude_for(80.0))
+    times = numpy.arange(len(sound)) / BENCH_RATE_HZ
+    # The offset's fast fall, then its slow return, 0.02 of full scale falling over 0.7 s.
+    offset = 2.0 ** 23 * (0.29 * numpy.exp(-times / 0.087) + 0.02 * numpy.exp(-times / 0.7))
+    write_microphone(folder, "41_bottom.wav", sound + offset + noise_for(55.0, len(sound), 310))
+
+
+def write_vibration_checks(folder):
+    """**Two still stand's vibration files**: record 51 as bring-up expects it, 3.4 mg in x and y and
+    4.4 mg in z, +1 g on z; record 52 with a sample lost from its counter and z at 1.3 g."""
+    count = 2 * BENCH_VIBRATION_HZ
+    generator = numpy.random.default_rng(400)
+    x, y, z = (generator.normal(0.0, deviation, count) for deviation in (7.0, 7.0, 9.0))
+    write_vibration_axes(folder, "51_vibration.wav", x, y, z + 2048.0)
+    counter = numpy.arange(count)
+    counter[count // 2:] += 1
+    write_vibration_axes(folder, "52_vibration.wav", x, y, z + 1.3 * 2048.0, counter=counter)
+
+
+def write_display_test(folder, seconds=10.0):
+    """**The display's two records**, 34 its jumpers off and 35 on: the same room, a 1 kHz tone at 50 dB
+    and a line of the room's own at 75 Hz, 45 dB, in noise; 35 with the panel's frame rate's line,
+    70 Hz at 60 dB, added."""
+    room = sines(seconds, (1_000.0, 50.0), (75.0, 45.0)) + noise_for(40.0, int(seconds * BENCH_RATE_HZ), 500)
+    write_microphone(folder, "34_bottom.wav", room)
+    write_microphone(folder, "35_bottom.wav", room + sines(seconds, (70.0, 60.0)))
+
+
+def write_room_test(folder, levels=(45.0, 46.0, 47.0), record=33, seconds=4.0):
+    """**Record 33**: at each microphone a 1 kHz tone, which the A-weighting passes at 0 dB, at its
+    level, in quiet noise."""
+    for number, (position, level) in enumerate(zip(analyze.POSITIONS, levels)):
+        samples = sines(seconds, (1_000.0, level)) + noise_for(10.0, int(seconds * BENCH_RATE_HZ), 600 + number)
+        write_microphone(folder, f"{record}_{position}.wav", samples)
+
+
+def write_tones(folder, name, seconds, tones, noise_db=40.0, seed=900):
+    """**A microphone's file of tones in noise**: each (Hz, dB SPL), white noise at `noise_db`."""
+    samples = sines(seconds, *tones) + noise_for(noise_db, int(seconds * BENCH_RATE_HZ), seed)
+    write_microphone(folder, name, samples)
+
+
+def write_pole_lines(folder, lines_of, rpms=(8_400, 11_200, 14_000), ids=(21, 22, 23), seconds=4.0):
+    """**A pole count's records**, each a bottom microphone's file of the lines `lines_of(rpm)` gives,
+    each (Hz, dB SPL), in noise at 40 dB."""
+    for number, (record, rpm) in enumerate(zip(ids, rpms)):
+        write_tones(folder, f"{record}_bottom.wav", seconds, lines_of(rpm), seed=800 + number)
+
+
+def write_tap_file(folder, record, axis, modes, taps=TAP_MOMENTS, seconds=5.0, seed=320, clip=False, bounce_s=None):
+    """**A tap test's vibration file**: its own axis ringing after each tap with each of `modes`, (Hz,
+    damping ratio, height in counts), the others still, z at +1 g, 3 counts of noise; `clip`, a
+    sample of the first tap at full scale; `bounce_s`, each tap hitting again that long after it at
+    half its strength, as a pencil bounces."""
+    count = int(seconds * BENCH_VIBRATION_HZ)
+    generator = numpy.random.default_rng(seed)
+    axes = {name: generator.normal(0.0, 3.0, count) for name in ("x", "y", "z")}
+    axes["z"] = axes["z"] + 2048.0
+    for frequency_hz, zeta, height in modes:
+        axes[axis] = axes[axis] + ring(seconds, BENCH_VIBRATION_HZ, frequency_hz, zeta, taps, height)
+        if bounce_s is not None:
+            bounces = [moment + bounce_s for moment in taps]
+            axes[axis] = axes[axis] + ring(seconds, BENCH_VIBRATION_HZ, frequency_hz, zeta, bounces, height / 2.0)
+    if clip:
+        axes[axis][int(taps[0] * BENCH_VIBRATION_HZ) + 2] = 32_767.0
+    write_vibration_axes(folder, f"{record}_vibration.wav", axes["x"], axes["y"], axes["z"])
+
+
+def rows_of(analysis, check, record=None, where=None):
+    """**bringup.csv's rows of a check**, of a record and a position or axis when given."""
+    found = []
+    for entry in analysis.bringup["rows"]:
+        if entry["check"] != check:
+            continue
+        if record is not None and str(record) not in entry["record_ids"].split(";"):
+            continue
+        if where is not None and entry["position_or_axis"] != where:
+            continue
+        found.append(entry)
+    return found
+
+
+class BringUp(Temporary):
+    """**Bring-up's checks on loose recordings** (doc/bringup.md), each on synthetic files in the
+    board's own format whose answer is known: the beacons' comb, the display's lines, the pole count,
+    the swap test, the tap test, the vibration files, record 33, two recordings overlaid, each file's
+    peaks, a loose file's bands as a window's, and a microphone's start left out."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.bench = os.path.join(cls.folder, "manual")
+        os.makedirs(cls.bench)
+        write_pole_count(cls.bench)
+        write_swap_test(cls.bench)
+        write_tap_test(cls.bench)
+        write_vibration_checks(cls.bench)
+        write_display_test(cls.bench)
+        write_room_test(cls.bench)
+        cls.settings = analyze.bringup.Settings(electrical_rpm={21: 8_400.0, 22: 11_200.0, 23: 14_000.0},
+                                                moving_mass_g=20.0, listen={"top": 45.5, "plane": 46.0,
+                                                                            "bottom": 46.0})
+        cls.analysis = analyze.analyze([cls.bench], settings=cls.settings)
+
+    def record(self, name):
+        for record in self.analysis.recordings:
+            if record["name"] == name:
+                return record
+        raise KeyError(name)
+
+    def test_record_ids_from_the_names(self):
+        record_of = analyze.bringup.record_of
+        self.assertEqual(record_of("31_top.wav"), (31, "top"))
+        self.assertEqual(record_of("31_VIBRATION.WAV"), (31, "vibration"))
+        self.assertEqual(record_of("65535_plane.wav"), (65535, "plane"))
+        for name in ("good.wav", "0_top.wav", "65536_top.wav", "31_side.wav", "31_top.wav.bak", "x31_top.wav"):
+            self.assertEqual(record_of(name), (None, None), name)
+        self.assertEqual(self.record("21_bottom.wav")["record_id"], 21)
+
+    def test_the_comb_of_the_beacons(self):
+        # Pulses every 102.4 ms in noise: a line at every multiple of 9.765625 Hz, each read between
+        # the bins, so that all of them, not every third one on a bin, fall within ±0.3 Hz.
+        found = analyze.bringup.sound_file(pulse_train(10.0, 1.0 / 0.1024, 200_000.0, 34.0, 1), BENCH_RATE_HZ,
+                                           analyze.NOMINAL_DB)
+        self.assertTrue(found["comb"]["comb"])
+        self.assertGreaterEqual(len(found["comb"]["lines"]), 190)
+        self.assertGreaterEqual(found["comb"]["run"], 190)
+        # White noise: no comb.
+        noise = analyze.bringup.sound_file(noise_for(60.0, 10 * BENCH_RATE_HZ, 2), BENCH_RATE_HZ, analyze.NOMINAL_DB)
+        self.assertFalse(noise["comb"]["comb"])
+        self.assertEqual(noise["comb"]["lines"], [])
+        # Pulses every 100 ms: lines 10 Hz apart, the first within 0.3 Hz of the beacons' (0.23 Hz off),
+        # three more in a row by coincidence about 1,250 Hz, 125 of one and 128 of the other, never five;
+        # within 2 Hz, the first eight would be, in a row.
+        near = analyze.bringup.sound_file(pulse_train(10.0, 10.0, 200_000.0, 34.0, 3), BENCH_RATE_HZ,
+                                          analyze.NOMINAL_DB)
+        self.assertFalse(near["comb"]["comb"])
+        self.assertLessEqual(near["comb"]["run"], 3)
+        self.assertEqual(near["comb"]["lines"][0][0], 1)
+
+    def test_the_display_s_lines(self):
+        # A 70 Hz sine is the panel's frame rate's line; the record with the jumpers on has it, the one
+        # with them off does not. The room's own line at 75 Hz is in both, and so not the display's.
+        found = self.record("35_bottom.wav")["fine"]["display"]
+        self.assertEqual(len(found), 2)
+        self.assertAlmostEqual(found[0][0], 70.0, delta=0.05)
+        self.assertAlmostEqual(found[1][0], 75.0, delta=0.05)
+        (room,) = self.record("34_bottom.wav")["fine"]["display"]
+        self.assertAlmostEqual(room[0], 75.0, delta=0.05)
+        (on,) = rows_of(self.analysis, "display_lines", 35)
+        self.assertEqual((on["verdict"], on["measured"]), (analyze.bringup.NOT_AS_EXPECTED, 1))
+        self.assertIn("70.0 Hz", on["note"])
+        self.assertNotIn("75.0 Hz", on["note"])
+        (off,) = rows_of(self.analysis, "display_lines", 34)
+        self.assertEqual((off["verdict"], off["measured"]), (analyze.bringup.NOT_JUDGED, 1))
+
+    def test_the_pole_count(self):
+        found = self.analysis.bringup["pole_count"]
+        self.assertTrue(found["agree"])
+        self.assertEqual(found["whole"], 7)
+        for entry in found["records"]:
+            self.assertAlmostEqual(entry["pole_pairs"], 7.0, delta=0.01)
+            self.assertTrue(entry["scales"])
+        (verdict,) = rows_of(self.analysis, "pole_count")
+        self.assertEqual((verdict["verdict"], verdict["to_set"]), (analyze.bringup.AS_EXPECTED, "set pole_pairs=7"))
+        # One electrical RPM typed 5 % high: its line does not scale with the others', and the
+        # disagreement is named, nothing to set.
+        settings = dataclasses.replace(self.settings, electrical_rpm={21: 8_400.0, 22: 11_200.0, 23: 14_700.0})
+        groups, _ = analyze.bringup.grouped(self.analysis.recordings)
+        wrong = analyze.bringup.pole_count(groups, settings)
+        self.assertFalse(wrong["agree"])
+        by_id = {entry["record_id"]: entry for entry in wrong["records"]}
+        self.assertFalse(by_id[23]["scales"])
+        self.assertAlmostEqual(by_id[23]["pole_pairs"], 7.35, delta=0.01)
+        self.assertAlmostEqual(by_id[21]["pole_pairs"], 7.0, delta=0.01)
+        rows = analyze.bringup.pole_count_rows(wrong, settings)
+        summary = [entry for entry in rows if entry["check"] == "pole_count"]
+        self.assertEqual(summary[0]["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertEqual(summary[0]["to_set"], "")
+        self.assertIn("disagree", summary[0]["note"])
+        record_23 = [entry for entry in rows if entry["record_ids"] == "23"][0]
+        self.assertIn("does not scale", record_23["note"])
+        # One record alone: its strongest line, here the mains' 120 Hz, which only its standing still as
+        # the throttle moves tells from the blades', so nothing to set.
+        settings = dataclasses.replace(self.settings, electrical_rpm={22: 11_200.0})
+        alone = analyze.bringup.pole_count(groups, settings)
+        self.assertAlmostEqual(alone["records"][0]["frequency_hz"], 120.0, delta=0.05)
+        self.assertAlmostEqual(alone["records"][0]["pole_pairs"], 2 * 11_200.0 / (60.0 * 120.0), delta=0.01)
+        self.assertFalse(alone["agree"])
+        summary = [entry for entry in analyze.bringup.pole_count_rows(alone, settings) if entry["check"] == "pole_count"]
+        self.assertEqual((summary[0]["verdict"], summary[0]["to_set"]), (analyze.bringup.NOT_AS_EXPECTED, ""))
+        self.assertIn("one record", summary[0]["note"])
+
+    def test_the_swap_test(self):
+        (test,) = self.analysis.bringup["swap_tests"]
+        pairs = {pair["other"]: pair for pair in test["pairs"]}
+        self.assertAlmostEqual(pairs["plane"]["module_db"], 1.5, delta=0.05)
+        self.assertAlmostEqual(pairs["bottom"]["module_db"], -0.8, delta=0.05)
+        self.assertAlmostEqual(pairs["plane"]["field_db"], 2.0, delta=0.1)
+        self.assertAlmostEqual(pairs["bottom"]["field_db"], 2.0, delta=0.1)
+        # The bands that hold only the microphones' own noise are left out: 100, 125 and 160 Hz, and
+        # 6.3, 8 and 10 kHz.
+        nominal = [analyze.THIRD_OCTAVE_NOMINAL[band] for band in pairs["plane"]["bands"]]
+        self.assertEqual(nominal, ["200", "250", "315", "400", "500", "630", "800", "1000", "1250", "1600", "2000",
+                                   "2500", "3150", "4000", "5000"])
+        self.assertEqual(len(pairs["plane"]["per_band"]), 21)
+        # Fifteen bands of the 21 bring-up asks for: louder noise, said in its own row.
+        (bands,) = rows_of(self.analysis, "swap_bands", where="plane")
+        self.assertEqual((bands["measured"], bands["verdict"]), (15, analyze.bringup.NOT_AS_EXPECTED))
+        self.assertIn("louder pink noise", bands["note"])
+        # Bands 13 to 18 dB above the silence are left out too: 20 dB is asked.
+        weak = os.path.join(self.folder, "swap_weak")
+        os.makedirs(weak)
+        write_swap_test(weak, weak_db=37.5)
+        (test,) = analyze.analyze([weak]).bringup["swap_tests"]
+        for pair in test["pairs"]:
+            self.assertEqual([analyze.THIRD_OCTAVE_NOMINAL[band] for band in pair["bands"]], nominal)
+        commands = [entry["to_set"] for entry in rows_of(self.analysis, "swap_offset")]
+        self.assertIn("config set name=calibration.microphone_offsets_db.plane text=1.5", commands)
+        self.assertIn("config set name=calibration.microphone_offsets_db.bottom text=-0.8", commands)
+        self.assertIn("config set name=calibration.microphone_offsets_db.top text=0", commands)
+        for entry in rows_of(self.analysis, "swap_offset"):
+            self.assertEqual(entry["verdict"], analyze.bringup.AS_EXPECTED)
+
+    def test_a_swap_test_repeated(self):
+        repeat = os.path.join(self.folder, "repeat")
+        os.makedirs(repeat)
+        write_swap_test(repeat)
+        write_swap_test(repeat, ids=(136, 137, 138, 139, 140))
+        settings = analyze.bringup.Settings(swap_tests=[(36, 37, 38, 39, 40), (136, 137, 138, 139, 140)])
+        analysis = analyze.analyze([repeat], settings=settings)
+        rows = rows_of(analysis, "swap_repeat")
+        self.assertEqual(len(rows), 2)
+        for entry in rows:
+            self.assertEqual(entry["verdict"], analyze.bringup.AS_EXPECTED)
+            self.assertLess(entry["measured"], 0.05)
+        # One command a microphone, on the repeat's row, the tests' mean; none on each test's own.
+        commands = [entry["to_set"] for entry in analysis.bringup["rows"] if entry["to_set"]]
+        self.assertEqual(commands, ["config set name=calibration.microphone_offsets_db.plane text=1.5",
+                                    "config set name=calibration.microphone_offsets_db.bottom text=-0.8",
+                                    "config set name=calibration.microphone_offsets_db.top text=0"])
+        # A repeat 0.8 dB from the first: not as expected, nothing to set for the plane; the bottom's
+        # repeats agree, and its mean is set.
+        apart = os.path.join(self.folder, "repeat_apart")
+        os.makedirs(apart)
+        write_swap_test(apart)
+        write_swap_test(apart, ids=(136, 137, 138, 139, 140), sensitivity={"top": 0.0, "plane": 2.3, "bottom": -0.6})
+        analysis = analyze.analyze([apart], settings=settings)
+        plane = rows_of(analysis, "swap_repeat", where="plane")[0]
+        self.assertAlmostEqual(plane["measured"], 0.8, delta=0.05)
+        self.assertEqual((plane["verdict"], plane["to_set"]), (analyze.bringup.NOT_AS_EXPECTED, ""))
+        self.assertIn("repeat the swap test", plane["note"])
+        bottom = rows_of(analysis, "swap_repeat", where="bottom")[0]
+        self.assertEqual((bottom["verdict"], bottom["to_set"]),
+                         (analyze.bringup.AS_EXPECTED, "config set name=calibration.microphone_offsets_db.bottom text=-0.7"))
+        self.assertFalse(any("offsets_db.plane" in entry["to_set"] for entry in analysis.bringup["rows"]))
+
+    def test_an_offset_beyond_three_db_is_not_set(self):
+        # The plane's module 4 dB more sensitive than the top's: a faulty module or a blocked port, not
+        # a calibration; nothing to set for it, while the bottom's offset is set.
+        faulty = os.path.join(self.folder, "faulty")
+        os.makedirs(faulty)
+        write_swap_test(faulty, sensitivity={"top": 0.0, "plane": 4.0, "bottom": -0.8})
+        analysis = analyze.analyze([faulty])
+        (plane,) = rows_of(analysis, "swap_offset", where="plane")
+        self.assertAlmostEqual(plane["measured"], 4.0, delta=0.05)
+        self.assertEqual((plane["verdict"], plane["to_set"]), (analyze.bringup.NOT_AS_EXPECTED, ""))
+        self.assertIn("replace the module or clear its port", plane["note"])
+        commands = [entry["to_set"] for entry in analysis.bringup["rows"] if entry["to_set"]]
+        self.assertEqual(commands, ["config set name=calibration.microphone_offsets_db.bottom text=-0.8",
+                                    "config set name=calibration.microphone_offsets_db.top text=0"])
+        # Both places 4 dB off the same way: the top's module, the reference, is the suspect.
+        top = os.path.join(self.folder, "faulty_top")
+        os.makedirs(top)
+        write_swap_test(top, sensitivity={"top": -4.0, "plane": 0.0, "bottom": 0.0})
+        analysis = analyze.analyze([top])
+        self.assertIn("the top's module", rows_of(analysis, "swap_offset", where="bottom")[0]["note"])
+        self.assertEqual([entry["to_set"] for entry in analysis.bringup["rows"] if entry["to_set"]], [])
+
+    def test_the_tap_test(self):
+        found = self.analysis.bringup["tap_test"]
+        vertical = found["records"][0]
+        self.assertEqual((vertical["record_id"], vertical["axis"], vertical["taps"]), (41, "z", 4))
+        self.assertAlmostEqual(vertical["mode_hz"], 180.0, delta=1.0)
+        self.assertAlmostEqual(vertical["zeta"], 0.020, delta=0.002)
+        # The vibration file's spectra after the taps in mg, as analysis.json's modes say: in counts,
+        # 2,048 a g, the same taps' levels would stand 20 lg(2.048) dB higher.
+        record = self.record("41_vibration.wav")
+        counts = fake_experiment_samples_of(self.bench, "41_vibration.wav")[:, 2]
+        in_counts = analyze.bringup.tap_spectrum(counts, BENCH_VIBRATION_HZ, record["tap"]["taps"])
+        in_mg = record["tap"]["channels"]["z"]["spectrum"]
+        self.assertAlmostEqual(float(numpy.max(in_counts["levels_db"])) - float(numpy.max(in_mg["levels_db"])),
+                               20.0 * math.log10(2.048), delta=1e-6)
+        # k = (20 g + 1.4 g) × (2π × 180 Hz)² = 27,370 N/m, and exactly so of the mode found.
+        self.assertAlmostEqual(found["stiffness_n_per_m"], 0.0214 * (2.0 * math.pi * 180.0) ** 2, delta=273.7)
+        self.assertAlmostEqual(found["stiffness_n_per_m"], 0.0214 * (2.0 * math.pi * vertical["mode_hz"]) ** 2,
+                               delta=1e-6)
+        self.assertAlmostEqual(found["deflection_um_per_g"], 9.80665e-3 / found["stiffness_n_per_m"] * 1e6, delta=1e-9)
+        for entry, (record, (axis, frequency_hz, zeta)) in zip(found["records"], sorted(TAP_MODES.items())):
+            self.assertEqual((entry["record_id"], entry["axis"], entry["taps"]), (record, axis, 4))
+            self.assertAlmostEqual(entry["mode_hz"], frequency_hz, delta=1.0)
+            self.assertAlmostEqual(entry["zeta"], zeta, delta=0.003)
+        # In the sound too, the offset's fall and its tail, below 10 Hz, taken for no tap: as on the
+        # stand's own files, nothing above 10 Hz stands out at the start, and nothing is left out.
+        sound = found["records"][0]["sound"]["bottom"]
+        self.assertEqual(sound["taps"], 4)
+        record = self.record("41_bottom.wav")
+        numpy.testing.assert_allclose(numpy.asarray(record["tap"]["tap_seconds"]) + record["start_left_out_s"],
+                                      TAP_MOMENTS, atol=0.002)
+        self.assertAlmostEqual(sound["modes"][0][0], 180.0, delta=1.0)
+        self.assertLess(self.record("41_bottom.wav")["start_left_out_s"], TAP_MOMENTS[0])
+        (modes,) = rows_of(self.analysis, "stand_modes")
+        self.assertEqual(modes["to_set"], "config set name=stand.modes_hz text=" + modes["measured"])
+        self.assertEqual([round(float(mode)) for mode in modes["measured"].split(",")], [180, 420, 610])
+        for entry in rows_of(self.analysis, "tap_mode"):
+            self.assertEqual(entry["verdict"], analyze.bringup.AS_EXPECTED)
+
+    def test_the_vibration_files(self):
+        verdicts = {(entry["record_ids"], entry["check"], entry["position_or_axis"]): entry["verdict"]
+                    for entry in self.analysis.bringup["rows"] if entry["check"].startswith("vibration")}
+        expected = analyze.bringup.AS_EXPECTED
+        for check, where in (("vibration_gaps", "counter"), ("vibration_rate", "header"), ("vibration_mean", "x"),
+                             ("vibration_mean", "y"), ("vibration_mean", "z"), ("vibration_rms", "x"),
+                             ("vibration_rms", "y"), ("vibration_rms", "z"), ("vibration_rms_most_in_z", "z")):
+            self.assertEqual(verdicts[("51", check, where)], expected, (check, where))
+        # A sample lost, and z at 1.3 g.
+        self.assertEqual(verdicts[("52", "vibration_gaps", "counter")], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertEqual(verdicts[("52", "vibration_mean", "z")], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertEqual(verdicts[("52", "vibration_mean", "x")], expected)
+        # The files' axes are the stand's as written: z at +1 g reads +1 g, never turned again.
+        self.assertAlmostEqual(self.record("51_vibration.wav")["vibration_z_mean_g"], 1.0, delta=0.01)
+        # The tap test's stand moves by design: its RMS is not judged.
+        self.assertEqual(verdicts[("41", "vibration_rms", "x, y, z")], analyze.bringup.NOT_JUDGED)
+
+    def test_record_33(self):
+        rows = {entry["position_or_axis"]: entry for entry in rows_of(self.analysis, "room_level", 33)}
+        for position, level in zip(analyze.POSITIONS, (45.0, 46.0, 47.0)):
+            self.assertAlmostEqual(rows[position]["measured"], level, delta=0.05)
+            self.assertEqual(rows[position]["verdict"], analyze.bringup.AS_EXPECTED)
+        # Each within 3 dB of listen's level, the room's: top 45.5, plane 46, bottom 46.
+        listened = {entry["position_or_axis"]: entry for entry in rows_of(self.analysis, "room_listen", 33)}
+        for position, difference in zip(analyze.POSITIONS, (-0.5, 0.0, 1.0)):
+            self.assertAlmostEqual(listened[position]["measured"], difference, delta=0.05)
+            self.assertEqual(listened[position]["verdict"], analyze.bringup.AS_EXPECTED)
+        (spread,) = rows_of(self.analysis, "room_spread", 33)
+        self.assertAlmostEqual(spread["measured"], 1.0, delta=0.05)
+        self.assertEqual(spread["verdict"], analyze.bringup.AS_EXPECTED)
+        self.assertEqual(spread["position_or_axis"], "top, plane, bottom")
+        # One microphone 9 dB high: 9 dB from listen's level, and the three apart by 6 dB from their
+        # mean; a spread of 4 dB is apart too, as 3 dB is the most.
+        loud = os.path.join(self.folder, "loud")
+        os.makedirs(loud)
+        write_room_test(loud, levels=(45.0, 46.0, 55.0))
+        analysis = analyze.analyze([loud], settings=self.settings)
+        listened = {entry["position_or_axis"]: entry for entry in rows_of(analysis, "room_listen", 33)}
+        self.assertEqual(listened["bottom"]["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("the board's own A-weighted levels", listened["bottom"]["note"])
+        self.assertEqual(listened["top"]["verdict"], analyze.bringup.AS_EXPECTED)
+        (spread,) = rows_of(analysis, "room_spread", 33)
+        self.assertEqual(spread["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("a faulty module", spread["note"])
+        # Listen's level 12 dB above the file's, as a board whose own levels are wrong gives it: no longer
+        # as bring-up expects, though the file's level lies below listen's.
+        settings = dataclasses.replace(self.settings, listen={"top": 57.0})
+        analysis = analyze.analyze([loud], settings=settings)
+        (top,) = rows_of(analysis, "room_listen", 33, "top")
+        self.assertAlmostEqual(top["measured"], -12.0, delta=0.05)
+        self.assertEqual(top["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        # A room at 30 dB(A), below the microphones' own 33 dB(A): the conversion; and a spread of 4 dB.
+        quiet = os.path.join(self.folder, "quiet")
+        os.makedirs(quiet)
+        write_room_test(quiet, levels=(30.0, 38.0, 38.0))
+        analysis = analyze.analyze([quiet])
+        (top,) = rows_of(analysis, "room_level", 33, "top")
+        self.assertEqual(top["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("the conversion", top["note"])
+        self.assertEqual(rows_of(analysis, "room_listen"), [])
+        (spread,) = rows_of(analysis, "room_spread", 33)
+        self.assertAlmostEqual(spread["measured"], 5.33, delta=0.1)
+        apart = os.path.join(self.folder, "apart")
+        os.makedirs(apart)
+        write_room_test(apart, levels=(41.0, 41.0, 47.0))
+        (spread,) = rows_of(analyze.analyze([apart]), "room_spread", 33)
+        self.assertAlmostEqual(spread["measured"], 4.0, delta=0.1)
+        self.assertEqual(spread["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        # Differences that round to nothing are 0, never -0.00.
+        self.assertEqual(analyze.bringup.signed_words(-0.001), "0.00")
+        self.assertEqual(analyze.bringup.offset_value(-0.04), "0.0")
+
+    def test_the_peaks_and_the_display_s_overlay(self):
+        # Record 35's strongest peak, the 70 Hz line, read between the bins; then the 1 kHz tone.
+        peaks = self.record("35_bottom.wav")["fine"]["peaks"]
+        self.assertAlmostEqual(peaks[0]["frequency_hz"], 70.0, delta=0.05)
+        self.assertAlmostEqual(peaks[0]["level_db"], 60.0, delta=0.2)
+        self.assertAlmostEqual(peaks[1]["frequency_hz"], 1_000.0, delta=0.05)
+        self.assertGreater(peaks[0]["above_floor_db"], 6.0)
+        # 34 with 35 overlaid without being asked: the largest difference in the 63 Hz band, which
+        # holds 70 Hz.
+        (overlay,) = [found for found in self.analysis.bringup["overlays"] if found["records"] == (34, 35)]
+        (bottom,) = overlay["positions"]
+        self.assertEqual(bottom["largest"][0], "63")
+        self.assertGreater(bottom["largest"][1], 10.0)
+        (entry,) = rows_of(self.analysis, "overlay", 35)
+        self.assertEqual(entry["position_or_axis"], "bottom")
+
+    def test_a_loose_file_s_bands_are_a_window_s(self):
+        # An experiment's own recording given as a loose file: the same bands and level above 18 kHz
+        # as its window's, the offset put back, as the window's are less it.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "experiment"), quiet_setup())
+        experiment_analysis = analyze.analyze([made.folder])
+        (experiment, _), = experiment_analysis.experiments
+        row = [row for row in experiment.rows if row.kind == "dwell"][1]
+        entry = row.acoustics["bottom"]
+        loose = os.path.join(self.folder, "loose_copy")
+        os.makedirs(loose)
+        shutil.copyfile(os.path.join(made.folder, *entry["file"].split("/")), os.path.join(loose, "77_bottom.wav"))
+        analysis = analyze.analyze([loose])
+        (record,) = analysis.recordings
+        self.assertEqual(record["start_left_out_s"], 0.0)
+        offset = experiment.offsets_db["bottom"]
+        numpy.testing.assert_array_equal(numpy.asarray(record["z_bands_db"]), numpy.asarray(entry["z_bands_db"]) + offset)
+        numpy.testing.assert_array_equal(numpy.asarray(record["a_bands_db"]), numpy.asarray(entry["a_bands_db"]) + offset)
+        self.assertEqual(record["above_18khz_db"], entry["above_18khz_db"] + offset)
+        # In bands.csv, a row of kind `loose`, its experiment empty, its record id and file last.
+        out = os.path.join(self.folder, "loose_copy_analysis")
+        analyze.write_outputs(analysis, out)
+        with open(os.path.join(out, "bands.csv"), newline="", encoding="utf-8") as file:
+            (written,) = list(csv.DictReader(file))
+        self.assertEqual((written["experiment"], written["kind"], written["position"], written["record_id"]),
+                         ("", "loose", "bottom", "77"))
+        self.assertEqual(float(written["z_1000"]), record["z_bands_db"][analyze.THIRD_OCTAVE_NOMINAL.index("1000")])
+
+    def test_a_microphone_s_start_is_left_out(self):
+        # A start whose sound above 10 Hz is unsettled: an offset of 0.29 of full scale falling 20 dB in
+        # 0.2 s, as the stand's files begin, and a swing, here broadband, 30 dB above the room at first,
+        # falling 35 dB in 0.2 s; then the room, 50 dB SPL of noise, a 1 kHz tone at 55 dB and, as the
+        # stand's room has, 60 dB of pink noise from 20 to 80 Hz.
+        seconds = 4.0
+        count = int(seconds * BENCH_RATE_HZ)
+        times = numpy.arange(count) / BENCH_RATE_HZ
+        room = noise_for(50.0, count, 700) + sines(seconds, (1_000.0, 55.0)) + pink_noise(seconds, 20.0, 80.0, 60.0, 702)
+        start = 0.29 * 2.0 ** 23 * numpy.exp(-times / 0.087)
+        swing = noise_for(85.0, count, 701) * numpy.exp(-times / 0.05)
+        place = os.path.join(self.folder, "start")
+        os.makedirs(place)
+        write_microphone(place, "61_top.wav", start + swing + room)
+        write_microphone(place, "62_top.wav", room)
+        # The offset alone, as on the stand's six files: below 10 Hz, its swing never above the room's
+        # there, and nothing left out.
+        write_microphone(place, "63_top.wav", 0.29 * 2.0 ** 23 * numpy.exp(-(times + 0.5) / 0.087)
+                         + 0.02 * 2.0 ** 23 * numpy.exp(-times / 0.7) + room)
+        analysis = analyze.analyze([place])
+        settling, steady, offset = (self.record_in(analysis, name) for name in ("61_top.wav", "62_top.wav",
+                                                                                 "63_top.wav"))
+        # The swing falls 8.7 dB a block: the third lies within 6 dB of the room above 10 Hz, 61 dB, and
+        # the start is the first two, 0.1 s.
+        self.assertAlmostEqual(settling["start_left_out_s"], 0.1, delta=0.026)
+        self.assertEqual(steady["start_left_out_s"], 0.0)
+        self.assertEqual(offset["start_left_out_s"], 0.0)
+        # A block that happens to be quiet amid the settling, as the offset swings through it, does not
+        # end the start: two settled blocks in a row do. A slower swing, 2.9 dB a block, quiet in its
+        # third block.
+        slow = noise_for(85.0, count, 703) * numpy.exp(-times / 0.15)
+        settled = analyze.bringup.unsettled_start(start + slow + room, BENCH_RATE_HZ)
+        slow[BENCH_RATE_HZ // 10:3 * BENCH_RATE_HZ // 20] = 0.0
+        quiet_one = analyze.bringup.unsettled_start(start + slow + room, BENCH_RATE_HZ)
+        self.assertGreater(settled / BENCH_RATE_HZ, 0.25)
+        self.assertAlmostEqual(quiet_one / BENCH_RATE_HZ, settled / BENCH_RATE_HZ, delta=0.051)
+        # The rest is the room: its A-weighted level and its bands within a few tenths of the steady
+        # file's, where the whole file's A-weighted level would be the swing's; its unweighted level and
+        # peak, above 10 Hz, the room's, where the whole file's are the offset's, tens of dB above.
+        whole = analyze.sound_levels(fake_experiment_samples(place, "61_top.wav"))
+        for record in (settling, offset):
+            self.assertAlmostEqual(record["a_weighted_db"], steady["a_weighted_db"], delta=0.3)
+            self.assertAlmostEqual(record["unweighted_db"], steady["unweighted_db"], delta=0.5)
+        self.assertGreater(whole["a_weighted_db"] - steady["a_weighted_db"], 3.0)
+        self.assertGreater(whole["peak_dbfs"] - settling["peak_dbfs"], 15.0)
+        self.assertGreater(whole["unweighted_db"] - settling["unweighted_db"], 15.0)
+        # The bands to 100 Hz, a few bins each, scatter by a dB between two stretches of the same noise,
+        # as the start moves the windows, or the offset's fall leaks into them through the window; above
+        # it, within a few tenths.
+        hundred = analyze.THIRD_OCTAVE_NOMINAL.index("125")
+        for record in (settling, offset):
+            for name in ("z_bands_db", "a_bands_db"):
+                numpy.testing.assert_allclose(record[name][:hundred], steady[name][:hundred], atol=1.5)
+                numpy.testing.assert_allclose(record[name][hundred:], steady[name][hundred:], atol=0.3)
+            self.assertAlmostEqual(record["above_18khz_db"], steady["above_18khz_db"], delta=0.3)
+        # Said in the file's notes, recordings.csv and the report.
+        self.assertTrue(any("left out" in note for note in settling["notes"]))
+
+    @staticmethod
+    def record_in(analysis, name):
+        for record in analysis.recordings:
+            if record["name"] == name:
+                return record
+        raise KeyError(name)
+
+    def test_the_outputs(self):
+        out = os.path.join(self.folder, "bench_analysis")
+        status, printed = run_main([self.bench, "--out", out, "--electrical-rpm", "21=8400,22=11200,23=14000",
+                                    "--moving-mass-g", "20", "--listen", "top=45.5,plane=46,bottom=46"])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertIn("  to set: set pole_pairs=7, then save", printed)
+        self.assertIn("  to set: config set name=calibration.microphone_offsets_db.plane text=1.5", printed)
+        with open(os.path.join(out, "bringup.csv"), newline="", encoding="utf-8") as file:
+            rows = list(csv.reader(file))
+        self.assertEqual(tuple(rows[0]), analyze.bringup.COLUMNS)
+        self.assertEqual(len(rows) - 1, len(self.analysis.bringup["rows"]))
+        with open(os.path.join(out, "loose_peaks.csv"), newline="", encoding="utf-8") as file:
+            peaks = list(csv.DictReader(file))
+        self.assertEqual([row["rank"] for row in peaks if row["record_id"] == "35"][:2], ["1", "2"])
+        with open(os.path.join(out, "recordings.csv"), newline="", encoding="utf-8") as file:
+            reader = csv.DictReader(file)
+            recordings = list(reader)
+        self.assertEqual(reader.fieldnames[-2:], ["record_id", "start_left_out_s"])
+        self.assertEqual({row["record_id"] for row in recordings}, {str(record) for record in
+                                                                     (21, 22, 23, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+                                                                      42, 43, 51, 52)})
+        report = report_of(out)
+        for heading in ("### Bring-up's checks", "### The pole count", "### The swap test", "### The tap test",
+                        "### Recordings overlaid", "### The strongest peaks", "### Each file's spectrum"):
+            self.assertIn("\n" + heading + "\n", report)
+        names = [os.path.basename(link) for link in image_links(report)]
+        for ending in ("_pole_count.svg", "_swap_test.svg", "_tap_41_z.svg", "_tap_42_y.svg", "_tap_43_x.svg",
+                       "_overlay_34_35.svg"):
+            self.assertEqual(sum(1 for name in names if name.startswith("loose_") and name.endswith(ending)), 1, ending)
+        self.assertIn("`set pole_pairs=7`", report)
+        # The footer says what bring-up's checks leave out.
+        self.assertIn("It leaves out what a loose recording cannot show", report)
+        page = read_text(os.path.join(out, analyze.REPORT_HTML_FILE))
+        self.assertIn("Bring-up", page)
+        # No NaN or infinity in the new tables or in analysis.json.
+        for name in ("bringup.csv", "loose_peaks.csv", "bands.csv", "recordings.csv"):
+            text = read_text(os.path.join(out, name))
+            self.assertNotIn("nan", text.lower().replace("nanoseconds", ""))
+            self.assertNotIn("inf", text.replace("info", ""))
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            json.load(file, parse_constant=lambda name: self.fail(f"{name} in analysis.json"))
+
+    def test_the_pole_count_s_other_tones(self):
+        settings = analyze.bringup.Settings(electrical_rpm={21: 8_400.0, 22: 11_200.0, 23: 14_000.0})
+
+        def counted(name, lines_of, rpms=(8_400, 11_200, 14_000), chosen=settings):
+            folder = os.path.join(self.folder, name)
+            os.makedirs(folder)
+            write_pole_lines(folder, lines_of, rpms)
+            analysis = analyze.analyze([folder], settings=chosen)
+            (verdict,) = rows_of(analysis, "pole_count")
+            return analysis.bringup["pole_count"], verdict
+
+        def blades(rpm):
+            return 2.0 * rpm / (60.0 * 7.0)
+
+        # The motor's electrical tone, E ÷ 60, 14 dB louder than the blades': it scales as well and would
+        # give 2 pole pairs, a whole number; it is the motor's own tone, left out and named, and 7 is set.
+        found, verdict = counted("electrical", lambda rpm: [(blades(rpm), 62.0), (rpm / 60.0, 76.0)])
+        self.assertEqual((found["whole"], verdict["verdict"], verdict["to_set"]),
+                         (7, analyze.bringup.AS_EXPECTED, "set pole_pairs=7"))
+        self.assertEqual(found["electrical_orders"], [1])
+        self.assertIn("the motor's own electrical tones, 1 ×", verdict["note"])
+        # Its second harmonic, 2 E ÷ 60, as the stand's own pole count records hold it, louder than the
+        # blades' at 70 dB: 1 pole pair, never set.
+        found, verdict = counted("second_harmonic", lambda rpm: [(blades(rpm), 70.0), (2.0 * rpm / 60.0, 76.0)])
+        self.assertEqual((found["whole"], verdict["to_set"]), (7, "set pole_pairs=7"))
+        for entry in found["records"]:
+            self.assertAlmostEqual(entry["pole_pairs"], 7.0, delta=0.01)
+        (check,) = [entry for entry in analyze.bringup.pole_count_rows(found, settings)
+                    if entry["check"] == "pole_count_check"]
+        self.assertTrue(check["to_set"].startswith("config set name=motor.pole_pairs_check text=blade-passing tone"))
+        self.assertLessEqual(len(check["measured"]), 80)
+        # The motor's tones alone, as with no propeller mounted: nothing to set, and the propeller asked of.
+        _, verdict = counted("no_propeller", lambda rpm: [(rpm / 60.0, 70.0), (2.0 * rpm / 60.0, 76.0)])
+        self.assertEqual((verdict["verdict"], verdict["to_set"]), (analyze.bringup.NOT_AS_EXPECTED, ""))
+        self.assertIn("is the propeller mounted?", verdict["note"])
+        # The shaft's once-a-turn tone louder than the blades': both scale, 14 and 7, another order of the
+        # tone, and nothing to set. At these speeds the shaft's line lies above 20 Hz in every record.
+        rpms = (11_200, 14_000, 16_800)
+        faster = dataclasses.replace(settings, electrical_rpm=dict(zip((21, 22, 23), map(float, rpms))))
+        found, verdict = counted("shaft", lambda rpm: [(blades(rpm), 66.0), (blades(rpm) / 2.0, 72.0)], rpms, faster)
+        self.assertEqual((found["whole"], verdict["verdict"], verdict["to_set"]), (14, analyze.bringup.NOT_AS_EXPECTED, ""))
+        self.assertIn("another order of the tone", verdict["note"])
+        self.assertIn("7 from the line at 53.3", verdict["note"])
+        # The same shaft's tone 16 dB weaker than the blades', as a propeller's slight imbalance gives it:
+        # the blades' 7 set, the weaker line named.
+        found, verdict = counted("shaft_weak", lambda rpm: [(blades(rpm), 76.0), (blades(rpm) / 2.0, 60.0)], rpms,
+                                 faster)
+        self.assertEqual((found["whole"], verdict["to_set"]), (7, "set pole_pairs=7"))
+        self.assertIn("dB weaker at 26.6", verdict["note"])
+        self.assertIn("gives 14, another order of the tone", verdict["note"])
+        # The blades' second harmonic louder: 3.5, not a whole number, and the blades' own line named.
+        found, verdict = counted("harmonic", lambda rpm: [(blades(rpm), 70.0), (2.0 * blades(rpm), 76.0)])
+        self.assertAlmostEqual(found["mean"], 3.5, delta=0.01)
+        self.assertEqual((found["whole"], verdict["to_set"]), (None, ""))
+        self.assertIn("7 from the line at 40.0", verdict["note"])
+        # 7.3 pole pairs in every record, as a line no order of the blades' gives: not within 1 % of a
+        # whole number, nothing to set.
+        found, verdict = counted("not_whole", lambda rpm: [(2.0 * rpm / (60.0 * 7.3), 76.0)])
+        self.assertAlmostEqual(found["mean"], 7.3, delta=0.01)
+        self.assertEqual((found["whole"], verdict["to_set"]), (None, ""))
+        # Each line within 1 % of where the first record puts it, but the pole pairs 1.8 % apart: no
+        # agreement.
+        typed = dataclasses.replace(settings, electrical_rpm={21: 8_400.0, 22: 11_200.0 * 1.009, 23: 14_000.0 * 0.991})
+        found, verdict = counted("spread", lambda rpm: [(blades(rpm), 76.0)], chosen=typed)
+        self.assertTrue(all(entry["scales"] for entry in found["records"]))
+        self.assertGreater(found["spread"], 0.01)
+        self.assertEqual((verdict["verdict"], verdict["to_set"]), (analyze.bringup.NOT_AS_EXPECTED, ""))
+        # A louder line that moves with the throttle in two records only, 95 dB, is not taken over the
+        # blades' in all three, 60 dB: the most records first.
+
+        def two_only(rpm):
+            lines = [(blades(rpm), 60.0)]
+            if rpm < 14_000:
+                lines.append((rpm / 60.0 * 0.37, 95.0))
+            return lines
+
+        found, verdict = counted("two_only", two_only)
+        self.assertEqual((found["whole"], verdict["to_set"]), (7, "set pole_pairs=7"))
+        # Three blades, the motor's third electrical tone, 3 E ÷ 60, 10 dB louder than the blades': it would
+        # give 1 pole pair, a whole number, and is left out as the motor's own; 7 is set.
+        three = dataclasses.replace(settings, blades=3)
+        found, verdict = counted("three_blades", lambda rpm: [(3.0 * rpm / (60.0 * 7.0), 66.0), (3.0 * rpm / 60.0, 76.0)],
+                                 chosen=three)
+        self.assertEqual((found["whole"], verdict["to_set"]), (7, "set pole_pairs=7"))
+        self.assertEqual(found["electrical_orders"], [3])
+        # Seven records, their ids apart: the check's words, at most 80 characters as the member takes them,
+        # shortened to leave the records out.
+        ids = (21, 23, 25, 27, 29, 31, 33)
+        rpms = (8_400, 9_800, 11_200, 12_600, 14_000, 15_400, 16_800)
+        folder = os.path.join(self.folder, "seven")
+        os.makedirs(folder)
+        write_pole_lines(folder, lambda rpm: [(blades(rpm), 76.0)], rpms, ids, seconds=2.0)
+        seven = analyze.bringup.Settings(electrical_rpm=dict(zip(ids, map(float, rpms))))
+        (check,) = rows_of(analyze.analyze([folder], settings=seven), "pole_count_check")
+        self.assertLessEqual(len(check["measured"]), 80)
+        self.assertEqual(check["to_set"], "config set name=motor.pole_pairs_check text=" + check["measured"])
+
+    def test_the_pole_count_s_missing_records(self):
+        # Records 21 and 23 agree; 22 has no file: the words say so, not that the recordings disagree.
+        folder = os.path.join(self.folder, "pole_missing")
+        os.makedirs(folder)
+        write_pole_count(folder, rpms=(8_400, 14_000), ids=(21, 23), seconds=4.0)
+        settings = analyze.bringup.Settings(electrical_rpm={21: 8_400.0, 22: 11_200.0, 23: 14_000.0})
+        analysis = analyze.analyze([folder], settings=settings)
+        (verdict,) = rows_of(analysis, "pole_count")
+        self.assertEqual((verdict["verdict"], verdict["to_set"]), (analyze.bringup.NOT_AS_EXPECTED, ""))
+        self.assertIn("record(s) 22 without a file among the inputs", verdict["note"])
+        self.assertNotIn("disagree", verdict["note"])
+        (missing,) = rows_of(analysis, "pole_count_record", 22)
+        self.assertIn("leave it out of --electrical-rpm", missing["note"])
+        # Its file there, all zeros: it holds no line.
+        write_microphone(folder, "22_bottom.wav", numpy.zeros(4 * BENCH_RATE_HZ))
+        analysis = analyze.analyze([folder], settings=settings)
+        (silent,) = rows_of(analysis, "pole_count_record", 22)
+        self.assertIn("its files hold no line", silent["note"])
+        # Without --electrical-rpm, bring-up's records 21 to 23 are named, and how to give their speeds.
+        analysis = analyze.analyze([folder])
+        (verdict,) = rows_of(analysis, "pole_count")
+        self.assertEqual(verdict["verdict"], analyze.bringup.NOT_JUDGED)
+        self.assertIn("--electrical-rpm 21=RPM,22=RPM,23=RPM", verdict["note"])
+        self.assertEqual(rows_of(analysis, "pole_count_record"), [])
+
+    def test_a_tap_test_s_harder_cases(self):
+        # Damped modes, a damping ratio of 0.05 at 180 Hz in z and at 420 Hz in y: each a clear peak,
+        # its ζ read high by the band's own ring, as its row says.
+        damped = os.path.join(self.folder, "tap_damped")
+        os.makedirs(damped)
+        write_tap_file(damped, 41, "z", [(180.0, 0.05, 1500.0)])
+        write_tap_file(damped, 42, "y", [(420.0, 0.05, 1500.0)], seed=321)
+        found = analyze.analyze([damped]).bringup["tap_test"]
+        for entry, frequency_hz in zip(found["records"][:2], (180.0, 420.0)):
+            self.assertAlmostEqual(entry["mode_hz"], frequency_hz, delta=2.0)
+            self.assertGreater(entry["zeta"], 0.05)
+            self.assertLess(entry["zeta"], 0.07)
+        # A tap that bounces, a second hit at half its strength 0.2 s after each: four taps still.
+        bounce = os.path.join(self.folder, "tap_bounce")
+        os.makedirs(bounce)
+        write_tap_file(bounce, 41, "z", [(180.0, 0.02, 1500.0)], bounce_s=0.2)
+        found = analyze.analyze([bounce]).bringup["tap_test"]
+        self.assertEqual(found["records"][0]["taps"], 4)
+        # A light one, 0.002, ringing through the whole file: its four taps found, and one mode, no
+        # sidelobe of the window's taken for another.
+        light = os.path.join(self.folder, "tap_light")
+        os.makedirs(light)
+        write_tap_file(light, 41, "z", [(180.0, 0.002, 1500.0)])
+        found = analyze.analyze([light]).bringup["tap_test"]
+        vertical = found["records"][0]
+        self.assertEqual(vertical["taps"], 4)
+        self.assertEqual(len(vertical["modes"]["z"]), 1)
+        self.assertAlmostEqual(vertical["zeta"], 0.002, delta=0.0002)
+        # Two modes in z, the stronger at 180 Hz: it is the vertical one. Then the same 180 Hz in 43's
+        # x: set once. And two taps alone: too few.
+        two = os.path.join(self.folder, "tap_two")
+        os.makedirs(two)
+        write_tap_file(two, 41, "z", [(300.0, 0.02, 400.0), (180.0, 0.02, 1500.0)])
+        write_tap_file(two, 42, "y", [(420.0, 0.02, 1500.0)], taps=(0.5, 1.5), seed=322)
+        write_tap_file(two, 43, "x", [(180.0, 0.02, 1500.0)], seed=323)
+        analysis = analyze.analyze([two])
+        found = analysis.bringup["tap_test"]
+        self.assertAlmostEqual(found["records"][0]["mode_hz"], 180.0, delta=1.0)
+        self.assertAlmostEqual(found["records"][0]["modes"]["z"][1][0], 300.0, delta=1.0)
+        self.assertEqual([round(mode) for mode in found["modes_hz"]], [180, 420])
+        (taps,) = rows_of(analysis, "tap_taps", 42)
+        self.assertEqual((taps["measured"], taps["verdict"]), (2, analyze.bringup.NOT_AS_EXPECTED))
+        # A check not as expected: the modes listed, nothing to set.
+        (modes,) = rows_of(analysis, "stand_modes")
+        self.assertEqual(modes["to_set"], "")
+        self.assertEqual(rows_of(analysis, "stand_modes_date"), [])
+        # The vertical mode at 80 Hz, far below stand.md's; a rocking one at 150 Hz, far lower than
+        # several hundred hertz; a tap at full scale.
+        far = os.path.join(self.folder, "tap_far")
+        os.makedirs(far)
+        write_tap_file(far, 41, "z", [(80.0, 0.02, 1500.0)], clip=True)
+        write_tap_file(far, 42, "y", [(150.0, 0.02, 1500.0)], seed=324)
+        analysis = analyze.analyze([far])
+        (vertical,) = rows_of(analysis, "tap_mode", 41)
+        self.assertEqual(vertical["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("far below", vertical["note"])
+        (rocking,) = rows_of(analysis, "tap_mode", 42)
+        self.assertEqual(rocking["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("not clamped firmly", rocking["note"])
+        (clipped,) = rows_of(analysis, "tap_full_scale", 41)
+        self.assertEqual((clipped["measured"], clipped["verdict"]), (1, analyze.bringup.NOT_AS_EXPECTED))
+        self.assertIn("a lighter tap", clipped["note"])
+
+    def test_the_holder_s_sway(self):
+        # The side's taps: in 42's sound, the rocking mode at 420 Hz, 108 dB, which the vibration file
+        # holds too; the holder's sway at 810 Hz, 86 dB, in the sound alone; and the room's steady line
+        # at 1,283.7 Hz, 88 dB, as loud before the taps as after them. The sway is 810 Hz. In 43's
+        # sound, the rocking mode at 610 Hz and a sway at 300 Hz: far lower than stand.md's 702 Hz, the
+        # base not clamped firmly.
+        folder = os.path.join(self.folder, "sway")
+        os.makedirs(folder)
+        seconds = 5.0
+        write_tap_file(folder, 41, "z", [(180.0, 0.02, 1500.0)])
+        write_tap_file(folder, 42, "y", [(420.0, 0.02, 1500.0)], seed=325)
+        write_tap_file(folder, 43, "x", [(610.0, 0.02, 1500.0)], seed=326)
+        count = int(seconds * BENCH_RATE_HZ)
+        room = sines(seconds, (1_283.7, 88.0)) + noise_for(40.0, count, 327)
+        for record, rocking_hz, sway_hz in ((42, 420.0, 810.0), (43, 610.0, 300.0)):
+            sound = (ring(seconds, BENCH_RATE_HZ, rocking_hz, 0.01, TAP_MOMENTS, amplitude_for(108.0))
+                     + ring(seconds, BENCH_RATE_HZ, sway_hz, 0.01, TAP_MOMENTS, amplitude_for(86.0)))
+            write_microphone(folder, f"{record}_bottom.wav", sound + room)
+        analysis = analyze.analyze([folder])
+        (across,) = rows_of(analysis, "tap_sway", 42)
+        self.assertAlmostEqual(across["measured"], 810.0, delta=3.0)
+        self.assertEqual(across["verdict"], analyze.bringup.AS_EXPECTED)
+        (along,) = rows_of(analysis, "tap_sway", 43)
+        self.assertAlmostEqual(along["measured"], 300.0, delta=3.0)
+        self.assertEqual(along["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("not clamped firmly", along["note"])
+        # Both sways among the stand's modes, which are not set while the second is not as expected.
+        found = analysis.bringup["tap_test"]
+        numpy.testing.assert_allclose(found["modes_hz"], [180.0, 300.0, 420.0, 610.0, 810.0], atol=3.0)
+        (modes,) = rows_of(analysis, "stand_modes")
+        self.assertEqual(modes["to_set"], "")
+        # 42's alone, as expected: set with its day.
+        os.remove(os.path.join(folder, "43_bottom.wav"))
+        analysis = analyze.analyze([folder])
+        (modes,) = rows_of(analysis, "stand_modes")
+        self.assertEqual(modes["to_set"], "config set name=stand.modes_hz text=" + modes["measured"])
+        numpy.testing.assert_allclose([float(mode) for mode in modes["measured"].split(",")], [180.0, 420.0, 610.0, 810.0],
+                                      atol=3.0)
+        (day,) = rows_of(analysis, "stand_modes_date")
+        self.assertEqual(day["to_set"], analyze.bringup.MODES_DATE_COMMAND)
+
+    def test_a_microphone_s_slow_return_is_not_its_level(self):
+        # As the stand's pole count files begin: the start's fast fall, then the offset's slow swing,
+        # 0.26 of full scale at 0.5 Hz, flat at its top at 0.2 s, where the start's rule stops; then the
+        # room, 50 dB SPL of noise and a 1 kHz tone at 55 dB. The unweighted level and the peak are the
+        # room's, within a dB or two, taken above 10 Hz; the bands and the A-weighted level as before.
+        seconds = 2.0
+        count = int(seconds * BENCH_RATE_HZ)
+        times = numpy.arange(count) / BENCH_RATE_HZ
+        room = noise_for(50.0, count, 710) + sines(seconds, (1_000.0, 55.0))
+        start = 0.29 * 2.0 ** 23 * numpy.exp(-times / 0.087) + noise_for(85.0, count, 711) * numpy.exp(-times / 0.05)
+        swing = 0.26 * 2.0 ** 23 * numpy.cos(2.0 * math.pi * 0.5 * (times - 0.2))
+        place = os.path.join(self.folder, "slow")
+        os.makedirs(place)
+        write_microphone(place, "71_bottom.wav", start + swing + room)
+        write_microphone(place, "72_bottom.wav", room)
+        analysis = analyze.analyze([place])
+        moving, steady = (self.record_in(analysis, name) for name in ("71_bottom.wav", "72_bottom.wav"))
+        self.assertGreater(moving["start_left_out_s"], 0.0)
+        self.assertAlmostEqual(moving["unweighted_db"], steady["unweighted_db"], delta=1.5)
+        # The peak within the start's rule's own 6 dB of the room's, where the swing's is 45 dB above it.
+        self.assertLess(moving["peak_dbfs"] - steady["peak_dbfs"], 10.0)
+        self.assertAlmostEqual(moving["a_weighted_db"], steady["a_weighted_db"], delta=0.3)
+        # Without the filter the swing would be the level, some 60 dB above the room's.
+        whole = analyze.sound_levels(fake_experiment_samples(place, "71_bottom.wav")[int(moving["start_left_out_s"]
+                                                                                         * BENCH_RATE_HZ):])
+        self.assertGreater(whole["unweighted_db"] - moving["unweighted_db"], 40.0)
+        self.assertGreater(whole["peak_dbfs"] - moving["peak_dbfs"], 30.0)
+        # A start longer than a tenth of a 2 s file is left out whole; one longer than half of it, half.
+        late = os.path.join(self.folder, "late")
+        os.makedirs(late)
+        decay = noise_for(95.0, count, 712)
+        write_microphone(late, "73_top.wav", room + decay * numpy.exp(-times / 0.06))
+        write_microphone(late, "74_top.wav", room + decay * numpy.where(times < 1.1, 1.0, 0.0) * numpy.exp(-times / 0.25))
+        analysis = analyze.analyze([late])
+        self.assertGreater(self.record_in(analysis, "73_top.wav")["start_left_out_s"], 0.2)
+        self.assertEqual(self.record_in(analysis, "74_top.wav")["start_left_out_s"], 1.0)
+
+    def test_more_vibration_files(self):
+        folder = os.path.join(self.folder, "vibration_more")
+        os.makedirs(folder)
+        count = 2 * BENCH_VIBRATION_HZ
+        generator = numpy.random.default_rng(410)
+        times = numpy.arange(count) / BENCH_VIBRATION_HZ
+        # Record 53, as the stand's record 31: 8 to 17 mg, the most in y, which a line at 428 Hz holds,
+        # and z's line at 92 Hz, below stand.md's vertical mode.
+        line = 7.4e-3 * 2048.0 * math.sqrt(2.0) * numpy.sin(2.0 * math.pi * 428.0 * times)
+        vertical = 6.0e-3 * 2048.0 * math.sqrt(2.0) * numpy.sin(2.0 * math.pi * 92.0 * times)
+        x, y, z = (generator.normal(0.0, deviation, count) for deviation in (16.0, 10.0, 8.0))
+        write_vibration_axes(folder, "53_vibration.wav", x, y + line, z + vertical + 2048.0)
+        # Record 56, a still stand shaking 2 mg on each axis: below bring-up's 3 mg.
+        write_vibration_axes(folder, "56_vibration.wav", *(generator.normal(0.0, 4.1, count) + offset
+                                                          for offset in (0.0, 0.0, 2048.0)))
+        # Record 54 at 1,650 samples a second; record 55 a twentieth of a second long.
+        write_vibration_axes(folder, "54_vibration.wav", x, y, z + 2048.0, rate_hz=1_650)
+        write_vibration_axes(folder, "55_vibration.wav", x[:94], y[:94], z[:94] + 2048.0)
+        # Record 22, the pole count's, its motor turning: 40 mg, listed, not judged.
+        write_vibration_axes(folder, "22_vibration.wav", 20.0 * x, 20.0 * y, 20.0 * z + 2048.0)
+        analysis = analyze.analyze([folder])
+        (y_rms,) = rows_of(analysis, "vibration_rms", 53, "y")
+        self.assertEqual(y_rms["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertIn("the bench shakes it at 428.0 Hz (7.", y_rms["note"])
+        (most,) = rows_of(analysis, "vibration_rms_most_in_z", 53)
+        self.assertEqual(most["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        (near,) = rows_of(analysis, "vibration_vertical_line", 53)
+        self.assertAlmostEqual(near["measured"], 92.0, delta=0.5)
+        self.assertEqual(near["verdict"], analyze.bringup.NOT_JUDGED)
+        self.assertIn("outside stand.md's 95-236 Hz", near["note"])
+        for axis in ("x", "y", "z"):
+            (quiet,) = rows_of(analysis, "vibration_rms", 56, axis)
+            self.assertLess(quiet["measured"], 3.0)
+            self.assertEqual(quiet["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        (rate,) = rows_of(analysis, "vibration_rate", 54)
+        self.assertEqual(rate["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        (short,) = rows_of(analysis, "vibration_rms", 55)
+        self.assertEqual(short["verdict"], analyze.bringup.NOT_JUDGED)
+        self.assertIn("too short", short["note"])
+        (turning,) = rows_of(analysis, "vibration_rms", 22)
+        self.assertEqual(turning["verdict"], analyze.bringup.NOT_JUDGED)
+        self.assertIn("the pole count's motor turns", turning["note"])
+        # --vibration-test names others: record 22 held to the still stand's RMS too.
+        settings = analyze.bringup.Settings(vibration_test=(22, 53))
+        analysis = analyze.analyze([folder], settings=settings)
+        self.assertEqual(rows_of(analysis, "vibration_rms", 22, "x")[0]["verdict"], analyze.bringup.NOT_AS_EXPECTED)
+        self.assertEqual(rows_of(analysis, "vibration_rms", 54)[0]["verdict"], analyze.bringup.NOT_JUDGED)
+        # What a vibration file not as expected asks, in its note.
+        (gaps,) = rows_of(self.analysis, "vibration_gaps", 52)
+        self.assertIn("only the firmware can shorten", gaps["note"])
+        (mean,) = rows_of(self.analysis, "vibration_mean", 52, "z")
+        self.assertIn("stand.vibration_axes", mean["note"])
+
+    def test_the_comb_s_run_and_a_silent_file(self):
+        comb_lines = analyze.bringup.comb_lines
+        spacing = analyze.bringup.COMB_SPACING_HZ
+
+        def peaks(orders):
+            return [{"frequency_hz": order * spacing + 0.1, "level_db": 50.0} for order in orders]
+
+        # Five in a row a comb; four in a row and four more, eight in all, none.
+        self.assertTrue(comb_lines(peaks(range(10, 15)))["comb"])
+        found = comb_lines(peaks([1, 2, 3, 4, 6, 7, 8, 9]))
+        self.assertEqual((found["run"], found["comb"], len(found["lines"])), (4, False, 8))
+        # A microphone's file of zeros, its lead off: no sound, so no comb judged.
+        folder = os.path.join(self.folder, "silent")
+        os.makedirs(folder)
+        write_microphone(folder, "61_top.wav", numpy.zeros(2 * BENCH_RATE_HZ))
+        (comb,) = rows_of(analyze.analyze([folder]), "comb", 61)
+        self.assertEqual(comb["verdict"], analyze.bringup.NOT_JUDGED)
+        # Two files of one record and position, as a folder and its ZIP give them: the first read by the
+        # checks, and only it.
+        first = {"record_id": 61, "record_position": "top", "file": "a/61_top.wav"}
+        second = {"record_id": 61, "record_position": "top", "file": "b/61_top.wav"}
+        groups, repeated = analyze.bringup.grouped([first, second])
+        self.assertEqual(repeated, ["b/61_top.wav"])
+        self.assertEqual(analyze.bringup.checked_files([first, second], groups), [first])
+        # The same through the whole analysis: a folder and its ZIP give the file twice, and the comb's row
+        # names the microphone once.
+        twice = os.path.join(self.folder, "twice_given")
+        os.makedirs(twice)
+        write_microphone(twice, "62_top.wav", noise_for(50.0, 2 * BENCH_RATE_HZ, 530))
+        packed = os.path.join(self.folder, "twice_given.zip")
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.write(os.path.join(twice, "62_top.wav"), "manual/62_top.wav")
+        analysis = analyze.analyze([twice, packed])
+        (comb,) = rows_of(analysis, "comb", 62)
+        self.assertEqual(comb["position_or_axis"], "top")
+
+    def test_a_display_line_against_the_record_without(self):
+        # The display's line rate, 22.7 kHz, in record 35 alone: flagged. A room's line at 68.3 Hz in both
+        # records, 4 dB weaker in 34, where it stands too little above its floor to be listed: no display
+        # line, as 35's stands less than 6 dB above 34's spectrum there.
+        folder = os.path.join(self.folder, "display_more")
+        os.makedirs(folder)
+        seconds = 4.0
+        count = int(seconds * BENCH_RATE_HZ)
+        room = noise_for(40.0, count, 510)
+        write_microphone(folder, "34_top.wav", room + sines(seconds, (68.3, 6.0)))
+        write_microphone(folder, "35_top.wav", room + sines(seconds, (68.3, 10.0), (22_700.0, 45.0)))
+        analysis = analyze.analyze([folder])
+        listed = [line for line, _ in self.record_in(analysis, "35_top.wav")["fine"]["display"]]
+        self.assertTrue(any(abs(line - 68.3) < 0.2 for line in listed), listed)
+        self.assertFalse(any(abs(line - 68.3) < 0.2 for line, _ in self.record_in(analysis, "34_top.wav")["fine"]["display"]))
+        (on,) = rows_of(analysis, "display_lines", 35)
+        self.assertEqual((on["measured"], on["verdict"]), (1, analyze.bringup.NOT_AS_EXPECTED))
+        self.assertIn("22,700.0 Hz", on["note"])
+        self.assertNotIn("68.3", on["note"])
+
+    def test_ten_peaks_are_listed(self):
+        found = analyze.bringup.sound_file(sines(4.0, *[(250.0 * number, 60.0 - number) for number in range(1, 13)])
+                                           + noise_for(20.0, 4 * BENCH_RATE_HZ, 520), BENCH_RATE_HZ, analyze.NOMINAL_DB)
+        self.assertEqual([round(peak["frequency_hz"]) for peak in found["peaks"]],
+                         [250 * number for number in range(1, 11)])
+
+    def test_options_given_twice_and_the_report_s_words(self):
+        out = os.path.join(self.folder, "twice_analysis")
+        status, printed = run_main([self.bench, "--out", out, "--electrical-rpm", "21=8400,22=11200",
+                                    "--electrical-rpm", "23=14000", "--listen", "top=45.5", "--listen",
+                                    "plane=46,bottom=46", "--vibration-test", "51-52"])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        self.assertIn("  to set: set pole_pairs=7, then save", printed)
+        self.assertIn(" not judged, in the report and bringup.csv", printed)
+        for arguments in (["--electrical-rpm", "21=8400", "--electrical-rpm", "21=8500"],
+                          ["--listen", "top=40", "--listen", "top=41"], ["--vibration-test", "60-51"]):
+            status, _ = run_main([self.bench, "--out", os.path.join(self.folder, "twice_mistyped")] + arguments)
+            self.assertEqual(status, analyze.EXIT_USAGE, arguments)
+        self.assertEqual(analyze.bringup.record_ranges_words("51-53,60"), (51, 52, 53, 60))
+        # Each file's own chart keeps the number it had before bring-up's charts were drawn: the first
+        # file's spectrum is the first chart.
+        report = report_of(out)
+        names = [os.path.basename(link) for link in image_links(report)]
+        self.assertIn("loose_01_spectrum.svg", names)
+        # A file's name with a | in the list of what is not as expected: literal, no backslash added.
+        folder = os.path.join(self.folder, "pipe")
+        os.makedirs(folder)
+        write_microphone(folder, "a|b.wav", pulse_train(10.0, 1.0 / 0.1024, 200_000.0, 34.0, 1))
+        out = os.path.join(self.folder, "pipe_analysis")
+        analyze.write_outputs(analyze.analyze([folder]), out)
+        report = report_of(out)
+        self.assertIn("- `a|b.wav`: the beacons' comb", report)
+        # What a comb asks, as bring-up's Wi-Fi row says it.
+        self.assertIn("a lower power_dbm", report)
+
+    def test_a_mistyped_option_is_a_command_line_mistake(self):
+        for arguments in (["--electrical-rpm", "21:8400"], ["--electrical-rpm", "21=-5"], ["--swap-test", "36,37"],
+                          ["--tap-test", "41,41,43"], ["--listen", "side=40"], ["--blades", "0"],
+                          ["--moving-mass-g", "-1"], ["--overlay", "70000,3"]):
+            status, _ = run_main([self.bench, "--out", os.path.join(self.folder, "mistyped")] + arguments)
+            self.assertEqual(status, analyze.EXIT_USAGE, arguments)
+
+    def test_an_experiment_alone_has_no_bring_up(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "alone"), quiet_setup())
+        out = os.path.join(self.folder, "alone_analysis")
+        analysis = analyze.analyze([made.folder])
+        self.assertIsNone(analysis.bringup)
+        analyze.write_outputs(analysis, out)
+        self.assertEqual(read_text(os.path.join(out, "bringup.csv")), ",".join(analyze.bringup.COLUMNS) + "\n")
+        self.assertNotIn("Loose recordings", report_of(out))
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            self.assertIsNone(json.load(file)["bringup"])
+
+
+def fake_experiment_samples(folder, name):
+    """A microphone's file's samples in counts, as the analyzer reads them."""
+    with open(os.path.join(folder, name), "rb") as file:
+        return analyze.read_wav(file.read()).counts(0)
+
+
+def fake_experiment_samples_of(folder, name):
+    """A file's samples, every channel, in counts, as the analyzer reads them."""
+    with open(os.path.join(folder, name), "rb") as file:
+        return analyze.read_wav(file.read()).samples
 
 
 if __name__ == "__main__":

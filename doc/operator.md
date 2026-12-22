@@ -208,6 +208,50 @@ Distrust what the report flags: numbers not trusted, a room that changed, a base
 speeds are simulated, and it is never compared. What each table and chart holds is
 [analysis.md](analysis.md#the-analyzer)'s.
 
+## Bring-up's recordings
+
+While the stand is [brought up](bringup.md), its checks record loose files with `record id=<n>`,
+each check its own record ids: 21 to 23 for the pole count, 31 to 35 for the microphones, 36 to 40
+for the swap test, 41 to 43 for the tap test, 44 and 45 for the Wi-Fi off and on, and 51 to 60 for
+the vibration sensor. They land in the
+card's `manual/` folder, as `<id>_top.wav`, `<id>_plane.wav`, `<id>_bottom.wav` and
+`<id>_vibration.wav`. To get them, on the stand's Wi-Fi, open `http://192.168.71.1/pack?folder=manual`
+in the browser, which downloads them as `manual.zip`; or copy the card's `manual/` folder as [Get an
+experiment off the stand](#get-an-experiment-off-the-stand) copies an experiment's.
+
+The analyzer groups the files by the record id in their names and holds each to what bring-up
+expects. In the report, under **Loose recordings**, **Bring-up's checks** lists first what is not as
+expected, then what to set on the stand, then every check, each with what was measured, what
+bring-up expects, and ✓ or ✗; bringup.csv holds the same rows. What no file holds is typed after the
+pack, as these three examples do, one option or several:
+
+```
+cd ~/propeller_prober                         # a downloaded copy: cd ~/propeller_prober-main
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/manual.zip --open
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/manual.zip --electrical-rpm 21=8400,22=11200,23=14000 --open
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/manual.zip --moving-mass-g 20.4 --listen top=45.1,plane=44.8,bottom=46.0 --open
+```
+
+| Option | What it gives the analyzer | What it gives back |
+|---|---|---|
+| `--electrical-rpm 21=<rpm>,22=<rpm>,23=<rpm>` | the pole count: each record's electrical RPM, as the telemetry showed it; without it, records 21 to 23 are only named | the pole pairs at each throttle, and `set pole_pairs=<n>` when they agree |
+| `--blades <n>` | the pole count's propeller, when it has other than two blades | |
+| `--moving-mass-g <grams>` | the tap test: the parameter `moving_mass_g`, as `get moving_mass_g` gives it | the cell's stiffness |
+| `--listen top=<dB(A)>,plane=<dB(A)>,bottom=<dB(A)>` | record 33: the levels `ok listen` gave before the swap test set the offsets; after it, each plus its `calibration.microphone_offsets_db` | record 33 held to the room's level too |
+| `--swap-test <silence>,<before>,<after>,<before>,<after>` | the swap test under other ids than 36 to 40; given twice, a repeat | the microphones' offsets |
+| `--tap-test 41,42,43`, `--room-test 33`, `--display-test 34,35`, `--vibration-test 51-60` | those checks under other ids | |
+| `--overlay <a>,<b>` | any two records, as `--overlay 44,45` for the Wi-Fi off and on; given again for another pair | their spectra drawn together, and each band's difference |
+
+What to set is given as the stand takes it, to type on its console or to enter on the device page's
+config.json panel, in the board's own sign: `set pole_pairs=7` then `save`, or
+`config set name=calibration.microphone_offsets_db.plane text=1.5`. The terminal lists the same
+commands after `to set:`; type the day in place of `<the tap test's day, YYYY-MM-DD>`. Nothing is
+given to set while its check is not as expected: see to what the check names, and record again. A
+microphone's file begins where the board started that microphone, whose output first falls from a
+large offset and returns slowly, below 10 Hz: the analyzer takes a loose file's unweighted level and
+peak above 10 Hz, and leaves out a start whose sound above it has not settled, as the report's table
+of loose recordings says.
+
 ## When something goes wrong
 
 | What you see | What it means | What to do |
@@ -235,6 +279,7 @@ speeds are simulated, and it is never compared. What each table and chart holds 
 | `the report, not opened, as no browser starts from this terminal` | no browser this terminal can start, as over SSH or in WSL without a Linux browser | the `open it with:` command under it, or as [Open the report](#open-the-report) says |
 | `... held the analysis of ..., now replaced by this one` | the folder held an analysis of other experiments, as a pack of the same name leaves it | analyse that pack again to have its analysis back, renamed or with `--out` naming a folder of its own, as [Analyse](#analyse) says |
 | report.md shows as plain text without charts | the viewer does not draw Markdown | open report.html |
+| `argument --electrical-rpm: ... is not <record id>=<electrical RPM>`, or another of bring-up's options, then exit status 2 | the option's value is mistyped | type it as [Bring-up's recordings](#bring-ups-recordings) shows: ids and numbers separated by commas, no spaces |
 
 ## Keep and share
 

@@ -207,6 +207,15 @@ page's config.json panel, or `config set name=<name> text=<value>` ([above](#bef
 its check as `motor.pole_pairs_check` and the lowest steady speed, now in RPM, as
 `motor.lowest_steady_rpm`.
 
+**In the analyzer** ([operator.md](operator.md#bring-ups-recordings)): the three records with the
+electrical RPM noted for each, `--electrical-rpm 21=<rpm>,22=<rpm>,23=<rpm>`, and `--blades <n>` for
+a propeller of other than two blades; it gives the pole pairs at each throttle and, when they agree
+on a whole number, `set pole_pairs=<n>` and the words for `motor.pole_pairs_check`. It leaves out
+the motor's own electrical tones, whole multiples of the electrical RPM ÷ 60, which move with the
+throttle too, and sets nothing when another line that moves with it, within 10 dB of the first,
+gives another whole number, as
+the shaft's once-a-turn tone does.
+
 ## The speed loop
 
 The loop's gains, `kp` and `ki`, are tuned once on the motor alone, and the [throttle
@@ -258,6 +267,19 @@ takes each off its microphone's levels from then on -- the status line's, `liste
 experiment's points.csv -- as the analyzer takes it off its own, so that the analyzer's check of
 points.csv's levels agrees.
 
+**In the analyzer** ([operator.md](operator.md#bring-ups-recordings)), the swap test's records are
+`record id=36 duration_ms=10000`, the silence with the loudspeaker off; 37 and 38, the pink noise
+before and after top and plane are swapped; 39 and 40, before and after top and bottom are swapped;
+`--swap-test <silence>,<before>,<after>,<before>,<after>` names other records, and given twice is a
+repeat. It gives each offset as the `config set` that sets it, in the board's sign, none beyond
+±3 dB, and a repeat's as the mean of the two. Record 33 is held to `listen`'s levels with
+`--listen top=<dB(A)>,plane=<dB(A)>,bottom=<dB(A)>`, each as `ok listen` gave it before the swap test
+set the offsets, or after it plus that microphone's offset, and `--room-test <id>` names another
+record; records 34 and 35 are overlaid and the second held to no display line the first lacks,
+`--display-test <off>,<on>` naming others and `--overlay <a>,<b>` any two. The Wi-Fi row's two
+recordings, `record id=44 duration_ms=10000` with `wifi off` and `id=45` with it on, are overlaid with
+`--overlay 44,45`; every microphone's file is held to no beacons' comb.
+
 ## The vibration sensor
 
 That the vibration sensor answers, reads every sample once and lies as mounted, and that the
@@ -270,6 +292,12 @@ analyzer and the oscilloscope at TOWER_I2C_SOCKET on the perfboard.
 | The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6A or 0x6B, which ADO's level and the chip's version pick (the firmware tries both) and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under about 46 µs at 1,880 samples/s, 62 µs at 1,793.6 and 38 µs at 1,974, with the SDP810's reads (computed; [protocol.md](protocol.md#analysis)), the rate as the vibration file's header gives it | no bursts: the ribbon's SDA or SCL; longer gaps: the firmware's I2C driver |
 | The oscilloscope on SDA and SCL, the SDP810 streaming | each rise, from 30 to 70 % of 3.3 V, under fast mode's 300 ns, near [pinmap.md](pinmap.md#the-qmi8658c)'s estimate; the real SCL frequency, noted | slower: the 2.2 kΩ pull-ups at TOWER_I2C_SOCKET |
 | A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis, more in z, with a peak near the vertical mode, if the bench shakes; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat under the seat, or not mounted parts down with its pins towards the holder as [stand.md](stand.md#the-holder-the-cell-and-the-support) has it, or `stand.vibration_axes` not as it lies: the firmware writes the files in the axes that member gives, `-x,y,-z` until it is set and when it is not a right-handed set, with a `config` warning |
+
+**In the analyzer**, with no option ([operator.md](operator.md#bring-ups-recordings)), every loose
+vibration file is held to the last row's gaps, rate and means in the axes the board wrote it, the
+stand's; its RMS only in records 51 to 60, or those `--vibration-test` names, with the lines that
+hold it named and z's line near the vertical mode listed: any other record's stand moves or is not
+asked about.
 
 ## The tap test
 
@@ -286,6 +314,12 @@ pencil three or four times, a second apart, while recording; read the spectrum j
 `config set name=<name> text=<value>` ([above](#before-the-first-run)): the peaks in Hz as
 `stand.modes_hz`, separated by commas, and the day as `stand.modes_date`; again after a change to
 the moving parts.
+
+**In the analyzer** ([operator.md](operator.md#bring-ups-recordings)): `--moving-mass-g <grams>`,
+the parameter `moving_mass_g` as `get moving_mass_g` gives it, for the cell's stiffness, and
+`--tap-test <top>,<across>,<along>` for other records; it reads the holder's sway in the side's
+sound, and gives the modes to set as `stand.modes_hz`, with `stand.modes_date` to type, when every
+check of the tap test is as expected.
 
 ## The first baseline
 

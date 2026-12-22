@@ -8,6 +8,7 @@
     tools/analyze.py pack_of_2_experiments.zip --open              # a pack: pack_of_2_experiments_analysis/, opened
     tools/analyze.py card/ --base 2026-12-06_1420_base01           # every experiment under a folder
     tools/analyze.py manual/31_bottom.wav manual.zip               # loose recordings: levels, spectra
+    tools/analyze.py manual.zip --electrical-rpm 21=8400,22=11200,23=14000   # bring-up's checks, the pole count too
     tools/analyze.py experiments/ --zero-rule line                 # points.csv held to the zero line
     tools/analyze.py pack.zip --png --out analysis                 # the charts as PNG, into analysis/
     uv run tools/analyze.py pack.zip                               # any system: uv brings the libraries
@@ -92,14 +93,16 @@ script, which --open opens and whose absolute path the last lines give, with the
 that opens it when no browser starts from the terminal; points.csv, one row per
 window of every experiment, the board's numbers beside the analyzer's; experiments.csv, one row per
 experiment; check.csv, one row per comparison and per file problem, results.json's among them, and
-the zero each number of points.csv was held to; recordings.csv, each WAV file's levels; deltas.csv,
+the zero each number of points.csv was held to; recordings.csv, each WAV file's levels, a loose
+one's record id and the seconds of its start left out; deltas.csv,
 each settled point against its base, a dry run's points with a note and no number, against a
 baseline the thrust in grams alone, as comparisons.csv gives the thrust and g/W there; tones.csv,
 the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
 point's spectra and the base's beside them; bands.csv, each recorded window's levels and bands at
 each microphone; point_bands.csv, each settled point's; point_spectra.csv, each settled point's
 spectrum and its base's nearest point's; comparisons.csv, each point against its base along each
-axis; verdicts.csv, each verdict; analysis.json, every number with the analyzer's version and
+axis; verdicts.csv, each verdict; loose_peaks.csv, each loose microphone file's ten strongest peaks;
+bringup.csv, bring-up's checks on the loose recordings; analysis.json, every number with the analyzer's version and
 settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
 prints is UTF-8 too, whatever the system's own code page. A file there that it does not write is
 left as it is: an earlier run's chart in charts/, which report.md does not link. The paths in them
@@ -152,7 +155,17 @@ may hold `dry_` (`dry_air` gives an id shaped like a dry run's), so the id alone
 Marks that disagree with config.json are a file problem. **Parts that were missing** -- no cell, no
 SDP810, no vibration sensor, no ESC telemetry, a microphone left out -- leave their columns empty
 and their charts out, never an error. **A loose WAV file** gets its levels at the nominal
-sensitivity and its spectrum; a vibration file its axes' RMS and spectra.
+sensitivity, its spectrum and its bands, a microphone's unweighted level and peak above 10 Hz and
+its start left out where its sound above 10 Hz has not settled; a vibration file its axes' RMS,
+means and spectra, in the axes the board wrote it, the stand's.
+
+**Bring-up's checks** (doc/bringup.md; tools/analyzer/bringup.py, which holds their numbers and
+verdicts): the loose files grouped by the record id of their names, each microphone's fine spectrum
+and its peaks, read between the bins, the access point's beacons' comb and the display's lines, the
+vibration files against bring-up's ranges, the pole count from `--electrical-rpm`, the swap test, the
+tap test, record 33's levels and records overlaid; each a row of bringup.csv with what bring-up
+expects and its verdict, and what bring-up leaves in config.json as the command that sets it, in
+the board's own sign. None of it changes the exit status.
 
 **The filter's history.** The board's A-weighting runs from boot, so its state when a window opens
 comes from sound no file holds. The analyzer gives the filter the file's first half second turned
@@ -241,17 +254,17 @@ from matplotlib.font_manager import FontProperties  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 from matplotlib.textpath import TextToPath  # noqa: E402
-from matplotlib.ticker import MaxNLocator  # noqa: E402
+from matplotlib.ticker import MaxNLocator, NullFormatter  # noqa: E402
 
 # The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
 # folder first on its path, so that they load wherever the analyzer is run from.
-from analyzer import report_html  # noqa: E402
+from analyzer import bringup, report_html  # noqa: E402
 # The setup's rule for the command that opens a file with the system's own program, which the last
 # lines give when no browser starts from here: one rule, the setup's, for both.
 from setup_host import is_wsl, open_command  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -674,7 +687,8 @@ REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "The experimen
                    "The board's numbers", "The board's report", "Files", "Against speed", "Against the base",
                    "Which is louder", "Loudness against thrust and power", "Sound per frequency", "Spectra per point",
                    "The loudest point", "The noise across the run", "The dwells and the silences", "The room",
-                   "The zeros", "Events")
+                   "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
+                   "Recordings overlaid", "The strongest peaks", "Each file's spectrum")
 #: **An experiment's id that is its section's heading as it is** ([`experiment_headings`]): ASCII
 #: letters, digits and `_`, in parts joined by single hyphens -- no `-` at either end, which VS
 #: Code's preview takes off its anchor and GitHub keeps, and no `--`, which GitLab makes one.
@@ -1955,11 +1969,14 @@ def flag_entry(experiment, row, flag, board_has, files_say, reason):
 
 
 class Analysis:
-    """**Everything the analyzer found**: each experiment's result, each loose recording's."""
+    """**Everything the analyzer found**: each experiment's result, each loose recording's, and
+    bring-up's checks on the loose recordings, None without one."""
 
     def __init__(self):
         self.experiments = []
         self.recordings = []
+        self.bringup = None
+        self.bringup_settings = None
         self.problems = []
         self.notes = []
         self.settings = {}
@@ -3275,10 +3292,7 @@ def sound_reading(experiment, name, wav=None):
             return found
     counts = wav.counts(0)
     found = {"levels": sound_levels(counts, wav.rate_hz), "spectrum": None, "why": None}
-    # At another rate, as many samples as span 16,384 at 48 kHz, so that the bands are as wide;
-    # read_wav refuses a rate of 0 or less.
-    segment = max(16, round(DWELL_SPECTRUM_SEGMENT * wav.rate_hz / SAMPLE_RATE_HZ))
-    frequencies, power = welch_power(counts, wav.rate_hz, segment)
+    frequencies, power = dwell_power(counts, wav.rate_hz)
     if len(frequencies) < 2:
         found["why"] = "short"
     else:
@@ -3294,6 +3308,15 @@ def sound_reading(experiment, name, wav=None):
                              "band_hz": float(frequencies[1] - frequencies[0]), "rate_hz": wav.rate_hz}
     experiment.sound_readings[name] = found
     return found
+
+
+def dwell_power(counts, rate_hz):
+    """**A recording's Welch power as the acoustics take it** ([`DWELL_SPECTRUM_SEGMENT`]): at another
+    rate, as many samples as span 16,384 at 48 kHz, so that the bands are as wide; read_wav refuses a
+    rate of 0 or less. An experiment's window and a loose file both, so that a loose file's bands are
+    a window's for the same file ([`loose_bands`])."""
+    segment = max(16, round(DWELL_SPECTRUM_SEGMENT * rate_hz / SAMPLE_RATE_HZ))
+    return welch_power(counts, rate_hz, segment)
 
 
 def file_spectrum(experiment, name, position):
@@ -4972,10 +4995,35 @@ def headline_words(comparison, axis):
     return headline
 
 
-def analyze_loose(recording):
-    """**A loose WAV file**: its levels at the nominal sensitivity, no offset (no position's
-    calibration applies), and its spectrum; a vibration file its axes' RMS and spectra."""
+def loose_bands(counts, rate_hz):
+    """**A loose microphone file's one-third-octave bands and its level above 18 kHz** (doc/analysis.md,
+    "Acoustics"), at the nominal sensitivity, no offset taken off: from the same Welch power an
+    experiment's window takes ([`dwell_power`], [`window_bands`]), so that a file's bands are the same
+    loose or in an experiment. (None, None, None) for a file too short for a spectrum."""
+    frequencies, power = dwell_power(counts, rate_hz)
+    if len(frequencies) < 2:
+        return None, None, None
+    spectrum = {"power": power, "band_hz": float(frequencies[1] - frequencies[0]), "offset_db": 0.0,
+                "rate_hz": rate_hz}
+    return window_bands(spectrum)
+
+
+def analyze_loose(recording, settings=None):
+    """**A loose WAV file** (doc/analysis.md, "The analyzer"; doc/bringup.md): its record id and
+    position from its name ([`bringup.record_of`]); for a microphone's file, its start left out
+    until its sound above 10 Hz settles ([`bringup.unsettled_start`]), then its levels at the nominal
+    sensitivity, its unweighted level and its peak above 10 Hz ([`bringup.above_slow_return`]), no
+    offset (no position's calibration applies), its spectrum, its one-third-octave bands and level
+    above 18 kHz ([`loose_bands`]), and its fine spectrum with its peaks, the beacons' comb and the
+    display's lines ([`bringup.sound_file`]); for a vibration file, its axes' RMS, means and spectra,
+    in the axes the board wrote, the stand's. A file of the tap test's records gets the spectra after
+    its taps too ([`bringup.tap_analysis`])."""
+    if settings is None:
+        settings = bringup.Settings()
     record = {"experiment": "", "file": recording.where, "name": recording.name, "notes": []}
+    identifier, where = bringup.record_of(recording.name)
+    record["record_id"] = identifier
+    record["record_position"] = where
     try:
         wav = read_wav(recording.read())
     except (ValueError, OSError, struct.error) as error:
@@ -4985,19 +5033,53 @@ def analyze_loose(recording):
     record.update({"frames": wav.frames, "rate_hz": wav.rate_hz, "bits": wav.bits, "channels": wav.channels,
                    "seconds": wav.frames / wav.rate_hz if wav.rate_hz else None})
     record["notes"] += wav.notes
+    tap_axis = settings.tap_axis(identifier) if identifier is not None else None
     if wav.channels == 1:
-        counts = wav.counts(0)
+        if where in POSITIONS:
+            record["position"] = where
+        whole = wav.counts(0)
+        # The file above 10 Hz, filtered whole and then cut, so that no cut makes an edge of its own
+        # for the filter: the offset's slow return after the start lies below it.
+        above = bringup.above_slow_return(whole, wav.rate_hz)
+        # The microphone's start, left out until its level above 10 Hz settles: the board starts its
+        # bus for each recording.
+        left_out = bringup.unsettled_start(whole, wav.rate_hz, above)
+        record["start_left_out_s"] = left_out / wav.rate_hz
+        counts = whole
+        steady = above
+        if left_out:
+            record["notes"].append(f"its first {left_out / wav.rate_hz:.2f} s left out: the microphone settling after "
+                                   "its bus started")
+            counts = whole[left_out:]
+            steady = above[left_out:] if above is not None else None
         record.update(sound_levels(counts, wav.rate_hz))
+        # Its unweighted level and its peak above 10 Hz, as the offset's slow return after the start
+        # lies below it: its A-weighted level and its bands as they were.
+        if steady is not None and record["unweighted_db"] is not None:
+            record["unweighted_db"] = level_db(float(numpy.mean(steady * steady)))
+            peak = float(numpy.max(numpy.abs(steady)))
+            record["peak_dbfs"] = 20.0 * math.log10(peak / 2.0 ** 23) if peak > 0 else None
         if wav.rate_hz != SAMPLE_RATE_HZ:
             record["notes"].append(f"at {wav.rate_hz} a second: A-weighted by IEC 61672-1's poles through the bilinear "
                                    "transform, not the board's filter, which is for 48,000")
         frequencies, levels = welch_spectrum(counts, wav.rate_hz)
         record["spectrum"] = {"frequencies_hz": frequencies, "levels_db": levels, "unit": "dB SPL per band"}
+        record["z_bands_db"], record["a_bands_db"], record["above_18khz_db"] = loose_bands(counts, wav.rate_hz)
+        record["fine"] = bringup.sound_file(counts, wav.rate_hz, NOMINAL_DB)
+        if tap_axis is not None:
+            highest_hz = min(bringup.TAP_SOUND_HIGHEST_HZ, wav.rate_hz / 2.0)
+            # Filtered whole and then cut, as the levels are.
+            sound = bringup.without_offset(whole, wav.rate_hz)[left_out:]
+            record["tap"] = bringup.tap_analysis({"sound": sound}, wav.rate_hz, "sound", highest_hz, damped=False)
     else:
         if wav.channels == 4 and wav.bits == 16:
             record["kind"] = "vibration"
             summary = vibration_summary(wav, DEFAULT_VIBRATION_COUNTS_PER_G)
             record.update(summary)
+            # Its samples at full scale, ±16 g, on any axis: a tap too hard (bring-up's tap test).
+            axes = wav.samples[:, :3]
+            record["vibration_full_scale"] = int(numpy.sum((axes <= bringup.FULL_SCALE_COUNTS[0])
+                                                           | (axes >= bringup.FULL_SCALE_COUNTS[1])))
             spectra = {}
             for axis, name in enumerate(("x", "y", "z")):
                 values = wav.samples[:, axis] - numpy.mean(wav.samples[:, axis])
@@ -5008,6 +5090,12 @@ def analyze_loose(recording):
                                                       noverlap=segment // 2, scaling="spectrum")
                     spectra[name] = (frequencies, numpy.sqrt(power))
             record["vibration_spectra"] = spectra
+            if tap_axis is not None:
+                # Each axis in mg as the file holds it, the stand's: the taps found in the record's own.
+                channels = {}
+                for axis, name in enumerate(bringup.AXES):
+                    channels[name] = wav.samples[:, axis] / DEFAULT_VIBRATION_COUNTS_PER_G * 1000.0
+                record["tap"] = bringup.tap_analysis(channels, wav.rate_hz, tap_axis, wav.rate_hz / 2.0)
         else:
             record["notes"].append(f"{wav.channels} channels: neither a microphone's file nor the vibration sensor's")
     return record
@@ -5118,10 +5206,13 @@ def release_readings(experiments, read, waiting):
         experiment.sound_readings = kept
 
 
-def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
-    """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings. The
-    zero rule "auto", the command line's default too, finds each experiment's ([`zero_rule_trial`]);
-    "last" or "line" holds every experiment to that one."""
+def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE, settings=None):
+    """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings, and
+    bring-up's checks on those, as `settings` asks ([`bringup.Settings`], its defaults bring-up's
+    record ids). The zero rule "auto", the command line's default too, finds each experiment's
+    ([`zero_rule_trial`]); "last" or "line" holds every experiment to that one."""
+    if settings is None:
+        settings = bringup.Settings()
     if zero_rule not in ZERO_RULE_CHOICES:
         raise ValueError(f"the zero rule is {', '.join(ZERO_RULE_CHOICES[:-1])} or {ZERO_RULE_CHOICES[-1]}, not "
                          f"{zero_rule}")
@@ -5234,7 +5325,7 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
         experiment.sound_frequencies = {}
     for recording in inputs.recordings:
         try:
-            record = analyze_loose(recording)
+            record = analyze_loose(recording, settings)
         except Exception:  # noqa: BLE001  (one unreadable file must not stop the rest, nor the report)
             record = {"experiment": "", "file": recording.where, "name": recording.name, "notes": [],
                       "error": "the analyzer failed on this file: " + traceback.format_exc(limit=3)}
@@ -5242,6 +5333,14 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
             analysis.problems.append(f"{recording.where}: {record['error']}")
         analysis.recordings.append(record)
     inputs.close()
+    # Bring-up's checks (doc/bringup.md), the loose files grouped by record id: none without a loose
+    # recording, and a defect in them said among the problems, never a crash.
+    analysis.bringup_settings = settings
+    if analysis.recordings:
+        try:
+            analysis.bringup = bringup.checks(analysis.recordings, settings, THIRD_OCTAVE_NOMINAL)
+        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+            analysis.problems.append("the analyzer failed on bring-up's checks: " + traceback.format_exc(limit=3))
     return analysis
 
 
@@ -6780,6 +6879,187 @@ def together_chart(series, x_label, y_label, chart_format):
         return chart_content(figure, chart_format)
 
 
+# --- bring-up's charts (doc/bringup.md; tools/analyzer/bringup.py) ---------------------------------------
+
+#: **The pole count's chart's frequencies**: from 20 Hz to 2 kHz, where a blade-passing tone and the
+#: motor's electrical one lie at bring-up's throttles.
+POLE_CHART_HZ = (20.0, 2_000.0)
+POLE_CHART_TICKS_HZ = (20.0, 50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0)
+
+
+def overlay_chart(found, chart_format):
+    """**Two recordings overlaid** ([`bringup.overlay`]): a row of two panels for each microphone both
+    have; on the left both spectra (Welch's method, 4,096-sample Hann windows, as each file's own
+    chart), the first record in the first series colour, the second in the second; on the right each
+    one-third-octave band's difference, the second's less the first's, unweighted, the largest by its
+    size in the second's colour. Its file's content in `chart_format`."""
+    first, second = found["records"]
+    rows = found["positions"]
+    mids, _ = third_octave_bands()
+    with matplotlib.rc_context(chart_style()):
+        figure, grid = pyplot.subplots(len(rows), 2, figsize=(9.0, 2.6 * len(rows)), squeeze=False,
+                                       gridspec_kw={"width_ratios": (3, 2)})
+        for (spectra, differences), entry in zip(grid, rows):
+            for record, colour, label in ((entry["first"], SERIES[0], f"record {first}"),
+                                          (entry["second"], SERIES[1], f"record {second}")):
+                spectrum = record.get("spectrum")
+                if spectrum is None:
+                    continue
+                xs = numpy.asarray(spectrum["frequencies_hz"])
+                ys = numpy.asarray(spectrum["levels_db"])
+                keep = (xs >= LOWEST_DRAWN_HZ) & numpy.isfinite(ys)
+                spectra.plot(xs[keep], ys[keep], color=colour, linewidth=1.2, label=label)
+            spectra.set_xscale("log")
+            spectra.set_title(entry["position"], fontsize=10, color=SECONDARY_INK, loc="left")
+            spectra.set_ylabel("Level per band (dB SPL)")
+            bare_axes(spectra)
+            values = numpy.asarray(entry["differences_db"], dtype=float)
+            colours = [MUTED_INK] * len(values)
+            if entry["largest"] is not None and entry["largest"][0] in THIRD_OCTAVE_NOMINAL:
+                colours[THIRD_OCTAVE_NOMINAL.index(entry["largest"][0])] = SERIES[1]
+            finite = numpy.isfinite(values)
+            places = numpy.arange(len(values))
+            differences.bar(places[finite], values[finite], color=[colours[place] for place in places[finite]],
+                            width=0.8)
+            differences.axhline(0.0, color=AXIS, linewidth=1.0)
+            labelled = [THIRD_OCTAVE_NOMINAL.index(nominal) for nominal in LABELLED_BANDS]
+            differences.set_xticks(labelled)
+            differences.set_xticklabels([nominal_label(THIRD_OCTAVE_NOMINAL[place]) for place in labelled], fontsize=8)
+            differences.set_ylabel(f"{second} less {first} (dB)")
+            bare_axes(differences)
+        grid[-1][0].set_xlabel("Frequency (Hz)")
+        grid[-1][1].set_xlabel("One-third-octave band (Hz)")
+        grid[0][0].legend(loc="upper right", fontsize=9, labelcolor=SECONDARY_INK)
+        figure.tight_layout()
+        return chart_content(figure, chart_format)
+
+
+def pole_count_chart(found, groups, chart_format):
+    """**The pole count** ([`bringup.pole_count`]): a panel for each record with a line, its fine
+    spectrum at the microphone the line was found at, from 20 Hz to 2 kHz, the line marked with its
+    frequency and the pole pairs it gives. Its file's content in `chart_format`."""
+    entries = [entry for entry in found["records"] if entry["frequency_hz"] is not None]
+    with matplotlib.rc_context(chart_style()):
+        figure, grid = pyplot.subplots(len(entries), 1, figsize=(7.2, 1.9 * len(entries) + 0.6), squeeze=False,
+                                       sharex=True)
+        for (axes,), entry in zip(grid, entries):
+            record = groups[entry["record_id"]][entry["position"]]
+            spectrum = record["fine"]["spectrum"]
+            xs = spectrum["frequencies_hz"]
+            ys = spectrum["levels_db"]
+            keep = (xs >= POLE_CHART_HZ[0]) & (xs <= POLE_CHART_HZ[1]) & numpy.isfinite(ys)
+            axes.plot(xs[keep], ys[keep], color=SERIES[0], linewidth=1.0)
+            axes.axvline(entry["frequency_hz"], color=SERIES[1], linewidth=1.2, linestyle=(0, (4, 2)))
+            axes.text(entry["frequency_hz"] * 1.04, 0.92,
+                      f"{entry['frequency_hz']:.2f} Hz: {entry['pole_pairs']:.3f} pole pairs",
+                      transform=axes.get_xaxis_transform(), color=INK, fontsize=9, va="top")
+            axes.set_title(f"record {entry['record_id']}, {entry['electrical_rpm']:,.0f} electrical RPM, "
+                           f"{entry['position']}", fontsize=10, color=SECONDARY_INK, loc="left")
+            axes.set_xscale("log")
+            # Plain numbers on the frequency axis, as a student reads it, not powers of ten.
+            axes.set_xticks(POLE_CHART_TICKS_HZ)
+            axes.set_xticklabels([f"{tick:,.0f}" for tick in POLE_CHART_TICKS_HZ])
+            axes.xaxis.set_minor_formatter(NullFormatter())
+            axes.set_xlim(*POLE_CHART_HZ)
+            axes.set_ylabel("dB SPL")
+            bare_axes(axes)
+        grid[-1][0].set_xlabel("Frequency (Hz)")
+        figure.tight_layout()
+        return chart_content(figure, chart_format)
+
+
+def swap_test_chart(test, chart_format):
+    """**A swap test** ([`bringup.swap_test`]): each band's modules' difference, the other place's
+    module less the top's, from 100 Hz to 10 kHz, a line for each swap, a band it takes filled and one
+    it leaves out (under 20 dB above the silence) open; the mean of the bands taken dashed, and the
+    ±3 dB bring-up accepts shaded. Its file's content in `chart_format`."""
+    bands = None
+    with matplotlib.rc_context(chart_style()):
+        figure, axes = pyplot.subplots(figsize=(7.2, 3.4))
+        axes.axhspan(-bringup.OFFSET_REACH_DB, bringup.OFFSET_REACH_DB, color=GRID, alpha=0.6, linewidth=0, zorder=0)
+        handles = []
+        for number, pair in enumerate(test["pairs"]):
+            colour = SERIES[number]
+            entries = [entry for entry in pair["per_band"] if entry["module_db"] is not None]
+            if not entries:
+                continue
+            bands = [entry["band"] for entry in pair["per_band"]]
+            places = [bands.index(entry["band"]) for entry in entries]
+            values = [entry["module_db"] for entry in entries]
+            axes.plot(places, values, color=colour, linewidth=1.2, zorder=2)
+            used = [(place, value) for place, value, entry in zip(places, values, entries) if entry["used"]]
+            unused = [(place, value) for place, value, entry in zip(places, values, entries) if not entry["used"]]
+            if used:
+                axes.plot([place for place, _ in used], [value for _, value in used], linestyle="none", marker="o",
+                          markersize=5, color=colour, zorder=3)
+            if unused:
+                axes.plot([place for place, _ in unused], [value for _, value in unused], linestyle="none",
+                          marker="o", markersize=5, markerfacecolor=SURFACE, markeredgecolor=colour, zorder=3)
+            if pair["module_db"] is not None:
+                axes.axhline(pair["module_db"], color=colour, linewidth=1.0, linestyle=(0, (4, 3)), zorder=1)
+            handles.append(Line2D([], [], color=colour, linewidth=1.2, marker="o", markersize=5,
+                                  label=f"{pair['other']} less top"))
+        if bands:
+            # Every band a tick, the octaves' and the two ends' labelled, as 21 labels would crowd.
+            labelled = set(LABELLED_BANDS) | {bringup.SWAP_LOWEST_NOMINAL, bringup.SWAP_HIGHEST_NOMINAL}
+            axes.set_xticks(range(len(bands)))
+            axes.set_xticklabels([nominal_label(THIRD_OCTAVE_NOMINAL[band]) if THIRD_OCTAVE_NOMINAL[band] in labelled
+                                  else "" for band in bands], fontsize=8)
+        handles.append(Line2D([], [], color=SECONDARY_INK, linestyle="none", marker="o", markersize=5,
+                              markerfacecolor=SURFACE, markeredgecolor=SECONDARY_INK, label="band left out"))
+        handles.append(Line2D([], [], color=SECONDARY_INK, linewidth=1.0, linestyle=(0, (4, 3)), label="mean"))
+        axes.set_xlabel("One-third-octave band (Hz)")
+        axes.set_ylabel("Modules' difference (dB)")
+        # The shaded ±3 dB in full, with room about it, however small the differences.
+        low, high = axes.get_ylim()
+        reach = bringup.OFFSET_REACH_DB + 1.0
+        axes.set_ylim(min(low, -reach), max(high, reach))
+        bare_axes(axes)
+        axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9, labelcolor=SECONDARY_INK)
+        return chart_content(figure, chart_format)
+
+
+def tap_chart(identifier, axis, channel, chart_format):
+    """**A tap-test record in its own axis** ([`bringup.tap_analysis`]): on the left the spectrum after
+    the taps, its strongest 0 dB, its modes marked; on the right each tap's ring-down at the strongest
+    mode, dB below its peak against the time since the tap, the fitted line dashed. Its file's content
+    in `chart_format`."""
+    spectrum = channel["spectrum"]
+    damping = channel["damping"][0] if channel["damping"] else None
+    with matplotlib.rc_context(chart_style()):
+        figure, (left, right) = pyplot.subplots(1, 2, figsize=(9.0, 3.2), gridspec_kw={"width_ratios": (3, 2)})
+        xs = spectrum["frequencies_hz"]
+        ys = spectrum["levels_db"]
+        finite = numpy.isfinite(ys)
+        top = float(numpy.max(ys[finite])) if numpy.any(finite) else 0.0
+        keep = finite & (xs >= bringup.PEAKS_LOWEST_HZ)
+        left.plot(xs[keep], ys[keep] - top, color=SERIES[0], linewidth=1.0)
+        for mode in channel["modes"]:
+            left.axvline(mode["frequency_hz"], color=SERIES[1], linewidth=1.0, linestyle=(0, (4, 2)))
+            left.text(mode["frequency_hz"], 1.0, f" {mode['frequency_hz']:.1f} Hz", transform=left.get_xaxis_transform(),
+                      color=INK, fontsize=8, va="top")
+        left.set_ylim(bottom=max(-80.0, float(numpy.min(ys[keep] - top)) if numpy.any(keep) else -80.0))
+        left.set_xlabel("Frequency (Hz)")
+        left.set_ylabel("After the taps (dB, strongest 0)")
+        left.set_title(f"record {identifier}, {axis}", fontsize=10, color=SECONDARY_INK, loc="left")
+        bare_axes(left)
+        if damping is not None:
+            for seconds, below, fitted, start, end in damping["envelopes"]:
+                shown = below > -60.0
+                right.plot(seconds[shown] * 1000.0, below[shown], color=SERIES[0], linewidth=0.8)
+                right.plot(seconds[start:end] * 1000.0, fitted[start:end], color=SERIES[1], linewidth=1.2,
+                           linestyle=(0, (4, 2)))
+            right.set_title(f"ring-down at {channel['modes'][0]['frequency_hz']:.1f} Hz, ζ {damping['zeta']:.4f}",
+                            fontsize=10, color=SECONDARY_INK, loc="left")
+        else:
+            right.text(0.5, 0.5, "no ring-down to fit", transform=right.transAxes, ha="center", color=SECONDARY_INK)
+        right.set_xlabel("Since the tap (ms)")
+        right.set_ylabel("Below the peak (dB)")
+        bare_axes(right)
+        figure.tight_layout()
+        return chart_content(figure, chart_format)
+
+
 # --- the board's report: results.json, worked out again from the same files ------------------------------
 
 
@@ -8084,13 +8364,20 @@ def band_cells(levels):
     return [cell(level) for level in numpy.asarray(levels, dtype=float).tolist()]
 
 
+#: **bands.csv's kind for a loose recording's row**, its experiment empty (doc/analysis.md, "The analyzer").
+LOOSE_KIND = "loose"
+
+
 def bands_table(analysis):
     """**bands.csv** (doc/analysis.md, "Acoustics"): a row per experiment, recorded window and
     microphone with a file -- the silences and every dwell, an unsettled or aborted one too, its
     flags shown, a dry run's among them -- its speed as the charts take it, its levels and its
-    bands, unweighted and A-weighted ([`window_acoustics`])."""
+    bands, unweighted and A-weighted ([`window_acoustics`]); then a row per loose microphone's file,
+    its experiment empty and its kind `loose`, its levels and bands at the nominal sensitivity, its
+    start left out ([`loose_bands`]), with its record id and its file in the last two columns, which
+    are empty in an experiment's rows."""
     header = ["experiment", "sweep", "attempt", "leg", "index", "kind", "target_rpm", "rpm", "flags", "position",
-              "a_weighted_db", "unweighted_db", "above_18khz_db"] + band_columns()
+              "a_weighted_db", "unweighted_db", "above_18khz_db"] + band_columns() + ["record_id", "file"]
     rows = []
     for experiment, _ in analysis.experiments:
         for row in experiment.rows:
@@ -8102,8 +8389,45 @@ def bands_table(analysis):
                           cell(row.target_rpm), cell(chart_value(row, "rpm", experiment)), ";".join(row.flags), position,
                           cell(entry["a_weighted_db"]), cell(entry["unweighted_db"]), cell(entry["above_18khz_db"])]
                 values += band_cells(entry["z_bands_db"]) + band_cells(entry["a_bands_db"])
+                values += ["", ""]
                 rows.append(values)
+    for record in analysis.recordings:
+        if record.get("z_bands_db") is None:
+            continue
+        values = ["", "", "", "", "", LOOSE_KIND, "", "", "", record.get("position") or "", cell(record.get("a_weighted_db")),
+                  cell(record.get("unweighted_db")), cell(record.get("above_18khz_db"))]
+        values += band_cells(record["z_bands_db"]) + band_cells(record["a_bands_db"])
+        values += [cell(record.get("record_id")), record.get("file") or ""]
+        rows.append(values)
     return header, rows
+
+
+def loose_peaks_table(analysis):
+    """**loose_peaks.csv** (doc/analysis.md, "The analyzer"): each loose microphone file's ten strongest
+    peaks of its fine spectrum ([`bringup.strongest_peaks`]), loudest first, each its frequency and
+    level read between the bins, and how far it stands above the floor around it."""
+    header = ["record_id", "file", "position", "rank", "frequency_hz", "level_db", "above_floor_db"]
+    rows = []
+    for record in analysis.recordings:
+        found = record.get("fine")
+        if found is None:
+            continue
+        for rank, peak in enumerate(found["peaks"], start=1):
+            rows.append([cell(record.get("record_id")), record.get("file") or "", record.get("position") or "", rank,
+                         cell(peak["frequency_hz"]), cell(peak["level_db"]), cell(peak["above_floor_db"])])
+    return header, rows
+
+
+def bringup_table(analysis):
+    """**bringup.csv** (doc/analysis.md, "The analyzer"; doc/bringup.md): a row per check of bring-up's
+    on the loose recordings ([`bringup.checks`]), its records, what it measured, what bring-up
+    expects, the verdict, a note and, where bring-up leaves a number in config.json, the command that
+    sets it. Its header alone without a loose recording."""
+    rows = []
+    found = analysis.bringup or {"rows": []}
+    for entry in found["rows"]:
+        rows.append([cell(entry[name]) if name == "measured" else entry[name] for name in bringup.COLUMNS])
+    return list(bringup.COLUMNS), rows
 
 
 def point_bands_table(analysis):
@@ -8298,7 +8622,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
     recording_header = ["experiment", "dry_run", "file", "position", "window", "frames", "seconds", "rate_hz", "bits",
                         "channels", "a_weighted_db", "unweighted_db", "peak_dbfs", "offset_db", "a_weighted_less_offset_db",
                         "points_csv_db", "vibration_x_mean_g", "vibration_y_mean_g", "vibration_z_mean_g",
-                        "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_lost", "notes"]
+                        "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_lost", "notes", "record_id",
+                        "start_left_out_s"]
     recording_rows = []
 
     def recording_row(record, dry_run):
@@ -8343,7 +8668,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
     # verdicts"), each header written even when no experiment has a row, as the others are.
     for name, table in (("bands.csv", bands_table), ("point_bands.csv", point_bands_table),
                         ("point_spectra.csv", point_spectra_table), ("comparisons.csv", comparisons_table),
-                        ("verdicts.csv", verdicts_table)):
+                        ("verdicts.csv", verdicts_table), ("loose_peaks.csv", loose_peaks_table),
+                        ("bringup.csv", bringup_table)):
         header, rows = table(analysis)
         write_csv(os.path.join(folder, name), header, rows)
     # analysis.json, the report and an SVG chart in UTF-8, as the tables are, and with
@@ -8379,7 +8705,7 @@ def write_outputs(analysis, folder, chart_format=SVG):
         file.write(report_html.render(report, heading_anchor, chart_size))
     written = [REPORT_FILE, REPORT_HTML_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv",
                "deltas.csv", "tones.csv", "loudest_spectra.csv", "bands.csv", "point_bands.csv", "point_spectra.csv",
-               "comparisons.csv", "verdicts.csv", "analysis.json"]
+               "comparisons.csv", "verdicts.csv", "loose_peaks.csv", "bringup.csv", "analysis.json"]
     return written, [name for name, _ in charts.files]
 
 
@@ -8533,17 +8859,85 @@ def analysis_document(analysis, summaries):
             "comparisons": comparison_document(outcome.get("comparison")),
             "bands": bands_document(),
         })
-    loose = []
-    for record in analysis.recordings:
-        trimmed = {key: value for key, value in record.items() if key not in ("spectrum", "vibration_spectra")}
-        if "spectrum" in record:
-            trimmed["spectrum"] = {"frequencies_hz": record["spectrum"]["frequencies_hz"],
-                                   "levels_db": record["spectrum"]["levels_db"], "unit": record["spectrum"]["unit"]}
-        loose.append(trimmed)
+    loose = [loose_document(record) for record in analysis.recordings]
     return {
         "analyzer": {"name": "propeller_prober analyzer, first cut", "version": VERSION, "settings": analysis.settings},
         "made": analysis.made, "inputs": analysis.inputs, "problems": analysis.problems, "notes": analysis.notes,
-        "experiments": experiments, "loose_recordings": loose,
+        "experiments": experiments, "loose_recordings": loose, "bringup": bringup_document(analysis),
+    }
+
+
+def loose_document(record):
+    """**A loose recording in analysis.json**: its numbers and its spectrum; of its fine spectrum, the
+    peaks, the comb and the display's lines, not its bins, which loose_peaks.csv lists the strongest
+    of; of a tap-test file, its taps and each channel's modes and damping, not the spectra; the
+    vibration files' spectra left out, as before."""
+    left_out = ("spectrum", "vibration_spectra", "fine", "tap", "record_position")
+    trimmed = {key: value for key, value in record.items() if key not in left_out}
+    if "spectrum" in record:
+        trimmed["spectrum"] = {"frequencies_hz": record["spectrum"]["frequencies_hz"],
+                               "levels_db": record["spectrum"]["levels_db"], "unit": record["spectrum"]["unit"]}
+    found = record.get("fine")
+    if found is not None:
+        trimmed["fine"] = {"band_hz": found["spectrum"]["band_hz"], "peaks": found["peaks"],
+                           "comb": {"comb": found["comb"]["comb"],
+                                    "lines": [{"order": order, "frequency_hz": frequency, "level_db": level}
+                                              for order, frequency, level in found["comb"]["lines"]]},
+                           "display": [{"frequency_hz": frequency, "level_db": level}
+                                       for frequency, level in found["display"]]}
+    tap = record.get("tap")
+    if tap is not None:
+        channels = {}
+        for name, channel in tap["channels"].items():
+            damping = []
+            for entry in channel["damping"]:
+                damping.append(None if entry is None else {"sigma_per_s": entry["sigma_per_s"], "zeta": entry["zeta"],
+                                                           "taps": entry["taps"]})
+            channels[name] = {"modes": channel["modes"], "damping": damping}
+        trimmed["tap"] = {"tap_seconds": tap["tap_seconds"], "channels": channels}
+    return trimmed
+
+
+def bringup_document(analysis):
+    """**analysis.json's `bringup`** (doc/bringup.md): the settings the checks ran with, bringup.csv's
+    rows, and the pole count, the swap tests, the tap test and the overlays in full but for their
+    spectra; None without a loose recording."""
+    found = analysis.bringup
+    if found is None:
+        return None
+    settings = analysis.bringup_settings or bringup.Settings()
+    rows = [{name: entry[name] for name in bringup.COLUMNS} for entry in found["rows"]]
+    pole = found["pole_count"]
+    swaps = []
+    for test in found["swap_tests"]:
+        pairs = []
+        for pair in test["pairs"]:
+            document = {name: pair[name] for name in ("records", "other", "why", "module_db", "field_db")}
+            # Each band by its nominal frequency, as bands.csv names its columns.
+            document["bands"] = [THIRD_OCTAVE_NOMINAL[band] for band in pair["bands"]]
+            document["per_band"] = [{"band": THIRD_OCTAVE_NOMINAL[entry["band"]], "module_db": entry["module_db"],
+                                     "field_db": entry["field_db"], "used": entry["used"]} for entry in pair["per_band"]]
+            pairs.append(document)
+        swaps.append({"records": test["records"], "pairs": pairs})
+    overlays = []
+    for entry in found["overlays"]:
+        positions = []
+        for place in entry["positions"]:
+            positions.append({"position": place["position"], "differences_db": place["differences_db"],
+                              "above_18khz_db": place["above_18khz_db"], "largest": place["largest"]})
+        overlays.append({"records": entry["records"], "positions": positions, "missing": entry["missing"]})
+    return {
+        "settings": {"overlays": settings.overlays, "display_test": settings.display_test,
+                     "electrical_rpm": {str(key): value for key, value in settings.electrical_rpm.items()},
+                     "blades": settings.blades, "swap_tests": settings.swap_tests, "tap_test": settings.tap_test,
+                     "moving_mass_g": settings.moving_mass_g, "room_test": settings.room_test,
+                     "listen": settings.listen, "vibration_test": settings.vibration_test,
+                     "settle_block_s": bringup.SETTLE_BLOCK_S, "level_highpass_hz": bringup.LEVEL_HIGHPASS_HZ,
+                     "settle_above_db": bringup.SETTLE_ABOVE_DB, "fine_segment": bringup.FINE_SEGMENT,
+                     "comb_spacing_hz": bringup.COMB_SPACING_HZ, "comb_reach_hz": bringup.COMB_REACH_HZ},
+        "records": found["groups"], "repeated": found["repeated"], "rows": rows,
+        "pole_count": None if pole is None else {name: pole[name] for name in pole},
+        "swap_tests": swaps, "tap_test": found["tap_test"], "overlays": overlays,
     }
 
 
@@ -10033,23 +10427,335 @@ def results_markdown(results):
     return "\n\n".join(parts)
 
 
+#: **A verdict of bring-up's in the report's table**: ✓ as expected, ✗ not, a dash for a number listed
+#: and not judged.
+VERDICT_MARKS = {bringup.AS_EXPECTED: "✓", bringup.NOT_AS_EXPECTED: "✗", bringup.NOT_JUDGED: "–"}
+#: **The words bringup.csv's `position_or_axis` may hold of its own**: any other text is a file's
+#: name, an input's, shown literally.
+BRINGUP_PLACES = set(POSITIONS) | set(bringup.AXES) | {"", "x, y, z", "counter", "header", "the three"}
+#: **The places a record's comb row names**, its microphones separated by commas.
+BRINGUP_PLACE_LIST = re.compile(r"(top|plane|bottom)(, (top|plane|bottom))*")
+#: **Each file's spectrum is folded** inside <details> past this many charts, as bring-up records forty
+#: files and more.
+LOOSE_CHARTS_SHOWN_MOST = 4
+
+
+def measured_cell(entry, in_table=True):
+    """**bringup.csv's measured value in the report**: a number to its row's decimals and its unit, a
+    text as it is, literal, its `|` escaped in a table, a dash for none."""
+    value = entry["measured"]
+    if value is None:
+        return "–"
+    if isinstance(value, str):
+        return literal(value, in_table=in_table)
+    unit = entry["unit"]
+    if entry["places"] is not None:
+        shown_value = f"{value:,.{entry['places']}f}"
+        # A value that rounds to nothing is 0, never -0.000.
+        if shown_value.startswith("-") and float(shown_value.replace(",", "")) == 0.0:
+            shown_value = shown_value[1:]
+    else:
+        shown_value = format_number(value)
+    if value == 1 and unit in ("lines", "samples", "taps"):
+        unit = unit[:-1]
+    return f"{shown_value} {unit}" if unit else shown_value
+
+
+def place_cell(text, in_table=True):
+    """**bringup.csv's position or axis in the report**: its own words as they are, a file's name
+    literal, its `|` escaped in a table."""
+    if text in BRINGUP_PLACES or text.startswith("top less ") or BRINGUP_PLACE_LIST.fullmatch(text):
+        return text
+    return literal(text, in_table=in_table)
+
+
+def bringup_checks_markdown(found, settings):
+    """**Bring-up's checks** (doc/bringup.md), in Markdown: what the table holds, the table, a row a
+    check -- its records, what was measured, what bring-up expects, ✓, ✗ or a dash, and the command
+    that sets what bring-up leaves in config.json -- and the commands to type, once each."""
+    rows = []
+    commands = []
+    failed = []
+    for entry in found["rows"]:
+        words = bringup.CHECK_WORDS.get(entry["check"], entry["check"])
+        if entry["check"].startswith("room_"):
+            words = f"record {settings.room_test}: {words}"
+        expected = entry["expected"]
+        if entry["note"]:
+            expected += f" ({entry['note']})"
+        to_set = literal(entry["to_set"], in_table=True) if entry["to_set"] else ""
+        records = entry["record_ids"].replace(";", ", ")
+        place = place_cell(entry["position_or_axis"])
+        rows.append([words, records, place, measured_cell(entry), expected, VERDICT_MARKS[entry["verdict"]], to_set])
+        if entry["to_set"] and entry["to_set"] not in commands:
+            commands.append(entry["to_set"])
+        if entry["verdict"] == bringup.NOT_AS_EXPECTED:
+            # Outside a table, a file's name literal as a list item has it, its | as it is.
+            listed = place_cell(entry["position_or_axis"], in_table=False)
+            where = ", ".join(part for part in (f"record {records}" if records else "", listed) if part)
+            failed.append(f"- {where}: {words}, {measured_cell(entry, in_table=False)} where bring-up expects "
+                          f"{expected}.")
+    counted = {verdict: sum(1 for entry in found["rows"] if entry["verdict"] == verdict) for verdict in VERDICT_MARKS}
+    parts = ["### Bring-up's checks",
+             f"The loose recordings by their record ids ({', '.join(str(identifier) for identifier in found['groups'])}"
+             f"{'' if found['groups'] else 'none'}), each check of doc/bringup.md that reads them: what was measured, "
+             f"what bring-up expects, and ✓ as expected, ✗ not, a dash for a number listed and not judged: "
+             f"{counted[bringup.AS_EXPECTED]} ✓, {counted[bringup.NOT_AS_EXPECTED]} ✗ and "
+             f"{counted[bringup.NOT_JUDGED]} not judged. bringup.csv holds the same rows."]
+    if found["repeated"]:
+        parts.append("A file of the same name came twice, and only the first is read by these checks: "
+                     + ", ".join(literal(name) for name in found["repeated"]) + ".")
+    if failed:
+        parts.append("**Not as expected:**")
+        parts.append("\n".join(failed))
+    if commands:
+        parts.append("**What to set**, on the console or as the device page's config.json panel sets a member, each "
+                     "as bring-up leaves it, in the board's sign: the board takes a microphone's offset off its "
+                     "levels. A `set` keeps its parameter after `save`.")
+        parts.append("\n".join(f"- {literal(command)}" for command in commands))
+    parts.append(table_markdown("Bring-up's checks", ["Check", "Records", "Position or axis", "Measured", "Expected",
+                                                      "✓ or ✗", "What to set"], rows, numeric=(3,)))
+    return "\n\n".join(parts)
+
+
+def pole_count_markdown(found, groups, charts):
+    """**The pole count** (doc/bringup.md), in Markdown: how the line is found, a row per record, the
+    verdict ([`bringup.pole_count_verdict`]) and its chart ([`pole_count_chart`])."""
+    verdict, words, to_set = bringup.pole_count_verdict(found)
+    parts = ["### The pole count"]
+    if not found["asked"]:
+        parts.append(f"{VERDICT_MARKS[verdict]} Records {bringup.ids_words(found['present'])}, the pole count's, with "
+                     f"no electrical RPM: {words}.")
+        return "\n\n".join(parts)
+    parts.append(f"From the records given with `--electrical-rpm`, each with the electrical RPM noted from the telemetry: "
+                 f"the line f is the strongest of the fine spectra (Welch's method, 32,768-sample Hann windows, 1.46 Hz, "
+                 f"each peak read between its bins) whose frequency scales from record to record as the electrical RPM "
+                 f"does, within {bringup.POLE_AGREEMENT * 100:.0f} %, none of the motor's own electrical tones, whole "
+                 f"multiples of the electrical RPM ÷ 60, which scale too; pole pairs = {found['blades']} blades × "
+                 f"electrical RPM ÷ (60 f). Expect the same whole number at every throttle within 1 %, most likely 7, "
+                 f"and no other line that moves with the throttle, within "
+                 f"{bringup.POLE_ORDER_MARGIN_DB:.0f} dB of it, giving another: the shaft's once-a-turn tone gives "
+                 f"the blades times the count. A loose recording cannot show the thrust's sign, which bring-up reads on "
+                 f"the telemetry.")
+    rows = []
+    for entry in found["records"]:
+        rows.append([str(entry["record_id"]), f"{entry['electrical_rpm']:,.0f}", shown(entry["frequency_hz"], 3),
+                     shown(entry["level_db"], 1), entry["position"] or "–", shown(entry["pole_pairs"], 3),
+                     "yes" if entry["scales"] else "no"])
+    if rows:
+        parts.append(table_markdown("The pole count", ["Record", "Electrical RPM", "Line (Hz)", "Level (dB SPL)",
+                                                       "Microphone", "Pole pairs", "Scales with the others"], rows,
+                                    numeric=(1, 2, 3, 5)))
+    if found["missing"]:
+        parts.append("No microphone's file among the inputs for record(s) "
+                     + ", ".join(str(identifier) for identifier in found["missing"]) + ".")
+    if found["silent"]:
+        parts.append("No line in the files of record(s) " + ", ".join(str(identifier) for identifier in found["silent"])
+                     + ".")
+    if to_set:
+        parts.append(f"✓ The recordings agree: {found['mean']:.3f} pole pairs, within {found['spread'] * 100:.2f} % of "
+                     f"one another: {literal(to_set)}, then `save`; {words}.")
+    else:
+        parts.append(f"{VERDICT_MARKS[verdict]} Nothing to set: {words}.")
+    if any(entry["frequency_hz"] is not None for entry in found["records"]):
+        link = charts.add(None, "pole_count", pole_count_chart(found, groups, charts.format))
+        parts.append(figure_markdown("The pole count", "Each record's fine spectrum at the microphone its line was "
+                                     "found at, from 20 Hz to 2 kHz, the line dashed.", link))
+    return "\n\n".join(parts)
+
+
+def swap_test_markdown(tests, charts):
+    """**The swap tests** (doc/bringup.md), in Markdown: how the offsets come, a row per swap and its
+    chart ([`swap_test_chart`]); the commands are in Bring-up's checks, one a microphone."""
+    parts = ["### The swap test",
+             f"The silence, then the pink noise before and after top and plane are swapped, then before and after top "
+             f"and bottom are swapped, each place keeping its bus: in each one-third-octave band from 100 Hz to 10 kHz "
+             f"where all four levels stand {bringup.SWAP_ABOVE_SILENCE_DB:.0f} dB or more above the silence's, the "
+             "modules' difference is half the change in the two places' level difference, −(D before − D after) ÷ 2, "
+             "and the field's (D before + D after) ÷ 2, D the top's level less the other place's; each the mean over "
+             "those bands. The offset is the modules' difference, the top's module 0 dB: the board takes it off that "
+             f"microphone's levels. Bring-up accepts ±{bringup.OFFSET_REACH_DB:.0f} dB, and a repeat within "
+             f"{bringup.SWAP_REPEAT_DB:.1f} dB; an offset beyond it is not set, and repeats are set to their mean."]
+    for test in tests:
+        rows = []
+        for pair in test["pairs"]:
+            used = len(pair["bands"])
+            if pair["module_db"] is None:
+                mark = literal(pair["why"] or "", in_table=True)
+            else:
+                mark = VERDICT_MARKS[bringup.judged(abs(pair["module_db"]) <= bringup.OFFSET_REACH_DB)]
+            rows.append([pair["other"], ", ".join(str(identifier) for identifier in pair["records"]),
+                         f"{used} of {len(pair['per_band'])}", shown(pair["module_db"], 2), shown(pair["field_db"], 2),
+                         mark])
+        parts.append(table_markdown("The swap test", ["Place", "Records", "Bands taken", "Offset (dB)",
+                                                      "The field, top less it (dB)", "Within ±3 dB"], rows,
+                                    numeric=(3, 4)))
+        if any(pair["module_db"] is not None for pair in test["pairs"]):
+            identifiers = ", ".join(str(identifier) for identifier in test["records"])
+            link = charts.add(None, "swap_test", swap_test_chart(test, charts.format))
+            parts.append(figure_markdown(f"The swap test of records {identifiers}",
+                                         "Each band's modules' difference, the other place's module less the top's; a "
+                                         "band left out open, the mean dashed, ±3 dB shaded.", link))
+    return "\n\n".join(parts)
+
+
+def tap_test_markdown(found, groups, settings, charts):
+    """**The tap test** (doc/bringup.md), in Markdown: a row per record, its modes in its own axis and
+    in the sound, its damping, the holder's sway, the stiffness, and a chart per record ([`tap_chart`])."""
+    parts = ["### The tap test",
+             f"Each tap a sample further from the file's median than {bringup.TAP_THRESHOLD:g} times the median "
+             f"absolute deviation of its quietest {bringup.TAP_QUIET_BLOCK_S:g} s, at least {bringup.TAP_GAP_S:g} s "
+             f"after the last and twice as far as any sample of the {bringup.TAP_RISE_S * 1000:.0f} ms that end "
+             f"{bringup.TAP_RISE_GUARD_S * 1000:.0f} ms before it: in the vibration "
+             f"file's own axis of the record, z for {settings.tap_test[0]}, y for {settings.tap_test[1]} and x for "
+             f"{settings.tap_test[2]}, and in each microphone's file. After each tap, {bringup.TAP_WINDOW_S:g} s "
+             f"zero-padded, the taps' powers averaged; the three strongest modes, each standing "
+             f"{bringup.TAP_ABOVE_FLOOR_DB:g} dB above the median "
+             f"within an octave either side and {bringup.TAP_ABOVE_BEFORE_DB:g} dB above the stretches before the taps, "
+             f"where a steady line of the bench or the room stands as high. The damping ratio ζ from the ring-down of a "
+             f"band ±{bringup.TAP_BAND_SHARE * 100:.0f} % about the strongest mode, σ the slope of its envelope's "
+             f"logarithm from {bringup.TAP_FIT_FROM_DB:g} to {bringup.TAP_FIT_TO_DB:g} dB below its peak, "
+             f"ζ = σ ÷ (2π f), within 10 % up to about {bringup.TAP_DAMPING_TRUE_MOST:g}. The holder's sway, in the "
+             f"sound of the side's taps, is the strongest mode there from {bringup.ROCKING_LEAST_HZ:.0f} Hz that is none "
+             f"of the vibration files'. The cell's stiffness k = (M + {bringup.CELL_MOVING_G:g} g) × (2π f)², M the "
+             "moving mass given with `--moving-mass-g`, from the vertical mode."]
+    rows = []
+    for entry in found["records"]:
+        modes = entry["modes"].get(entry["axis"], [])
+        sound = []
+        for position, value in entry["sound"].items():
+            if value["modes"]:
+                sound.append(f"{position} " + bringup.modes_words(value["modes"]))
+        sway = f"{entry['sway'][0]:,.1f}" if entry.get("sway") else "–"
+        rows.append([str(entry["record_id"]), entry["axis"], shown(entry["taps"]),
+                     bringup.modes_words(modes) or "–", shown(entry["zeta"], 4), "; ".join(sound) or "–", sway])
+    parts.append(table_markdown("The tap test", ["Record", "Axis", "Taps", "Modes in its axis (Hz)", "ζ",
+                                                 "The sound's modes (Hz)", "The holder's sway (Hz)"], rows,
+                                numeric=(2, 4, 6)))
+    if found["stiffness_n_per_m"] is not None:
+        parts.append(f"The cell's stiffness, from the vertical mode {found['records'][0]['mode_hz']:,.1f} Hz and "
+                     f"{settings.moving_mass_g:g} g + {bringup.CELL_MOVING_G:g} g moving: "
+                     f"{found['stiffness_n_per_m']:,.0f} N/m, so {found['deflection_um_per_g']:.3f} µm per gram of "
+                     "thrust.")
+    if found["modes_hz"]:
+        command = "config set name=stand.modes_hz text=" + bringup.modes_text(found["modes_hz"])
+        modes_rows = bringup.tap_rows(found, settings)
+        if any(entry["to_set"] == command for entry in modes_rows):
+            parts.append(f"The stand's modes to set, each record's strongest in its own axis and the holder's sway: "
+                         f"{literal(command)}, and `stand.modes_date`, the day of the tap test.")
+        else:
+            parts.append(f"The stand's modes, each record's strongest in its own axis and the holder's sway, "
+                         f"{bringup.modes_text(found['modes_hz'])} Hz: not to set while a check of the tap test is not "
+                         "as expected.")
+    for entry in found["records"]:
+        record = groups.get(entry["record_id"], {}).get(bringup.VIBRATION)
+        tap = record.get("tap") if record is not None else None
+        channel = tap["channels"].get(entry["axis"]) if tap is not None else None
+        if channel is None or channel["spectrum"] is None:
+            continue
+        link = charts.add(None, f"tap_{entry['record_id']}_{entry['axis']}",
+                          tap_chart(entry["record_id"], entry["axis"], channel, charts.format))
+        parts.append(figure_markdown(f"Record {entry['record_id']}, {entry['axis']}",
+                                     "The spectrum after the taps, its modes dashed; each tap's ring-down at the "
+                                     "strongest mode and the line fitted to it, dashed.", link))
+    return "\n\n".join(parts)
+
+
+def overlays_markdown(overlays, charts):
+    """**Two recordings overlaid** (doc/bringup.md, records 34 and 35, and `--overlay`), in Markdown: a
+    chart each ([`overlay_chart`]) and each band's difference, folded."""
+    parts = ["### Recordings overlaid",
+             "Two records' spectra at each microphone both have, and each one-third-octave band's difference, the "
+             "second's less the first's, unweighted, as bands.csv gives the bands; the largest by its size in the "
+             "second's colour. Records 34 and 35, the display's jumpers off and on, always, and any pair given with "
+             "`--overlay`."]
+    for found in overlays:
+        first, second = found["records"]
+        if found["missing"]:
+            parts.append(f"Records {first} and {second}: record(s) "
+                         + ", ".join(str(identifier) for identifier in found["missing"]) + " not among the inputs.")
+        if not found["positions"]:
+            continue
+        link = charts.add(None, f"overlay_{first}_{second}", overlay_chart(found, charts.format))
+        largest = "; ".join(f"{entry['position']} {entry['largest'][1]:+.1f} dB at "
+                            f"{entry['largest'][0] if entry['largest'][0] == 'above 18 kHz' else entry['largest'][0] + ' Hz'}"
+                            for entry in found["positions"] if entry["largest"] is not None)
+        parts.append(figure_markdown(f"Records {first} and {second}", f"The largest difference: {largest}.", link))
+        rows = []
+        for band, nominal in enumerate(THIRD_OCTAVE_NOMINAL):
+            cells = [nominal]
+            for entry in found["positions"]:
+                cells.append(shown_delta(float(entry["differences_db"][band]), 2)
+                             if math.isfinite(entry["differences_db"][band]) else "–")
+            rows.append(cells)
+        rows.append(["above 18 kHz"] + [shown_delta(entry["above_18khz_db"], 2) if entry["above_18khz_db"] is not None
+                                        else "–" for entry in found["positions"]])
+        header = ["Band (Hz)"] + [f"{entry['position']} (dB)" for entry in found["positions"]]
+        table = table_markdown(f"Records {first} and {second}", header, rows,
+                               numeric=tuple(range(1, len(header))))
+        summary = html.escape(f"Records {second} less {first}, each band: {len(rows)} rows")
+        parts.append(f"<details>\n<summary>{summary}</summary>\n\n{table}\n\n</details>")
+    return "\n\n".join(parts)
+
+
+def peaks_markdown(analysis):
+    """**The strongest peaks of each loose microphone file** (loose_peaks.csv), in Markdown, folded."""
+    rows = []
+    for record in analysis.recordings:
+        found = record.get("fine")
+        if found is None:
+            continue
+        for rank, peak in enumerate(found["peaks"], start=1):
+            # The file as the table of loose recordings names it, its folder or ZIP too: two of one name
+            # told apart.
+            rows.append([literal(record.get("file"), in_table=True), shown(record.get("record_id")), str(rank),
+                         f"{peak['frequency_hz']:,.2f}", f"{peak['level_db']:.1f}", f"{peak['above_floor_db']:.1f}"])
+    if not rows:
+        return ""
+    table = table_markdown("The strongest peaks", ["File", "Record", "Rank", "Frequency (Hz)", "Level (dB SPL)",
+                                                   "Above its floor (dB)"], rows, numeric=(1, 2, 3, 4, 5))
+    parts = ["### The strongest peaks",
+             f"Each microphone's file's {bringup.PEAKS_LISTED} strongest peaks from 20 Hz to 20 kHz in its fine "
+             "spectrum (Welch's method, 32,768-sample Hann windows, 1.46 Hz), each standing 6 dB or more above the "
+             "median of the bins within a sixth of an octave either side, and at least ten bins either side, none "
+             "within 2 % of a louder one: its frequency and level read between the bins, by a parabola through the "
+             "three bins' levels in dB."]
+    if "<details>" in table or len(rows) <= bringup.PEAKS_LISTED:
+        parts.append(table)
+    else:
+        summary = html.escape(f"The strongest peaks: {len(rows)} rows")
+        parts.append(f"<details>\n<summary>{summary}</summary>\n\n{table}\n\n</details>")
+    return "\n\n".join(parts)
+
+
 def loose_markdown(analysis, charts):
-    """**The loose recordings**, in Markdown: their levels, and each one's spectrum, drawn into
-    `charts`; nothing without one."""
+    """**The loose recordings** (doc/analysis.md, "The analyzer"; doc/bringup.md), in Markdown: their
+    levels, the vibration files, bring-up's checks, the pole count, the swap test, the tap test, the
+    recordings overlaid, the strongest peaks and each file's spectrum, drawn into `charts`; nothing
+    without one."""
     if not analysis.recordings:
         return ""
     parts = ["## Loose recordings",
              "Levels at the INMP441's nominal sensitivity, no position's offset taken off: a loose file names no "
-             "calibration."]
+             "calibration. A microphone's file begins where the board started its microphone's bus, and its first "
+             "tenths of a second hold the microphone settling, not the room: its start is left out where it has not "
+             f"settled, the blocks of {bringup.SETTLE_BLOCK_S * 1000:.0f} ms before the first two in a row whose power "
+             f"above {bringup.LEVEL_HIGHPASS_HZ:g} Hz, about their own mean, "
+             f"lies within {bringup.SETTLE_ABOVE_DB:g} dB of the median of the second half's blocks, at most half the "
+             "file, the seconds left out in the table. Its levels, spectra and bands are of the rest; its unweighted "
+             f"level and its peak are taken above {bringup.LEVEL_HIGHPASS_HZ:g} Hz, as the offset's slow return after "
+             "the start lies below it, which no band and no A-weighted level counts either."]
     rows = []
     for record in analysis.recordings:
-        rows.append([literal(record.get("file"), in_table=True), shown(record.get("seconds"), 2),
+        rows.append([literal(record.get("file"), in_table=True), shown(record.get("record_id")),
+                     shown(record.get("seconds"), 2), shown(record.get("start_left_out_s"), 2),
                      shown(record.get("rate_hz")), shown(record.get("bits")), shown(record.get("channels")),
                      shown(record.get("a_weighted_db"), 2), shown(record.get("unweighted_db"), 2),
                      shown(record.get("peak_dbfs"), 1), literal("; ".join(record.get("notes", [])), in_table=True)])
-    parts.append(table_markdown("Loose recordings", ["File", "Seconds", "Rate (Hz)", "Bits", "Channels",
-                                                     "A-weighted (dB)", "Unweighted (dB)", "Peak (dBFS)", "Notes"],
-                                rows, numeric=(1, 2, 3, 4, 5, 6, 7)))
+    parts.append(table_markdown("Loose recordings", ["File", "Record", "Seconds", "Start left out (s)", "Rate (Hz)",
+                                                     "Bits", "Channels", "A-weighted (dB)", "Unweighted (dB)",
+                                                     "Peak (dBFS)", "Notes"],
+                                rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8, 9)))
     # The vibration files on their own: each axis's mean, gravity's share, says how the sensor lies
     # (z near +1 g, x and y near 0 as mounted), and its RMS less that mean how much the stand shook.
     vibration_rows = []
@@ -10061,11 +10767,14 @@ def loose_markdown(analysis, charts):
                                    shown(record.get("vibration_z_mean_g"), 3), shown(record.get("vibration_x_mg"), 2),
                                    shown(record.get("vibration_y_mg"), 2), shown(record.get("vibration_z_mg"), 2)])
     if vibration_rows:
-        parts.append("The vibration files: each axis's mean in g, gravity's share, which says how the sensor lies, and "
-                     "its RMS less that mean in mg.")
+        parts.append("The vibration files, in the axes the board wrote them, the stand's: each axis's mean in g, "
+                     "gravity's share, which says how the sensor lies, and its RMS less that mean in mg.")
         parts.append(table_markdown("The vibration files", ["File", "Rate (Hz)", "Lost", "Mean x (g)", "Mean y (g)",
                                                             "Mean z (g)", "RMS x (mg)", "RMS y (mg)", "RMS z (mg)"],
                                     vibration_rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8)))
+    # Each file's own charts drawn first, so that they keep the numbers they had before bring-up's checks
+    # were drawn, and appear last.
+    figures = []
     for record in analysis.recordings:
         # Each chart's title the file's name, a text from the input.
         if "spectrum" in record and len(record["spectrum"]["frequencies_hz"]):
@@ -10075,7 +10784,7 @@ def loose_markdown(analysis, charts):
             link = charts.add(None, "spectrum", content)
             caption = (f"Welch's method, 4,096-sample Hann windows overlapping by half: the level in each band of "
                        f"{record['rate_hz'] / 4096.0:.1f} Hz.")
-            parts.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
+            figures.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
         if record.get("vibration_spectra"):
             spectra = record["vibration_spectra"]
             names = [name for name in ("x", "y", "z") if name in spectra]
@@ -10088,8 +10797,29 @@ def loose_markdown(analysis, charts):
                 link = charts.add(None, "vibration_spectra", content)
                 caption = (f"Each axis's spectrum, 2,048-sample Hann windows; {record.get('vibration_lost', 0)} "
                            "sample(s) lost.")
-                parts.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
-    return "\n\n".join(parts)
+                figures.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
+    found = analysis.bringup
+    settings = analysis.bringup_settings or bringup.Settings()
+    if found is not None:
+        groups, _ = bringup.grouped(analysis.recordings)
+        parts.append(bringup_checks_markdown(found, settings))
+        if found["pole_count"] is not None:
+            parts.append(pole_count_markdown(found["pole_count"], groups, charts))
+        if found["swap_tests"]:
+            parts.append(swap_test_markdown(found["swap_tests"], charts))
+        if found["tap_test"] is not None:
+            parts.append(tap_test_markdown(found["tap_test"], groups, settings, charts))
+        if found["overlays"]:
+            parts.append(overlays_markdown(found["overlays"], charts))
+    parts.append(peaks_markdown(analysis))
+    if figures:
+        parts.append("### Each file's spectrum")
+        if len(figures) > LOOSE_CHARTS_SHOWN_MOST:
+            summary = html.escape(f"Each file's spectrum: {len(figures)} charts")
+            parts.append(f"<details>\n<summary>{summary}</summary>\n\n" + "\n\n".join(figures) + "\n\n</details>")
+        else:
+            parts += figures
+    return "\n\n".join(part for part in parts if part)
 
 
 def report_markdown(analysis, summaries, charts):
@@ -10159,6 +10889,16 @@ def report_markdown(analysis, summaries, charts):
                  "speed and the noise across the run in 1/24-octave bands; it leaves out the 95 % intervals, the "
                  "orders and the synchronous average, the cepstrum, the targets (`--thrust`, `--power`), the Pareto "
                  "view, the backgrounds' corrections and the psychoacoustics of `doc/analysis.md`.")
+    if analysis.recordings:
+        # Said only with loose recordings, which bring-up's checks read: an experiment's report is as it was.
+        parts.append("Loose recordings: grouped by the record id of their names, each microphone's unweighted level and "
+                     "peak taken above 10 Hz and its start left out until its sound there settles, and judged as "
+                     "`doc/bringup.md` asks -- the beacons' comb, the display's lines, the "
+                     "vibration files, the pole count (`--electrical-rpm`), the swap test, the tap test and record 33 "
+                     "-- each peak's frequency read between the fine spectrum's bins; what bring-up leaves in "
+                     "config.json given as the command that sets it. It leaves out what a loose recording cannot show: "
+                     "the thrust's sign at the pole count, the cell's deviation beside records 34 and 35, a file's "
+                     "date for `stand.modes_date`, and the C-weighted level.")
     # A part with nothing to say is left out, and the file ends with its last line's newline.
     return "\n\n".join(part for part in parts if part) + "\n"
 
@@ -10373,6 +11113,53 @@ def open_in_browser(path):
         return False
 
 
+def option_reader(reader):
+    """**An option's value read by one of bring-up's readers** ([`bringup.record_ids_words`] and the
+    others), its ValueError's words said as argparse says a mistake, exit status 2."""
+
+    def read(text):
+        try:
+            return reader(text)
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(str(error)) from None
+
+    return read
+
+
+def positive_number(text):
+    """**A number above 0**, as `--moving-mass-g` takes the moving mass in grams."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number above 0")
+    return value
+
+
+def blade_count(text):
+    """**The propeller's blades**, a whole number from 1 to 8, as `--blades` takes it."""
+    if not re.fullmatch(r"[0-9]+", text.strip()) or not 1 <= int(text) <= 8:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of blades, a whole number from 1 to 8")
+    return int(text)
+
+
+def bringup_words(found):
+    """**Bring-up's checks on the terminal**: how many as expected, not and not judged, then each command to
+    type, once each, a `set` with its `save`."""
+    counted = {verdict: 0 for verdict in VERDICT_MARKS}
+    commands = []
+    for entry in found["rows"]:
+        counted[entry["verdict"]] += 1
+        if entry["to_set"] and entry["to_set"] not in commands:
+            commands.append(entry["to_set"])
+    lines = [f"bring-up's checks: {counted[bringup.AS_EXPECTED]} as expected, {counted[bringup.NOT_AS_EXPECTED]} not as "
+             f"expected, {counted[bringup.NOT_JUDGED]} not judged, in the report and bringup.csv"]
+    for command in commands:
+        lines.append(f"  to set: {command}" + (", then save" if command.startswith("set ") else ""))
+    return lines
+
+
 class Parser(argparse.ArgumentParser):
     """**argparse's parser, its mistakes ending as every run does**: argparse's usage and message,
     then the exit status in words, the last line, and status 2."""
@@ -10409,6 +11196,45 @@ def main(arguments=None):
     parser.add_argument("--open", action="store_true",
                         help="open report.html in the system's browser once it is written")
     parser.add_argument("--quiet", action="store_true", help="print nothing but errors")
+    # Bring-up's loose recordings (doc/bringup.md): which records each check reads, bring-up's ids by
+    # default, and what no file holds.
+    loose = parser.add_argument_group("bring-up's loose recordings (doc/bringup.md), each record id from 1 to 65,535")
+    loose.add_argument("--electrical-rpm", type=option_reader(bringup.electrical_rpm_words), metavar="ID=RPM,...",
+                       action="append", default=[],
+                       help="the pole count: each record's electrical RPM, noted from the telemetry, as "
+                            "21=8400,22=11200,23=14000 (default records 21,22,23, which need it)")
+    loose.add_argument("--blades", type=blade_count, default=bringup.DEFAULT_BLADES,
+                       help=f"the pole count's propeller's blades (default {bringup.DEFAULT_BLADES})")
+    loose.add_argument("--swap-test", action="append", metavar="S,A,B,C,D",
+                       type=option_reader(lambda text: bringup.record_ids_words(text, 5)),
+                       help="the swap test's records: the silence, before and after top and plane are swapped, before "
+                            "and after top and bottom are swapped (default 36,37,38,39,40); given twice, the second "
+                            "a repeat")
+    loose.add_argument("--tap-test", type=option_reader(lambda text: bringup.record_ids_words(text, 3)),
+                       metavar="TOP,ACROSS,ALONG", default=bringup.DEFAULT_TAP_TEST,
+                       help="the tap test's records: the motor's top, its side across the cell, along it "
+                            "(default 41,42,43)")
+    loose.add_argument("--moving-mass-g", type=positive_number, metavar="GRAMS",
+                       help="the motor assembly's mass on the cell, the parameter moving_mass_g as get moving_mass_g "
+                            "gives it, for the cell's stiffness from the tap test")
+    loose.add_argument("--room-test", type=option_reader(bringup.record_id_words), metavar="ID",
+                       default=bringup.DEFAULT_ROOM_TEST,
+                       help="the record of the room's level, the motor still (default 33)")
+    loose.add_argument("--listen", type=option_reader(bringup.listen_words), metavar="top=DBA,plane=DBA,bottom=DBA",
+                       action="append", default=[],
+                       help="record 33 held to the room's level: listen's levels as ok listen gave them before the "
+                            "swap test set the offsets, or after it each plus its config.json offset")
+    loose.add_argument("--vibration-test", type=option_reader(bringup.record_ranges_words), metavar="IDS",
+                       default=bringup.DEFAULT_VIBRATION_TEST,
+                       help="the vibration sensor's records, held to the still stand's 3-5 mg RMS, ids or ranges "
+                            "separated by commas (default 51-60)")
+    loose.add_argument("--display-test", type=option_reader(lambda text: bringup.record_ids_words(text, 2)),
+                       metavar="OFF,ON", default=bringup.DEFAULT_DISPLAY_TEST,
+                       help="the display's records, its jumpers off then on, overlaid and held to no display line "
+                            "(default 34,35)")
+    loose.add_argument("--overlay", action="append", metavar="A,B", default=[],
+                       type=option_reader(lambda text: bringup.record_ids_words(text, 2)),
+                       help="two records' spectra overlaid and each band's difference; again for another pair")
     options = parser.parse_args(arguments)
     # A ~ the shell left as typed, inside quotes, is the home folder ([`home_expanded`]).
     options.inputs = [home_expanded(path) for path in options.inputs]
@@ -10423,7 +11249,18 @@ def main(arguments=None):
             refusal += ": name another folder with --out"
         # argparse's own way out: the message, and exit status 2.
         parser.error(refusal)
-    analysis = analyze(options.inputs, base=options.base, zero_rule=options.zero_rule)
+    # An option given twice is merged; a record's RPM or a position's level given twice is a mistake.
+    try:
+        electrical_rpm = bringup.merged(options.electrical_rpm, "--electrical-rpm: record")
+        listen = bringup.merged(options.listen, "--listen: position")
+    except ValueError as error:
+        parser.error(str(error))
+    settings = bringup.Settings(overlays=options.overlay, display_test=options.display_test,
+                                electrical_rpm=electrical_rpm, blades=options.blades,
+                                swap_tests=options.swap_test or [bringup.DEFAULT_SWAP_TEST], tap_test=options.tap_test,
+                                moving_mass_g=options.moving_mass_g, room_test=options.room_test, listen=listen,
+                                vibration_test=options.vibration_test)
+    analysis = analyze(options.inputs, base=options.base, zero_rule=options.zero_rule, settings=settings)
     if not analysis.experiments and not analysis.recordings:
         for problem in analysis.problems:
             print(problem, file=sys.stderr)
@@ -10512,7 +11349,13 @@ def main(arguments=None):
         for record in analysis.recordings:
             level = record.get("a_weighted_db")
             shown_level = f"{level:.2f} dB(A)" if level is not None else "no level"
+            left_out = record.get("start_left_out_s")
+            if left_out:
+                shown_level += f", its first {left_out:.2f} s left out"
             print(f"{record.get('file')}: {shown_level}")
+        if analysis.bringup is not None:
+            for line in bringup_words(analysis.bringup):
+                print(line)
         for problem in analysis.problems:
             print(problem)
         # Each experiment whose base is missing, with what to do: said where a student looks, as

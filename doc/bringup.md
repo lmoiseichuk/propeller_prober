@@ -329,10 +329,10 @@ setup page, a new experiment with nothing on the shaft, a baseline, at 9 V: star
 lowest steady speed, top as high as the page accepts ([protocol.md](protocol.md#points)), 1,500 RPM
 steps, down leg offset by half a step.
 
-**Real runs first.** This firmware runs every step in a dry run alone until real runs are switched on
-for the first runs with the motor and the cell (`REAL_RUNS` in firmware/src/sequencer.rs, then a
-flash; [protocol.md](protocol.md#steps)): until then a baseline that is not a dry run records its
-silence and ends. This section, [the watch](#the-watch) and the cage's effect need them on.
+**Real runs** are on (`REAL_RUNS` in firmware/src/sequencer.rs; [protocol.md](protocol.md#steps)),
+since the first runs with the motor and the cell; with it off, a baseline that is not a dry run
+records its silence and ends. This section, [the watch](#the-watch) and the cage's effect need it
+on.
 
 | Check | Expect | If not |
 |---|---|---|
@@ -359,8 +359,8 @@ beside `kv`, the baseline's id as `parameters.kv_source`, on the device page's c
 The watch's rules, the inspection after its stops and the pages' link-loss stops, tried on the motor
 alone before a propeller turns in an experiment, in short baselines with dwells near 10,000 RPM. The
 console is attached before each that uses `trip` ([protocol.md](protocol.md#transport)). The rows
-below need real runs, which this firmware has off until the first runs with the motor and the cell
-([protocol.md](protocol.md#steps)): until then a baseline that is not a dry run ends after its
+below need real runs, on since the first runs with the motor and the cell
+([protocol.md](protocol.md#steps)): with them off, a baseline that is not a dry run ends after its
 silence, and `trip` answers `not_armed`.
 
 | Do | Expect | If not |

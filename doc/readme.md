@@ -186,8 +186,8 @@ layer strength over density, both typed at setup. What fails first:
 8. **The supply**: the ESC's capacitor may trip a charger at plug-in ([the fix](pinmap.md#power)); a
    wrong trigger setting shows on the voltmeter, and the limits follow the measured voltage.
 9. **The board's 5 V input** has no fuse or clamp: a failed converter could pass the supply to it.
-10. **The link**: the Wi-Fi access point is untried on this board, and attaching the USB console
-    can reset the board, so the console is attached between experiments.
+10. **The link**: attaching the USB console can reset the board, so the console is attached
+    between experiments, or held for a scripted experiment's whole run.
 11. **Runs out of reach of the charger's plug**: only the software stops act; a supply cut the
     board can open, a relay or a load switch, is the option, not built.
 12. **New firmware**: card writes are kept out of every measurement window, and the host's analyzer
@@ -206,6 +206,18 @@ the ESC's chirps in idle. **Still to measure:** the motor's length and screw pat
 real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the I2C
 driver's gap between transactions, everything the [first power-on](assembly.md#9-first-power-on) and
 [bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep.
+
+**One core or two.** The firmware runs the P4 on one core (`CONFIG_FREERTOS_UNICORE`,
+firmware/sdkconfig.defaults), and whole experiments meet their real-time budget on it. One core
+came from the stand's first board: on two, sustained Wi-Fi traffic brought it down within minutes,
+the CPU reading wrong bytes for memory that was right (firmware/components/cache_guard says how
+that was found). It was that board's silicon: a second board of the same revision ran the same
+two-core load clean, bare and with the first board's card, shield and supply, while the first
+failed with the second's card, with none, and at lower radio power. One core hid the fault: the
+heaviest load ran clean for 21 minutes on the bad board, 78 card downloads at 546 KB/s beside a
+WebSocket client, then 750 MB from RAM at 1.2 MB/s. The first board was thrown away; the second is
+the stand's, and has run 30 minutes clean on two cores in a test image. Whether to move to two is
+open; the firmware stays on one, where the budget is met.
 
 ## References
 

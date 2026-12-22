@@ -106,11 +106,11 @@ steps of 1,000, down offset 500: 12 points up and 11 down, about 7 minutes (an e
 | 6. Silence after | once, after the last sweep's `disarm`, the ESC idle for 3 s, past the start-up tune AM32 plays 2 s after its last frame ([bring-up](bringup.md#the-escs-settings)): as step 0, each microphone and the vibration sensor record a dwell's length, the motor still. Each microphone's level, less its offset, is set beside its level in the silence: the **room's floor** is their energy mean, 10 lg((10^(a/10) + 10^(b/10)) ÷ 2) for the levels a and b, the level over both windows, and a change of more than 3 dB, either way, flags the silence after's row `room_changed` and gives a `room_changed` warning: something nearby started or stopped, and the floor held at neither end. config.json's `room_noise` keeps both silences' levels, so that a Retry by id after a reset compares with the silence read back. A stop there makes no wait, nothing being left to run ([After a stop](#after-a-stop-or-a-reset)); End ends it, `ended`, its event saying that every sweep ran. A run ended before its last sweep was done, or interrupted and not resumed, has the silence alone |
 | The zero line | runs straight from each zero to the next: thrust = (zero − raw) ÷ `counts_per_gram`, as thrust unloads the cell, and zeros taken with the propeller on and still keep its and the motor's weight out of the thrust; the wake's pressure is the SDP810's reading less its own zero line, which takes out the sensor's offset. The board writes each row of points.csv as its window ends, so it reckons it against the last zero before the window, and the line between the zeros either side is the analyzer's ([analysis.md](analysis.md#the-analyzer)). **With no zero at the turn** the down leg's rows are reckoned against the zero before the up leg, and the analyzer's line runs from the zero before to the zero after under both legs: a shift between them -- a mount that settles, as one did by 1.68 g in the first baseline's up leg, caught by its zero at the turn -- is spread over the whole sweep, and the analyzer warns of zeros more than 0.1 g apart |
 
-**The firmware runs every step in a [dry run](#the-dry-run) alone, for now.** An experiment that
-is not a dry run records its silence, then ends, `ended`, with `event kind=ended` saying why, the
-ESC never armed, the motor never driven and the silence after never reached, and its README.txt and
-the check's note (`silence_only`) say so: real runs are switched off in the firmware until the
-first runs with the motor and the cell. A stop in its silence makes it wait, as any run's.
+**Real runs are on** (`REAL_RUNS` in firmware/src/sequencer.rs), since the first runs with the
+motor and the cell. With it off, an experiment that is not a [dry run](#the-dry-run) records its
+silence, then ends, `ended`, with `event kind=ended` saying why, the ESC never armed, the motor
+never driven and the silence after never reached, and its README.txt and the check's note
+(`silence_only`) say so. A stop in its silence makes it wait, as any run's.
 
 ### The dry run
 
@@ -517,8 +517,9 @@ its CRC-32 after its bytes, and the reply gives the pack's exact length first; a
 65,535 files is refused. The radio carries about 1 MB/s at 20 dBm a room away (measured: 4.6 MB in
 4.6 s), and a download comes close: about 940 KB/s, its card reads and the C6's transfers taking
 turns on the P4's one SDMMC host, about 2 minutes for the example's 112 MB. A card reader, after
-`card eject`, is faster still for a large pack, and `file get` over the USB console, about 70-90
-KB/s, uses neither the radio nor the C6.
+`card eject`, is faster still for a large pack, and `file get` over the USB console, about 165
+KB/s while a file comes and about 130 KB/s across a whole fetch with tools/fetch.py, its board
+restarts included (a 68 MB experiment in about 9 minutes), uses neither the radio nor the C6.
 `GET /pack?folder=<path>` packs one folder of the card the same way, `manual` for `record`'s
 files.
 

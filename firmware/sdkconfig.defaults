@@ -40,9 +40,10 @@ CONFIG_RMT_RECV_FUNC_IN_IRAM=y
 # The tick at 1 kHz, so that a 1 ms sleep is 1 ms and not a 10 ms tick.
 CONFIG_FREERTOS_HZ=1000
 
-# One core, for now: on two, the stand's first board read wrong bytes under Wi-Fi traffic
-# (cache_guard.c), which turned out to be that board's silicon; a second board of the same
-# revision runs two cores clean. Kept until two cores have been soaked on the stand's board.
+# One core: on two, the stand's first board read wrong bytes under Wi-Fi traffic (cache_guard.c),
+# which turned out to be that board's silicon; the stand's board, a second of the same revision,
+# has run two cores clean in a test image. Whole experiments meet their real-time budget on one;
+# whether to move to two is an open question (doc/readme.md).
 CONFIG_FREERTOS_UNICORE=y
 
 # FreeRTOS's run-time statistics, for the board's health (src/health.rs; protocol.md, "The

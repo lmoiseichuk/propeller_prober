@@ -110,7 +110,7 @@ older than 3.10, such as Ubuntu 20.04's, gets the same advice, as uv brings its 
 ## Get an experiment off the stand
 
 At the stand, with [the safety rules](readme.md#safety): run the experiment from the pages
-([protocol.md](protocol.md#using-the-stand)). Then either way:
+([protocol.md](protocol.md#using-the-stand)). Then one of three ways:
 
 **Download a pack** over the stand's Wi-Fi: on the Experiments page, tick the experiment, which
 ticks its base too, and press Download ([how packs are made](protocol.md#download)). The file lands
@@ -125,6 +125,28 @@ that folder as well.
 and put it in a card reader on the computer; copy the experiment's folder and its base's from the
 card's `experiments/` folder (each `experiments/<id>/`) into a folder of yours. Copy, never move:
 the card keeps the originals. Put the card back and press Mount on the Settings page.
+
+**Copy over USB**, from the stand's own Linux computer with the board on its USB: a clone of the
+repository with its `garden` submodule (`git submodule update --init`), a devices.list at its root
+that names the board ([the README](../README.md#the-firmware-and-the-tools)), and pyserial, the
+system's python3-serial; `<port>` is the board's `/dev/serial/by-id/` path. Only between
+experiments: each batch of files restarts the board. In the repository's folder:
+
+```
+tools/fetch.py <port> --list                          # the card's experiments, a row each; the report column says whether results.json is there
+tools/console.py <port> "sleep 15" "report id=<id>"   # where it says no: writes its results.json
+tools/fetch.py <port> <id> ~/Downloads                # its folder into ~/Downloads/<id>/
+tools/fetch.py <port> <base id> ~/Downloads           # and its base's
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/<id> ~/Downloads/<base id> --open   # into <id>_and_1_more_analysis/
+```
+
+It is slower than the Wi-Fi: 68 MB came in about 9 minutes. Stopped part way, it is run again, and
+fetches only the files not yet whole, as `<id>.fetched` beside the folder records them: leave that
+file there while a fetch of the experiment is still to come. When a file the experiment's
+index.csv lists is still missing at the end, it says so and ends with an exit status other than 0.
+A results.json the card does not have is said, and is no failure: the `report` line above writes
+it, its attach having restarted the board, and a fetch after it brings it. The analyzer takes the
+folders as ones copied off the card ([Analyse](#analyse)).
 
 ## Analyse
 

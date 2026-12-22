@@ -4,7 +4,7 @@ version = "0.1.0"
 authors = ["Leonid Moiseichuk"]
 edition = "2021"
 license = "MIT"
-description = "propeller_prober's firmware modules that need no ESP-IDF, built and tested on the host: firmware/src/config.rs, parameters.rs, captive.rs, boot_button.rs, report.rs, channels.rs, drivers/crc8.rs, drivers/aht20_frame.rs, drivers/bmp280_search.rs, drivers/microphone_verdict.rs, drivers/dshot_reply.rs and drivers/esc_telemetry_packet.rs as they are, a folder standing in for the card"
+description = "propeller_prober's firmware modules that need no ESP-IDF, built and tested on the host: firmware/src/config.rs, parameters.rs, captive.rs, boot_button.rs, report.rs, channels.rs, drivers/crc8.rs, drivers/aht20_frame.rs, drivers/bmp280_search.rs, drivers/microphone_verdict.rs, drivers/dshot_reply.rs, drivers/esc_telemetry_packet.rs and drivers/dma_memory.rs as they are, a folder standing in for the card"
 
 # **A test crate, and nothing else.** src/lib.rs compiles the firmware's files that need no ESP-IDF
 # from firmware/src by relative `#[path]`, and tests/ runs their rules on the desktop: config.json's,

@@ -15,6 +15,7 @@ pub mod bmp280_search;
 pub mod bus;
 pub mod card;
 pub mod crc8;
+pub mod dma_memory;
 pub mod dshot;
 pub mod dshot_reply;
 pub mod esc_telemetry;

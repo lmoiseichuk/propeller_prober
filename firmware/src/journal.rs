@@ -644,10 +644,16 @@ fn push_line(text: &mut String, row: &str) {
 }
 
 /// **A write of the experiment's failed**: said as `warning card`, and kept for the sequence, which
-/// ends the run after its window (protocol.md, `warning card`).
+/// ends the run after its window (protocol.md, `warning card`). When a transfer to the card failed
+/// in the job, its words follow the problem's: the command, its buffer's address and the memory
+/// it lay in, and ESP-IDF's error (drivers/card.rs, `take_failed_transfer`), the facts that name a
+/// buffer the card could not be given.
 fn fail(failed: &AtomicBool, problem: &str) {
     failed.store(true, Ordering::Release);
-    lines::warning("card", problem);
+    match card::take_failed_transfer() {
+        Some(transfer) => lines::warning("card", &format!("{problem}; {transfer}")),
+        None => lines::warning("card", problem),
+    }
 }
 
 /// **A write that took over 500 ms**: `warning card_slow`.

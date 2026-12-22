@@ -62,6 +62,12 @@ use crate::lines;
 // that passes it has the counter `Health::read` reads.
 const _: () = assert!(sys::CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS == 1);
 
+// **The IRAM code moved to flash, in the same sdkconfig** (sdkconfig.defaults, "Code that need not
+// be in IRAM"): the ring buffers' option stands for the block, as the options set off have no
+// constant to compare. Without it, a build kept on an older sdkconfig would keep the code in IRAM
+// unseen, and the internal RAM the block frees with it; the cure is the one above.
+const _: () = assert!(sys::CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH == 1);
+
 /// **The temperature range asked of the sensor's driver**, in °C: a board at 20 to 80 °C. The
 /// driver takes the range of its own that covers it with the least error, -10 to 80 °C.
 const SENSOR_RANGE_LOWEST_C: i32 = 20;

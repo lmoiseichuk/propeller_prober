@@ -31,6 +31,53 @@ CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 # done interrupt, which needs rmt_receive() in IRAM.
 CONFIG_RMT_RECV_FUNC_IN_IRAM=y
 
+# **Code that need not be in IRAM, in flash** (sdkconfig changed: esp-idf-sys must build its
+# sdkconfig afresh, see the file's first lines; src/health.rs refuses to compile against one made
+# before). Every byte of .iram0.text is internal RAM the heap does not get: the heap's first
+# region, RETENT_RAM, starts right after the image's statics, and like all the L2 memory it is
+# DMA-capable. **Measured on the build** (2026-12-21): .iram0.text 87,250 -> 71,600 bytes and
+# .dram0.data 19,177 -> 18,805, the heap 16,000 bytes larger.
+#
+# **Why that code is safe in flash**: it never runs while the cache is off. On this one core the
+# cache is off only inside a flash operation (an NVS read or write: at boot, at the Wi-Fi's start,
+# from the `wifi` commands), whose task suspends the scheduler first: no other task runs then,
+# only interrupts allocated with ESP_INTR_FLAG_IRAM -- the FreeRTOS tick and esp_timer's alarm --
+# and neither reaches the code moved below. The drivers' interrupts -- the DShot line's RMT, the
+# microphones' I2S and its DMA, both I2C buses, the display's SPI, the ESC pad's UART, the USB
+# console -- are allocated without that flag (none of their *_ISR_IRAM_SAFE or *_ISR_CACHE_SAFE
+# options is on, and esp-idf-hal asks for no flags), so they wait out a flash operation, as they
+# did. **Checked on the image**: of the direct calls from IRAM into flash, listed before and
+# after, the only new ones are the RMT's DMA path (below) and a ring buffer's deletion, a task's
+# call. What stays in IRAM by choice: the RMT's interrupt handlers and rmt_receive (the DShot
+# line's latency), the I2C master's handler (the tower's), the GDMA's interrupt handler (the
+# microphones'), FreeRTOS, the heap, esp_timer and the flash driver.
+#
+# - The ring buffers (4,762 bytes): only the ESC pad's UART and the USB console use them, and
+#   neither's interrupt is an IRAM one (CONFIG_UART_ISR_IN_IRAM is off).
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH=y
+# - The SPI master's interrupt and transaction path (7,084 bytes with its bus lock's), and the GDMA
+#   control functions (1,064 bytes) that it, the SPI slave and the parallel IO driver each select,
+#   neither of those two used. Only the display uses SPI, from its thread, with an interrupt
+#   esp-idf-hal allocates without ESP_INTR_FLAG_IRAM: not real time, a band waits a cache miss
+#   longer at most. The microphones' I2S calls the GDMA's start and stop as a bus starts or stops,
+#   from its thread. The RMT's DMA path calls them from IRAM, but the DShot line's channels have no
+#   DMA (drivers/dshot.rs, their `flags` left at the defaults): that path never runs.
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+CONFIG_SPI_SLAVE_ISR_IN_IRAM=n
+CONFIG_PARLIO_TX_ISR_HANDLER_IN_IRAM=n
+CONFIG_PARLIO_RX_ISR_HANDLER_IN_IRAM=n
+# - newlib's locks (902 bytes), in IRAM for a caller inside a cache-off window: the flash driver
+#   turns the cache off without taking one on this build (spi_flash_os_func_app.c, `spi1_start`),
+#   and no IRAM interrupt takes one.
+CONFIG_LIBC_LOCKS_PLACE_IN_IRAM=n
+# - Light sleep's code (1,408 bytes), selected by esp_wifi_remote's copy of the C6's options: the
+#   P4 never sleeps (CONFIG_PM_ENABLE is off). The temperature sensor's reading moves with it,
+#   which health.rs takes on the main loop, a task.
+CONFIG_WIFI_RMT_SLP_IRAM_OPT=n
+CONFIG_PM_SLEEP_FUNC_IN_IRAM=n
+CONFIG_PM_SLP_IRAM_OPT=n
+
 # Both I2C buses, the internal one and the tower's, run on ESP-IDF's I2C
 # master driver (src/drivers/bus.rs), and its legacy driver is kept out of
 # the link (Cargo.toml). So CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK, which

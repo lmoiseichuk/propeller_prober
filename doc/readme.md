@@ -171,8 +171,8 @@ layer strength over density, both typed at setup. What fails first:
 
 ## Risks
 
-1. **Cell drift and creep** at small forces: the cell is zeroed before, at the turn and after each
-   sweep, and the motor's seat keeps its warmth off the cell.
+1. **Cell drift and creep** at small forces: the cell is zeroed before, at the turn (unless
+   `top_turn_zero=no`) and after each sweep, and the motor's seat keeps its warmth off the cell.
 2. **The wires across the cell** carry a little force past it: held by the channel's pin and the
    ribbon's clip, they take the same route every run, and the cell is calibrated with them in place.
 3. **A stand resonance in a dwell**: the tap test finds the modes, and the setup warns near one.

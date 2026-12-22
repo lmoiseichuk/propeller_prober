@@ -381,7 +381,7 @@ var checkLines = [
 ];
 conn.responder = (line) => {
   if (line === "experiment draft") {
-    return { reply: `ok experiment draft kind=propeller direction=normal start_rpm=3000 top_rpm=14000 step_up_rpm=1000 step_down_rpm=1000 down_offset_rpm=- dwell_s=10 sweeps=1 base=${BASE_ID} name=p08a room_temperature_c=- propeller=p08a diameter_mm=100 blades=2 mass_g=- material=PLA layer_strength_mpa=- density_g_cm3=- dry_run=no points_from=${BASE_ID} description=-` };
+    return { reply: `ok experiment draft kind=propeller direction=normal start_rpm=3000 top_rpm=14000 step_up_rpm=1000 step_down_rpm=1000 down_offset_rpm=- dwell_s=10 sweeps=1 top_turn_zero=yes base=${BASE_ID} name=p08a room_temperature_c=- propeller=p08a diameter_mm=100 blades=2 mass_g=- material=PLA layer_strength_mpa=- density_g_cm3=- dry_run=no points_from=${BASE_ID} description=-` };
   }
   if (line === "experiment check") {
     return { lines: checkLines, reply: `ok experiment check ${CHECK_FIELDS}` };

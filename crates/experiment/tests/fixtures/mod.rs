@@ -44,6 +44,7 @@ pub fn the_100_mm_example() -> Setup {
         },
         dwell_s: 10,
         sweeps: 1,
+        top_turn_zero: true,
         base: None,
         points_from: None,
         dry_run: false,

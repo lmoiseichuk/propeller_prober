@@ -1071,8 +1071,8 @@ pub struct Propeller {
 }
 
 /// **The setup of an experiment: the draft's fields** (protocol.md, "Commands", `experiment new`
-/// and `experiment set`; `dry_run` proposed beside them). draft.rs makes, sets, checks and shows
-/// it; check.rs judges it; config.json keeps it.
+/// and `experiment set`; `dry_run` and `top_turn_zero` proposed beside them). draft.rs makes,
+/// sets, checks and shows it; check.rs judges it; config.json keeps it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub kind: Kind,
@@ -1091,6 +1091,11 @@ pub struct Setup {
     pub dwell_s: u32,
     /// Sweeps, 1 to 10.
     pub sweeps: u32,
+    /// **A zero at the top's turn**, `top_turn_zero`, yes by default: the up leg's end comes down
+    /// to the start, cuts the throttle, coasts and zeros before the down leg. With no, the motor
+    /// runs on from the up leg's last point into the down leg's first under the ramp, and the
+    /// sweep keeps its zero before and its zero after alone.
+    pub top_turn_zero: bool,
     /// The base's id.
     pub base: Option<String>,
     /// The experiment whose points were copied (`copy_points=yes`).

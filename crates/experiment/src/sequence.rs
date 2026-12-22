@@ -18,7 +18,7 @@
 //! | Ramp | `ramp` | the set point has reached the target | Settle; or the leg's end when the range rule turns the up leg |
 //! | Settle | `settle`, `save` | settled, the last dwell's files written, the card idle, the recording page drawn | Dwell; at 15 s the target sent again, the point `unsettled`, then Dwell |
 //! | Dwell | `dwell` | the window has ended and every recording is back | the next Ramp; or the leg's end, at its last point or when a rule turns it; a stop when the watch fires |
-//! | The leg's end: Slowing | `turn` | the set point has come down to the run's start | Coast, zero throttle given; straight to Coast when the set point is at the start already |
+//! | The leg's end: Slowing | `turn` | the set point has come down to the run's start | Coast, zero throttle given; straight to Coast when the set point is at the start already; with no zero at the turn (`top_turn_zero=no`), never at an up leg's end that has a down leg to run on into, which goes straight to the down leg's first Ramp |
 //! | Coast | `turn` | the speed has read 0 for 3 s | Zero (turn after the up leg, after after the down leg), once the card is idle |
 //! | Silence after | `silence` | the ESC idle 3 s, then its window ended and every recording back | done; its files, row, comparison and warning meanwhile |
 //!
@@ -31,7 +31,8 @@
 //! point as its next attempt, whose files are named for it so that none of the stopped attempt's
 //! is written over; **End** ends it, from waiting or, after a client's stop, while running, the
 //! silence after included. A sweep turned early keeps its planned top for the next sweep; a turned
-//! leg still coasts and zeros, as the zero line needs its zero. Where protocol.md is silent --
+//! leg still coasts and zeros, as the zero line needs its zero, unless the setup asks for no zero
+//! at the turn (below). Where protocol.md is silent --
 //! an arming or a speed that motor.rs refuses inside a run, End while running, the `save` phase
 //! -- each rule here is a proposal, named where it is made.
 //!
@@ -42,6 +43,18 @@
 //! held a second at rest more than 10 % from the experiment's -- the trigger's switches turned --
 //! ends the run as End does, but with no stop of its own, `event kind=ended` saying what the
 //! supply did. An experiment runs at one voltage, so nothing waits for a Retry.
+//!
+//! **No zero at the turn** (`top_turn_zero=no`, the setup's; yes by default): at the up leg's end
+//! -- its last point, or a rule's turn, the range rule's outside a dwell too -- `event kind=turn`
+//! says the up leg ended and that the motor runs on, and the down leg's first point is ramped to
+//! at once, the loop bringing its set point down from wherever it is at `ramp_down_rpm_per_s`:
+//! no slow-down to the start, no zero throttle, no coast, no zero, no spin-up. The sweep keeps its
+//! zero before and its zero after, so the down leg's rows are reckoned from the zero before the
+//! up leg, and the first zero after a range turn outside a dwell, which says so, is the zero
+//! after -- a stop in the down leg, which never reaches it, leaves that turn to its `range` event
+//! alone. A turned leg with no point to go down to still comes down to the zero after, as every
+//! sweep ends in one. Nothing else changes: Retry runs the stopped sweep again from its zero
+//! before, a dry run's simulated motor follows the same targets.
 //!
 //! **Invariants the tests hold at every step**: no window opens unless the card is idle; no card
 //! order is given while a window is open; no dwell begins before the last save is home; a slow
@@ -100,8 +113,9 @@
 //! energy goes as the speed squared: a turn's stop from 20,000 RPM, 83 % of it, did not trip it
 //! the once it was tried, nor did stops from 10,000 RPM and below, under a quarter, ever; another
 //! charger may trip lower. So **every stop the run plans** -- each leg's end, the turn's and the
-//! zero after's, of every sweep and attempt, and the end a failed card makes -- first sends the
-//! run's start as the target ([`Order::Speed`]): the speed loop brings its set point down at
+//! zero after's, of every sweep and attempt, and the end a failed card makes; with no zero at the
+//! turn the turn is no stop, and a sweep's one is its zero after's -- first sends the run's start
+//! as the target ([`Order::Speed`]): the speed loop brings its set point down at
 //! `ramp_down_rpm_per_s`, 1,000 RPM/s by default, about 18 s from 20,000 RPM to a 2,200 start,
 //! slower than the motor slows by itself, so that the loop never has to brake. Measured on the
 //! bench with the motor alone: every ramp down of a baseline's down leg, 1,500 RPM at a time from
@@ -545,7 +559,9 @@ pub struct Sequence {
     /// The rule that turned this sweep's up leg, for the status line's flags.
     turned: Option<TurnReason>,
     /// The range rule turned the leg outside a dwell: the first zero after the turn carries
-    /// `in_range` on its row.
+    /// `in_range` on its row. Cleared at each arming, so a stop before that zero -- in the turn's
+    /// slow-down, or with no zero at the turn anywhere in the down leg -- leaves the turn to its
+    /// `range` event alone.
     range_outside_dwell: bool,
     /// Whether the silence's row and files were kept: until then, Retry and Retry by id record the
     /// silence first.
@@ -2014,7 +2030,9 @@ impl Sequence {
         }
         // A leg the range rule turned outside a dwell has no row of that point: the first zero
         // after the turn says so -- the zero at the turn, or the zero after when the leg turned
-        // before its first dwell and has no down leg -- and only that one.
+        // before its first dwell and has no down leg, or when the sweep has no zero at the turn
+        // -- and only that one. A stop before it, then Retry, which arms afresh, or End, writes
+        // no such row: the turn is then in events.csv's `range` event alone.
         if self.range_outside_dwell && which != Zero::Before {
             flags.insert(Flag::InRange);
             self.range_outside_dwell = false;
@@ -2090,7 +2108,8 @@ impl Sequence {
         }
     }
 
-    /// **The down leg begins**, from the top the up leg ended at.
+    /// **The down leg begins**, from the top the up leg ended at: after the zero at the turn, or
+    /// straight from the up leg's end with none.
     fn start_down_leg(&mut self, orders: &mut Vec<Order>) -> Step {
         self.leg = Some(Leg::Down);
         self.targets = self.down_targets.clone();
@@ -2146,7 +2165,9 @@ impl Sequence {
     /// rule turned it (protocol.md, "The range rule") -- then the slow-down, the coast and its
     /// zero, a turned leg too: protocol.md's turn ends in "speed 0, the motor coasts ... then a
     /// zero", and the zero line needs that zero. A down leg with no point goes straight to the
-    /// zero after.
+    /// zero after. **With no zero at the turn** (`top_turn_zero=no`), a down leg with points is
+    /// ramped to at once from wherever the loop's set point is: no slow-down, no zero throttle,
+    /// no coast, no zero, the turn's event saying that the motor runs on.
     fn end_up_leg(&mut self, reasons: &[TurnReason], orders: &mut Vec<Order>) -> Step {
         let at_rpm = match self.point {
             Some(point) => point.target_rpm,
@@ -2184,10 +2205,32 @@ impl Sequence {
             Some(top_rpm) => format!("the up leg ends at {top_rpm:.0} RPM"),
             None => "the up leg ends before its first dwell".to_string(),
         };
+        // **Where the turn goes**, a tuple of the two answers matched at once: no down leg, down
+        // to the zero after, which every sweep ends in; a down leg and a zero at the turn, down to
+        // that zero; a down leg and no zero at the turn, straight on into it.
+        let run_on = match (self.down_targets.is_empty(), self.begin.setup.top_turn_zero) {
+            (true, _) => false,
+            (false, true) => false,
+            (false, false) => true,
+        };
+        let text = match run_on {
+            true => format!(
+                "{}: {}; no zero at the turn: the motor runs on into the down leg without \
+                 stopping",
+                self.sweep_words(),
+                top_words
+            ),
+            false => format!("{}: {}", self.sweep_words(), top_words),
+        };
         orders.push(Order::Event {
             kind: EventKind::Turn,
-            text: format!("{}: {}", self.sweep_words(), top_words),
+            text,
         });
+        if run_on {
+            // The down leg's first target goes to the loop in this very pass: the motor never
+            // stops, so no spin-up follows either.
+            return self.start_down_leg(orders);
+        }
         let then = match self.down_targets.is_empty() {
             true => Zero::After,
             false => Zero::Turn,

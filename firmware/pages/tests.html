@@ -30,7 +30,7 @@
 import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText, wordText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
 import { keptBox, rgbOf, darkPixels } from "./js/pictures.js";
-import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, conditionRows, refusalsOf, planWords, startHeldBecause, startSummary, DESCRIPTION_LONGEST } from "./js/views/setup.js";
+import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, conditionRows, refusalsOf, planWords, startHeldBecause, startSummary, turnWords, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked, resultsWords, resultsPageAddress } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
   heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf } from "./js/views/run.js";
@@ -149,6 +149,9 @@ function setupTests() {
   check("setup: a value sent: trimmed, '-' for empty, a decimal comma in a number only",
     [draftValue("top_rpm", " 14000 "), draftValue("mass_g", "3,02"), draftValue("name", "  "), draftValue("description", " Two blades, PLA "), draftValue("name", "a,b")],
     ["14000", "3.02", "-", "Two blades, PLA", "a,b"]);
+  check("setup: the zero at the top's turn sent as the tick box says, yes or no",
+    [setCommand("top_turn_zero", draftValue("top_turn_zero", "no")).line, setCommand("top_turn_zero", draftValue("top_turn_zero", "yes")).line],
+    ["experiment set top_turn_zero=no", "experiment set top_turn_zero=yes"]);
   check("setup: the description's room, from the 200-byte line", DESCRIPTION_LONGEST, 173);
   check("setup: a set built; a space only in the description", [setCommand("name", "p08a").line, setCommand("description", "Two blades, PLA").line, setCommand("name", "two words").line],
     ["experiment set name=p08a", "experiment set description=Two blades, PLA", null]);
@@ -209,6 +212,19 @@ function setupTests() {
   ], [
     "Start an experiment, p08a? 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card. The motor turns up to 14,000 RPM: the cage closed, eye protection on, nobody in the rotor's plane. A warning stands: read it first.",
     "Start a baseline, b1? A simulated run: the motor never turns. 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card.",
+  ]);
+  check("setup: no zero at the top's turn said in the confirmation; a zero there, a draft without the field, or no down leg says nothing", [
+    turnWords(parseLine("ok experiment draft kind=baseline name=b1 top_rpm=20000 sweeps=1 top_turn_zero=no dry_run=no"), parseLine(CHECK)),
+    turnWords(parseLine("ok experiment draft kind=baseline name=b1 top_turn_zero=yes"), parseLine(CHECK)),
+    turnWords(parseLine("ok experiment draft kind=baseline name=b1"), parseLine(CHECK)),
+    turnWords(parseLine("ok experiment draft kind=baseline name=b1 top_turn_zero=no"), parseLine(CHECK.replace("down_points=11", "down_points=0"))),
+    startSummary(parseLine("ok experiment draft kind=baseline name=b1 top_rpm=20000 sweeps=1 top_turn_zero=no dry_run=no"), parseLine(CHECK), 0),
+  ], [
+    "At the top the motor runs straight on into the down leg: no zero at the turn.",
+    "",
+    "",
+    "",
+    "Start a baseline, b1? 12 points up and 11 down in one sweep: about 7 minutes and 108 MB of the card. At the top the motor runs straight on into the down leg: no zero at the turn. The motor turns up to 20,000 RPM: the cage closed, eye protection on, nobody in the rotor's plane.",
   ]);
 }
 

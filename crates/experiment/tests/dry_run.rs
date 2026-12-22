@@ -863,6 +863,62 @@ fn a_whole_dry_run_prints_its_lines() {
     }
 }
 
+/// **A dry run with no zero at the turn** (`top_turn_zero=no`): the simulated motor runs from the
+/// top straight into the down leg, the ESC still at zero throttle at every pass. The same events,
+/// `event kind=turn` saying the motor runs on; the speeds the points' and the zero after's
+/// slow-down to the start, the only zero throttle the zero after's; the zero before and the zero
+/// after the only zeros; and each down dwell's speed the plant's, within ±0.5 % of its target,
+/// the plant having followed the loop down from the top.
+#[test]
+fn a_dry_run_with_no_zero_at_the_turn_runs_on_into_the_down_leg() {
+    let mut setup = short_dry_run();
+    setup.top_turn_zero = false;
+    let mut board = Board::new(setup, false);
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    assert_eq!(board.ordered(is_disarm), 1);
+
+    let mut speeds = Vec::new();
+    let mut zeros = Vec::new();
+    for order in &board.orders {
+        match order {
+            Order::Speed(target_rpm) => speeds.push(*target_rpm),
+            Order::OpenWindow { window, .. } => match window.kind {
+                WindowKind::ZeroBefore { .. } => zeros.push("before"),
+                WindowKind::ZeroTurn { .. } => zeros.push("turn"),
+                WindowKind::ZeroAfter { .. } => zeros.push("after"),
+                WindowKind::Silence | WindowKind::Dwell(_) | WindowKind::SilenceAfter => {}
+            },
+            _ => {}
+        }
+    }
+    assert_eq!(
+        speeds,
+        [3000.0, 4000.0, 5000.0, 4500.0, 3500.0, 3000.0, 0.0]
+    );
+    assert_eq!(zeros, ["before", "after"]);
+
+    let turns = board.lines_with("kind=turn");
+    assert_eq!(turns.len(), 1);
+    assert!(
+        turns[0].ends_with(
+            "text=sweep 1 of 1: the up leg ends at 5000 RPM; no zero at the turn: the motor runs \
+             on into the down leg without stopping"
+        ),
+        "{}",
+        turns[0]
+    );
+    let dwells = board.dwell_lines();
+    assert_eq!(dwells.len(), 5);
+    for (line, target) in dwells.iter().zip([3000.0, 4000.0, 5000.0, 4500.0, 3500.0]) {
+        let rpm: f64 = match line.split(' ').find(|word| word.starts_with("rpm=")) {
+            Some(word) => word["rpm=".len()..].parse().expect("a number"),
+            None => panic!("no rpm in {line}"),
+        };
+        assert!((rpm - target).abs() <= target * 0.005, "{line}");
+    }
+}
+
 /// **The heartbeat in the silence**: the last live client lost while the ESC is still idle is a
 /// stop all the same, counted by motor.rs; the run waits, the silence runs to its end and is
 /// kept, no inspection is asked, and Retry, carried out a pass later, arms at zero throttle only

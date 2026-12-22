@@ -20,6 +20,10 @@
 //! down to the run's start at `ramp_down_rpm_per_s` (a leg's end comes down before its zero
 //! throttle: sequence.rs), a coast to rest from there, 3 s still and a 5 s average; once the
 //! sweeps are done, the silence after, the ESC idle for [`AFTER_DISARM_S`] and then a dwell long.
+//! **With no zero at the turn** (`top_turn_zero=no`) the turn costs nothing of its own: the down
+//! leg's first ramp starts from the top, at `ramp_down_rpm_per_s`, instead of from rest after a
+//! slow-down, a coast and a zero; the card's WAV files are the same, a zero recording nothing, and
+//! its telemetry follows the shorter duration.
 //! A coast halves the speed in 0.29-0.37 s (protocol.md, "A stop", computed), taken here at
 //! 0.33 s, until the speed reads 0 below about 100 RPM (an estimate). For the example this comes
 //! to 432.0 s, 7.2 minutes, protocol.md's "about 7 minutes"; and so 863,977 bytes of telemetry,
@@ -214,15 +218,23 @@ fn duration_seconds(setup: &Setup, parameters: &RunParameters, legs: &Legs) -> f
         + silence_after
 }
 
-/// **One sweep**: the up leg from rest, the turn's zero, the down leg from rest, the zero after.
+/// **One sweep**: the up leg from rest, the turn's zero, the down leg from rest, the zero after;
+/// with no zero at the turn, the down leg straight from the top, and the zero after. A down leg
+/// with no point has no turn either way: the up leg comes down to the zero after.
 fn sweep_seconds(setup: &Setup, parameters: &RunParameters, legs: &Legs) -> f64 {
     let start_rpm = setup.points.start_rpm as f64;
     // A tuple gives two answers at once; `let (a, b) = ...` takes them apart.
-    let (up_seconds, top_rpm) = leg_seconds(&legs.up, setup.dwell_s, parameters);
-    // 4. The turn: down to the start, speed 0, a coast from there, 3 s still, a zero.
-    let turn_seconds = leg_end_seconds(top_rpm, start_rpm, parameters);
-    // 5. The down leg, from rest after the turn's zero; then the zero after, as at the turn.
-    let (down_seconds, last_rpm) = leg_seconds(&legs.down, setup.dwell_s, parameters);
+    let (up_seconds, top_rpm) = leg_seconds(&legs.up, 0.0, setup.dwell_s, parameters);
+    // 4. The turn: down to the start, speed 0, a coast from there, 3 s still, a zero, the down
+    // leg then from rest; or, with no zero at the turn or no down leg, nothing of its own, the
+    // down leg -- or the zero after -- from the top.
+    let (turn_seconds, down_from_rpm) = match (setup.top_turn_zero, legs.down.is_empty()) {
+        (true, false) => (leg_end_seconds(top_rpm, start_rpm, parameters), 0.0),
+        (true, true) | (false, _) => (0.0, top_rpm),
+    };
+    // 5. The down leg; then the zero after, as at the turn.
+    let (down_seconds, last_rpm) =
+        leg_seconds(&legs.down, down_from_rpm, setup.dwell_s, parameters);
     let after_seconds = leg_end_seconds(last_rpm, start_rpm, parameters);
     up_seconds + turn_seconds + down_seconds + after_seconds
 }
@@ -238,11 +250,17 @@ fn leg_end_seconds(from_rpm: f64, start_rpm: f64, parameters: &RunParameters) ->
     }
 }
 
-/// **A leg's points from rest**: for each, a ramp from the speed before, a settle and a dwell.
-/// Gives the leg's seconds and the speed it ends at, which the coast after it starts from.
-fn leg_seconds(targets: &[f32], dwell_s: u32, parameters: &RunParameters) -> (f64, f64) {
+/// **A leg's points from `from_rpm`**, 0 from rest: for each, a ramp from the speed before, a
+/// settle and a dwell. Gives the leg's seconds and the speed it ends at, which the coast after it
+/// starts from -- `from_rpm` itself for a leg of no point.
+fn leg_seconds(
+    targets: &[f32],
+    from_rpm: f64,
+    dwell_s: u32,
+    parameters: &RunParameters,
+) -> (f64, f64) {
     let mut seconds = 0.0;
-    let mut speed_rpm = 0.0;
+    let mut speed_rpm = from_rpm;
     // `for &target in targets` takes each `f32` out of the slice by value: the `&` in the pattern
     // matches the reference the loop hands over, as an `f32` is copied like a number.
     for &target in targets {

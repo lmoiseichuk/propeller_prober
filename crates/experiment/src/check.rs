@@ -31,6 +31,12 @@
 //! and two notes: a down leg with no point (`no_down_points`), and a material named but its
 //! numbers not both typed, whose limit is then PLA's (`material_as_pla`).
 //!
+//! **No zero at the top's turn** (`top_turn_zero=no`), with a down leg to run on into, is warned
+//! (`no_turn_zero`): the down leg's thrust then rests on the zero before the up leg, and the zero
+//! line on two zeros a whole sweep apart, so a mount that settles or a cell that drifts in the
+//! sweep is spread over all of it. In a baseline, whose thrust is the motor's alone, it is a note
+//! under the same code.
+//!
 //! **Each field's range is draft.rs's**: the check shows every field as `item draft` would and
 //! hands it back to `draft::set` on a copy, so that a draft read back from a config.json is held
 //! to exactly the ranges a typed one is, written once.
@@ -540,6 +546,7 @@ pub fn check(setup: &Setup, parameters: &RunParameters, board: &Board) -> Checke
     if let Ok(legs) = points::legs(&setup.points) {
         mode_findings(setup, &legs, &board.modes_hz, &mut findings);
         down_leg_findings(setup, &legs, &mut findings);
+        turn_zero_findings(setup, &legs, &mut findings);
     }
     base_findings(setup, board, &mut findings);
     sensor_findings(board, &mut findings);
@@ -861,6 +868,37 @@ fn down_leg_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
             whole(numbers.start_rpm)
         ),
     ));
+}
+
+/// **No zero at the top's turn** (`top_turn_zero=no`): the motor runs from the up leg straight
+/// into the down leg, whose thrust then rests on the zero before the up leg. A warning, as the
+/// turn's zero is what catches a mount that moved in the up leg -- the first baseline's caught one
+/// that had shifted 1.68 g; a note in a baseline, whose thrust is the motor's alone. Nothing with
+/// no down leg, where there is no turn to run on from: the leg comes down to the zero after.
+fn turn_zero_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
+    // Two guard clauses: a zero at the turn, or no down leg, and there is nothing to say.
+    if setup.top_turn_zero || legs.down.is_empty() {
+        return;
+    }
+    let words = "no zero at the top's turn: the motor runs from the up leg straight into the down \
+                 leg, so the down leg's thrust rests on the zero before the up leg, and the zero \
+                 line on two zeros a whole sweep apart";
+    match setup.kind {
+        Kind::Propeller => findings.push(warning(
+            "no_turn_zero",
+            format!(
+                "{words}: a mount that settles or a cell that drifts in the sweep is spread over \
+                 all of it; top_turn_zero=yes stops for a zero at the turn"
+            ),
+        )),
+        Kind::Baseline => findings.push(note(
+            "no_turn_zero",
+            format!(
+                "{words}, which in a baseline is the motor's alone; the analyzer warns where the \
+                 zeros either side are more than 0.1 g apart"
+            ),
+        )),
+    }
 }
 
 /// **A base whose conditions differ from today's**: each condition a warning of its own, so that

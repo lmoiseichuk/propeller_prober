@@ -3,7 +3,8 @@
 //! **The three rules that end an up leg early**, without stopping the motor (protocol.md, "The
 //! range rule"): a dwell in progress finishes, a ramp stops, the last point dwelled becomes the
 //! sweep's top and the down leg goes on from it, after the normal turn's coast and zero, which
-//! the zero line needs.
+//! the zero line needs -- unless the setup asks for no zero at the turn (`top_turn_zero=no`),
+//! when the down leg goes on from it straight away.
 //!
 //! | Rule | Turns the up leg when | Flag; event |
 //! |---|---|---|

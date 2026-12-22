@@ -47,8 +47,8 @@
 //!               "material": "PLA", "layer_strength_mpa": null, "density_g_cm3": null,
 //!               "weighed_mass_g": 3.021, "strength_limit_rpm": 14853.07},
 //! "sweep": {"start_rpm": 3000, "top_rpm": 14000, "step_up_rpm": 1000, "step_down_rpm": 1000,
-//!           "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 1, "speed_cap_rpm": 14420,
-//!           "points_from": null},
+//!           "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 1, "top_turn_zero": "yes",
+//!           "speed_cap_rpm": 14420, "points_from": null},
 //! "base": null,
 //! "progress": {"silence_kept": "yes", "silence_after_kept": "no", "sweeps_done": 0, "sweep": 1,
 //!              "attempt": 1, "recordings": 1},
@@ -1280,6 +1280,7 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
                 entry("down_offset_rpm", decimal(points.down_offset_rpm)),
                 entry("dwell_s", integer(setup.dwell_s)),
                 entry("sweeps", integer(setup.sweeps)),
+                entry("top_turn_zero", yes_or_no(setup.top_turn_zero)),
                 entry("speed_cap_rpm", decimal(Some(members.speed_cap_rpm))),
                 entry("points_from", optional_text(&setup.points_from)),
             ]),
@@ -1529,14 +1530,15 @@ fn read_in_range(
 /// **An experiment's members read back** from its config.json's top-level object; why not, as a
 /// sentence naming the member.
 ///
-/// Every member [`experiment_members`] writes must be there with its type, but three a file
+/// Every member [`experiment_members`] writes must be there with its type, but those a file
 /// written before them lacks; the device's keys and any member another tool added are passed
 /// over. Each read answers a `Result`, and `?` after it hands an `Err` straight back to the
 /// caller, so the first member that is wrong is the one the sentence names.
 pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, String> {
     let kind = read_word(top, "", "kind", Kind::from_word, "propeller or baseline")?;
     // **The members that may be missing**, each read as a file written before it was: `direction`
-    // here, `progress.silence_after_kept` and `room_noise` below. One there must hold what
+    // here, `supply.voltage_mv`, `sweep.top_turn_zero`, `progress.silence_after_kept` and
+    // `room_noise` below. One there must hold what
     // `experiment_members` writes. A file written before the spin direction was a setting turned
     // the ESC's own way, so it reads as `normal`.
     let direction = match member(top, "direction") {
@@ -1625,6 +1627,12 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
     };
     let dwell_s = read_in_range(sweep_members, place, "dwell_s", DWELL_S)?;
     let sweeps = read_in_range(sweep_members, place, "sweeps", SWEEPS)?;
+    // A file written before the zero at the turn was a choice zeroed at every turn, so it reads
+    // as yes; one there must be yes or no.
+    let top_turn_zero = match member(sweep_members, "top_turn_zero") {
+        None => true,
+        Some(_) => read_yes_or_no(sweep_members, place, "top_turn_zero")?,
+    };
     let speed_cap_rpm = read_f32(sweep_members, place, "speed_cap_rpm")?;
     let points_from = read_optional_text(sweep_members, place, "points_from")?;
     let base = read_optional_text(top, "", "base")?;
@@ -1705,6 +1713,7 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
             points,
             dwell_s,
             sweeps,
+            top_turn_zero,
             base,
             points_from,
             dry_run,

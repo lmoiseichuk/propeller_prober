@@ -30,20 +30,23 @@ fn a_baseline() -> Setup {
     draft::new(Kind::Baseline, 10, None)
 }
 
-/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order, then `dry_run`, `kind`
-/// and `direction`.
+/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order -- the sweep's,
+/// `top_turn_zero` last among them -- then `dry_run`, `kind` and `direction`.
 #[test]
 fn settable_is_protocols_fields_then_dry_run_kind_and_direction() {
-    assert_eq!(SETTABLE.len(), 22);
+    assert_eq!(SETTABLE.len(), 23);
     assert_eq!(SETTABLE[0], "start_rpm");
-    assert_eq!(SETTABLE[8], "copy_points");
-    assert_eq!(SETTABLE[19], "dry_run");
-    assert_eq!(SETTABLE[20], "kind");
-    assert_eq!(SETTABLE[21], "direction");
+    assert_eq!(SETTABLE[6], "sweeps");
+    assert_eq!(SETTABLE[7], "top_turn_zero");
+    assert_eq!(SETTABLE[9], "copy_points");
+    assert_eq!(SETTABLE[20], "dry_run");
+    assert_eq!(SETTABLE[21], "kind");
+    assert_eq!(SETTABLE[22], "direction");
 }
 
 /// **A new draft without a last setup**: the dwell from the parameter, protocol.md's example's
-/// points with the offset left to the step, one sweep, PLA, no base, not a dry run.
+/// points with the offset left to the step, one sweep with a zero at its turn, PLA, no base, not a
+/// dry run.
 #[test]
 fn a_new_draft_without_a_last_setup_starts_from_the_defaults() {
     let propeller = draft::new(Kind::Propeller, 12, None);
@@ -52,6 +55,7 @@ fn a_new_draft_without_a_last_setup_starts_from_the_defaults() {
     assert!(draft::is_name(&propeller.name));
     assert_eq!(propeller.dwell_s, 12);
     assert_eq!(propeller.sweeps, 1);
+    assert!(propeller.top_turn_zero);
     assert_eq!(
         propeller.points,
         PointNumbers {
@@ -72,14 +76,16 @@ fn a_new_draft_without_a_last_setup_starts_from_the_defaults() {
 
     let baseline = a_baseline();
     assert_eq!(baseline.kind, Kind::Baseline);
+    assert!(baseline.top_turn_zero);
     assert_eq!(baseline.name, "baseline");
     assert_eq!(baseline.propeller.material, "");
     assert_eq!(baseline.propeller.id, "");
 }
 
-/// **A new draft from the last setup**: its points, sweeps, base, name, propeller and dry run
-/// carried; the dwell from the parameter; its description and typed room temperature, its own,
-/// left behind.
+/// **A new draft from the last setup**: its points, sweeps, zero at the turn, base, name,
+/// propeller and dry run carried; the dwell from the parameter; its description and typed room
+/// temperature, its own, left behind. The zero at the turn goes with the sweep to a draft of the
+/// other kind too, where the check then speaks of it.
 #[test]
 fn a_new_draft_takes_the_last_setup_but_its_own_words() {
     let last = Setup {
@@ -87,6 +93,7 @@ fn a_new_draft_takes_the_last_setup_but_its_own_words() {
         room_temperature_c: Some(21.5),
         dwell_s: 20,
         sweeps: 3,
+        top_turn_zero: false,
         base: Some("2026-12-06_1510_motor".to_string()),
         points_from: Some("2026-12-06_1510_motor".to_string()),
         dry_run: true,
@@ -98,11 +105,13 @@ fn a_new_draft_takes_the_last_setup_but_its_own_words() {
     assert_eq!(next.room_temperature_c, None);
     assert_eq!(next.points, last.points);
     assert_eq!(next.sweeps, 3);
+    assert!(!next.top_turn_zero);
     assert_eq!(next.base, last.base);
     assert_eq!(next.points_from, last.points_from);
     assert!(next.dry_run);
     assert_eq!(next.name, "p08a");
     assert_eq!(next.propeller, last.propeller);
+    assert!(!draft::new(Kind::Baseline, 15, Some(&last)).top_turn_zero);
 }
 
 /// **A baseline has no propeller**: a baseline drafted after a propeller keeps the points but
@@ -395,6 +404,39 @@ fn a_propeller_field_is_refused_in_a_baseline_but_may_be_cleared() {
     assert!(draft::set(&mut baseline, &[("top_rpm", "20000")]).is_ok());
 }
 
+/// **`top_turn_zero` is yes or no**, shown as it is set: a zero at the top's turn, or the motor
+/// running on into the down leg. A baseline takes either, as its motor turns all the same.
+#[test]
+fn top_turn_zero_is_yes_or_no() {
+    let without = set_one("top_turn_zero", "no").unwrap();
+    assert!(!without.top_turn_zero);
+    assert_eq!(
+        draft::value(&without, "top_turn_zero"),
+        Some("no".to_string())
+    );
+    let with = set_one("top_turn_zero", "yes").unwrap();
+    assert!(with.top_turn_zero);
+    assert_eq!(
+        draft::value(&with, "top_turn_zero"),
+        Some("yes".to_string())
+    );
+    for typed in ["true", "1", "off", "", "-"] {
+        match set_one("top_turn_zero", typed) {
+            Err(refusal) => {
+                assert_eq!(refusal.code, "bad_argument");
+                assert_eq!(
+                    refusal.text,
+                    format!("top_turn_zero takes yes or no, not {typed}")
+                );
+            }
+            Ok(_) => panic!("{typed} taken"),
+        }
+    }
+    let mut baseline = a_baseline();
+    assert!(draft::set(&mut baseline, &[("top_turn_zero", "no")]).is_ok());
+    assert!(!baseline.top_turn_zero);
+}
+
 /// **`dry_run` is yes or no**: a rehearsal in which the motor never turns, or a real run.
 #[test]
 fn dry_run_is_yes_or_no() {
@@ -517,6 +559,7 @@ fn show_lists_kind_every_field_and_points_from() {
         "item draft down_offset_rpm=500",
         "item draft dwell_s=10",
         "item draft sweeps=1",
+        "item draft top_turn_zero=yes",
         "item draft base=-",
         "item draft name=p08a",
         "item draft room_temperature_c=-",
@@ -550,6 +593,7 @@ fn every_value_shown_is_taken_back_unchanged() {
             ("layer_strength_mpa", "20"),
             ("density_g_cm3", "1.27"),
             ("dry_run", "yes"),
+            ("top_turn_zero", "no"),
             ("description", "a description with spaces, and commas"),
         ],
     )
@@ -615,7 +659,7 @@ fn draft_keeps_its_signatures() {
     use experiment::draft::{self, SetOutcome};
     use experiment::strength::Material;
     use experiment::{Kind, PointNumbers, Propeller, Refusal, Setup};
-    let _: [&str; 22] = draft::SETTABLE;
+    let _: [&str; 23] = draft::SETTABLE;
     let _: std::ops::RangeInclusive<u32> = draft::DWELL_S;
     let _: std::ops::RangeInclusive<u32> = draft::SWEEPS;
     let _: usize = draft::NAME_LONGEST;

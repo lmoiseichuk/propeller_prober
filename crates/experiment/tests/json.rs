@@ -958,6 +958,50 @@ fn the_direction_is_read_back_and_a_file_without_one_is_normal() {
     assert!(refused.contains("direction"), "{refused}");
 }
 
+/// **The zero at the top's turn is written in the sweep and read back**, `"top_turn_zero":
+/// "yes"` or `"no"`; a config.json from before it was a choice, which zeroed at every turn, has
+/// none and reads as yes; a word that is neither is refused, naming the member.
+#[test]
+fn the_zero_at_the_turn_is_read_back_and_a_file_without_one_has_it() {
+    for (zero, word) in [(true, "yes"), (false, "no")] {
+        let mut members = the_examples_members(false);
+        members.setup.top_turn_zero = zero;
+        let text = the_experiments_file(&members);
+        assert!(
+            text.contains(&format!("\"top_turn_zero\": \"{word}\"")),
+            "{text}"
+        );
+        assert_eq!(json::read_experiment(&object(&text)), Ok(members.clone()));
+    }
+
+    let older = changed(|top| {
+        let sweep = inside(top, "sweep");
+        let index = match json::position(sweep, "top_turn_zero") {
+            Some(index) => index,
+            None => panic!("no top_turn_zero"),
+        };
+        sweep.remove(index);
+    });
+    match older {
+        Ok(read) => assert!(read.setup.top_turn_zero),
+        Err(why) => panic!("{why}"),
+    }
+
+    for odd in [
+        Json::Text("maybe".to_string()),
+        Json::Bool(false),
+        Json::Null,
+    ] {
+        let refused = changed(|top| {
+            json::upsert(inside(top, "sweep"), "top_turn_zero", odd, None);
+        });
+        match refused {
+            Err(why) => assert!(why.contains("sweep.top_turn_zero"), "{why}"),
+            Ok(_) => panic!("an odd top_turn_zero was read"),
+        }
+    }
+}
+
 /// **A dry run's config.json says so**, `"dry_run": "yes"`, so that its folder is never taken
 /// for data.
 #[test]
@@ -983,8 +1027,8 @@ fn the_numbers_are_written_as_they_were_set() {
     assert_eq!(
         json::compact(&Json::Object(sweep)),
         "{\"start_rpm\": 3000, \"top_rpm\": 14000, \"step_up_rpm\": 1000, \"step_down_rpm\": \
-         1000, \"down_offset_rpm\": 500, \"dwell_s\": 10, \"sweeps\": 1, \"speed_cap_rpm\": \
-         14420, \"points_from\": null}"
+         1000, \"down_offset_rpm\": 500, \"dwell_s\": 10, \"sweeps\": 1, \"top_turn_zero\": \
+         \"yes\", \"speed_cap_rpm\": 14420, \"points_from\": null}"
     );
     let propeller = match json::member(&members, "propeller") {
         Some(value) => json::compact(value),

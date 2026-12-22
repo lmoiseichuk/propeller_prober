@@ -43,6 +43,7 @@ const FIELD_HELP = {
   down_offset_rpm: "Where the down leg begins below the top: empty for one down step, 0 to measure the top again; half a step puts the down points between the up ones. Optional.",
   dwell_s: "How long each point records once the speed has settled, in seconds: 5 to 30.",
   sweeps: "How many times the whole sweep, up and down, runs: more sweeps show how repeatable each point is.",
+  top_turn_zero: "Ticked, the default: at the top the motor comes down to the start, stops, and the load cell is zeroed before the down leg, so a mount that moved in the up leg is caught. Cleared: the motor runs straight on from the top into the down leg, quicker and with no stop from speed, but the down leg's thrust then rests on the zero before the up leg, and the check warns of it, or notes it in a baseline.",
   room_temperature_c: "Typed only while the room's sensor, the SHT45, does not answer: otherwise the board takes its reading at Start.",
 };
 const KINDS = {
@@ -268,11 +269,26 @@ export function startHeldBecause(state) {
   return null;
 }
 
+/** What the sweep does at its top, in words, when it has no zero there (`top_turn_zero=no`);
+ *  nothing with one, the default, from a board whose draft has no such field, or when the check
+ *  counts no down point: with no down leg to run on into, the up leg comes down to the zero
+ *  after as it would with the zero. */
+export function turnWords(draftLine, checkLine) {
+  if (shown(draftLine, "top_turn_zero") !== "no" || shown(checkLine, "down_points") === "0") {
+    return "";
+  }
+  return "At the top the motor runs straight on into the down leg: no zero at the turn.";
+}
+
 /** The confirmation's words: what starts, its plan, and what to do first. */
 export function startSummary(draftLine, checkLine, warnings) {
   const rehearsal = shown(draftLine, "dry_run") === "yes";
   const kind = shown(draftLine, "kind") === "baseline" ? "a baseline" : "an experiment";
   const parts = [`Start ${kind}, ${shown(draftLine, "name")}?`, planWords(checkLine, shown(draftLine, "sweeps"), rehearsal)];
+  const turn = turnWords(draftLine, checkLine);
+  if (turn !== "") {
+    parts.push(turn);
+  }
   if (!rehearsal) {
     parts.push(`The motor turns up to ${groupDigits(shown(draftLine, "top_rpm"))} RPM: the cage closed, eye protection on, nobody in the rotor's plane.`);
   }

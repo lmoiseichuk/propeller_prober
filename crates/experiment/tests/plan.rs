@@ -161,6 +161,75 @@ fn a_legs_end_comes_down_to_the_start_at_the_down_ramp() {
     );
 }
 
+/// **No zero at the turn** (`top_turn_zero=no`): the example's turn costs nothing of its own,
+/// and its down leg's first ramp comes from the top, 14,000 down to 13,500 RPM at 1,000 RPM/s,
+/// instead of from rest. Worked by hand against the example's table above: the turn's 11 s down
+/// to the start, its 8 s and its coast from 3,000 RPM go, and so does the down leg's 6.75 s
+/// climb from rest, while 0.5 s of ramp down comes in -- 25.25 s and one coast fewer, 405.1 s.
+/// The WAV files are the same, a zero recording nothing; the telemetry follows the duration.
+#[test]
+fn with_no_zero_at_the_turn_the_plan_counts_no_turn() {
+    let with = plan::plan(
+        &fixtures::the_100_mm_example(),
+        &fixtures::calibrated(),
+        true,
+    )
+    .unwrap();
+    let mut setup = fixtures::the_100_mm_example();
+    setup.top_turn_zero = false;
+    let without = plan::plan(&setup, &fixtures::calibrated(), true).unwrap();
+    let coast_seconds = 0.33 * 30.0f64.log2();
+    let by_hand_seconds = 10.0
+        + 1.5
+        + 8.0
+        + 187.0
+        + (0.5 + 10.0 * 1.0 + 11.0 * 5.0 + 11.0 * 10.0)
+        + (0.5 + 8.0)
+        + coast_seconds
+        + 3.0
+        + 10.0;
+    assert!(
+        (without.duration_s as f64 - by_hand_seconds).abs() < 0.001,
+        "{} s against {by_hand_seconds} s worked by hand",
+        without.duration_s
+    );
+    let saved = with.duration_s as f64 - without.duration_s as f64;
+    assert!((saved - (25.25 + coast_seconds)).abs() < 0.001, "{saved}");
+    assert_eq!(
+        (without.up_points, without.down_points),
+        (with.up_points, with.down_points)
+    );
+    assert_eq!(without.wav_bytes, with.wav_bytes);
+    assert_eq!(
+        without.telemetry_bytes,
+        (by_hand_seconds * 2000.0).round() as u64
+    );
+    assert!(without.bytes() < with.bytes());
+}
+
+/// **A sweep whose down leg has no point has no turn**, whatever `top_turn_zero` says: the up leg
+/// comes down to the zero after, its one zero, so the plan is the same either way -- the up leg,
+/// its end from the top to the start, and that zero.
+#[test]
+fn a_sweep_with_no_down_leg_plans_one_zero_either_way() {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.points.top_rpm = 3000.0;
+    let with = plan::plan(&setup, &fixtures::calibrated(), true).unwrap();
+    assert_eq!((with.up_points, with.down_points), (1, 0));
+    setup.top_turn_zero = false;
+    let without = plan::plan(&setup, &fixtures::calibrated(), true).unwrap();
+    assert_eq!(with, without);
+    // By hand: the silence 10, the arming 1.5, the zero before 8; up, 3,000 ÷ 2,000 = 1.5 s of
+    // ramp, a settle and a dwell, 16.5 s; the top is the start, so the zero after is 8 and a
+    // coast from 3,000; the silence after 13.
+    let by_hand_seconds = 10.0 + 1.5 + 8.0 + 16.5 + 8.0 + 0.33 * 30.0f64.log2() + 13.0;
+    assert!(
+        (with.duration_s as f64 - by_hand_seconds).abs() < 0.001,
+        "{} s against {by_hand_seconds} s worked by hand",
+        with.duration_s
+    );
+}
+
 /// **With telemetry at 2 kB/s**: 432.0 s add 863,977 bytes, and the example comes to
 /// 112,675,177 bytes, 112.7 MB.
 #[test]

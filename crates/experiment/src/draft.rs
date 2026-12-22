@@ -7,7 +7,8 @@
 //! or none**, as the parameters' `set` is: one field out of range and nothing changes.
 //!
 //! The fields and their ranges (protocol.md, "Commands" and "Steps"): the sweep's five numbers,
-//! `dwell_s` 5 to 30 s, `sweeps` 1 to 10; `name`, 1 to 40 letters, digits, `-` and `_`; a
+//! `dwell_s` 5 to 30 s, `sweeps` 1 to 10, `top_turn_zero=yes|no`, whether the motor stops for a
+//! zero at the top's turn, yes unless set; `name`, 1 to 40 letters, digits, `-` and `_`; a
 //! `description` in printable ASCII that fits a client's 200-byte line; `room_temperature_c`;
 //! the propeller's `propeller`, `diameter_mm`, `blades`, `mass_g`, `material`,
 //! `layer_strength_mpa` and `density_g_cm3`; `base`, and `copy_points=yes`, which puts the
@@ -43,7 +44,7 @@ use crate::types::{Direction, Kind, PointNumbers, Propeller, Refusal, Setup};
 
 /// **Every field `experiment set` takes**, in protocol.md's order, then `dry_run`, `kind` and
 /// `direction`.
-pub const SETTABLE: [&str; 22] = [
+pub const SETTABLE: [&str; 23] = [
     "start_rpm",
     "top_rpm",
     "step_up_rpm",
@@ -51,6 +52,7 @@ pub const SETTABLE: [&str; 22] = [
     "down_offset_rpm",
     "dwell_s",
     "sweeps",
+    "top_turn_zero",
     "base",
     "copy_points",
     "name",
@@ -146,10 +148,12 @@ pub struct SetOutcome {
 /// **A new draft** of `kind`: the dwell from the parameter `dwell_s`, the rest from the last
 /// setup when there is one (the newest folder's config.json), else the defaults.
 ///
-/// From the last setup come the points, the sweeps, the base and the points copied, the dry run,
-/// and -- for the same kind -- the name and the propeller; its description and its typed room
-/// temperature are its own and stay with it. A baseline has no propeller, and a draft of the
-/// other kind starts from that kind's defaults for its name and its propeller.
+/// From the last setup come the points, the sweeps, the zero at the top's turn, the base and the
+/// points copied, the dry run, and -- for the same kind -- the name and the propeller; its
+/// description and its typed room temperature are its own and stay with it. A baseline has no
+/// propeller, and a draft of the other kind starts from that kind's defaults for its name and its
+/// propeller. The zero at the turn goes with the sweep whatever the kind: a propeller's draft
+/// that carries a baseline's no is warned of by the check (`no_turn_zero`).
 pub fn new(kind: Kind, dwell_s: u32, last: Option<&Setup>) -> Setup {
     let mut setup = match last {
         // `clone` makes a copy the new draft owns, as `last` is only lent to this function.
@@ -164,6 +168,9 @@ pub fn new(kind: Kind, dwell_s: u32, last: Option<&Setup>) -> Setup {
             points: DEFAULT_POINTS,
             dwell_s,
             sweeps: *SWEEPS.start(),
+            // A zero at the turn unless the operator says otherwise: it catches a mount that
+            // moved in the up leg before the down leg is measured against it.
+            top_turn_zero: true,
             base: None,
             points_from: None,
             dry_run: false,
@@ -236,6 +243,7 @@ pub fn value(setup: &Setup, field: &str) -> Option<String> {
         "down_offset_rpm" => optional_number(points.down_offset_rpm),
         "dwell_s" => setup.dwell_s.to_string(),
         "sweeps" => setup.sweeps.to_string(),
+        "top_turn_zero" => yes_no(setup.top_turn_zero),
         "base" => optional_text(&setup.base),
         "name" => text_or_none(&setup.name),
         "room_temperature_c" => optional_number(setup.room_temperature_c),
@@ -387,6 +395,10 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
         },
         "sweeps" => match whole(field, text, &SWEEPS) {
             Ok(sweeps) => draft.sweeps = sweeps,
+            Err(refusal) => return Err(refusal),
+        },
+        "top_turn_zero" => match yes_or_no(field, text) {
+            Ok(zero) => draft.top_turn_zero = zero,
             Err(refusal) => return Err(refusal),
         },
         "base" => match experiment_id(field, text) {

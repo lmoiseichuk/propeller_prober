@@ -1332,6 +1332,54 @@ fn a_down_leg_without_a_point_is_noted() {
     assert_eq!(checked.warnings(), 0);
 }
 
+/// **No zero at the top's turn** (`top_turn_zero=no`): a warning on a propeller's run, whose
+/// down leg's thrust then rests on the zero before the up leg; a note on a baseline, under the
+/// same code; nothing with a zero at the turn, nor with no down leg to run on into. A warning
+/// lets Start go: it is counted, never a refusal.
+#[test]
+fn no_zero_at_the_turn_is_warned_and_noted_in_a_baseline() {
+    let without = the_example_with(&[("top_turn_zero", "no")]);
+    let checked = check_on(&without, &a_good_bench());
+    assert_eq!(found(&checked), vec![(Level::Warning, "no_turn_zero")]);
+    assert_eq!(checked.warnings(), 1);
+    assert_eq!(checked.refusals(), 0);
+    assert_eq!(checked.start_refusal(), None);
+    assert_eq!(
+        text_of(&checked, "no_turn_zero"),
+        "no zero at the top's turn: the motor runs from the up leg straight into the down leg, so \
+         the down leg's thrust rests on the zero before the up leg, and the zero line on two zeros \
+         a whole sweep apart: a mount that settles or a cell that drifts in the sweep is spread \
+         over all of it; top_turn_zero=yes stops for a zero at the turn"
+    );
+    // A dry run of a propeller is warned the same: the cell it reads is real.
+    let dry = the_example_with(&[("top_turn_zero", "no"), ("dry_run", "yes")]);
+    assert!(found(&check_on(&dry, &a_good_bench())).contains(&(Level::Warning, "no_turn_zero")));
+
+    let mut baseline = a_baseline();
+    draft::set(&mut baseline, &[("top_turn_zero", "no")]).unwrap();
+    let checked = check_on(&baseline, &a_bare_bench());
+    assert_eq!(found(&checked), vec![(Level::Note, "no_turn_zero")]);
+    assert_eq!(checked.warnings(), 0);
+    assert_eq!(
+        text_of(&checked, "no_turn_zero"),
+        "no zero at the top's turn: the motor runs from the up leg straight into the down leg, so \
+         the down leg's thrust rests on the zero before the up leg, and the zero line on two zeros \
+         a whole sweep apart, which in a baseline is the motor's alone; the analyzer warns where \
+         the zeros either side are more than 0.1 g apart"
+    );
+
+    // No down leg: no turn to run on from, nothing said of it.
+    let one_speed = the_example_with(&[
+        ("start_rpm", "8000"),
+        ("top_rpm", "8000"),
+        ("top_turn_zero", "no"),
+    ]);
+    assert_eq!(
+        found(&check_on(&one_speed, &a_good_bench())),
+        vec![(Level::Note, "no_down_points")]
+    );
+}
+
 /// **A material named but its numbers not both typed**: the limit is PLA's, a note.
 #[test]
 fn a_material_without_its_numbers_is_noted() {

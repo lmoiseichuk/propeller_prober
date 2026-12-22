@@ -222,7 +222,7 @@ empty (`idle`, every value `None`). Fields, the line's keys in its order:
 |---|---|
 | `PointNumbers` | `start_rpm`, `top_rpm`, `step_up_rpm`, `step_down_rpm` (`f32`), `down_offset_rpm: Option<f32>` (`None`: the down step) |
 | `Propeller` | `id: String` (`propeller=`), `diameter_mm: Option<f32>`, `blades: Option<u32>`, `mass_g: Option<f32>`, `material: String`, `layer_strength_mpa: Option<f32>`, `density_g_cm3: Option<f32>` |
-| `Setup` | `kind`, `direction: Direction`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool` |
+| `Setup` | `kind`, `direction: Direction`, `name`, `description`, `room_temperature_c: Option<f32>`, `propeller`, `points: PointNumbers`, `dwell_s: u32`, `sweeps: u32`, `top_turn_zero: bool`, `base: Option<String>`, `points_from: Option<String>`, `dry_run: bool` |
 | `Microphone` | `position`, `offset_db: f32`: a position recorded and its swap-test offset |
 | `RunParameters` | the parameters' own names: `pole_pairs: Option<u32>`, `shunt_milliohm`, `throttle_margin`, `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms: u32`, `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` (`Option<f32>`), `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w`, `charger_current_ma: u32`, `telemetry_period_ms: u32`, `kv`, `microphones: Vec<Microphone>`, `watch_thrust_percent`, `watch_power_percent`, `watch_power_floor_w`, `watch_sound_db`, `watch_sound_ms: u32`, `watch_speed_percent`, `watch_speed_ms: u32` |
 
@@ -332,8 +332,10 @@ Tests: the example's 111,811,200 bytes of WAV files, 25 recordings of 4,472,448 
 protocol.md's "112 MB"); its duration worked by hand from protocol.md's steps, each leg's end
 coming down to the start at `ramp_down_rpm_per_s` before its coast, 432.0 s or 7.2 minutes,
 protocol.md's "about 7 minutes"; a turn from 22,000 RPM to a 2,200 start, 19.8 s at 1,000 RPM/s;
-112.7 MB with telemetry at 2 kB/s over that duration; fewer microphones, no vibration; the 64 MB
-margin; `remaining_s` from the mean time a point has taken.
+with no zero at the turn, the example worked by hand again, 405.1 s, the WAV files the same; a
+sweep with no down leg, one zero either way; 112.7 MB with telemetry at 2 kB/s over that duration;
+fewer microphones, no vibration; the 64 MB margin; `remaining_s` from the mean time a point has
+taken.
 
 ### src/strength.rs: the printed propeller's limit (readme.md, "Printed-propeller strength")
 
@@ -351,7 +353,7 @@ Tests: PLA at 50, 75 and 100 mm: 29,706, 19,804 and 14,853 RPM, readme.md's 29,7
 
 | Item | Meaning |
 |---|---|
-| `SETTABLE: [&str; 22]` | every field `experiment set` takes, protocol.md's order, then `dry_run`, `kind` and `direction` |
+| `SETTABLE: [&str; 23]` | every field `experiment set` takes, protocol.md's order -- the sweep's, `top_turn_zero` last among them -- then `dry_run`, `kind` and `direction` |
 | `DWELL_S: RangeInclusive<u32> = 5..=30`, `SWEEPS = 1..=10`, `NAME_LONGEST = 40`, `LINE_LONGEST = 200` | the ranges |
 | `DRY_RUN_MARK: &str = "dry_"`, `fn has_dry_run_mark(&str) -> bool` | what a name may not begin with, in any case: a dry run's id carries it |
 | `struct SetOutcome { copy_points: bool }` | a `set` asked for the base's numbers: the firmware reads its config.json, then calls `copy_points` |
@@ -610,8 +612,12 @@ coming down to the run's start under the loop before its zero throttle -- the tu
 set point is above the start, the zero after from the down leg's last point, a leg ending at the
 start cut at once, a card that fails at speed coming down too, in a dwell and in a leg's
 slow-down, its heartbeat judged, its phase `turn`, End there a client's stop and a limit there
-kept in the stops; a speed refused in a leg's slow-down making the run wait -- and no stop that is
-not planned coming down first (a limit, the heartbeat, the watch's power rule, a client's End, in
+kept in the stops; a speed refused in a leg's slow-down making the run wait -- with no zero at
+the turn the top ramped straight into the down leg in the pass its dwell is analysed, nothing cut
+and nothing zeroed, each rule's turn the same, a turn before the first dwell still down to the zero
+after, the down leg held against the zero before, a stop in the down leg retried from the zero
+before, in a dry run too -- and no stop that is not planned coming down first (a limit, the
+heartbeat, the watch's power rule, a client's End, in
 a dwell and in a slow-down; the supply moved in a dry run's slow-down, speed 0 at once), with the
 whole runs' invariant that zero throttle is ordered only from a set point at the start or below,
 the watch's
@@ -700,7 +706,7 @@ and `is_word`.
 | `struct Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors: Vec<String> }` | the sensors found at Start |
 | `struct Resumption { time_us: i64, sweep: u32, attempt: u32, stops: u32, clock: Option<Clock> }` | one Retry by id: the new boot's moment, where the resumed run began as `Sequence::resumes_at` answers it -- (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run -- the stops recorded before it, the new boot's clock; a row belongs to the last resumption at or before its sweep and attempt, the silence counting as sweep 0, attempt 0, and the silence after as the sweep after the last, attempt 0; a stop to the boot its place in `stops` says |
 | `struct ExperimentMembers { id, setup, state: ConfigState, firmware, room_temperature_c, started, finished, clock: Option<Clock>, resumptions: Vec<Resumption>, supply, weighed_mass_g: Option<f64>, strength_limit_rpm, speed_cap_rpm, stops: Vec<StopRecord>, progress, sensors, microphones: Vec<Position>, room_noise: RoomNoiseRecord }` | an experiment's own members |
-| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; four members a file written before them lacks read as it was: `direction` as `normal`, `supply.voltage_mv` as none, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
+| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; five members a file written before them lacks read as it was: `direction` as `normal`, `supply.voltage_mv` as none, `sweep.top_turn_zero` as yes, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
 
 Tests: order kept, numbers kept as written, unknown members kept; the experiment's members written
 and read back, `resumptions`, `progress` and `room_noise` among them, a refused speed's stop as
@@ -829,7 +835,7 @@ Each rule is the analyzer's to work out again from the same files.
 | `FORMAT: &str = "propeller_prober results 2"`; `DWELL_COLUMNS: [&str; 15]`; `COUNTED_FLAGS: [Flag; 8]`; `LISTED_MOST: usize = 64`; `CODE_LONGEST: usize = 64`; `LONGEST_ROW: usize = 8 * 1024 + 256` | the format's name; the dwells' columns; points.csv's eight flags, protocol.md's order, which the summary counts, any other word under `other`; the most notes, and codes of stops and of warnings, kept; the longest code kept, in bytes; the longest line read, the board's longest line of 4,200 bytes with its quotes doubled in events.csv and its time, client and kind |
 | `enum Quantity { Rpm, Thrust, Power, PowerLessIdle, Current, Supply, Sound(Position), EscTemperature }`; `ALL`, `word()`, `of(&Row) -> Option<f64>` | the ten quantities of the summary's `ranges`, `rpm` ... `esc_temperature_c`, each a points.csv column |
 | `struct Facts { id, kind, name, description, dry_run: Option<bool>, state, direction, firmware, started, finished, propeller: PropellerFacts, sweep: SweepFacts, base }`; `PropellerFacts`, `SweepFacts` | what the report takes from a config.json: texts, `dry_run` (`"yes"`, `"no"` or a JSON boolean, else none), every number from its JSON text as an `f64`, the base it names as its text, never read; not `stops`, which the board writes with no bound, the summary counting the stops from events.csv |
-| `FACT_MEMBERS: [&str; 13]`; `FACTS_MOST_VALUES: usize`, 128; `fn read_facts(&str) -> Result<Facts, String>` | the top-level members `facts` reads; the most values kept of them, the board's own config.json keeping 31; a config.json's facts from its text as the board reads them, by `json::parse_members`, those members alone kept, at most that many values, or why not, the words after `config.json unreadable: ` |
+| `FACT_MEMBERS: [&str; 13]`; `FACTS_MOST_VALUES: usize`, 128; `fn read_facts(&str) -> Result<Facts, String>` | the top-level members `facts` reads; the most values kept of them, the board's own config.json keeping 32; a config.json's facts from its text as the board reads them, by `json::parse_members`, those members alone kept, at most that many values, or why not, the words after `config.json unreadable: ` |
 | `fn facts(&[(String, Json)]) -> Facts` | each member read on its own, missing or of another type none, never an error; `facts(&[])` nothing known |
 | `fn planned_dwells(&SweepFacts) -> Option<u32>` | the dwells the sweep plans, (up + down points) × sweeps, by `points::legs` from the five numbers narrowed to `f32`, as `Plan::dwells` counts them, at most a `u32`'s largest; none when the sweep cannot be read: a number missing, the sweeps not a whole number from 0, a leg past 60 points |
 | `fn duration_s(started, finished: Option<&str>) -> Option<f64>` | `finished` less `started`, each read by `files::unix_ms_from_iso_8601`, in s; none without both |
@@ -876,7 +882,7 @@ kept; each with 32 KB more within the firmware's guard on the free heap, 64 KB, 
 of these peaks sets. Measured too, as the guard does not cover it: a description a hand has made
 12 KB long, read under 52 KB and kept whole through the write.
 tests/whole_run.rs: the bench's two-sweep run with the range turn, a stop and Retry, its rows and
-its stop's line through `write`; its config.json keeping 31 values for the report.
+its stop's line through `write`; its config.json keeping 32 values for the report.
 
 ### examples/results.rs
 
@@ -919,7 +925,8 @@ is made, with its reason.
 | **A microphone silent through the silence is not recorded for the run**: no files of zeros, its columns empty, config.json's `microphones` the positions recorded; one that falls silent in a dwell or the silence after stays recorded, its file of zeros kept, with one `microphone_silent` warning | `SoundLevel::level_db` `None`; `Watch::leave_out`; `OpenWindow::microphones`; json's `microphones` |
 | **`watch_speed` at an unsettled point** against the settle's last 2 s median, as at the throttle ceiling the speed never reaches its set point | `Watch::arm(.., settled)` |
 | **The watch takes each sample by its own time**: before a dwell's window it seeds, inside it is judged, after it is no part of the dwell | `Sequence`'s dwell step |
-| **A leg turned by a rule still coasts and zeros**, as the zero line needs that zero | `Sequence` |
+| **A leg turned by a rule still coasts and zeros**, as the zero line needs that zero, unless the setup asks for no zero at the turn | `Sequence` |
+| **`top_turn_zero`, yes or no**, yes by default, in the draft and in config.json's `sweep`: with no, the up leg's end runs on into the down leg's first point under the ramp, no slow-down, no cut, no zero, its turn event saying so; the sweep keeps its zero before and its zero after; the check warns of it (`no_turn_zero`), a note in a baseline | `Setup::top_turn_zero`, `draft`, json's `sweep.top_turn_zero`, `Sequence`'s up leg's end, `plan`'s turn, check's `no_turn_zero` |
 | **The running marker**, experiments/running.txt, written at Start and removed at the end, before the firmware's report, by which the boot finds an interrupted experiment without reading every folder | `files::RUNNING_MARKER`, `Order::RemoveMarker` |
 | **`experiment show`** and its `item draft` lines, the board's draft the one copy, each value shown exactly as it reads back | `draft::show`, `draft::value` |
 | **The setup page's limits** in `ok experiment check`, after the counts: `supply_top_rpm`, `strength_limit_rpm`, `ceiling_rpm`, `range_thrust_g`, `force_thrust_g`, `range_push_g`, `force_push_g`, so that the page holds none of the rules behind them | `check::Limits`, `check::limits` |

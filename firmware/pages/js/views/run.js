@@ -49,7 +49,7 @@ const PHASES = {
   settle: "settling on the point's speed",
   dwell: "a dwell: recording",
   save: "saving the last dwell",
-  turn: "the turn: the motor coasts to a stop between the legs",
+  turn: "a leg's end: the motor comes down to the start and coasts to a stop for a zero",
 };
 const RULES = { watch_thrust: "thrust", watch_power: "power", watch_sound: "sound", watch_speed: "speed" };
 /** The status line's flags; `dry_run` is the rehearsal's mark instead. */

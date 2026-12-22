@@ -9,7 +9,8 @@ comments), then reports: unbalanced brackets; names imported but not exported; i
 declared nowhere in the file and not a browser global; ids asked with getElementById that are not
 in index.html; duplicate ids; non-ASCII characters in JavaScript; an /assets/ address in the pages
 that names no file the board serves, and the docs' pictures listed differently by build.rs and
-tools/pages.py. A rough check, not a parser: it treats every declaration as file-wide, so it misses
+tools/pages.py; a field of the setup page's help with no input in its view, or the other way about.
+A rough check, not a parser: it treats every declaration as file-wide, so it misses
 scope errors, and may report a false alarm.
 """
 import re
@@ -453,6 +454,33 @@ def check_assets(root, problems):
                 problems.append(f"{page.name}: /assets/{path} names no file the board serves")
 
 
+def check_setup_fields(root, problems):
+    """**Every field the setup page helps with has its input there**, and every input its help:
+    each key of setup.js's FIELD_HELP a `data-field` in index.html's setup view, and each
+    `data-field` there a key. The view builds a field's row from that markup alone, which the
+    pages' tests, with no page to read, never see: a tick box such as `dry_run`'s or
+    `top_turn_zero`'s could go from index.html with every one of them passing."""
+    try:
+        setup = (root / "js" / "views" / "setup.js").read_text()
+        index = (root / "index.html").read_text()
+    except OSError as error:
+        problems.append(f"the setup page's fields not checked: {error}")
+        return
+    help_found = re.search(r"^const FIELD_HELP = \{\n(.*?)^\};", setup, re.M | re.S)
+    view_found = re.search(r'<section id="view-setup".*?</section>', index, re.S)
+    if not help_found or not view_found:
+        problems.append("the setup page's fields not checked: setup.js's FIELD_HELP or index.html's setup view not found")
+        return
+    helped = re.findall(r"^  ([a-z_0-9]+): ", help_found.group(1), re.M)
+    inputs = re.findall(r'<(?:input|select|textarea)\b[^>]*\sdata-field="([^"]+)"', view_found.group(0))
+    for field in helped:
+        if field not in inputs:
+            problems.append(f"setup.js: FIELD_HELP has {field}, which index.html's setup view has no input for")
+    for field in inputs:
+        if field not in helped:
+            problems.append(f"index.html: the setup view's input {field} has no help in setup.js's FIELD_HELP")
+
+
 def main():
     root = Path(sys.argv[1])
     problems = []
@@ -520,6 +548,7 @@ def main():
             if needed not in exports[target]:
                 problems.append(f"{module} does not export {needed}")
     check_assets(root, problems)
+    check_setup_fields(root, problems)
     for problem in problems:
         print(problem)
     print(f"{len(problems)} problems")

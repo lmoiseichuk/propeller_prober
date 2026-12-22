@@ -253,10 +253,10 @@ pub const FACT_MEMBERS: [&str; 13] = [
 
 /// **The most values [`read_facts`] keeps** of [`FACT_MEMBERS`], each value counted as
 /// `json::parse` counts it, an object's and a list's own among them, and a name given twice
-/// counted each time. The board's own config.json keeps 31 -- ten texts, the propeller's ten and
-/// the sweep's ten with their objects, and the base -- so that only a hand-edited file comes near
-/// it: without the bound, one whose `propeller` held thousands of small members would build a tree
-/// some ten times its text, more internal RAM than a report may take beside the Wi-Fi.
+/// counted each time. The board's own config.json keeps 32 -- ten texts, the propeller's ten and
+/// the sweep's eleven with their objects, and the base -- so that only a hand-edited file comes
+/// near it: without the bound, one whose `propeller` held thousands of small members would build a
+/// tree some ten times its text, more internal RAM than a report may take beside the Wi-Fi.
 pub const FACTS_MOST_VALUES: usize = 128;
 
 /// **config.json's facts from its text**, as the board's report reads them: the file read by

@@ -589,7 +589,10 @@ def main():
     parser.add_argument("--into", help="save each file a `file get` sends into this folder, checked by its CRC-32")
     parser.add_argument("--mute-heartbeat-after", type=float, default=None,
                         help="bring-up: stop sending heartbeats this many seconds after connecting")
-    arguments = parser.parse_args()
+    # Intermixed: the options may come anywhere among the words, `<port> --seconds 20 probe` too.
+    # Plain parse_args() takes the commands only up to the first option before Python 3.12, and
+    # then refuses the rest as unrecognized arguments.
+    arguments = parser.parse_intermixed_args()
 
     if serial is None:
         raise SystemExit("console.py: pyserial is missing (python3 -m pip install pyserial, or the "

@@ -564,8 +564,10 @@ impl Journal {
 
     /// **The report, the run's last file** (protocol.md, "The report"; crate::report): results.json
     /// written on the card's thread, the run's summary and every dwell, dated `made`, then `event
-    /// kind=report` said there, with the words of what came of it and the least of its stack the
-    /// card's thread has had free ([`stack_kept_bytes`]). Sent through
+    /// kind=report` said there, with the words of what came of it, the least of its stack the
+    /// card's thread has had free ([`stack_kept_bytes`]) and the heap as it began ([`memory_now`]);
+    /// a report refused `busy`, its buffers no longer to be had, says `report id=<id>` writes it
+    /// later, as the run's end says a shortage it saw first (sequencer.rs). Sent through
     /// [`Journal::send`], counted, so that [`Journal::card_idle`] waits for it: the folder stays
     /// open meanwhile, and the event, said into the tap's channel, becomes events.csv's last row
     /// (sequencer.rs, `Run::close`). Never said through `to_waiting`: a slow browser must not hold
@@ -574,19 +576,21 @@ impl Journal {
     pub fn report(&mut self, id: &str, made: Option<String>, jobs: Option<&card::Jobs>) -> bool {
         let id = id.to_string();
         self.send(jobs, move |card: &mut Card| {
+            // The heap the report begins with, for its event (bringup.md, "The first baseline").
+            let memory = memory_now();
             let words = match card.mounted() {
                 false => report::not_written_text(&id, &ReportRefused { code: "no_card", text: "no card mounted".to_string() }),
                 true => {
                     let started = Instant::now();
                     match report::write(&id, made, env!("FIRMWARE_VERSION")) {
                         Ok(written) => report::written_text(&id, &written, started.elapsed().as_millis()),
-                        Err(refused) => report::not_written_text(&id, &refused),
+                        Err(refused) => report::not_written_at_the_end_text(&id, &refused),
                     }
                 }
             };
             // The least the card's thread has had free of its stack, the report's deepest path
             // now among what it has run (bringup.md, "The first baseline").
-            let text = report::with_stack_kept(&words, stack_kept_bytes());
+            let text = report::with_memory(&report::with_stack_kept(&words, stack_kept_bytes()), memory);
             lines::say!("event time_us={} kind=report text={text}", lines::now_us());
         })
     }
@@ -644,13 +648,26 @@ impl Journal {
     }
 }
 
-/// **The internal RAM free now**, in bytes, as wifi.rs's start event reads it: what a report may
-/// take (crate::report, `LEAST_FREE_HEAP_BYTES`), as the report allocates internal RAM alone, which
-/// the Wi-Fi's buffers, lwIP's and the server's come from too. Asked on the main loop, before the
-/// report's job is sent: at a run's end (sequencer.rs) and for `report` (console.rs).
-pub fn internal_free_bytes() -> usize {
-    // SAFETY: a plain query of ESP-IDF's heap.
-    unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) }
+/// **The heap now**, in bytes, as a report would begin (crate::report, `Memory`): the internal RAM
+/// free, as wifi.rs's start event reads it, the LP RAM and the TCM in it; of it, the RAM the DMA
+/// reaches, the L2 memory alone, which the report's buffers, the SD driver's and esp_hosted's come
+/// from; and the largest free piece of that, as the report's buffers each need one
+/// (`BUFFER_PIECE_BYTES`) and free RAM may lie in pieces between blocks still in use. Asked on the
+/// main loop, before the report's job is sent -- at a run's end (sequencer.rs) and for `report`
+/// (console.rs) -- on the card's thread as the job begins, for its event, and by wifi.rs's start
+/// event.
+pub fn memory_now() -> report::Memory {
+    // `MALLOC_CAP_DMA` with `MALLOC_CAP_INTERNAL`: what the report's `placement::DmaBlock`s ask
+    // for, which the P4's L2 memory alone answers.
+    let dma = sys::MALLOC_CAP_DMA | sys::MALLOC_CAP_INTERNAL;
+    // SAFETY: three plain queries of ESP-IDF's heap.
+    unsafe {
+        report::Memory {
+            free_bytes: sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
+            dma_free_bytes: sys::heap_caps_get_free_size(dma),
+            dma_largest_bytes: sys::heap_caps_get_largest_free_block(dma),
+        }
+    }
 }
 
 /// **The least of its stack the calling thread has had free since it started**, in bytes:

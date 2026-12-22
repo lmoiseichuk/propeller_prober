@@ -12,7 +12,10 @@
 //! WAV files are nearly all of a pack and do not shrink. The reply says the pack's exact length
 //! before its first byte, so a browser shows the progress and knows a pack cut short. It runs on
 //! the download thread (web.rs), the card claimed for it as for any download: one at a time, and
-//! never while a recording or an experiment holds the card.
+//! never while a recording or an experiment holds the card. **Its memory is PSRAM's**, but for the
+//! chunk the card is read into (web.rs, `crate::placement::in_psram` around [`stream`]): the list
+//! of files, which grows with every experiment packed, never comes from the internal RAM the
+//! Wi-Fi needs.
 
 use std::ffi::CStr;
 use std::fs::{self, File};

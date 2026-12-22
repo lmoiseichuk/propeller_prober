@@ -22,12 +22,14 @@
 //! the DMA as it is whenever its address and length fall on 64-byte lines
 //! (esp_driver_sdmmc/src/sdmmc_host.c, `sdmmc_host_check_buffer_alignment`, which looks at
 //! nothing else). How often that is depends on the buffer: a `String` or a `Vec` one time in
-//! sixteen, as the heap aligns to 4 bytes; every time for a buffer made to start on a line,
-//! as drivers/card.rs's `DmaPiece` is, which `file get` reads into; and FatFs's own scratch
-//! buffer for clearing a folder's new cluster, malloc()'s too, one time in sixteen, but of up
-//! to 32 KB written in one go. ESP-IDF 5.5.6 checks the memory too; drivers/card.rs gives
-//! 5.5.5 the same check, from [`dma_takes`], so that any such buffer goes through the driver's
-//! own DMA buffer instead.
+//! sixteen, as the heap aligns to 4 bytes; and FatFs's own scratch buffer for clearing a
+//! folder's new cluster, malloc()'s too, one time in sixteen, but of up to 32 KB written in one
+//! go. ESP-IDF 5.5.6 checks the memory too; drivers/card.rs gives 5.5.5 the same check, from
+//! [`dma_takes`], so that any such buffer goes through the driver's own DMA buffer instead. The
+//! firmware's own buffers for the card's bulk reads and writes -- `card test`'s, `file get`'s,
+//! the downloads' and the report's -- are asked of L2MEM, on a line (crate::placement,
+//! `DmaBlock`), and the longest of them in halves ([`longest_of`], [`smaller_piece`]); `file
+//! get`'s alone, without a piece of L2MEM, takes any internal RAM, the slow way round then.
 //!
 //! Plain arithmetic with no ESP-IDF, so crates/firmware_host compiles this file on the desktop
 //! and tests it there; drivers/card.rs checks at compile time that its ranges are ESP-IDF's.
@@ -225,4 +227,74 @@ pub fn rerouted_words(count: u32, first_address: usize) -> String {
              in {memory}: copied through the SD driver's own buffer"
         ),
     }
+}
+
+/// **The next length to ask the heap for, after `length` could not be had**: half of it, while
+/// that is at least `least`; `None` below, the search over. A buffer for the card's bulk reads and
+/// writes, `card test`'s piece and a download's chunk, works in any whole number of sectors, only
+/// more slowly in a short one, and the RAM the DMA reaches, which the Wi-Fi shares, may be free in
+/// pieces too short for the full length (crate::placement, `DmaBlock::longest`): so 32 KB is
+/// followed by 16, 8 and 4 KB, each a whole number of sectors and a whole number of the cache's
+/// lines, as the DMA takes a buffer as it is.
+pub fn smaller_piece(length: usize, least: usize) -> Option<usize> {
+    let half = length / 2;
+    // A guard clause: under the least, or no shorter at all, there is no next length.
+    if half < least || half == 0 {
+        return None;
+    }
+    Some(half)
+}
+
+/// **The longest buffer a heap gives, of `most` bytes, else half that, and so on down to `least`**
+/// ([`smaller_piece`]), with its length; `None` when not even `least` is given, or when `least` is
+/// longer than `most`, nothing then asked. `allocate` asks the heap for one length and answers the
+/// buffer, or `None` when it has no free piece for it: on the board, crate::placement's
+/// `DmaBlock::allocate`, the RAM the DMA reaches on a cache line; on the desktop, a test's own
+/// heap, which counts the asks. A failed ask costs the heap a look and nothing more, so the search
+/// asks at most four times from 32 KB to 4 KB.
+///
+/// **Generic over the buffer**, `T`: Rust compiles one copy of this function for each type it is
+/// called with, so the board's copy works on `DmaBlock` and the tests' on a plain value, from the
+/// one source. `impl FnMut(usize) -> Option<T>` takes any closure or function of that shape, one
+/// that may change what it captures (`FnMut`), as a test's counter of the asks does.
+pub fn longest_of<T>(most: usize, least: usize, mut allocate: impl FnMut(usize) -> Option<T>) -> Option<(T, usize)> {
+    // A guard clause: a search whose longest is shorter than its least, or empty, has nothing to
+    // ask for.
+    if most < least || most == 0 {
+        return None;
+    }
+    let mut length = most;
+    loop {
+        // A guard clause: the first length the heap gives ends the search.
+        if let Some(buffer) = allocate(length) {
+            return Some((buffer, length));
+        }
+        length = match smaller_piece(length, least) {
+            Some(smaller) => smaller,
+            None => return None,
+        };
+    }
+}
+
+/// **The least length worth asking for in place of the buffer held**, `held` its length, `None`
+/// with none held: a download's chunk, taken as the access point starts, may have been only as
+/// long as the heap could give then (crate::web, `CHUNK_BYTES`), and a later download asks for a
+/// longer one, keeping the one it has unless the heap gives it. With none held, `least`, the
+/// shortest that will do; with one shorter than `most`, twice its length, the next on the halving
+/// rule's ladder, no more than `most`; with one of `most` or longer, `None`, nothing to ask for.
+pub fn longer_worth_asking(held: Option<usize>, most: usize, least: usize) -> Option<usize> {
+    match held {
+        None => Some(least),
+        // A guard on the arm: the chunk is as long as it can be.
+        Some(length) if length >= most => None,
+        Some(length) => Some((length * 2).min(most)),
+    }
+}
+
+/// **The words of a refusal for want of such a buffer**, `busy` in each command's reply: `no 4 KB
+/// of DMA-capable internal RAM in one piece for the test's buffer`, `for` and the buffer's owner
+/// after it, as the report says the same of its own (crate::report). The callers add what the
+/// heap holds, in the words of the Wi-Fi's start event.
+pub fn no_piece_words(least: usize, whose: &str) -> String {
+    format!("no {} KB of DMA-capable internal RAM in one piece for {whose}", least / 1024)
 }

@@ -68,6 +68,8 @@ mod motor;
 mod pack;
 mod pages;
 mod parameters;
+// The global allocator: internal RAM, but PSRAM for one thread's work inside `in_psram`.
+mod placement;
 mod psram;
 mod readings;
 mod recorder;

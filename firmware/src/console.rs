@@ -3070,8 +3070,11 @@ fn card_status(stand: &mut Stand) {
     lines::ok("card", &format!("status mounted={mounted} total_mb={total_mb} free_mb={free_mb}"));
 }
 
-/// `card test size_mb=<n>`: n MB written and read back in 32 KB pieces; not
-/// while armed, and stopped if the ESC is armed while it runs.
+/// `card test size_mb=<n>`: n MB written and read back in 32 KB pieces, or
+/// the longest the heap gives down to 4 KB, which the reply names; not while
+/// armed, and stopped if the ESC is armed while it runs; `busy` when the RAM
+/// the DMA reaches has no 4 KB in one piece for its buffer (drivers/card.rs,
+/// `Card::test`).
 fn card_test(stand: &mut Stand, arguments: &str) {
     let size_mb = match field(arguments, "size_mb") {
         Some(text) => match text.parse::<u32>() {
@@ -3101,12 +3104,23 @@ fn card_test(stand: &mut Stand, arguments: &str) {
         match card.test(size_mb, &stop_when) {
             Ok(result) => {
                 let fields = format!(
-                    "test size_mb={size_mb} write_mb_per_s={:.2} longest_write_ms={} read_mb_per_s={:.2}",
-                    result.write_mb_per_s, result.longest_write_ms, result.read_mb_per_s
+                    "test size_mb={size_mb} piece_kb={} write_mb_per_s={:.2} longest_write_ms={} read_mb_per_s={:.2}",
+                    result.piece_bytes / 1024,
+                    result.write_mb_per_s,
+                    result.longest_write_ms,
+                    result.read_mb_per_s
                 );
                 lines::ok("card", &fields);
             }
-            Err(problem) => lines::error("card", "card_error", &problem),
+            // No buffer for the test: what the heap holds now, in the words of
+            // the report's event and the Wi-Fi's start event, so that the
+            // refusal says what was short. A pattern can match a tuple's
+            // first member by its value, `"busy"`, and bind the second.
+            Err(("busy", why)) => {
+                let memory = report::memory_words(journal::memory_now());
+                lines::error("card", "busy", &format!("{why}: {memory}; try again later"));
+            }
+            Err((code, problem)) => lines::error("card", code, &problem),
         }
     });
 }
@@ -3306,8 +3320,9 @@ fn trip(stand: &mut Stand, rest: &str) {
 /// ([`refused_in_an_experiment`]). Refused in this order: anything but `id=`,
 /// `base=` among it, `syntax`; an id that is not an experiment's,
 /// `bad_argument`; the card busy, a download from it, or less internal RAM
-/// free than a report may take, `busy`; no card mounted, `no_card`. Then the
-/// job is sent, and answers when it has written the file, or why not.
+/// free than a report may take, or too little of it that the DMA reaches for
+/// the report's buffers, `busy`; no card mounted, `no_card`. Then the job is
+/// sent, and answers when it has written the file, or why not.
 fn report_command(stand: &mut Stand, rest: &str) {
     // Exactly `id=`: a slice pattern names the one list it takes, `[("id",
     // id)]`, one pair whose key is `id`; any other field, `base=` an earlier
@@ -3339,15 +3354,10 @@ fn report_command(stand: &mut Stand, rest: &str) {
         lines::error("report", "busy", "not while a download from the card runs");
         return;
     }
-    // The report's RAM is internal RAM, which the Wi-Fi shares (report.rs,
-    // `LEAST_FREE_HEAP_BYTES`).
-    let free_bytes = journal::internal_free_bytes();
-    if free_bytes < report::LEAST_FREE_HEAP_BYTES {
-        lines::error(
-            "report",
-            "busy",
-            &format!("{} KB of internal RAM free, and a report needs {} KB: try again later", free_bytes / 1024, report::LEAST_FREE_HEAP_BYTES / 1024),
-        );
+    // The report's buffers are internal RAM that the DMA reaches, which the
+    // Wi-Fi shares (report.rs, `LEAST_FREE_HEAP_BYTES`).
+    if let Some(short) = report::short_of_memory(journal::memory_now()) {
+        lines::error("report", "busy", &report::busy_text(short));
         return;
     }
     if !stand.card.mounted {
@@ -3388,7 +3398,8 @@ impl Drop for Reporting {
 /// while results.json is written, and given back on every path; then the
 /// reply, `ok report id=<id> duration_ms=<n>` or the refusal's code and words,
 /// and the same `event kind=report` the run's end says, the card thread's
-/// stack kept in its words, to every client. The
+/// stack kept and the heap the report began with in its words, to every
+/// client. The
 /// event reaches no events.csv: `report` runs outside an experiment, so no
 /// folder is open, and a rebuilt report's times belong to no run of the
 /// experiment's.
@@ -3405,6 +3416,9 @@ fn report_on_card(card: &mut Card, id: &str, made: Option<String>) {
         lines::error("report", "busy", "a download from the card runs: report once it has ended");
         return;
     }
+    // The heap the report begins with, for its event, as the run's end says
+    // it.
+    let memory = journal::memory_now();
     let started = Instant::now();
     let outcome = report::write(id, made, env!("FIRMWARE_VERSION"));
     let duration_ms = started.elapsed().as_millis();
@@ -3413,18 +3427,18 @@ fn report_on_card(card: &mut Card, id: &str, made: Option<String>) {
     // deepest path now among what it has run (bringup.md, "The first
     // baseline"): said in the event, as the run's end says it.
     let stack_kept = journal::stack_kept_bytes();
-    match outcome {
+    let words = match outcome {
         Ok(written) => {
             lines::ok("report", &format!("id={id} duration_ms={duration_ms}"));
-            let words = report::written_text(id, &written, duration_ms);
-            lines::say!("event time_us={} kind=report text={}", lines::now_us(), report::with_stack_kept(&words, stack_kept));
+            report::written_text(id, &written, duration_ms)
         }
         Err(refused) => {
             lines::error("report", refused.code, &refused.text);
-            let words = report::not_written_text(id, &refused);
-            lines::say!("event time_us={} kind=report text={}", lines::now_us(), report::with_stack_kept(&words, stack_kept));
+            report::not_written_text(id, &refused)
         }
-    }
+    };
+    let text = report::with_memory(&report::with_stack_kept(&words, stack_kept), memory);
+    lines::say!("event time_us={} kind=report text={text}", lines::now_us());
 }
 
 /// **Whether a command waits for the experiment's end** (protocol.md,

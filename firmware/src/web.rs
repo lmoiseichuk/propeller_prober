@@ -90,10 +90,14 @@ use esp_idf_svc::sys::{self, esp};
 
 use crate::captive;
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
+use crate::drivers::dma_memory;
 use crate::files;
+use crate::journal;
 use crate::lines;
 use crate::pack;
 use crate::pages;
+use crate::placement::{self, DmaBlock};
+use crate::report;
 
 // --- sizes and limits --------------------------------------------------------------
 
@@ -186,6 +190,16 @@ const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 /// cause, README). A chunk of 1 MB in PSRAM, read by the card's DMA in one transfer, brought that
 /// board down by its watchdog twice in a minute: internal RAM, then.
 const CHUNK_BYTES: usize = 64 * 1024;
+
+/// **The shortest chunk a download runs with: 4 KB**, as `card test`'s shortest piece. The chunk
+/// is internal RAM that the DMA reaches (crate::placement, `DmaBlock`), asked of the heap when the
+/// download thread starts, as the access point comes up: the longest of 64, 32, 16, 8 and 4 KB
+/// free in one piece, so that a heap with no 64 KB in one piece then gives slower downloads, never
+/// an end of the program, as a `Vec` std's allocator could not have would. A chunk shorter than
+/// 64 KB is asked again at each download for a longer one, kept until the heap gives it
+/// ([`longer_chunk`]). Without even 4 KB, each download asks again, and is answered `503` while
+/// there is none.
+const LEAST_CHUNK_BYTES: usize = 4 * 1024;
 
 /// Fill `bytes` from a file, as far as it goes: a short read is not its end.
 pub(crate) fn read_full(file: &mut File, bytes: &mut [u8]) -> std::io::Result<usize> {
@@ -2035,18 +2049,45 @@ enum Streamed {
 }
 
 /// **The download thread**: one download at a time, each streamed in
-/// [`PIECE_BYTES`] pieces, the request then completed and the card given
-/// back.
+/// pieces of its chunk ([`CHUNK_BYTES`], or shorter, [`LEAST_CHUNK_BYTES`]),
+/// the request then completed and the card given back.
 fn serve_downloads(incoming: Receiver<Download>) {
-    // Kept for the thread's life and on a cache line, so that the card's
-    // DMA reads straight into it (drivers/card.rs, DmaPiece).
-    let mut storage = crate::drivers::card::DmaPiece::new(CHUNK_BYTES);
+    // Kept for the thread's life, internal RAM that the DMA reaches on a
+    // cache line, so that the card's DMA reads straight into it: the longest
+    // the heap gives, or none, which is `None` here rather than the end of
+    // the program (crate::placement, `DmaBlock`).
+    let mut storage = longer_chunk(None);
     for download in incoming {
-        let piece = storage.bytes();
-        let streamed = match &download.job {
-            Job::File { path, attachment } => stream(download.request, path, *attachment, piece),
-            Job::Pack(query) => stream_pack(download.request, query, piece),
-            Job::Noise { kb } => stream_noise(download.request, *kb, piece),
+        // A chunk shorter than CHUNK_BYTES, or none: a longer one asked for,
+        // as the heap may have room now, the one held kept unless it gives it.
+        storage = longer_chunk(storage);
+        // `as_mut` lends the block inside the `Option`, which keeps it for
+        // the next download.
+        let streamed = match storage.as_mut() {
+            None => {
+                let words = dma_memory::no_piece_words(LEAST_CHUNK_BYTES, "a download's buffer");
+                let memory = report::memory_words(journal::memory_now());
+                let text = format!("{words}: {memory}; try again later");
+                // SAFETY: the copy, not yet completed, and nothing sent on it.
+                unsafe { reply(download.request, c"503 Service Unavailable", &text) };
+                Streamed::Answered
+            }
+            Some(block) => {
+                let piece = block.bytes_mut();
+                match &download.job {
+                    Job::File { path, attachment } => stream(download.request, path, *attachment, piece),
+                    // **A pack's list of files in PSRAM** (crate::placement, `in_psram`): a name,
+                    // a path and an entry for every file of every experiment packed, some 200
+                    // bytes a file in all, 115 files for one baseline, with two lists of them, each
+                    // one block, would otherwise come from internal RAM: a few dozen KB for an
+                    // experiment and its base, more than the heap holds beside the Wi-Fi for a pack
+                    // of many, and a `Vec` the heap cannot give ends the program. No byte of it
+                    // reaches a DMA: the card is read into `piece` alone, made before, and every
+                    // send hands its bytes to lwIP, which copies them.
+                    Job::Pack(query) => placement::in_psram(|| stream_pack(download.request, query, piece)),
+                    Job::Noise { kb } => stream_noise(download.request, *kb, piece),
+                }
+            }
         };
         match streamed {
             Streamed::Whole | Streamed::Answered => {}
@@ -2064,6 +2105,31 @@ fn serve_downloads(incoming: Receiver<Download>) {
         // once: ESP-IDF frees it, and the server may use its session again.
         unsafe { sys::httpd_req_async_handler_complete(download.request) };
         end_download();
+    }
+}
+
+/// **The chunk for the next download**: the one held, `held`, or a longer one
+/// when the heap now has it. A chunk taken as the access point started, when
+/// the heap may have had no 64 KB in one piece, would otherwise keep every
+/// download of the boot slow after the RAM is free again. The longer one is
+/// asked for while the one held is kept (drivers/dma_memory.rs,
+/// `longer_worth_asking`): a heap that cannot give it leaves the download its
+/// chunk, and one that can has both for a moment, the old one freed as this
+/// returns -- `held`, moved into this function, is dropped at its end when the
+/// new block is answered in its place.
+fn longer_chunk(held: Option<DmaBlock>) -> Option<DmaBlock> {
+    let held_length = match &held {
+        Some(block) => Some(block.length()),
+        None => None,
+    };
+    let least = match dma_memory::longer_worth_asking(held_length, CHUNK_BYTES, LEAST_CHUNK_BYTES) {
+        Some(least) => least,
+        // A guard clause: the chunk is already CHUNK_BYTES long.
+        None => return held,
+    };
+    match DmaBlock::longest(CHUNK_BYTES, least) {
+        Some(longer) => Some(longer),
+        None => held,
     }
 }
 

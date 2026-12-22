@@ -17,7 +17,7 @@ the stable toolchain.
 | Group | Source files | Test files |
 |---|---|---|
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
-| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs, src/speed_loop.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/window.rs, tests/supply.rs, tests/speed_loop.rs |
+| B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs, src/speed_loop.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/watch_memory.rs, tests/window.rs, tests/supply.rs, tests/speed_loop.rs |
 | C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
 | D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/axes.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/axes.rs, tests/banner.rs |
 | E, the report | src/points_csv.rs, src/results.rs; examples/results.rs | tests/points_csv.rs, tests/results.rs, tests/results_memory.rs, tests/whole_run.rs |
@@ -38,8 +38,8 @@ corrected against protocol.md; its name and type stay.
 - **Every file** starts with `//! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk
   under MIT License`, then a module comment: what it is for, and the protocol.md section that
   specifies it. Tests go in tests/<module>.rs, one file per module, tests/whole_run.rs for the
-  simulated experiment, and tests/results_memory.rs, a binary of its own for its counting
-  allocator. **No dependency beyond std**, in `[dependencies]` or `[dev-dependencies]`.
+  simulated experiment, and tests/results_memory.rs and tests/watch_memory.rs, binaries of their
+  own for their counting allocators. **No dependency beyond std**, in `[dependencies]` or `[dev-dependencies]`.
 - **Style** (the owner learns Rust from this code): full words in names, a unit suffix only where
   it is protocol.md's own (`time_us`, `target_rpm`, `thrust_g`, `dwell_s`, `power_w`); an explicit
   `match` and guard clauses over combinator chains; comments that explain the Rust idiom where it
@@ -447,7 +447,7 @@ at each setting's voltage, 11.25, 20.25, 27, 33.75 and 36 W, and its two forms a
 | `leave_out(Position)` | a microphone that read only zeros through the silence out |
 | `settling(now_us)` | a settle begins: samples now seed, the last 2 s kept |
 | `arm(now_us, set_point_rpm: f32, settled: bool)` | the dwell begins; `settled` false: speed against the seed's median, as at the throttle ceiling it never reaches its set point (proposed) |
-| `disarm() -> Excursions`, `armed() -> bool` | the dwell ends; `watch_armed` |
+| `disarm() -> Excursions`, `armed() -> bool` | the dwell ends, the point's samples given back; `watch_armed` |
 | `thrust(time_us, f64)`, `power(time_us, f64)`, `sound(&SoundBlock)`, `speed(&SpeedSample)`, each `-> Option<Fired>` | the samples, seeding or watched |
 | `excursions() -> Excursions`, `nearest() -> Option<Nearest>` | the shares so far |
 | `fn stop_value(&Fired) -> String` | the stop line's value |
@@ -461,6 +461,9 @@ only one kept does; speed ±5 % and at least 150 RPM for 50 ms; power ±12 % and
 must be passed, the band the larger of the two either side of 8.3 W, and a floor of 0 leaves the
 percentage alone; seeding from the settle's last 2 s;
 thrust off in a baseline; the excursion as a share of the band, and the nearest rule.
+tests/watch_memory.rs, with an allocator that counts: two points one after the other at the
+board's rates, a propeller's 10 s and 30 s dwells and a baseline's 10 s one, held under 16 KB and
+48 KB at most while they dwell, and nothing held once each is disarmed.
 
 ### src/supply.rs (protocol.md, "The supply", "The screen", "After a stop or a reset")
 
@@ -916,9 +919,10 @@ a cut last line, and an events.csv of a thousand warning codes, a third past 64 
 are read, `read_to_end` and `read_facts`, under 14 KB for a config.json of the board's of 6 KB,
 under 28 KB for one of the 16 KB the board reads at most or for one whose stop records fill them,
 and under 24 KB for one a hand has given kept members of the most values read, some 330 bytes
-kept; each with 32 KB more within the firmware's guard on the free heap, 64 KB, which the greatest
-of these peaks sets. Measured too, as the guard does not cover it: a description a hand has made
-12 KB long, read under 52 KB and kept whole through the write.
+kept; and a description a hand has made 12 KB long, read under 52 KB and kept whole through the
+write, under 48 KB beside the damaged file's. On the board all of these are PSRAM's: the
+firmware's report keeps only its three 4 KB buffers in internal RAM, and its guard on internal RAM
+rests on those, not on these peaks (crates/firmware_host's tests/report_memory.rs).
 tests/whole_run.rs: the bench's two-sweep run with the range turn, a stop and Retry, its rows and
 its stop's line through `write`; its config.json keeping 32 values for the report.
 

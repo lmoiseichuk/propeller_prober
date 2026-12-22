@@ -110,7 +110,9 @@ use crate::channels::{self, Receiver, Sender};
 use crate::dns;
 use crate::drivers::card;
 use crate::drivers::dshot::LINE;
+use crate::journal;
 use crate::lines;
+use crate::report;
 use crate::telnet;
 use crate::web;
 
@@ -978,10 +980,12 @@ impl Radio {
             status.codes = codes;
         });
         let took_ms = started_at.elapsed().as_millis();
-        // The internal RAM left with the Wi-Fi up, in KB: the Wi-Fi's
-        // buffers, lwIP's and the server's all come from it.
-        // SAFETY: a plain query of ESP-IDF's heap.
-        let internal_free_kb = unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) } / 1024;
+        // The internal RAM left with the Wi-Fi up: the Wi-Fi's buffers,
+        // lwIP's and the server's all come from it; and the part of it the
+        // DMA reaches, with its largest piece, which esp_hosted's buffers and
+        // the card's need, and the report's (crate::report, `Memory`), said as
+        // the report's event says it, to compare the two.
+        let memory = report::memory_words(journal::memory_now());
         let power_text = match power {
             Some(quarters) => format!("{:.2} dBm ({} asked)", quarters as f32 / 4.0, self.settings.power_dbm),
             None => format!("an unknown power ({} dBm asked)", self.settings.power_dbm),
@@ -989,7 +993,7 @@ impl Radio {
         event(&format!(
             "access point {name} on channel {} at {power_text}, http://{}/, up in {took_ms} ms; \
              {placed} of esp_hosted's tasks below the DShot line; the card's thread kept {margin} bytes of its stack; \
-             {internal_free_kb} KB of internal RAM free",
+             {memory}",
             self.settings.channel, self.settings.address
         ));
         self.running = Some(running);

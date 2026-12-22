@@ -206,8 +206,8 @@ const POINTS_PER_ANSWER: usize = 40;
 
 /// **The `dwell` lines kept for `experiment points`**: a slot of this many bytes each, its first
 /// two the line's length, in one PSRAM block of [`DWELL_SLOTS`] slots -- 655,360 bytes, room for
-/// 2,048 dwells, ten sweeps of 60 points a leg with their retries, which internal RAM, about
-/// 220 KB free beside the Wi-Fi, could not spare.
+/// 2,048 dwells, ten sweeps of 60 points a leg with their retries, which internal RAM, some 70 KB
+/// free beside the Wi-Fi, could not spare.
 const DWELL_SLOT_BYTES: usize = 320;
 const DWELL_SLOTS: usize = 2048;
 
@@ -2346,8 +2346,9 @@ impl Run {
     /// interrupted; no download reads a half-written file, the card still the run's; and the
     /// folder is still open, so that the report's `event kind=report`, said on the card's thread
     /// into the tap's channel, is events.csv's last row. It is begun only with
-    /// `report::LEAST_FREE_HEAP_BYTES` of internal RAM free; with less, its event says so, and
-    /// `report id=<id>` writes it later.
+    /// `report::LEAST_FREE_HEAP_BYTES` of internal RAM free and room for its buffers in the RAM
+    /// the DMA reaches (`report::short_of_memory`); with less, its event says so, and `report
+    /// id=<id>` writes it later.
     ///
     /// **The tap is drained before the rows are asked about**: the report's event comes on the
     /// tap's channel, and [`Journal::pass`], which takes it in every pass, runs after this; a close
@@ -2385,11 +2386,10 @@ impl Run {
             ended.reported = true;
             if !journal.card_failed() {
                 let id = self.sequence.id().to_string();
-                let free_bytes = journal::internal_free_bytes();
-                if free_bytes < report::LEAST_FREE_HEAP_BYTES {
+                if let Some(short) = report::short_of_memory(journal::memory_now()) {
                     // Said here, on the main loop, into the tap's channel: one pass more takes it
                     // in, and the next writes its row before the folder closes.
-                    lines::say!("event time_us={now_us} kind=report text={}", report::short_of_memory_text(&id, free_bytes));
+                    lines::say!("event time_us={now_us} kind=report text={}", report::short_of_memory_text(&id, short));
                     return None;
                 }
                 let made = files::iso_8601(&self.facts.boot_clock, now_us);

@@ -7,8 +7,9 @@
 //! check lets through, the cache sync takes.
 
 use firmware_host::dma_memory::{
-    cache_sync_takes, dma_takes, failed_transfer_words, last_byte, place, rerouted_words, Place,
-    CACHED_EXTERNAL, FLASH, INTERNAL_DMA, LP_RAM, PSRAM, TCM, UNCACHED_INTERNAL,
+    cache_sync_takes, dma_takes, failed_transfer_words, last_byte, longer_worth_asking, longest_of,
+    no_piece_words, place, rerouted_words, smaller_piece, Place, CACHED_EXTERNAL, FLASH,
+    INTERNAL_DMA, LP_RAM, PSRAM, TCM, UNCACHED_INTERNAL,
 };
 
 /// A sector, as the card's transfers count them.
@@ -310,4 +311,171 @@ fn every_place_has_its_words() {
         assert_eq!(place(address), expected, "0x{address:08X}");
         assert!(!expected.words().is_empty());
     }
+}
+
+// --- the lengths a buffer for the card is asked for in ----------------------------------------------
+//
+// `card test`'s piece and a download's chunk are asked of the RAM the DMA reaches at their full
+// length, then at half of it, and so on down to the least (`longest_of`, which the firmware's
+// placement.rs, `DmaBlock::longest`, runs with the board's heap); a heap that cannot give even that
+// is a `busy` refusal, never the end of the program that a `Vec` std's allocator cannot have is.
+// Here the heap is the test's own: it notes every length asked of it, and gives a block of any
+// length up to its largest free piece.
+
+/// **A heap of the test's own**: its largest free piece, `largest`, and every length asked of it,
+/// in order, in `asks`.
+struct Heap {
+    largest: usize,
+    asks: Vec<usize>,
+}
+
+impl Heap {
+    fn with_largest(largest: usize) -> Heap {
+        Heap {
+            largest,
+            asks: Vec::new(),
+        }
+    }
+
+    /// **One ask**, as `DmaBlock::allocate` is one: the length noted, and a "block" -- here the
+    /// length itself -- when the largest piece holds it, `None` otherwise.
+    fn allocate(&mut self, length: usize) -> Option<usize> {
+        self.asks.push(length);
+        match length <= self.largest {
+            true => Some(length),
+            false => None,
+        }
+    }
+}
+
+/// **The search run on a heap whose largest piece is `largest`**: its answer, the block's length
+/// beside the block, and every length it asked for. The closure borrows `heap` mutably for the
+/// search, which `FnMut` allows; the borrow ends with the search, and the asks are read after.
+fn search(most: usize, least: usize, largest: usize) -> (Option<(usize, usize)>, Vec<usize>) {
+    let mut heap = Heap::with_largest(largest);
+    let found = longest_of(most, least, |length| heap.allocate(length));
+    (found, heap.asks)
+}
+
+#[test]
+fn a_heap_that_gives_nothing_is_asked_32_16_8_and_4_kb_then_the_search_gives_up() {
+    // `card test`'s piece on a heap with no 4 KB in one piece: four asks, and `None`, which the
+    // command answers `busy`.
+    let (found, asks) = search(32 * 1024, 4 * 1024, 4 * 1024 - 1);
+    assert_eq!(found, None);
+    assert_eq!(asks, vec![32_768, 16_384, 8_192, 4_096]);
+    // Each a whole number of sectors and of the cache's 64-byte lines, as the DMA takes a buffer
+    // as it is, and each dividing 32 KB, so that the test's bytes, whole 32 KB pieces, are a whole
+    // number of pieces of any of them.
+    for length in asks {
+        assert_eq!(length % SECTOR, 0, "{length}");
+        assert_eq!(length % 64, 0, "{length}");
+        assert_eq!((32 * 1024) % length, 0, "{length}");
+    }
+}
+
+#[test]
+fn the_search_ends_at_the_first_length_the_heap_gives() {
+    // The bench's case right after a boot: no 32 KB in one piece, 16 KB free in one. Two asks, and
+    // the 16 KB block, its length said beside it.
+    let (found, asks) = search(32 * 1024, 4 * 1024, 20 * 1024);
+    assert_eq!(found, Some((16_384, 16_384)));
+    assert_eq!(asks, vec![32_768, 16_384]);
+    // A heap with room for the whole piece is asked once.
+    let (found, asks) = search(32 * 1024, 4 * 1024, 100 * 1024);
+    assert_eq!(found, Some((32_768, 32_768)));
+    assert_eq!(asks, vec![32_768]);
+    // The least itself is given when it is the longest free.
+    let (found, asks) = search(32 * 1024, 4 * 1024, 4 * 1024);
+    assert_eq!(found, Some((4_096, 4_096)));
+    assert_eq!(asks, vec![32_768, 16_384, 8_192, 4_096]);
+}
+
+#[test]
+fn a_downloads_chunk_is_asked_for_from_64_kb_down_to_4_kb() {
+    let (found, asks) = search(64 * 1024, 4 * 1024, 0);
+    assert_eq!(found, None);
+    assert_eq!(asks, vec![65_536, 32_768, 16_384, 8_192, 4_096]);
+    let (found, asks) = search(64 * 1024, 4 * 1024, 40 * 1024);
+    assert_eq!(found, Some((32_768, 32_768)));
+    assert_eq!(asks, vec![65_536, 32_768]);
+}
+
+#[test]
+fn a_search_with_its_least_above_its_most_asks_nothing() {
+    // A download's chunk already 64 KB long asks for none longer (`longer_worth_asking`), and a
+    // search from 64 KB that must give at least 128 KB has no length to ask for.
+    let (found, asks) = search(64 * 1024, 128 * 1024, usize::MAX);
+    assert_eq!(found, None);
+    assert_eq!(asks, Vec::<usize>::new());
+    let (found, asks) = search(0, 0, usize::MAX);
+    assert_eq!(found, None);
+    assert_eq!(asks, Vec::<usize>::new());
+}
+
+#[test]
+fn a_buffer_of_one_length_alone_is_asked_for_once() {
+    // `file get`'s 3,072 bytes and the report's 4 KB: no shorter one will do.
+    let (found, asks) = search(3_072, 3_072, 0);
+    assert_eq!(found, None);
+    assert_eq!(asks, vec![3_072]);
+    assert_eq!(smaller_piece(4_096, 4_096), None);
+    // Under the least, or nothing left to halve: the search is over.
+    assert_eq!(smaller_piece(4_096, 4_097), None);
+    assert_eq!(smaller_piece(7_000, 4_096), None);
+    assert_eq!(smaller_piece(1, 0), None);
+    assert_eq!(smaller_piece(0, 0), None);
+    assert_eq!(smaller_piece(2, 0), Some(1));
+}
+
+#[test]
+fn a_short_chunk_asks_for_the_next_length_up_and_a_whole_one_for_none() {
+    let most = 64 * 1024;
+    let least = 4 * 1024;
+    // None held, at the access point's start or after a heap that had nothing: the least will do.
+    assert_eq!(longer_worth_asking(None, most, least), Some(4_096));
+    // A short chunk: twice its length at least, the next on the halving rule's ladder, so that a
+    // heap with no longer piece leaves it as it is.
+    assert_eq!(longer_worth_asking(Some(4_096), most, least), Some(8_192));
+    assert_eq!(longer_worth_asking(Some(16_384), most, least), Some(32_768));
+    assert_eq!(longer_worth_asking(Some(32_768), most, least), Some(65_536));
+    // The whole chunk: nothing to ask for, the heap not even looked at.
+    assert_eq!(longer_worth_asking(Some(65_536), most, least), None);
+    assert_eq!(longer_worth_asking(Some(131_072), most, least), None);
+    // Never more than the whole chunk, whatever was held.
+    assert_eq!(
+        longer_worth_asking(Some(48 * 1024), most, least),
+        Some(65_536)
+    );
+}
+
+#[test]
+fn a_short_chunk_is_replaced_only_by_a_longer_one() {
+    // The download thread's steps (the firmware's web.rs, `longer_chunk`) on the test's heap: a
+    // chunk of 16 KB held, a heap whose largest piece is 40 KB: one ask of 64 KB, one of 32 KB,
+    // which it gives. With only 20 KB in one piece, 64 and 32 KB are asked and refused, and the
+    // search stops there, the 16 KB chunk kept, never traded for another of its own length.
+    let held = 16 * 1024;
+    let least = match longer_worth_asking(Some(held), 64 * 1024, 4 * 1024) {
+        Some(least) => least,
+        None => panic!("a 16 KB chunk asks for a longer one"),
+    };
+    let (found, asks) = search(64 * 1024, least, 40 * 1024);
+    assert_eq!(found, Some((32_768, 32_768)));
+    assert_eq!(asks, vec![65_536, 32_768]);
+    let (found, asks) = search(64 * 1024, least, 20 * 1024);
+    assert_eq!(found, None);
+    assert_eq!(asks, vec![65_536, 32_768]);
+}
+
+#[test]
+fn the_refusal_says_the_least_it_needed_and_for_what() {
+    assert_eq!(
+        no_piece_words(4 * 1024, "the test's buffer"),
+        "no 4 KB of DMA-capable internal RAM in one piece for the test's buffer"
+    );
+    assert_eq!(
+        no_piece_words(4 * 1024, "a download's buffer"),
+        "no 4 KB of DMA-capable internal RAM in one piece for a download's buffer"
+    );
 }

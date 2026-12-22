@@ -69,8 +69,14 @@
 //! also hands out the LP RAM and the TCM once L2MEM is short, so a Rust
 //! `String` or `Vec` that FatFs writes from, at a run's end, can lie there:
 //! one such write of an experiment's config.json was refused, "invalid addr or
-//! null pointer", and ended its run. A [`DmaPiece`] can lie there too, and
-//! FatFs's own scratch buffer for a folder's new cluster, both malloc()'s. So
+//! null pointer", and ended its run. FatFs's own scratch buffer for a folder's
+//! new cluster can lie there too, malloc()'s. The firmware's own buffers for
+//! the card's bulk reads and writes are asked of the RAM the DMA reaches
+//! first (crate::placement, `DmaBlock`), and a command that cannot have one is
+//! refused `busy`, never ended by std's allocator, which aborts the program
+//! when `malloc` has no piece to give -- but for `file get`'s 3 KB, which then
+//! takes any internal RAM the heap gives, asked without an abort
+//! (crate::files), and may lie there too. So
 //! the host's buffer check is [`card_check_buffer`]: ESP-IDF's alignment
 //! rule, then the memory, as ESP-IDF 5.5.6 checks it; a buffer outside goes
 //! through the driver's own DMA buffer, a sector at a time. The first
@@ -102,6 +108,7 @@ use esp_idf_svc::sys::{self, EspError};
 use super::dma_memory;
 use crate::channels::{self, Sender};
 use crate::lines;
+use crate::placement::DmaBlock;
 
 // --- what the build must have --------------------------------------------------
 
@@ -251,52 +258,37 @@ pub const SLOW_WRITE: Duration = Duration::from_millis(500);
 /// A card's sector.
 const SECTOR_BYTES: usize = 512;
 
-/// The test's piece: 32 KB, as protocol.md's `card test` says; 64 sectors,
-/// within one cluster, so each is one multi-block write to the card.
+/// **The test's piece: 32 KB**, as protocol.md's `card test` says; 64
+/// sectors, within one cluster, so each is one multi-block write to the card.
+/// The size asked for is counted in whole pieces of it, whatever piece the
+/// test then runs with ([`LEAST_PIECE_BYTES`]).
 const PIECE_BYTES: usize = 32 * 1024;
+
+/// **The shortest piece the test runs with: 4 KB**, eight sectors, as the
+/// report's buffers are (crate::report). The piece is internal RAM that the
+/// DMA reaches, on a cache line (crate::placement, `DmaBlock`), and that RAM
+/// is the Wi-Fi's too, free in pieces between its blocks: right after a boot
+/// it once had no 32 KB in one piece, and std's allocator, asked for a `Vec`
+/// of it, ended the program. So the test takes the longest piece the heap
+/// gives, 32 KB, else 16, 8 or 4, says which in its `ok` line (`piece_kb`),
+/// and is refused `busy` with no 4 KB in one piece. A shorter piece means
+/// more, shorter writes for the same bytes, so a lower rate: a card that
+/// passes bring-up's 2 MB/s with one passes it with 32 KB.
+const LEAST_PIECE_BYTES: usize = 4 * 1024;
+
+// Halving 32 KB reaches 4 KB, and every length on the way divides 32 KB: the
+// test's bytes are then a whole number of pieces of whichever it runs with.
+// Checked when the firmware is compiled; `is_power_of_two` is a `const fn`,
+// which a constant's check may call.
+const _: () = assert!(
+    PIECE_BYTES.is_power_of_two() && LEAST_PIECE_BYTES.is_power_of_two() && LEAST_PIECE_BYTES <= PIECE_BYTES,
+    "the test's pieces are no longer powers of two from 4 KB to 32 KB"
+);
 
 /// The P4's cache line. A buffer whose address and length are multiples of it
 /// goes to the card by DMA as it is; any other is copied through a buffer of
 /// the driver's first.
 const CACHE_LINE_BYTES: usize = 64;
-
-/// **A piece of memory whose bytes start on a cache line**, for bulk reads
-/// and writes of the card: its DMA then takes the piece as it is, at full
-/// speed and with no buffer of ESP-IDF's between (HOST_FLAG_ALLOC_ALIGNED_BUF
-/// is the slow way round, a sector at a time). Kept for as long as the reads
-/// and writes go on, so that the DMA's last writes always land in it.
-///
-/// **malloc()'s, like any `Vec`**: in L2MEM while it has room, but a small
-/// piece, `file get`'s 3 KB, lands in the LP RAM or the TCM once L2MEM is
-/// short, and there, on its cache line, every transfer would be refused by
-/// the cache sync. [`card_check_buffer`] sends it the slow way round then,
-/// correct if not at full speed ("Buffers the DMA cannot take", above). The
-/// 32 KB and 64 KB pieces fit neither memory, and are always L2MEM's.
-pub struct DmaPiece {
-    storage: Vec<u8>,
-    start: usize,
-    length: usize,
-}
-
-impl DmaPiece {
-    /// `length` bytes, in a heap block a cache line longer: the piece starts
-    /// at the first cache-line boundary in it. `align_offset` says how far
-    /// that is; it may answer usize::MAX ("cannot tell"), which here only
-    /// costs speed, so the piece then starts at 0.
-    pub fn new(length: usize) -> DmaPiece {
-        let storage = vec![0u8; length + CACHE_LINE_BYTES];
-        let start = match storage.as_ptr().align_offset(CACHE_LINE_BYTES) {
-            offset if offset < CACHE_LINE_BYTES => offset,
-            _ => 0,
-        };
-        DmaPiece { storage, start, length }
-    }
-
-    /// The piece's bytes.
-    pub fn bytes(&mut self) -> &mut [u8] {
-        &mut self.storage[self.start..self.start + self.length]
-    }
-}
 
 /// The largest test: under FAT32's 4 GB for one file.
 pub const LARGEST_TEST_MB: u32 = 4_000;
@@ -369,12 +361,20 @@ pub struct Timing {
 /// for rounded up to whole 32 KB pieces.
 #[derive(Clone, Copy, Debug)]
 pub struct TestResult {
+    /// The piece the file was written and read in: 32 KB, or 16, 8 or 4 when
+    /// the heap had no longer one to give ([`LEAST_PIECE_BYTES`]).
+    pub piece_bytes: usize,
     /// Megabytes a second, the file's sync included.
     pub write_mb_per_s: f64,
-    /// The longest single 32 KB write, or the sync if that took longer.
+    /// The longest single piece's write, or the sync if that took longer.
     pub longest_write_ms: u32,
     pub read_mb_per_s: f64,
 }
+
+/// **Why `card test` gave no result**: the error's code and its words, as
+/// files.rs's commands answer them -- `busy` for a buffer the heap could not
+/// give, `card_error` for everything else.
+pub type TestRefusal = (&'static str, String);
 
 /// The card, as its thread holds it.
 ///
@@ -590,43 +590,62 @@ impl Card {
         }
     }
 
-    /// `card test`: write a file of `size_mb` megabytes in 32 KB pieces, read
-    /// it back and check every byte, then remove it. `stop_when` is asked
-    /// before each piece: an answer stops the test, with that answer as the
-    /// reason.
-    pub fn test(&mut self, size_mb: u32, stop_when: &dyn Fn() -> Option<String>) -> Result<TestResult, String> {
+    /// `card test`: write a file of `size_mb` megabytes, rounded up to whole
+    /// 32 KB pieces, in pieces of 32 KB or the longest the heap gives down to
+    /// 4 KB ([`LEAST_PIECE_BYTES`]), read it back and check every byte, then
+    /// remove it. `stop_when` is asked before each piece: an answer stops the
+    /// test, with that answer as the reason. Refused `busy` when the RAM the
+    /// DMA reaches has no 4 KB in one piece, before the card is touched:
+    /// never an end of the program.
+    pub fn test(&mut self, size_mb: u32, stop_when: &dyn Fn() -> Option<String>) -> Result<TestResult, TestRefusal> {
         if self.handle.is_null() || self.state != State::Mounted {
-            return Err("no card mounted".to_string());
+            return Err(("card_error", "no card mounted".to_string()));
         }
         if size_mb == 0 || size_mb > LARGEST_TEST_MB {
-            return Err(format!("size_mb takes 1 to {LARGEST_TEST_MB}"));
+            return Err(("card_error", format!("size_mb takes 1 to {LARGEST_TEST_MB}")));
         }
-        let pieces = (size_mb as u64 * MEGABYTE).div_ceil(PIECE_BYTES as u64);
-        let bytes = pieces * PIECE_BYTES as u64;
+        let bytes = (size_mb as u64 * MEGABYTE).div_ceil(PIECE_BYTES as u64) * PIECE_BYTES as u64;
+        // **The piece, asked of the heap first** (crate::placement,
+        // `DmaBlock`): the longest of 32, 16, 8 and 4 KB of the RAM the DMA
+        // reaches that is free in one piece, or `busy`, the caller adding what
+        // the heap holds -- before the card is asked anything, not even its
+        // free space, which FatFs may count by reading the FAT.
+        let mut storage = match DmaBlock::longest(PIECE_BYTES, LEAST_PIECE_BYTES) {
+            Some(block) => block,
+            None => {
+                return Err(("busy", dma_memory::no_piece_words(LEAST_PIECE_BYTES, "the test's buffer")));
+            }
+        };
+        // The block is freed on these early returns as on every other: it is
+        // dropped when `storage` goes out of scope, as the function returns.
         match read_space() {
             Ok(space) if space.free_bytes >= bytes + MEGABYTE => {}
             Ok(space) => {
-                return Err(format!("{} MB free, the test needs {}", space.free_bytes / MEGABYTE, bytes / MEGABYTE + 1));
+                return Err(("card_error", format!("{} MB free, the test needs {}", space.free_bytes / MEGABYTE, bytes / MEGABYTE + 1)));
             }
-            Err(error) => return Err(format!("the free space was not read: {error}")),
+            Err(error) => return Err(("card_error", format!("the free space was not read: {error}"))),
         }
+        let piece_bytes = storage.length();
+        // Every length the heap may give divides 32 KB, so the bytes are a
+        // whole number of pieces of it.
+        let pieces = bytes / piece_bytes as u64;
+        let piece = storage.bytes_mut();
+
         let test_path = path(TEST_FILE);
         // A test cut short by a reset may have left its file.
         let _ = fs::remove_file(&test_path);
 
-        let mut storage = DmaPiece::new(PIECE_BYTES);
-        let piece = storage.bytes();
-
         let outcome = match write_pieces(&test_path, piece, pieces, stop_when) {
             Ok(writing) => match read_pieces(&test_path, piece, pieces, stop_when) {
                 Ok(reading) => Ok(TestResult {
+                    piece_bytes,
                     write_mb_per_s: rate(bytes, writing.seconds),
                     longest_write_ms: writing.longest_ms,
                     read_mb_per_s: rate(bytes, reading.seconds),
                 }),
-                Err(error) => Err(format!("reading back: {error}")),
+                Err(error) => Err(("card_error", format!("reading back: {error}"))),
             },
-            Err(error) => Err(format!("writing: {error}")),
+            Err(error) => Err(("card_error", format!("writing: {error}"))),
         };
         // The file goes, whatever happened: left behind, it would be space
         // the experiments do not have.
@@ -702,6 +721,12 @@ impl Drop for Card {
         let _ = self.unmount();
     }
 }
+
+/// **A file of the card**: std's own, as every file under [`MOUNT_POINT`] is.
+/// report.rs opens its files by this name, so that crates/firmware_host's
+/// stand-in, which notes where each read and write lands, takes its place on
+/// the desktop; a type alias, `type`, is only another name, and costs nothing.
+pub type CardFile = File;
 
 /// A path on the card: `path("config.json")` is "/card/config.json".
 pub fn path(relative: &str) -> String {
@@ -1272,7 +1297,7 @@ fn read_pieces(test_path: &str, piece: &mut [u8], pieces: u64, stop_when: &dyn F
             longest = took;
         }
         if let Some(offset) = first_difference(piece, index) {
-            let at = index * PIECE_BYTES as u64 + offset as u64;
+            let at = index * piece.len() as u64 + offset as u64;
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("byte {at} differs from what was written")));
         }
     }

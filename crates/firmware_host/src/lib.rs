@@ -20,7 +20,9 @@
 //! firmware's channels between threads, std's interface on a lock and a condition variable;
 //! tests/dma_memory.rs drivers/dma_memory.rs's, where on the P4 the card's DMA may take a buffer
 //! as it is and where ESP-IDF's cache sync refuses one, against the heap's regions of the board's
-//! own boot;
+//! own boot, and the search for a buffer for the card, `card test`'s and a download's, its length
+//! halved down to the least, run against a heap of the test's own that counts the asks, a short
+//! download chunk's ask for a longer one, and the words of the `busy` that ends the search;
 //! tests/health_reading.rs health_reading.rs's, the board's health: the core's load from two
 //! readings of FreeRTOS's idle counter across its wrap, bytes as KB, the chip's temperature kept
 //! or not.
@@ -38,12 +40,16 @@
 //!
 //! config.rs's own `use crate::...` lines then find what they need in this crate:
 //! `crate::parameters` is firmware/src/parameters.rs, included the same way, and
-//! `crate::drivers::card` is the one stand-in, [`drivers::card`], a folder for the card. Whatever
+//! `crate::drivers::card` is a stand-in, [`drivers::card`], a folder for the card. Whatever
 //! else it and parameters.rs use comes from crates/experiment, as it does in the firmware.
-//! report.rs uses config.rs's bounded read and the same card; captive.rs, boot_button.rs,
-//! channels.rs, health_reading.rs, bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs,
-//! esc_telemetry_packet.rs and dma_memory.rs use nothing but the standard library; aht20_frame.rs
-//! uses crc8.rs, both drivers' files, compiled at this crate's root.
+//! report.rs uses config.rs's bound and the same card, its files through the card's
+//! `CardFile`, which counts where each read and write lands, and `crate::placement`, the other
+//! stand-in, [`placement`], which only marks the work that the board's allocator puts in PSRAM
+//! and makes the report's DMA buffers as plain `Vec`s, noted by their addresses;
+//! captive.rs, boot_button.rs, channels.rs, health_reading.rs, bmp280_search.rs,
+//! microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs and dma_memory.rs use nothing
+//! but the standard library; aht20_frame.rs uses crc8.rs, both drivers' files, compiled at this
+//! crate's root.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
 // `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
@@ -134,8 +140,9 @@ pub mod drivers {
     /// `TestCard` while it runs. An example works on a folder of the caller's instead, which
     /// [`use_folder`](card::use_folder) makes the card and keeps.
     pub mod card {
-        use std::cell::RefCell;
+        use std::cell::{Cell, RefCell};
         use std::fs;
+        use std::io::{self, Read, Seek, SeekFrom, Write};
         use std::path::{Path, PathBuf};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -232,6 +239,236 @@ pub mod drivers {
         /// `results::folder_bytes`, by the same rule of what counts, on this thread's card.
         pub fn folder_bytes(relative: &str, counted: fn(&str) -> bool) -> Result<u64, String> {
             experiment::results::folder_bytes(Path::new(&path(relative)), counted)
+        }
+
+        /// **A file of the card**, as report.rs opens one: std's `File` on the board
+        /// (drivers/card.rs, `CardFile`); here std's `File` inside, and every read and write
+        /// counted by where its bytes lie ([`take_transfers`]), so that a test can hold the report
+        /// to its rule that the card is read into and written from its DMA buffers alone, never
+        /// from memory the board would have put in PSRAM (report.rs, the module's notes,
+        /// "Memory").
+        pub struct CardFile {
+            file: fs::File,
+        }
+
+        impl CardFile {
+            /// A file of the card opened to read, as `File::open`.
+            pub fn open<P: AsRef<Path>>(path: P) -> io::Result<CardFile> {
+                match fs::File::open(path) {
+                    Ok(file) => Ok(CardFile { file }),
+                    Err(error) => Err(error),
+                }
+            }
+
+            /// A file of the card made, or emptied, to write, as `File::create`.
+            pub fn create<P: AsRef<Path>>(path: P) -> io::Result<CardFile> {
+                match fs::File::create(path) {
+                    Ok(file) => Ok(CardFile { file }),
+                    Err(error) => Err(error),
+                }
+            }
+
+            /// Its bytes on the disk, as `File::sync_all`.
+            pub fn sync_all(&self) -> io::Result<()> {
+                self.file.sync_all()
+            }
+        }
+
+        /// **A read, counted** by where the bytes are read into.
+        impl Read for CardFile {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                counted(buffer.as_ptr() as usize, buffer.len());
+                self.file.read(buffer)
+            }
+        }
+
+        /// **A write, counted** by where the bytes are written from.
+        impl Write for CardFile {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                counted(bytes.as_ptr() as usize, bytes.len());
+                self.file.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                self.file.flush()
+            }
+        }
+
+        impl Seek for CardFile {
+            fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+                self.file.seek(to)
+            }
+        }
+
+        /// **The reads and writes of the card on this thread** since the last
+        /// [`take_transfers`]: how many lay inside a DMA buffer the thread holds
+        /// (`placement::DmaBlock`), and how many did not.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Transfers {
+            pub inside: usize,
+            pub outside: usize,
+        }
+
+        // Each thread its own count, as each test's card is its own. A `Cell` of a `Copy` value,
+        // so that counting allocates nothing for tests/report_memory.rs's allocator to count.
+        thread_local! {
+            static TRANSFERS: Cell<Transfers> = const {
+                Cell::new(Transfers {
+                    inside: 0,
+                    outside: 0,
+                })
+            };
+        }
+
+        /// One read or write of `length` bytes at `start` counted; none of no bytes.
+        fn counted(start: usize, length: usize) {
+            if length == 0 {
+                return;
+            }
+            let inside = crate::placement::inside_a_dma_block(start, length);
+            TRANSFERS.with(|transfers| {
+                let mut now = transfers.get();
+                match inside {
+                    true => now.inside += 1,
+                    false => now.outside += 1,
+                }
+                transfers.set(now);
+            });
+        }
+
+        /// **The reads and writes counted on this thread**, the count begun again.
+        pub fn take_transfers() -> Transfers {
+            TRANSFERS.with(|transfers| transfers.replace(Transfers::default()))
+        }
+    }
+}
+
+/// **The firmware's placement.rs, as report.rs reaches into it**: on the board, the work inside
+/// [`in_psram`](placement::in_psram) has its heap blocks in PSRAM, through the firmware's global
+/// allocator. The desktop has no PSRAM and keeps its own allocator: here the work runs as it is,
+/// and the thread is only marked as placing while it runs, so that a test's allocator, which asks
+/// [`placing`](placement::placing), can count apart what the board would put in PSRAM and what it
+/// keeps in internal RAM (tests/report_memory.rs).
+pub mod placement {
+    use std::cell::Cell;
+
+    /// The most DMA blocks one thread holds at once: the report's three, and one to spare.
+    const MOST_BLOCKS: usize = 4;
+
+    // Each thread its own mark, as the board places one task's blocks alone; its own DMA blocks,
+    // each by its first address and its length, (0, 0) an empty place; and how many more DMA blocks
+    // the heap gives it, `None` for as many as are asked. `const { ... }` builds the first value at
+    // compile time, so that reading it from inside an allocator allocates nothing; the blocks are a
+    // fixed array, so that noting one allocates nothing either, for tests/report_memory.rs's
+    // allocator to count.
+    thread_local! {
+        static PLACING: Cell<bool> = const { Cell::new(false) };
+        static BLOCKS: Cell<[(usize, usize); MOST_BLOCKS]> = const { Cell::new([(0, 0); MOST_BLOCKS]) };
+        static BLOCKS_LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// **The report's buffer**, internal RAM that the DMA reaches on the board (the firmware's
+    /// placement.rs, `DmaBlock`); here a `Vec`, made outside the placing, so that
+    /// tests/report_memory.rs's allocator counts it as internal RAM, and noted by its addresses,
+    /// so that the card's stand-in can tell a read into it from any other
+    /// (`drivers::card::take_transfers`).
+    pub struct DmaBlock {
+        bytes: Vec<u8>,
+    }
+
+    impl DmaBlock {
+        /// `length` zeroed bytes, or `None` once the heap has given the blocks a test allowed
+        /// ([`dma_blocks_left`]), as the board's heap with no piece left.
+        pub fn allocate(length: usize) -> Option<DmaBlock> {
+            let given = BLOCKS_LEFT.with(|left| match left.get() {
+                None => true,
+                Some(0) => false,
+                Some(count) => {
+                    left.set(Some(count - 1));
+                    true
+                }
+            });
+            if !given {
+                return None;
+            }
+            let block = DmaBlock {
+                bytes: vec![0; length],
+            };
+            let start = block.bytes.as_ptr() as usize;
+            BLOCKS.with(|blocks| {
+                let mut now = blocks.get();
+                // The first empty place takes it.
+                for place in now.iter_mut() {
+                    if place.1 == 0 {
+                        *place = (start, length);
+                        blocks.set(now);
+                        return;
+                    }
+                }
+                panic!("more than {MOST_BLOCKS} DMA blocks held at once");
+            });
+            Some(block)
+        }
+
+        /// The bytes, to read the card into and write it from.
+        pub fn bytes_mut(&mut self) -> &mut [u8] {
+            &mut self.bytes
+        }
+    }
+
+    /// The block's place given up as it goes.
+    impl Drop for DmaBlock {
+        fn drop(&mut self) {
+            let start = self.bytes.as_ptr() as usize;
+            // `try_with`: a block dropped as its thread ends finds the storage gone, and has no
+            // place left to give up.
+            let _ = BLOCKS.try_with(|blocks| {
+                let mut now = blocks.get();
+                for place in now.iter_mut() {
+                    if place.0 == start && place.1 > 0 {
+                        *place = (0, 0);
+                    }
+                }
+                blocks.set(now);
+            });
+        }
+    }
+
+    /// **Whether `length` bytes at `start` lie inside one DMA block this thread holds.**
+    pub fn inside_a_dma_block(start: usize, length: usize) -> bool {
+        let blocks = BLOCKS.with(|blocks| blocks.get());
+        for (first, held) in blocks {
+            if held > 0 && start >= first && start + length <= first + held {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// **How many more DMA blocks this thread's heap gives**: `Some(2)`, and the third
+    /// [`DmaBlock::allocate`] answers `None`, as the board's heap does with no piece left; `None`,
+    /// as many as are asked, as at a test's start.
+    pub fn dma_blocks_left(count: Option<usize>) {
+        BLOCKS_LEFT.with(|left| left.set(count));
+    }
+
+    /// **`work` run with this thread marked as placing**, the mark as it was again after: as the
+    /// firmware's `in_psram`, a call inside `work` changes nothing.
+    pub fn in_psram<T>(work: impl FnOnce() -> T) -> T {
+        // `replace` sets the new value and answers the old one.
+        let before = PLACING.with(|placing| placing.replace(true));
+        let answer = work();
+        PLACING.with(|placing| placing.set(before));
+        answer
+    }
+
+    /// **Whether this thread's blocks would go to PSRAM on the board now**: inside
+    /// [`in_psram`]. False once the thread's own storage has gone, as its last frees run.
+    pub fn placing() -> bool {
+        // `try_with` answers an error, rather than panic, for a thread whose storage is gone.
+        match PLACING.try_with(|placing| placing.get()) {
+            Ok(placing) => placing,
+            Err(_) => false,
         }
     }
 }

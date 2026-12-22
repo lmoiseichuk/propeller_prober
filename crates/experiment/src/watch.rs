@@ -62,9 +62,17 @@
 //! left out of either.
 //!
 //! **Memory**: once a dwell begins, a sample is kept as one `f32` for the medians, about 3,400 of
-//! them in a 30 s dwell with three microphones, 14 KB, and the
-//! medians are worked in one buffer of `f64` the length of the longest series, about 5 KB,
-//! reused for every sample so that none allocates once it has grown.
+//! them in a 30 s dwell with three microphones, 14 KB, and the medians are worked in one buffer of
+//! `f64` the length of the longest series, about 5 KB, reused for every sample so that none
+//! allocates once it has grown. With the seed's queues and the room each `Vec` keeps as it doubles,
+//! a point holds some 13 KB at most in a 10 s dwell and 37 KB in a 30 s one
+//! (tests/watch_memory.rs). **[`Watch::disarm`] gives all of it back**: nothing reads a point's
+//! samples once its dwell ends -- its excursions are kept as numbers, and the next settle forgets
+//! the samples anyway -- and on the board this is internal RAM, which the Wi-Fi and the report at
+//! the run's end share, while the sequence, and its watch, live until the run's files are closed.
+//! Kept, the last dwell's samples were the largest part of what a run held at its end. Through a
+//! dwell they are internal RAM still, the L2 memory first, which the DMA buffers of the card and of
+//! the Wi-Fi need too: the firmware's allocator, not this crate, would be the one to move them.
 
 use std::collections::VecDeque;
 
@@ -185,6 +193,14 @@ impl Series {
     fn forget(&mut self) {
         // `*self = ...` replaces the whole value behind the borrow with a fresh one.
         *self = Series::new(self.sides);
+    }
+
+    /// **The samples given back once the dwell ends**, the rule's state kept: its largest share
+    /// is the point's excursion. `clear` would empty the queue and the list but keep the room
+    /// each had grown to; a new, empty one in its place lets the old one go with its buffer.
+    fn give_back(&mut self) {
+        self.seed = VecDeque::new();
+        self.values = Vec::new();
     }
 
     /// **A settle's sample**, kept for the seed: the oldest dropped once older than 2 s.
@@ -550,10 +566,24 @@ impl Watch {
         self.stage = Stage::Armed { since_us: now_us };
     }
 
-    /// **The dwell ended**: disarmed, and each rule's largest excursion at the point.
+    /// **The dwell ended**: disarmed, and each rule's largest excursion at the point. The point's
+    /// samples, and the buffer the medians were worked in, are given back here (the module's
+    /// notes, "Memory"): the excursions are taken first, and nothing reads the samples again
+    /// before the next settle, which forgets them.
     pub fn disarm(&mut self) -> Excursions {
         self.stage = Stage::Idle;
-        self.excursions()
+        let excursions = self.excursions();
+        self.thrust.give_back();
+        self.power.give_back();
+        // `for series in &mut self.sound` lends each microphone's series mutably in turn.
+        for series in &mut self.sound {
+            series.give_back();
+        }
+        self.speed.give_back();
+        // `Vec::new()` holds no memory: putting it in the old one's place drops the old, and its
+        // buffer goes back to the heap.
+        self.scratch = Vec::new();
+        excursions
     }
 
     /// Whether a dwell is being watched: the `watch_armed` flag.

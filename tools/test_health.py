@@ -188,12 +188,15 @@ class WithHealth(Temporary):
         self.assertIn(f"| Internal RAM free (KB) | {min(internal)} | {max(internal)} |", section)
         self.assertIn("| PSRAM free (KB) | 18214 | 18214 | 18214.0 |", section)
 
-    def test_experiments_csv_gains_four_columns_at_its_end(self):
+    def test_experiments_csv_gains_four_columns_after_the_wakes(self):
         with open(os.path.join(self.out, "experiments.csv"), newline="", encoding="utf-8") as file:
             rows = list(csv.reader(file))
-        self.assertEqual(tuple(rows[0][-4:]), health.SUMMARY_COLUMNS)
+        # Its four together, the room sensors' appended after them since.
+        first = rows[0].index(health.SUMMARY_COLUMNS[0])
+        self.assertEqual(tuple(rows[0][first:first + 4]), health.SUMMARY_COLUMNS)
+        self.assertEqual(rows[0][first + 4], analyze.air.SENSOR_SUMMARY_COLUMNS[0])
         # After the room's air and the wake's columns, which the analyzer appended before them.
-        self.assertEqual(rows[0][-5], "local_loading_ratio_spread_percent")
+        self.assertEqual(rows[0][first - 1], "local_loading_ratio_spread_percent")
         values = dict(zip(rows[0], rows[1]))
         self.assertEqual(float(values["cpu_percent_max"]), max(self.column("cpu_percent")))
         self.assertEqual(float(values["chip_c_max"]), max(self.column("chip_c")))
@@ -261,8 +264,9 @@ class WithoutHealth(Temporary):
     def test_the_columns_are_empty_and_analysis_json_says_why(self):
         with open(os.path.join(self.out, "experiments.csv"), newline="", encoding="utf-8") as file:
             rows = list(csv.reader(file))
-        self.assertEqual(tuple(rows[0][-4:]), health.SUMMARY_COLUMNS)
-        self.assertEqual(rows[1][-4:], ["", "", "", ""])
+        first = rows[0].index(health.SUMMARY_COLUMNS[0])
+        self.assertEqual(tuple(rows[0][first:first + 4]), health.SUMMARY_COLUMNS)
+        self.assertEqual(rows[1][first:first + 4], ["", "", "", ""])
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             member = json.load(file)["experiments"][0]["health"]
         self.assertEqual(member, {"recorded": False, "words": "no health.csv: recorded from firmware 0.2 on"})

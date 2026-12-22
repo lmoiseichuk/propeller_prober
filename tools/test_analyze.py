@@ -8091,10 +8091,13 @@ class Wake(Temporary):
         base = [row for row in rows if row["experiment"] == self.base.id]
         self.assertTrue(all(row["local_loading_ratio"] == "" and row["note"].startswith("a baseline") for row in base))
 
-    def test_points_and_experiments_csv_gain_their_columns_at_the_end(self):
+    def test_points_and_experiments_csv_gain_their_air_and_wake_columns(self):
         experiment, outcome = self.by_id[self.made.id]
         header, rows = csv_rows(self.out, "points.csv")
-        self.assertEqual(header[-len(analyze.AIR_AND_WAKE_COLUMNS):],
+        # The room sensors' own readings come after these, last (test_room_sensors.py).
+        own = len(analyze.air.ROOM_SENSOR_COLUMNS)
+        self.assertEqual(header[-own:], list(analyze.air.ROOM_SENSOR_COLUMNS))
+        self.assertEqual(header[-own - len(analyze.AIR_AND_WAKE_COLUMNS):-own],
                          ["air_pressure_pa", "air_temperature_c", "air_humidity_percent", "density_kg_m3",
                           "density_from", "wake_bound", "average_loading_pa", "local_loading_ratio"])
         written = [row for row in rows if row["experiment"] == self.made.id]
@@ -8115,7 +8118,11 @@ class Wake(Temporary):
             else:
                 self.assertEqual((row["average_loading_pa"], row["local_loading_ratio"]), ("", ""))
         header, rows = csv_rows(self.out, "experiments.csv")
-        # The board's health's four columns come after these, last (tools/analyzer/health.py).
+        # The board's health's four columns come after these (tools/analyzer/health.py), then the room
+        # sensors', last (test_room_sensors.py).
+        sensors = len(analyze.air.SENSOR_SUMMARY_COLUMNS)
+        self.assertEqual(header[-sensors:], list(analyze.air.SENSOR_SUMMARY_COLUMNS))
+        header = header[:-sensors]
         self.assertEqual(header[-4:], list(analyze.health.SUMMARY_COLUMNS))
         self.assertEqual(header[-17:-4], ["air_pressure_low_hpa", "air_pressure_high_hpa", "density_low_kg_m3",
                                         "density_high_kg_m3", "density_from", "room_pressure_offset_pa", "diameter_mm",
@@ -8148,7 +8155,11 @@ class Wake(Temporary):
     def test_the_room_s_air_table(self):
         experiment, _ = self.by_id[self.made.id]
         own = self.part(self.made.id)
-        header, _, rows = table_after(own, "### The room's air")
+        # The room sensors' table first (test_room_sensors.py), then each window's air after its words.
+        header, _, _ = table_after(own, "### The room's air")
+        self.assertEqual(header[0], "Sensor")
+        words = next(line for line in own.split("\n") if line.startswith("Each window's air"))
+        header, _, rows = table_after(own, words)
         self.assertEqual(header, ["Window", "Pressure (hPa)", "Temperature (°C)", "Humidity (%)", "Density (kg/m³)",
                                   "From"])
         windows = [window for window in experiment.rows if window.has_window()]

@@ -251,8 +251,10 @@ fn what_start_makes_and_where() {
         drop(text);
     }
 
-    // The CSV files' headers, each with its line end as Start writes it: a few hundred bytes of
-    // internal RAM, made on the card's thread outside any placing.
+    // The CSV files' headers, each with its line end as Start writes it, by the crate's own
+    // `record::header_line`, which journal.rs calls (the header, then the line in one block of its
+    // exact length): a few hundred bytes of internal RAM, made on the card's thread outside any
+    // placing.
     let headers: [fn() -> String; 5] = [
         Telemetry::csv_header,
         PointsRow::csv_header,
@@ -261,10 +263,18 @@ fn what_start_makes_and_where() {
         HealthRow::csv_header,
     ];
     for header in headers {
-        let (line, taken) = measured(|| format!("{}\n", header()));
+        let (line, taken) = measured(|| experiment::record::header_line(&header()));
         assert!(
             line.len() < 1024 && taken.internal_peak < 2 * 1024,
             "a header of {} bytes peaked at {}",
+            line.len(),
+            taken.internal_peak
+        );
+        // The header and its line beside it, and nothing more: a copy grown by doubling, as
+        // `format!` grows one, would peak at three times the line, some 2.1 KB for points.csv's.
+        assert!(
+            taken.internal_peak <= 2 * line.len(),
+            "a header line of {} bytes peaked at {}",
             line.len(),
             taken.internal_peak
         );

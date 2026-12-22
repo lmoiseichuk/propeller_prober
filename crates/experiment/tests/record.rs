@@ -227,13 +227,32 @@ fn targets_print_whole_and_a_value_that_is_not_a_number_as_none() {
     }
 }
 
+/// **A header's line, as the board writes it at Start**: the header and its line end, in one block
+/// of exactly that length, never the double a growing `format!` leaves -- the firmware's internal
+/// RAM at Start is counted on it (crates/firmware_host's start_memory.rs). Every file's header.
+#[test]
+fn a_header_line_is_its_header_and_line_end_in_one_exact_block() {
+    for header in [
+        Telemetry::csv_header(),
+        PointsRow::csv_header(),
+        IndexRow::csv_header(),
+        EventsRow::csv_header(),
+        HealthRow::csv_header(),
+    ] {
+        let line = experiment::record::header_line(&header);
+        assert_eq!(line, format!("{header}\n"));
+        assert_eq!(line.capacity(), header.len() + 1, "{header}");
+    }
+}
+
 // --- points.csv ---------------------------------------------------------------------------------
 
 /// **points.csv's header in protocol.md's column order** ("The CSV files"), its table's rows one
-/// after another, with the `attempt` proposed beside them after `sweep`.
+/// after another, with the `attempt` proposed beside them after `sweep`, and the room sensors' own
+/// readings last, after the watch's, appended so that no column before them moved.
 #[test]
 fn the_points_header_is_in_protocols_column_order() {
-    let protocols_rows: [&[&str]; 10] = [
+    let protocols_rows: [&[&str]; 11] = [
         &["sweep", "leg", "index", "kind"],
         &["target_rpm", "start_us", "end_us", "samples"],
         &["flags"],
@@ -263,6 +282,13 @@ fn the_points_header_is_in_protocols_column_order() {
         ],
         &["esc_temperature_c"],
         &["watch_thrust", "watch_power", "watch_sound", "watch_speed"],
+        &[
+            "sht45_temperature_c",
+            "sht45_humidity_percent",
+            "bmp280_temperature_c",
+            "aht20_temperature_c",
+            "aht20_humidity_percent",
+        ],
     ];
     let mut expected = Vec::new();
     for row in protocols_rows {
@@ -310,6 +336,9 @@ fn the_silences_row() {
             room_pressure_pa: Some(101_325.04),
             room_temperature_c: Some(21.456),
             room_humidity_percent: Some(45.0),
+            sht45_temperature_c: Some(24.456),
+            sht45_humidity_percent: Some(37.004),
+            bmp280_temperature_c: Some(24.9951),
             ..Means::default()
         },
         watch: Excursions::default(),
@@ -341,6 +370,12 @@ fn the_silences_row() {
         ("esc_temperature_c", ""),
         ("watch_thrust", ""),
         ("watch_speed", ""),
+        // Each part's own to 0.01, the AHT20's empty with no measurement in the window.
+        ("sht45_temperature_c", "24.46"),
+        ("sht45_humidity_percent", "37.00"),
+        ("bmp280_temperature_c", "25.00"),
+        ("aht20_temperature_c", ""),
+        ("aht20_humidity_percent", ""),
     ];
     for (column, value) in expected {
         assert_eq!(cell(&printed, column), value, "{column} in {printed}");
@@ -487,6 +522,11 @@ fn a_dwells_row() -> PointsRow {
             room_temperature_c: Some(21.5),
             room_humidity_percent: Some(45.25),
             esc_temperature_c: Some(27.0),
+            sht45_temperature_c: Some(24.5),
+            sht45_humidity_percent: Some(37.701),
+            bmp280_temperature_c: Some(24.6251),
+            aht20_temperature_c: Some(24.1849),
+            aht20_humidity_percent: Some(39.0),
         },
         watch: Excursions {
             thrust: Some(-0.32),
@@ -549,6 +589,11 @@ fn a_dwells_row_every_column() {
         ("watch_power", "0.180"),
         ("watch_sound", "0.050"),
         ("watch_speed", "-0.500"),
+        ("sht45_temperature_c", "24.50"),
+        ("sht45_humidity_percent", "37.70"),
+        ("bmp280_temperature_c", "24.63"),
+        ("aht20_temperature_c", "24.18"),
+        ("aht20_humidity_percent", "39.00"),
     ] {
         assert_eq!(cell(&printed, column), value, "{column} in {printed}");
     }
@@ -1076,7 +1121,8 @@ fn record_keeps_its_signatures() {
     let _: fn() -> String = HealthRow::csv_header;
     let _: fn(&HealthRow) -> String = HealthRow::csv_row;
     let _: fn(&HealthRow) -> String = HealthRow::status_fields;
-    let _: [&str; 36] = PointsRow::COLUMNS;
+    let _: [&str; 41] = PointsRow::COLUMNS;
+    let _: fn(&str) -> String = experiment::record::header_line;
     let _: fn() -> String = PointsRow::csv_header;
     let _: fn(&PointsRow) -> String = PointsRow::csv_row;
     let _: [&str; 10] = IndexRow::COLUMNS;

@@ -150,8 +150,8 @@ impl Room {
     }
 }
 
-/// **One AHT20 reading**, taken by its self-test or by `sensor command=get`: it is never read for
-/// the room (sensors.rs).
+/// **One AHT20 reading**, taken by its self-test, by `sensor command=get`, or every 2 s while an
+/// experiment runs, for points.csv's own columns: it is never read for the room (sensors.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aht20Reading {
     /// Microseconds since boot when it was read.
@@ -319,8 +319,11 @@ pub struct Readings {
     pub ina226_answering: bool,
     /// The room's air, each part as last read.
     pub room: Room,
-    /// The AHT20's last reading, by a probe or a `sensor` read.
+    /// The AHT20's last reading, by a probe, a `sensor` read or a run's measurement.
     pub aht20: Option<Aht20Reading>,
+    /// **How many AHT20 readings there have been since boot**: an experiment tells a new one by
+    /// this changing, as it tells the room's reads by theirs (sequencer.rs).
+    pub aht20_reads: u32,
     /// The internal bus's parts as its owner last saw them.
     pub bus_parts: BusParts,
     /// The latest good packet from the ESC's telemetry pad.
@@ -352,6 +355,7 @@ impl Readings {
             ina226_answering: false,
             room: Room::new(),
             aht20: None,
+            aht20_reads: 0,
             bus_parts: BusParts::new(),
             esc: None,
             esc_count: 0,
@@ -409,6 +413,13 @@ impl Readings {
             Some(result) => Some(result.bus_mv()),
             None => None,
         }
+    }
+
+    /// **A new AHT20 reading**, kept as the last and counted. `wrapping_add`: the count wraps
+    /// instead of panicking, and a reader tells a new one by its change alone.
+    pub fn aht20_read(&mut self, reading: Aht20Reading) {
+        self.aht20 = Some(reading);
+        self.aht20_reads = self.aht20_reads.wrapping_add(1);
     }
 
     /// Keep a new INA226 result, and drop the ones older than a second.

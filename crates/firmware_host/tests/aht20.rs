@@ -3,11 +3,12 @@
 //! **The firmware's drivers/aht20_frame.rs and drivers/crc8.rs on the desktop**: the CRC-8 the
 //! SHT45 and the AHT20 send, against two published vectors; the seven bytes of the AHT20's
 //! measurement -- busy, a bad CRC, the 20-bit humidity and temperature taken apart at the byte
-//! they share, and the datasheet's two conversions (Aosong's AHT20, version 1.1, 5.4 and 6); and
-//! the self-test's verdict on them.
+//! they share, and the datasheet's two conversions (Aosong's AHT20, version 1.1, 5.4 and 6); the
+//! self-test's verdict on them; and how often the part may measure, an experiment's cadence.
 
 use firmware_host::aht20_frame::{
-    decode, humidity_percent, judge, temperature_c, Fetched, Frame, BUSY, CALIBRATED, PLAUSIBLE_C,
+    decode, humidity_percent, judge, temperature_c, Fetched, Frame, BUSY, CALIBRATED,
+    LEAST_INTERVAL_US, MEASURE_US, PLAUSIBLE_C,
 };
 use firmware_host::crc8::crc8;
 
@@ -33,6 +34,28 @@ fn the_crc_gives_sensirions_example() {
 #[test]
 fn the_crc_of_nothing_is_its_start() {
     assert_eq!(crc8(&[]), 0xFF);
+}
+
+// --- how often it measures -------------------------------------------------------------------------
+
+/// **A measurement takes 80 ms, and the next comes 2 s on at the soonest**: the datasheet's 5.4,
+/// step 3, and its 2.4, "it is recommended to measure data every 2 seconds", so that the part
+/// warms itself by under 0.1 °C. `sensor command=get` asks no sooner, and an experiment measures
+/// it on every other read of the room's air, once a second.
+#[test]
+fn a_measurement_takes_80_ms_and_comes_every_2_s() {
+    assert_eq!(MEASURE_US, 80_000);
+    assert_eq!(LEAST_INTERVAL_US, 2_000_000);
+}
+
+/// **The part measures 4 % of the time**, under the 10 % its datasheet allows (2.4): once a second
+/// would be 8 %, inside the bound but twice the advice.
+#[test]
+fn the_part_measures_under_a_tenth_of_the_time() {
+    let share = MEASURE_US as f64 / LEAST_INTERVAL_US as f64;
+    assert_eq!(share, 0.04);
+    assert!(share <= 0.1, "{share}");
+    assert_eq!(MEASURE_US as f64 / 1_000_000.0, 0.08);
 }
 
 // --- the frame -----------------------------------------------------------------------------------

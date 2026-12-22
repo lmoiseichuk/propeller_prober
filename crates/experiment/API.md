@@ -219,7 +219,8 @@ columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, printed to 0.1
 |---|---|---|
 | `SpeedSample` | `time_us`, `rpm: f32`, `weight: u32` | the speed the rules use: a record's electrical RPM ÷ `pole_pairs` weighted by its good replies, or the plant's in a dry run |
 | `SoundBlock` | `position`, `time_us`, `level_db: f32` | a microphone's 50 ms A-weighted level, before its offset, for the sound rule |
-| `RoomRead` | `time_us`, `pressure_pa`, `temperature_c`, `humidity_percent` (each `Option<f32>`) | a once-a-second read of the room's air |
+| `RoomRead` | `time_us`, `pressure_pa`, `temperature_c`, `humidity_percent`, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c` (each `Option<f32>`) | a once-a-second read of the room's air, the room's temperature and humidity the SHT45's made the room's with the offset, each part's own beside them, before any offset |
+| `Aht20Read` | `time_us`, `temperature_c`, `humidity_percent` (`f32`) | one AHT20 measurement in a run, every 2 s, with the moment it was read: its own reading, never the room's |
 | `SoundLevel` | `position`, `level_db: Option<f32>` (`None`: zeros, a silent microphone), `dropped_frames: u32` | one microphone's recording of a window, before its offset |
 | `VibrationSummary` | `x_mg`, `y_mg`, `z_mg`, `rate_hz` (`f64`), `lost: u32` | the vibration recording's per-axis RMS less the mean, its rate, the samples lost |
 | `RecordingsBack` | `sound: Vec<SoundLevel>`, `vibration: Option<VibrationSummary>`; `Default` | a window's recordings once all are in; a position missing was given up on |
@@ -250,7 +251,7 @@ microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_per
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `Means` | `samples: u32`, then each `Option<f64>` in points.csv's order: `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba`, `wake_pa`, `wake_deviation_pa`, `vibration_x_mg`, `vibration_y_mg`, `vibration_z_mg`, `vibration_rate_hz`, `vibration_lost: Option<u32>`, `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, `esc_temperature_c`; `Default` | a window's means |
+| `Means` | `samples: u32`, then each `Option<f64>` in points.csv's order: `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba`, `wake_pa`, `wake_deviation_pa`, `vibration_x_mg`, `vibration_y_mg`, `vibration_z_mg`, `vibration_rate_hz`, `vibration_lost: Option<u32>`, `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, `esc_temperature_c`, then, after the watch's columns, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c`, `aht20_temperature_c`, `aht20_humidity_percent`; `Default` | a window's means |
 | `RoomNoise` | `position`, `before_dba`, `after_dba`, `floor_dba`, `change_db` (`f64`), `changed: bool` | one microphone's room over a run: its level in each silence less its offset, the floor their energy mean, after less before, and more than 3 dB apart |
 | `ZeroReading` | `cell_mean`, `current_a`, `wake_pa` (`Option<f64>`); `from_means(&Means)` | the last zero, which later windows are reckoned from as their rows are written, the silence after's from the zero after |
 | `Excursions` | `thrust`, `power`, `sound`, `speed` (`Option<f32>`) | each rule's largest excursion at a point, signed, as a share of its band: 1.0 is the edge |
@@ -278,6 +279,7 @@ Option<Refusal>` (in the pass after an ordered speed was refused; never in a dry
 pass the last came back); `buffers_home: bool` (the last save done and every buffer back with its
 bus); `card_idle: bool` (no experiment card job outstanding); `card_failed: bool` (`warning
 card`); `screen_drawn: bool`; `sound_blocks: Vec<SoundBlock>`; `room: Option<RoomRead>`;
+`aht20: Option<Aht20Read>` (a new AHT20 measurement, every 2 s in a run);
 `supply: Option<supply::Second>` (the supply's last second, its mean and its lowest, for the guard
 on the experiment's voltage). `Observed::at(now_us)` is a pass in which nothing happened: idle
 card, buffers home, screen drawn, no supply read.
@@ -597,13 +599,14 @@ within 0.5 % from 5 s.
 | `fn sound_levels(&Means) -> [Option<f64>; 3]` | a window's three levels, less their offsets, in `Position::ALL`'s order |
 | `fn room_noise(before: &[Option<f64>; 3], after: &[Option<f64>; 3], positions: &[Position]) -> Vec<RoomNoise>` | the room over a run: one `RoomNoise` for each of `positions` recorded in both silences, in `Position::ALL`'s order, changed when more than `ROOM_CHANGE_DB` apart |
 | `fn six_significant_digits(f64) -> String` | how a mean is printed, plain decimal notation |
-| `WindowSums::new(Window, &RunParameters)`, `add_record(&Telemetry)`, `add_speed(&SpeedSample)`, `add_room(&RoomRead)`, `add_recordings(&RecordingsBack)`, `complete() -> bool`, `flags() -> Flags`, `means(Option<&ZeroReading>) -> Means` | a window's sums; speed only through `add_speed`, so a dry run's is the plant's |
+| `WindowSums::new(Window, &RunParameters)`, `add_record(&Telemetry)`, `add_speed(&SpeedSample)`, `add_room(&RoomRead)`, `add_aht20(&Aht20Read)`, `add_recordings(&RecordingsBack)`, `complete() -> bool`, `flags() -> Flags`, `means(Option<&ZeroReading>) -> Means` | a window's sums; speed only through `add_speed`, so a dry run's is the plant's; a room read and an AHT20 measurement count when taken inside the window, each part's own summed alone |
 
 Tests: each window rule at its edge (100 ms, 68 ms, one period); the means against values worked by
 hand; six significant digits; thrust from the last zero; `zero_drift` at 0.1 g; the energy mean,
 40 and 43 dB giving 41.754 dB; the room of two silences, 65 to 69 dB a floor of 67.445 dB and a
 change, exactly 3 dB none and 3.001 dB one either way, a position not recorded left out; the
-silence after's wake as read.
+silence after's wake as read; each room sensor's own reading summed alone, a silent SHT45's or
+BMP280's columns empty and the other's filled.
 
 ## C, the run
 
@@ -690,10 +693,11 @@ The column orders are part of the interface.
 | Item | Meaning |
 |---|---|
 | `Telemetry::KEYS: [&str; 22]`, `line()`, `csv_header()`, `csv_row()` | the line, the header (the keys), the row (`-` empty) |
-| `PointsRow::COLUMNS: [&str; 36]`, `csv_header()`, `csv_row()` | points.csv; `attempt` after `sweep`; flags `;`; the means to six significant digits, the cell's mean count to 0.1 count |
+| `PointsRow::COLUMNS: [&str; 41]`, `csv_header()`, `csv_row()` | points.csv; `attempt` after `sweep`; flags `;`; the means to six significant digits, the cell's mean count to 0.1 count; each room sensor's own reading last, after the watch's, to 0.01 |
 | `IndexRow::COLUMNS: [&str; 10]` (`file`, `sweep`, `attempt`, `leg`, `point`, `microphone`, `target_rpm`, `rpm`, `start_us`, `end_us`), `csv_header()`, `csv_row()` | index.csv |
 | `DwellLine::from_row(&PointsRow) -> Option<DwellLine>`, `line()` | the `dwell` line |
 | `EventsRow::COLUMNS: [&str; 4]`, `csv_header()`, `csv_row()`, `from_command(time_us, client, line)`, `from_board_line(emitted_us, client: Option<&str>, line)`, `boot(time_us, line)` | events.csv, which line becomes which row |
+| `fn header_line(header: &str) -> String` | a CSV file's header and its line end in one block of exactly their length, as the board writes it at Start and where a folder has none, never the double a growing `format!` holds |
 | `fn field<'a>(line: &'a str, key: &str) -> Option<&'a str>` | a field's value in a line, looked for only before its `text=` or `description=`: an events.csv row's time, and the report's stop reasons and warning codes (results.rs) |
 | `RunStatus::experiment_fields() -> String` | `experiment= ... remaining_s=`, the status line's run of them |
 | `HealthRow::COLUMNS: [&str; 6]` (`time_us`, `cpu_percent`, `internal_free_kb`, `internal_min_kb`, `psram_free_kb`, `chip_c`), `csv_header()`, `csv_row()`, `status_fields() -> String` | health.csv, and the status line's last five fields, the same values under the same names, the line's own `time_us` in place of the record's |
@@ -703,7 +707,7 @@ becomes empty; the points.csv header in protocol.md's column order; a dwell's ro
 1,234,567.8 counts printed whole to 0.1; the `dwell` line; the silence after's points.csv and
 index.csv rows, their place cells empty and `room_changed` printed; the health record's
 status fields and health.csv row carry the same values, `-` and empty for none, a value that is
-not finite as none.
+not finite as none; a header's line its header and line end, in one block of exactly that length.
 
 ### src/files.rs (protocol.md, "Data files", "Audio", "Vibration")
 

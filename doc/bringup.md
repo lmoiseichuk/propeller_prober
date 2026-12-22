@@ -146,8 +146,10 @@ checks it ([First turns and stops](#first-turns-and-stops)). **Leaves in config.
 
 The BMP280 of the AHT20 and BMP280 module and the SHT45 give the air's density per dwell and the
 pressure that corrects the wake's reading ([protocol.md](protocol.md#analysis)) once the BMP280's
-offset is known; the module's AHT20, in the electronics' warm air, is read only by `probe` and when
-`sensor command=get` asks, never for the room. **The SHT45's slot is among the electronics too**, in
+offset is known; the module's AHT20, in the electronics' warm air, is read by `probe`, when
+`sensor command=get` asks and every 2 s in a run, never for the room: each run's points.csv keeps
+the three parts' own readings beside the room's, which the analyzer sets side by side
+([analysis.md](analysis.md#the-rooms-sensors)). **The SHT45's slot is among the electronics too**, in
 a perforated box whose air runs a few degrees warmer than the room's
 ([stand.md](stand.md#overview)): so the room's temperature is the SHT45's plus
 `calibration.room_temperature_offset_c`, found below against a reference thermometer, and the room's

@@ -428,6 +428,9 @@ impl WindowRun {
         if let Some(read) = &observed.room {
             sums.add_room(read);
         }
+        if let Some(read) = &observed.aht20 {
+            sums.add_aht20(read);
+        }
         // The recordings come back once, in the pass the last of them does.
         match (&observed.recordings, &self.recordings) {
             (Some(back), None) if records => {

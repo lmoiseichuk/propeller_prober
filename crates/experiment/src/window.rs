@@ -12,7 +12,8 @@
 //! | Speed | the speed samples, weighted by good replies | the line's time at least one `telemetry_period_ms` after the start, and by the end |
 //! | Wake | the record's `wake_pa` | the same |
 //! | ESC temperature | the record's `esc_time_us`, `esc_temperature_c` | inside the window |
-//! | Room | the once-a-second reads | taken inside the window |
+//! | Room | the once-a-second reads: the room's and each part's own | taken inside the window |
+//! | AHT20 | its measurements, one every 2 s in a run | read inside the window |
 //! | Sound | each recording's level, less the position's offset | the recording is the window |
 //! | Vibration | the vibration recording's summary | the recording is the window |
 //!
@@ -41,8 +42,8 @@
 //! row `room_changed` (protocol.md, "Steps", the silence after).
 
 use crate::types::{
-    Flag, Flags, Means, Position, RecordingsBack, RoomNoise, RoomRead, RunParameters, SpeedSample,
-    Telemetry, VibrationSummary, Window, WindowKind, ZeroReading,
+    Aht20Read, Flag, Flags, Means, Position, RecordingsBack, RoomNoise, RoomRead, RunParameters,
+    SpeedSample, Telemetry, VibrationSummary, Window, WindowKind, ZeroReading,
 };
 
 /// An HX711 sample covers the 100 ms before it was ready.
@@ -411,6 +412,13 @@ pub struct WindowSums {
     room_pressure: DecimalMoments,
     room_temperature: DecimalMoments,
     room_humidity: DecimalMoments,
+    /// Each room sensor's own reading, before any offset: the SHT45's and the BMP280's from the
+    /// once-a-second reads, the AHT20's from its own measurements.
+    sht45_temperature: DecimalMoments,
+    sht45_humidity: DecimalMoments,
+    bmp280_temperature: DecimalMoments,
+    aht20_temperature: DecimalMoments,
+    aht20_humidity: DecimalMoments,
     /// Each position's level less its offset, in [`Position::ALL`]'s order.
     sound_dba: [Option<f64>; 3],
     vibration: Option<VibrationSummary>,
@@ -447,6 +455,11 @@ impl WindowSums {
             room_pressure: DecimalMoments::default(),
             room_temperature: DecimalMoments::default(),
             room_humidity: DecimalMoments::default(),
+            sht45_temperature: DecimalMoments::default(),
+            sht45_humidity: DecimalMoments::default(),
+            bmp280_temperature: DecimalMoments::default(),
+            aht20_temperature: DecimalMoments::default(),
+            aht20_humidity: DecimalMoments::default(),
             sound_dba: [None; 3],
             vibration: None,
             flags: Flags::none(),
@@ -527,6 +540,27 @@ impl WindowSums {
         if let Some(humidity_percent) = read.humidity_percent {
             self.room_humidity.add(humidity_percent as f64);
         }
+        // Each part's own reading beside the room's, summed alone: the SHT45's before the
+        // offset, the BMP280's own temperature.
+        if let Some(temperature_c) = read.sht45_temperature_c {
+            self.sht45_temperature.add(temperature_c as f64);
+        }
+        if let Some(humidity_percent) = read.sht45_humidity_percent {
+            self.sht45_humidity.add(humidity_percent as f64);
+        }
+        if let Some(temperature_c) = read.bmp280_temperature_c {
+            self.bmp280_temperature.add(temperature_c as f64);
+        }
+    }
+
+    /// **An AHT20 measurement**, counted when it was read inside the window, as a read of the
+    /// room's air is: it always carries both its temperature and its humidity.
+    pub fn add_aht20(&mut self, read: &Aht20Read) {
+        if !inside(&self.window, read.time_us) {
+            return;
+        }
+        self.aht20_temperature.add(read.temperature_c as f64);
+        self.aht20_humidity.add(read.humidity_percent as f64);
     }
 
     /// The window's recordings: each microphone's level less its offset, the vibration's summary.
@@ -595,6 +629,11 @@ impl WindowSums {
             room_temperature_c: self.room_temperature.mean(),
             room_humidity_percent: self.room_humidity.mean(),
             esc_temperature_c: self.esc_temperature_c(),
+            sht45_temperature_c: self.sht45_temperature.mean(),
+            sht45_humidity_percent: self.sht45_humidity.mean(),
+            bmp280_temperature_c: self.bmp280_temperature.mean(),
+            aht20_temperature_c: self.aht20_temperature.mean(),
+            aht20_humidity_percent: self.aht20_humidity.mean(),
         }
     }
 

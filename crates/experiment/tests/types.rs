@@ -641,8 +641,8 @@ fn the_orders_and_pages_keep_their_variants() {
 #[test]
 fn the_observation_keeps_its_fields() {
     use experiment::{
-        EventsRow, Listened, Progress, RecordingsBack, Refusal, RoomNoise, RoomNoiseRecord,
-        RoomRead, RunStatus, SoundBlock, SpeedSample,
+        Aht20Read, EventsRow, Listened, Progress, RecordingsBack, Refusal, RoomNoise,
+        RoomNoiseRecord, RoomRead, RunStatus, SoundBlock, SpeedSample,
     };
     let _ = Observed {
         now_us: 296_512_340i64,
@@ -686,6 +686,14 @@ fn the_observation_keeps_its_fields() {
             pressure_pa: Some(101_325f32),
             temperature_c: None,
             humidity_percent: None,
+            sht45_temperature_c: None,
+            sht45_humidity_percent: None,
+            bmp280_temperature_c: Some(24.62f32),
+        }),
+        aht20: Some(Aht20Read {
+            time_us: 296_100_000i64,
+            temperature_c: 24.18f32,
+            humidity_percent: 43.05f32,
         }),
         supply: Some(experiment::supply::Second {
             mean_mv: 9_012f32,

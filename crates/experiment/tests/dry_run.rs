@@ -486,6 +486,7 @@ impl Board {
             screen_drawn: now_us >= self.drawn_at_us,
             sound_blocks: Vec::new(),
             room: None,
+            aht20: None,
             // Steady through the second: the bench's supply steps at once.
             supply: match self.supply_mv {
                 Some(millivolts) => Some(Second::steady(millivolts)),

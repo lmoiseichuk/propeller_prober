@@ -21,7 +21,7 @@ index ([download](protocol.md#download)).
 | The wake's pressure | the SDP810 in the cage, its P+ barb's open end the mouth in the wake, P- tubed out to still air, read at least 50 times a second; the ring of the disc it samples, per diameter, in [stand.md](stand.md#the-holder-the-cell-and-the-support); at 50 mm the bare barb's opening reaches 0.89 R and a sleeve's rim 0.98 R, by the slipstream's edge, where the tip vortices pass | each telemetry line's mean in telemetry.csv; each window's mean and standard deviation in points.csv | the local loading ([below](#thrust-and-efficiency)) |
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
 | Vibration | the vibration sensor under the motor's seat, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
-| The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
+| The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second; the module's AHT20 beside the BMP280, every 2 s in a run | each window's means in points.csv, the room's and, from firmware 0.4, each part's own before any offset; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)); each part set beside the room's, to judge the SHT45's offset again ([below](#the-rooms-sensors)) |
 | The silences; the zeros | sound and vibration with the motor still, before the sweeps and after them, and a `listen` before Start, if any; the cell, the wake's pressure and the idle current before, at the turn -- unless the sweep runs straight on, `top_turn_zero` no -- and after each sweep | audio/ and vibration/; points.csv; config.json's `room_noise` | the backgrounds, the room's floor and its change, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 | The board's health | its one core's load, its internal RAM and PSRAM free and its chip's temperature, once a second ([the board's health](protocol.md#the-boards-health)) | health.csv, from firmware 0.2 on | whether the board itself had room through the run ([below](#the-boards-health)) |
@@ -715,6 +715,56 @@ row): the analyzer takes points.csv's `room_temperature_c` and `room_humidity_pe
 never adds the offset again, and names it among the report's facts, "Room's temperature", and in
 analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file from before it.
 
+### The room's sensors
+
+From firmware 0.4 on, points.csv ends with each room sensor's own reading over the window, before
+any offset ([protocol.md](protocol.md#the-csv-files)): the SHT45's `sht45_temperature_c` and
+`sht45_humidity_percent`, the BMP280's own temperature, its die's, `bmp280_temperature_c`, and the
+AHT20's `aht20_temperature_c` and `aht20_humidity_percent`, the AHT20 measured every 2 s while the
+experiment runs. **Such a folder needs analyzer 0.15 or later**: an earlier one takes the five
+columns for columns protocol.md does not give and reports the folder as a problem.
+
+Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's
+stand, the SHT45 stands in its slot beside the perfboard
+([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)), and the electronics warm each
+differently, which is why the room's temperature is the SHT45's plus
+`calibration.room_temperature_offset_c`. Each part's own accuracy adds a little, typically ±0.1 °C
+and ±1 % for the SHT45, ±0.3 °C and ±2 % for the AHT20, and ±0.5 °C at 25 °C for the BMP280, whose
+temperature is its die's, kept to compensate its pressure (their datasheets). A relative humidity
+belongs to its own part's temperature: the same air reads higher where it is cooler, so the SHT45's
+and the AHT20's agree only once both are moved to one temperature.
+
+The report's *The room's air* opens with a table of them over the run, beside the room's, which the
+experiments take: for each, the mean of its windows' means and their range, its temperature and,
+where it measures one, its humidity; how far its temperature stands above the room's, the mean of
+the part's less the room's over the windows that have both -- the SHT45's the offset turned round,
+as the board made the room's from it; its humidity at the room's temperature, the mean over the
+same windows of the part's humidity moved there, its vapour pressure kept, by the Magnus formula
+the board moves the SHT45's with ([protocol.md](protocol.md#configjson), the `calibration` row) --
+the SHT45's the room's own, the AHT20's where the two parts compare; and the windows with its
+reading. The words name the offset in use and every row of dashes, a part with no reading at all,
+and the room's too without the SHT45, whose air's density then took config.json's temperature and
+an assumed humidity; under the table, why the parts differ. With an offset set, the window table's
+words and the "Air" fact name the room's temperature and humidity as the SHT45's plus it. Set beside
+a reference thermometer's reading of the room, the table gives the offset again from any run, and
+shows run by run whether the three drift apart.
+
+They come in the analyzer's points.csv, appended last, the five columns as points.csv printed them;
+in experiments.csv, appended after the board's health's, the mean, the least and the greatest of
+the windows' means for the room's temperature and humidity and for each part's own, named
+`<sensor>_<quantity>_<mean, low or high>_<unit>` -- `room_temperature_mean_c`,
+`sht45_humidity_low_percent`, `aht20_temperature_high_c` -- with `room`, `sht45`, `bmp280` (its
+temperature alone) and `aht20`; then each part's numbers against the room's, the ones to follow run
+by run, `sht45_above_room_c`, `bmp280_above_room_c` and `aht20_above_room_c`, then
+`sht45_humidity_at_room_percent` and `aht20_humidity_at_room_percent`; then
+`room_temperature_offset_c`; and in analysis.json, each window's `points_csv_room_sensors` and the
+experiment's `room_sensor_readings`, named apart from config.json's `room_sensors`, the parts found
+at Start: `recorded`, whether points.csv has the parts' columns, `windows`, `offset_c`, and
+`sensors`, the room's then each part's, each with its `temperature` and `humidity` (`mean`, `low`,
+`high`, `windows`, or null), `above_room_c` and `humidity_at_room_percent`. A folder from a firmware
+before 0.4 has none of the five columns: no problem is said and no table is drawn, its parts'
+columns are empty, and the room's own come from its room columns as ever.
+
 ### The board's health
 
 From firmware 0.2 on, each experiment's health.csv holds the main board's own state once a second
@@ -775,6 +825,7 @@ in that section, and nothing more.
 | Each window's and each settled point's one-third-octave bands, Z and A, and level above 18 kHz; each point's spectrum and tones | — | yes: in its report, bands.csv, point_bands.csv and point_spectra.csv |
 | Each point against the base at equal speed, thrust and power; the verdicts, joining loudness and efficiency; the experiments together | — | yes: in its report, comparisons.csv, verdicts.csv and analysis.json's `comparisons` |
 | The room's air, each window's density; the wake × 966 ÷ p, the average loading, the local loading's ratio to it, the ring the mouth samples | each window's means of the BMP280's and the SHT45's reads, and `wake_pa` from the last zero, as read | yes: in its report's facts and *The wake's loading*, wake.csv, wake_sweeps.csv, its points.csv, experiments.csv and comparisons.csv, and analysis.json's `air` and `wake` |
+| Each room sensor's own reading, the SHT45's and the AHT20's temperature and humidity and the BMP280's own temperature, beside the room's | each window's means of the parts' reads, before any offset, in points.csv's last columns, the AHT20 measured every 2 s in a run | yes: the table at the head of *The room's air*, its points.csv, experiments.csv and analysis.json's `room_sensor_readings` ([above](#the-rooms-sensors)) |
 | The board's health: its core's load, its internal RAM and PSRAM free, its chip's temperature | read once a second, at the end of the status line and in health.csv ([the board's health](protocol.md#the-boards-health)) | the section, its chart, table and flags, experiments.csv's columns and analysis.json's `health` ([above](#the-boards-health)) |
 | [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | the parts the rows above name, and of thrust and efficiency the thrust from the zero lines, g/W less idle, kv from a baseline, the head's numbers, the air's density and the local loading; the rest design, as each section says: thrust and efficiency's coefficients and motor model, the rest of acoustics and of comparisons, the cepstrum, psychoacoustics, an experiment's vibration and diagnostics; MOSQITO installed with numpy, scipy and matplotlib, its models design until built |
 

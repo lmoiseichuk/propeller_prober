@@ -76,7 +76,7 @@ use crate::drivers::card::{self, Card};
 use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
 use crate::drivers::microphone::{self, Microphone, Verdict};
-use crate::drivers::{hx711, ina226, qmi8658};
+use crate::drivers::{aht20, hx711, ina226, qmi8658};
 use crate::lines::{self, Fixed, Maybe};
 use crate::memory;
 use crate::motor::{self, Control, Heartbeat, Inputs, Motor, RunControl, State};
@@ -789,7 +789,8 @@ impl Stand {
         self.asker = asker;
         lines::to(asker.recipients(), || self.run_line(word, line));
         self.asker = Asker::Usb;
-        // A window or a Start this command began holds the AHT20 from now.
+        // A window or a Start this command began holds the AHT20 from now, and a Start has the
+        // bus's owner measure it for the run.
         publish_aht20_hold(self);
     }
 
@@ -1012,7 +1013,11 @@ impl Stand {
         // conditions taken once read there, the run's step, its rows to the
         // card. It is lent what it drives and reads, each a field of its own,
         // so that the borrows do not overlap.
-        let room = readings::lock().room;
+        // The room's air and the AHT20's last reading under one lock, let go at the block's end.
+        let (room, aht20, aht20_reads) = {
+            let shared = readings::lock();
+            (shared.room, shared.aht20, shared.aht20_reads)
+        };
         let rest_mv = self.motor.rest_mv;
         let mut live = sequencer::Live {
             recorder: &mut self.recorder,
@@ -1025,6 +1030,8 @@ impl Stand {
             supply_mv: inputs.supply_mv,
             supply_second,
             room,
+            aht20,
+            aht20_reads,
             rest_mv,
         };
         self.sequencer.pass(now, &mut live);
@@ -2794,8 +2801,9 @@ fn scan(stand: &mut Stand, _rest: &str) {
 const SENSOR_LATE_US: i64 = 2_000_000;
 
 /// **An AHT20 reading this recent is the one `get` gives**, rather than a new measurement: no more
-/// than one every 2 s, as its datasheet advises against its own warming, whatever the pages ask.
-const AHT20_FRESH_US: i64 = 2_000_000;
+/// than one every 2 s, as its datasheet advises against its own warming, whatever the pages ask
+/// (drivers/aht20_frame.rs, `LEAST_INTERVAL_US`).
+const AHT20_FRESH_US: i64 = aht20::LEAST_INTERVAL_US;
 
 /// **`sensor command=list|get|probe [name=<part>]`** (protocol.md, "Commands"; sensor_lines.rs):
 /// the parts with their bus, state, age and rate; their readings side by side; or `probe`'s
@@ -2827,12 +2835,13 @@ fn sensor(stand: &mut Stand, rest: &str) {
 }
 
 /// **`sensor command=get [name=<part>]`**: answered at once from what the threads published, but
-/// for the AHT20, which nothing reads continuously. For it, one measurement on the bus's thread
-/// ([`Request::ReadAht20`]), answered from a pass 80 ms on ([`Stand::answer_sensor`]), unless one
-/// was read in the last 2 s, or the rule that keeps windows clean forbids it now
-/// ([`aht20_refused`]): then `name=aht20` is refused `busy` with the words, and a `get` of every
-/// part answers with the AHT20's last reading and why it was not read again. A get asked while a
-/// read is under way joins it.
+/// for the AHT20, which nothing reads continuously outside an experiment. For it, one measurement
+/// on the bus's thread ([`Request::ReadAht20`]), answered from a pass 80 ms on
+/// ([`Stand::answer_sensor`]), unless one was read in the last 2 s, or an experiment runs, which
+/// measures it every 2 s itself: then its last reading is the answer; or the rule that keeps
+/// windows clean forbids it now ([`aht20_refused`]): then `name=aht20` is refused `busy` with the
+/// words, and a `get` of every part answers with the AHT20's last reading and why it was not read
+/// again. A get asked while a read is under way joins it.
 fn get_sensors(stand: &mut Stand, only: Option<String>) {
     let aht20_wanted = match only.as_deref() {
         None => true,
@@ -2847,7 +2856,8 @@ fn get_sensors(stand: &mut Stand, only: Option<String>) {
         Some(reading) => now - reading.time_us < AHT20_FRESH_US,
         None => false,
     };
-    if fresh {
+    // In an experiment the run's own measurement, at most 2 s old, is the answer.
+    if fresh || stand.sequencer.running() {
         answer_get(stand, only.as_deref(), None);
         return;
     }
@@ -2873,10 +2883,13 @@ fn get_sensors(stand: &mut Stand, only: Option<String>) {
 
 /// **The AHT20's hold, told to the bus's owner** ([`bus_owner::hold_aht20`]): a read asked
 /// before a window or an experiment began is then left unbegun, or its result unread, so that
-/// no transfer to the AHT20 lands inside one. Set after every command and every pass, the
-/// moments at which one begins.
+/// no transfer of `sensor`'s to the AHT20 lands inside one. **And whether a run measures it**
+/// ([`bus_owner::aht20_for_run`]): every 2 s from Start to the run's last file, windows
+/// included, for points.csv's own columns. Set after every command and every pass, the moments
+/// at which a window or a run begins or ends.
 fn publish_aht20_hold(stand: &Stand) {
     bus_owner::hold_aht20(aht20_refused(stand).is_some());
+    bus_owner::aht20_for_run(stand.sequencer.running());
 }
 
 /// **Why the AHT20 may not be measured now, if it may not**: the rule that keeps a window clean --
@@ -2959,7 +2972,7 @@ fn sensor_snapshots(stand: &Stand, only: Option<&str>, aht20_note: Option<&str>)
             "ina226" => ina226_snapshot(stand, &looked),
             "bmp280" => bmp280_snapshot(&looked),
             "sht45" => sht45_snapshot(&looked),
-            "aht20" => aht20_snapshot(&looked, aht20_note),
+            "aht20" => aht20_snapshot(&looked, aht20_note, stand.sequencer.running()),
             "hx711" => hx711_snapshot(stand, &looked),
             "sdp810" => sdp810_snapshot(stand, &looked),
             "qmi8658c" => qmi8658c_snapshot(stand, &looked),
@@ -3063,17 +3076,22 @@ fn sht45_snapshot(looked: &Looked) -> Snapshot {
     snapshot
 }
 
-/// The AHT20's last reading, its probe's or a `get`'s: idle between reads, as nothing reads it
-/// continuously.
-fn aht20_snapshot(looked: &Looked, note: Option<&str>) -> Snapshot {
+/// The AHT20's last reading, its probe's, a `get`'s or a run's: idle between reads outside an
+/// experiment, as nothing reads it continuously then, and running in one, `run` true, which
+/// measures it every 2 s.
+fn aht20_snapshot(looked: &Looked, note: Option<&str>, run: bool) -> Snapshot {
     let health = &looked.bus_parts.aht20;
     let mut snapshot = blank("aht20", "internal", "0x38");
     snapshot.found = Some(health.found);
     snapshot.state = match (health.found, &health.problem) {
+        (_, None) if health.found && run => PartState::Running,
         (_, None) if health.found => PartState::Idle,
         (true, Some(_)) => PartState::Failed,
         _ => PartState::Absent,
     };
+    if snapshot.state == PartState::Running {
+        snapshot.rate_hz = Some(1_000_000.0 / aht20::LEAST_INTERVAL_US as f32);
+    }
     let (temperature_c, humidity_percent, time_us) = match looked.aht20 {
         Some(reading) => (Some(reading.temperature_c), Some(reading.humidity_percent), Some(reading.time_us)),
         None => (None, None, None),

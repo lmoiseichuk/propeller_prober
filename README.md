@@ -80,7 +80,8 @@ analyzer compares the experiment with its base, any saved experiment
   times a second over I2C at 384 kHz, on a bus it shares with the SDP810.
 - **The room's air:** the BMP280 of an AHT20 and BMP280 module under the screen, and an SHT45 in a
   slot of its own beside the electronics, for the air's density; the module's AHT20, in the
-  electronics' warm air there, is read only when `probe` or `sensor` asks.
+  electronics' warm air there, is read when `probe` or `sensor` asks and every 2 s in a run, never
+  for the room, and each part's own reading goes into points.csv beside the room's.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Screen:** a 2.8-inch ILI9341 display, 320 by 240 pixels, on a printed stand over the perfboard.
@@ -319,7 +320,7 @@ no .python-version file. The developer's commands, the fake and the tests, may k
 
 ```
 uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
-uv run python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_results.py tools/test_setup_host.py   # the tests
+uv run python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py   # the tests
 ```
 
 The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
@@ -341,7 +342,7 @@ python3 -m venv --system-site-packages .venv                                   #
 python3 -m venv .venv                                                          # elsewhere; on Windows, py -m venv .venv
 .venv/bin/pip install numpy scipy matplotlib mosqito "pyuff<2.5.4"             # on Windows, .venv\Scripts\pip
 .venv/bin/python tools/analyze.py pack.zip --open                              # the analyzer; .venv\Scripts\python on Windows
-.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_results.py tools/test_setup_host.py
+.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py
 ```
 
 ## License

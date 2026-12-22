@@ -791,6 +791,25 @@ fn points_column(name: &str) -> Option<&'static str> {
         "watch_power" => "the power rule's",
         "watch_sound" => "the sound rule's",
         "watch_speed" => "the speed rule's",
+        // Each room sensor's own reading, before any offset: the three sit among the electronics
+        // and read their warmth, which the offset takes out of the room's columns alone.
+        "sht45_temperature_c" => {
+            "the SHT45's own temperature, before the offset, the mean of once-a-second reads, in \
+             degrees Celsius, to 0.01; empty without the SHT45"
+        }
+        "sht45_humidity_percent" => {
+            "the SHT45's own relative humidity, at its own temperature, in percent, to 0.01"
+        }
+        "bmp280_temperature_c" => {
+            "the BMP280's own temperature, its die's, the mean of once-a-second reads, in degrees \
+             Celsius, to 0.01; empty without the BMP280"
+        }
+        "aht20_temperature_c" => {
+            "the AHT20's temperature, the mean of its measurements, one every 2 s, in degrees \
+             Celsius, to 0.01; empty without a reading in the window that its self-test passed; \
+             never the room's"
+        }
+        "aht20_humidity_percent" => "the AHT20's relative humidity, in percent, to 0.01",
         _ => return None,
     };
     Some(meaning)

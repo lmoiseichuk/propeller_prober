@@ -385,6 +385,28 @@ fn readme_lists_every_column_of_every_file_in_its_order() {
     );
 }
 
+/// **points.csv's last five columns as README.txt explains them**: each room sensor's own reading,
+/// before the offset the room's columns take; the BMP280's its die's; the AHT20's from its
+/// measurements every 2 s, empty without one its self-test passed, never the room's.
+#[test]
+fn readme_says_each_room_sensors_own_reading() {
+    let readme = files::readme("2026-12-06_1510_p08a", false);
+    // The text as one line, its wrapping undone: the words, one space between each two.
+    let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "sht45_temperature_c the SHT45's own temperature, before the offset, the mean of \
+         once-a-second reads, in degrees Celsius, to 0.01; empty without the SHT45",
+        "sht45_humidity_percent the SHT45's own relative humidity, at its own temperature,",
+        "bmp280_temperature_c the BMP280's own temperature, its die's,",
+        "aht20_temperature_c the AHT20's temperature, the mean of its measurements, one every 2 s, \
+         in degrees Celsius, to 0.01; empty without a reading in the window that its self-test \
+         passed; never the room's",
+        "aht20_humidity_percent the AHT20's relative humidity, in percent, to 0.01",
+    ] {
+        assert!(flat.contains(expected), "{expected} not in:\n{readme}");
+    }
+}
+
 #[test]
 fn readme_says_the_id_the_format_version_and_the_layout() {
     let readme = files::readme("2026-12-06_1510_p08a", false);

@@ -4,7 +4,8 @@
 //! (aht20.rs) that needs no bus -- the status byte's two bits the board
 //! reads, the seven bytes a measurement is read as, checked and converted
 //! (Aosong's AHT20 datasheet, version 1.1, 5.4 and 6), and what its
-//! self-test makes of them.
+//! self-test makes of them; and how often it may measure, its
+//! measurement's time against its datasheet's least interval.
 //!
 //! Plain arithmetic with no ESP-IDF, so crates/firmware_host compiles this
 //! file on the desktop and tests it there.
@@ -12,6 +13,25 @@
 use std::ops::RangeInclusive;
 
 use super::crc8::crc8;
+
+/// A measurement's duration in its datasheet (5.4, step 3): the result is
+/// first looked for this long after its start, in µs.
+pub const MEASURE_US: i64 = 80_000;
+
+/// **The least time from one measurement to the next**, in µs: the
+/// datasheet's advice against the part's own warming (2.4), "in order to
+/// make its temperature rise below 0.1 °C, the activation time of AHT20
+/// should not exceed 10 % of the measurement time -- it is recommended to
+/// measure data every 2 seconds". An 80 ms measurement every 2 s keeps it
+/// busy 4 % of the time; once a second would be 8 %, within the 10 % but
+/// twice the advice. `sensor command=get` asks for none sooner (console.rs),
+/// and an experiment takes one every 2 s (sensors.rs).
+pub const LEAST_INTERVAL_US: i64 = 2_000_000;
+
+// The datasheet's 10 %, checked as the firmware is compiled: ten measurements
+// fit in the least interval. A `const` item is worked out then, and a failed
+// `assert!` in it stops the build.
+const _: () = assert!(10 * MEASURE_US <= LEAST_INTERVAL_US);
 
 /// The status byte's bit 7: a measurement is still running.
 pub const BUSY: u8 = 0x80;

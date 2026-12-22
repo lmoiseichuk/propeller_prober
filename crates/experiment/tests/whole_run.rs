@@ -42,10 +42,11 @@ use experiment::sequence::{
     SPEED_CAP_SHARE, WINDOW_DELAY_US,
 };
 use experiment::{
-    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed,
-    Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord,
-    RoomRead, RunParameters, Save, Setup, SoundBlock, SoundLevel, Source, SpeedSample, Stop,
-    StopReason, StopRecord, Telemetry, VibrationSummary, WaitReason, WatchRule, Window, WindowKind,
+    Aht20Read, ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen,
+    MotorState, Observed, Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack,
+    Refusal, RoomNoiseRecord, RoomRead, RunParameters, Save, Setup, SoundBlock, SoundLevel, Source,
+    SpeedSample, Stop, StopReason, StopRecord, Telemetry, VibrationSummary, WaitReason, WatchRule,
+    Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -175,6 +176,9 @@ struct Bench {
     cell_shift_g: f64,
     /// A microphone that reads only zeros.
     silent: Vec<Position>,
+    /// **An AHT20 that never answers**: no measurement reaches the run, as on a board without
+    /// one, or one whose part stopped answering.
+    aht20_silent: bool,
     /// How much louder each position hears the room in the silence after than in the silence,
     /// in dB, in `Position::ALL`'s order.
     room_change_db: [f32; 3],
@@ -278,6 +282,7 @@ impl Bench {
             thrust_offset_g: 0.0,
             cell_shift_g: 0.0,
             silent: Vec::new(),
+            aht20_silent: false,
             room_change_db: [0.0; 3],
             card_bytes_per_second: CARD_BYTES_PER_SECOND,
             card_fails_at_us: None,
@@ -454,8 +459,20 @@ impl Bench {
                 pressure_pa: Some(101_325.0),
                 temperature_c: Some(21.5),
                 humidity_percent: Some(45.0),
+                sht45_temperature_c: Some(24.5),
+                sht45_humidity_percent: Some(37.75),
+                bmp280_temperature_c: Some(24.75),
             }),
             false => None,
+        };
+        // The AHT20, measured every 2 s as the firmware does in a run, unless it is silent.
+        let aht20 = match (self.crossed(2 * SECOND_US), self.aht20_silent) {
+            (true, false) => Some(Aht20Read {
+                time_us: now_us,
+                temperature_c: 24.25,
+                humidity_percent: 39.5,
+            }),
+            _ => None,
         };
         let recordings = self.recordings_back();
         let card_failed = match self.card_fails_at_us {
@@ -487,6 +504,7 @@ impl Bench {
             screen_drawn,
             sound_blocks,
             room,
+            aht20,
             // The supply the records read, 9 V, steady: the guard on the run's 9 V stays quiet
             // through every run here, resets and Retry by id among them.
             supply: Some(experiment::supply::Second::steady(
@@ -2467,6 +2485,40 @@ fn retry_by_id_resumes_the_interrupted_sweep_without_a_silence() {
     assert_eq!(bench.sequence.state(), ExperimentState::Done);
 }
 
+/// **A run whose AHT20 never answers**: its two columns empty in every row, while the SHT45's own
+/// and the BMP280's own, read once a second with the room's, are filled in every row as ever --
+/// each part's own reading stands alone, and a silent part takes nothing with it.
+#[test]
+fn a_silent_aht20_leaves_its_two_cells_empty_and_the_others_filled() {
+    let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
+    bench.aht20_silent = true;
+    bench.run_to_the_end();
+    let place = |column: &str| match PointsRow::COLUMNS.iter().position(|name| *name == column) {
+        Some(place) => place,
+        None => panic!("no column {column}"),
+    };
+    let mut rows = 0;
+    for (_, order) in &bench.orders {
+        let Order::PointsRow(row) = order else {
+            continue;
+        };
+        let cells = csv_cells(&row.csv_row());
+        for (column, value) in [
+            ("sht45_temperature_c", "24.50"),
+            ("sht45_humidity_percent", "37.75"),
+            ("bmp280_temperature_c", "24.75"),
+            ("aht20_temperature_c", ""),
+            ("aht20_humidity_percent", ""),
+        ] {
+            assert_eq!(cells[place(column)], value, "{column} in {}", row.csv_row());
+        }
+        rows += 1;
+    }
+    // The silence, the zeros, the 23 dwells and the silence after: every window has its row.
+    assert_eq!(rows, bench.windows.len());
+    assert!(rows > 20, "{rows}");
+}
+
 /// **One CSV row's cells** (RFC 4180): a comma outside quotes ends a cell, and a doubled quote
 /// inside them is one quote.
 fn csv_cells(row: &str) -> Vec<String> {
@@ -2539,6 +2591,21 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
                 assert_eq!(cells.len(), PointsRow::COLUMNS.len());
                 assert_eq!(cells[4], row.window.kind.word());
                 assert_eq!(cells[9], row.flags.words(";"));
+                // Each room sensor's own reading reaches every row, the AHT20's from its
+                // measurements every 2 s, as every window here is longer than that.
+                for (column, value) in [
+                    ("sht45_temperature_c", "24.50"),
+                    ("sht45_humidity_percent", "37.75"),
+                    ("bmp280_temperature_c", "24.75"),
+                    ("aht20_temperature_c", "24.25"),
+                    ("aht20_humidity_percent", "39.50"),
+                ] {
+                    let place = match PointsRow::COLUMNS.iter().position(|name| *name == column) {
+                        Some(place) => place,
+                        None => panic!("no column {column}"),
+                    };
+                    assert_eq!(cells[place], value, "{column} in {}", row.csv_row());
+                }
                 rows += 1;
             }
             Order::DwellLine(line) => {

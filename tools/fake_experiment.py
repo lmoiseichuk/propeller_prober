@@ -17,6 +17,9 @@
     tools/fake_experiment.py out --wake-scale 0          # the probe lifted out: the wake reads zero throughout
     tools/fake_experiment.py out --wake-from-thrust 1.2 --wake-height 102   # the ring 1.2 × the average, stand.md's mouth
     tools/fake_experiment.py out --room-sensors SHT45    # no BMP280: the pressure column empty
+    tools/fake_experiment.py out --room-temperature-offset -3   # the room's 3 °C below the SHT45's own
+    tools/fake_experiment.py out --no-aht20              # the AHT20 silent: its two columns empty
+    tools/fake_experiment.py out --no-sensor-columns     # no room sensor's own columns, as a firmware before 0.4
     tools/fake_experiment.py out --no-health             # no health.csv, as a firmware before 0.2 wrote
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
@@ -98,6 +101,16 @@ measured: the load higher inside a recording and in the save after it, the inter
 KB a minute and dipping in each save, the PSRAM level, the chip warming towards 47 °C. They come
 from the time alone, never from the generator, so that every other file is the same bytes with
 health.csv or without it.
+
+**Each room sensor's own reading** (protocol.md, "The CSV files"): points.csv's last five columns, as
+firmware 0.4 appends them after the watch's -- the SHT45's own temperature and humidity, the BMP280's
+own temperature, the AHT20's temperature and humidity -- plain numbers, as the room's are: the
+SHT45's own the room's less config.json's `calibration.room_temperature_offset_c`, 0 by default, its
+humidity the room's moved back to that temperature by Magnus, as the board moves it the other way;
+the BMP280's 0.05 °C above it, the AHT20's 0.3 °C below it and its humidity 1.5 % above, as three
+parts among the electronics read a little apart. A part that did not answer has its columns empty;
+--no-sensor-columns leaves all five out, as an earlier firmware's folder, every other file the same
+bytes either way.
 
 **What it leaves out**: the room's air is not in telemetry.csv, so its columns hold plain numbers;
 the watch's columns too; no stop. A dry run is marked as the engine's design marks one: the id's
@@ -358,6 +371,17 @@ class Setup:
     #: **health.csv**, the board's health a second (`health_rows`), as every run on firmware 0.2
     #: or later writes it; False leaves it out, as an earlier firmware's folder.
     health: bool = True
+    #: **points.csv's room sensors' own columns** ([`ROOM_SENSOR_COLUMNS`]), as firmware 0.4 or
+    #: later appends them; False leaves them out, as an earlier firmware's folder, every other file
+    #: the same bytes either way.
+    sensor_columns: bool = True
+    #: **Whether the AHT20 answered**: without it, its two columns are empty.
+    aht20: bool = True
+    #: **config.json's `calibration.room_temperature_offset_c`**, in °C: the room's temperature less
+    #: the SHT45's own, which the board added. points.csv's room columns stay as they are; the
+    #: SHT45's own and the parts' beside it move by it the other way. 0, as the fake has always
+    #: written it, makes the SHT45's own the room's.
+    room_temperature_offset_c: float = 0.0
 
 
 @dataclasses.dataclass
@@ -1192,7 +1216,9 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "microphone_buses": {"top": 1, "plane": 0, "bottom": 2},
         "charger_current_ma": {"5": 3000, "9": 3000, "12": 3000, "15": 3000, "20": 3000},
         "calibration": {
-            "date": "2026-12-01", "known_mass_g": 50, "room_pressure_offset_pa": 0, "room_temperature_offset_c": 0,
+            "date": "2026-12-01", "known_mass_g": 50, "room_pressure_offset_pa": 0,
+            # Written 0, a whole number, as the fake always has, unless one is set.
+            "room_temperature_offset_c": setup.room_temperature_offset_c if setup.room_temperature_offset_c else 0,
             # protocol.md gives the offsets a home in `calibration` but no member's name: this
             # one is the fake's, and the analyzer looks for it among others.
             "microphone_offsets_db": dict(setup.offsets_db),
@@ -1313,6 +1339,11 @@ POINTS_COLUMNS = ("sweep", "leg", "index", "kind", "target_rpm", "start_us", "en
                   "wake_deviation_pa", "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_rate_hz",
                   "vibration_lost", "room_pressure_pa", "room_temperature_c", "room_humidity_percent",
                   "esc_temperature_c", "watch_thrust", "watch_power", "watch_sound", "watch_speed")
+
+#: **Each room sensor's own reading**, appended after the watch's by firmware 0.4 (the crate's
+#: record.rs): the SHT45's temperature and humidity, the BMP280's own temperature, the AHT20's.
+ROOM_SENSOR_COLUMNS = ("sht45_temperature_c", "sht45_humidity_percent", "bmp280_temperature_c",
+                       "aht20_temperature_c", "aht20_humidity_percent")
 
 INDEX_COLUMNS = ("file", "sweep", "leg", "point", "microphone", "target_rpm", "rpm", "start_us", "end_us")
 
@@ -1482,7 +1513,7 @@ def make_experiment(parent, setup=None, room=None):
     mark_flags(windows, streams)
     up, down = leg_points(setup)
 
-    points = [with_attempt(POINTS_COLUMNS, setup)]
+    points = [with_attempt(POINTS_COLUMNS, setup) + (list(ROOM_SENSOR_COLUMNS) if setup.sensor_columns else [])]
     index = [with_attempt(INDEX_COLUMNS, setup)]
     expected_means = {}
     expected_levels = {}
@@ -1811,7 +1842,31 @@ def points_row(setup, window, means, window_number):
                 decimals(0.4, 3), decimals(0.0625, 3)]
     else:
         row += ["", "", "", ""]
+    if setup.sensor_columns:
+        row += room_sensor_cells(setup, window_number)
     return row
+
+
+def saturation_hpa(temperature_c):
+    """**The saturation vapour pressure over water**, in hPa, by the Magnus formula the board uses
+    (crates/experiment's air.rs; WMO-No. 8, Annex 4.B): 6.112 × exp(17.62 t ÷ (243.12 + t))."""
+    return 6.112 * math.exp(17.62 * temperature_c / (243.12 + temperature_c))
+
+
+def room_sensor_cells(setup, window_number):
+    """**Each room sensor's own reading over a window**, points.csv's last five cells, each empty
+    without its part: the SHT45's own the room's temperature, 21.5 + 0.01 n °C, less the offset, its
+    humidity the room's 45 % moved back to that temperature (the vapour pressure kept, as the board
+    keeps it); the BMP280's own 0.05 °C above the SHT45's; the AHT20's 0.3 °C below it and its humidity
+    1.5 % above, three parts among the electronics reading a little apart."""
+    room_c = 21.5 + 0.01 * window_number
+    own_c = room_c - setup.room_temperature_offset_c
+    own_percent = 45.0 * saturation_hpa(room_c) / saturation_hpa(own_c)
+    sht45 = "SHT45" in setup.room_sensors
+    bmp280 = "BMP280" in setup.room_sensors
+    return [decimals(own_c, 2) if sht45 else "", decimals(own_percent, 2) if sht45 else "",
+            decimals(own_c + 0.05, 2) if bmp280 else "",
+            decimals(own_c - 0.3, 2) if setup.aht20 else "", decimals(own_percent + 1.5, 2) if setup.aht20 else ""]
 
 
 # --- the pack ------------------------------------------------------------------------------------------
@@ -1966,6 +2021,12 @@ def main(arguments=None):
                         help="the room's sensors that answered, separated by commas: a column missing is empty")
     parser.add_argument("--no-health", action="store_true",
                         help="no health.csv: the folder as a firmware before 0.2 wrote it")
+    parser.add_argument("--no-sensor-columns", action="store_true",
+                        help="no room sensor's own columns in points.csv: the folder as a firmware before 0.4 wrote it")
+    parser.add_argument("--no-aht20", action="store_true", help="the AHT20 silent: its two columns empty")
+    parser.add_argument("--room-temperature-offset", type=float, default=0.0, metavar="C",
+                        help="config.json's calibration.room_temperature_offset_c: the room's temperature less the "
+                             "SHT45's own, which the board added")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args(arguments)
     # The same change at every position; a missing position would be 0 dB.
@@ -1981,7 +2042,8 @@ def main(arguments=None):
                   wake_from_thrust=options.wake_from_thrust, diameter_mm=whole_if_whole(options.diameter),
                   wake_height_mm=whole_if_whole(options.wake_height),
                   room_sensors=tuple(word for word in options.room_sensors.split(",") if word),
-                  health=not options.no_health)
+                  health=not options.no_health, sensor_columns=not options.no_sensor_columns,
+                  aht20=not options.no_aht20, room_temperature_offset_c=options.room_temperature_offset)
     # Every experiment's folder new, looked for before anything is written: run again into the
     # same folder, the fake would otherwise stop half-way with Python's own error, the baseline
     # perhaps written and the experiment not. An id is the start's moment and the name alone, as

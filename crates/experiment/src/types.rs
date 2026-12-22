@@ -1030,13 +1030,31 @@ pub struct SoundBlock {
 }
 
 /// **One once-a-second read of the room's air**, with its time (protocol.md, "Analysis", The
-/// room's air): each `None` without its sensor.
+/// room's air): each `None` without its sensor. `temperature_c` and `humidity_percent` are the
+/// room's, the SHT45's made the room's with config.json's offset; the parts' own readings come
+/// beside them, as each measured it among the electronics, before any offset: the SHT45's
+/// temperature and humidity, and the BMP280's own temperature, its die's, which its pressure's
+/// compensation reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoomRead {
     pub time_us: i64,
     pub pressure_pa: Option<f32>,
     pub temperature_c: Option<f32>,
     pub humidity_percent: Option<f32>,
+    pub sht45_temperature_c: Option<f32>,
+    pub sht45_humidity_percent: Option<f32>,
+    pub bmp280_temperature_c: Option<f32>,
+}
+
+/// **One AHT20 measurement in a run**, with the time it was read (protocol.md, "Analysis", The
+/// room's air): the AHT20 of the AHT20 and BMP280 module, among the electronics, measured every
+/// 2 s while an experiment runs, as its datasheet advises against its own warming. Its own
+/// reading, never the room's: the room's temperature and humidity are the SHT45's alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aht20Read {
+    pub time_us: i64,
+    pub temperature_c: f32,
+    pub humidity_percent: f32,
 }
 
 /// **One microphone's recording of a window, as it came back.**
@@ -1399,6 +1417,14 @@ pub struct Means {
     pub room_temperature_c: Option<f64>,
     pub room_humidity_percent: Option<f64>,
     pub esc_temperature_c: Option<f64>,
+    /// **Each room sensor's own reading**, the means of its reads inside the window, before any
+    /// offset: the SHT45's temperature and humidity, the BMP280's own temperature, the AHT20's
+    /// temperature and humidity -- points.csv's last columns, after the watch's.
+    pub sht45_temperature_c: Option<f64>,
+    pub sht45_humidity_percent: Option<f64>,
+    pub bmp280_temperature_c: Option<f64>,
+    pub aht20_temperature_c: Option<f64>,
+    pub aht20_humidity_percent: Option<f64>,
 }
 
 /// **One microphone's room over a run** (protocol.md, "Steps", the silence after): its level in
@@ -1627,6 +1653,8 @@ pub struct Observed {
     pub sound_blocks: Vec<SoundBlock>,
     /// A new once-a-second read of the room's air.
     pub room: Option<RoomRead>,
+    /// A new AHT20 measurement, one every 2 s while the experiment runs.
+    pub aht20: Option<Aht20Read>,
     /// **The supply's last second**, the INA226's bus voltage over the second before, its mean and
     /// its lowest, `None` while it reads nothing: the guard on the experiment's voltage reads it
     /// ([`VoltageGuard`](crate::supply::VoltageGuard)).
@@ -1650,6 +1678,7 @@ impl Observed {
             screen_drawn: true,
             sound_blocks: Vec::new(),
             room: None,
+            aht20: None,
             supply: None,
         }
     }

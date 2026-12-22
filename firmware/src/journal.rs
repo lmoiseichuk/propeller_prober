@@ -72,7 +72,7 @@ use experiment::json::{self, ExperimentMembers, Json};
 use experiment::members::InUse;
 use experiment::sequence;
 use experiment::supply;
-use experiment::{files, ConfigState, EventsRow, EventsRowKind, HealthRow, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
+use experiment::{files, record, ConfigState, EventsRow, EventsRowKind, HealthRow, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
 
 use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
@@ -880,12 +880,19 @@ fn make_files(path: &str, folder: &Folder) -> Result<(), String> {
         return Err(format!("{}: not written: {error}", files::CONFIG_JSON));
     }
     for name in CSV_FILES {
-        let header = csv_header(name);
-        if let Err(error) = write_whole(&format!("{path}/{name}"), format!("{header}\n").as_bytes()) {
+        if let Err(error) = write_whole(&format!("{path}/{name}"), header_line(name).as_bytes()) {
             return Err(format!("{name}: not written: {error}"));
         }
     }
     Ok(())
+}
+
+/// **A CSV file's header row with its line end**, in one block of its exact length (the crate's
+/// `record::header_line`, which crates/firmware_host counts at Start): `format!` would grow its
+/// copy to twice the header's length as the line end goes on, some 2 KB of internal RAM for
+/// points.csv's 41 columns at its peak.
+fn header_line(name: &str) -> String {
+    record::header_line(&csv_header(name))
 }
 
 /// A CSV file's header row, from the crate's column tables.
@@ -1344,7 +1351,8 @@ fn remove_new_files(directory: &str) -> u32 {
 fn append_or_begin(path: &str, header: &str, rows: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     if file.metadata()?.len() == 0 {
-        file.write_all(format!("{header}\n").as_bytes())?;
+        // The header and its line end in one block of their length, as Start writes them.
+        file.write_all(record::header_line(header).as_bytes())?;
     }
     file.write_all(rows.as_bytes())?;
     file.sync_all()

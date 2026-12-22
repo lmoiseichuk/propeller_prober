@@ -55,7 +55,7 @@ pub const PARTS: [Part; 13] = [
     Part {
         name: "aht20",
         bus: "internal",
-        what: "temperature and humidity under the display's stand, read only when asked and never for the room",
+        what: "temperature and humidity under the display's stand, read when asked and every 2 s in an experiment, never for the room",
     },
     Part {
         name: "hx711",
@@ -203,10 +203,11 @@ pub fn parse(arguments: &str) -> Result<Asked, (&'static str, String)> {
     Ok(Asked { command, name })
 }
 
-/// **A part's state**, as the lines word it: `running`, read continuously and well; `idle`,
-/// there but not read now -- the AHT20 between reads, a microphone whose bus is stopped, the ESC
-/// with no frames going; `absent`, never found since boot; `failed`, found or started but not
-/// answering or not as it should, the last error's words in the line's `text`.
+/// **A part's state**, as the lines word it: `running`, read continuously and well, the AHT20 while
+/// an experiment measures it every 2 s; `idle`, there but not read now -- the AHT20 between reads
+/// outside an experiment, a microphone whose bus is stopped, the ESC with no frames going;
+/// `absent`, never found since boot; `failed`, found or started but not answering or not as it
+/// should, the last error's words in the line's `text`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
     Running,

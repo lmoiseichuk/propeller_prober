@@ -4,13 +4,33 @@
 //! and the room's air and answers probes of them and of the AHT20, and the
 //! ESC telemetry pad's reader. Both publish into [`crate::readings`].
 //!
-//! **The AHT20 is probed, and read when `sensor` asks, never read for the
-//! room**: under the display's stand it reads the electronics' warm air, so
-//! the room's temperature and humidity are the SHT45's alone, and without the
-//! SHT45 they are missing, as the `room_silent` warning says, never the
-//! AHT20's in their place ([`crate::drivers::aht20`]). An experiment's
-//! config.json relies on it: its `room_sensors` names the SHT45 whenever a
-//! temperature is present (sequencer.rs).
+//! **The AHT20 is probed, read when `sensor` asks, and measured every 2 s
+//! while an experiment runs, never read for the room**: under the display's
+//! stand it reads the electronics' warm air, so the room's temperature and
+//! humidity are the SHT45's alone, and without the SHT45 they are missing, as
+//! the `room_silent` warning says, never the AHT20's in their place
+//! ([`crate::drivers::aht20`]). An experiment's config.json relies on it: its
+//! `room_sensors` names the SHT45 whenever a temperature is present
+//! (sequencer.rs). A run's measurements go to points.csv's own columns, beside
+//! the SHT45's and the BMP280's own readings, so that the three can be set side
+//! by side, run by run, and the room's offset judged again
+//! ([`aht20_for_run`]).
+//!
+//! **A run's AHT20 measurements run inside its windows too.** The rule that
+//! keeps a window clean is about the card and the screen, whose 250 ms of busy
+//! card and current pulses would disturb a recording (protocol.md, "Audio");
+//! and `probe` and `scan` are refused in an experiment because they would hold
+//! the bus for tens of milliseconds. A run's measurement is neither: three
+//! short transfers to 0x38 in two halves 80 ms apart -- a status byte and the
+//! 3-byte command, then the 7 bytes of its result, some 1.3 ms of the bus at
+//! 100 kHz every 2 s -- beside the INA226's flag, looked at every 5 ms, and the
+//! BMP280's and the SHT45's reads every second, which already run in every
+//! window. It never waits on this thread ([`aht20::begin`]), so the INA226's
+//! next look comes at most about a millisecond late, against its result's
+//! 67.7 ms; and the part measures 4 % of the time, under the 10 % its
+//! datasheet allows (aht20_frame.rs, `LEAST_INTERVAL_US`). What `sensor` reads
+//! on demand stays held from a window ([`hold_aht20`]): the console's rule,
+//! kept as it was.
 //!
 //! **The SHT45's reading is made the room's here**, as it is published
 //! ([`readings::Room::sht45_read`]): its temperature plus config.json's
@@ -52,6 +72,24 @@ use crate::sensor_lines::ProbeAnswer;
 /// The parts on the internal bus, by the names `probe` takes. The AHT20
 /// last: its answer comes 80 ms after the others', its measurement's time.
 pub const BUS_PARTS: [&str; 4] = ["ina226", "bmp280", "sht45", "aht20"];
+
+/// **Whether an experiment runs, so the AHT20 is measured for it**: set by the main loop after
+/// every command and every pass, with [`AHT20_HELD`] ([`aht20_for_run`]). An atomic, as two
+/// threads share it: the main loop writes it, the bus's owner reads it, with no lock to wait on.
+static AHT20_RUN: AtomicBool = AtomicBool::new(false);
+
+/// **The main loop's word on a run's AHT20 measurements**: `true` while an experiment runs, from
+/// its Start to its last file, so that the bus's owner measures the AHT20 on every other read of
+/// the room's air, every 2 s, and publishes each reading for the run's windows. `Release` and
+/// `Acquire`, as [`hold_aht20`]'s.
+pub fn aht20_for_run(running: bool) {
+    AHT20_RUN.store(running, Ordering::Release);
+}
+
+/// Whether the AHT20 is measured for a run now.
+fn aht20_run_on() -> bool {
+    AHT20_RUN.load(Ordering::Acquire)
+}
 
 /// What the console asks of the bus's owner; the answer goes back on `reply`.
 pub enum Request {
@@ -137,6 +175,15 @@ const INA226_TOO_SOON_US: i64 = 50_000;
 /// The room's air is read once a second (protocol.md, "Analysis").
 const ROOM_PERIOD_US: i64 = 1_000_000;
 
+/// **A run's AHT20: one measurement every this many reads of the room's air**, 2, so that it
+/// measures every 2 s, its datasheet's least interval ([`aht20::LEAST_INTERVAL_US`]): a `const`,
+/// worked out as the firmware is compiled.
+const AHT20_ROOM_READS: u32 = (aht20::LEAST_INTERVAL_US / ROOM_PERIOD_US) as u32;
+
+// Checked as the firmware is compiled: that many reads of the room's air apart is no sooner than
+// the AHT20's least interval, which a period that does not divide it evenly would break.
+const _: () = assert!(AHT20_ROOM_READS as i64 * ROOM_PERIOD_US >= aht20::LEAST_INTERVAL_US);
+
 /// The bus's owner thread: under the main loop, which outranks it, and the
 /// DShot line and the microphones; at
 /// the threads' default priority, 5, under the main loop's 6, and with the
@@ -193,7 +240,7 @@ pub fn spawn_esc_telemetry(mut pad: EscTelemetry) {
     .expect("the ESC telemetry thread");
 }
 
-/// **The AHT20 measuring**, for a probe or a read, and when it started.
+/// **The AHT20 measuring**, for a probe, a read or a run, and when it started.
 struct Waiting {
     after: AfterAht20,
     started_us: i64,
@@ -206,6 +253,9 @@ enum AfterAht20 {
     Probe { answers: Vec<ProbeAnswer>, reply: Sender<Vec<ProbeAnswer>> },
     /// A read for `sensor`: `None` once the reading is published, else why not.
     Read { reply: Sender<Option<String>> },
+    /// **A run's measurement**: its reading published and counted for the run's windows
+    /// ([`readings::Readings::aht20_read`]), no answer to send.
+    Run,
 }
 
 /// A part's health as the bus's owner last saw it, so that a warning is said
@@ -241,6 +291,10 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
     let mut next_room_us = lines::now_us() + 200_000;
     let mut sht45_fetch_at_us: Option<i64> = None;
     let mut waiting: Option<Waiting> = None;
+    // The room's reads since the AHT20's last measurement began, a run's, a probe's or a read's:
+    // at AHT20_ROOM_READS from the start, so that a run measures it at its first read of the
+    // room's air, unless a probe or a `get` has just measured it.
+    let mut room_reads_since_aht20 = AHT20_ROOM_READS;
 
     // Each part reset by its own command, never by a general call, which
     // would clear the INA226's calibration (pinmap.md).
@@ -332,6 +386,14 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                     readings::lock().room.read_ended(lines::now_us());
                 }
             }
+            // A run's AHT20, on every other read of the room's air, when no other
+            // measurement of it is under way. `saturating_add` stops at the
+            // largest `u32` rather than wrap back below the count between runs.
+            room_reads_since_aht20 = room_reads_since_aht20.saturating_add(1);
+            if aht20_run_on() && room_reads_since_aht20 >= AHT20_ROOM_READS && waiting.is_none() {
+                room_reads_since_aht20 = 0;
+                waiting = begin_run_aht20(&mut bus);
+            }
         }
         if let Some(at) = sht45_fetch_at_us {
             if now >= at {
@@ -357,7 +419,7 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
             }
         }
 
-        // The AHT20's measurement, a probe's or a read's, once it is due.
+        // The AHT20's measurement, a probe's, a read's or a run's, once it is due.
         // `take` empties `waiting` and hands over what it held;
         // `finish_aht20` gives it back while the part still measures.
         if let Some(pending) = waiting.take() {
@@ -381,6 +443,8 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                             None => {
                                 let after = AfterAht20::Probe { answers, reply };
                                 waiting = Some(Waiting { after, started_us: lines::now_us() });
+                                // A run's next measurement two reads of the room's air on.
+                                room_reads_since_aht20 = 0;
                             }
                             Some(problem) => {
                                 readings::lock().bus_parts.aht20.fails(&problem);
@@ -407,7 +471,12 @@ fn run_bus(mut bus: Bus, requests: Receiver<Request>) {
                 // The same first half as a probe's; the second publishes the
                 // reading (`finish_aht20`).
                 Ok(Request::ReadAht20 { reply }) => match aht20::start(&mut bus) {
-                    None => waiting = Some(Waiting { after: AfterAht20::Read { reply }, started_us: lines::now_us() }),
+                    // A run's next measurement two reads of the room's air on, as after its own:
+                    // a `get` just before Start is not measured again within the second after.
+                    None => {
+                        waiting = Some(Waiting { after: AfterAht20::Read { reply }, started_us: lines::now_us() });
+                        room_reads_since_aht20 = 0;
+                    }
                     Some(problem) => {
                         readings::lock().bus_parts.aht20.fails(&problem);
                         let _ = reply.send(Some(problem));
@@ -594,11 +663,13 @@ fn probe(bus: &mut Bus, bmp280: &Option<Bmp280>, bmp280_problem: Option<&str>, o
     answers
 }
 
-/// **The AHT20's measurement, once it is due**, for a probe or a read: its
-/// seven bytes read, a reading published ([`readings::Readings::aht20`])
-/// whatever asked for it, the self-test's verdict made the part's health, and
-/// the answer sent -- a probe's with the others' and the verdict
-/// ([`aht20::Fetched`]), a read's as `None`, or why there is no reading. The
+/// **The AHT20's measurement, once it is due**, for a probe, a read or a run:
+/// its seven bytes read, a reading published and counted
+/// ([`readings::Readings::aht20_read`]) -- a probe's or a read's whatever the
+/// verdict, a run's only when its self-test passed it -- the self-test's
+/// verdict made the part's health, and the answer sent -- a probe's with the
+/// others' and the verdict ([`aht20::Fetched`]), a read's as `None`, or why
+/// there is no reading; a run's has none to send. The
 /// measurement comes back, still waiting, while it is not due or the part
 /// still measures, until [`aht20::MEASURE_LIMIT_US`] makes that its problem;
 /// a read's is left unread once [`hold_aht20`] holds the part.
@@ -609,7 +680,8 @@ fn finish_aht20(bus: &mut Bus, waiting: Waiting, now: i64) -> Option<Waiting> {
     }
     // A read for `sensor` whose window began meanwhile: its result left in
     // the part, unread, and its health as it was. A probe's goes on, as a
-    // probe is not held back by a window (console.rs).
+    // probe is not held back by a window (console.rs), and so does a run's,
+    // which the hold is not for.
     if aht20_held() {
         if let AfterAht20::Read { reply } = &waiting.after {
             let _ = reply.send(Some(HELD_BEFORE_FETCH.to_string()));
@@ -633,12 +705,20 @@ fn finish_aht20(bus: &mut Bus, waiting: Waiting, now: i64) -> Option<Waiting> {
         }
         Err(problem) => (Some(problem), None, false),
     };
+    // **What is published**: a probe's or a read's reading whatever the
+    // verdict, a reading outside what a bench can have shown beside the
+    // verdict's words, as `probe` gives both; a run's only when the self-test
+    // passed it, as every reading published is counted into the run's windows
+    // (sequencer.rs), where one -50 C frame would move a mean by degrees. The
+    // part's health below says why a run's was left out.
+    let published = match (&waiting.after, &verdict) {
+        (AfterAht20::Run, Some(_)) => None,
+        _ => reading,
+    };
     {
         let mut shared = readings::lock();
-        // Published whatever the verdict: a reading outside what a bench can
-        // have is shown beside the verdict's words, as `probe` gives both.
-        if let Some((temperature_c, humidity_percent)) = reading {
-            shared.aht20 = Some(Aht20Reading { time_us: lines::now_us(), temperature_c, humidity_percent });
+        if let Some((temperature_c, humidity_percent)) = published {
+            shared.aht20_read(Aht20Reading { time_us: lines::now_us(), temperature_c, humidity_percent });
         }
         // **Its health is the self-test's verdict**, the same for a read as
         // for a probe: well, or failed with the verdict's words, which
@@ -676,6 +756,24 @@ fn finish_aht20(bus: &mut Bus, waiting: Waiting, now: i64) -> Option<Waiting> {
             };
             let _ = reply.send(answer);
         }
+        // Published above for the run's windows when its self-test passed it; its
+        // verdict in the part's health either way.
+        AfterAht20::Run => {}
     }
     None
+}
+
+/// **A run's AHT20 measurement begun** ([`aht20::begin`]): waiting to be read [`aht20::MEASURE_US`]
+/// on, or `None` -- the part initialising, to be measured at the next turn, or not answering,
+/// which goes to its health as a read's failure does, with no warning: its columns are empty
+/// then, and `sensor command=list` says why.
+fn begin_run_aht20(bus: &mut Bus) -> Option<Waiting> {
+    match aht20::begin(bus) {
+        aht20::Begun::Measuring => Some(Waiting { after: AfterAht20::Run, started_us: lines::now_us() }),
+        aht20::Begun::Initialising => None,
+        aht20::Begun::Problem(problem) => {
+            readings::lock().bus_parts.aht20.fails(&problem);
+            None
+        }
+    }
 }

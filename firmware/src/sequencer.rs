@@ -114,7 +114,7 @@ use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
 use experiment::supply::{self, Second};
 use experiment::{
-    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, HealthRow, Kind, Leg, Listened, Microphone, MotorSeen,
+    draft, files, Aht20Read, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, HealthRow, Kind, Leg, Listened, Microphone, MotorSeen,
     MotorState, Observed, Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord, RoomRead, RunParameters, RunStatus, Save, Setup,
     SpeedSample, Telemetry, WaitReason, WatchRule, Window,
 };
@@ -130,7 +130,7 @@ use crate::lines::{self, Maybe};
 use crate::motor::{self, RunControl};
 use crate::parameters::Parameters;
 use crate::psram::Block;
-use crate::readings::{self, Room};
+use crate::readings::{self, Aht20Reading, Room};
 use crate::recorder::{self, Recorder, Recordings};
 use crate::report;
 use crate::tower;
@@ -280,6 +280,11 @@ pub struct Live<'a> {
     pub supply_second: Option<Second>,
     /// The room's air as last read, with its count of reads.
     pub room: Room,
+    /// **The AHT20's last reading, and how many there have been since boot**: while an
+    /// experiment runs, the bus's owner measures it every 2 s for the run (sensors.rs,
+    /// `aht20_for_run`), and the run tells a new reading by the count.
+    pub aht20: Option<Aht20Reading>,
+    pub aht20_reads: u32,
     /// The supply's voltage held at rest, in mV (motor.rs's `rest_mv`), for the band above 9 V on
     /// the run's pages and the charger's current at an arming.
     pub rest_mv: Option<f32>,
@@ -434,6 +439,8 @@ struct Run {
     redraw: bool,
     /// The room's reads seen, to tell a new one.
     room_reads: u32,
+    /// The AHT20's readings seen, to tell a new one, as the room's.
+    aht20_reads: u32,
     /// **Orders a command gave** -- Retry's, End's, `trip`'s -- carried out at the next pass's
     /// start, where the motor and the recorder are lent: a pass later, about a millisecond.
     deferred: Vec<Order>,
@@ -1803,6 +1810,7 @@ impl Run {
             page: None,
             redraw: false,
             room_reads: live.room.reads,
+            aht20_reads: live.aht20_reads,
             deferred: Vec::new(),
             confirm_inspection,
             stops_seen: live.motor.stops(),
@@ -1871,11 +1879,31 @@ impl Run {
             true => {
                 self.room_reads = live.room.reads;
                 match live.room.read_us {
+                    // The room's, and each part's own beside it, before any offset.
                     Some(time_us) => Some(RoomRead {
                         time_us,
                         pressure_pa: live.room.pressure_pa,
                         temperature_c: live.room.temperature_c,
                         humidity_percent: live.room.humidity_percent,
+                        sht45_temperature_c: live.room.sht45_temperature_c,
+                        sht45_humidity_percent: live.room.sht45_humidity_percent,
+                        bmp280_temperature_c: live.room.bmp280_temperature_c,
+                    }),
+                    None => None,
+                }
+            }
+            false => None,
+        };
+        // A new AHT20 reading, by its count, at the moment it was read: the windows count it by
+        // that moment, as they count a read of the room's air.
+        let aht20 = match live.aht20_reads != self.aht20_reads {
+            true => {
+                self.aht20_reads = live.aht20_reads;
+                match live.aht20 {
+                    Some(reading) => Some(Aht20Read {
+                        time_us: reading.time_us,
+                        temperature_c: reading.temperature_c,
+                        humidity_percent: reading.humidity_percent,
                     }),
                     None => None,
                 }
@@ -1952,6 +1980,7 @@ impl Run {
             // INA226 results, its speed rule the speed above.
             sound_blocks: Vec::new(),
             room,
+            aht20,
             // The supply's last second: the guard on the experiment's voltage reads it.
             supply: live.supply_second,
         }

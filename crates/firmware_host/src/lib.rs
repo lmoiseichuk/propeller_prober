@@ -9,9 +9,10 @@
 //! config.rs's, with parameters.rs, which config.rs uses; tests/captive.rs captive.rs's, the
 //! captive portal's DNS answer and its redirect; tests/boot_button.rs boot_button.rs's, the BOOT
 //! button's 5 s hold; tests/report.rs report.rs's, the board's results.json written on the card;
-//! tests/aht20.rs the AHT20's frame, its self-test's verdict and the CRC-8 it shares with the
-//! SHT45, drivers/aht20_frame.rs and drivers/crc8.rs; tests/bmp280_search.rs
-//! drivers/bmp280_search.rs's, which of its two addresses the BMP280 answers at;
+//! tests/aht20.rs the AHT20's frame, its self-test's verdict, the CRC-8 it shares with the
+//! SHT45 and how often it may measure, drivers/aht20_frame.rs and drivers/crc8.rs;
+//! tests/bmp280_search.rs drivers/bmp280_search.rs's, which of its two addresses the BMP280
+//! answers at;
 //! tests/microphone_verdict.rs drivers/microphone_verdict.rs's, what a second of a microphone's
 //! samples says about it, against the board's own recordings too; tests/dshot_reply.rs
 //! drivers/dshot_reply.rs's, the ESC's answer to a DShot frame as AM32 sends it, a speed or none;

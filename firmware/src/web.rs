@@ -190,10 +190,9 @@ const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 /// The card and the C6 share the P4's one SDMMC host, and its driver lets one transfer onto it at
 /// a time (`sdmmc_host_do_transaction` holds one lock for both slots), so a card read waits for
 /// the C6's transfer in flight and the other way round, with no pause of this firmware's between
-/// them. A pause of 60 ms before each card read, from when the first board's crashes were blamed
-/// on the shared host, cost half the rate: 470 KB/s against 940 without (its silicon was the
-/// cause, README). A chunk of 1 MB in PSRAM, read by the card's DMA in one transfer, brought that
-/// board down by its watchdog twice in a minute: internal RAM, then.
+/// them: with a pause of 60 ms before each card read, a download ran at half the rate, 470 KB/s
+/// against 940 without. Internal RAM, as no read of the card lands in PSRAM (crate::placement,
+/// the P4's erratum APM-560).
 const CHUNK_BYTES: usize = 64 * 1024;
 
 /// **The shortest chunk a download runs with: 4 KB**, as `card test`'s shortest piece. The chunk
@@ -1005,10 +1004,10 @@ const NOISE_LARGEST_KB: usize = 102_400;
 
 /// **`GET /noise?kb=<n>`**: n KB (1 MB without `kb`) of one byte repeated, sent from internal
 /// RAM at full speed by the download thread. The radio's sending alone, with no card and no
-/// file system: a board's load test for the memory corruption the first board showed under
-/// Wi-Fi traffic, which was its silicon's (cache_guard.rs, README). A download as any other: refused while a recording or an experiment
-/// holds the card (409) and while another download runs (503), and the server's own task
-/// stays free for the WebSockets meanwhile.
+/// file system: the board's Wi-Fi load test, as a soak of two cores would run it beside card
+/// downloads and a WebSocket client (doc/readme.md, "One core or two"). A download as any other:
+/// refused while a recording or an experiment holds the card (409) and while another download
+/// runs (503), and the server's own task stays free for the WebSockets meanwhile.
 unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
     let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
     let query = match uri.split_once('?') {

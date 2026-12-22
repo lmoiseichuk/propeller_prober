@@ -40,10 +40,8 @@ CONFIG_RMT_RECV_FUNC_IN_IRAM=y
 # The tick at 1 kHz, so that a 1 ms sleep is 1 ms and not a 10 ms tick.
 CONFIG_FREERTOS_HZ=1000
 
-# One core: on two, the stand's first board read wrong bytes under Wi-Fi traffic (cache_guard.c),
-# which turned out to be that board's silicon; the stand's board, a second of the same revision,
-# has run two cores clean in a test image. Whole experiments meet their real-time budget on one;
-# whether to move to two is an open question (doc/readme.md).
+# One core, where every experiment so far was proven: the threads take turns by priority alone
+# (src/main.rs). Moving to two is an open question (doc/readme.md, "One core or two").
 CONFIG_FREERTOS_UNICORE=y
 
 # FreeRTOS's run-time statistics, for the board's health (src/health.rs; protocol.md, "The
@@ -79,12 +77,10 @@ CONFIG_FATFS_MAX_LFN=255
 # from the FSInfo sector, which a power cut can leave stale.
 CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT=1
 # FatFs's sector buffers in internal RAM, never PSRAM, so that the card's DMA
-# never reaches PSRAM. With them in PSRAM (ESP-IDF's default once PSRAM is on),
-# back-to-back card downloads at full speed crashed the board every time within
-# 10-30 s; with them here, two runs of three went 90 s clean (2026-12-14). The
-# SDMMC host is among the masters of the P4's erratum APM-560 (revisions below
-# v3.1). They cost 9,660 bytes of internal RAM, one block taken at the mount
-# (the sizes below).
+# never reaches PSRAM: ESP-IDF puts them in PSRAM by default once PSRAM is on,
+# and the SDMMC host is among the masters of the P4's erratum APM-560
+# (revisions below v3.1, this chip's v1.3 among them). They cost 9,660 bytes
+# of internal RAM, one block taken at the mount (the sizes below).
 CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
 # **FatFs's sector buffers sized for the card's 512-byte sectors**, not 4 KB
 # (sdkconfig changed: esp-idf-sys must build its sdkconfig afresh, see the

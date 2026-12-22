@@ -246,9 +246,7 @@ const HOST_FLAG_DEINIT_ARG: u32 = 1 << 5;
 /// and frees it at once. FatFs reads and writes its FAT and folders through
 /// its one-sector window, one such transfer each, thousands in the boot's
 /// free-space scan alone: one buffer for all of them spares a malloc and a
-/// free each. It went in when the first board's crashes under downloads
-/// were blamed on those freed blocks, which turned out to be that board's
-/// silicon (README). The buffer lives as long as the card.
+/// free each. The buffer lives as long as the card.
 const HOST_FLAG_ALLOC_ALIGNED_BUF: u32 = 1 << 6;
 /// The P4's own pull-ups on CMD and D0 to D3, beside the board's 51 kΩ ones.
 const SLOT_FLAG_INTERNAL_PULLUP: u32 = 1 << 0;

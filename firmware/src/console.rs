@@ -64,7 +64,6 @@ use screen::{BootHeld, Refusal};
 use terminal::Command;
 
 use crate::boot_button::{Hold, Showing};
-use crate::cache_guard;
 use crate::cell::{self, Cell};
 use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
@@ -2165,7 +2164,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 33] = [
+static COMMANDS: [Command<Stand>; 32] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps, from rest after a spin-up (USB)", speed),
@@ -2251,12 +2250,6 @@ static COMMANDS: [Command<Stand>; 33] = [
         "set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address> | status | defaults | on | off",
         "the Wi-Fi: its settings for the next restart; those in use; the defaults (USB); on or off now, and kept (USB)",
         wifi_command,
-    ),
-    command(
-        "cache",
-        "status | guard on|off | exclusive on|off",
-        "the data cache's canaries and operations; invalidations write back first, or not; the other core stalled through each, or not; until the next restart",
-        cache_command,
     ),
     command("restart", "", "restart the board", restart),
 ];
@@ -3771,31 +3764,6 @@ fn set_member(stand: &mut Stand, arguments: &str) {
 }
 
 /// `card status`, `card test size_mb=<n>`, `card eject` and `card mount`
-/// The cache guard (cache_guard.rs): its counters, or the guard switched.
-fn cache_command(_stand: &mut Stand, rest: &str) {
-    let words: Vec<&str> = rest.split_whitespace().collect();
-    match words.as_slice() {
-        [] | ["status"] => lines::ok("cache", &format!("status {}", cache_guard::status_fields())),
-        ["guard", "on"] => {
-            cache_guard::set(true);
-            lines::ok("cache", "guard=on");
-        }
-        ["guard", "off"] => {
-            cache_guard::set(false);
-            lines::ok("cache", "guard=off");
-        }
-        ["exclusive", "on"] => {
-            cache_guard::set_exclusive(true);
-            lines::ok("cache", "exclusive=on");
-        }
-        ["exclusive", "off"] => {
-            cache_guard::set_exclusive(false);
-            lines::ok("cache", "exclusive=off");
-        }
-        _ => lines::error("cache", "syntax", "cache status | cache guard on|off | cache exclusive on|off"),
-    }
-}
-
 /// (protocol.md, "Commands"). `status` answers at once from what the card's
 /// thread last published; the others run there, and their reply comes when
 /// the work is done.

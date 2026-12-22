@@ -183,9 +183,8 @@ measured 3,213, to be set from it ([bring-up](doc/bringup.md#the-first-baseline)
 - **The analysis** beyond [what the analyzer does](#what-it-produces): the rest of
   [analysis.md](doc/analysis.md).
 
-**One core.** The firmware runs the P4 on one core, chosen when the stand's first board, its
-silicon faulty, failed on two under Wi-Fi traffic; whole experiments meet their real-time budget on
-it ([one core or two](doc/readme.md#open-questions)).
+**One core.** The firmware runs the P4 on one core, where every experiment so far was proven: its
+threads take turns by priority alone ([one core or two](doc/readme.md#open-questions)).
 
 The documents' figures come from datasheets, sellers' listings, measurements and computation, each
 marked where it is used; what is still to measure is in

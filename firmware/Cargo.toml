@@ -96,11 +96,6 @@ remote_component = { name = "espressif/esp_wifi_remote", version = "1.6.5" }
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/esp_hosted", version = "3.1.0" }
 
-# The cache guard (src/cache_guard.rs): canaries for dirty cache lines lost, and invalidations
-# that write back first.
-[[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["components/cache_guard"]
-
 # The P4 on one core (sdkconfig.defaults): the two dual-core FreeRTOS functions esp-idf-hal calls
 # on every ESP32-P4, declared for the bindings and defined on the single-core critical section.
 [[package.metadata.esp-idf-sys.extra_components]]

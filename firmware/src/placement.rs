@@ -37,10 +37,9 @@
 //! **What must stay in internal RAM is made before [`in_psram`] is entered**: a buffer the card's
 //! DMA reads into, or writes from, as the report's own three are (crate::report), and a download's
 //! chunk (crate::web), each a [`DmaBlock`]. No read of the card ever lands in PSRAM: the SDMMC host
-//! is among the masters of the P4's erratum APM-560, and card reads into PSRAM brought the board
-//! down (sdkconfig.defaults, `CONFIG_FATFS_ALLOC_PREFER_EXTRAM`; web.rs, `CHUNK_BYTES`). A block
-//! made inside and grown outside it moves back to internal RAM, as `realloc` there allows nothing
-//! else.
+//! is among the masters of the P4's erratum APM-560, which covers this chip's revision
+//! (sdkconfig.defaults, `CONFIG_FATFS_ALLOC_PREFER_EXTRAM`). A block made inside and grown outside
+//! it moves back to internal RAM, as `realloc` there allows nothing else.
 //!
 //! **A [`DmaBlock`] is internal RAM that the DMA reaches, on a cache line**, where `malloc` gives
 //! internal RAM of any kind: on the P4 that includes the LP RAM and the TCM (ESP-IDF's heap_init,

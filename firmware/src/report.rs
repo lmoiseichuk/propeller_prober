@@ -31,12 +31,11 @@
 //!   and from nothing else of the report's ([`Lent`], [`Staged`], [`read_through`]). Each is
 //!   **internal RAM that the DMA reaches, on a cache line** (crate::placement, `DmaBlock`): no read
 //!   of the card lands in PSRAM in this firmware, as the SDMMC host is among the masters of the
-//!   P4's erratum APM-560 and card reads into PSRAM brought the board down (sdkconfig.defaults,
-//!   `CONFIG_FATFS_ALLOC_PREFER_EXTRAM`; web.rs, `CHUNK_BYTES`), and `malloc` alone could
-//!   put a buffer in the P4's LP RAM or its TCM, internal RAM that no DMA reaches; on a cache line,
-//!   the card's DMA takes a whole sector straight into it, with no buffer of the SD driver's
-//!   between. Three pieces of 4 KB, not one of 12 KB: the RAM the DMA reaches is the Wi-Fi's too,
-//!   and at a run's end it is free in pieces between blocks still in use;
+//!   P4's erratum APM-560 (sdkconfig.defaults, `CONFIG_FATFS_ALLOC_PREFER_EXTRAM`), and `malloc`
+//!   alone could put a buffer in the P4's LP RAM or its TCM, internal RAM that no DMA reaches; on a
+//!   cache line, the card's DMA takes a whole sector straight into it, with no buffer of the SD
+//!   driver's between. Three pieces of 4 KB, not one of 12 KB: the RAM the DMA reaches is the
+//!   Wi-Fi's too, and at a run's end it is free in pieces between blocks still in use;
 //! - **everything else, in PSRAM** (crate::placement, `in_psram`): config.json's bytes, at most
 //!   16 KB, copied there from the first buffer, from which the members the report reads alone are
 //!   kept, every other read through and dropped (the crate's `results::read_facts`), the bytes then

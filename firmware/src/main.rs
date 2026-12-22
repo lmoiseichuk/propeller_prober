@@ -35,22 +35,20 @@
 //!   that bus;
 //! - **the load cell's thread** ([`cell`]): the HX711.
 //!
-//! **One core.** The P4 runs on its first core alone (sdkconfig.defaults).
-//! With both, the stand's first board read wrong bytes for memory that was
-//! right under Wi-Fi traffic (components/cache_guard): that board's silicon,
-//! as a second board of the same revision, the stand's now, showed by running
-//! two cores clean. Whole experiments meet their real-time budget on one;
-//! whether to move to two is an open question (doc/readme.md). The priorities above decide alone what runs: the DShot
-//! line's first, the tower's, esp_hosted's, the microphones', the cell's,
-//! the main loop's. **So threads hand each other messages through
-//! [`channels`], never std's `mpsc`**, whose ends spin waiting for each
-//! other: on one core a higher thread spins for good on a lower one it has
-//! preempted half way through a message (channels.rs says how).
+//! **One core.** The P4 runs on its first core alone (sdkconfig.defaults,
+//! `CONFIG_FREERTOS_UNICORE`), where every experiment so far was proven;
+//! two cores are an open question, with what a move to them needs
+//! (doc/readme.md, "One core or two"). On one core the priorities above
+//! decide alone what runs: the DShot line's first, the tower's,
+//! esp_hosted's, the microphones', the cell's, the main loop's. **So
+//! threads hand each other messages through [`channels`], never std's
+//! `mpsc`**, whose ends spin waiting for each other: on one core a higher
+//! thread spins for good on a lower one it has preempted half way through a
+//! message (channels.rs says how).
 //!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
 mod boot_button;
-mod cache_guard;
 mod captive;
 mod cell;
 mod channels;
@@ -110,26 +108,9 @@ const WATCHDOG: Duration = Duration::from_secs(3);
 /// The main task's FreeRTOS priority: above the threads' default of 5.
 const MAIN_PRIORITY: u32 = 6;
 
-/// Whether invalidations of internal RAM and PSRAM write back first from boot on: the cache
-/// guard's workaround for the corruption under Wi-Fi traffic (cache_guard.rs). `cache guard
-/// on|off` changes it until the next restart.
-const CACHE_GUARD_AT_BOOT: bool = false;
-
-/// Whether the other core is stalled through every cache invalidation and write-back of internal
-/// RAM and PSRAM from boot on (cache_guard.rs). Off: the firmware runs on one core, and on two
-/// the stall only delayed the corruption and lost dirty lines of its own. `cache exclusive
-/// on|off` changes it until the next restart.
-const CACHE_EXCLUSIVE_AT_BOOT: bool = false;
-
 fn main() {
     // Patches the ESP-IDF runtime that std on ESP-IDF needs; it must run first.
     sys::link_patches();
-
-    // The cache guard's canaries from the earliest moment (cache_guard.rs): the memory
-    // corruption under Wi-Fi traffic is a dirty cache line lost, and they show when.
-    if let Err(error) = cache_guard::start(CACHE_GUARD_AT_BOOT, CACHE_EXCLUSIVE_AT_BOOT) {
-        lines::warning("cache", &format!("the cache guard did not start: {error}"));
-    }
 
     // The main loop carries every limit and the speed loop: it runs above the
     // sensor threads (priority 5), sleeping a tick each pass so they still run.

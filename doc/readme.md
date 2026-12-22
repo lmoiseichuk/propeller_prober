@@ -208,16 +208,17 @@ driver's gap between transactions, everything the [first power-on](assembly.md#9
 [bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep.
 
 **One core or two.** The firmware runs the P4 on one core (`CONFIG_FREERTOS_UNICORE`,
-firmware/sdkconfig.defaults), and whole experiments meet their real-time budget on it. One core
-came from the stand's first board: on two, sustained Wi-Fi traffic brought it down within minutes,
-the CPU reading wrong bytes for memory that was right (firmware/components/cache_guard says how
-that was found). It was that board's silicon: a second board of the same revision ran the same
-two-core load clean, bare and with the first board's card, shield and supply, while the first
-failed with the second's card, with none, and at lower radio power. One core hid the fault: the
-heaviest load ran clean for 21 minutes on the bad board, 78 card downloads at 546 KB/s beside a
-WebSocket client, then 750 MB from RAM at 1.2 MB/s. The first board was thrown away; the second is
-the stand's, and has run 30 minutes clean on two cores in a test image. Whether to move to two is
-open; the firmware stays on one, where the budget is met.
+firmware/sdkconfig.defaults), where every experiment so far was proven: through the toroidal
+propeller's run of 2026-12-22, [the board's health](protocol.md#the-boards-health) measured it
+46-84 % busy from second to second (propellers/toroidal_3fins_100mm_data, health.csv). The stand's
+board can run two cores: a test image ran clean on both for 30 minutes of Wi-Fi downloads beside a
+WebSocket client. **The move to two needs** each thread placed (pinned) on a core; what was made
+for one core looked at again: the HX711's critical section, which turns the interrupts off through
+each clock's high phase (firmware/src/drivers/hx711.rs, firmware/components/single_core), the
+channels between threads (firmware/src/channels.rs) and the health's load, read from one idle task
+(firmware/src/health_reading.rs); then a soak under Wi-Fi downloads, from RAM (`GET /noise`,
+firmware/src/web.rs) and from the card, beside a WebSocket client, and a dry run on the stand. The
+firmware stays on one core until then.
 
 ## References
 

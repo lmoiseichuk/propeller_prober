@@ -4,19 +4,19 @@ version = "0.1.0"
 authors = ["Leonid Moiseichuk"]
 edition = "2021"
 license = "MIT"
-description = "propeller_prober's firmware modules that need no ESP-IDF, built and tested on the host: firmware/src/config.rs, parameters.rs, captive.rs, boot_button.rs, report.rs, channels.rs, health_reading.rs, sensor_lines.rs, drivers/crc8.rs, drivers/aht20_frame.rs, drivers/bmp280_search.rs, drivers/microphone_verdict.rs, drivers/dshot_reply.rs, drivers/esc_telemetry_packet.rs, drivers/dma_memory.rs, memory_reading.rs, folder_texts.rs and readings.rs as they are, a folder standing in for the card"
+description = "propeller_prober's firmware modules that need no ESP-IDF, built and tested on the host: firmware/src/config.rs, parameters.rs, captive.rs, boot_button.rs, report.rs, channels.rs, health_reading.rs, sensor_lines.rs, drivers/crc8.rs, drivers/aht20_frame.rs, drivers/bmp280_search.rs, drivers/microphone_verdict.rs, drivers/dshot_reply.rs, drivers/esc_telemetry_packet.rs, drivers/dma_memory.rs, drivers/qmi8658_health.rs, memory_reading.rs, folder_texts.rs and readings.rs as they are, a folder standing in for the card"
 
 # **A test crate, and nothing else.** src/lib.rs compiles the firmware's files that need no ESP-IDF
-# from firmware/src by relative `#[path]`, and tests/ runs their rules on the desktop: config.json's,
-# the captive portal's DNS answer and redirect, the BOOT button's hold, the report's results.json,
-# the AHT20's frame and the CRC-8 it shares with the SHT45, the BMP280's choice of address, the
-# microphones' verdict on their samples, the ESC's DShot reply and its telemetry packet as AM32
-# sends them, the board's health readings, the `memory` command's sums, the `sensor` command's lines,
-# the room sensors' readings made the room's and what an experiment's Start makes in memory, and
-# where; examples/report.rs writes a card folder's results.json as the board does, for
-# tools/test_results.py. The firmware never depends on it: the board's image is built in firmware/,
-# for the ESP32-P4 alone, as its .cargo/config.toml says, and this crate lives outside that folder
-# and builds for the host.
+# from firmware/src by relative `#[path]`, and tests/ runs their rules on the desktop:
+# config.json's, the captive portal's DNS answer and redirect, the BOOT button's hold, the report's
+# results.json, the AHT20's frame and the CRC-8 it shares with the SHT45, the BMP280's choice of
+# address, the microphones' verdict on their samples, the ESC's DShot reply and its telemetry packet
+# as AM32 sends them, the vibration sensor's self-test, the board's health readings, the `memory`
+# command's sums, the `sensor` command's lines, the room sensors' readings made the room's and what
+# an experiment's Start makes in memory, and where; examples/report.rs writes a card folder's
+# results.json as the board does, for tools/test_results.py. The firmware never depends on it: the
+# board's image is built in firmware/, for the ESP32-P4 alone, as its .cargo/config.toml says, and
+# this crate lives outside that folder and builds for the host.
 [dependencies]
 # The experiment's rules, which config.rs, parameters.rs, report.rs and readings.rs use as they do
 # in the firmware.

@@ -195,8 +195,10 @@ measured 3,203, to be set from it ([bring-up](doc/bringup.md#the-first-baseline)
   [analysis.md](doc/analysis.md).
 
 **Two cores.** From firmware 0.7 the P4 runs both of its cores: the Wi-Fi, the card, the web
-server and the display on core 0, the DShot line, the sensors and the main loop on core 1; the
-board's own evidence for it, a soak and a dry run, is still to come
+server and the display on core 0, the DShot line, the sensors and the main loop on core 1. 0.7.0's
+dry run lost 13 % of the vibration samples, most likely as each of the many critical sections of
+ESP-IDF's I2C master driver costs more on two; from 0.7.1 the tower's bus makes its own transfers,
+and their dry run, beside one of an image left on the master driver, is to confirm the cause
 ([two cores](doc/readme.md#open-questions)).
 
 The documents' figures come from datasheets, sellers' listings, measurements and computation, each

@@ -3263,8 +3263,18 @@ fn sdp810_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
 /// **Each axis's acceleration in the stand's axes**, x along the cell, z up, in g: the last
 /// telemetry line's mean of each of the sensor's axes, put in the stand's by
 /// `stand.vibration_axes` as its files are; and the vibration's RMS less the mean, as telemetry's.
+/// Then its bus's times over the last 10 s, as the tower's thread published them: a poll's and a
+/// burst's mean, call to return, and the mean gap between a transfer's return and the next one's
+/// call; and what a critical section cost on the thread's core, and the interrupt mask alone, as
+/// it measured them when it started (drivers/tower_bus.rs, "How to read it on the board").
 fn qmi8658c_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
-    let health = tower::status().qmi;
+    let status = tower::status();
+    let health = status.qmi;
+    // Each cost as a whole number of ns, or `-` before the thread has measured it.
+    let (critical_section_ns, interrupt_mask_ns) = match status.critical_sections {
+        Some(costs) => (Some(i64::from(costs.critical_section_ns)), Some(i64::from(costs.interrupt_mask_ns))),
+        None => (None, None),
+    };
     let address = match health.address {
         Some(address) => format!("0x{address:02X}"),
         None => "-".to_string(),
@@ -3302,6 +3312,11 @@ fn qmi8658c_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
         ("y_g", shown(stand_g[1], 3)),
         ("z_g", shown(stand_g[2], 3)),
         ("vibration_mg", shown(vibration_mg, 1)),
+        ("poll_us", sensor_lines::whole_or_dash(health.mean_poll_us)),
+        ("burst_us", sensor_lines::whole_or_dash(health.mean_burst_us)),
+        ("gap_us", sensor_lines::whole_or_dash(health.mean_gap_us)),
+        ("critical_section_ns", sensor_lines::whole_or_dash(critical_section_ns)),
+        ("interrupt_mask_ns", sensor_lines::whole_or_dash(interrupt_mask_ns)),
     ];
     snapshot.note = problem;
     snapshot
@@ -3497,7 +3512,7 @@ fn hello(stand: &mut Stand, _rest: &str) {
     if stand.card.attempts > 0 {
         card_line(&stand.card);
     }
-    let firmware = env!("FIRMWARE_VERSION");
+    let firmware = crate::FIRMWARE_VERSION;
     lines::ok("hello", &format!("protocol={PROTOCOL} firmware={firmware} time_us={}", lines::now_us()));
 }
 
@@ -3621,7 +3636,7 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "room_humidity_percent" => Fixed(room.humidity_percent, 1).to_string(),
         "esc_voltage_mv" => Maybe(esc_voltage_mv).to_string(),
         "esc_current_ma" => Maybe(esc_current_ma).to_string(),
-        "firmware" => env!("FIRMWARE_VERSION").to_string(),
+        "firmware" => crate::FIRMWARE_VERSION.to_string(),
         "uptime_s" => (lines::now_us() / 1_000_000).to_string(),
         "reset_reason" => restart::reset_reason_name().to_string(),
         "clock" => stand.clock_text(lines::now_us()),
@@ -4236,7 +4251,7 @@ fn report_on_card(card: &mut Card, id: &str, made: Option<String>) {
     // it.
     let memory = journal::memory_now();
     let started = Instant::now();
-    let outcome = report::write(id, made, env!("FIRMWARE_VERSION"));
+    let outcome = report::write(id, made, crate::FIRMWARE_VERSION);
     let duration_ms = started.elapsed().as_millis();
     web::release_card();
     // The least the card's thread has had free of its stack, the report's

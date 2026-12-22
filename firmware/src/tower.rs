@@ -18,6 +18,16 @@
 //! 0 and never preempt it. On core 1 the cell's reads, which turn the
 //! interrupts off for a few microseconds a bit, can delay its interrupt by as
 //! much (a thing to watch on the bench).
+//! **Its transfers are its own**, not ESP-IDF's master driver's: one
+//! interrupt and one task notification each, written into the controller at
+//! once ([`TowerBus`]; drivers/tower_bus.rs says why: firmware 0.7.0, on the
+//! master driver, lost 13 % of the vibration samples on two cores, most
+//! likely to the driver's critical sections, each a spinlock there, which
+//! the board has still to confirm). Each poll's and burst's time, call to
+//! return, and each gap between two are summed for their means over ten
+//! seconds, the status's and `sensor`'s, beside the longest of each; and the
+//! thread measures what a critical section costs on its core once, as it
+//! starts ([`tower_bus::critical_section_costs`]).
 //! **It never prints**: a console line can block, and every microsecond counts
 //! here. What it has to say goes to [`take_warnings`], which the main loop
 //! prints, and into [`Status`], which the probes read.
@@ -214,7 +224,7 @@ const WAKE_SILENT_US: i64 = 1_000_000;
 
 /// **What a transaction may take, for [`room_after_burst`]**, in µs at
 /// 384 kHz, 2.6 µs a bit, rounded up: a poll (4 bytes, 40 bit-times), a
-/// burst (9 bytes, 85 bit-times), and the gap the driver and the thread
+/// burst (9 bytes, 85 bit-times), and the gap the bus's code and the thread
 /// leave between two transactions, generously.
 const POLL_BUS_US: i64 = 104;
 const BURST_BUS_US: i64 = 221;
@@ -812,13 +822,17 @@ pub struct Status {
     pub bus_problem: Option<String>,
     pub sdp: sdp810::Health,
     pub qmi: qmi8658::Health,
+    /// What a critical section cost on the thread's core, measured once as
+    /// it started, for `sensor` (drivers/tower_bus.rs, "How to read it on the
+    /// board").
+    pub critical_sections: Option<tower_bus::CriticalSectionCosts>,
 }
 
 impl Status {
     /// Nothing published yet. A `const fn`, so that the shared copy below is
     /// built at compile time.
     const fn new() -> Status {
-        Status { bus_problem: None, sdp: sdp810::Health::new(), qmi: qmi8658::Health::new() }
+        Status { bus_problem: None, sdp: sdp810::Health::new(), qmi: qmi8658::Health::new(), critical_sections: None }
     }
 }
 
@@ -1150,6 +1164,10 @@ pub fn spawn<Controller: I2c>(
     // `move` hands the channels' ends to the closure, which the new thread
     // calls with the bus once it has made it; `run` never returns.
     let started = bus::spawn_owner(&tower_bus::WIRING, &OWNER, move |bus| {
+        // Measured here, on core 1 at the thread's own priority, before the
+        // stream starts: a fraction of a millisecond, once.
+        let costs = tower_bus::critical_section_costs();
+        locked(&STATUS).critical_sections = Some(costs);
         let mut tower = Tower::new(bus, requested, finished, handover);
         tower.run();
     });
@@ -1266,6 +1284,69 @@ impl TenSecondsLongest {
     }
 }
 
+/// **A second's times, summed**: each transfer's microseconds added, and
+/// how many, a few additions a transfer, for [`TenSecondsMean`].
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    total_us: u64,
+    count: u64,
+}
+
+impl Sum {
+    /// One time more. The board's clock never runs back, so a time below 0
+    /// is no time at all, and is left out.
+    fn add(&mut self, us: i64) {
+        if let Ok(us) = u64::try_from(us) {
+            self.total_us += us;
+            self.count += 1;
+        }
+    }
+}
+
+/// **The mean of a time over the last ten seconds**, a second at a time:
+/// each second's sum and count kept, the mean their totals' quotient. In
+/// `u32`s, half the room of `u64`s on the thread's stack: a second's
+/// microseconds summed fit one many times over, as a second holds a million
+/// of them however many transfers share it; a count is far smaller still.
+struct TenSecondsMean {
+    sums_us: [u32; 10],
+    counts: [u32; 10],
+    next: usize,
+}
+
+impl TenSecondsMean {
+    fn new() -> TenSecondsMean {
+        TenSecondsMean { sums_us: [0; 10], counts: [0; 10], next: 0 }
+    }
+
+    /// Close a second with its sum; answer the last ten's mean in µs, `None`
+    /// with nothing counted in them.
+    fn close(&mut self, second: Sum) -> Option<i64> {
+        // `try_from` refuses what a `u32` cannot hold; the most it can is kept then.
+        self.sums_us[self.next] = match u32::try_from(second.total_us) {
+            Ok(sum) => sum,
+            Err(_) => u32::MAX,
+        };
+        self.counts[self.next] = match u32::try_from(second.count) {
+            Ok(count) => count,
+            Err(_) => u32::MAX,
+        };
+        self.next = (self.next + 1) % self.sums_us.len();
+        let mut total_us: u64 = 0;
+        let mut count: u64 = 0;
+        // `zip` walks the two arrays side by side, a second's sum with its count.
+        for (sum_us, second_count) in self.sums_us.iter().zip(self.counts.iter()) {
+            total_us += u64::from(*sum_us);
+            count += u64::from(*second_count);
+        }
+        match count {
+            0 => None,
+            // At most a u32's worth of microseconds a transfer, which an i64 holds.
+            count => Some((total_us / count) as i64),
+        }
+    }
+}
+
 /// **Everything the thread keeps.**
 struct Tower {
     bus: TowerBus,
@@ -1288,6 +1369,11 @@ struct Tower {
     second_longest_poll_us: i64,
     second_longest_burst_us: i64,
     second_longest_gap_us: i64,
+    /// And every poll's, burst's and gap's time summed, for their means over
+    /// ten seconds (tower_bus.rs, "How to read it on the board").
+    second_poll: Sum,
+    second_burst: Sum,
+    second_gap: Sum,
     ten_lost: TenSeconds,
     ten_overtaken: TenSeconds,
     ten_bad_checksums: TenSeconds,
@@ -1296,6 +1382,9 @@ struct Tower {
     ten_poll: TenSecondsLongest,
     ten_burst: TenSecondsLongest,
     ten_gap: TenSecondsLongest,
+    ten_mean_poll: TenSecondsMean,
+    ten_mean_burst: TenSecondsMean,
+    ten_mean_gap: TenSecondsMean,
     /// The parts' health, published once a second.
     sdp_health: sdp810::Health,
     qmi_health: qmi8658::Health,
@@ -1338,6 +1427,9 @@ impl Tower {
             second_longest_poll_us: 0,
             second_longest_burst_us: 0,
             second_longest_gap_us: 0,
+            second_poll: Sum::default(),
+            second_burst: Sum::default(),
+            second_gap: Sum::default(),
             ten_lost: TenSeconds::new(),
             ten_overtaken: TenSeconds::new(),
             ten_bad_checksums: TenSeconds::new(),
@@ -1346,6 +1438,9 @@ impl Tower {
             ten_poll: TenSecondsLongest::new(),
             ten_burst: TenSecondsLongest::new(),
             ten_gap: TenSecondsLongest::new(),
+            ten_mean_poll: TenSecondsMean::new(),
+            ten_mean_burst: TenSecondsMean::new(),
+            ten_mean_gap: TenSecondsMean::new(),
             sdp_health: sdp810::Health::default(),
             qmi_health: qmi8658::Health::default(),
             wake_silent_said: false,
@@ -1485,6 +1580,8 @@ impl Tower {
         self.last_return_us = returned;
         self.second_longest_gap_us = self.second_longest_gap_us.max(gap);
         self.second_longest_poll_us = self.second_longest_poll_us.max(returned - call);
+        self.second_gap.add(gap);
+        self.second_poll.add(returned - call);
         let byte = match byte {
             Ok(byte) => byte,
             Err(_) => {
@@ -1503,6 +1600,8 @@ impl Tower {
         let burst_return = now_us();
         self.second_longest_gap_us = self.second_longest_gap_us.max(burst_call - returned);
         self.second_longest_burst_us = self.second_longest_burst_us.max(burst_return - burst_call);
+        self.second_gap.add(burst_call - returned);
+        self.second_burst.add(burst_return - burst_call);
         self.last_return_us = burst_return;
         let judged = stream.counter.judge(burst_return);
         let axes = match axes {
@@ -2007,6 +2106,10 @@ impl Tower {
         let longest_poll = self.ten_poll.close(core::mem::take(&mut self.second_longest_poll_us));
         let longest_burst = self.ten_burst.close(core::mem::take(&mut self.second_longest_burst_us));
         let longest_gap = self.ten_gap.close(core::mem::take(&mut self.second_longest_gap_us));
+        // `mem::take` hands over the second's sum and leaves a zeroed one, its `Default`.
+        let mean_poll = self.ten_mean_poll.close(core::mem::take(&mut self.second_poll));
+        let mean_burst = self.ten_mean_burst.close(core::mem::take(&mut self.second_burst));
+        let mean_gap = self.ten_mean_gap.close(core::mem::take(&mut self.second_gap));
         match &self.qmi {
             Qmi::Streaming(stream) => {
                 let keeping = stream.phase == Phase::Keeping;
@@ -2030,6 +2133,9 @@ impl Tower {
         self.qmi_health.longest_poll_us = longest_poll;
         self.qmi_health.longest_burst_us = longest_burst;
         self.qmi_health.longest_gap_us = longest_gap;
+        self.qmi_health.mean_poll_us = mean_poll;
+        self.qmi_health.mean_burst_us = mean_burst;
+        self.qmi_health.mean_gap_us = mean_gap;
         self.sdp_health.bad_checksums = bad_checksums as u32;
         self.sdp_health.failed_reads = failed_reads as u32;
         self.sdp_health.late_reads = late_reads as u32;

@@ -2513,7 +2513,7 @@ fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Opt
         id: sequence.id().to_string(),
         setup: sequence.setup().clone(),
         state,
-        firmware: env!("FIRMWARE_VERSION").to_string(),
+        firmware: crate::FIRMWARE_VERSION.to_string(),
         room_temperature_c: facts.room_temperature_c,
         started: facts.started.clone(),
         finished,
@@ -2952,7 +2952,7 @@ fn board(context: &Context, base: Option<BaseConditions>) -> Board {
             room_temperature_c: room.temperature_c,
             // The voltage motor.rs holds at rest, compared with the base's within 10 %.
             supply_rest_mv: context.supply_rest_mv,
-            firmware: Some(env!("FIRMWARE_VERSION").to_string()),
+            firmware: Some(crate::FIRMWARE_VERSION.to_string()),
             pole_pairs: context.parameters.pole_pairs,
             kv,
             esc_settings: context.config.esc_settings(),

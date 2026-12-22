@@ -1,13 +1,20 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The board's I2C buses**, on ESP-IDF's I2C master driver. One [`Bus`]
-//! type serves both, each with its own [`Wiring`]:
+//! **The board's I2C buses.** Each has its own [`Wiring`]:
 //!
 //! - **the internal bus** ([`INTERNAL`]): the P4's controller 0 on GPIO7
 //!   (SDA) and GPIO8 (SCL) at 100 kHz, with the INA226, the AHT20 and
 //!   BMP280 module and the SHT45 (doc/pinmap.md, "The AHT20, the BMP280 and
-//!   the SHT45"); the board's own 2.2 kΩ pull the lines up;
-//! - **the tower's bus**, whose wiring is in tower_bus.rs.
+//!   the SHT45"); the board's own 2.2 kΩ pull the lines up. It is this file's
+//!   [`Bus`], on ESP-IDF's I2C master driver;
+//! - **the tower's bus**, whose wiring is in tower_bus.rs: its own transfers
+//!   at the controller's registers, one interrupt and one task notification
+//!   each, as the master driver's time between two transfers is the likely
+//!   cause of the vibration samples firmware 0.7.0 lost (tower_bus.rs says
+//!   why).
+//!
+//! Both are made the same way, on their owner's thread ([`spawn_owner`],
+//! [`MadeOnItsThread`]), and clocked free the same way at their start.
 //!
 //! ## The master driver, not the legacy one
 //!
@@ -16,10 +23,14 @@
 //! driver (driver/i2c_master.h) is not linked as well, and stops the board
 //! if it is ("CONFLICT! driver_ng is not allowed to be used with this old
 //! driver"). Only an option that ESP-IDF calls unsupported skips that check.
-//! The tower's bus needs the master driver (tower_bus.rs says why), so both
-//! buses are on it, and the legacy driver is not linked at all: Cargo.toml
-//! compiles esp-idf-hal so that its unused i2c module, the legacy driver's
-//! wrapper, stays out of the link too.
+//! The internal bus is on the master driver, and the legacy driver is not
+//! linked at all: Cargo.toml compiles esp-idf-hal so that its unused i2c
+//! module, the legacy driver's wrapper, stays out of the link too. The
+//! tower's bus, components/tower_i2c, uses neither driver, only ESP-IDF's
+//! HAL: the master driver's time between two transfers is likely more than
+//! the vibration sensor's polls can spare on two cores, and the legacy
+//! driver's, a segment at a time with an interrupt between two, was longer
+//! still (tower_bus.rs).
 //!
 //! esp-idf-hal 0.47's `I2cDriver` wraps only the legacy driver, so this file
 //! calls the master driver through esp-idf-sys's raw bindings, the
@@ -39,21 +50,27 @@
 //! it, pinned to its core ([`spawn_owner`]): both buses' owners are on core
 //! 1, the measurement's (crate::cores). Rust then keeps the bus there: its
 //! handles are raw pointers, which may not cross threads, so a `Bus` is not
-//! `Send` and the compiler refuses to move it to another thread.
+//! `Send` and the compiler refuses to move it to another thread. The tower's
+//! bus is made the same way, for its own reason: its interrupt wakes the
+//! thread that waits for the transfer, best on that thread's own core, with
+//! no call across the cores (tower_bus.rs).
 //!
 //! ## What a failure answers
 //!
-//! Every transfer answers an [`EspError`] when it fails, on both buses. The
-//! master driver gives `ESP_ERR_INVALID_STATE` for every failed transfer,
-//! whatever its cause: no acknowledge from the part (to its address or to a
-//! byte), a clock held low past the stretch limit, a line held low (a lost
-//! arbitration), or no end within the transfer's time. After a failure it
-//! resets the controller's state machine itself, and before the next
-//! transfer it also clocks the bus free when the last one timed out or the
-//! bus is still busy. It prints its own line on the console when the
-//! controller reports a timeout (`E (...) i2c.master: I2C transaction
-//! timeout detected`), never for a missing acknowledge, so a part that is
-//! not wired yet stays quiet.
+//! Every transfer answers an [`EspError`] when it fails, the same errors on
+//! both buses. The master driver gives `ESP_ERR_INVALID_STATE` for every
+//! failed transfer, whatever its cause: no acknowledge from the part (to its
+//! address or to a byte), a clock held low past the stretch limit, a line
+//! held low (a lost arbitration), or no end within the transfer's time; the
+//! tower's own transfers answer as it does (components/tower_i2c). After a
+//! failure each resets the controller's state machine itself, and before the
+//! next transfer it also clocks the bus free when the last one timed out or
+//! the bus is still busy. Only the master driver prints a line of its own on
+//! the console -- the internal bus's, and the tower's in the comparison image
+//! (tower_bus.rs) -- when the controller reports a timeout (`E (...)
+//! i2c.master: I2C transaction timeout detected`), never for a missing
+//! acknowledge, so a part that is not wired yet stays quiet; the tower's own
+//! transfers print nothing, and its thread's `i2c` warning says what failed.
 
 use core::ffi::CStr;
 use core::ptr;
@@ -71,7 +88,10 @@ use crate::placement::{self, Stack};
 /// **Where a bus is wired, and how fast and how patiently it runs**:
 /// everything that differs between the board's two buses.
 pub struct Wiring {
-    /// The P4's I2C controller, 0 or 1.
+    /// The P4's I2C controller, 0 or 1. **Every bus on the master driver
+    /// names its own**, never -1, ESP-IDF's "any free controller": controller
+    /// 1 is the tower's, which components/tower_i2c takes at its registers
+    /// without telling ESP-IDF's driver, so that driver would take it too.
     pub port: sys::i2c_port_num_t,
     /// The data line's pin, by number.
     pub sda_gpio: i32,
@@ -119,8 +139,8 @@ const PROBE_MS: i32 = 10;
 /// shorter than 175 ns on SDA or SCL are ignored. ESP-IDF's usual value, the
 /// legacy driver's too; on the tower's bus it ignores the shortest of the
 /// steps the phase leads' switching puts on the lines (pinmap.md, "The
-/// QMI8658C").
-const GLITCH_FILTER_CYCLES: u8 = 7;
+/// QMI8658C"). `pub(super)`: tower_bus.rs sets the same on its bus.
+pub(super) const GLITCH_FILTER_CYCLES: u8 = 7;
 
 impl Wiring {
     /// **Take esp-idf-hal's controller and pins for this bus.** Owning them
@@ -363,6 +383,24 @@ pub struct Owner {
 /// millisecond.
 const START_WAIT: Duration = Duration::from_secs(1);
 
+/// **A bus its owner thread makes** ([`spawn_owner`]): the internal bus's
+/// [`Bus`], or the tower's (tower_bus.rs). A trait names what several types
+/// can each do in their own way: here, be made on a wiring, which
+/// [`spawn_owner`] calls on the new thread for whichever type its `run`
+/// takes. `Sized`, which every plain struct is, lets `make` answer the type
+/// itself.
+pub trait MadeOnItsThread: Sized {
+    /// Clock the bus free and start its controller, on the calling thread's
+    /// core: the bus's error when it did not start.
+    fn make(wiring: &'static Wiring) -> Result<Self, EspError>;
+}
+
+impl MadeOnItsThread for Bus {
+    fn make(wiring: &'static Wiring) -> Result<Bus, EspError> {
+        Bus::new(wiring)
+    }
+}
+
 /// **Start a bus's owner thread**: pinned to its core, it makes the bus
 /// there (see "Made on its owner's thread, pinned to its core" above), says
 /// whether that worked, then hands the bus to `run`, which keeps it for
@@ -370,12 +408,15 @@ const START_WAIT: Duration = Duration::from_secs(1);
 /// start.
 ///
 /// `run` is a closure, a function together with the values it captured.
-/// The bounds say what it must be: `FnOnce(Bus)`, called once, with the bus;
+/// The bounds say what it must be: `FnOnce(Made)`, called once, with the bus;
 /// `Send`, so that what it captured may move to the new thread; `'static`,
-/// borrowing nothing that could end before the thread does.
-pub fn spawn_owner<Run>(wiring: &'static Wiring, owner: &Owner, run: Run) -> Result<(), EspError>
+/// borrowing nothing that could end before the thread does. `Made` is the
+/// bus's type, [`Bus`] or the tower's, which the compiler reads from what
+/// `run` takes; it is made on the new thread, so it need not be `Send`.
+pub fn spawn_owner<Made, Run>(wiring: &'static Wiring, owner: &Owner, run: Run) -> Result<(), EspError>
 where
-    Run: FnOnce(Bus) + Send + 'static,
+    Made: MadeOnItsThread,
+    Run: FnOnce(Made) + Send + 'static,
 {
     // The thread's word on its bus: a channel with room for that one
     // message, so that the thread never waits to send it.
@@ -388,7 +429,7 @@ where
         .name(owner.name.to_string_lossy().into_owned())
         .stack_size(owner.stack_bytes)
         .spawn(move || {
-            let bus = match Bus::new(wiring) {
+            let bus = match Made::make(wiring) {
                 Ok(bus) => bus,
                 Err(error) => {
                     // Nobody but the starting thread listens, and it may
@@ -420,7 +461,7 @@ where
 /// finish any byte it was sending, and the STOP ends its transaction
 /// (protocol.md, the `i2c` warning). Done with the pins as plain open-drain
 /// GPIO, before the controller takes them.
-fn clear(wiring: &Wiring) {
+pub(super) fn clear(wiring: &Wiring) {
     let (sda, scl) = (wiring.sda_gpio, wiring.scl_gpio);
     // SAFETY: plain GPIO register calls on two pins nothing else uses yet.
     unsafe {

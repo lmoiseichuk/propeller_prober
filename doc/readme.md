@@ -203,12 +203,13 @@ layer strength over density, both typed at setup. What fails first:
 
 **Still to settle:** the seat's form on the cell ([stand.md](stand.md#the-motor-on-the-cell)) and
 the ESC's chirps in idle. **Still to measure:** the motor's length and screw pattern, the cell's
-real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the I2C
-driver's gap between transactions, everything the [first power-on](assembly.md#9-first-power-on) and
-[bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep;
-and, over more propellers, the vibration's watch and ceiling, whose defaults are a first guess from
-the motor alone and the standard propeller ([limits](protocol.md#limits)), and the thrust watch's
-0.1 g floor, from the dry runs' noise ([the watch](protocol.md#the-watch)).
+real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the tower
+bus's gap between transactions (`sensor`'s `poll_us` and `gap_us` give its means), everything the
+[first power-on](assembly.md#9-first-power-on) and [bring-up](bringup.md) measure, and, over the
+first experiments, the scatter from sweep to sweep; and, over more propellers, the vibration's
+watch and ceiling, whose defaults are a first guess from the motor alone and the standard propeller
+([limits](protocol.md#limits)), and the thrust watch's 0.1 g floor, from the dry runs' noise
+([the watch](protocol.md#the-watch)).
 
 **Two cores.** Answered: from firmware 0.7 the P4 runs both of its cores, the system's work on
 core 0 -- the Wi-Fi through ESP-Hosted and lwIP, the web server, the card, the USB console's
@@ -225,10 +226,22 @@ now the dual-core one, a spinlock of its own that nothing else takes
 (firmware/src/channels.rs, tested on the desktop with both ends on threads of their own, and under
 Miri for their memory orderings); and the health reads each core's idle task on its own core,
 health.csv's `cpu0_percent` and `cpu1_percent` beside `cpu_percent`, now the busier core's. **The
-evidence is still to come from the board**: the threads' cores (`memory command=tasks`), a soak
-under Wi-Fi downloads, from RAM (`GET /noise`, firmware/src/web.rs) and from the card, beside a
-WebSocket client, and a dry run on the stand compared with 0.6.1's for samples lost, the cell's
-results, the ESC's replies, each core's load and no `lease_lapsed`.
+board's first evidence**: firmware 0.7.0 itself ran a 30-minute soak of Wi-Fi downloads clean; but
+its dry run on the stand, 15 dwells of 10 s, lost 2,322 vibration samples a dwell (median), 13 %,
+against 0.6.1's 44, and 507 in the silence before them, with no DShot frames, against 12; core 1 was
+busier, 69 % (median), than the one core had been, 59 %, and core 0 stayed at 2.1-2.3 % through
+every window. The likely cause, from the firmware's image, ESP-IDF's source and the tower's
+simulation, not yet from a measurement on the board: on two cores every FreeRTOS critical section
+also takes a spinlock, and ESP-IDF's I2C master driver takes about thirty-six of them a transfer,
+which lengthens every gap between the vibration sensor's transfers and leaves no margin for an
+SDP810 read or a DShot frame's work on core 1 (firmware/src/drivers/tower_bus.rs). From firmware
+0.7.1 the tower's bus makes its own transfers, one interrupt and one task notification each, and
+`sensor` gives their mean times and what a critical section costs on the tower's core. **Still to
+come from the board**: 0.7.1's dry run compared with 0.6.1's for samples lost, the silence's and the
+dwells', and with the same dry run of an image built with `--features tower_on_master_driver`, back
+on the master driver, for `sensor`'s times, which tests the cause; the threads' cores and the
+tower's stack (`memory command=tasks`), the cell's results, the ESC's replies, each core's load and
+no `lease_lapsed`.
 
 ## References
 

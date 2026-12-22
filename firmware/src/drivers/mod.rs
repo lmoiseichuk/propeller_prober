@@ -27,6 +27,7 @@ pub mod ina226;
 pub mod microphone;
 pub mod microphone_verdict;
 pub mod qmi8658;
+pub mod qmi8658_health;
 pub mod sdp810;
 pub mod sht45;
 pub mod tower_bus;

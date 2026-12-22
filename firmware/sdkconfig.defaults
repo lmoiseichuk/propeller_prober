@@ -31,11 +31,12 @@ CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 # done interrupt, which needs rmt_receive() in IRAM.
 CONFIG_RMT_RECV_FUNC_IN_IRAM=y
 
-# Both I2C buses, the internal one and the tower's, run on ESP-IDF's I2C
-# master driver (src/drivers/bus.rs), and its legacy driver is kept out of
-# the link (Cargo.toml). So CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK, which
-# ESP-IDF calls unsupported, has nothing to skip here: it is not set, and
-# must not be. tools/flash.sh refuses an image with the legacy driver in it.
+# The internal I2C bus runs on ESP-IDF's I2C master driver (src/drivers/bus.rs),
+# the tower's on its own transfers through ESP-IDF's HAL (components/tower_i2c),
+# and the legacy driver is kept out of the link (Cargo.toml). So
+# CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK, which ESP-IDF calls unsupported, has
+# nothing to skip here: it is not set, and must not be. tools/flash.sh refuses
+# an image with the legacy driver in it.
 
 # The tick at 1 kHz, so that a 1 ms sleep is 1 ms and not a 10 ms tick.
 CONFIG_FREERTOS_HZ=1000

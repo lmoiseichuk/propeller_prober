@@ -598,7 +598,7 @@ impl Journal {
                 false => report::not_written_text(&id, &ReportRefused { code: "no_card", text: "no card mounted".to_string() }),
                 true => {
                     let started = Instant::now();
-                    match report::write(&id, made, env!("FIRMWARE_VERSION")) {
+                    match report::write(&id, made, crate::FIRMWARE_VERSION) {
                         Ok(written) => report::written_text(&id, &written, started.elapsed().as_millis()),
                         Err(refused) => report::not_written_at_the_end_text(&id, &refused),
                     }

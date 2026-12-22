@@ -285,7 +285,7 @@ fn readme(ids: &[String]) -> String {
         text.push_str(id);
         text.push('\n');
     }
-    text.push_str(&format!("\nMade by firmware {}.\n", env!("FIRMWARE_VERSION")));
+    text.push_str(&format!("\nMade by firmware {}.\n", crate::FIRMWARE_VERSION));
     text
 }
 
@@ -293,5 +293,5 @@ fn readme(ids: &[String]) -> String {
 /// kind, name, propeller and base.
 fn index(ids: &[String]) -> String {
     let listed: Vec<String> = ids.iter().map(|id| format!("    {{\"id\": \"{id}\", \"config\": \"{id}/config.json\"}}")).collect();
-    format!("{{\n  \"pack\": 1,\n  \"firmware\": \"{}\",\n  \"experiments\": [\n{}\n  ]\n}}\n", env!("FIRMWARE_VERSION"), listed.join(",\n"))
+    format!("{{\n  \"pack\": 1,\n  \"firmware\": \"{}\",\n  \"experiments\": [\n{}\n  ]\n}}\n", crate::FIRMWARE_VERSION, listed.join(",\n"))
 }

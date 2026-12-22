@@ -16,7 +16,8 @@
 //!   paced by its own timer;
 //! - **the tower's bus's thread** ([`tower`]): the SDP810 and the QMI8658C
 //!   on I2C1, between the DShot line's and the microphones', where it makes
-//!   that bus, and the sums of the vibration's 50 ms blocks, integers only,
+//!   that bus, its transfers its own (drivers/tower_bus.rs), and the sums of
+//!   the vibration's 50 ms blocks, integers only,
 //!   handed to the main loop with no lock: whatever this thread does between
 //!   a burst and its next poll comes off the next sample's margin, so the
 //!   blocks' arithmetic is the main loop's;
@@ -56,21 +57,21 @@
 //! on core 0 esp_timer's (22), ESP-Hosted's and lwIP's (18), then the card's,
 //! the Wi-Fi's and the web server's (5) and the display's (3).
 //!
-//! **The threads above the main loop take no lock that a thread of core 0
-//! takes**, so they never wait for core 0: their channels and shared values
-//! run to and from the main loop alone, and the tower's warnings are printed
-//! by the main loop. **The main loop does wait for core 0 at times**: for a
-//! lock it shares with a thread there that holds it at that moment -- a
-//! channel to or from the card's thread, web.rs's lock on the browsers'
-//! lines, the display's request, the USB console's output, which every
-//! thread's line takes. The holder then runs at the main loop's priority, 6,
-//! above the card's, the web server's and the display's threads but below
-//! ESP-Hosted's and lwIP's (18) and esp_timer's (22), so such a wait can last
-//! a burst of the Wi-Fi's work, as any pass of the main loop could on one
-//! core (channels.rs). The board's health reads core 0 once a second through
-//! a call that runs there at the highest priority, some microseconds
-//! ([`health`]). A main loop held for 250 ms lets the DShot line's lease
-//! lapse, which `lease_lapsed` says.
+//! **The threads above the main loop take no lock of the firmware's that a
+//! thread of core 0 takes**, so they never wait for core 0: their channels
+//! and shared values run to and from the main loop alone, and the tower's
+//! warnings are printed by the main loop. **The main loop does wait for core
+//! 0 at times**: for a lock it shares with a thread there that holds it at
+//! that moment -- a channel to or from the card's thread, web.rs's lock on
+//! the browsers' lines, the display's request, the USB console's output,
+//! which every thread's line takes. The holder then runs at the main loop's
+//! priority, 6, above the card's, the web server's and the display's threads
+//! but below ESP-Hosted's and lwIP's (18) and esp_timer's (22), so such a
+//! wait can last a burst of the Wi-Fi's work, as any pass of the main loop
+//! could on one core (channels.rs). The board's health reads core 0 once a
+//! second through a call that runs there at the highest priority, some
+//! microseconds ([`health`]). A main loop held for 250 ms lets the DShot
+//! line's lease lapse, which `lease_lapsed` says.
 //!
 //! - **The main task runs on core 1** (sdkconfig.defaults,
 //!   `CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1`): it is the main loop. The boot
@@ -93,6 +94,16 @@
 //!   ([`cores::watch_both_idle_tasks`]), and the board's health reads each
 //!   core's load ([`health`]); `memory command=tasks` lists every task's
 //!   core.
+//! - **A critical section costs more on two cores**: each also takes a
+//!   spinlock, an atomic compare-and-set, and raises the interrupt threshold a
+//!   second time, about three times one core's instructions. A path that takes
+//!   dozens of them thousands of times a second may show it: ESP-IDF's I2C
+//!   master driver takes about thirty-six a transfer, the likely cause of the
+//!   13 % of the vibration sensor's samples lost in 0.7.0's dry run, against
+//!   0.24 % in 0.6.1's, still to be confirmed on the board. So the tower's bus
+//!   has its own transfers, one interrupt and one task notification each, and
+//!   `sensor` gives what the board needs to test that cause
+//!   (drivers/tower_bus.rs).
 //!
 //! **Threads hand each other messages through [`channels`], never std's
 //! `mpsc`**, whose ends spin waiting for each other: on the same core a
@@ -155,6 +166,18 @@ use crate::drivers::dshot::Line;
 use crate::drivers::esc_telemetry::EscTelemetry;
 use crate::drivers::microphone::{self, Microphone};
 
+/// **The firmware's version**, as the boot line, `hello`, `get firmware`, an
+/// experiment's config.json and results.json and a pack give it: garden's
+/// buildstamp's `<major>.<minor>.<commit>` (build.rs), and in the comparison
+/// image, built with `--features tower_on_master_driver` (Cargo.toml;
+/// drivers/tower_bus.rs), `+master_driver` after it, so that a dry run's
+/// files say which of the two images made them. `cfg` compiles one of the two
+/// constants; `concat!` joins the two texts at compile time.
+#[cfg(not(feature = "tower_on_master_driver"))]
+const FIRMWARE_VERSION: &str = env!("FIRMWARE_VERSION");
+#[cfg(feature = "tower_on_master_driver")]
+const FIRMWARE_VERSION: &str = concat!(env!("FIRMWARE_VERSION"), "+master_driver");
+
 /// How long the main loop may go without a pass before the task watchdog
 /// restarts the board: a restart stops the frames, and AM32 stops the motor.
 const WATCHDOG: Duration = Duration::from_secs(3);
@@ -180,7 +203,7 @@ fn main() {
     // installed below count on it for their interrupts' core.
     let main_on_core_0 = cores::this_core() != cores::MEASUREMENT;
 
-    let firmware = env!("FIRMWARE_VERSION");
+    let firmware = FIRMWARE_VERSION;
     let reason = restart::reset_reason_name();
     // Kept with its moment: an experiment a reset interrupted gets it in its
     // events.csv when the card's boot job recovers it (journal.rs).

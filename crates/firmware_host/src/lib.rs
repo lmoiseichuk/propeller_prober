@@ -17,7 +17,9 @@
 //! samples says about it, against the board's own recordings too; tests/dshot_reply.rs
 //! drivers/dshot_reply.rs's, the ESC's answer to a DShot frame as AM32 sends it, a speed or none;
 //! tests/esc_telemetry.rs drivers/esc_telemetry_packet.rs's, the ESC's telemetry packet as AM32
-//! builds it, its CRC and the finding of its start; tests/channels.rs channels.rs's, the
+//! builds it, its CRC and the finding of its start; tests/qmi8658_health.rs
+//! drivers/qmi8658_health.rs's, the vibration sensor's self-test from what the tower's thread saw
+//! of its stream; tests/channels.rs channels.rs's, the
 //! firmware's channels between threads, std's interface on a lock and a condition variable, both
 //! ends on threads of their own as on the board's two cores, and run again under Miri for the
 //! memory orderings a desktop cannot show, `cargo +nightly miri test --test channels`;
@@ -65,7 +67,8 @@
 //! bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs,
 //! dma_memory.rs and memory_reading.rs use nothing but the standard library; readings.rs uses
 //! the standard library and crates/experiment's air.rs and supply.rs; aht20_frame.rs uses
-//! crc8.rs, both drivers' files, compiled at this crate's root.
+//! crc8.rs, both drivers' files, compiled at this crate's root; qmi8658_health.rs uses
+//! sensor_lines.rs's `whole_or_dash`.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
 // `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
@@ -131,7 +134,7 @@ pub mod sensor_lines;
 #[path = "../../../firmware/src/readings.rs"]
 pub mod readings;
 
-// Seven of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
+// Eight of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's
 // `super::crc8` is then this crate's `crc8`, as it is the firmware's `drivers::crc8` there.
 #[rustfmt::skip]
@@ -161,6 +164,10 @@ pub mod esc_telemetry_packet;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/drivers/dma_memory.rs"]
 pub mod dma_memory;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/drivers/qmi8658_health.rs"]
+pub mod qmi8658_health;
 
 /// **The firmware's drivers, as far as config.rs and report.rs reach into them**: the card's paths,
 /// and the bytes of a folder of it.

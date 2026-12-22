@@ -70,7 +70,7 @@ pub const PARTS: [Part; 13] = [
     Part {
         name: "qmi8658c",
         bus: "tower",
-        what: "each axis's acceleration in the stand's axes and the vibration's RMS, over the last telemetry line; its temperature is not read, as its bus carries only its samples",
+        what: "each axis's acceleration in the stand's axes and the vibration's RMS, over the last telemetry line, its bus's mean times over the last 10 s, a poll's and a burst's call to return and the gap between two, and what a critical section costs on its thread's core; its temperature is not read, as its bus carries only its samples",
     },
     Part {
         name: "microphone_top",

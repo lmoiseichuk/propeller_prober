@@ -39,6 +39,11 @@ use esp_idf_svc::sys::EspError;
 
 use super::tower_bus::TowerBus;
 
+// Its health and self-test, which need no bus, are a file of their own, so
+// that crates/firmware_host tests them on the desktop; `pub use` gives them
+// this module's name too, `qmi8658::Health` and `qmi8658::probe`, as before.
+pub use super::qmi8658_health::{probe, Health};
+
 /// Where it may answer, in the order tried.
 pub const ADDRESSES: [u8; 2] = [0x6B, 0x6A];
 
@@ -92,11 +97,6 @@ pub const TURN_ON_US: i64 = 150_000;
 /// Samples still dropped after [`TURN_ON_US`]: the datasheets' 3/ODR of
 /// filter settling.
 pub const SETTLING_SAMPLES: u64 = 3;
-
-/// The rates protocol.md's bring-up accepts (bringup.md, "The vibration
-/// sensor"), in Hz.
-const RATE_LOWEST_HZ: f32 = 1_700.0;
-const RATE_HIGHEST_HZ: f32 = 1_975.0;
 
 /// What was found at one of [`ADDRESSES`].
 pub enum Found {
@@ -214,85 +214,6 @@ pub fn at_full_scale(axes: [i16; 3]) -> bool {
     axes.iter().any(|&axis| axis == i16::MIN || axis == i16::MAX)
 }
 
-/// **The stream as the tower's thread last saw it**, for [`probe`]. Counts
-/// and the longest times are of the last ten seconds.
-#[derive(Clone, Default)]
-pub struct Health {
-    /// Where it answers, and its REVISION_ID, raw.
-    pub address: Option<u8>,
-    pub revision: Option<u8>,
-    /// Past its turn-on, its samples kept.
-    pub streaming: bool,
-    /// Its measured rate, in samples a second.
-    pub rate_hz: Option<f32>,
-    /// Samples lost: missed between two polls, or dropped.
-    pub lost: u64,
-    /// Of those, dropped as overtaken (protocol.md's rule).
-    pub overtaken: u64,
-    /// The longest poll and burst, call to return, and the longest time
-    /// between two calls, in µs: what bring-up's logic analyser checks.
-    pub longest_poll_us: i64,
-    pub longest_burst_us: i64,
-    pub longest_gap_us: i64,
-    /// When its counter last stepped, in µs since boot.
-    pub last_step_us: Option<i64>,
-    /// Why the stream does not run, when it does not.
-    pub problem: Option<String>,
-}
-
-impl Health {
-    /// Nothing seen yet; a `const fn`, as [`super::sdp810::Health::new`].
-    pub const fn new() -> Health {
-        Health {
-            address: None,
-            revision: None,
-            streaming: false,
-            rate_hz: None,
-            lost: 0,
-            overtaken: 0,
-            longest_poll_us: 0,
-            longest_burst_us: 0,
-            longest_gap_us: 0,
-            last_step_us: None,
-            problem: None,
-        }
-    }
-}
-
-/// **The thread publishes once a second** and stops a stream whose counter
-/// stands still for 100 ms itself: a last step older than this means the
-/// thread has stopped.
-const STALE_US: i64 = 2_000_000;
-
-/// **The self-test**, from what the tower's thread has seen, without touching
-/// the bus: a register read would cost the stream its margin. `None` when it
-/// streams as it should.
-pub fn probe(health: &Health, now_us: i64) -> Option<String> {
-    if !health.streaming {
-        return match &health.problem {
-            Some(problem) => Some(problem.clone()),
-            None => Some("starting: probe again in a second".to_string()),
-        };
-    }
-    if let Some(last) = health.last_step_us {
-        if now_us - last > STALE_US {
-            return Some(format!("no sample for {} ms: the tower's thread has stopped?", (now_us - last) / 1000));
-        }
-    }
-    if let Some(rate) = health.rate_hz {
-        if !(RATE_LOWEST_HZ..=RATE_HIGHEST_HZ).contains(&rate) {
-            return Some(format!("{rate:.1} samples a second, outside 1,700-1,975"));
-        }
-    }
-    if health.lost > 0 {
-        return Some(format!(
-            "{} samples lost in the last 10 s, {} of them dropped as overtaken: the longest poll took {} µs, the longest burst {} µs, the longest gap between transactions {} µs",
-            health.lost, health.overtaken, health.longest_poll_us, health.longest_burst_us, health.longest_gap_us
-        ));
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,27 +241,5 @@ mod tests {
         assert!(!at_full_scale([-2048, 100, 2048]));
         assert!(at_full_scale([0, 0, i16::MIN]));
         assert_eq!(2048.0 / COUNTS_PER_G, 1.0);
-    }
-
-    /// **The probe**: well while streaming at its rate with nothing lost.
-    #[test]
-    fn the_probe() {
-        let well = Health {
-            address: Some(0x6B),
-            revision: Some(0x7C),
-            streaming: true,
-            rate_hz: Some(1_793.6),
-            last_step_us: Some(5_000_000),
-            ..Health::new()
-        };
-        assert_eq!(probe(&well, 5_000_400), None);
-        assert_eq!(probe(&well, 5_900_000), None);
-        assert!(probe(&well, 7_500_000).is_some_and(|text| text.contains("2500 ms")));
-        let fast = Health { rate_hz: Some(2_000.0), ..well.clone() };
-        assert!(probe(&fast, 5_000_400).is_some_and(|text| text.contains("2000.0")));
-        let lossy = Health { lost: 4, overtaken: 1, longest_gap_us: 80, ..well.clone() };
-        assert!(probe(&lossy, 5_000_400).is_some_and(|text| text.contains("4 samples lost")));
-        let absent = Health { problem: Some("not answering at 0x6B or 0x6A".to_string()), ..Health::new() };
-        assert_eq!(probe(&absent, 0), Some("not answering at 0x6B or 0x6A".to_string()));
     }
 }

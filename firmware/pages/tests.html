@@ -848,8 +848,8 @@ function sensorsTests() {
   check("sensors: a reading's own age counted on, a while after its answer", readingWords(parseLine(SDP810), 120000),
     ["pressure 0.112 Pa", "temperature 24.5 °C (3 min 1 s old)"]);
   check("sensors: the units the board's names end with, mg not taken for g; the speeds said as speeds",
-    readingWords(parseLine("item sensor name=x x_g=0.012 vibration_mg=9.6 raw_counts=104125 level_dba=38.2 electrical_rpm=56014 rpm=8002 bus_mv=9013.75 current_ma=12.50 rate_hz=10.0 setting_v=9")),
-    ["x 0.012 g", "vibration 9.6 mg", "raw 104125 counts", "level 38.2 dB(A)", "electrical speed 56014 RPM", "speed 8002 RPM", "bus 9013.75 mV", "current 12.50 mA", "setting 9 V"]);
+    readingWords(parseLine("item sensor name=x x_g=0.012 vibration_mg=9.6 raw_counts=104125 level_dba=38.2 electrical_rpm=56014 rpm=8002 bus_mv=9013.75 current_ma=12.50 rate_hz=10.0 setting_v=9 poll_us=121 critical_section_ns=310")),
+    ["x 0.012 g", "vibration 9.6 mg", "raw 104125 counts", "level 38.2 dB(A)", "electrical speed 56014 RPM", "speed 8002 RPM", "bus 9013.75 mV", "current 12.50 mA", "setting 9 V", "poll 121 µs", "critical section 310 ns"]);
   check("sensors: a value's space and percent sign read back from %20 and %25", readingWords(parseLine("item sensor name=x mode_word=a%20b%25")), ["mode word a b%"]);
   check("sensors: the BMP280's and the AHT20's own said as their own beside them made the room's, as the SHT45's; `room` not a reading",
     [readingWords(parseLine(BMP280_NOW)), readingWords(parseLine(AHT20_NOW)), readingWords(parseLine(SHT45_NOW))],

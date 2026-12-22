@@ -939,7 +939,7 @@ export function probeRows(items) {
 /** Each unit a field's name ends with (protocol.md, `sensor`), and how the page writes it; the
  *  longer endings first, so that `_mg` is not taken for `_g`. */
 const UNITS = [["_percent", "%"], ["_counts", "counts"], ["_dba", "dB(A)"], ["_rpm", "RPM"], ["_hz", "Hz"], ["_mv", "mV"], ["_ma", "mA"], ["_mg", "mg"], ["_pa", "Pa"],
-  ["_c", "\u00b0C"], ["_g", "g"], ["_v", "V"]];
+  ["_us", "\u00b5s"], ["_ns", "ns"], ["_c", "\u00b0C"], ["_g", "g"], ["_v", "V"]];
 
 /** **The fields whose name alone reads wrongly**, each with its words and its unit: `rpm` has no
  *  `_` before its unit, and "electrical" alone says nothing of a speed. */

@@ -1997,7 +1997,8 @@ impl Run {
             // INA226 results, its speed rule the speed above.
             sound_blocks: Vec::new(),
             // The vibration sensor's 50 ms blocks closed since the last pass, each axis's level
-            // in the stand's axes, from the tower's thread: the watch's vibration rule.
+            // in the stand's axes, summed by the tower's thread and levelled here as they are
+            // taken, no lock held that the tower's thread takes: the watch's vibration rule.
             vibration_blocks: tower::take_blocks(&mut self.vibration_blocks_seen),
             room,
             aht20,

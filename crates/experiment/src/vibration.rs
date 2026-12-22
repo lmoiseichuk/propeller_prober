@@ -1,10 +1,13 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **The vibration sensor's samples in 50 ms blocks, and the ceiling's 0.5 s** (protocol.md, "The
-//! watch" and "Limits"): the firmware's tower.rs hands each sample it keeps to a [`Blocks`], in
-//! the stand's axes and at its own moment, and gets back, every 50 ms, the block's level on each
-//! axis for the watch's vibration rule and the ceiling's level over the last 0.5 s, which motor.rs
-//! judges against `vibration_limit_g` as it judges the hard power limit.
+//! watch" and "Limits"), in two halves on two threads. The firmware's tower.rs hands each sample it
+//! keeps to an [`Accumulator`], in the stand's axes and at its own moment, which only adds: every
+//! 50 ms it closes a block and gives back the block's [`BlockSums`], integers. They cross to the
+//! main loop through a [`Handover`], with no lock, and there a [`Levels`] works out the block's
+//! level on each axis for the watch's vibration rule and the ceiling's level over the last 0.5 s,
+//! which motor.rs judges against `vibration_limit_g` as it judges the hard power limit. [`Blocks`]
+//! is the two halves on one thread, as the tests drive them.
 //!
 //! **One quantity, points.csv's**: each axis's RMS less its mean, in mg -- `vibration_x_mg` ...
 //! `vibration_z_mg` over a block or over 0.5 s instead of a window -- worked exactly, as the
@@ -42,10 +45,35 @@
 //! - **A loud vibration is not left out**: above the ceiling on every block, nine are still above
 //!   it. A burst of 50 ms or less alone is, as a single wild sample would be.
 //!
-//! **No allocation**: a [`Blocks`] holds the block being filled and the last ten closed ones in
-//! fixed arrays, and every call works on those alone, so the tower's thread may call it between
-//! two polls; [`Published`], what the thread hands the main loop, is fixed arrays too, written in
-//! place. Nothing here prints or locks: the firmware keeps a `Published` behind its own lock.
+//! ## Two halves, and why
+//!
+//! **The tower's thread polls the sensor's counter back to back**, and whatever it does between a
+//! burst and its next poll comes off the margin the overtaken rule leaves the next sample
+//! (tower.rs): some 150 to 300 µs, by the sensor's rate and the bus's gaps. Firmware 0.6.0 worked
+//! a block's levels and the ceiling's window out there, straight after the burst of the sample
+//! that closed the block, and published them under a lock the main loop takes too: thousands of
+//! instructions -- 128-bit products, six square roots and the divisions in double precision, all
+//! in software, as the P4's core has single-precision floats only -- in some 6 KB of code run once
+//! a block. **Measured**: its dry runs lost a median of 242 samples in a 10 s dwell, where 0.5.0's
+//! lost 29, about one more for each of the dwell's 200 blocks. **Taken for the cause, not
+//! measured**: that code's fetches from the flash, as tower.rs's `levelled` says; at the core's own
+//! speed the work takes some 20 µs, which a simulation of the rule shows costs no sample.
+//!
+//! So **the tower's half is a few additions a sample and a few stores a block**: an [`Accumulator`]
+//! sums, in integers, and a closed block's [`BlockSums`] go into a [`Handover`], which takes no
+//! lock and allocates nothing. **The main loop's half does the rest**, in [`Levels`], where a slow
+//! block costs no sample, as the tower's thread preempts the main loop whenever its bus has
+//! finished: the same code on the same integers as before, so the same levels to the last bit,
+//! which tests/vibration_handover.rs shows by replaying streams through 0.6.0's own blocks and
+//! through the two halves.
+//!
+//! **No allocation, no lock and no print in the halves**: the [`Accumulator`] and [`Levels`] work
+//! on fixed arrays alone, written in place, as [`Published::publish`] does, and the [`Handover`]'s
+//! push and take on the slots it allocated once, when it was made; the firmware keeps its `Levels`
+//! and `Published` behind a lock only the main loop takes. Only what the main loop reads out
+//! allocates: [`Published::take`]'s blocks, and a stop's value.
+
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::types::{Axis, VibrationBlock};
 
@@ -74,16 +102,14 @@ struct Sums {
 }
 
 impl Sums {
-    /// One sample added: its three axes.
-    fn add(&mut self, stand: [i16; 3]) {
-        self.samples += 1;
-        // `iter().enumerate()` gives each axis's place with its value.
-        for (axis, value) in stand.iter().enumerate() {
-            let value = *value as i64;
-            self.sum[axis] += value;
-            self.square_sum[axis] += value * value;
-        }
-    }
+    /// No sample: a `const`, so that [`Levels::new`] can be a `const fn`, where `Default` cannot
+    /// be called.
+    const EMPTY: Sums = Sums {
+        samples: 0,
+        sum: [0; 3],
+        square_sum: [0; 3],
+        spreads: [0.0; 3],
+    };
 
     /// **Σ(x − mean)² on `axis`**, in counts squared: (n × Σx² − (Σx)²) ÷ n, exact before the
     /// division. 0 for no sample.
@@ -129,14 +155,305 @@ pub struct Closed {
     pub window: Option<WindowLevel>,
 }
 
-/// **The blocks as the tower's thread fills them**: the one under way and the last ten closed.
-#[derive(Clone, Debug)]
-pub struct Blocks {
+// --- the tower's thread's half: sums ---------------------------------------------------------
+
+/// **A closed block's sums**, as the tower's thread hands them to the main loop: integers, in
+/// counts, nothing worked out yet. [`Levels::close`] makes its levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlockSums {
+    /// The block's end: its beginning plus [`BLOCK_US`].
+    pub end_us: i64,
+    pub samples: u32,
+    /// Each axis's samples summed, and their squares, x, y and z.
+    pub sum: [i64; 3],
+    pub square_sum: [i64; 3],
+    /// **The window begins again with this block**: since the block before it was handed over, a
+    /// whole block went by with no sample, the stream began again ([`Accumulator::forget`]), or a
+    /// block could not be handed over ([`Accumulator::begin_window_again`]). The first block is
+    /// fresh too.
+    pub fresh: bool,
+}
+
+/// **The tower's thread's half**: the block under way, summed sample by sample, closed every
+/// 50 ms of the samples' own clock. Integers only, a few additions a sample: no division, no
+/// float, no lock and no allocation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Accumulator {
+    /// When the block under way began; `None` before the first sample and after a `forget`.
+    began_us: Option<i64>,
+    samples: u32,
+    sum: [i64; 3],
+    square_sum: [i64; 3],
+    /// Whether the next block closed begins the window again ([`BlockSums::fresh`]).
+    fresh: bool,
+}
+
+impl Accumulator {
+    /// No sample yet. A `const fn`, as [`Published::new`] is.
+    pub const fn new() -> Accumulator {
+        Accumulator {
+            began_us: None,
+            samples: 0,
+            sum: [0; 3],
+            square_sum: [0; 3],
+            fresh: true,
+        }
+    }
+
+    /// **Everything forgotten**: the sensor stopped streaming, and its next sample begins afresh,
+    /// the ceiling's window with it.
+    pub fn forget(&mut self) {
+        self.began_us = None;
+        self.clear();
+        self.fresh = true;
+    }
+
+    /// **The window begins again at the next block closed**, the block under way kept: a block
+    /// that could not be handed over is a hole in the window, as a block with no sample is.
+    pub fn begin_window_again(&mut self) {
+        self.fresh = true;
+    }
+
+    /// **A sample kept**, in the stand's axes, at its moment: the block it closed, if it closed
+    /// one, its sums.
+    pub fn add(&mut self, stand: [i16; 3], sample_us: i64) -> Option<BlockSums> {
+        let began_us = match self.began_us {
+            Some(began_us) => began_us,
+            None => {
+                self.began_us = Some(sample_us);
+                self.take_in(stand);
+                return None;
+            }
+        };
+        let end_us = began_us + BLOCK_US;
+        if sample_us < end_us {
+            self.take_in(stand);
+            return None;
+        }
+        let closed = BlockSums {
+            end_us,
+            samples: self.samples,
+            sum: self.sum,
+            square_sum: self.square_sum,
+            fresh: self.fresh,
+        };
+        self.fresh = false;
+        // A whole block went by with no sample: the window starts again from this one, which
+        // begins at its own moment.
+        match sample_us >= end_us + BLOCK_US {
+            true => {
+                self.fresh = true;
+                self.began_us = Some(sample_us);
+            }
+            false => self.began_us = Some(end_us),
+        }
+        self.clear();
+        self.take_in(stand);
+        Some(closed)
+    }
+
+    /// One sample added: its three axes, and their squares. An `i16` squared fits an `i64` with
+    /// room for hours of them.
+    fn take_in(&mut self, stand: [i16; 3]) {
+        self.samples += 1;
+        // `iter().enumerate()` gives each axis's place with its value.
+        for (axis, value) in stand.iter().enumerate() {
+            let value = *value as i64;
+            self.sum[axis] += value;
+            self.square_sum[axis] += value * value;
+        }
+    }
+
+    /// The block under way emptied.
+    fn clear(&mut self) {
+        self.samples = 0;
+        self.sum = [0; 3];
+        self.square_sum = [0; 3];
+    }
+}
+
+/// `Default` is [`Accumulator::new`], no sample yet.
+impl Default for Accumulator {
+    fn default() -> Accumulator {
+        Accumulator::new()
+    }
+}
+
+// --- from one thread to the other ---------------------------------------------------------------
+
+/// **Blocks the hand-over holds**: 128, 6.4 s of them. The firmware's main loop takes every block
+/// waiting each time it reads the ceiling's window, once a pass at least, and its task watchdog
+/// restarts the board when the main loop goes 3 s without a pass. A read may come early in one
+/// pass and the next late in the pass after, so two reads are at most 6 s apart, and at most 122
+/// blocks close between them, 120 and one more at each end: a running board never has a block
+/// refused, with 0.3 s to spare (the firmware's tower.rs checks the two when it compiles).
+pub const HANDOVER_BLOCKS: usize = 128;
+
+// **A power of two**, so that the slot a count names, `count % HANDOVER_BLOCKS`, moves on by one
+// across the counts' wrap at 2³² as everywhere else: 2³² is then a whole number of rounds. Checked
+// when the crate compiles: `const _` names no value, and a failed `assert!` in it stops the build.
+const _: () = assert!(HANDOVER_BLOCKS.is_power_of_two());
+
+/// A slot's 32-bit words: a [`BlockSums`] in pieces ([`BlockSums::store`]).
+const SLOT_WORDS: usize = 16;
+
+/// **Where each piece of a [`BlockSums`] lies in a slot**: the end, the samples, whether it is
+/// fresh, then each axis's sum and each axis's squares' sum, every `i64` in two words.
+const END_AT: usize = 0;
+const SAMPLES_AT: usize = 2;
+const FRESH_AT: usize = 3;
+const SUM_AT: usize = 4;
+const SQUARE_SUM_AT: usize = 10;
+
+/// A slot: its words, each an atomic, so that two threads may share it with no `unsafe`.
+type Slot = [AtomicU32; SLOT_WORDS];
+
+impl BlockSums {
+    /// **Into a [`Handover`]'s slot**, word by word, straight from the fields: a store each and
+    /// nothing else, with no array built first and copied after, as this runs on the tower's
+    /// thread. Each store `Relaxed`: the hand-over's counts order them ([`Handover`]).
+    fn store(&self, slot: &Slot) {
+        store_i64(slot, END_AT, self.end_us);
+        slot[SAMPLES_AT].store(self.samples, Ordering::Relaxed);
+        let fresh = match self.fresh {
+            true => 1,
+            false => 0,
+        };
+        slot[FRESH_AT].store(fresh, Ordering::Relaxed);
+        for axis in 0..3 {
+            store_i64(slot, SUM_AT + 2 * axis, self.sum[axis]);
+            store_i64(slot, SQUARE_SUM_AT + 2 * axis, self.square_sum[axis]);
+        }
+    }
+
+    /// **Out of a slot**, as [`BlockSums::store`] laid it out.
+    fn load(slot: &Slot) -> BlockSums {
+        let mut sums = BlockSums {
+            end_us: load_i64(slot, END_AT),
+            samples: slot[SAMPLES_AT].load(Ordering::Relaxed),
+            fresh: slot[FRESH_AT].load(Ordering::Relaxed) != 0,
+            ..BlockSums::default()
+        };
+        for axis in 0..3 {
+            sums.sum[axis] = load_i64(slot, SUM_AT + 2 * axis);
+            sums.square_sum[axis] = load_i64(slot, SQUARE_SUM_AT + 2 * axis);
+        }
+        sums
+    }
+}
+
+/// **An `i64` into two of a slot's words** from `at`, the low half first: `as u32` keeps the low
+/// 32 bits, and the arithmetic shift brings the high ones down, sign and all, which `as u32` then
+/// keeps as bits. `#[inline]` lets the compiler put the two stores where they are called, where it
+/// also sees that `at` is in the slot and drops the bounds checks.
+#[inline]
+fn store_i64(slot: &Slot, at: usize, value: i64) {
+    slot[at].store(value as u32, Ordering::Relaxed);
+    slot[at + 1].store((value >> 32) as u32, Ordering::Relaxed);
+}
+
+/// **An `i64` out of two of a slot's words** from `at`: the high half shifted back up and the low
+/// one or'ed in, in `u64` so that no sign spreads, then the bits read as an `i64` again.
+#[inline]
+fn load_i64(slot: &Slot, at: usize) -> i64 {
+    let low = slot[at].load(Ordering::Relaxed);
+    let high = slot[at + 1].load(Ordering::Relaxed);
+    (((high as u64) << 32) | low as u64) as i64
+}
+
+/// **The closed blocks' sums on their way from the tower's thread to the main loop**: a ring of
+/// [`HANDOVER_BLOCKS`] slots that one thread fills and one side empties, with no lock, so that the
+/// thread that pushes never waits, never lends its priority and never runs a lock's code.
+///
+/// **Two counts, each written by one side alone**: `pushed`, the blocks the pushing thread has put
+/// in, and `taken`, those the other side has taken out. A push writes its slot, then moves
+/// `pushed` on with `Release`: whoever then reads the count with `Acquire` sees the slot as it was
+/// written. A take reads the slot, then moves `taken` on with `Release`, which a push reads with
+/// `Acquire` before it writes over a slot: so no slot is written while it is read, and none is
+/// read before it is written. A push into a full ring is refused, never written over the oldest.
+///
+/// **The slots are atomic words**, each read and written `Relaxed` -- a plain load or store on
+/// the P4's RISC-V core, no more than a plain variable costs -- so that the ring needs no
+/// `unsafe`: the two counts' order is what keeps a slot whole.
+///
+/// **One thread pushes** -- the tower's -- **and takes come one at a time** -- the firmware's,
+/// under the main loop's lock: two pushes, or two takes, at once could hand a block over twice or
+/// lose one, though never read memory unsafely.
+#[derive(Debug)]
+pub struct Handover {
+    /// [`HANDOVER_BLOCKS`] slots, in one allocation of their own ([`Handover::new`]).
+    slots: Box<[Slot]>,
+    /// Blocks pushed since boot, wrapping: the pushing thread's.
+    pushed: AtomicU32,
+    /// Blocks taken since boot, wrapping: the taking side's.
+    taken: AtomicU32,
+}
+
+impl Handover {
+    /// **An empty ring**, its 8 KB of slots allocated here, once: the firmware makes its own in
+    /// PSRAM, where they are easier to spare, by calling this inside `in_psram`. The slots are
+    /// collected straight into their allocation, 64 bytes at a time: an array of them returned by
+    /// value would be built whole on the caller's stack first, and then copied.
+    pub fn new() -> Handover {
+        // `repeat_with` makes each slot afresh, as an atomic is not `Copy`, and `take` stops at
+        // the count; `collect` into a `Vec`, then `into_boxed_slice` keeps the allocation as it is.
+        let slots: Vec<Slot> = std::iter::repeat_with(Slot::default)
+            .take(HANDOVER_BLOCKS)
+            .collect();
+        Handover {
+            slots: slots.into_boxed_slice(),
+            pushed: AtomicU32::new(0),
+            taken: AtomicU32::new(0),
+        }
+    }
+
+    /// **A closed block's sums in**, for the other side to take: `false`, and nothing written, when
+    /// the ring is full, [`HANDOVER_BLOCKS`] blocks waiting.
+    pub fn push(&self, closed: BlockSums) -> bool {
+        let pushed = self.pushed.load(Ordering::Relaxed);
+        let taken = self.taken.load(Ordering::Acquire);
+        // `wrapping_sub` counts the blocks waiting across the counts' wrap at 2³².
+        if pushed.wrapping_sub(taken) as usize >= HANDOVER_BLOCKS {
+            return false;
+        }
+        // `%` by a power of two, which the compiler makes a mask.
+        let slot = &self.slots[pushed as usize % HANDOVER_BLOCKS];
+        closed.store(slot);
+        self.pushed.store(pushed.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    /// **The oldest block waiting**, taken out; `None` when none waits.
+    pub fn take(&self) -> Option<BlockSums> {
+        let taken = self.taken.load(Ordering::Relaxed);
+        let pushed = self.pushed.load(Ordering::Acquire);
+        if pushed == taken {
+            return None;
+        }
+        let slot = &self.slots[taken as usize % HANDOVER_BLOCKS];
+        // Read whole before `taken` moves on: `Release` keeps these loads before that store, and
+        // only then may a push write over the slot.
+        let sums = BlockSums::load(slot);
+        self.taken.store(taken.wrapping_add(1), Ordering::Release);
+        Some(sums)
+    }
+}
+
+/// `Default` is [`Handover::new`], empty.
+impl Default for Handover {
+    fn default() -> Handover {
+        Handover::new()
+    }
+}
+
+// --- the main loop's half: levels ---------------------------------------------------------------
+
+/// **The main loop's half**: each closed block's levels, and the ceiling's level over the last ten
+/// blocks, from the sums the tower's thread handed over: the last ten closed in a ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Levels {
     /// mg per count: 1000 ÷ the sensor's counts per g.
     mg_per_count: f64,
-    /// When the block under way began; `None` before the first sample and after a gap.
-    began_us: Option<i64>,
-    current: Sums,
     /// The last closed blocks, written round: `next` is where the next goes, `filled` how many
     /// hold one, up to [`WINDOW_BLOCKS`].
     ring: [Sums; WINDOW_BLOCKS],
@@ -144,60 +461,32 @@ pub struct Blocks {
     filled: usize,
 }
 
-impl Blocks {
-    /// No sample yet, for a sensor of `counts_per_g`: 2,048 at ±16 g.
-    pub fn new(counts_per_g: f32) -> Blocks {
-        Blocks {
+impl Levels {
+    /// No block yet, for a sensor of `counts_per_g`: 2,048 at ±16 g. A `const fn`, as
+    /// [`Published::new`] is, so that one can be a `static`.
+    pub const fn new(counts_per_g: f32) -> Levels {
+        Levels {
             mg_per_count: 1000.0 / counts_per_g as f64,
-            began_us: None,
-            current: Sums::default(),
-            ring: [Sums::default(); WINDOW_BLOCKS],
+            ring: [Sums::EMPTY; WINDOW_BLOCKS],
             next: 0,
             filled: 0,
         }
     }
 
-    /// **Everything forgotten**: the sensor stopped streaming, and its next sample begins afresh.
-    pub fn forget(&mut self) {
-        self.began_us = None;
-        self.current = Sums::default();
-        self.forget_window();
-    }
-
-    /// **A sample kept**, in the stand's axes, at its moment: the block it closed, if it closed
-    /// one -- its levels, and the ceiling's level with ten blocks behind it.
-    pub fn add(&mut self, stand: [i16; 3], sample_us: i64) -> Option<Closed> {
-        let began_us = match self.began_us {
-            Some(began_us) => began_us,
-            None => {
-                self.began_us = Some(sample_us);
-                self.current.add(stand);
-                return None;
-            }
+    /// **A block closed**, its sums as the tower's thread handed them over: its levels; into the
+    /// ring, and the window's level once the ring is full. A fresh block empties the ring first;
+    /// one under two samples has no level and empties it.
+    pub fn close(&mut self, closed: BlockSums) -> Closed {
+        if closed.fresh {
+            self.forget_window();
+        }
+        let mut closing = Sums {
+            samples: closed.samples,
+            sum: closed.sum,
+            square_sum: closed.square_sum,
+            spreads: [0.0; 3],
         };
-        let end_us = began_us + BLOCK_US;
-        if sample_us < end_us {
-            self.current.add(stand);
-            return None;
-        }
-        let closed = self.close(end_us);
-        // A whole block went by with no sample: the window starts again from this one.
-        match sample_us >= end_us + BLOCK_US {
-            true => {
-                self.forget_window();
-                self.began_us = Some(sample_us);
-            }
-            false => self.began_us = Some(end_us),
-        }
-        self.current = Sums::default();
-        self.current.add(stand);
-        Some(closed)
-    }
-
-    /// **The block under way closed at `end_us`**: its levels; into the ring, and the window's
-    /// level once the ring is full. One under two samples has no level and empties the window.
-    fn close(&mut self, end_us: i64) -> Closed {
-        if self.current.samples < MIN_BLOCK_SAMPLES {
+        if closing.samples < MIN_BLOCK_SAMPLES {
             self.forget_window();
             return Closed {
                 block: None,
@@ -207,16 +496,15 @@ impl Blocks {
         let mut levels_mg = [0.0f32; 3];
         for (axis, level) in levels_mg.iter_mut().enumerate() {
             let counts = match rms_less_mean(
-                self.current.samples as u64,
-                self.current.sum[axis],
-                self.current.square_sum[axis],
+                closing.samples as u64,
+                closing.sum[axis],
+                closing.square_sum[axis],
             ) {
                 Some(counts) => counts,
                 None => 0.0,
             };
             *level = (counts * self.mg_per_count) as f32;
         }
-        let mut closing = self.current;
         for axis in 0..3 {
             closing.spreads[axis] = closing.spread(axis);
         }
@@ -227,10 +515,10 @@ impl Blocks {
         }
         Closed {
             block: Some(VibrationBlock {
-                time_us: end_us,
+                time_us: closed.end_us,
                 levels_mg,
             }),
-            window: self.window(end_us),
+            window: self.window(closed.end_us),
         }
     }
 
@@ -280,20 +568,59 @@ impl Blocks {
 
     /// The ring emptied: the ceiling waits for ten blocks again.
     fn forget_window(&mut self) {
-        self.ring = [Sums::default(); WINDOW_BLOCKS];
+        self.ring = [Sums::EMPTY; WINDOW_BLOCKS];
         self.next = 0;
         self.filled = 0;
     }
 }
 
-/// **How many closed blocks wait for the main loop** in [`Published`]: 0.8 s of them, many more
-/// than a pass's longest gap; an older one is written over.
+// --- both halves on one thread ------------------------------------------------------------------
+
+/// **The blocks, both halves on one thread**: an [`Accumulator`] whose closed blocks go straight to
+/// [`Levels`]. What the board works out across its two threads, sample by sample, as the tests
+/// drive it.
+#[derive(Clone, Debug)]
+pub struct Blocks {
+    accumulator: Accumulator,
+    levels: Levels,
+}
+
+impl Blocks {
+    /// No sample yet, for a sensor of `counts_per_g`: 2,048 at ±16 g.
+    pub fn new(counts_per_g: f32) -> Blocks {
+        Blocks {
+            accumulator: Accumulator::new(),
+            levels: Levels::new(counts_per_g),
+        }
+    }
+
+    /// **Everything forgotten**: the sensor stopped streaming, and its next sample begins afresh.
+    pub fn forget(&mut self) {
+        self.accumulator.forget();
+    }
+
+    /// **A sample kept**, in the stand's axes, at its moment: the block it closed, if it closed
+    /// one -- its levels, and the ceiling's level with ten blocks behind it.
+    pub fn add(&mut self, stand: [i16; 3], sample_us: i64) -> Option<Closed> {
+        match self.accumulator.add(stand, sample_us) {
+            Some(closed) => Some(self.levels.close(closed)),
+            None => None,
+        }
+    }
+}
+
+// --- what the main loop's readers take --------------------------------------------------------
+
+/// **How many closed blocks wait for the watch** in [`Published`]: 0.8 s of them, many more than
+/// a pass's longest gap; an older one is written over.
 pub const BLOCKS_KEPT: usize = 16;
 
-/// **What the tower's thread hands the main loop**: the newest [`BLOCKS_KEPT`] blocks' levels, for
-/// the watch, and the ceiling's level at the newest, for motor.rs, each counted so that the main
-/// loop tells a new one. The firmware keeps one behind a lock, the thread [`Published::publish`]ing
-/// into it, the main loop taking from it.
+/// **The levelled blocks, as the main loop's readers take them**: the newest [`BLOCKS_KEPT`]
+/// blocks' levels, for the watch, and the ceiling's level at the newest, for motor.rs, each
+/// counted so that a reader tells a new one. The firmware keeps one beside its [`Levels`], behind a
+/// lock only the main loop takes: each look first takes the blocks the tower's thread has handed
+/// over since, closes each in [`Levels::close`] and [`Published::publish`]es what it gave, then
+/// reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Published {
     blocks: [VibrationBlock; BLOCKS_KEPT],
@@ -305,8 +632,8 @@ pub struct Published {
 }
 
 impl Published {
-    /// Nothing closed yet. A `const fn`, so that the firmware's shared copy is built when it
-    /// compiles, with no allocation at all.
+    /// Nothing closed yet. A `const fn`, so that one can be a `static`, built when the program
+    /// compiles; the firmware keeps its own beside its [`Levels`], made once in PSRAM.
     pub const fn new() -> Published {
         Published {
             blocks: [VibrationBlock {

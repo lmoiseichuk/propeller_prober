@@ -71,16 +71,23 @@
 //! line, so that every line's `wake_pa` is the mean of the same number of
 //! reads, covering its period evenly.
 //!
-//! ## The blocks: the watch's levels and the ceiling's
+//! ## The blocks: sums here, the watch's levels and the ceiling's on the main loop
 //!
-//! Every sample kept also goes, in the stand's axes, into the experiment
-//! crate's vibration.rs blocks ([`Blocks`]), which allocate nothing: each
-//! 50 ms block's level on each axis, for the watch's vibration rule, and the
-//! ceiling's level over the last 0.5 s, its loudest block left out on each
-//! axis, for motor.rs's `vibration_limit_g` (protocol.md, "The watch" and
-//! "Limits"). They are published as each block closes, after the sample that
-//! closed it, so straight after a burst, into fixed arrays under one lock
-//! ([`take_blocks`], [`ceiling_window`]). **Only kept samples go in**: a
+//! Every sample kept also goes, in the stand's axes, into the sums of its
+//! 50 ms block, the experiment crate's vibration.rs [`Accumulator`]: a few
+//! integer additions, nothing else. A block closed, after the burst of the
+//! sample that closed it, goes to the main loop in a few stores, through a
+//! [`Handover`] that takes no lock and allocates nothing. **The arithmetic
+//! runs on the main loop**: each block's level on each axis, for the watch's
+//! vibration rule, and the ceiling's level over the last 0.5 s, its loudest
+//! block left out on each axis, for motor.rs's `vibration_limit_g`
+//! (protocol.md, "The watch" and "Limits"), worked out by the crate's
+//! [`Levels`] as the main loop reads them ([`take_blocks`],
+//! [`ceiling_window`]). Firmware 0.6.0 worked them out here, straight after
+//! the burst that closed a block, and its dry runs lost about one sample a
+//! block more than 0.5.0's: 242 a 10 s dwell, the median, against 29
+//! (vibration.rs, "Two halves, and why"); why that work cost samples is
+//! inferred, not measured ([`levelled`]). **Only kept samples go in**: a
 //! sample lost, overtaken or unread adds nothing, and the lost-sample
 //! counter's jumps of 256 when a poll's byte is misread are counts, never
 //! values; one wild sample, a corrupt byte of a burst, lands in one block,
@@ -95,7 +102,7 @@
 //! its WAV header written (protocol.md, "Vibration").
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
@@ -106,8 +113,9 @@ use esp_idf_svc::sys::EspError;
 // The sensor's axes in the stand's, the rule config.json's text is read by, and stand.md's set:
 // crates/experiment's axes.rs, where `cargo test` runs them on the desktop.
 use experiment::axes::{Axes, FIXED_AXES};
-// The 50 ms blocks and the ceiling's 0.5 s, crates/experiment's vibration.rs, tested there.
-use experiment::vibration::{Blocks, Closed, Published, WindowLevel};
+// The 50 ms blocks and the ceiling's 0.5 s, crates/experiment's vibration.rs, tested there: the
+// sums kept here, the hand-over to the main loop, and the levels worked out there.
+use experiment::vibration::{Accumulator, Handover, Levels, Published, WindowLevel, BLOCK_US, HANDOVER_BLOCKS};
 use experiment::VibrationBlock;
 
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
@@ -116,7 +124,7 @@ use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
 use crate::drivers::tower_bus::{self, TowerBus};
 use crate::lines;
-use crate::placement::Stack;
+use crate::placement::{self, Stack};
 use crate::psram::Block;
 use crate::readings::{self, VibrationSums, WakeSums};
 use crate::wav;
@@ -685,35 +693,111 @@ impl LineSums {
 
 // --- the vibration's blocks, for the watch and the ceiling ------------------------------
 
-/// **The blocks as the thread last closed them**, the experiment crate's [`Published`]: fixed
-/// arrays written in place, so that publishing allocates nothing.
-static PUBLISHED: Mutex<Published> = Mutex::new(Published::new());
+/// **The closed blocks' sums on their way to the main loop**, the experiment crate's
+/// [`Handover`]: the thread pushes each block it closes, a few stores and no lock
+/// ([`Tower::take_sample`]), and the readers below take them out ([`levelled`]). Made once, by
+/// [`spawn`], in PSRAM: its 8 KB are more than the internal RAM has to spare (crate::placement),
+/// and nothing reaches it but plain loads and stores, a block's few every 50 ms. A `OnceLock` is
+/// set once and read with one atomic load: `None` before `spawn`, with nothing to take.
+static HANDOVER: OnceLock<&'static Handover> = OnceLock::new();
 
-/// **A closed block published**, by the thread.
-fn publish_block(closed: Closed) {
-    locked(&PUBLISHED).publish(closed);
+// **The hand-over never refuses a block on a running board**: the main loop takes every block
+// waiting each time it reads `ceiling_window`, which console.rs's pass does every time, and the
+// task watchdog restarts the board when the main loop goes main.rs's `WATCHDOG`, 3 s, without a
+// pass. The bound is between two feeds, not two reads: a read early in one pass and the next late
+// in the pass after can be two watchdog periods apart, 6 s, in which 120 blocks close, and one
+// more at each end. Checked when the firmware compiles: `const _` names no value, and a failed
+// `assert!` in it stops the build.
+//
+// Were a block refused all the same -- the main loop away longer, which happens only on a board
+// the watchdog is restarting -- the blocks would part from 0.6.0's: the first look after it
+// levels the oldest blocks waiting and publishes the window of the last of them, seconds old,
+// which the ceiling judges once; the next block begins the window again, and the ceiling waits
+// ten blocks for it.
+const _: () = assert!(
+    (HANDOVER_BLOCKS as u128) >= 2 * crate::WATCHDOG.as_micros() / BLOCK_US as u128 + 2,
+    "the hand-over must hold every block that can close between two of the main loop's reads"
+);
+
+/// **The main loop's side of the blocks**: the crate's [`Levels`], the last ten blocks' sums for
+/// the ceiling's window, and its [`Published`], the newest blocks' levels for the watch and the
+/// ceiling's newest level. Fixed arrays, written in place.
+struct Levelled {
+    levels: Levels,
+    published: Published,
+}
+
+/// **The blocks levelled**, behind a lock that only the main loop takes: the tower's thread never
+/// does, so it never waits for it, nor lends it its priority. Made by [`spawn`] in PSRAM, as the
+/// hand-over is, about 1.2 KB; `None` before, when every reader answers as if no block had closed.
+static LEVELLED: Mutex<Option<Box<Levelled>>> = Mutex::new(None);
+
+/// **Every block the thread has handed over since the last look, levelled**, then `read` on
+/// them: each block taken out of the hand-over, oldest first, its levels and the ceiling's window
+/// worked out by the crate's [`Levels::close`] and published. `None` before [`spawn`] made them.
+///
+/// **This is the vibration's arithmetic**, on the main loop's thread: 128-bit products, square
+/// roots and divisions in software doubles, some 7,000 instructions a block through some 6 KB of
+/// code, about 20 µs at the core's 360 MHz and up to a few hundred microseconds when that code
+/// comes from the flash. Here a slow block costs no sample, as the tower's thread preempts the main
+/// loop whenever its bus has finished. **So no caller may hold a lock the tower's thread takes** --
+/// readings.rs's, which it takes for every sample, among them: it would wait for the arithmetic to
+/// finish, with its priority lent to it, and lose samples as 0.6.0 did.
+// ASSUMPTION: why the same work cost 0.6.0 about a sample a block is inferred, not measured. Its
+// 20 µs alone would cost none: a simulation of the overtaken rule loses nothing to a pause after
+// a burst of up to 150 to 300 µs, by the sensor's rate and the bus's gaps. But its code runs
+// once every 50 ms, so the other threads have likely pushed it out of the caches in between, and
+// each block fetches it from the flash again: some 96 lines of 64 bytes, each some 3.5 µs in the
+// flash's DIO mode at 80 MHz, up to some 330 µs. The status's pause was taken for the same
+// (`PUBLISH_CPU_US`). A logic analyser settles it, or 0.6.1's dry runs: their losses back near
+// 0.5.0's, and `probe qmi8658c`'s longest gap between transactions back to the bus's own.
+fn levelled<T>(read: impl FnOnce(&Levelled) -> T) -> Option<T> {
+    let mut guard = locked(&LEVELLED);
+    // `as_deref_mut` reaches through the `Option` and the `Box` to the value itself.
+    let side = match guard.as_deref_mut() {
+        Some(side) => side,
+        None => return None,
+    };
+    if let Some(handover) = HANDOVER.get() {
+        // `while let` takes the blocks one at a time until the hand-over has none waiting.
+        while let Some(sums) = handover.take() {
+            let closed = side.levels.close(sums);
+            side.published.publish(closed);
+        }
+    }
+    Some(read(side))
 }
 
 /// **The blocks closed since `seen`**, oldest first, at most the newest the crate keeps, and
 /// `seen` moved on to the newest: an experiment's watch takes them each pass (crate::sequencer).
-/// The lock is held only to copy them out: `Published` is `Copy`, a few hundred bytes, so `*`
-/// copies it and the guard, a temporary of the statement, unlocks at its `;`. The `Vec` is then
-/// made from the copy, so that no allocation happens under the lock the tower's thread takes
-/// after every burst.
+/// `Published` is `Copy`, a few hundred bytes: the closure copies it out, the lock is let go as
+/// `levelled` returns, and the `Vec` is made from the copy. Never with a lock the tower's thread
+/// takes held ([`levelled`]).
 pub fn take_blocks(seen: &mut u64) -> Vec<VibrationBlock> {
-    let published = *locked(&PUBLISHED);
-    published.take(seen)
+    match levelled(|side| side.published) {
+        Some(published) => published.take(seen),
+        None => Vec::new(),
+    }
 }
 
-/// The blocks closed since boot, for a run to take only those after its start.
+/// The blocks closed since boot, for a run to take only those after its start. Never with a lock
+/// the tower's thread takes held ([`levelled`]).
 pub fn blocks_count() -> u64 {
-    locked(&PUBLISHED).count()
+    match levelled(|side| side.published.count()) {
+        Some(count) => count,
+        None => 0,
+    }
 }
 
 /// **The ceiling's newest level and its count**, for motor.rs's `vibration_high`; `None` before
-/// ten blocks have run.
+/// ten blocks have run. The main loop's pass reads it every time, which takes over every block
+/// the thread has closed since the last pass; never with a lock the tower's thread takes held
+/// ([`levelled`]).
 pub fn ceiling_window() -> Option<(u32, WindowLevel)> {
-    locked(&PUBLISHED).window()
+    match levelled(|side| side.published.window()) {
+        Some(window) => window,
+        None => None,
+    }
 }
 
 // --- what the thread tells the main loop --------------------------------------------
@@ -1042,7 +1126,19 @@ pub fn spawn<Controller: I2c>(
     drop(locked(&WARNINGS));
     drop(locked(&GRID));
     drop(locked(&AXES));
-    drop(locked(&PUBLISHED));
+
+    // The blocks' hand-over and the main loop's side of them, made once,
+    // in PSRAM (crate::placement, `in_psram`), the levelled blocks' lock
+    // taken here first as the others are. `Box::leak` gives the box up for
+    // good, which a `'static` reference needs: the hand-over lasts as long
+    // as the firmware runs, shared by the thread and the main loop's
+    // readers. `get_or_init` makes it on the first call only.
+    // `Handover::new` allocates its 8 KB of slots itself, inside `in_psram`
+    // here, so that they land in PSRAM without passing through this stack.
+    let handover: &'static Handover = HANDOVER.get_or_init(|| placement::in_psram(|| Box::leak(Box::new(Handover::new()))));
+    let levelled_blocks =
+        placement::in_psram(|| Box::new(Levelled { levels: Levels::new(qmi8658::COUNTS_PER_G), published: Published::new() }));
+    *locked(&LEVELLED) = Some(levelled_blocks);
 
     let buffer = Block::allocate(file_bytes(CAPACITY_FRAMES));
     // Channels of one: one recording at a time goes out, and one comes back.
@@ -1052,7 +1148,7 @@ pub fn spawn<Controller: I2c>(
     // `move` hands the channels' ends to the closure, which the new thread
     // calls with the bus once it has made it; `run` never returns.
     let started = bus::spawn_owner(&tower_bus::WIRING, &OWNER, move |bus| {
-        let mut tower = Tower::new(bus, requested, finished);
+        let mut tower = Tower::new(bus, requested, finished, handover);
         tower.run();
     });
     if let Err(error) = started {
@@ -1213,12 +1309,14 @@ struct Tower {
     /// When the last transaction returned, for the gap before the next.
     last_return_us: i64,
     next_publish_us: i64,
-    /// **The 50 ms blocks and the ceiling's 0.5 s** of the samples kept, in the stand's axes.
-    blocks: Blocks,
+    /// **The 50 ms block under way**, the samples kept summed in the stand's axes: integers only.
+    /// Each block closed goes through `handover` ([`HANDOVER`]) to the main loop, which levels it.
+    blocks: Accumulator,
+    handover: &'static Handover,
 }
 
 impl Tower {
-    fn new(bus: TowerBus, requested: Receiver<Request>, finished: SyncSender<Recorded>) -> Tower {
+    fn new(bus: TowerBus, requested: Receiver<Request>, finished: SyncSender<Recorded>, handover: &'static Handover) -> Tower {
         let now = now_us();
         Tower {
             bus,
@@ -1256,7 +1354,8 @@ impl Tower {
             vibration_full_scale_us: i64::MIN / 2,
             last_return_us: now,
             next_publish_us: now + PUBLISH_US,
-            blocks: Blocks::new(qmi8658::COUNTS_PER_G),
+            blocks: Accumulator::new(),
+            handover,
         }
     }
 
@@ -1480,10 +1579,16 @@ impl Tower {
             warn("vibration_full_scale", "a sample at ±16 g: this window's vibration RMS is a bound".to_string());
         }
         let stand = self.axes.stand(axes);
-        // The sample into its block, in the stand's axes, at its own moment; a block it closed
-        // published for the watch and the ceiling.
+        // The sample into its block's sums, in the stand's axes, at its own moment: a few integer
+        // additions. A block it closed goes to the main loop in a few stores, with no lock, for
+        // its levels and the ceiling's window to be worked out there ([`levelled`]). A block the
+        // hand-over refuses -- the main loop away longer than the watchdog lets it be -- leaves a
+        // hole, so the window begins again after it, as after a block with no sample.
         if let Some(closed) = self.blocks.add(stand, sample_us) {
-            publish_block(closed);
+            let handed_over = self.handover.push(closed);
+            if !handed_over {
+                self.blocks.begin_window_again();
+            }
         }
         let lost_so_far = self.lost;
         let done = match self.recording.as_mut() {

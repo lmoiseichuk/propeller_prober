@@ -1075,10 +1075,10 @@ pub struct SoundBlock {
     pub level_db: f32,
 }
 
-/// **The vibration sensor's 50 ms block**, from the tower's thread, for the vibration rule of the
-/// watch (protocol.md, "The watch"): each axis's RMS less its mean over the block's samples, in
-/// the stand's axes, in mg -- points.csv's `vibration_x_mg` ... `vibration_z_mg` over 50 ms
-/// instead of a window (the crate's vibration.rs makes it).
+/// **The vibration sensor's 50 ms block**, for the vibration rule of the watch (protocol.md, "The
+/// watch"): each axis's RMS less its mean over the block's samples, in the stand's axes, in mg --
+/// points.csv's `vibration_x_mg` ... `vibration_z_mg` over 50 ms instead of a window (the crate's
+/// vibration.rs makes it on the main loop, from the sums the tower's thread hands over).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VibrationBlock {
     /// When the block ended: its first sample's moment plus 50 ms.

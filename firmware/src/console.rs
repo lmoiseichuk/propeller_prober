@@ -844,6 +844,12 @@ impl Stand {
             let shared = readings::lock();
             (shared.cell, shared.cell_count, shared.vibration.lost)
         };
+        // The ceiling's newest 0.5 s, for the motor's vibration ceiling. Reading it takes over
+        // every vibration block the tower's thread has closed since the last pass and works out
+        // their levels here, so it comes before the shared readings are locked: the tower's
+        // thread takes that lock for every sample, and must never wait for this arithmetic
+        // (tower::ceiling_window).
+        let vibration = tower::ceiling_window();
         let (inputs, supply_second, room_i2c_error, esc, esc_count, esc_bad) = {
             let mut shared = readings::lock();
             let inputs = Inputs {
@@ -854,8 +860,7 @@ impl Stand {
                 heartbeat,
                 thrust: cell_thrust(&self.cell, cell_sample, cell_count, &self.parameters),
                 propeller_g: propeller_g(&self.cell, &self.parameters),
-                // The ceiling's newest 0.5 s, for the motor's vibration ceiling.
-                vibration: tower::ceiling_window(),
+                vibration,
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
             // The supply's last second, its mean and its lowest: the switches' watch and an
@@ -4652,6 +4657,10 @@ fn restart(stand: &mut Stand, _rest: &str) {
 
 /// The inputs as they are now, for a command that acts outside a pass.
 fn current_inputs(stand: &Stand) -> Inputs {
+    // The vibration ceiling's newest window first, before the shared readings are locked: it
+    // may work out the levels of blocks the tower's thread has handed over, which that thread
+    // must never wait for (tower::ceiling_window).
+    let vibration = tower::ceiling_window();
     let shared = readings::lock();
     let now = lines::now_us();
     // A command's arming reads no heartbeat; the pass's rules take theirs
@@ -4664,7 +4673,7 @@ fn current_inputs(stand: &Stand) -> Inputs {
         heartbeat: Heartbeat::Console { last_line_us: stand.console_line_us },
         thrust: cell_thrust(&stand.cell, shared.cell, shared.cell_count, &stand.parameters),
         propeller_g: propeller_g(&stand.cell, &stand.parameters),
-        vibration: tower::ceiling_window(),
+        vibration,
     }
 }
 

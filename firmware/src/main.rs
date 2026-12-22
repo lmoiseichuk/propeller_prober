@@ -6,8 +6,11 @@
 //! What runs, and where (all of it on one core: see below):
 //! - **the main loop**, here: the console, the motor's states and limits, the
 //!   experiment ([`sequencer`]) and its journal's decisions ([`journal`]),
-//!   the lines, about once a millisecond ([`console::Stand::pass`]), and the
-//!   board's own health once a second ([`health`]);
+//!   the lines, about once a millisecond ([`console::Stand::pass`]), the
+//!   vibration's 50 ms blocks levelled from the sums the tower's thread hands
+//!   it, for the watch's vibration rule and the vibration ceiling
+//!   ([`tower::ceiling_window`]), and the board's own health once a second
+//!   ([`health`]);
 //! - **the bus's thread** ([`sensors`]), where it makes the internal I2C
 //!   bus: the INA226, the room's air and the probes of them and of the
 //!   AHT20;
@@ -32,8 +35,10 @@
 //!   every name answered with the stand's address, the captive portal;
 //! - **the tower's bus's thread** ([`tower`]): the SDP810 and the QMI8658C
 //!   on I2C1, between the DShot line's and the microphones', where it makes
-//!   that bus, and the vibration's 50 ms blocks, which the watch's vibration
-//!   rule and the main loop's vibration ceiling read;
+//!   that bus, and the sums of the vibration's 50 ms blocks, integers only,
+//!   handed to the main loop with no lock: whatever this thread does between
+//!   a burst and its next poll comes off the next sample's margin, so the
+//!   blocks' arithmetic is the main loop's;
 //! - **the load cell's thread** ([`cell`]): the HX711.
 //!
 //! **One core.** The P4 runs on its first core alone (sdkconfig.defaults,

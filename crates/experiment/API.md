@@ -485,8 +485,12 @@ each is disarmed.
 | `fn rms_less_mean(samples: u64, sum: i64, square_sum: i64) -> Option<f64>` | the RMS less the mean in counts, exact in integers |
 | `struct WindowLevel { time_us, axis: Axis, level_mg: f32 }` | the ceiling's level at a block's end: the highest axis's over 0.5 s, its loudest block left out |
 | `struct Closed { block: Option<VibrationBlock>, window: Option<WindowLevel> }` | what a closed block gave |
-| `Blocks::new(counts_per_g: f32)`, `add(stand: [i16; 3], sample_us) -> Option<Closed>`, `forget()` | the tower's thread's blocks: no allocation |
-| `BLOCKS_KEPT: usize = 16`; `Published::new()` (a `const fn`; `Default`), `publish(Closed)`, `take(&mut seen: u64) -> Vec<VibrationBlock>`, `count() -> u64`, `window() -> Option<(u32, WindowLevel)>` | what the thread hands the main loop behind the firmware's lock: the newest blocks, each taken once, and the ceiling's level with its count |
+| `struct BlockSums { end_us, samples: u32, sum: [i64; 3], square_sum: [i64; 3], fresh: bool }` | a closed block's sums, integers in counts, as the tower's thread hands them over; `fresh`: the window begins again with it |
+| `Accumulator::new()` (a `const fn`; `Default`), `add(stand: [i16; 3], sample_us) -> Option<BlockSums>`, `forget()`, `begin_window_again()` | the tower's thread's half: the block under way summed, closed every 50 ms of the samples' clock; integers only, no allocation, no lock |
+| `HANDOVER_BLOCKS: usize = 128` (a power of two, checked when the crate compiles); `Handover::new()` (its slots allocated once; `Default`), `push(BlockSums) -> bool`, `take() -> Option<BlockSums>` | the closed blocks' sums from the tower's thread to the main loop: one thread pushes, takes come one at a time, no lock; 6.4 s of blocks, more than can close between two of the main loop's reads; a push into a full ring refused, `false`, never written over |
+| `Levels::new(counts_per_g: f32)` (a `const fn`), `close(BlockSums) -> Closed` | the main loop's half: a closed block's levels, and the ceiling's level over the last ten, from its sums; 0.6.0's arithmetic, the same to the bit |
+| `Blocks::new(counts_per_g: f32)`, `add(stand: [i16; 3], sample_us) -> Option<Closed>`, `forget()` | both halves on one thread, an `Accumulator`'s blocks straight into `Levels`: as the tests drive them |
+| `BLOCKS_KEPT: usize = 16`; `Published::new()` (a `const fn`; `Default`), `publish(Closed)`, `take(&mut seen: u64) -> Vec<VibrationBlock>`, `count() -> u64`, `window() -> Option<(u32, WindowLevel)>` | the levelled blocks as the main loop's readers take them, beside the firmware's `Levels` behind a lock only the main loop takes: the newest blocks, each taken once, and the ceiling's level with its count |
 | `Ceiling::new()` (a `const fn`; `Default`), `experiment_limit_g: Option<f32>`, `limit_g(kept_limit_g) -> f32`, `judge(newest: Option<(u32, WindowLevel)>, running: bool, kept_limit_g) -> Option<(WindowLevel, f32)>` | motor.rs's side of the ceiling: the experiment's own from its arming to its disarming, else the kept one; each window judged once, only while the throttle turns the motor |
 | `fn above_ceiling(&WindowLevel, limit_g: f32) -> bool` | above the ceiling; 0 is off |
 | `fn stop_value(&WindowLevel, limit_g: f32, rpm: Option<f32>) -> String`, `fn read_stop_value(&str) -> Option<(Axis, f32, f32, Option<f32>)>` | `vibration_high`'s value, `y:11.42:11:5950`, and read back |
@@ -497,6 +501,13 @@ never raises the window's level, where all ten blocks would read 0.5 g; a gap of
 window; a block of one sample has no level; the stop's value written and read back; the published blocks
 taken once each, the newest sixteen after a long gap, the window counted; the motor's judgement,
 each window once and only while it runs, the experiment's own ceiling before the kept one.
+tests/vibration_handover.rs: streams of samples -- still and loud, wild samples, samples lost, gaps
+of whole blocks, lone samples, the stream begun again, and steady ones without those -- replayed
+through firmware 0.6.0's own blocks, kept there word for word, and through the two halves, the
+main loop looking every pass or after up to 6 s away, over a hundred blocks waiting: every block's
+levels, every window, the published copy, the watch's blocks and the ceiling's every judgement
+the same, to the bit; a block's sums cross whole; a full hand-over refuses and keeps its blocks;
+a refused block begins the window again; blocks cross two threads whole and in order.
 
 ### src/supply.rs (protocol.md, "The supply", "The screen", "After a stop or a reset")
 

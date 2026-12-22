@@ -196,10 +196,13 @@ settled points; this firmware does not work it out yet: the analyzer does
 | a rule of the watch, or `trip` at bring-up ([Commands](#commands)) | `watch_thrust`, `watch_power`, `watch_sound`, `watch_speed`, `watch_vibration`; `trip` | the excursion, signed: %, or dB for sound; for `trip`, the rule fired |
 | a client's stop: the page's STOP button or the Escape key, or `stop` on the console | `client` | the client: `usb`, `browser1` ... |
 
-**The vibration ceiling** is the tower's thread's: every vibration sample kept goes into 50 ms
-blocks of its own moments, in the stand's axes, and each block closed gives the last ten's level, the
-quantity of points.csv's `vibration_x_mg` ... `vibration_z_mg` over 0.5 s, which the motor judges
-once a block. **11 g RMS by default** (`vibration_limit_g`): twice the motor alone's highest
+**The vibration ceiling**: the tower's thread sums every vibration sample kept into 50 ms blocks
+of its own moments, in the stand's axes, and hands each block closed to the main loop, which works
+out the last ten's level, the quantity of points.csv's `vibration_x_mg` ... `vibration_z_mg` over
+0.5 s, and the motor judges it once a block. The levels are worked out on the main loop because
+firmware 0.6.0, which worked them out in the tower's thread, lost about one more vibration sample
+a block than 0.5.0; they are the same to the bit either way.
+**11 g RMS by default** (`vibration_limit_g`): twice the motor alone's highest
 measured level, y 5.3-5.6 g at 18,700-19,250 RPM (x 1.4 g, z 1.0 g), and about where a pure
 vibration clips the sensor's ±16 g, 11.3 g RMS. **The defaults stop the standard three-blade
 100 mm propeller**, the ceiling and the watch's vibration rule both, on its up leg at 6,700 RPM: its

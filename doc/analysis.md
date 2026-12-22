@@ -24,6 +24,7 @@ index ([download](protocol.md#download)).
 | The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second | each window's means in points.csv; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)) |
 | The silences; the zeros | sound and vibration with the motor still, before the sweeps and after them, and a `listen` before Start, if any; the cell, the wake's pressure and the idle current before, at the turn -- unless the sweep runs straight on, `top_turn_zero` no -- and after each sweep | audio/ and vibration/; points.csv; config.json's `room_noise` | the backgrounds, the room's floor and its change, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
+| The board's health | its one core's load, its internal RAM and PSRAM free and its chip's temperature, once a second ([the board's health](protocol.md#the-boards-health)) | health.csv, from firmware 0.2 on | whether the board itself had room through the run ([below](#the-boards-health)) |
 
 [Sizes](protocol.md#audio): 4.32 MB of sound and 0.15 MB of vibration a 10 s dwell, about 103 MB a
 23-point sweep, nearly all of it sound. **Not collected**: torque, a mark on the shaft, sound in the
@@ -714,6 +715,51 @@ row): the analyzer takes points.csv's `room_temperature_c` and `room_humidity_pe
 never adds the offset again, and names it among the report's facts, "Room's temperature", and in
 analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file from before it.
 
+### The board's health
+
+From firmware 0.2 on, each experiment's health.csv holds the main board's own state once a second
+([protocol.md](protocol.md#the-boards-health)): the share of the time since the reading before
+that its one core spent outside FreeRTOS's idle task, its internal RAM free and the least since
+boot, its PSRAM free and its chip's temperature. The analyzer's tools/analyzer/health.py reads it
+into a section of its own, **Board health**, after the experiment's *Files*: a line on its rows,
+seconds and boots; the flags, in plain words, or that there are none, claimed only of the values
+some row has, and the others named as not read; one chart, four panels on one time axis, top to
+bottom the CPU's load on 0 to 100 %, the chip's temperature, the internal RAM free, with its least
+since boot muted under it, and the PSRAM free, the two memories from 0 KB, each on an axis of its
+own rather than two scales on one, the flags' thresholds dotted, a panel no row has a value for
+saying so, the silences and each sweep's up and down legs shaded behind from points.csv, each on
+the boot telemetry.csv placed it in and none on another's, a restart a rule, and a run of more
+than 1,000 rows thinned to each stretch's least and greatest, so that a spike of one second still
+shows; a table of each value's least, greatest and mean, and the rows that have it; and a note on
+where the internal RAM's lowest came from.
+
+**The flags**: the internal RAM's lowest during the run under 64 KB, the least the board's report
+is begun with at a run's end ([the report](protocol.md#the-report)), or under 32 KB, little left
+before an allocation fails. That lowest is the least of the once-a-second reads of what was free
+and of the heaps' low-water marks where they fell during the run, each boot from its own first row,
+as before it a mark may be the boot's own; the marks are each internal heap's least summed, which
+can be less than was ever free at one moment, so a lowest that is theirs says so. The CPU over
+90 % for longer than a second: rows in a row each over it, each row's load covering the time
+since the row before it, the board's reading before, which is a second unless a busy core held up
+the main loop that reads it, and rows more than 10 s apart not readings in a row, the later
+covering its second alone. The chip over 70 °C.
+
+They come in experiments.csv, appended after the room's columns, `cpu_percent_max`,
+`internal_free_min_kb` (the lowest the flags take), `psram_free_min_kb` and `chip_c_max`, empty
+without health.csv; and in analysis.json's `health`: its rows, boots and seconds, each value's
+least, greatest, mean and rows, the lowest internal RAM and where it came from,
+`lowest_internal_from`, `reads` or `low_water_marks`, the CPU's spells over 90 % and the flags,
+each with its code (`report_guard`, `low_ram`, `busy`, `hot`) and its words. A malformed
+health.csv is a problem with the folder: a header without one of its six columns, or with one it
+does not give, each named, and one naming a column twice or without `time_us`, which reads no row
+at all; a last line cut without its line end; and a line with more cells than the header, a time
+that is not a whole number of µs, a value that is not a number as the board prints one (digits, a
+minus sign and a point: no exponent, `nan` or `inf`), a KB that is not whole or is below 0, or a
+load or a temperature outside 0 to 100 % or the sensor's -40 to 125 °C, each such line named, the
+first five, and left out. An empty cell is no value, not a problem. An experiment without
+health.csv, as every one before firmware 0.2, says "no health.csv: recorded from firmware 0.2 on"
+in that section, and nothing more.
+
 ## What runs where
 
 | Work | The board, during the run | The analyzer, afterwards |
@@ -729,6 +775,7 @@ analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file fro
 | Each window's and each settled point's one-third-octave bands, Z and A, and level above 18 kHz; each point's spectrum and tones | — | yes: in its report, bands.csv, point_bands.csv and point_spectra.csv |
 | Each point against the base at equal speed, thrust and power; the verdicts, joining loudness and efficiency; the experiments together | — | yes: in its report, comparisons.csv, verdicts.csv and analysis.json's `comparisons` |
 | The room's air, each window's density; the wake × 966 ÷ p, the average loading, the local loading's ratio to it, the ring the mouth samples | each window's means of the BMP280's and the SHT45's reads, and `wake_pa` from the last zero, as read | yes: in its report's facts and *The wake's loading*, wake.csv, wake_sweeps.csv, its points.csv, experiments.csv and comparisons.csv, and analysis.json's `air` and `wake` |
+| The board's health: its core's load, its internal RAM and PSRAM free, its chip's temperature | read once a second, at the end of the status line and in health.csv ([the board's health](protocol.md#the-boards-health)) | the section, its chart, table and flags, experiments.csv's columns and analysis.json's `health` ([above](#the-boards-health)) |
 | [Thrust and efficiency](#thrust-and-efficiency), [acoustics](#acoustics), [the cepstrum](#the-cepstrum), [psychoacoustics](#psychoacoustics), [vibration](#vibration), [diagnostics](#diagnostics), [comparisons and verdicts](#comparisons-and-verdicts) | — | the parts the rows above name, and of thrust and efficiency the thrust from the zero lines, g/W less idle, kv from a baseline, the head's numbers, the air's density and the local loading; the rest design, as each section says: thrust and efficiency's coefficients and motor model, the rest of acoustics and of comparisons, the cepstrum, psychoacoustics, an experiment's vibration and diagnostics; MOSQITO installed with numpy, scipy and matplotlib, its models design until built |
 
 ## References

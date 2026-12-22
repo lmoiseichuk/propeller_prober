@@ -17,14 +17,15 @@
     tools/fake_experiment.py out --wake-scale 0          # the probe lifted out: the wake reads zero throughout
     tools/fake_experiment.py out --wake-from-thrust 1.2 --wake-height 102   # the ring 1.2 × the average, stand.md's mouth
     tools/fake_experiment.py out --room-sensors SHT45    # no BMP280: the pressure column empty
+    tools/fake_experiment.py out --no-health             # no health.csv, as a firmware before 0.2 wrote
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
 stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays it out, the formats
 the experiment engine's crate prints: README.txt, config.json, index.csv, telemetry.csv,
-points.csv, events.csv, audio/ and, with --vibration, vibration/. --pack writes a ZIP as the
-board's `GET /pack` does: every file stored, its CRC-32 in a data descriptor after its bytes, a
-README.txt and an index.json beside the folders. Its text files are UTF-8 with LF line ends on
-every system.
+points.csv, events.csv, health.csv unless --no-health, audio/ and, with --vibration, vibration/.
+--pack writes a ZIP as the board's `GET /pack` does: every file stored, its CRC-32 in a data
+descriptor after its bytes, a README.txt and an index.json beside the folders. Its text files are
+UTF-8 with LF line ends on every system.
 
 **How every number is known.** The telemetry runs on exact grids -- a line every 50 ms, an HX711
 sample every 100 ms, an INA226 result every 67.712 ms, an ESC packet 9 ms before each line -- and
@@ -89,6 +90,14 @@ flagged rows.
 zeros are its zero before and its zero after alone; with --zero-rule last the down leg is reckoned
 from the zero before, and with line from the zero line between the two. `zero_drift_counts`' first,
 the turn's, then moves nothing. On by default, as on the board.
+
+**The board's health** (protocol.md, "The board's health"): health.csv, a row a second from Start
+to the run's end, as every run on firmware 0.2 or later has one; `Setup.health` False, or
+--no-health, leaves it out, as a folder of an earlier firmware is. Its values are plausible, not
+measured: the load higher inside a recording and in the save after it, the internal RAM falling a
+KB a minute and dipping in each save, the PSRAM level, the chip warming towards 47 °C. They come
+from the time alone, never from the generator, so that every other file is the same bytes with
+health.csv or without it.
 
 **What it leaves out**: the room's air is not in telemetry.csv, so its columns hold plain numbers;
 the watch's columns too; no stop. A dry run is marked as the engine's design marks one: the id's
@@ -346,6 +355,9 @@ class Setup:
     #: pressure column is empty, without the SHT45 the temperature and humidity are, and
     #: config.json's `room_sensors` lists only those that did.
     room_sensors: tuple = ("BMP280", "SHT45")
+    #: **health.csv**, the board's health a second (`health_rows`), as every run on firmware 0.2
+    #: or later writes it; False leaves it out, as an earlier firmware's folder.
+    health: bool = True
 
 
 @dataclasses.dataclass
@@ -1224,8 +1236,9 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
     return config
 
 
-def readme_text(identifier, dry_run):
-    """README.txt: a dry run's first line, then the layout, after the crate's files.rs."""
+def readme_text(identifier, dry_run, health=False):
+    """README.txt: a dry run's first line, then the layout, after the crate's files.rs; health.csv
+    listed when the folder has it."""
     lines = []
     if dry_run:
         lines.append("DRY RUN: the motor was never driven; speeds are simulated, every other reading is real")
@@ -1242,11 +1255,51 @@ def readme_text(identifier, dry_run):
                                          "levels"),
                           ("index.csv", "one row per recorded file, added once the file is whole"),
                           ("events.csv", "commands with their clients, replies, stops, warnings, events and notes"),
+                          ("health.csv", "the board's health once a second: its load, its free memory and the chip's "
+                                         "temperature"),
                           ("audio/", "one WAV file per dwell and microphone, and each silence's"),
                           ("vibration/", "one WAV file per dwell, and each silence's; none without the vibration "
                                          "sensor")):
+        if name == "health.csv" and not health:
+            continue
         lines.append(f"  {name:<14}{meaning}")
     return "\n".join(lines) + "\n"
+
+
+#: **health.csv's columns** (the crate's record.rs, `HealthRow::COLUMNS`).
+HEALTH_COLUMNS = ("time_us", "cpu_percent", "internal_free_kb", "internal_min_kb", "psram_free_kb", "chip_c")
+#: The board reads its health on its own second, this far after Start's microsecond.
+HEALTH_PHASE_US = 400_000
+#: The fake board's PSRAM free, in KB: its buffers are taken at boot, so it stays level.
+HEALTH_PSRAM_FREE_KB = 18_214
+
+
+def health_rows(setup, windows):
+    """**health.csv's rows**: one a second from Start, on the board's own second, to the run's
+    `done`, each the board's health as plausible values from the time alone: the load about 21 %,
+    14 more inside a recording and 6 more in the 1.5 s after it, the save, with a ripple; the
+    internal RAM from 71 KB, a KB less a minute, 6 KB less in a save, its low-water mark since boot
+    66 KB until it falls under that; the PSRAM level; the chip from 41 °C towards 47, 0.8 more in a
+    recording. Printed as the crate prints them: the load and the temperature to 0.1, the KB
+    whole."""
+    recording = [(window.start_us, window.end_us) for window in windows if window.records()]
+    end_us = windows[-1].end_us + 100_000
+    rows = []
+    least_kb = 66
+    second = 0
+    time_us = setup.start_us + HEALTH_PHASE_US
+    while time_us <= end_us:
+        inside = any(start <= time_us < end for start, end in recording)
+        saving = any(end <= time_us < end + 1_500_000 for _, end in recording)
+        cpu = 21.0 + 1.5 * math.sin(0.7 * second) + (14.0 if inside else 0.0) + (6.0 if saving else 0.0)
+        free_kb = 71 - second // 60 - (6 if saving else 0)
+        least_kb = min(least_kb, free_kb - 2)
+        chip = 41.0 + 6.0 * (1.0 - math.exp(-second / 200.0)) + (0.8 if inside else 0.0)
+        rows.append([str(time_us), f"{cpu:.1f}", str(free_kb), str(least_kb), str(HEALTH_PSRAM_FREE_KB),
+                     f"{chip:.1f}"])
+        second += 1
+        time_us += 1_000_000
+    return rows
 
 
 TELEMETRY_KEYS = ("sequence", "time_us", "state", "target_rpm", "set_point_rpm", "throttle", "good_replies",
@@ -1515,12 +1568,16 @@ def make_experiment(parent, setup=None, room=None):
         file.write(csv_text([list(TELEMETRY_KEYS)] + telemetry_rows(setup, windows, streams)))
     with open(os.path.join(folder, "events.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text([["time_us", "client", "kind", "text"]] + events_rows(setup, windows, identifier, changes)))
+    if setup.health:
+        with open(os.path.join(folder, "health.csv"), "w", newline="", encoding="utf-8") as file:
+            file.write(csv_text([list(HEALTH_COLUMNS)] + health_rows(setup, windows)))
+        files.append("health.csv")
     room_noise = room_noise_member(setup, room, after_levels) if setup.closing_silence else None
     with open(os.path.join(folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
         json.dump(config_json(setup, identifier, windows, parameters, up, down, room_noise), file, indent=2)
         file.write("\n")
     with open(os.path.join(folder, "README.txt"), "w", newline="\n", encoding="utf-8") as file:
-        file.write(readme_text(identifier, setup.dry_run))
+        file.write(readme_text(identifier, setup.dry_run, setup.health))
     files += ["README.txt", "config.json", "events.csv", "index.csv", "points.csv", "telemetry.csv"]
     return Made(id=identifier, folder=folder, setup=setup, windows=windows, means=expected_means,
                 levels=expected_levels, files=sorted(files), boots=[0] * len(windows), room=room)
@@ -1603,6 +1660,13 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
         if name.endswith(".wav"):
             os.makedirs(os.path.dirname(on_disk(folder, name)), exist_ok=True)
             shutil.copy(on_disk(second.folder, name), on_disk(folder, name))
+    # health.csv: boot 1's rows to the last flush, then boot 2's from the retry, as the journal
+    # appended them; none for a setup without it.
+    if setup.health:
+        rows = read_rows(os.path.join(first.folder, "health.csv"))
+        kept_rows = [row for row in rows[1:] if int(row[0]) <= flushed_us]
+        with open(os.path.join(folder, "health.csv"), "w", newline="", encoding="utf-8") as file:
+            file.write(csv_text([rows[0]] + kept_rows + read_rows(os.path.join(second.folder, "health.csv"))[1:]))
     # events.csv: boot 1's to the flush; the recovery's rows at boot 2; the retry; boot 2's run.
     events = read_rows(os.path.join(first.folder, "events.csv"))
     boot_1 = [row for row in events[1:] if int(row[0]) <= flushed_us]
@@ -1900,6 +1964,8 @@ def main(arguments=None):
                         help="the wake probe's mouth's height above the base: 102 is stand.md's place")
     parser.add_argument("--room-sensors", default="BMP280,SHT45",
                         help="the room's sensors that answered, separated by commas: a column missing is empty")
+    parser.add_argument("--no-health", action="store_true",
+                        help="no health.csv: the folder as a firmware before 0.2 wrote it")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args(arguments)
     # The same change at every position; a missing position would be 0 dB.
@@ -1914,7 +1980,8 @@ def main(arguments=None):
                   tones_db=dict(TONES_DB) if options.tones else {}, wake_scale=options.wake_scale,
                   wake_from_thrust=options.wake_from_thrust, diameter_mm=whole_if_whole(options.diameter),
                   wake_height_mm=whole_if_whole(options.wake_height),
-                  room_sensors=tuple(word for word in options.room_sensors.split(",") if word))
+                  room_sensors=tuple(word for word in options.room_sensors.split(",") if word),
+                  health=not options.no_health)
     # Every experiment's folder new, looked for before anything is written: run again into the
     # same folder, the fake would otherwise stop half-way with Python's own error, the baseline
     # perhaps written and the experiment not. An id is the start's moment and the name alone, as

@@ -113,10 +113,10 @@ off, and the board too unless a computer on its USB keeps it up.
 ## What it produces
 
 Each experiment is one folder on the card: its config.json with the setup, the telemetry, a row per
-dwell, the events, and a WAV file per dwell and microphone and one of the vibration
-([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
-the host's analyzer turns it into report.html, for any browser, and report.md, for any Markdown
-viewer, both offline, their charts in files beside them ([the operator's
+dwell, the events, the board's own health once a second, and a WAV file per dwell and microphone and
+one of the vibration ([data files](doc/protocol.md#data-files)). The experiments page packs any set
+into one ZIP, and the host's analyzer turns it into report.html, for any browser, and report.md, for
+any Markdown viewer, both offline, their charts in files beside them ([the operator's
 guide](doc/operator.md)): thrust, power and each microphone's level against measured RPM beside the base, with
 the differences; which propeller is louder at equal speed, equal thrust and equal electrical
 power, the headlines at equal thrust and at equal power joining loudness and efficiency; each
@@ -125,8 +125,9 @@ above 18 kHz and its spectrum; the loudest point's spectra and tones against the
 speed; the noise across the run, every recorded window's spectrum in the order measured; the
 wake's pressure at the probe, corrected for the room's pressure, against speed and thrust, and for
 a propeller its local loading's ratio to the average ([analysis.md](doc/analysis.md#thrust-and-efficiency));
-the room's pressure, temperature and humidity and the air's density per window; with
-two experiments or more that turned, all of them drawn together; and, of bring-up's loose
+the room's pressure, temperature and humidity and the air's density per window; the board's own
+health over the run, its CPU's load, its free memory and its chip's temperature, with what to look
+at flagged; with two experiments or more that turned, all of them drawn together; and, of bring-up's loose
 recordings, each check [bring-up](doc/bringup.md) reads from the analyzer -- the pole count, the
 swap test, the tap test, the vibration files, the beacons' comb, the display's lines -- with what to
 set on the stand. The rest of the detailed analysis is design ([analysis.md](doc/analysis.md)).
@@ -318,7 +319,7 @@ no .python-version file. The developer's commands, the fake and the tests, may k
 
 ```
 uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
-uv run python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py   # the tests
+uv run python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_results.py tools/test_setup_host.py   # the tests
 ```
 
 The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
@@ -340,7 +341,7 @@ python3 -m venv --system-site-packages .venv                                   #
 python3 -m venv .venv                                                          # elsewhere; on Windows, py -m venv .venv
 .venv/bin/pip install numpy scipy matplotlib mosqito "pyuff<2.5.4"             # on Windows, .venv\Scripts\pip
 .venv/bin/python tools/analyze.py pack.zip --open                              # the analyzer; .venv\Scripts\python on Windows
-.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py
+.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_results.py tools/test_setup_host.py
 ```
 
 ## License

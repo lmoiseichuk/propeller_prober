@@ -5196,10 +5196,12 @@ class AcousticsOutputs(Temporary):
         self.assertIn("\n**No loudest point:** points.csv has no dwell, as a run of its silences alone has none.\n",
                       report)
         self.assertIn("\n### The noise across the run\n", report)
-        # Its three maps, each a file of its own holding its image.
+        # Its three maps, each a file of its own holding its image; the board's health's chart beside them.
         charts = chart_files(out)
         self.assertEqual([link for link in image_links(report)], [f"charts/{name}" for name in charts])
-        self.assertEqual([content.count("data:image/png;base64") for content in charts.values()], [1, 1, 1])
+        maps = [content for name, content in charts.items() if not name.endswith("_board_health.svg")]
+        self.assertEqual(len(charts) - len(maps), 1)
+        self.assertEqual([content.count("data:image/png;base64") for content in maps], [1, 1, 1])
         for name, header in (("tones.csv", 9), ("loudest_spectra.csv", 5)):
             with open(os.path.join(out, name), newline="", encoding="utf-8") as file:
                 rows = list(csv.reader(file))
@@ -8113,7 +8115,9 @@ class Wake(Temporary):
             else:
                 self.assertEqual((row["average_loading_pa"], row["local_loading_ratio"]), ("", ""))
         header, rows = csv_rows(self.out, "experiments.csv")
-        self.assertEqual(header[-13:], ["air_pressure_low_hpa", "air_pressure_high_hpa", "density_low_kg_m3",
+        # The board's health's four columns come after these, last (tools/analyzer/health.py).
+        self.assertEqual(header[-4:], list(analyze.health.SUMMARY_COLUMNS))
+        self.assertEqual(header[-17:-4], ["air_pressure_low_hpa", "air_pressure_high_hpa", "density_low_kg_m3",
                                         "density_high_kg_m3", "density_from", "room_pressure_offset_pa", "diameter_mm",
                                         "wake_state", "wake_ring_mm", "wake_ring_share", "wake_bounds",
                                         "local_loading_ratio", "local_loading_ratio_spread_percent"])

@@ -272,7 +272,7 @@ from matplotlib.ticker import MaxNLocator, NullFormatter  # noqa: E402
 
 # The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
 # folder first on its path, so that they load wherever the analyzer is run from.
-from analyzer import air, bringup, report_html  # noqa: E402
+from analyzer import air, bringup, health, report_html  # noqa: E402
 # The setup's rule for the command that opens a file with the system's own program, which the last
 # lines give when no browser starts from here: one rule, the setup's, for both.
 from setup_host import is_wsl, open_command  # noqa: E402
@@ -281,7 +281,7 @@ from setup_host import is_wsl, open_command  # noqa: E402
 import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -716,7 +716,7 @@ TABLE_ROWS_SHOWN_MOST = 40
 #: title, the summary's parts and the loose recordings' (`##`), an experiment's parts (`###`). An
 #: experiment's own heading is told apart from each of them ([`experiment_headings`]).
 REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "The experiments together", "Loose recordings",
-                   "The board's numbers", "The board's report", "Files", "Against speed", "Against the base",
+                   "The board's numbers", "The board's report", "Files", health.HEADING, "Against speed", "Against the base",
                    "The wake's loading", "The wake", "Which is louder", "Loudness against thrust and power", "Sound per frequency",
                    "Spectra per point", "The loudest point", "The noise across the run", "The dwells and the silences",
                    "The room", "The room's air", "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
@@ -5763,6 +5763,13 @@ def check_experiment(experiment, zero_rule):
         outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [],
                               "refused": "the analyzer failed on results.json", "refused_part": None}
         experiment.problems.append("the analyzer failed on results.json: " + traceback.format_exc(limit=3))
+    # The board's own health over the run, from health.csv alone (tools/analyzer/health.py).
+    try:
+        outcome["health"] = health.examine(experiment)
+    except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+        outcome["health"] = {"recorded": False, "words": "the analyzer failed on health.csv, as the folder's problems "
+                                                         "say"}
+        experiment.problems.append("the analyzer failed on health.csv: " + traceback.format_exc(limit=3))
     return outcome
 
 
@@ -8926,6 +8933,8 @@ def experiment_summary(experiment, outcome, present_ids):
                     "wake_ring_mm": ring.get("ring_mm"), "wake_ring_share": ring.get("share"),
                     "wake_bounds": wake.get("bounds"), "local_loading_ratio": sweeps.get("ratio"),
                     "local_loading_ratio_spread_percent": sweeps.get("spread_percent")})
+    # The board's health's columns after them, appended in turn.
+    summary.update(health.summary_columns(outcome.get("health")))
     return summary
 
 
@@ -9616,6 +9625,9 @@ def analysis_document(analysis, summaries):
             # "Acoustics"): the verdicts and the headlines; the matrices stay in the CSV files.
             "comparisons": comparison_document(outcome.get("comparison")),
             "bands": bands_document(),
+            # The board's own health over the run (tools/analyzer/health.py): its summary and flags;
+            # the rows stay in health.csv.
+            "health": health.document(outcome.get("health")),
         })
     loose = [loose_document(record) for record in analysis.recordings]
     return {
@@ -9972,6 +9984,15 @@ def chart_name(owner, number, what, chart_format):
                 characters.append("_")
         part = "".join(characters) if kept else CHART_NAME_NO_ID
     return f"{part}_{number:02d}_{what}.{chart_format}"
+
+
+def health_writers():
+    """**The analyzer's writers for the board's health section** (tools/analyzer/health.py): its
+    tables, its figures and its charts' look, so that the section is the report's own."""
+    colours = {"line": SERIES[0], "up": SERIES[1], "down": SERIES[2], "silence": MUTED_INK, "muted": MUTED_INK,
+               "secondary": SECONDARY_INK}
+    return health.Writers(table=table_markdown, figure=figure_markdown, chart_style=chart_style,
+                          chart_content=chart_content, colours=colours)
 
 
 class Charts:
@@ -11679,11 +11700,14 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
                      + (f" in {boots} runs, split where its clock went back at a boot" if boots > 1 else "")
                      + f", {telemetry.dropped_lines()} dropped. Microphone offsets: "
                      f"{literal(experiment.offsets_source)}.")
+    # The board's own health, after its files (tools/analyzer/health.py).
+    parts.append(health.markdown(experiment.id, outcome.get("health"), charts, health_writers()))
 
-    # The charts.
+    # The charts, under their heading even when there are none: the sentence saying so, and the
+    # paragraphs after it, belong to them, not to the board's health above.
     drawn = experiment_charts(experiment, base_experiment, charts)
+    parts.append("### Against speed")
     if drawn:
-        parts.append("### Against speed")
         for title, caption, link in drawn:
             parts.append(figure_markdown(title, caption, link))
     else:

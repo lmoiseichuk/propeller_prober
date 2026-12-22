@@ -213,10 +213,20 @@ const FREQUENCY_KHZ: i32 = sys::SDMMC_FREQ_DEFAULT as i32;
 const WIDTH: u8 = 4;
 
 /// Files open at once. ESP-IDF reserves room for each at the mount, a sector
-/// buffer apiece, 4 KB in this build: an experiment needs about eight (three
-/// microphones, the vibration, telemetry.csv, points.csv, events.csv and one
-/// more).
+/// buffer apiece, 512 bytes in this build, the card's sector (552 bytes a
+/// file in all): an experiment needs about eight (three microphones, the
+/// vibration, telemetry.csv, points.csv, events.csv and one more).
 const MAX_OPEN_FILES: i32 = 8;
+
+// **FatFs's buffers sized for the card's 512-byte sectors, in the sdkconfig
+// this build was made with** (sdkconfig.defaults, `CONFIG_WL_SECTOR_SIZE_512`):
+// with 4,096 there, the mount's block for its context and these files would be
+// 41,920 bytes of internal RAM, not 9,660. bindgen copies the option's value
+// into `sys` as a constant; a `const _` is an unnamed constant, and its
+// `assert!` is checked while compiling, never at run time. A build kept on an
+// older sdkconfig fails here: remove the target's esp-idf-sys build folder,
+// target/riscv32imafc-esp-espidf/release/build/esp-idf-sys, and build again.
+const _: () = assert!(sys::CONFIG_WL_SECTOR_SIZE == 512, "FatFs's buffers are sized for 4 KB sectors: rebuild esp-idf-sys");
 
 /// The allocation unit bringup.md formats with (`mkfs.fat -F 32 -s 128`).
 /// ESP-IDF uses it only to format, which this firmware never does.

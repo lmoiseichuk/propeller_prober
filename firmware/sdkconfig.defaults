@@ -83,8 +83,29 @@ CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT=1
 # back-to-back card downloads at full speed crashed the board every time within
 # 10-30 s; with them here, two runs of three went 90 s clean (2026-12-14). The
 # SDMMC host is among the masters of the P4's erratum APM-560 (revisions below
-# v3.1). They cost about 5 KB of internal RAM.
+# v3.1). They cost 9,660 bytes of internal RAM, one block taken at the mount
+# (the sizes below).
 CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
+# **FatFs's sector buffers sized for the card's 512-byte sectors**, not 4 KB
+# (sdkconfig changed: esp-idf-sys must build its sdkconfig afresh, see the
+# file's first lines; drivers/card.rs refuses to compile against one without
+# this). FatFs sizes its buffers for the largest sector it may meet,
+# FF_MAX_SS, and ESP-IDF's fatfs/src/ffconf.h makes that the larger of the
+# card's 512 and the wear-levelling library's sector, 4,096 by default, for
+# a FAT on the board's own flash, which this firmware has none of
+# (partitions.csv). Every SD card's sector is 512 bytes, which ESP-IDF's SD
+# driver makes of any card (sdmmc_sd.c, `sector_size`), and FatFs reads and
+# writes 512 bytes of each buffer, never more: the rest of each 4 KB lay
+# unused. **Measured on the builds**, from their debug information
+# (2026-12-21): a file's object, FIL, 4,136 -> 552 bytes; the mount's
+# context, vfs_fat_ctx_t with the volume's FATFS, 8,832 -> 5,244; so the
+# block the mount takes for it and its 8 files (drivers/card.rs,
+# `MAX_OPEN_FILES`), 41,920 -> 9,660 bytes: 32,260 bytes more of the
+# internal RAM the DMA reaches, for good, and nothing in PSRAM. A FAT on the
+# board's flash, should one come, would then use 512-byte sectors too.
+# CONFIG_FATFS_SECTOR_4096, left as it is, is the sector of FAT images built
+# on the desktop for flash, and has no part in this.
+CONFIG_WL_SECTOR_SIZE_512=y
 
 # PSRAM: the FireBeetle 2's 32 MB, for the recordings (protocol.md, "Audio":
 # 13.7 MB for a 30 s dwell). Only heap_caps_malloc(MALLOC_CAP_SPIRAM) takes

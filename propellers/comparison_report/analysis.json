@@ -1,7 +1,7 @@
 {
  "analyzer": {
   "name": "propeller_prober analyzer, first cut",
-  "version": "0.15.0",
+  "version": "0.18.0",
   "settings": {
    "relative_tolerance": 0.0001,
    "near_zero_tolerance": 0.001,
@@ -26,7 +26,7 @@
    "carbon_dioxide_fraction": 0.0004
   }
  },
- "made": "2026-12-22T09:59:34-05:00",
+ "made": "2026-12-22T13:51:29-05:00",
  "inputs": [
   "propellers/toroidal_3fins_100mm_data",
   "propellers/standard_3fins_100mm_data",
@@ -120,7 +120,19 @@
     "aht20_above_room_c": 2.6241666666666665,
     "sht45_humidity_at_room_percent": 70.68339279483294,
     "aht20_humidity_at_room_percent": 80.2241709698773,
-    "room_temperature_offset_c": -3.0
+    "room_temperature_offset_c": -3.0,
+    "bmp280_temperature_offset_c": null,
+    "aht20_temperature_offset_c": null,
+    "sht45_room_temperature_mean_c": null,
+    "bmp280_room_temperature_mean_c": null,
+    "aht20_room_temperature_mean_c": null,
+    "sht45_room_humidity_mean_percent": null,
+    "aht20_room_humidity_mean_percent": null,
+    "sht45_room_above_room_c": null,
+    "bmp280_room_above_room_c": null,
+    "aht20_room_above_room_c": null,
+    "aht20_room_humidity_above_room_percent": null,
+    "room_temperature_bmp280_windows": null
    },
    "dry_run": false,
    "dry_run_marks": [],
@@ -6435,6 +6447,10 @@
       "sound_top_unweighted_db": 83.77239883055618,
       "sound_plane_unweighted_db": 83.17589332732335,
       "sound_bottom_unweighted_db": 83.32546232653799,
+      "vibration_samples": 17965,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
       "air_pressure_pa": 101825.3,
       "air_temperature_c": 25.72,
       "air_humidity_percent": 66.98,
@@ -6618,6 +6634,11 @@
       "sound_top_unweighted_db": 94.97814503009525,
       "sound_plane_unweighted_db": 99.40651179391519,
       "sound_bottom_unweighted_db": 107.49347373039285,
+      "vibration_samples": 17920,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101826.1,
       "air_temperature_c": 25.67,
       "air_humidity_percent": 66.87,
@@ -6626,6 +6647,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 7.44728680339763,
       "thrust_zero_step_g": 1.5572384309696319,
+      "thrust_zero_ends_g": [
+       7.6663581395074205,
+       6.109119708537788
+      ],
       "power_less_idle_zero_line_w": 3.7859637370510755,
       "wake_zero_line_pa": 7.88432012113865,
       "wake_corrected_pa": 7.479667037252664,
@@ -6720,6 +6745,11 @@
       "sound_top_unweighted_db": 99.20784751796035,
       "sound_plane_unweighted_db": 102.53823068615006,
       "sound_bottom_unweighted_db": 110.69966380909898,
+      "vibration_samples": 17929,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101825.9,
       "air_temperature_c": 25.27,
       "air_humidity_percent": 67.86,
@@ -6728,6 +6758,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 14.49364169854101,
       "thrust_zero_step_g": 1.5572384309696319,
+      "thrust_zero_ends_g": [
+       14.945011307741815,
+       13.387772876772186
+      ],
       "power_less_idle_zero_line_w": 10.57551595654396,
       "wake_zero_line_pa": 15.537689157689394,
       "wake_corrected_pa": 14.74026522361006,
@@ -6825,6 +6859,11 @@
       "sound_top_unweighted_db": 98.50152126042134,
       "sound_plane_unweighted_db": 101.60051251187588,
       "sound_bottom_unweighted_db": 113.83068546541966,
+      "vibration_samples": 17920,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101826.3,
       "air_temperature_c": 24.38,
       "air_humidity_percent": 70.45,
@@ -6833,6 +6872,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 20.202483220135477,
       "thrust_zero_step_g": 1.5572384309696319,
+      "thrust_zero_ends_g": [
+       21.07100258040897,
+       19.513764149439336
+      ],
       "power_less_idle_zero_line_w": 28.717023969480877,
       "wake_zero_line_pa": 22.453294105984412,
       "wake_corrected_pa": 21.300864419487834,
@@ -6930,6 +6973,11 @@
       "sound_top_unweighted_db": 97.80464974115776,
       "sound_plane_unweighted_db": 100.80149517875783,
       "sound_bottom_unweighted_db": 112.6331649622943,
+      "vibration_samples": 17912,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101826.8,
       "air_temperature_c": 23.89,
       "air_humidity_percent": 72.02,
@@ -6938,6 +6986,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 19.36987439930564,
       "thrust_zero_step_g": 1.5572384309696319,
+      "thrust_zero_ends_g": [
+       20.655544710177868,
+       19.098306279208234
+      ],
       "power_less_idle_zero_line_w": 28.28471916922036,
       "wake_zero_line_pa": 21.46347695230102,
       "wake_corrected_pa": 20.36175028177531,
@@ -7125,6 +7177,11 @@
       "sound_top_unweighted_db": 97.13700296297463,
       "sound_plane_unweighted_db": 100.71425341498119,
       "sound_bottom_unweighted_db": 113.07621110222917,
+      "vibration_samples": 17904,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101830.1,
       "air_temperature_c": 23.71,
       "air_humidity_percent": 72.82,
@@ -7133,6 +7190,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 18.7307103211328,
       "thrust_zero_step_g": 0.4709364463576088,
+      "thrust_zero_ends_g": [
+       18.57672042026615,
+       19.047656866623758
+      ],
       "power_less_idle_zero_line_w": 27.919325866399564,
       "wake_zero_line_pa": 20.77067811648824,
       "wake_corrected_pa": 19.703874454142383,
@@ -7230,6 +7291,11 @@
       "sound_top_unweighted_db": 96.87943404242114,
       "sound_plane_unweighted_db": 99.19339666422178,
       "sound_bottom_unweighted_db": 112.28208253199892,
+      "vibration_samples": 17914,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101829.5,
       "air_temperature_c": 23.64,
       "air_humidity_percent": 73.38,
@@ -7238,6 +7304,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 17.75989948870804,
       "thrust_zero_step_g": 0.4709364463576088,
+      "thrust_zero_ends_g": [
+       17.452338212687895,
+       17.923274659045504
+      ],
       "power_less_idle_zero_line_w": 24.457134263943445,
       "wake_zero_line_pa": 18.907014869783925,
       "wake_corrected_pa": 17.93603657507036,
@@ -7332,6 +7402,11 @@
       "sound_top_unweighted_db": 94.81705705065684,
       "sound_plane_unweighted_db": 97.41072718798807,
       "sound_bottom_unweighted_db": 107.57877243248404,
+      "vibration_samples": 17929,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101829.3,
       "air_temperature_c": 23.65,
       "air_humidity_percent": 73.2,
@@ -7340,6 +7415,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 11.009102104305612,
       "thrust_zero_step_g": 0.4709364463576088,
+      "thrust_zero_ends_g": [
+       10.613782060744912,
+       11.084718507102522
+      ],
       "power_less_idle_zero_line_w": 7.152687895639001,
       "wake_zero_line_pa": 11.83667027283117,
       "wake_corrected_pa": 11.228814774878067,
@@ -7526,6 +7605,10 @@
       "sound_top_unweighted_db": 91.34630166535246,
       "sound_plane_unweighted_db": 77.92425701164314,
       "sound_bottom_unweighted_db": 91.70747766056607,
+      "vibration_samples": 17962,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
       "air_pressure_pa": 101828.0,
       "air_temperature_c": 23.82,
       "air_humidity_percent": 72.63,
@@ -8483,7 +8566,7 @@
       "name": "5\u00d7BPF",
       "frequency_hz": 1299.5256745433214,
       "levels_db": {
-       "top": 54.809839826026895,
+       "top": 54.80983982602691,
        "plane": 53.9650703833393,
        "bottom": 62.35758730833532
       },
@@ -8494,7 +8577,7 @@
        "bottom": 39.90299449436894
       },
       "delta_db": {
-       "top": 21.819352224285403,
+       "top": 21.819352224285417,
        "plane": 21.206287931056657,
        "bottom": 22.45459281396638
       }
@@ -8857,7 +8940,15 @@
         },
         "percent": null
        }
-      ]
+      ],
+      "shared": {
+       "low": 3699.6114185110664,
+       "high": 5198.102698173286,
+       "runs": 2,
+       "headline": "At equal speed (3,700 to 5,198 RPM, 3 points): 5.4 dB(A) louder on the microphones' mean (from +3.8 to +8.1), 11.0 g more thrust (from +7.5 to +14.5 g) and 6.6 W more electrical power (from +3.4 to +9.9 W). With one sweep, there is no scatter to judge by.",
+       "above_18khz": "Above 18 kHz: mixed, from -4.23 to +4.95 dB, +1.1 on average.",
+       "short": null
+      }
      }
     },
     "notes": [
@@ -9104,8 +9195,139 @@
       "above_room_c": 2.6241666666666665,
       "humidity_at_room_percent": 80.2241709698773
      }
-    ]
-   }
+    ],
+    "corrected": null
+   },
+   "run": {
+    "dwells": 7,
+    "settled": 3,
+    "planned": 13,
+    "not_settled": [
+     {
+      "label": "sweep 1, up leg, point 3 (6700 RPM)",
+      "leg": "up",
+      "target_rpm": 6700.0,
+      "rpm": 6187.008261277566,
+      "flags": [
+       "unsettled",
+       "throttle_limited"
+      ],
+      "throttle": 726.895,
+      "throttle_greatest": 737.0,
+      "motor_v": 5.344272158495915,
+      "thrust_g": 20.202483220135477,
+      "power_w": 29.068373475
+     },
+     {
+      "label": "sweep 1, up leg, point 4 (8200 RPM)",
+      "leg": "up",
+      "target_rpm": 8200.0,
+      "rpm": 6067.303638497653,
+      "flags": [
+       "unsettled",
+       "throttle_limited"
+      ],
+      "throttle": 736.0,
+      "throttle_greatest": 737.0,
+      "motor_v": 5.41308547607137,
+      "thrust_g": 19.36987439930564,
+      "power_w": 28.638628802083336
+     },
+     {
+      "label": "sweep 1, down leg, point 1 (7450 RPM)",
+      "leg": "down",
+      "target_rpm": 7450.0,
+      "rpm": 6035.7285446198175,
+      "flags": [
+       "unsettled",
+       "throttle_limited"
+      ],
+      "throttle": 735.99,
+      "throttle_greatest": 736.0,
+      "motor_v": 5.413588742621311,
+      "thrust_g": 18.7307103211328,
+      "power_w": 28.268505395833333
+     },
+     {
+      "label": "sweep 1, down leg, point 2 (5950 RPM)",
+      "leg": "down",
+      "target_rpm": 5950.0,
+      "rpm": 5863.326812177294,
+      "flags": [
+       "unsettled",
+       "throttle_limited"
+      ],
+      "throttle": 688.215,
+      "throttle_greatest": 735.0,
+      "motor_v": 5.072567440157578,
+      "thrust_g": 17.75989948870804,
+      "power_w": 24.800679114583335
+     }
+    ],
+    "throttle_ceiling": 724,
+    "top": {
+     "label": "sweep 1, up leg, point 3 (6700 RPM)",
+     "rpm": 6187.008261277566,
+     "thrust_g": 20.202483220135477,
+     "power_w": 29.068373475,
+     "settled": false
+    },
+    "climb_ends": [
+     {
+      "sweep": 1,
+      "attempt": 1,
+      "words": "two points in a row unsettled, the last at 8,200 RPM"
+     }
+    ],
+    "both_legs": false,
+    "dry_run": false
+   },
+   "notes": [
+    "15 V from a 100 W charger; started at 3,700 RPM with motor.lowest_steady_rpm 2,700: 136 at 9 V did not start this propeller"
+   ],
+   "propeller_shares": [
+    {
+     "target_rpm": 3700.0,
+     "rpm": 3699.6114185110664,
+     "thrust_g": 7.44728680339763,
+     "delta_less_idle_w": 3.214560071322322,
+     "grams_per_watt": 2.3167359259626963,
+     "note": ""
+    },
+    {
+     "target_rpm": 4450.0,
+     "rpm": 4451.513260242741,
+     "thrust_g": 11.009102104305612,
+     "delta_less_idle_w": 6.478342008639093,
+     "grams_per_watt": 1.6993703156802458,
+     "note": ""
+    },
+    {
+     "target_rpm": 5200.0,
+     "rpm": 5198.102698173286,
+     "thrust_g": 14.49364169854101,
+     "delta_less_idle_w": 9.764001784458188,
+     "grams_per_watt": 1.4843956421240325,
+     "note": ""
+    }
+   ],
+   "zero_ranges_g": [
+    {
+     "target_rpm": 3700.0,
+     "low_g": 6.109119708537788,
+     "high_g": 7.6663581395074205
+    },
+    {
+     "target_rpm": 4450.0,
+     "low_g": 10.613782060744912,
+     "high_g": 11.084718507102522
+    },
+    {
+     "target_rpm": 5200.0,
+     "low_g": 13.387772876772186,
+     "high_g": 14.945011307741815
+    }
+   ]
   },
   {
    "summary": {
@@ -9192,7 +9414,19 @@
     "aht20_above_room_c": null,
     "sht45_humidity_at_room_percent": null,
     "aht20_humidity_at_room_percent": null,
-    "room_temperature_offset_c": 0.0
+    "room_temperature_offset_c": 0.0,
+    "bmp280_temperature_offset_c": null,
+    "aht20_temperature_offset_c": null,
+    "sht45_room_temperature_mean_c": null,
+    "bmp280_room_temperature_mean_c": null,
+    "aht20_room_temperature_mean_c": null,
+    "sht45_room_humidity_mean_percent": null,
+    "aht20_room_humidity_mean_percent": null,
+    "sht45_room_above_room_c": null,
+    "bmp280_room_above_room_c": null,
+    "aht20_room_above_room_c": null,
+    "aht20_room_humidity_above_room_percent": null,
+    "room_temperature_bmp280_windows": null
    },
    "dry_run": false,
    "dry_run_marks": [],
@@ -14579,10 +14813,10 @@
      "quantity": "thrust_g",
      "unit": "g",
      "value": 1.7906581910579205,
-     "base_value": null,
-     "delta": null,
+     "base_value": -0.016181794318243743,
+     "delta": 1.8068399853761643,
      "delta_percent": null,
-     "note": "no_base"
+     "note": ""
     },
     {
      "experiment": "2026-12-21_1901_std3f100",
@@ -14592,10 +14826,10 @@
      "quantity": "power_w",
      "unit": "W",
      "value": 0.65481435625,
-     "base_value": null,
-     "delta": null,
-     "delta_percent": null,
-     "note": "no_base"
+     "base_value": 0.5404143125,
+     "delta": 0.1144000437499999,
+     "delta_percent": 21.16895150699768,
+     "note": ""
     },
     {
      "experiment": "2026-12-21_1901_std3f100",
@@ -14605,10 +14839,10 @@
      "quantity": "power_less_idle_w",
      "unit": "W",
      "value": 0.43809980021988537,
-     "base_value": null,
-     "delta": null,
-     "delta_percent": null,
-     "note": "no_base"
+     "base_value": 0.32455756174085626,
+     "delta": 0.11354223847902911,
+     "delta_percent": 34.983698383119844,
+     "note": ""
     },
     {
      "experiment": "2026-12-21_1901_std3f100",
@@ -14618,10 +14852,10 @@
      "quantity": "sound_top_dba",
      "unit": "dB",
      "value": 71.1599575101237,
-     "base_value": null,
-     "delta": null,
+     "base_value": 72.5060850021188,
+     "delta": -1.346127491995091,
      "delta_percent": null,
-     "note": "no_base"
+     "note": ""
     },
     {
      "experiment": "2026-12-21_1901_std3f100",
@@ -14631,10 +14865,10 @@
      "quantity": "sound_plane_dba",
      "unit": "dB",
      "value": 75.29596953294035,
-     "base_value": null,
-     "delta": null,
+     "base_value": 78.94762897310083,
+     "delta": -3.6516594401604863,
      "delta_percent": null,
-     "note": "no_base"
+     "note": ""
     },
     {
      "experiment": "2026-12-21_1901_std3f100",
@@ -14644,10 +14878,10 @@
      "quantity": "sound_bottom_dba",
      "unit": "dB",
      "value": 72.40165328220237,
-     "base_value": null,
-     "delta": null,
+     "base_value": 73.22735030960632,
+     "delta": -0.8256970274039475,
      "delta_percent": null,
-     "note": "no_base"
+     "note": ""
     },
     {
      "experiment": "2026-12-21_1901_std3f100",
@@ -19456,6 +19690,10 @@
       "sound_top_unweighted_db": 88.78032560225756,
       "sound_plane_unweighted_db": 84.87755246357528,
       "sound_bottom_unweighted_db": 84.9585882321717,
+      "vibration_samples": 17975,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
       "air_pressure_pa": 101848.8,
       "air_temperature_c": 27.39,
       "air_humidity_percent": 54.68,
@@ -19627,6 +19865,11 @@
       "sound_top_unweighted_db": 92.01695320745375,
       "sound_plane_unweighted_db": 93.46432242942822,
       "sound_bottom_unweighted_db": 103.52518122827436,
+      "vibration_samples": 17965,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101845.4,
       "air_temperature_c": 27.44,
       "air_humidity_percent": 53.92,
@@ -19635,6 +19878,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 1.7906581910579205,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       1.854683707994546,
+       1.1536342235842678
+      ],
       "power_less_idle_zero_line_w": 0.43809980021988537,
       "wake_zero_line_pa": 1.7760037269611355,
       "wake_corrected_pa": 1.684533224126428,
@@ -19723,6 +19970,11 @@
       "sound_top_unweighted_db": 95.39438438582931,
       "sound_plane_unweighted_db": 99.89504508268257,
       "sound_bottom_unweighted_db": 105.9709380596216,
+      "vibration_samples": 17965,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101845.3,
       "air_temperature_c": 27.41,
       "air_humidity_percent": 53.71,
@@ -19731,6 +19983,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 3.975895964050933,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       4.116025402561515,
+       3.414975918151237
+      ],
       "power_less_idle_zero_line_w": 1.189400228962778,
       "wake_zero_line_pa": 5.412416954483949,
       "wake_corrected_pa": 5.133663289353063,
@@ -19819,6 +20075,11 @@
       "sound_top_unweighted_db": 99.56593174987036,
       "sound_plane_unweighted_db": 102.86716368426747,
       "sound_bottom_unweighted_db": 108.153534113136,
+      "vibration_samples": 17969,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101846.5,
       "air_temperature_c": 27.26,
       "air_humidity_percent": 54.04,
@@ -19827,6 +20088,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 8.35707487268492,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       8.574146900261585,
+       7.873097415851307
+      ],
       "power_less_idle_zero_line_w": 2.700591916522594,
       "wake_zero_line_pa": 11.508838528432756,
       "wake_corrected_pa": 10.915974548429295,
@@ -19915,6 +20180,11 @@
       "sound_top_unweighted_db": 101.58045573528248,
       "sound_plane_unweighted_db": 104.69000915876485,
       "sound_bottom_unweighted_db": 111.44099525400232,
+      "vibration_samples": 17973,
+      "vibration_x_rail": 54,
+      "vibration_y_rail": 3353,
+      "vibration_z_rail": 0,
+      "vibration_warned": true,
       "air_pressure_pa": 101850.2,
       "air_temperature_c": 27.01,
       "air_humidity_percent": 54.34,
@@ -19923,6 +20193,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 14.616477476146265,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       14.910995081279934,
+       14.209945596869655
+      ],
       "power_less_idle_zero_line_w": 5.5971331063252405,
       "wake_zero_line_pa": 19.52537465840656,
       "wake_corrected_pa": 18.518875682149606,
@@ -20011,6 +20285,11 @@
       "sound_top_unweighted_db": 103.31585575950244,
       "sound_plane_unweighted_db": 105.03410408026171,
       "sound_bottom_unweighted_db": 114.1626181904268,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101852.0,
       "air_temperature_c": 26.68,
       "air_humidity_percent": 54.95,
@@ -20019,6 +20298,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 21.87108343051894,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       22.24224351896138,
+       21.5411940345511
+      ],
       "power_less_idle_zero_line_w": 9.636403327996813,
       "wake_zero_line_pa": 34.80587724405611,
       "wake_corrected_pa": 33.01111163036387,
@@ -20107,6 +20390,11 @@
       "sound_top_unweighted_db": 103.18207790028535,
       "sound_plane_unweighted_db": 105.46463866200557,
       "sound_bottom_unweighted_db": 115.9845251221017,
+      "vibration_samples": 17962,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 216,
+      "vibration_z_rail": 0,
+      "vibration_warned": true,
       "air_pressure_pa": 101854.1,
       "air_temperature_c": 26.3,
       "air_humidity_percent": 55.75,
@@ -20115,6 +20403,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 30.68955672795555,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       31.13900058851433,
+       30.437951104104048
+      ],
       "power_less_idle_zero_line_w": 15.899779502199705,
       "wake_zero_line_pa": 49.49349709830114,
       "wake_corrected_pa": 46.94039630899384,
@@ -20207,6 +20499,11 @@
       "sound_top_unweighted_db": 104.26246056527093,
       "sound_plane_unweighted_db": 106.9424578740595,
       "sound_bottom_unweighted_db": 116.8580192720784,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 3,
+      "vibration_z_rail": 0,
+      "vibration_warned": true,
       "air_pressure_pa": 101854.7,
       "air_temperature_c": 25.62,
       "air_humidity_percent": 57.04,
@@ -20215,6 +20512,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 38.41998822445735,
       "thrust_zero_step_g": 0.7010494844102781,
+      "thrust_zero_ends_g": [
+       39.01307869755285,
+       38.31202921314256
+      ],
       "power_less_idle_zero_line_w": 22.357969059352655,
       "wake_zero_line_pa": 59.68081833315899,
       "wake_corrected_pa": 56.60187552447906,
@@ -20387,6 +20688,11 @@
       "sound_top_unweighted_db": 104.08754833175546,
       "sound_plane_unweighted_db": 106.66940750330173,
       "sound_bottom_unweighted_db": 116.7933121735916,
+      "vibration_samples": 17969,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 101,
+      "vibration_z_rail": 0,
+      "vibration_warned": true,
       "air_pressure_pa": 101854.1,
       "air_temperature_c": 25.37,
       "air_humidity_percent": 57.3,
@@ -20395,6 +20701,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 35.769499458560965,
       "thrust_zero_step_g": 1.1904749251563314,
+      "thrust_zero_ends_g": [
+       35.58116656465041,
+       36.77164148980675
+      ],
       "power_less_idle_zero_line_w": 20.10923798740985,
       "wake_zero_line_pa": 55.749992330663154,
       "wake_corrected_pa": 52.8741529220921,
@@ -20483,6 +20793,11 @@
       "sound_top_unweighted_db": 100.78068630914638,
       "sound_plane_unweighted_db": 105.15101969454535,
       "sound_bottom_unweighted_db": 114.90784820992721,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 117,
+      "vibration_z_rail": 0,
+      "vibration_warned": true,
       "air_pressure_pa": 101856.0,
       "air_temperature_c": 25.21,
       "air_humidity_percent": 57.45,
@@ -20491,6 +20806,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 26.537568208777454,
       "thrust_zero_step_g": 1.1904749251563314,
+      "thrust_zero_ends_g": [
+       26.17328400835336,
+       27.36375893350969
+      ],
       "power_less_idle_zero_line_w": 12.49643892493701,
       "wake_zero_line_pa": 41.49905081206163,
       "wake_corrected_pa": 39.35760591860228,
@@ -20579,6 +20898,11 @@
       "sound_top_unweighted_db": 100.11884643371124,
       "sound_plane_unweighted_db": 103.59877879870592,
       "sound_bottom_unweighted_db": 112.79696306093084,
+      "vibration_samples": 17976,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101857.6,
       "air_temperature_c": 25.12,
       "air_humidity_percent": 57.99,
@@ -20587,6 +20911,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 17.950443882388022,
       "thrust_zero_step_g": 1.1904749251563314,
+      "thrust_zero_ends_g": [
+       17.41076577720304,
+       18.601240702359373
+      ],
       "power_less_idle_zero_line_w": 7.252529570196728,
       "wake_zero_line_pa": 28.181761010829856,
       "wake_corrected_pa": 26.727098553727597,
@@ -20675,6 +21003,11 @@
       "sound_top_unweighted_db": 100.6054382071731,
       "sound_plane_unweighted_db": 102.37353268898562,
       "sound_bottom_unweighted_db": 108.53970566855648,
+      "vibration_samples": 17965,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 2480,
+      "vibration_z_rail": 0,
+      "vibration_warned": true,
       "air_pressure_pa": 101856.5,
       "air_temperature_c": 25.08,
       "air_humidity_percent": 57.94,
@@ -20683,6 +21016,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 11.826523709447244,
       "thrust_zero_step_g": 1.1904749251563314,
+      "thrust_zero_ends_g": [
+       11.113786489364422,
+       12.304261414520754
+      ],
       "power_less_idle_zero_line_w": 4.2011946392236945,
       "wake_zero_line_pa": 17.251551096845322,
       "wake_corrected_pa": 16.361251721345795,
@@ -20771,6 +21108,11 @@
       "sound_top_unweighted_db": 96.98754518771088,
       "sound_plane_unweighted_db": 99.09640857476847,
       "sound_bottom_unweighted_db": 105.44294870161849,
+      "vibration_samples": 17967,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101857.0,
       "air_temperature_c": 25.07,
       "air_humidity_percent": 57.83,
@@ -20779,6 +21121,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 7.668001099416648,
       "thrust_zero_step_g": 1.1904749251563314,
+      "thrust_zero_ends_g": [
+       6.783378013183507,
+       7.973852938339838
+      ],
       "power_less_idle_zero_line_w": 1.8636982584267539,
       "wake_zero_line_pa": 8.870529404197002,
       "wake_corrected_pa": 8.412707427525161,
@@ -20867,6 +21213,11 @@
       "sound_top_unweighted_db": 94.86591902766946,
       "sound_plane_unweighted_db": 95.50987999271149,
       "sound_bottom_unweighted_db": 101.53319802317264,
+      "vibration_samples": 17973,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101857.6,
       "air_temperature_c": 25.08,
       "air_humidity_percent": 57.76,
@@ -20875,6 +21226,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 4.257270012839042,
       "thrust_zero_step_g": 1.1904749251563314,
+      "thrust_zero_ends_g": [
+       3.201677856311962,
+       4.392152781468293
+      ],
       "power_less_idle_zero_line_w": 0.7772278780344702,
       "wake_zero_line_pa": 3.798598856162779,
       "wake_corrected_pa": 3.602525972586478,
@@ -21051,6 +21406,10 @@
       "sound_top_unweighted_db": 91.76144655440318,
       "sound_plane_unweighted_db": 80.7226816811552,
       "sound_bottom_unweighted_db": 91.59300374884936,
+      "vibration_samples": 17977,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
       "air_pressure_pa": 101858.2,
       "air_temperature_c": 25.2,
       "air_humidity_percent": 57.45,
@@ -22806,20 +23165,20 @@
     ],
     "axes": {
      "rpm": {
-      "headline": "At equal speed (2,951 to 10,448 RPM, 11 points): mixed on the microphones' mean, from -0.99 to +15.41 dB(A), +9.0 on average, 16.7 g more thrust (from +4.0 to +35.7 g) and 6.4 W more electrical power (from +0.3 to +18.5 W). With one sweep, there is no scatter to judge by.",
-      "above_18khz": "Above 18 kHz: mixed, from -1.31 to +5.16 dB, +3.4 on average.",
+      "headline": "At equal speed (2,200 to 10,448 RPM, 12 points): mixed on the microphones' mean, from -2.61 to +15.41 dB(A), +8.0 on average, 15.5 g more thrust (from +1.8 to +35.7 g) and 5.9 W more electrical power (from +0.1 to +18.5 W). With one sweep, there is no scatter to judge by.",
+      "above_18khz": "Above 18 kHz: mixed, from -3.42 to +5.16 dB, +2.9 on average.",
       "short": null,
       "verdicts": [
        {
         "quantity": "a_weighted_db",
         "position": "top",
-        "words": "mixed, from -0.57 to +13.75 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -1.35 to +13.75 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 7.2033039587194425,
-         "least_delta": -0.5673119398335018,
+         "mean_delta": 6.490851337826565,
+         "least_delta": -1.346127491995091,
          "greatest_delta": 13.749540090400274,
          "scatter_known": false,
          "one_sweep": true,
@@ -22831,13 +23190,13 @@
        {
         "quantity": "a_weighted_db",
         "position": "plane",
-        "words": "mixed, from -1.38 to +7.14 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -3.65 to +7.14 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 4.686731346145613,
-         "least_delta": -1.3827586510937095,
+         "mean_delta": 3.9918654472867714,
+         "least_delta": -3.6516594401604863,
          "greatest_delta": 7.135466534387376,
          "scatter_known": false,
          "one_sweep": true,
@@ -22849,13 +23208,13 @@
        {
         "quantity": "a_weighted_db",
         "position": "bottom",
-        "words": "mixed, from -0.71 to +21.03 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -0.83 to +21.03 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 11.275436361542573,
-         "least_delta": -0.7093279206486471,
+         "mean_delta": 10.267008579130364,
+         "least_delta": -0.8256970274039475,
          "greatest_delta": 21.027918243956194,
          "scatter_known": false,
          "one_sweep": true,
@@ -22867,13 +23226,13 @@
        {
         "quantity": "a_weighted_db",
         "position": "mean",
-        "words": "mixed, from -0.99 to +15.41 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -2.61 to +15.41 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 8.958199973513098,
-         "least_delta": -0.9867305461236384,
+         "mean_delta": 7.994064919876237,
+         "least_delta": -2.6114206701292346,
          "greatest_delta": 15.405145381495345,
          "scatter_known": false,
          "one_sweep": true,
@@ -22885,7 +23244,7 @@
        {
         "quantity": "unweighted_db",
         "position": "top",
-        "words": "louder; one sweep, no scatter to judge by; 3 points within 3 dB of a room's floor left out",
+        "words": "louder; one sweep, no scatter to judge by; 4 points within 3 dB of a room's floor left out",
         "verdict": {
          "points": 8,
          "x_low": 4449.932566009918,
@@ -22897,7 +23256,7 @@
          "one_sweep": true,
          "sign": "above",
          "bound": null,
-         "floor_points": 3
+         "floor_points": 4
         }
        },
        {
@@ -22905,11 +23264,11 @@
         "position": "plane",
         "words": "louder; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 7.2780962363949735,
-         "least_delta": 5.301427997737221,
+         "mean_delta": 7.110019640622567,
+         "least_delta": 5.261177087126086,
          "greatest_delta": 8.786867921280631,
          "scatter_known": false,
          "one_sweep": true,
@@ -22921,7 +23280,7 @@
        {
         "quantity": "unweighted_db",
         "position": "bottom",
-        "words": "louder; one sweep, no scatter to judge by; 2 points within 3 dB of a room's floor left out",
+        "words": "louder; one sweep, no scatter to judge by; 3 points within 3 dB of a room's floor left out",
         "verdict": {
          "points": 9,
          "x_low": 2950.560990338164,
@@ -22933,13 +23292,13 @@
          "one_sweep": true,
          "sign": "above",
          "bound": null,
-         "floor_points": 2
+         "floor_points": 3
         }
        },
        {
         "quantity": "unweighted_db",
         "position": "mean",
-        "words": "louder; one sweep, no scatter to judge by",
+        "words": "louder; one sweep, no scatter to judge by; 1 point within 3 dB of a room's floor left out",
         "verdict": {
          "points": 11,
          "x_low": 2950.560990338164,
@@ -22951,19 +23310,19 @@
          "one_sweep": true,
          "sign": "above",
          "bound": null,
-         "floor_points": 0
+         "floor_points": 1
         }
        },
        {
         "quantity": "above_18khz_db",
         "position": "top",
-        "words": "mixed, from -0.87 to +5.62 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -1.92 to +5.62 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 2.866601234381697,
-         "least_delta": -0.8679525488788471,
+         "mean_delta": 2.4679981995808284,
+         "least_delta": -1.9166351832287205,
          "greatest_delta": 5.622500331871365,
          "scatter_known": false,
          "one_sweep": true,
@@ -22975,13 +23334,13 @@
        {
         "quantity": "above_18khz_db",
         "position": "plane",
-        "words": "mixed, from -1.56 to +5.49 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -4.11 to +5.49 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 2.2326824191235968,
-         "least_delta": -1.5570046459386617,
+         "mean_delta": 1.7044400802084816,
+         "least_delta": -4.106225647857784,
          "greatest_delta": 5.493213884487048,
          "scatter_known": false,
          "one_sweep": true,
@@ -22993,13 +23352,13 @@
        {
         "quantity": "above_18khz_db",
         "position": "bottom",
-        "words": "mixed, from -1.19 to +8.76 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -1.62 to +8.76 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 4.3877700534692226,
-         "least_delta": -1.1895205942292364,
+         "mean_delta": 3.886989953982043,
+         "least_delta": -1.6215911403769354,
          "greatest_delta": 8.76397127247148,
          "scatter_known": false,
          "one_sweep": true,
@@ -23011,13 +23370,13 @@
        {
         "quantity": "above_18khz_db",
         "position": "mean",
-        "words": "mixed, from -1.31 to +5.16 dB; one sweep, no scatter to judge by",
+        "words": "mixed, from -3.42 to +5.16 dB; one sweep, no scatter to judge by",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 3.4235406713055636,
-         "least_delta": -1.3145461869651172,
+         "mean_delta": 2.85334710521566,
+         "least_delta": -3.418782121773276,
          "greatest_delta": 5.155650069189164,
          "scatter_known": false,
          "one_sweep": true,
@@ -23031,11 +23390,11 @@
        {
         "quantity": "thrust_g",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 16.690446482516936,
-         "least_delta": 4.011930115158211,
+         "mean_delta": 15.450145941088538,
+         "least_delta": 1.8068399853761643,
          "greatest_delta": 35.70708825021009,
          "scatter_known": false,
          "one_sweep": true,
@@ -23048,11 +23407,11 @@
        {
         "quantity": "power_w",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 6.405593590213812,
-         "least_delta": 0.346615286769102,
+         "mean_delta": 5.881327461341827,
+         "least_delta": 0.1144000437499999,
          "greatest_delta": 18.50654578103835,
          "scatter_known": false,
          "one_sweep": true,
@@ -23061,21 +23420,21 @@
          "floor_points": 0
         },
         "percent": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 425.38283088827427,
-         "least_delta": 53.2359349720864,
+         "mean_delta": 391.6983409398345,
+         "least_delta": 21.16895150699768,
          "greatest_delta": 1013.2731960647851
         }
        },
        {
         "quantity": "grams_per_watt",
         "verdict": {
-         "points": 11,
-         "x_low": 2950.560990338164,
+         "points": 12,
+         "x_low": 2199.8596155781424,
          "x_high": 10447.693081255027,
-         "mean_delta": 2.9173149819311774,
+         "mean_delta": 3.0189710171661246,
          "least_delta": 1.7374422812579724,
          "greatest_delta": 5.437104866492149,
          "scatter_known": false,
@@ -23086,7 +23445,15 @@
         },
         "percent": null
        }
-      ]
+      ],
+      "shared": {
+       "low": 3699.6114185110664,
+       "high": 5198.102698173286,
+       "runs": 2,
+       "headline": "At equal speed (3,700 to 5,200 RPM, 3 points): mixed on the microphones' mean, from -0.99 to +7.89 dB(A), +3.7 on average, 6.7 g more thrust (from +4.0 to +8.4 g) and 1.2 W more electrical power (from +0.6 to +1.9 W). With one sweep, there is no scatter to judge by.",
+       "above_18khz": "Above 18 kHz: mixed, from -1.31 to +3.70 dB, +1.8 on average.",
+       "short": null
+      }
      }
     },
     "notes": [
@@ -23270,8 +23637,210 @@
       "above_room_c": null,
       "humidity_at_room_percent": null
      }
-    ]
-   }
+    ],
+    "corrected": null
+   },
+   "run": {
+    "dwells": 13,
+    "settled": 12,
+    "planned": 17,
+    "not_settled": [
+     {
+      "label": "sweep 1, up leg, point 7 (11200 RPM)",
+      "leg": "up",
+      "target_rpm": 11200.0,
+      "rpm": 10787.377612290764,
+      "flags": [
+       "unsettled",
+       "throttle_limited",
+       "near_power"
+      ],
+      "throttle": 1371.28,
+      "throttle_greatest": 1372.0,
+      "motor_v": 6.051650486576621,
+      "thrust_g": 38.41998822445735,
+      "power_w": 22.580379320833334
+     }
+    ],
+    "throttle_ceiling": 1325,
+    "top": {
+     "label": "sweep 1, up leg, point 7 (11200 RPM)",
+     "rpm": 10787.377612290764,
+     "thrust_g": 38.41998822445735,
+     "power_w": 22.580379320833334,
+     "settled": false
+    },
+    "climb_ends": [
+     {
+      "sweep": 1,
+      "attempt": 1,
+      "words": "the soft power limit reached at 11,200 RPM"
+     }
+    ],
+    "both_legs": false,
+    "dry_run": false
+   },
+   "notes": [],
+   "propeller_shares": [
+    {
+     "target_rpm": 2200.0,
+     "rpm": 2199.8596155781424,
+     "thrust_g": 1.7906581910579205,
+     "delta_less_idle_w": 0.11354223847902911,
+     "grams_per_watt": 15.770855102426479,
+     "note": ""
+    },
+    {
+     "target_rpm": 2950.0,
+     "rpm": 2950.560990338164,
+     "thrust_g": 4.257270012839042,
+     "delta_less_idle_w": 0.33889504328470554,
+     "grams_per_watt": 12.562207967327842,
+     "note": ""
+    },
+    {
+     "target_rpm": 3700.0,
+     "rpm": 3700.1538783856267,
+     "thrust_g": 3.975895964050933,
+     "delta_less_idle_w": 0.6179086099015618,
+     "grams_per_watt": 6.43444014266823,
+     "note": ""
+    },
+    {
+     "target_rpm": 4450.0,
+     "rpm": 4449.932566009918,
+     "thrust_g": 7.668001099416648,
+     "delta_less_idle_w": 1.1896427868896766,
+     "grams_per_watt": 6.445633247157033,
+     "note": ""
+    },
+    {
+     "target_rpm": 5200.0,
+     "rpm": 5199.59962109781,
+     "thrust_g": 8.35707487268492,
+     "delta_less_idle_w": 1.8888027199855886,
+     "grams_per_watt": 4.424535598269725,
+     "note": ""
+    },
+    {
+     "target_rpm": 5950.0,
+     "rpm": 5950.326629123088,
+     "thrust_g": 11.826523709447244,
+     "delta_less_idle_w": 3.294619416020833,
+     "grams_per_watt": 3.589647912574695,
+     "note": ""
+    },
+    {
+     "target_rpm": 6700.0,
+     "rpm": 6695.727399142206,
+     "thrust_g": 14.616477476146265,
+     "delta_less_idle_w": 4.559988674058081,
+     "grams_per_watt": 3.205375828957617,
+     "note": ""
+    },
+    {
+     "target_rpm": 7450.0,
+     "rpm": 7451.014313488872,
+     "thrust_g": 17.950443882388022,
+     "delta_less_idle_w": 6.092153291585361,
+     "grams_per_watt": 2.946485917743015,
+     "note": ""
+    },
+    {
+     "target_rpm": 8200.0,
+     "rpm": 8198.886458123783,
+     "thrust_g": 21.87108343051894,
+     "delta_less_idle_w": 8.354844994406205,
+     "grams_per_watt": 2.617772495499584,
+     "note": ""
+    },
+    {
+     "target_rpm": 8950.0,
+     "rpm": 8950.432827063636,
+     "thrust_g": 26.537568208777454,
+     "delta_less_idle_w": 11.159241391754517,
+     "grams_per_watt": 2.3780799498060747,
+     "note": ""
+    },
+    {
+     "target_rpm": 9700.0,
+     "rpm": 9699.672750125692,
+     "thrust_g": 30.68955672795555,
+     "delta_less_idle_w": 14.38056517769646,
+     "grams_per_watt": 2.134099484181159,
+     "note": ""
+    },
+    {
+     "target_rpm": 10450.0,
+     "rpm": 10447.693081255027,
+     "thrust_g": 35.769499458560965,
+     "delta_less_idle_w": 18.49518416474131,
+     "grams_per_watt": 1.9339899046126243,
+     "note": ""
+    }
+   ],
+   "zero_ranges_g": [
+    {
+     "target_rpm": 2200.0,
+     "low_g": 1.1536342235842678,
+     "high_g": 1.854683707994546
+    },
+    {
+     "target_rpm": 2950.0,
+     "low_g": 3.201677856311962,
+     "high_g": 4.392152781468293
+    },
+    {
+     "target_rpm": 3700.0,
+     "low_g": 3.414975918151237,
+     "high_g": 4.116025402561515
+    },
+    {
+     "target_rpm": 4450.0,
+     "low_g": 6.783378013183507,
+     "high_g": 7.973852938339838
+    },
+    {
+     "target_rpm": 5200.0,
+     "low_g": 7.873097415851307,
+     "high_g": 8.574146900261585
+    },
+    {
+     "target_rpm": 5950.0,
+     "low_g": 11.113786489364422,
+     "high_g": 12.304261414520754
+    },
+    {
+     "target_rpm": 6700.0,
+     "low_g": 14.209945596869655,
+     "high_g": 14.910995081279934
+    },
+    {
+     "target_rpm": 7450.0,
+     "low_g": 17.41076577720304,
+     "high_g": 18.601240702359373
+    },
+    {
+     "target_rpm": 8200.0,
+     "low_g": 21.5411940345511,
+     "high_g": 22.24224351896138
+    },
+    {
+     "target_rpm": 8950.0,
+     "low_g": 26.17328400835336,
+     "high_g": 27.36375893350969
+    },
+    {
+     "target_rpm": 9700.0,
+     "low_g": 30.437951104104048,
+     "high_g": 31.13900058851433
+    },
+    {
+     "target_rpm": 10450.0,
+     "low_g": 35.58116656465041,
+     "high_g": 36.77164148980675
+    }
+   ]
   },
   {
    "summary": {
@@ -23358,7 +23927,19 @@
     "aht20_above_room_c": null,
     "sht45_humidity_at_room_percent": null,
     "aht20_humidity_at_room_percent": null,
-    "room_temperature_offset_c": 0.0
+    "room_temperature_offset_c": 0.0,
+    "bmp280_temperature_offset_c": null,
+    "aht20_temperature_offset_c": null,
+    "sht45_room_temperature_mean_c": null,
+    "bmp280_room_temperature_mean_c": null,
+    "aht20_room_temperature_mean_c": null,
+    "sht45_room_humidity_mean_percent": null,
+    "aht20_room_humidity_mean_percent": null,
+    "sht45_room_above_room_c": null,
+    "bmp280_room_above_room_c": null,
+    "aht20_room_above_room_c": null,
+    "aht20_room_humidity_above_room_percent": null,
+    "room_temperature_bmp280_windows": null
    },
    "dry_run": false,
    "dry_run_marks": [],
@@ -38624,6 +39205,10 @@
       "sound_top_unweighted_db": 82.88326301653045,
       "sound_plane_unweighted_db": 81.87864315566127,
       "sound_bottom_unweighted_db": 82.17548092537157,
+      "vibration_samples": 17973,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
       "air_pressure_pa": 101668.1,
       "air_temperature_c": 29.04,
       "air_humidity_percent": 50.08,
@@ -38795,6 +39380,11 @@
       "sound_top_unweighted_db": 90.37719510684194,
       "sound_plane_unweighted_db": 88.20314534230214,
       "sound_bottom_unweighted_db": 89.62270959452853,
+      "vibration_samples": 17962,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101666.6,
       "air_temperature_c": 29.09,
       "air_humidity_percent": 49.84,
@@ -38803,6 +39393,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.016181794318243743,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.011823673733191238,
+       -0.4092209293542452
+      ],
       "power_less_idle_zero_line_w": 0.32455756174085626,
       "wake_zero_line_pa": -0.0010988607602281028,
       "wake_corrected_pa": -0.0010440985479797172,
@@ -38891,6 +39485,11 @@
       "sound_top_unweighted_db": 90.62713188852368,
       "sound_plane_unweighted_db": 93.05480174592539,
       "sound_bottom_unweighted_db": 91.02037397268577,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101665.5,
       "air_temperature_c": 29.11,
       "air_humidity_percent": 49.77,
@@ -38899,6 +39498,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.036055163437148915,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.02027006687856511,
+       -0.4007745362088714
+      ],
       "power_less_idle_zero_line_w": 0.5714742282798868,
       "wake_zero_line_pa": -0.0010762997543291575,
       "wake_corrected_pa": -0.0010226729447865462,
@@ -38987,6 +39590,11 @@
       "sound_top_unweighted_db": 93.44291052684434,
       "sound_plane_unweighted_db": 96.46072342920996,
       "sound_bottom_unweighted_db": 91.87501667853206,
+      "vibration_samples": 17963,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101664.2,
       "air_temperature_c": 29.11,
       "air_humidity_percent": 49.65,
@@ -38995,6 +39603,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.05574586500734206,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.028500626895694957,
+       -0.39254397619174153
+      ],
       "power_less_idle_zero_line_w": 0.8120529252970783,
       "wake_zero_line_pa": 0.004352837539131835,
       "wake_corrected_pa": 0.004136009591184855,
@@ -39083,6 +39695,11 @@
       "sound_top_unweighted_db": 96.3044992228013,
       "sound_plane_unweighted_db": 99.41817045946101,
       "sound_bottom_unweighted_db": 95.73417527033394,
+      "vibration_samples": 17962,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101662.0,
       "air_temperature_c": 29.13,
       "air_humidity_percent": 49.66,
@@ -39091,6 +39708,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.0658298183817626,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.04633615387189329,
+       -0.3747084492155432
+      ],
       "power_less_idle_zero_line_w": 1.037893791497339,
       "wake_zero_line_pa": 0.012229208962337201,
       "wake_corrected_pa": 0.011620286692783671,
@@ -39179,6 +39800,11 @@
       "sound_top_unweighted_db": 93.78421487179234,
       "sound_plane_unweighted_db": 96.90915058927189,
       "sound_bottom_unweighted_db": 95.88466135565649,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101661.4,
       "air_temperature_c": 29.16,
       "air_humidity_percent": 49.72,
@@ -39187,6 +39813,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.07312114811913689,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.06696613975935878,
+       -0.3540784633280777
+      ],
       "power_less_idle_zero_line_w": 1.2817118400547836,
       "wake_zero_line_pa": 0.019145783503954062,
       "wake_corrected_pa": 0.018192575416844176,
@@ -39275,6 +39905,11 @@
       "sound_top_unweighted_db": 90.93402035481348,
       "sound_plane_unweighted_db": 96.67484781023795,
       "sound_bottom_unweighted_db": 99.00699807367968,
+      "vibration_samples": 17962,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101661.4,
       "air_temperature_c": 29.17,
       "air_humidity_percent": 49.74,
@@ -39283,6 +39918,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.06710858209224298,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.10099614414861231,
+       -0.32004845893882417
+      ],
       "power_less_idle_zero_line_w": 1.5191761427622998,
       "wake_zero_line_pa": 0.0076001571766812215,
       "wake_corrected_pa": 0.0072217693565837775,
@@ -39371,6 +40010,11 @@
       "sound_top_unweighted_db": 95.81388457955661,
       "sound_plane_unweighted_db": 97.27263132000851,
       "sound_bottom_unweighted_db": 99.24308761459511,
+      "vibration_samples": 17972,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101660.3,
       "air_temperature_c": 29.16,
       "air_humidity_percent": 49.72,
@@ -39379,6 +40023,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.04379429742620094,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.15222985913053463,
+       -0.26881474395690186
+      ],
       "power_less_idle_zero_line_w": 1.866003091649842,
       "wake_zero_line_pa": 0.004843362713124001,
       "wake_corrected_pa": 0.0046022767795076205,
@@ -39467,6 +40115,11 @@
       "sound_top_unweighted_db": 95.73301394463189,
       "sound_plane_unweighted_db": 97.37383891654875,
       "sound_bottom_unweighted_db": 96.3903573426688,
+      "vibration_samples": 17965,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101659.2,
       "air_temperature_c": 29.16,
       "air_humidity_percent": 49.77,
@@ -39475,6 +40128,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.03678675729954351,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.18725679497853664,
+       -0.23378780810889982
+      ],
       "power_less_idle_zero_line_w": 2.0949125613128095,
       "wake_zero_line_pa": -0.0006168342244989369,
       "wake_corrected_pa": -0.0005861366810539263,
@@ -39563,6 +40220,11 @@
       "sound_top_unweighted_db": 95.78503640200665,
       "sound_plane_unweighted_db": 95.64253295405575,
       "sound_bottom_unweighted_db": 95.91297492608506,
+      "vibration_samples": 17971,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101658.2,
       "air_temperature_c": 29.18,
       "air_humidity_percent": 49.83,
@@ -39571,6 +40233,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.04770425926853451,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.20425875734904878,
+       -0.2167858457383877
+      ],
       "power_less_idle_zero_line_w": 2.262292432665126,
       "wake_zero_line_pa": -0.006393729151389263,
       "wake_corrected_pa": -0.006075596813874364,
@@ -39659,6 +40325,11 @@
       "sound_top_unweighted_db": 91.68019989455186,
       "sound_plane_unweighted_db": 93.48842862623833,
       "sound_bottom_unweighted_db": 93.09186583108941,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101659.0,
       "air_temperature_c": 29.2,
       "air_humidity_percent": 49.85,
@@ -39667,6 +40338,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.04464523351614591,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.23533715680749515,
+       -0.18570744627994132
+      ],
       "power_less_idle_zero_line_w": 2.4267383356387975,
       "wake_zero_line_pa": -0.011783574355569662,
       "wake_corrected_pa": -0.01119717174817802,
@@ -39755,6 +40430,11 @@
       "sound_top_unweighted_db": 96.91525682980799,
       "sound_plane_unweighted_db": 99.28821145608018,
       "sound_bottom_unweighted_db": 98.13408468362347,
+      "vibration_samples": 17964,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101658.7,
       "air_temperature_c": 29.23,
       "air_humidity_percent": 49.84,
@@ -39763,6 +40443,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": -0.0017030885282676188,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.3062987555570145,
+       -0.11474584753042195
+      ],
       "power_less_idle_zero_line_w": 2.608345854207184,
       "wake_zero_line_pa": 0.03729894234148216,
       "wake_corrected_pa": 0.035442887132996745,
@@ -39851,6 +40535,11 @@
       "sound_top_unweighted_db": 88.12110364135472,
       "sound_plane_unweighted_db": 90.9047796410331,
       "sound_bottom_unweighted_db": 90.69493956799553,
+      "vibration_samples": 17965,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101658.9,
       "air_temperature_c": 29.24,
       "air_humidity_percent": 49.76,
@@ -39859,6 +40548,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.011767049569420679,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.3477883474163439,
+       -0.07325625567109258
+      ],
       "power_less_idle_zero_line_w": 2.757193156466636,
       "wake_zero_line_pa": 0.04683372034506662,
       "wake_corrected_pa": 0.04450311173279896,
@@ -39947,6 +40640,11 @@
       "sound_top_unweighted_db": 85.13058680934111,
       "sound_plane_unweighted_db": 87.75858664949028,
       "sound_bottom_unweighted_db": 88.16942341120354,
+      "vibration_samples": 17969,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101657.2,
       "air_temperature_c": 29.28,
       "air_humidity_percent": 49.75,
@@ -39955,6 +40653,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.015901204667998468,
       "thrust_zero_step_g": 0.42104460308743646,
+      "thrust_zero_ends_g": [
+       0.3797418213239015,
+       -0.041302781763534996
+      ],
       "power_less_idle_zero_line_w": 2.8762816570505985,
       "wake_zero_line_pa": 0.052222539242610284,
       "wake_corrected_pa": 0.04962459413436681,
@@ -40127,6 +40829,11 @@
       "sound_top_unweighted_db": 85.04723542571378,
       "sound_plane_unweighted_db": 88.24935045644796,
       "sound_bottom_unweighted_db": 89.72317661410548,
+      "vibration_samples": 17963,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101657.5,
       "air_temperature_c": 29.37,
       "air_humidity_percent": 49.73,
@@ -40135,6 +40842,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.026156400772651054,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.026458207167335705,
+       0.023502414668565792
+      ],
       "power_less_idle_zero_line_w": 2.876740382013823,
       "wake_zero_line_pa": 0.058644187163981176,
       "wake_corrected_pa": 0.05572661613791979,
@@ -40223,6 +40934,11 @@
       "sound_top_unweighted_db": 91.13850877538633,
       "sound_plane_unweighted_db": 98.41899989830759,
       "sound_bottom_unweighted_db": 98.50594101832775,
+      "vibration_samples": 17966,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101656.7,
       "air_temperature_c": 29.37,
       "air_humidity_percent": 49.79,
@@ -40231,6 +40947,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.06500477177509127,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.0655317591067186,
+       0.06257596660794869
+      ],
       "power_less_idle_zero_line_w": 2.6609770822832046,
       "wake_zero_line_pa": 0.04140207231329722,
       "wake_corrected_pa": 0.03934261278857676,
@@ -40319,6 +41039,11 @@
       "sound_top_unweighted_db": 91.71645826407855,
       "sound_plane_unweighted_db": 95.76073765218034,
       "sound_bottom_unweighted_db": 93.7663215789511,
+      "vibration_samples": 17966,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101657.6,
       "air_temperature_c": 29.4,
       "air_humidity_percent": 49.76,
@@ -40327,6 +41052,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.04570401963487986,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.04645621866751799,
+       0.04350042616874808
+      ],
       "power_less_idle_zero_line_w": 2.4274156131092806,
       "wake_zero_line_pa": 0.026566996633505723,
       "wake_corrected_pa": 0.025245253427157957,
@@ -40415,6 +41144,11 @@
       "sound_top_unweighted_db": 95.95112333254926,
       "sound_plane_unweighted_db": 94.58043620350173,
       "sound_bottom_unweighted_db": 94.39765055650636,
+      "vibration_samples": 17967,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101657.3,
       "air_temperature_c": 29.42,
       "air_humidity_percent": 49.87,
@@ -40423,6 +41157,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.056298925826694025,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.05727632026989106,
+       0.054320527771121146
+      ],
       "power_less_idle_zero_line_w": 2.2105946105700025,
       "wake_zero_line_pa": -0.006142453021055663,
       "wake_corrected_pa": -0.005836875087514395,
@@ -40511,6 +41249,11 @@
       "sound_top_unweighted_db": 97.51129335246591,
       "sound_plane_unweighted_db": 98.20768945499921,
       "sound_bottom_unweighted_db": 99.15980206762012,
+      "vibration_samples": 17968,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101656.8,
       "air_temperature_c": 29.46,
       "air_humidity_percent": 49.79,
@@ -40519,6 +41262,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.08637649949145829,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.08757939530645104,
+       0.08462360280768111
+      ],
       "power_less_idle_zero_line_w": 2.0021409622141837,
       "wake_zero_line_pa": -0.004841812692320285,
       "wake_corrected_pa": -0.0046009623171114926,
@@ -40607,6 +41354,11 @@
       "sound_top_unweighted_db": 98.86229633400706,
       "sound_plane_unweighted_db": 101.31580637162656,
       "sound_bottom_unweighted_db": 100.5122801546577,
+      "vibration_samples": 17966,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101657.5,
       "air_temperature_c": 29.5,
       "air_humidity_percent": 49.57,
@@ -40615,6 +41367,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.09799806094483843,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.09942609244382536,
+       0.09647029994505545
+      ],
       "power_less_idle_zero_line_w": 1.774633411904718,
       "wake_zero_line_pa": 0.004257775123174004,
       "wake_corrected_pa": 0.004045949161632037,
@@ -40703,6 +41459,11 @@
       "sound_top_unweighted_db": 94.87938771498399,
       "sound_plane_unweighted_db": 98.88412675075367,
       "sound_bottom_unweighted_db": 102.65302299808086,
+      "vibration_samples": 17959,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101659.1,
       "air_temperature_c": 29.53,
       "air_humidity_percent": 49.57,
@@ -40711,6 +41472,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.0902402286332084,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.0918977913982441,
+       0.08894199889947418
+      ],
       "power_less_idle_zero_line_w": 1.5480355756360635,
       "wake_zero_line_pa": 0.013769994049227054,
       "wake_corrected_pa": 0.01308472556962764,
@@ -40799,6 +41564,11 @@
       "sound_top_unweighted_db": 92.52814030242051,
       "sound_plane_unweighted_db": 97.76920374224949,
       "sound_bottom_unweighted_db": 92.80797740912351,
+      "vibration_samples": 17966,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101658.5,
       "air_temperature_c": 29.54,
       "air_humidity_percent": 49.56,
@@ -40807,6 +41577,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.08426203481610761,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.08614403051614222,
+       0.0831882380173723
+      ],
       "power_less_idle_zero_line_w": 1.2884734287406974,
       "wake_zero_line_pa": 0.021703661460205678,
       "wake_corrected_pa": 0.020623693021792257,
@@ -40895,6 +41669,11 @@
       "sound_top_unweighted_db": 93.5338250991951,
       "sound_plane_unweighted_db": 97.74284809330392,
       "sound_bottom_unweighted_db": 95.35664234934572,
+      "vibration_samples": 17970,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101660.1,
       "air_temperature_c": 29.56,
       "air_humidity_percent": 49.61,
@@ -40903,6 +41682,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.06867851191876895,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.0707860701217776,
+       0.06783027762300768
+      ],
       "power_less_idle_zero_line_w": 1.12781029952124,
       "wake_zero_line_pa": 0.014949033345509066,
       "wake_corrected_pa": 0.014204949839476606,
@@ -40991,6 +41774,11 @@
       "sound_top_unweighted_db": 92.09540329800639,
       "sound_plane_unweighted_db": 92.8448095045502,
       "sound_bottom_unweighted_db": 91.72829690991371,
+      "vibration_samples": 17963,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101662.2,
       "air_temperature_c": 29.54,
       "air_humidity_percent": 49.58,
@@ -40999,6 +41787,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.05722832811153172,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.05956071597622566,
+       0.05660492347745575
+      ],
       "power_less_idle_zero_line_w": 0.8714211488304462,
       "wake_zero_line_pa": 0.010636521119524772,
       "wake_corrected_pa": 0.010106882795631935,
@@ -41087,6 +41879,11 @@
       "sound_top_unweighted_db": 92.3615097904368,
       "sound_plane_unweighted_db": 89.55175484452533,
       "sound_bottom_unweighted_db": 92.76663741135987,
+      "vibration_samples": 17963,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101663.2,
       "air_temperature_c": 29.55,
       "air_humidity_percent": 49.62,
@@ -41095,6 +41892,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.04348791154337786,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.04604473174763699,
+       0.04308893924886708
+      ],
       "power_less_idle_zero_line_w": 0.6373077760977777,
       "wake_zero_line_pa": -0.0021283040091309713,
       "wake_corrected_pa": -0.002022306668313134,
@@ -41183,6 +41984,11 @@
       "sound_top_unweighted_db": 91.69317950496824,
       "sound_plane_unweighted_db": 87.81470584078436,
       "sound_bottom_unweighted_db": 92.32010306626259,
+      "vibration_samples": 17966,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
+      "vibration_warned": false,
       "air_pressure_pa": 101665.0,
       "air_temperature_c": 29.58,
       "air_humidity_percent": 49.62,
@@ -41191,6 +41997,10 @@
       "zero_line": "both zeros",
       "thrust_zero_line_g": 0.02740092434969159,
       "thrust_zero_step_g": 0.0029557924987699143,
+      "thrust_zero_ends_g": [
+       0.030183010240936812,
+       0.0272272177421669
+      ],
       "power_less_idle_zero_line_w": 0.40279110830620407,
       "wake_zero_line_pa": 8.6878577962482e-05,
       "wake_corrected_pa": 8.255024473688842e-05,
@@ -41365,6 +42175,10 @@
       "sound_top_unweighted_db": 90.96586194875424,
       "sound_plane_unweighted_db": 75.9716157018516,
       "sound_bottom_unweighted_db": 91.40908921077005,
+      "vibration_samples": 17974,
+      "vibration_x_rail": 0,
+      "vibration_y_rail": 0,
+      "vibration_z_rail": 0,
       "air_pressure_pa": 101664.4,
       "air_temperature_c": 29.62,
       "air_humidity_percent": 49.56,
@@ -43391,7 +44205,7 @@
       "frequency_hz": 854.2253567557298,
       "levels_db": {
        "top": 34.71772797725398,
-       "plane": 35.24690117243461,
+       "plane": 35.246901172434626,
        "bottom": 40.03945411945864
       },
       "base_frequency_hz": null,
@@ -43630,10 +44444,117 @@
       "above_room_c": null,
       "humidity_at_room_percent": null
      }
-    ]
-   }
+    ],
+    "corrected": null
+   },
+   "run": {
+    "dwells": 25,
+    "settled": 25,
+    "planned": 25,
+    "not_settled": [],
+    "throttle_ceiling": 1866,
+    "top": {
+     "label": "sweep 1, up leg, point 13 (20000 RPM)",
+     "rpm": 19998.881057785828,
+     "thrust_g": 0.015901204667998468,
+     "power_w": 3.0887065270833336,
+     "settled": true
+    },
+    "climb_ends": [
+     {
+      "sweep": 1,
+      "attempt": 1,
+      "words": "its planned top, 20,000 RPM"
+     }
+    ],
+    "both_legs": false,
+    "dry_run": false
+   },
+   "notes": [],
+   "propeller_shares": [],
+   "zero_ranges_g": [
+    {
+     "target_rpm": 2200.0,
+     "low_g": -0.4092209293542452,
+     "high_g": 0.011823673733191238
+    },
+    {
+     "target_rpm": 3700.0,
+     "low_g": -0.4007745362088714,
+     "high_g": 0.02027006687856511
+    },
+    {
+     "target_rpm": 5200.0,
+     "low_g": -0.39254397619174153,
+     "high_g": 0.028500626895694957
+    },
+    {
+     "target_rpm": 6700.0,
+     "low_g": -0.3747084492155432,
+     "high_g": 0.04633615387189329
+    },
+    {
+     "target_rpm": 8200.0,
+     "low_g": -0.3540784633280777,
+     "high_g": 0.06696613975935878
+    },
+    {
+     "target_rpm": 9700.0,
+     "low_g": -0.32004845893882417,
+     "high_g": 0.10099614414861231
+    },
+    {
+     "target_rpm": 11200.0,
+     "low_g": -0.26881474395690186,
+     "high_g": 0.15222985913053463
+    },
+    {
+     "target_rpm": 12700.0,
+     "low_g": -0.23378780810889982,
+     "high_g": 0.18725679497853664
+    },
+    {
+     "target_rpm": 14200.0,
+     "low_g": -0.2167858457383877,
+     "high_g": 0.20425875734904878
+    },
+    {
+     "target_rpm": 15700.0,
+     "low_g": -0.18570744627994132,
+     "high_g": 0.23533715680749515
+    },
+    {
+     "target_rpm": 17200.0,
+     "low_g": -0.11474584753042195,
+     "high_g": 0.3062987555570145
+    },
+    {
+     "target_rpm": 18700.0,
+     "low_g": -0.07325625567109258,
+     "high_g": 0.3477883474163439
+    },
+    {
+     "target_rpm": 20000.0,
+     "low_g": -0.041302781763534996,
+     "high_g": 0.3797418213239015
+    }
+   ]
   }
  ],
  "loose_recordings": [],
- "bringup": null
+ "bringup": null,
+ "labels": {
+  "2026-12-22_0948_tor3f110": "toroidal_3fins_100mm, 110 mm, 15.0 V (tor3f110)",
+  "2026-12-21_1901_std3f100": "standard_3fins_100mm, 100 mm, 9.1 V (std3f100)",
+  "2026-12-21_1809_base05": "the motor alone, 9.1 V (base05)"
+ },
+ "against_base": [
+  {
+   "base": "2026-12-21_1809_base05",
+   "runs": [
+    "2026-12-22_0948_tor3f110",
+    "2026-12-21_1901_std3f100"
+   ]
+  }
+ ]
 }

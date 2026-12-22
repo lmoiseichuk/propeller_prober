@@ -11,18 +11,18 @@ kept parameters of the same names and the operator may have changed; the thrust 
 `watch_thrust_floor_g`, is a kept parameter among `parameters`. This module reads them and words
 them for the report's facts ([`settings`], [`settings_words`], [`thrust_floor_words`]); words each
 of config.json's `stops` as the report says it, a reason it does not know given as it is, never an
-error ([`stop_words`]); and writes the report's section on vibration ([`markdown`]): each dwell's
-level on each axis beside the ceiling and the watch's band, with the watch's excursion there.
+error ([`stop_words`]); and gives the limits' part of the report's section on vibration, which the
+analyzer writes with its charts and the sensor's rail: the words on the watch and the ceiling
+([`limits_words`]) and each dwell's highest axis as a share of the ceiling ([`ceiling_cell`]).
 
 **A dwell's level is over 10 s, the ceiling's over 0.5 s**: a dwell under the ceiling may still have
 held 0.5 s above it, which the board would have stopped; one near it says the propeller runs close
 to it. The section's column of the highest axis against the ceiling, in %, says how near.
 
-Nothing here imports the analyzer, which is the program: the analyzer hands in the rows' values and
-its own writers of Markdown ([`Writers`]), so that the section reads and looks as the rest of the
-report.
+Nothing here imports the analyzer, which is the program: the analyzer hands in the values, and
+writes the section's tables and charts itself, so that the section reads and looks as the rest of
+the report.
 """
-import dataclasses
 import math
 
 #: **The report's section's heading**, an experiment's `###` part (the analyzer's `REPORT_HEADINGS`).
@@ -66,17 +66,6 @@ REASONS = {
     "not_armed": ("an arming that failed", ""),
     "speed_refused": ("a speed the motor refused", ""),
 }
-
-
-@dataclasses.dataclass
-class Writers:
-    """**The analyzer's own writers**, handed in so that the section reads and looks as the rest of
-    the report: `table(name, header, rows, numeric)`, a pipe table; `literal(text, in_table)`, a text
-    from an input, literal in every Markdown viewer; `shown(value, places)`, a number for a table,
-    a dash for none."""
-    table: object
-    literal: object
-    shown: object
 
 
 # --- config.json ---------------------------------------------------------------------------------
@@ -226,69 +215,48 @@ def stops_words(config, literal):
 
 # --- the section ------------------------------------------------------------------------------------
 
-
-@dataclasses.dataclass
-class Dwell:
-    """**A dwell's row of the section**: its label as the report names it (literal already), each
-    axis's level over the window in mg -- the analyzer's from the file, else points.csv's -- and the
-    watch's vibration rule's largest excursion there as a share of its band, from points.csv, None
-    without the column or a level."""
-    label: str
-    levels_mg: tuple
-    watch_share: object
-    #: **A sample of the dwell's at the sensor's ±16 g** (the board's `vibration_full_scale` warning
-    #: inside its window): its levels are then bounds, the true ones higher, marked "≥".
-    clipped: bool = False
+#: **The section's one sentence for a run whose dwells have no level**: no table, no chart, no limits.
+NO_LEVEL_WORDS = "No dwell has a vibration level: the sensor was not there, or recorded nothing."
 
 
-def highest(dwell):
-    """The highest axis's level, in mg, and its axis; (None, None) without a level."""
+def limits_words(found):
+    """**The section's words on the run's limits**: the watch and the ceiling as the run had them
+    ([`settings_words`]); with a ceiling, why a dwell under it may still have held 0.5 s above it
+    and when one is marked near, without one that its column is a dash; and what the watch's column
+    holds."""
+    limit_g = found["vibration_limit_g"] if found is not None else None
+    words = f"The run's watch and ceiling: {settings_words(found)}."
+    if limit_g:
+        words += (f" The ceiling acts on {HOLD_S:g} s and a dwell's level is its whole window's, so a dwell under the "
+                  f"ceiling may have held {HOLD_S:g} s above it, which would have stopped it: the table gives each "
+                  f"dwell's highest axis as a whole % of the ceiling, marked near at {NEAR_SHARE * 100:.0f} % or more.")
+    else:
+        words += " With no ceiling, the table's column of it is a dash."
+    return words + (" The watch's column is its largest excursion in the dwell as a share of its band, points.csv's, "
+                    "1 at the band's edge, where the rule fires once held.")
+
+
+def highest(levels_mg):
+    """**The highest axis's level**, in mg, and its axis, of a dwell's three levels in x, y and z's
+    order, each in mg or None; (None, None) without a level."""
     best = (None, None)
-    for axis, level in zip(AXES, dwell.levels_mg):
+    for axis, level in zip(AXES, levels_mg):
         if level is not None and (best[0] is None or level > best[0]):
             best = (level, axis)
     return best
 
 
-def markdown(dwells, found, writers):
-    """**The report's section on vibration**: what the run's watch and ceiling were, then a row a
-    dwell -- each axis's level in g, the highest as a % of the ceiling, marked when near it, and
-    the watch's excursion as a share of its band -- or, with no level in any dwell, only why there
-    is no table. Empty for a run with no dwell."""
-    if not dwells:
-        return ""
-    parts = [f"### {HEADING}"]
-    # `any` over a generator stops at the first dwell with a level.
-    if not any(highest(dwell)[0] is not None for dwell in dwells):
-        parts.append("No dwell has a vibration level: the sensor was not there, or recorded nothing.")
-        return "\n\n".join(parts)
-    limit_g = found["vibration_limit_g"] if found is not None else None
-    parts.append("Each dwell's RMS less its mean on each axis, in the stand's axes, over its window -- from its file, "
-                 "else points.csv's -- beside the run's limits: " + settings_words(found) + ". The ceiling acts on "
-                 f"{HOLD_S:g} s, a dwell's level is its whole window's, so a dwell under the ceiling may have held "
-                 f"{HOLD_S:g} s above it, which would have stopped it; one at {NEAR_SHARE * 100:.0f} % of it or more "
-                 "is marked near. A dwell with a sample at the sensor's ±16 g is marked ≥: its levels are bounds, the "
-                 "true ones higher. The watch's column is its largest excursion in the dwell as a share of its band, 1 "
-                 "at the band's edge, where the rule fires once held.")
-    rows = []
-    for dwell in dwells:
-        level_mg, axis = highest(dwell)
-        bound = "≥ " if dwell.clipped else ""
-        cells = [writers.literal(dwell.label, in_table=True)]
-        for level in dwell.levels_mg:
-            shown_level = writers.shown(None if level is None else level / 1000.0, 2)
-            cells.append(shown_level if level is None else bound + shown_level)
-        if level_mg is None or not limit_g:
-            cells.append(writers.shown(None))
-        else:
-            # The share as the table prints it, whole, and near judged on that same number, so that
-            # a dwell shown at 90 % is always marked and one shown at 89 % never.
-            percent = f"{level_mg / (limit_g * 1000.0) * 100.0:.0f}"
-            near = " near" if int(percent) >= round(NEAR_SHARE * 100.0) else ""
-            cells.append(f"{bound}{percent} % ({axis}){near}")
-        share = dwell.watch_share
-        cells.append(writers.shown(share if isinstance(share, float) else None, 3))
-        rows.append(cells)
-    parts.append(writers.table(HEADING, ["Dwell", "x (g)", "y (g)", "z (g)", "Highest, % of the ceiling",
-                                         "Watch (share)"], rows, numeric=(1, 2, 3, 5)))
-    return "\n\n".join(parts)
+def ceiling_cell(levels_mg, limit_g, bound=False):
+    """**A dwell's highest axis against the ceiling, as the table prints it**: "91 % (y) near", the
+    share whole and near judged on that same number, so that a dwell shown at 90 % is always marked
+    and one shown at 89 % never; "≥ " before it where `bound`, one of its levels a lower bound, as
+    the true highest may then be higher. None without a level, or without a ceiling, one off at 0
+    among them, never a division by zero."""
+    level_mg, axis = highest(levels_mg)
+    # `not limit_g` is True for None and for 0 alike: no ceiling to divide by.
+    if level_mg is None or not limit_g:
+        return None
+    # The share as the table prints it, whole, a text; near is judged on its integer below.
+    percent = f"{level_mg / (limit_g * 1000.0) * 100.0:.0f}"
+    near = " near" if int(percent) >= round(NEAR_SHARE * 100.0) else ""
+    return f"{'≥ ' if bound else ''}{percent} % ({axis}){near}"

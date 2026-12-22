@@ -33,7 +33,8 @@ tools/console.py <port> "sleep 15" "report id=<id>" "report id=<base id>"   # re
 tools/fetch.py <port> <id> <folder>         # its folder into <folder>/<id>/; run again, it fetches only what is not yet whole
 tools/fetch.py <port> <base id> <folder>    # and its base's, which the analysis reads beside it
 uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<base id> --open   # against its base, among the inputs: <id>_and_1_more_analysis/
-uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<other id> <folder>/<base id> --base <base id> --out compare_analysis --open   # two, each fetched as above, against one base, drawn together
+uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<other id> <folder>/<base id> --base <base id> --out compare_analysis --open   # two or more, each fetched as above, every one against one base: who is who, their charts and tables against it
+uv run --locked --python 3.13 tools/analyze.py <folder>/<other id> <folder>/<id> --base <id> --out other_against_id_analysis   # <other id> against <id>: <id> as the base, at equal speed and at equal thrust
 uv run --locked --python 3.13 tools/analyze.py propellers/standard_3fins_100mm_data propellers/base_data --out std3f100_analysis --open   # the worked example, from the repository's own data
 xdg-open propellers/standard_3fins_100mm_report/report.html   # its report as committed; report.md is the same in Markdown
 ```
@@ -131,7 +132,11 @@ wake's pressure at the probe, corrected for the room's pressure, against speed a
 a propeller its local loading's ratio to the average ([analysis.md](doc/analysis.md#thrust-and-efficiency));
 the room's pressure, temperature and humidity and the air's density per window; the board's own
 health over the run, its CPU's load, its free memory and its chip's temperature, with what to look
-at flagged; with two experiments or more that turned, all of them drawn together; and, of bring-up's loose
+at flagged; each run's vibration, the stand's safety view, with what reached the sensor's rail,
+beside the run's own ceiling and watch, and its stops in words; a table of who is who first; with
+two experiments or more that turned, all of them drawn together, and with several runs against one
+base, each one against it on one chart and in tables common to them all ([every run against one
+base](doc/analysis.md#every-run-against-one-base)); and, of bring-up's loose
 recordings, each check [bring-up](doc/bringup.md) reads from the analyzer -- the pole count, the
 swap test, the tap test, the vibration files, the beacons' comb, the display's lines -- with what to
 set on the stand. The rest of the detailed analysis is design ([analysis.md](doc/analysis.md)).

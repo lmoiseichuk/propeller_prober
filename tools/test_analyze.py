@@ -46,7 +46,13 @@ beside it, made from it, its tags its own, every link reaching its heading, ever
 input literal; the report's path printed, --open, the default output folder named after its input,
 plain words for a pack cut short, an absent base and the exit status; the zero rule found for each
 experiment; deltas.csv as the comparisons rule for a dry run and a baseline; README.txt's format
-version; a level at its room's floor a bound; bring-up's checks on loose recordings, each on synthetic files
+version; a level at its room's floor a bound; every run against one base -- who is who first, each run
+named by its propeller, the composite charts and the common tables at the base's speeds, a propeller
+as the base at equal thrust, never extrapolated, a base's other supply flagged, the dwells that did
+not settle marked apart, the propeller's own thrust per watt, the range the zeros allow, a speed a few
+RPM past the base's end, the legs apart, the headlines over the range the runs share, each run at equal
+thrust, the motor alone never against a propeller, the vibration and its rail -- each rule's test failing
+with the rule broken; bring-up's checks on loose recordings, each on synthetic files
 in the board's format whose answer is known -- the beacons' comb, the display's lines, the pole count,
 the swap test, the tap test, the vibration files, record 33, two records overlaid, a microphone's start
 left out -- each rule's test failing with the rule broken; and both programs as they run on Windows and macOS: the same
@@ -1206,7 +1212,7 @@ class DryRun(Temporary):
         experiment = [experiment for experiment, _ in analysis.experiments if experiment.id == made.id][0]
         self.assertIs(experiment.base_experiment.dry_run, True)
         legends = {group["legend"] for group in analyze.chart_groups(experiment, "power_w", experiment.base_experiment)}
-        self.assertIn(f"base {self.made.id}, a dry run: speeds simulated", legends)
+        self.assertIn(f"base {self.made.id}, p08a, a dry run: speeds simulated", legends)
         captions = [caption for _, caption, _ in analyze.experiment_charts(experiment, experiment.base_experiment,
                                                                            analyze.Charts())]
         self.assertTrue(captions and all("a dry run, its speeds simulated" in caption for caption in captions))
@@ -2600,10 +2606,18 @@ class BaseInterpolation(unittest.TestCase):
         self.assertAlmostEqual(analyze.interpolated(points, 6000.0), 11.0)
 
     def test_nothing_outside_the_range(self):
+        # Past an end by more than 1 % of it, nothing; within 1 %, that end point measured again, its
+        # own value: one target measured by two runs lands a few RPM apart.
         points = [(3000, 3000.0, 2.0), (6000, 6000.0, 11.0)]
-        self.assertIsNone(analyze.interpolated(points, 2999.0))
-        self.assertIsNone(analyze.interpolated(points, 6000.5))
+        self.assertIsNone(analyze.interpolated(points, 2969.0))
+        self.assertIsNone(analyze.interpolated(points, 6060.5))
         self.assertIsNone(analyze.interpolated([], 3000.0))
+        self.assertEqual(analyze.interpolated(points, 2999.0), 2.0)
+        self.assertEqual(analyze.interpolated(points, 2970.0), 2.0)
+        self.assertEqual(analyze.interpolated(points, 6060.0), 11.0)
+        # Without `near`, as along thrust and power, nothing past an end at all.
+        self.assertEqual(analyze.interpolation(points, 2999.0), (None, None, None))
+        self.assertEqual(analyze.interpolation(points, 6000.5, near=True), (11.0, points[1], points[1]))
 
     def test_each_point_the_mean_of_its_legs_and_sweeps(self):
         base = self.experiment([
@@ -2850,8 +2864,9 @@ class BoardResults(Temporary):
         drawn = [point for group in groups for point in group["points"]]
         self.assertEqual(len(drawn), sum(1 for row in experiment.rows if row.kind == "dwell"))
         crosses = [point for point in drawn if point[3]]
-        # The speed, the mean weighted by good replies, to a whisker of the target.
-        self.assertEqual([(round(point[0]), point[2]) for point in crosses], [(4500, 3)])
+        # The speed, the mean weighted by good replies, to a whisker of the target: the unsettled
+        # dwell and the aborted one, each a cross of its own, off its leg's line.
+        self.assertEqual([(round(point[0]), point[2]) for point in crosses], [(4000, 2), (4500, 3)])
         # results.json's summary counts the dwells carrying each: two turned by the range rule, one
         # by the power rule, one unsettled, one aborted, and the first top dwell throttle-limited.
         flags = analyze.expected_results(experiment)["summary"]["flags"]
@@ -5997,7 +6012,9 @@ class PointArithmetic(unittest.TestCase):
         figures, _ = kept_figures(self, analyze.points_panels_chart, [("top", lines)], "Thrust (g)", "Level (dB)", None,
                                   analyze.SVG)
         self.assertEqual([list(line.get_xdata()) for line in figures[0].axes[0].lines], [[12.3, 14.9, 13.8]] * 2)
-        series = [("made", analyze.SERIES[0], False, lines[0][3]), ("base", analyze.MUTED_INK, True, lines[1][3])]
+        # The experiments together take each leg's points apart ([`leg_series`]): one leg here.
+        series = [("made", analyze.SERIES[0], False, {"up": lines[0][3], "down": [], "unsettled": [], "bounds": []}),
+                  ("base", analyze.MUTED_INK, True, {"up": lines[1][3], "down": [], "unsettled": [], "bounds": []})]
         figures, _ = kept_figures(self, analyze.together_chart, series, "Thrust (g)", "Level (dB)", analyze.SVG)
         self.assertEqual([list(line.get_xdata()) for line in figures[0].axes[0].lines], [[12.3, 14.9, 13.8]] * 2)
         # A note names the base's speeds where it falls; none along the speed, nor where it only rises.
@@ -6752,7 +6769,8 @@ class ComparisonShapes(Temporary):
         header, _, rows = table_after(section, "<summary>Each point against the base: 9 rows</summary>")
         self.assertEqual(header, ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Power (W)", "dB(A), mean",
                                   "Base at equal speed", "Δ (dB)", "Δ thrust at equal speed (g)",
-                                  "Δ electrical power at equal speed (W)", "Δ g/W less idle at equal speed (g/W)"])
+                                  "Δ electrical power at equal speed (W)",
+                                  "Thrust ÷ Δ less idle at equal speed, the propeller's own (g/W)"])
         _, compared = csv_rows(out, "comparisons.csv")
         thrusts = [row for row in compared if row["experiment"] == made.id and row["quantity"] == "thrust_g"]
         self.assertEqual([row[-3] for row in rows], [f"{float(entry['delta']):.2f}" for entry in thrusts])
@@ -7033,7 +7051,7 @@ class ComparisonShapes(Temporary):
         self.assertNotIn("thin grey line", section_of(report, "### Loudness against thrust and power"))
         self.assertNotIn("band_deltas", report)
         self.assertNotIn("dotted, the base", report)
-        self.assertEqual(table_after(report, "## Experiments")[2][0][-1], "—")
+        self.assertNotIn("At equal thrust", table_after(report, "## Experiments")[0])
         for name in ("comparisons.csv", "verdicts.csv"):
             header, rows = csv_rows(out, name)
             self.assertTrue(header and rows == [], name)
@@ -7071,14 +7089,15 @@ class ComparisonShapes(Temporary):
         run_main([*inputs, "--out", out])
         report = report_of(out)
         headings = [text for level, text in heading_texts(report) if level == 2]
-        self.assertEqual(headings[:2], ["Experiments", "The experiments together"])
+        self.assertEqual(headings[:4], ["The runs", "Experiments", "The experiments together",
+                                        "Every run against the base"])
         section = section_of(report, "## The experiments together")
         # Named in each chart's caption, the wake's three too.
         self.assertEqual(section.count(f" Left out, as a dry run turns nothing: `{dry.id}`.\n"), 7)
         self.assertIn("the levels the microphones' energy mean over the bottom microphone, which every one has.", section)
         # The baseline's column at 0 g against thrust is said to be the cell's noise.
-        self.assertIn("a baseline dashed in grey, its points against thrust a column near 0 g, the cell's noise, as a "
-                      "baseline makes no thrust; the levels", section)
+        self.assertIn("a baseline a thin grey line, its down leg dashed, its points against thrust a column near 0 g, the "
+                      "cell's noise, as a baseline makes no thrust; the levels", section)
         kinds = [re.sub(r"^charts/together_[0-9]{2,}_", "", link) for link in image_links(section)]
         self.assertEqual(kinds, ["level_against_thrust.svg", "level_against_power.svg",
                                  "grams_per_watt_against_thrust.svg", "above_18khz_against_thrust.svg",
@@ -7102,31 +7121,40 @@ class ComparisonShapes(Temporary):
                       "microphone, both meet the same response.", captions["The level above 18 kHz against thrust"])
         analysis = analyze.analyze(inputs)
         figures, _ = kept_figures(self, analyze.together_markdown, analysis, analyze.Charts())
+        names = analyze.run_labels([experiment for experiment, _ in analysis.experiments])
         # The levels' four, then the wake's three: the last, the local loading's ratio, the propellers'
-        # alone, and the average's dotted line at 1 after them.
+        # alone, each its two legs, and the average's dotted line at 1 before them.
         self.assertEqual(len(figures), 7)
         lines = figures[6].axes[0].lines
-        self.assertEqual([line.get_color() for line in lines[:3]], list(analyze.SERIES[:3]))
-        self.assertEqual((len(lines), list(lines[3].get_ydata())), (4, [1.0, 1.0]))
+        self.assertEqual(list(lines[0].get_ydata()), [1.0, 1.0])
+        self.assertEqual([line.get_color() for line in lines[1:]],
+                         [colour for colour in analyze.SERIES[:3] for _ in ("up", "down")])
         figures = figures[:6]
         # Without a baseline among them, nothing stands at 0 g, and the words say nothing of it.
         propellers_only = analyze.together_markdown(analyze.analyze(inputs[:3]), analyze.Charts())
-        self.assertIn("a baseline dashed in grey; the levels", propellers_only)
+        self.assertIn("a baseline a thin grey line, its down leg dashed; the levels", propellers_only)
         self.assertNotIn("near 0 g", propellers_only)
         for figure in figures:
+            # The baseline's two legs first, thin and grey, then each propeller's in its colour: each
+            # up leg solid and each down leg dashed, never one line through both.
             lines = figure.axes[0].lines
-            self.assertEqual([line.get_color() for line in lines], list(analyze.SERIES[:3]) + [analyze.MUTED_INK])
-            self.assertEqual(lines[3].get_linestyle(), "--")
+            self.assertEqual([line.get_color() for line in lines],
+                             [analyze.MUTED_INK] * 2 + [colour for colour in analyze.SERIES[:3] for _ in ("up", "down")])
+            self.assertEqual([line.get_linestyle() for line in lines], ["-", "--"] * 4)
             labels = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
-            self.assertEqual(labels, [made[0].id, made[1].id, made[2].id, f"{self.baseline.id}, baseline"])
+            self.assertEqual(labels, [names[made[0].id], names[made[1].id], names[made[2].id],
+                                      f"{names[self.baseline.id]}, baseline", "up leg", "down leg"])
+        # Each run named by its propeller, its diameter and its name where they differ, never by its id.
+        self.assertEqual(names[made[0].id], "p08a, 100 mm")
         # Each experiment's points the mean of its dwells, along thrust: the one that pulls hardest
-        # reaches furthest.
-        tops = [max(line.get_xdata()) for line in figures[0].axes[0].lines[:3]]
+        # reaches furthest, over both its legs.
+        tops = []
+        for colour in analyze.SERIES[:3]:
+            tops.append(max(max(line.get_xdata()) for line in figures[0].axes[0].lines if line.get_color() == colour))
         self.assertEqual(sorted(range(3), key=lambda number: tops[number]), [2, 0, 1])
-        # The table's column: each propeller's short headline is none, as a baseline is set against it
-        # at equal speed alone.
-        _, _, rows = table_after(report, "## Experiments")
-        self.assertEqual({row[-1] for row in rows}, {"—"})
+        # Against the motor alone there is no thrust to be equal to: no column "At equal thrust".
+        header, _, _ = table_after(report, "## Experiments")
+        self.assertNotIn("At equal thrust", header)
 
 
 class ComparisonCharts(Temporary):
@@ -8189,11 +8217,12 @@ class Wake(Temporary):
         header, _, _ = table_after(own, "### The dwells and the silences")
         self.assertIn("Wake (Pa)", header)
         # After the acoustics, so that the deltas and the headlines that sum them up stay together,
-        # and before the dwells' table.
+        # and before the vibration, here its one sentence without the sensor, and the dwells' table.
         headings = [text for level, text in heading_texts(own) if level == 3]
         self.assertEqual(headings[headings.index("Against the base") + 1], "Which is louder")
         self.assertLess(headings.index("The noise across the run"), headings.index("The wake's loading"))
-        self.assertEqual(headings[headings.index("The wake's loading") + 1], "The dwells and the silences")
+        after = headings.index("The wake's loading") + 1
+        self.assertEqual(headings[after:after + 2], ["Vibration", "The dwells and the silences"])
         # What the wake cannot tell, said once, under the first propeller, p09b; p08a's links to it.
         self.assertEqual(self.report.count("**What the wake cannot tell.**"), 1)
         self.assertIn("**What the wake cannot tell.**", self.part(self.other.id))
@@ -8239,7 +8268,10 @@ class Wake(Temporary):
         self.assertEqual(len(figures), 3)
         ratio = figures[2].axes[0]
         labels = [text.get_text() for text in ratio.get_legend().get_texts()]
-        self.assertEqual(labels, [f"{large.id}, 100 mm", f"{small.id}, 75 mm", "the average loading"])
+        # Each run named by its propeller and diameter, its legs' marks, then the average's line.
+        names = analyze.run_labels([experiment for experiment, _ in analysis.experiments])
+        self.assertEqual((names[large.id], names[small.id]), ("p08a, 100 mm", "p75, 75 mm"))
+        self.assertEqual(labels, [names[large.id], names[small.id], "up leg", "down leg", "the average loading"])
         # The average's dotted line at 1.
         self.assertTrue(any(list(line.get_ydata()) == [1.0, 1.0] for line in ratio.lines))
         # Each experiment's own chart of the ratio draws a base of another diameter not at all, and
@@ -8534,7 +8566,8 @@ class MarkdownReport(Temporary):
                       held_text(fact("kv measured", section_of(report, "## Experiment 2"))))
         # The base where the charts draw it, thrust, power and the microphone's level, and in the
         # deltas' words; where the offsets come from, under the files and in the acoustics' words.
-        named = f"The base, {analyze.literal(HOSTILE_BASE_ID)}, "
+        # Named by its run's label, the motor alone and its name, its id beside, each literal.
+        named = f"The base, {analyze.literal('the motor alone (base01)')} ({analyze.literal(HOSTILE_BASE_ID)}), "
         # Thrust, power and the microphone's level against speed, and the level above 18 kHz; the
         # blade-passing tone's caption goes on.
         self.assertEqual(section.count(named + "as a thin grey line without markers."), 4)
@@ -8572,7 +8605,9 @@ class MarkdownReport(Temporary):
         self.assertEqual(len(rows), 2)
         self.assertEqual(held_text(rows[0][header.index("Kind")], in_table=True), one_line_as_written(HOSTILE_NAME))
         self.assertEqual(held_text(rows[0][header.index("State")], in_table=True), one_line_as_written(HOSTILE_STATE))
-        self.assertEqual(rows[0][header.index("Base")], analyze.literal(HOSTILE_BASE_ID, in_table=True) + " (here)")
+        # The base named by its run's label first, its id beside, each literal.
+        self.assertEqual(rows[0][header.index("Base")], analyze.literal("the motor alone (base01)", in_table=True)
+                         + ", " + analyze.literal(HOSTILE_BASE_ID, in_table=True) + " (here)")
         link = re.fullmatch(r"\[(.+)\]\(#experiment-1\)", rows[0][0])
         self.assertIsNotNone(link, rows[0][0])
         self.assertEqual(held_text(link.group(1), in_table=True), HOSTILE_ID)
@@ -8607,7 +8642,9 @@ class MarkdownReport(Temporary):
             self.assertTrue(name.startswith((HOSTILE_CHART_NAME + "_", HOSTILE_BASE_CHART_NAME + "_", "loose_",
                                              "together_")), name)
             root = ElementTree.fromstring(content.encode("utf-8"))
-            if legend in [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]:
+            texts = [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]
+            # The charts against the speed name a baseline the motor alone after its id.
+            if legend in texts or legend + ", the motor alone" in texts:
                 drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
         self.assertEqual(sorted(drawn), ["above_18khz_against_speed.svg", "bpf_against_speed.svg",
                                          "loudest_spectrum.svg", "power_against_speed.svg",
@@ -8620,12 +8657,17 @@ class MarkdownReport(Temporary):
         spectra = [content for name, content in charts.items()
                    if name.startswith(HOSTILE_CHART_NAME + "_") and name.endswith("_point_spectrum.svg")]
         self.assertEqual(len(spectra), 9)
+        # The experiments together name each run as the table of the runs does, its propeller's text
+        # from config.json, on one line, as it is ([`analyze.run_labels`], analysis.json's `labels`).
+        with open(os.path.join(out, "analysis.json"), encoding="utf-8") as file:
+            names = json.load(file)["labels"]
+        self.assertIn(HOSTILE_NAME, names[HOSTILE_ID])
         for content in together + spectra:
             texts = [element.text for element in ElementTree.fromstring(content.encode("utf-8")).iter(
                 "{http://www.w3.org/2000/svg}text")]
             if content in together:
-                self.assertIn(one_line_as_written(HOSTILE_ID), texts)
-                self.assertIn(one_line_as_written(HOSTILE_BASE_ID) + ", baseline", texts)
+                self.assertIn(analyze.legend_text(names[HOSTILE_ID]), texts)
+                self.assertIn(analyze.legend_text(names[HOSTILE_BASE_ID]) + ", baseline", texts)
             else:
                 self.assertTrue(any(text.startswith(legend + ", ") and text.endswith(" RPM") for text in texts if text))
 
@@ -8749,7 +8791,9 @@ class MarkdownReport(Temporary):
                 for name, content in charts.items():
                     root = ElementTree.fromstring(content.encode("utf-8"))
                     texts = [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]
-                    if name.startswith(f"legend_{number}_") and "base " + shown in texts:
+                    # The charts against the speed name a baseline the motor alone after its id.
+                    if name.startswith(f"legend_{number}_") and ("base " + shown in texts
+                                                                 or f"base {shown}, the motor alone" in texts):
                         drawn.append(re.sub(r"^.*_[0-9]{2,}_", "", name))
                 # A baseline is set against the experiment at equal speed alone, so the charts along
                 # the speed draw it, the level above 18 kHz's, the blade-passing tone's and the wake's
@@ -8954,13 +8998,14 @@ class MarkdownReport(Temporary):
         identifiers = [self.made.id, self.base.id]
         for level, text in headings[1:]:
             if level == 2:
-                self.assertTrue(text in ("Inputs", "Experiments", "The experiments together", "Loose recordings")
-                                or text in identifiers, text)
+                self.assertTrue(text in ("Inputs", "The runs", "Experiments", "The experiments together",
+                                         "Loose recordings") or text in identifiers, text)
             else:
                 self.assertEqual(level, 3, text)
                 self.assertIn(text, analyze.REPORT_HEADINGS)
         self.assertEqual([text for level, text in headings if level == 2],
-                         ["Experiments", "The experiments together", self.made.id, self.base.id, "Loose recordings"])
+                         ["The runs", "Experiments", "The experiments together", self.made.id, self.base.id,
+                          "Loose recordings"])
 
     def test_a_table_of_more_than_40_rows_is_folded(self):
         # Inside <details>, its summary naming the table and its rows, a blank line either side of
@@ -9127,7 +9172,8 @@ class ReportPage(Temporary):
         self.assertEqual(parsed.ids, github_anchors(texts))
         self.assertEqual(len(set(parsed.ids)), len(parsed.ids))
         anchors = re.findall(r"\]\(#([^)]+)\)", self.report)
-        self.assertEqual(len(anchors), 2)
+        # Each experiment's section linked twice: from the table of the runs and from the experiments table.
+        self.assertEqual(len(anchors), 4)
         for anchor in anchors:
             self.assertIn(anchor, parsed.ids)
             self.assertIn(f"#{anchor}", parsed.links)
@@ -9657,6 +9703,16 @@ class ZeroRuleAuto(Temporary):
         self.assertEqual((experiment.problems, experiment.notes, [row.recomputed for row in experiment.rows]), before)
 
 
+def baseline_on_propeller(folder, propeller_id):
+    """**A baseline whose config.json names a propeller as its base**, made once in `folder`: the one
+    way a baseline is set against a propeller, as `--base` never sets the motor alone against one."""
+    where = os.path.join(folder, "baseline_on_propeller")
+    setup = dataclasses.replace(fake_experiment.baseline_setup(quiet_setup()), name="base02", base=propeller_id)
+    if os.path.isdir(where):
+        return fake_experiment.make_experiment(os.path.join(folder, "baseline_on_propeller_again"), setup)
+    return fake_experiment.make_experiment(where, setup)
+
+
 class DeltasAsCompared(Temporary):
     """**deltas.csv as the comparisons rule** (doc/analysis.md, "Comparisons and verdicts"): a dry run,
     either side, a point each with the note `dry_run` and no number; against a baseline, the thrust in
@@ -9718,9 +9774,11 @@ class DeltasAsCompared(Temporary):
                   if entry["quantity"] == "thrust_g" and entry["note"] == ""]
         self.assertTrue(deltas and all(entry["delta_percent"] is not None for entry in deltas))
         self.assertIn("Δ thrust (%)", analyze.deltas_markdown(experiment, experiment.base_experiment))
-        # A baseline against a propeller, the baseline on the experiment's side: grams alone too.
-        analysis = analyze.analyze([self.base.folder, self.made.folder], base=self.made.id)
-        baseline = [experiment for experiment, _ in analysis.experiments if experiment.id == self.base.id][0]
+        # A baseline against a propeller, the baseline on the experiment's side, as its config.json
+        # names it: grams alone too.
+        on_propeller = baseline_on_propeller(self.folder, self.made.id)
+        analysis = analyze.analyze([on_propeller.folder, self.made.folder])
+        baseline = [experiment for experiment, _ in analysis.experiments if experiment.id == on_propeller.id][0]
         self.assertEqual((baseline.kind, baseline.base_experiment.kind), ("baseline", "propeller"))
         deltas = [entry for entry in analyze.base_deltas(baseline, baseline.base_experiment)
                   if entry["quantity"] == "thrust_g" and entry["note"] == ""]
@@ -9746,10 +9804,12 @@ class DeltasAsCompared(Temporary):
         self.assertIsNone(percents["thrust_g"])
         self.assertIsNone(percents["grams_per_watt"])
         self.assertIsNotNone(percents["power_w"])
-        # The baseline on the experiment's side, and between two propellers the percentages as before.
-        analysis = analyze.analyze([self.base.folder, self.made.folder], base=self.made.id)
+        # The baseline on the experiment's side, as its config.json names it, and between two
+        # propellers the percentages as before.
+        on_propeller = baseline_on_propeller(self.folder, self.made.id)
+        analysis = analyze.analyze([on_propeller.folder, self.made.folder])
         for experiment, outcome in analysis.experiments:
-            if experiment.id == self.base.id:
+            if experiment.id == on_propeller.id:
                 rows = [row for row in outcome["comparison"]["rows"]
                         if row["quantity"] in ("thrust_g", "grams_per_watt") and row["delta"] is not None]
                 self.assertTrue(rows and all(row["delta_percent"] is None for row in rows))
@@ -10694,11 +10754,11 @@ def write_pole_lines(folder, lines_of, rpms=(8_400, 11_200, 14_000), ids=(21, 22
         write_tones(folder, f"{record}_bottom.wav", seconds, lines_of(rpm), seed=800 + number)
 
 
-def write_tap_file(folder, record, axis, modes, taps=TAP_MOMENTS, seconds=5.0, seed=320, clip=False, bounce_s=None):
+def write_tap_file(folder, record, axis, modes, taps=TAP_MOMENTS, seconds=5.0, seed=320, clip=None, bounce_s=None):
     """**A tap test's vibration file**: its own axis ringing after each tap with each of `modes`, (Hz,
     damping ratio, height in counts), the others still, z at +1 g, 3 counts of noise; `clip`, a
-    sample of the first tap at full scale; `bounce_s`, each tap hitting again that long after it at
-    half its strength, as a pencil bounces."""
+    sample of the first tap at that many counts, as the file holds full scale; `bounce_s`, each tap
+    hitting again that long after it at half its strength, as a pencil bounces."""
     count = int(seconds * BENCH_VIBRATION_HZ)
     generator = numpy.random.default_rng(seed)
     axes = {name: generator.normal(0.0, 3.0, count) for name in ("x", "y", "z")}
@@ -10708,8 +10768,8 @@ def write_tap_file(folder, record, axis, modes, taps=TAP_MOMENTS, seconds=5.0, s
         if bounce_s is not None:
             bounces = [moment + bounce_s for moment in taps]
             axes[axis] = axes[axis] + ring(seconds, BENCH_VIBRATION_HZ, frequency_hz, zeta, bounces, height / 2.0)
-    if clip:
-        axes[axis][int(taps[0] * BENCH_VIBRATION_HZ) + 2] = 32_767.0
+    if clip is not None:
+        axes[axis][int(taps[0] * BENCH_VIBRATION_HZ) + 2] = clip
     write_vibration_axes(folder, f"{record}_vibration.wav", axes["x"], axes["y"], axes["z"])
 
 
@@ -11356,7 +11416,7 @@ class BringUp(Temporary):
         # several hundred hertz; a tap at full scale.
         far = os.path.join(self.folder, "tap_far")
         os.makedirs(far)
-        write_tap_file(far, 41, "z", [(80.0, 0.02, 1500.0)], clip=True)
+        write_tap_file(far, 41, "z", [(80.0, 0.02, 1500.0)], clip=32_767.0)
         write_tap_file(far, 42, "y", [(150.0, 0.02, 1500.0)], seed=324)
         analysis = analyze.analyze([far])
         (vertical,) = rows_of(analysis, "tap_mode", 41)
@@ -11368,6 +11428,27 @@ class BringUp(Temporary):
         (clipped,) = rows_of(analysis, "tap_full_scale", 41)
         self.assertEqual((clipped["measured"], clipped["verdict"]), (1, analyze.bringup.NOT_AS_EXPECTED))
         self.assertIn("a lighter tap", clipped["note"])
+
+    def test_full_scale_on_a_turned_round_axis(self):
+        # The board writes a loose file in the stand's axes, as it does a dwell's: on an axis that
+        # `stand.vibration_axes` turns round, the chip's 32,767 is the file's −32,767, at the rail as
+        # much as −32,768 and 32,767 are; −32,766 is not.
+        values = numpy.array([-32_768, -32_767, -32_766, 0, 32_766, 32_767])
+        expected = [True, True, False, False, False, True]
+        for array in (values.astype(numpy.int16), values.astype(numpy.float64), values.tolist()):
+            self.assertEqual(analyze.bringup.at_rail(array).tolist(), expected, type(array))
+        # A file's columns at once, each sample on its own.
+        self.assertEqual(analyze.bringup.at_rail(values.reshape(2, 3)).tolist(), [expected[:3], expected[3:]])
+        # A tap too hard on z turned round: its one sample at the rail found, the tap's row not as
+        # expected, as on an axis the chip's own way round.
+        turned = os.path.join(self.folder, "tap_turned")
+        os.makedirs(turned)
+        write_tap_file(turned, 41, "z", [(180.0, 0.02, 1500.0)], clip=-32_767.0)
+        analysis = analyze.analyze([turned])
+        (record,) = [record for record in analysis.recordings if record.get("kind") == "vibration"]
+        self.assertEqual(record["vibration_full_scale"], 1)
+        (clipped,) = rows_of(analysis, "tap_full_scale", 41)
+        self.assertEqual((clipped["measured"], clipped["verdict"]), (1, analyze.bringup.NOT_AS_EXPECTED))
 
     def test_the_holder_s_sway(self):
         # The side's taps: in 42's sound, the rocking mode at 420 Hz, 108 dB, which the vibration file
@@ -11616,7 +11697,16 @@ class VibrationLimits(Temporary):
     kept `watch_thrust_floor_g`, and each of its `stops` among the report's facts, a reason the
     analyzer does not know shown as the board wrote it and never an error; points.csv's
     `watch_vibration` column taken, and a folder without it as an earlier firmware's; and the
-    section on vibration, each dwell's levels against the ceiling with the watch's share."""
+    section on vibration's part of them, each dwell's levels against the ceiling with the watch's
+    share."""
+
+    def vibration_rows(self, report):
+        """The section *Vibration*'s table of each dwell, its rows' cells, from the first run's
+        section of report.md."""
+        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
+        _, _, rows = table_after(section, next(line for line in section.split("\n")
+                                               if line.startswith("<summary>The vibration of each dwell")))
+        return section, rows
 
     def made_with(self, name, *options):
         """A fake experiment made by the fake's command line with `options`, one microphone: its
@@ -11639,10 +11729,11 @@ class VibrationLimits(Temporary):
         self.assertIn("- **Stops:** the watch's vibration rule, `+140.0` % (sweep 1, up leg, point 5)", report)
         self.assertIn("Stopped by the watch: vibration y rose 140 % in 0.5 s at 7,000 RPM, sweep 1, up leg, point 5. "
                       "Unplug the charger to inspect the propeller.", report)
-        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
+        section, rows = self.vibration_rows(report)
         self.assertIn("| `sweep 1, up leg, point 5 (7000 RPM)` |", section)
-        row = [line for line in section.splitlines() if "point 5 (7000 RPM)" in line][0]
-        self.assertTrue(row.endswith("| 1.400 |"), row)
+        row = [cells for cells in rows if cells[0] == "`sweep 1, up leg, point 5 (7000 RPM)`"][0]
+        # The watch's column, before the flags: its share past 1, where the rule fired.
+        self.assertEqual(row[8], "1.400")
 
     def test_a_run_the_vibration_ceiling_stopped(self):
         folder = self.made_with("ceiling", "--stopped-by", "vibration_high", "--vibration")
@@ -11653,10 +11744,13 @@ class VibrationLimits(Temporary):
         with open(os.path.join(folder, "config.json"), encoding="utf-8") as file:
             stops = json.load(file)["stops"]
         self.assertEqual([(stop["reason"], stop["value"]) for stop in stops], [("vibration_high", "y:11.42:11:7000")])
-        # The levels from the files, each dwell's highest against the 11 g ceiling.
-        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
-        self.assertIn("| x (g) | y (g) | z (g) | Highest, % of the ceiling | Watch (share) |", section)
+        # The levels from the files, each dwell's highest against the 11 g ceiling, in the one
+        # table beside the rail's share.
+        section, rows = self.vibration_rows(report)
+        self.assertIn("| x (mg) | y (mg) | z (mg) | At the rail (%) | Highest, % of the ceiling | Watch (share) | Flags |",
+                      section)
         self.assertRegex(section, r"\| [0-9]+ % \(x\) \|")
+        self.assertIn("The ceiling acts on 0.5 s", section)
 
     def test_a_stop_the_analyzer_does_not_know_is_shown_never_an_error(self):
         folder = self.copy_of(fake_experiment.make_experiment(os.path.join(self.folder, "unknown_made"),
@@ -11704,10 +11798,11 @@ class VibrationLimits(Temporary):
         self.assertEqual(status, 0)
         self.assertIn("- **Vibration's watch and ceiling:** neither: config.json has no `vibration` member", report)
         self.assertIn("- **Thrust's floor:** none in config.json", report)
-        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
-        rows = [line for line in section.splitlines() if line.startswith("| `")]
+        section, rows = self.vibration_rows(report)
         self.assertEqual(len(rows), 9)
-        self.assertTrue(all(line.endswith("| – |") for line in rows), section)
+        # No ceiling and no watch's column: a dash in each of theirs, and the words say so.
+        self.assertTrue(all(cells[7:9] == ["–", "–"] for cells in rows), section)
+        self.assertIn("With no ceiling, the table's column of it is a dash.", section)
 
     def test_the_column_is_taken_and_never_checked(self):
         folder = self.made_with("column", "--vibration")
@@ -11736,29 +11831,23 @@ class VibrationLimits(Temporary):
         self.assertEqual([row[-1] for row in stopped], ["1.4"])
 
     def test_the_section_marks_a_dwell_near_the_ceiling_and_never_divides_by_an_off_one(self):
-        writers = vibration.Writers(table=analyze.table_markdown, literal=analyze.literal, shown=analyze.shown)
-        found = {"watch_vibration_percent": 100.0, "watch_vibration_floor_g": 1.0, "vibration_limit_g": 11.0}
         # 10.0 g is 91 % of the 11 g ceiling, near; 9.8 g is 89 %, not.
-        dwells = [vibration.Dwell("near", (1000.0, 10000.0, 2000.0), 0.5),
-                  vibration.Dwell("under", (1000.0, 9800.0, 2000.0), 0.5)]
-        section = vibration.markdown(dwells, found, writers)
-        self.assertIn("| 91 % (y) near | 0.500 |", section)
-        self.assertIn("| 89 % (y) | 0.500 |", section)
+        self.assertEqual(vibration.ceiling_cell((1000.0, 10000.0, 2000.0), 11.0), "91 % (y) near")
+        self.assertEqual(vibration.ceiling_cell((1000.0, 9800.0, 2000.0), 11.0), "89 % (y)")
         # 9.85 g is 89.55 %, shown as 90 %: near is judged on the number shown, so it is marked.
-        rounded = [vibration.Dwell("rounded", (1000.0, 9850.0, 2000.0), 0.5)]
-        self.assertIn("| 90 % (y) near | 0.500 |", vibration.markdown(rounded, found, writers))
-        # A dwell with a sample at ±16 g: its levels and its share bounds, marked ≥.
-        clipped = [vibration.Dwell("clipped", (1000.0, 11030.0, 2000.0), 0.5, clipped=True)]
-        self.assertIn("| ≥ 1.00 | ≥ 11.03 | ≥ 2.00 | ≥ 100 % (y) near | 0.500 |",
-                      vibration.markdown(clipped, found, writers))
-        # The ceiling off: a dash in its column, never a division by zero.
-        section = vibration.markdown(dwells, dict(found, vibration_limit_g=0.0), writers)
-        self.assertIn("| 10.00 | 2.00 | – | 0.500 |", section)
-        # No dwell with a level, no sensor: the sentence alone, no table and no limits.
-        section = vibration.markdown([vibration.Dwell("silent", (None, None, None), None)], found, writers)
-        self.assertIn("No dwell has a vibration level", section)
-        self.assertNotIn("| Dwell |", section)
-        self.assertNotIn("ceiling", section)
+        self.assertEqual(vibration.ceiling_cell((1000.0, 9850.0, 2000.0), 11.0), "90 % (y) near")
+        # A dwell with a level at the rail: its share a bound, marked ≥.
+        self.assertEqual(vibration.ceiling_cell((1000.0, 11030.0, 2000.0), 11.0, bound=True), "≥ 100 % (y) near")
+        # The ceiling off or unknown, or no level: none, never a division by zero.
+        for levels, limit_g in (((1000.0, 10000.0, 2000.0), 0.0), ((1000.0, 10000.0, 2000.0), None),
+                                ((None, None, None), 11.0)):
+            self.assertIsNone(vibration.ceiling_cell(levels, limit_g), (levels, limit_g))
+        self.assertEqual(vibration.highest((None, 3.0, 2.0)), (3.0, "y"))
+        # No dwell with a level, no sensor: the sentence alone, no table, no chart and no limits.
+        folder = self.made_with("silent")
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        section = analyze.vibration_markdown(experiment, None, analyze.Charts(), {})
+        self.assertEqual(section, f"### Vibration\n\n{vibration.NO_LEVEL_WORDS}")
         # A text where config.json should hold a number is no setting.
         self.assertEqual(vibration.settings({"vibration": {"watch_vibration_percent": "100", "watch_vibration_floor_g": 1,
                                                            "vibration_limit_g": True}}),
@@ -11777,8 +11866,9 @@ class VibrationLimits(Temporary):
         self.assertIn("- **Thrust's floor:** none: the thrust rule is off in a baseline", report)
 
     def test_a_full_scale_warning_inside_a_dwell_marks_its_levels(self):
-        # The board's warning for a sample at ±16 g, at the third dwell's middle: that dwell's levels
-        # are bounds, marked ≥ in the section, and no other dwell's.
+        # The board's warning for a sample at ±16 g, at the third dwell's middle, placed in that dwell
+        # alone. Its file read and holding no sample at the rail, the file decides: nothing is a
+        # bound. Without its file, the warning alone marks its three levels ≥, its share "warned".
         folder = self.made_with("clipped", "--vibration")
         experiment, _ = analyze.analyze([folder]).experiments[0]
         third = [row for row in experiment.rows if row.kind == "dwell"][2]
@@ -11788,10 +11878,69 @@ class VibrationLimits(Temporary):
                 [middle, "", "warning", f"warning time_us={middle} code=vibration_full_scale text=a sample at ±16 g"])
         status, report = self.reported(folder, "clipped")
         self.assertEqual(status, 0)
-        section = report.split("### Vibration", 1)[1].split("\n### ", 1)[0]
-        marked = [line for line in section.splitlines() if line.startswith("| `") and "≥" in line]
+        section, rows = self.vibration_rows(report)
+        self.assertEqual([cells for cells in rows if any("≥" in cell for cell in cells)], [], section)
+        self.assertIn("No dwell reached the rail.", section)
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        dwells = [row for row in experiment.rows if row.kind == "dwell"]
+        self.assertEqual([row.derived["vibration_warned"] for row in dwells],
+                         [number == 2 for number in range(len(dwells))])
+        self.assertTrue(all(analyze.clipped_axes(row) == () for row in dwells))
+        # The third's file not read: the warning marks it, all three axes, and no other dwell.
+        third = dwells[2]
+        for key in ("vibration_samples", "vibration_x_rail", "vibration_y_rail", "vibration_z_rail"):
+            third.derived.pop(key)
+        self.assertEqual(analyze.clipped_axes(third), ("x", "y", "z"))
+        section = analyze.vibration_markdown(experiment, None, analyze.Charts(), {})
+        _, _, rows = table_after(section, "<summary>The vibration of each dwell: 9 rows</summary>")
+        marked = [cells for cells in rows if any("≥" in cell for cell in cells)]
         self.assertEqual(len(marked), 1, section)
-        self.assertIn(third.label, marked[0])
+        self.assertEqual(marked[0][0], analyze.literal(third.label, in_table=True))
+        self.assertTrue(all(cell.startswith("≥ ") for cell in marked[0][3:6]), marked[0])
+        self.assertEqual(marked[0][6], "warned")
+        self.assertTrue(marked[0][7].startswith("≥ "), marked[0])
+        self.assertIn(f"1 dwell of 9 reached the rail: {analyze.literal(third.label)}.", section)
+
+    def test_the_rail_is_both_ends_as_the_file_holds_them(self):
+        # The board writes the file in the stand's axes, an axis marked `-` turned round: the chip's
+        # 32,767 there is the file's −32,767, at the rail as much as −32,768 and 32,767 are.
+        samples = numpy.array([[-32_767, 0, 0, 0], [32_767, -32_768, 0, 0], [-32_766, 5, 32_766, 0]],
+                              dtype=numpy.int16)
+        self.assertEqual(analyze.rail_counts(SimpleNamespace(samples=samples)),
+                         {"vibration_x_rail": 2, "vibration_y_rail": 1, "vibration_z_rail": 0})
+
+    def test_the_base_s_largest_is_a_bound_where_a_point_it_is_taken_from_is(self):
+        # The run's largest at a middle dwell, the base's at that speed interpolated between its two
+        # settled points either side: ≥ where a dwell of either reached the rail, as its value reads
+        # low there, and plain where only a dwell of another point did.
+        folder = self.made_with("base_rail", "--vibration")
+        experiment, _ = analyze.analyze([folder]).experiments[0]
+        base, _ = analyze.analyze([folder]).experiments[0]
+        middle = [row for row in experiment.rows if analyze.is_settled(row) and row.leg == "up"][2]
+        middle.recomputed["vibration_x_mg"] = 50_000.0
+        speed = analyze.chart_value(middle, "rpm", experiment)
+        value, below, above = analyze.interpolation(
+            analyze.settled_along(base, "rpm", analyze.largest_vibration(base)), speed, near=True)
+        self.assertIsNotNone(value)
+        self.assertNotEqual(below[0], above[0])
+        plain = f"; the base's largest at that speed {value:,.0f} mg."
+        bound = f"; the base's largest at that speed ≥ {value:,.0f} mg."
+        settled = [row for row in base.rows if analyze.is_settled(row)]
+        self.assertTrue(all(row.derived.get("vibration_samples") for row in settled))
+
+        def words(railed_target):
+            # One settled dwell of the base at that target at the rail on x, as its file would count
+            # it; every other at none.
+            for row in settled:
+                row.derived["vibration_x_rail"] = 0
+            next(row for row in settled if row.target_rpm == railed_target).derived["vibration_x_rail"] = 3
+            return analyze.vibration_markdown(experiment, base, analyze.Charts(), {})
+
+        self.assertIn(f"The largest: x 50,000 mg at {speed:,.0f} RPM", words(below[0]))
+        for railed_target in (below[0], above[0]):
+            self.assertIn(bound, words(railed_target), railed_target)
+        other = next(row.target_rpm for row in settled if row.target_rpm not in (below[0], above[0]))
+        self.assertIn(plain, words(other))
 
     def test_each_stop_in_its_words(self):
         literal = analyze.literal
@@ -11824,6 +11973,1080 @@ def fake_experiment_samples_of(folder, name):
     """A file's samples, every channel, in counts, as the analyzer reads them."""
     with open(os.path.join(folder, name), "rb") as file:
         return analyze.read_wav(file.read()).samples
+
+
+
+def legs_of(series):
+    """**A [`analyze.leg_series`] with one leg's points**, the rest empty, as a chart takes it."""
+    return {"up": series, "down": [], "unsettled": [], "bounds": []}
+
+
+def second_run(test):
+    """**The second run of [`EveryRunAgainstOneBase`]**, as the class's own analysis read it."""
+    return test.experiment(test.second)
+
+
+class EveryRunAgainstOneBase(Temporary):
+    """**Every run against one base** (analysis.md, "Every run against one base"), on three fakes: the
+    motor alone as the base, and two propellers set against it -- the first with its top dwell
+    unsettled and throttle-limited, its vibration there at the sensor's rail, and a declared mass;
+    the second at 15 V against the base's 9 V, its zero moving 1 g between its readings, the setup
+    check's warning at Start and a note typed with its escapes -- and a third, analysed apart, each
+    speed 3 RPM past its target, its zero moving, a settled dwell at the rail. Who is who first; each
+    run named by its propeller and supply; no run set against another, the base alone the
+    reference; the composite charts and the common tables at the base's speeds, worked by hand; a
+    speed a few RPM past the base's end the same target; the base's supply flagged; the dwells that
+    did not settle marked apart; the run's line and its throttle; the propeller's own thrust per
+    watt; the range the zeros allow, the run's and the base's; the legs apart; the headlines over
+    the range the runs share; the vibration, its rail and the down leg's banner; each run at equal
+    thrust; a propeller as the base, at equal thrust, never extrapolated, and the motor alone never
+    set against it; and the older folders as they were."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.setup = fake_experiment.Setup(name="base01", kind="baseline", vibration=True, microphones=("bottom",))
+        cls.base = fake_experiment.make_experiment(cls.folder, cls.setup)
+        cls.first = fake_experiment.make_experiment(cls.folder, a_later_propeller(
+            cls.setup, "p08a", 1, kind="propeller", base=cls.base.id, mass_g=3.0, vibration_rail=((1, "up", 5),),
+            flags={(1, "up", 5): "unsettled"}))
+        cls.second = fake_experiment.make_experiment(cls.folder, a_later_propeller(
+            cls.setup, "t09b", 2, kind="propeller", base=cls.base.id, thrust_scale=1.4, power_scale=2.0, sound_db=2.0,
+            supply_v=15.0, diameter_mm=110, mass_g=6.0, notes=("15%20V%20from%20a%20charger;%20100%25%20sure",),
+            check_warnings=(("base_supply", "the supply is at 14986 mV today and was 8986 mV at the base, over 10 % "
+                                            "apart"),), zero_drift_counts=(400, 300)))
+        # A third, analysed apart from the report: each speed 3 RPM past its target, so that its top
+        # lies just past the base's; its zero moving as the second's; its 4,000 RPM dwell, settled, at
+        # the rail.
+        cls.third = fake_experiment.make_experiment(cls.folder, a_later_propeller(
+            cls.setup, "u12c", 3, kind="propeller", base=cls.base.id, thrust_scale=1.2, speed_offset_rpm=3,
+            zero_drift_counts=(400, 300), vibration_rail=((1, "up", 2),)))
+        cls.inputs = [cls.first.folder, cls.second.folder, cls.base.folder]
+        cls.out = os.path.join(cls.folder, "report")
+        cls.status, _ = run_main([*cls.inputs, "--out", cls.out])
+        cls.report = report_of(cls.out)
+        cls.analysis = analyze.analyze(cls.inputs)
+        cls.by_id = {experiment.id: (experiment, outcome) for experiment, outcome in cls.analysis.experiments}
+        cls.names = analyze.run_labels([experiment for experiment, _ in cls.analysis.experiments])
+
+    def experiment(self, made):
+        return self.by_id[made.id][0]
+
+    def analysed(self, *made):
+        """Each of `made` analysed together, {id: experiment}, kept for the class: each analysis is a
+        few seconds."""
+        key = tuple(each.id for each in made)
+        found = type(self).__dict__.get("_analysed", {})
+        if key not in found:
+            analysis = analyze.analyze([each.folder for each in made])
+            found[key] = {experiment.id: experiment for experiment, _ in analysis.experiments}
+            type(self)._analysed = found
+        return found[key]
+
+    def test_the_check_passes(self):
+        self.assertEqual(self.status, analyze.EXIT_PASSED)
+
+    def test_who_is_who_first(self):
+        # The table of the runs before the checks: each run's name, its id linked, the propeller, its
+        # diameter, both masses, the supply, the firmware, the dwells settled, the top, what ended
+        # the climb and the notes as typed.
+        headings = [text for level, text in heading_texts(self.report) if level == 2]
+        self.assertEqual(headings[:4], ["The runs", "Experiments", "The experiments together",
+                                        "Every run against the base"])
+        header, _, rows = table_after(self.report, "## The runs")
+        self.assertEqual(header, ["Run", "Experiment", "Propeller", "Diameter (mm)", "Mass (g)", "Weighed (g)",
+                                  "Blades", "Material", "Supply (V)", "Firmware", "Settled", "Top reached",
+                                  "What ended the climb", "Notes"])
+        cells = {held_text(re.fullmatch(r"\[(.+)\]\(#.+\)", row[1]).group(1), in_table=True): row for row in rows}
+        first, second, base = cells[self.first.id], cells[self.second.id], cells[self.base.id]
+        self.assertEqual(held_text(first[0], in_table=True), "p08a, 100 mm, 9.0 V")
+        self.assertEqual(held_text(second[0], in_table=True), "t09b, 110 mm, 15.0 V")
+        self.assertEqual(held_text(base[0], in_table=True), "the motor alone, 9.0 V (base01)")
+        self.assertEqual(first[3:6], ["100", "3", "3.021"])
+        # The weighing far from the declared mass, said so.
+        self.assertEqual(second[4:6], ["6", "3.021, 3.0 g under the declared"])
+        self.assertEqual((base[2], base[4]), ("none", "–"))
+        self.assertEqual([first[8], second[8]], ["8.99", "14.99"])
+        # One dwell did not settle: 8 of 9; its top the unsettled dwell's.
+        self.assertEqual([first[10], second[10], base[10]], ["8 of 9 (9 planned)", "9 of 9 (9 planned)",
+                                                             "9 of 9 (9 planned)"])
+        # Its top a dwell that did not settle, said in the cell; a settled top not.
+        self.assertTrue(first[11].startswith("7,000 RPM, ") and first[11].endswith(", not settled"), first[11])
+        self.assertFalse(second[11].endswith(", not settled"), second[11])
+        self.assertEqual(first[12], "its planned top, 7,000 RPM")
+        # The note's escapes undone, %20 a space and %25 a percent sign, and the fake's own note after it.
+        self.assertTrue(second[13].startswith("`15 V from a charger; 100% sure`; "), second[13])
+        self.assertIn("- **Notes:** `15 V from a charger; 100% sure`; ", section_of(self.report,
+                                                                                  f"## `{self.second.id}`"))
+
+    def test_each_run_named_by_its_propeller(self):
+        # Each label the propeller, its diameter, its supply as the runs' differ, and its name where
+        # the propeller's id is not already it; the same propeller twice told apart by its id.
+        self.assertEqual(self.names[self.first.id], "p08a, 100 mm, 9.0 V")
+        same = analyze.run_labels([self.experiment(self.first), self.experiment(self.base)])
+        self.assertEqual(same, {self.first.id: "p08a, 100 mm", self.base.id: "the motor alone (base01)"})
+        again = copy.copy(self.experiment(self.first))
+        again.id = "again"
+        twice = analyze.run_labels([self.experiment(self.first), again])
+        self.assertEqual(twice, {self.first.id: f"p08a, 100 mm, {self.first.id}", "again": "p08a, 100 mm, again"})
+        # The experiments table keeps the id, and names the run beside it.
+        header, _, rows = table_after(self.report, "## Experiments")
+        self.assertEqual(header[:2], ["Experiment", "Run"])
+        self.assertEqual({held_text(row[1], in_table=True) for row in rows}, set(self.names.values()))
+        # Every legend of the charts together and against the base names the runs so, never by id.
+        charts = chart_files(self.out)
+        together = [content for name, content in charts.items() if name.startswith("together_")]
+        self.assertGreaterEqual(len(together), 10)
+        for content in together:
+            texts = [element.text for element in ElementTree.fromstring(content.encode("utf-8")).iter(
+                "{http://www.w3.org/2000/svg}text")]
+            self.assertTrue(any(text in (self.names[self.first.id], self.names[self.second.id]) for text in texts))
+            self.assertFalse(any(text in (self.first.id, self.second.id) for text in texts))
+
+    def test_no_run_set_against_another(self):
+        # The base alone is the reference: no section or table names one run against the other.
+        section = section_of(self.report, "## Every run against the base")
+        self.assertIn("No run is set against another: the base alone is the reference, and to set one run against "
+                      "another, make that one the base (`--base`) and analyse the two.", section)
+        _, compared = csv_rows(self.out, "comparisons.csv")
+        self.assertEqual({row["base"] for row in compared}, {self.base.id})
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
+            together = json.load(file)["against_base"]
+        self.assertEqual(together, [{"base": self.base.id, "runs": [self.first.id, self.second.id]}])
+
+    def test_the_composite_charts(self):
+        # The plain quantities with the base beside them, then each run's delta at equal speed, the
+        # propeller's own g/W against the motor alone, the levels a panel per microphone and their
+        # mean, and the vibration a panel per axis; no chart at equal thrust against the motor alone.
+        section = section_of(self.report, "## Every run against the base")
+        kinds = [re.sub(r"^charts/together_[0-9]{2,}_", "", link) for link in image_links(section)]
+        self.assertEqual(kinds, ["thrust_against_speed.svg", "power_against_speed.svg", "level_against_speed.svg",
+                                 "vibration_against_speed.svg", "delta_thrust_against_speed.svg",
+                                 "delta_power_against_speed.svg", "delta_less_idle_against_speed.svg",
+                                 "propeller_grams_per_watt.svg", "delta_level_against_speed.svg",
+                                 "delta_vibration_against_speed.svg"])
+        base = self.experiment(self.base)
+        figures, _ = kept_figures(self, analyze.against_base_markdown, self.analysis, analyze.Charts(), self.names)
+        self.assertEqual(len(figures), 10)
+        # The delta of power: each run's up leg and down leg apart, in its colour, the base's 0 dotted
+        # first; each value the run's power less the base's interpolated at its speed, worked here.
+        lines = figures[5].axes[0].lines
+        self.assertEqual(list(lines[0].get_ydata()), [0.0, 0.0])
+        base_points = analyze.settled_along(base, "rpm", analyze.load_of(base, "power_w"))
+        second = self.experiment(self.second)
+        drawn = [line for line in lines[1:] if line.get_color() == analyze.SERIES[1]]
+        self.assertEqual([line.get_linestyle() for line in drawn], ["-", "--"])
+        for line, leg in zip(drawn, ("up", "down")):
+            points = sorted(analyze.settled_along(second, "rpm", analyze.load_of(second, "power_w"), leg))
+            expected = [value - analyze.interpolation(base_points, x)[0] for _, x, value, _, _ in points]
+            numpy.testing.assert_allclose(line.get_ydata(), expected, rtol=0, atol=1e-9)
+        # The propeller's own thrust per watt: each run's thrust over its power less idle less the
+        # base's at its speed, worked here.
+        base_less_idle = analyze.settled_along(base, "rpm", analyze.load_of(base, "power_less_idle_w"))
+        drawn = [line for line in figures[7].axes[0].lines if line.get_color() == analyze.SERIES[1]]
+        self.assertEqual(len(drawn), 2)
+        for line, leg in zip(drawn, ("up", "down")):
+            thrusts = sorted(analyze.settled_along(second, "rpm", analyze.load_of(second, "thrust_g"), leg))
+            less_idle = {target: value for target, _, value, _, _ in
+                         analyze.settled_along(second, "rpm", analyze.load_of(second, "power_less_idle_w"), leg)}
+            expected = [thrust / (less_idle[target] - analyze.interpolation(base_less_idle, x)[0])
+                        for target, x, thrust, _, _ in thrusts]
+            numpy.testing.assert_allclose(line.get_ydata(), expected, rtol=1e-12, atol=0)
+        # The level's panels, the bottom microphone's and their mean, sharing the y axis.
+        self.assertEqual([axes.get_title() for axes in figures[8].axes], ["bottom", "the microphones' mean"])
+        # The vibration's three panels; the first run's rail ringed, a lower bound.
+        self.assertEqual([axes.get_title() for axes in figures[3].axes], ["x", "y", "z"])
+        markers = [line.get_marker() for line in figures[3].axes[1].lines]
+        self.assertIn("^", markers)
+        legend = [text.get_text() for text in figures[3].axes[-1].get_legend().get_texts()]
+        self.assertIn("at the rail: a lower bound", legend)
+        self.assertIn("did not settle: unsettled or aborted", legend)
+
+    def test_the_common_tables(self):
+        # A row per settled point of the base, a column per run, each run's value between its own two
+        # settled points nearest in speed, its leg's mark after it, and the base's own beside it.
+        section = section_of(self.report, "## Every run against the base")
+        header, _, rows = table_after(section, "**Δ electrical power at the base's speeds (W).** Each run's electrical "
+                                               "power less the base's, the base's own beside it.")
+        self.assertEqual(header, ["Base's point (RPM)", "Its leg", "Speed (RPM)", "Base",
+                                  analyze.literal(self.names[self.first.id], in_table=True),
+                                  analyze.literal(self.names[self.second.id], in_table=True)])
+        base = self.experiment(self.base)
+        second = self.experiment(self.second)
+        base_power = {target: value for target, _, value, _, _ in
+                      analyze.settled_along(base, "rpm", analyze.load_of(base, "power_w"))}
+        legs = analyze.target_legs(base)
+        for row in rows:
+            target = float(row[0])
+            self.assertEqual(row[1], legs[target])
+            value, below, above = analyze.run_at(second, "rpm", analyze.load_of(second, "power_w"),
+                                                 float(row[2].replace(",", "")))
+            # The same grid: each run's point at the base's very speed, its own leg's mark.
+            self.assertEqual(row[5], f"{value - base_power[target]:+.2f} {analyze.LEG_MARKS[legs[target]]}")
+        # The first run's top did not settle: its column a dash at 7,000 RPM, never extrapolated.
+        self.assertEqual([row[4] for row in rows if row[0] == "7000"], ["–"])
+        # The thrust with the range its zeros allow, for the run whose zero moved alone.
+        _, _, rows = table_after(section, "**Thrust at the base's speeds (g).** Each run's thrust from the zero line, "
+                                          "with the range its zeros allow where the zero moved by more than 0.1 g; the "
+                                          "base's own beside it so.")
+        self.assertTrue(all(re.fullmatch(r"[0-9.]+ \([0-9.]+ to [0-9.]+\) [↑↓↕]", row[5]) for row in rows), rows)
+        self.assertFalse(any("(" in row[4] for row in rows))
+
+    def test_a_base_whose_supply_differs(self):
+        # Flagged beside the base in the experiments table, said in a sentence under "Against the
+        # base", and the setup check's warning in the run's events.
+        _, _, rows = table_after(self.report, "## Experiments")
+        bases = {held_text(re.fullmatch(r"\[(.+)\]\(#.+\)", row[0]).group(1), in_table=True): row[-1] for row in rows}
+        # The base named as the table of the runs names it, its id beside.
+        named = analyze.literal(self.names[self.base.id], in_table=True)
+        self.assertEqual(bases[self.second.id], f"{named}, `{self.base.id}` (here); ✗ its supply 8.99 V, this run's "
+                                                "14.99 V")
+        self.assertEqual(bases[self.first.id], f"{named}, `{self.base.id}` (here)")
+        section = section_of(section_of(self.report, f"## `{self.second.id}`"), "### Against the base")
+        base_idle = analyze.idle_draw_w(self.experiment(self.base))
+        own_idle = analyze.idle_draw_w(self.experiment(self.second))
+        self.assertIn(f"The base ran at 8.99 V and this run at 14.99 V, more than 10 % apart, past what the board's "
+                      f"setup check warns of: the ESC's idle draw was {base_idle:.3f} W at the base's voltage and "
+                      f"{own_idle:.3f} W at this run's", section)
+        # The fake's idle current, 50 mA, at each supply sagging under it.
+        self.assertAlmostEqual(own_idle / base_idle, (15.0 - 0.006) / (9.0 - 0.006), delta=0.01)
+        self.assertNotIn("The base ran at", section_of(self.report, f"## `{self.first.id}`"))
+        events = section_of(section_of(self.report, f"## `{self.second.id}`"), "### Events")
+        self.assertIn("| `reply` | `browser1` | `check level=warning code=base_supply text=the supply is at 14986 mV "
+                      "today and was 8986 mV at the base, over 10 % apart` |", events)
+        self.assertEqual(analyze.base_supply_apart(self.experiment(self.first), self.experiment(self.base))[2], False)
+
+    def test_the_dwells_that_did_not_settle(self):
+        # Their own mark in the charts against speed, never a point of a leg's line, named in the
+        # legend and the caption; the run's line counts and names them, with the throttle's ceiling;
+        # the loudest point names a louder one.
+        experiment = self.experiment(self.first)
+        groups = analyze.chart_groups(experiment, "thrust_g")
+        figures, _ = kept_figures(self, analyze.chart_against_speed, groups, "Thrust (g)", False, analyze.SVG)
+        lines = figures[0].axes[0].lines
+        unsettled = [row for row in experiment.rows if "unsettled" in row.flags][0]
+        top = analyze.chart_value(unsettled, "thrust_g", experiment)
+        up_line = [line for line in lines if line.get_linestyle() == "-" and line.get_marker() == "o"][0]
+        self.assertNotIn(top, list(up_line.get_ydata()))
+        crosses = [line for line in lines if line.get_marker() == "x"]
+        self.assertEqual([list(line.get_ydata()) for line in crosses], [[top]])
+        self.assertEqual(crosses[0].get_color(), analyze.sweep_colour(1))
+        labels = [text.get_text() for text in figures[0].axes[0].get_legend().get_texts()]
+        self.assertIn("did not settle: unsettled or aborted", labels)
+        section = section_of(self.report, f"## `{self.first.id}`")
+        self.assertIn("A dwell that did not settle, unsettled or aborted, is a × of its own, off its leg's line.",
+                      section_of(section, "### Against speed"))
+        summary = analyze.run_summary(experiment)
+        throttle = summary["not_settled"][0]["throttle"]
+        # The fake's throttle steady over the dwell, below the ceiling config.json gives: said so.
+        self.assertIn(f"**The run:** 8 of the 9 dwells recorded settled, of 9 planned; 1 did not, aimed at 7,000 RPM "
+                      f"and reaching 7,000 RPM; throttle-limited, the throttle ceiling {summary['throttle_ceiling']} of "
+                      f"1999 at the run's voltage, the throttle over it {throttle:,.0f} on average and {throttle:,.0f} "
+                      "at most (a greatest below it where the throttle never reached the ceiling config.json gives at "
+                      "the run's voltage)", section)
+        self.assertIn("the top reached 7,000 RPM", section)
+        self.assertIn(", a dwell that did not settle; the climb ended: its planned top, 7,000 RPM.", section)
+        loudest = section_of(section, "### The loudest point")
+        self.assertIn("- **Louder, not settled:** `sweep 1, up leg, point 5 (7000 RPM)`, 7,000 RPM measured, "
+                      "`unsettled, throttle_limited`: bottom ", loudest)
+        # Two points in a row unsettled turn the up leg, which the board gives no event of its own: on
+        # a copy read again, as the class's own is every test's.
+        self.assertEqual(analyze.climb_ends(experiment), [(1, 1, "its planned top, 7,000 RPM")])
+        experiment = analyze.analyze([self.first.folder]).experiments[0][0]
+        for row in experiment.rows:
+            if row.kind == "dwell" and row.leg == "up" and row.index in (4, 5):
+                row.flags = ["unsettled"]
+        self.assertEqual(analyze.climb_ends(experiment), [(1, 1, "two points in a row unsettled, the last at 7,000 "
+                                                                 "RPM")])
+        # A rule that turned the leg, in the analyzer's own words, its speed with a thousands separator.
+        experiment.events = list(experiment.events) + [
+            {"time_us": "1", "client": "", "kind": "event",
+             "text": "event time_us=1 kind=power text=sweep 1 of 1: the soft power limit reached at 11200 RPM: the up "
+                     "leg turns"}]
+        self.assertEqual(analyze.climb_ends(experiment), [(1, 1, "the soft power limit reached at 11,200 RPM")])
+
+    def test_the_propeller_s_own_thrust_per_watt(self):
+        # Against the motor alone, the thrust over its power less idle less the base's: in its own
+        # column, worked here from deltas.csv, and in analysis.json; none against a propeller.
+        _, deltas = csv_rows(self.out, "deltas.csv")
+        by_point = {}
+        for row in deltas:
+            if row["experiment"] == self.first.id:
+                by_point.setdefault(float(row["target_rpm"]), {})[row["quantity"]] = row
+        section = section_of(section_of(self.report, f"## `{self.first.id}`"), "### Against the base")
+        header, _, rows = table_after(section, "### Against the base")
+        column = header.index("Thrust ÷ Δ less idle (g/W)")
+        checked = 0
+        for row in rows:
+            entries = by_point[float(row[0])]
+            if entries["power_less_idle_w"]["note"] == "no_base":
+                continue
+            share = float(entries["thrust_g"]["value"]) / float(entries["power_less_idle_w"]["delta"])
+            self.assertEqual(row[column], f"{share:.2f}")
+            checked += 1
+        self.assertEqual(checked, 8)
+        self.assertIn("Against the motor alone, Δ power is the power the propeller adds to the unloaded motor's, and "
+                      "it also carries the load's own losses in the motor's windings and the ESC", section)
+        louder = section_of(section_of(self.report, f"## `{self.first.id}`"), "### Which is louder")
+        self.assertIn("| Thrust ÷ Δ less idle at equal speed, the propeller's own (g/W) |", louder)
+        self.assertNotIn("Δ g/W less idle at equal speed", louder)
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
+            documents = {entry["summary"]["experiment"]: entry for entry in json.load(file)["experiments"]}
+        shares = documents[self.first.id]["propeller_shares"]
+        self.assertEqual(len(shares), 8)
+        self.assertEqual(documents[self.base.id]["propeller_shares"], [])
+        # Against a propeller, none: the two g/W are set side by side instead.
+        self.assertEqual(analyze.propeller_shares(self.experiment(self.second), self.experiment(self.first)), [])
+
+    def test_the_range_the_zeros_allow(self):
+        # Each dwell's thrust against the zero before alone and against the zero after alone, worked
+        # here from the zeros' cell means, where the zero moved by more than 0.1 g between them; the
+        # zero line's thrust between the two; each point's the mean of its dwells'.
+        second = self.experiment(self.second)
+        counts_per_gram = second.parameter("counts_per_gram")
+        zeros = sorted((row for row in second.rows if row.kind.startswith("zero")), key=lambda row: row.start_us)
+        worked = {}
+        for row in second.rows:
+            if row.kind != "dwell":
+                continue
+            before = [zero for zero in zeros if zero.start_us < row.start_us][-1]
+            after = [zero for zero in zeros if zero.start_us > row.start_us][0]
+            ends = sorted(((before.recomputed["cell_mean"] - row.recomputed["cell_mean"]) / counts_per_gram,
+                           (after.recomputed["cell_mean"] - row.recomputed["cell_mean"]) / counts_per_gram))
+            self.assertGreater(ends[1] - ends[0], analyze.ZERO_DRIFT_G)
+            found = analyze.dwell_zero_range(row)
+            self.assertAlmostEqual(found[0], ends[0], delta=1e-9)
+            self.assertAlmostEqual(found[1], ends[1], delta=1e-9)
+            thrust = analyze.chart_value(row, "thrust_g", second)
+            self.assertTrue(ends[0] <= thrust <= ends[1])
+            if analyze.is_settled(row):
+                worked.setdefault(row.target_rpm, []).append(ends)
+        ranges = analyze.zero_ranges(second)
+        self.assertEqual(set(ranges), set(worked))
+        for target, found in worked.items():
+            self.assertAlmostEqual(ranges[target][0], sum(low for low, _ in found) / len(found), delta=1e-9)
+            self.assertAlmostEqual(ranges[target][1], sum(high for _, high in found) / len(found), delta=1e-9)
+        # A run whose zeros held has none.
+        self.assertEqual(analyze.zero_ranges(self.experiment(self.first)), {})
+        # Against the base: the thrust with its range, and the delta with the base's taken off, the
+        # base's zero held here, so the delta's range is the thrust's less the base's value.
+        section = section_of(section_of(self.report, f"## `{self.second.id}`"), "### Against the base")
+        header, _, rows = table_after(section, "### Against the base")
+        base_thrusts = {target: value for target, _, value in analyze.settled_points(self.experiment(self.base),
+                                                                                     "thrust_g")}
+        thrusts = {target: value for target, _, value in analyze.settled_points(second, "thrust_g")}
+        for row in rows:
+            target = float(row[0])
+            low, high = ranges[target]
+            places = analyze.uncertain_places((high - low) / 2.0, 2)
+            self.assertEqual(row[header.index("Thrust (g)")],
+                             f"{thrusts[target]:.{places}f} ({low:.{places}f} to {high:.{places}f})")
+            base_value = base_thrusts[target]
+            self.assertEqual(row[header.index("Δ thrust (g)")],
+                             f"{thrusts[target] - base_value:.{places}f} ({low - base_value:.{places}f} to "
+                             f"{high - base_value:.{places}f})")
+        self.assertIn("a thrust is given with, in brackets, the least and the greatest its zeros allow", section)
+        # The propeller's own g/W moved with its thrust, over the delta of power less idle the zero leaves.
+        for target, _, _, delta, share in analyze.propeller_shares(second, self.experiment(self.base)):
+            low, high = ranges[target]
+            row = [row for row in rows if float(row[0]) == target][0]
+            self.assertEqual(row[header.index("Thrust ÷ Δ less idle (g/W)")],
+                             analyze.ranged_cell(share, low / delta, high / delta, 2))
+        # The same in Which is louder's points, and at the loudest point and in the vibration's table.
+        louder = section_of(section_of(self.report, f"## `{self.second.id}`"), "### Which is louder")
+        header, _, rows = table_after(louder, "<summary>Each point against the base: 9 rows</summary>")
+        for row in rows:
+            low, high = ranges[float(row[0])]
+            self.assertEqual(row[header.index("Thrust (g)")], analyze.ranged_cell(thrusts[float(row[0])], low, high, 2))
+        loudest = section_of(section_of(self.report, f"## `{self.second.id}`"), "### The loudest point")
+        self.assertRegex(loudest, r"- \*\*Loads:\*\* thrust [0-9.]+ \([0-9.]+ to [0-9.]+\) g by the zeros either side;")
+        vibration = section_of(section_of(self.report, f"## `{self.second.id}`"), "### Vibration")
+        header, _, rows = table_after(vibration, "<summary>The vibration of each dwell: 9 rows</summary>")
+        cells = {held_text(row[0], in_table=True): row for row in rows}
+        dwell = [row for row in second.rows if row.label == SECOND_POINT][0]
+        self.assertEqual(cells[SECOND_POINT][header.index("Thrust (g)")],
+                         analyze.ranged_cell(analyze.chart_value(dwell, "thrust_g", second),
+                                             *analyze.dwell_zero_range(dwell), 2))
+        # Each dwell's own in the dwells' table, its g/W moved by the same share as its thrust.
+        dwells = section_of(section_of(self.report, f"## `{self.second.id}`"), "### The dwells and the silences")
+        header, _, rows = table_after(dwells, "### The dwells and the silences")
+        cells = {held_text(row[0], in_table=True): row for row in rows}
+        dwell = [row for row in second.rows if row.label == SECOND_POINT][0]
+        low, high = analyze.dwell_zero_range(dwell)
+        thrust = analyze.chart_value(dwell, "thrust_g", second)
+        places = analyze.uncertain_places((high - low) / 2.0, 3)
+        self.assertEqual(cells[SECOND_POINT][header.index("Thrust (g)")],
+                         f"{thrust:.{places}f} ({low:.{places}f} to {high:.{places}f})")
+        grams = dwell.derived["grams_per_watt"]
+        grams_low, grams_high = grams * low / thrust, grams * high / thrust
+        places = analyze.uncertain_places((grams_high - grams_low) / 2.0, 3)
+        self.assertEqual(cells[SECOND_POINT][header.index("g/W less idle")],
+                         f"{grams:.{places}f} ({grams_low:.{places}f} to {grams_high:.{places}f})")
+        # The rule's numbers: one significant digit of half the width, rounded to it first, never
+        # more than asked; no -0.0; a delta's and a percentage's ranges at the corners.
+        self.assertEqual([analyze.uncertain_places(half, 2) for half in (0.78, 0.06, 1.5, 0.004, None)], [1, 2, 0, 2, 2])
+        self.assertEqual([analyze.uncertain_places(half, 3) for half in (0.0977, 0.0098, 0.96)], [1, 2, 0])
+        self.assertEqual(analyze.ranged_cell(7.447, 6.11, 7.67), "7.4 (6.1 to 7.7)")
+        self.assertEqual(analyze.ranged_cell(2.9512, 2.8535, 3.0489, 2), "3.0 (2.9 to 3.0)")
+        self.assertEqual(analyze.ranged_cell(0.93, 0.926, 0.934), "0.93")
+        self.assertEqual(analyze.ranged_cell(14.494), "14.49")
+        self.assertEqual(analyze.ranged_cell(-0.016, -0.4, 0.02, 2), "0.0 (-0.4 to 0.0)")
+        self.assertEqual(analyze.ranged_cell(5.0, 4.0, None, 1, signed=True), "+5 (+4 to …)")
+        self.assertEqual(analyze.number_text(-0.004, 2, signed=True), "0.00")
+        numpy.testing.assert_allclose(analyze.delta_range(7.4, (6.1, 7.7), 0.0, (-0.4, 0.0)), (6.1, 8.1), rtol=0,
+                                      atol=1e-12)
+        self.assertIsNone(analyze.delta_range(7.4, None, 0.0, None))
+        low, high = analyze.percent_range(4.0, (3.4, 4.1), 7.45, (6.11, 7.67))
+        self.assertAlmostEqual(low, 100.0 * (3.4 - 7.67) / 7.67, delta=1e-9)
+        self.assertAlmostEqual(high, 100.0 * (4.1 - 6.11) / 6.11, delta=1e-9)
+
+    def test_the_legs_apart(self):
+        # One sweep, its down leg offset: no speed on both legs, said in the run's line and the
+        # section; each leg its own line; the common tables mark each value's leg.
+        first = self.experiment(self.first)
+        self.assertEqual(set(analyze.target_legs(first).values()), {"up", "down"})
+        self.assertFalse(analyze.both_legs_measured(first))
+        self.assertIn("No speed was measured settled on both legs, so a leg's offset cannot be told from the speed's "
+                      "own effect", section_of(self.report, f"## `{self.first.id}`"))
+        series = analyze.leg_series(first, "rpm", analyze.load_of(first, "thrust_g"))
+        self.assertEqual([round(x) for x, _ in series["up"]], [3000, 4000, 5000, 6000])
+        self.assertEqual([round(x) for x, _ in series["down"]], [3500, 4500, 5500, 6500])
+        self.assertEqual([round(x) for x, _ in series["unsettled"]], [7000])
+        # The marks: a point's own leg near it, one of each between two legs apart.
+        legs = {3000.0: "up", 3500.0: "down", 4000.0: "up"}
+        self.assertEqual(analyze.leg_mark(legs, (3000.0, 3000.0), (3500.0, 3500.0), 3010.0), "↑")
+        self.assertEqual(analyze.leg_mark(legs, (3000.0, 3000.0), (3500.0, 3500.0), 3250.0), "↕")
+        self.assertEqual(analyze.leg_mark(legs, (3500.0, 3500.0), (4000.0, 4000.0), 3499.0), "↓")
+        # A run that measured its targets on both legs: each such point pooled, both its legs.
+        both = fake_experiment.make_experiment(os.path.join(self.folder, "both_legs"), dataclasses.replace(
+            self.setup, name="p20b", kind="propeller", down_offset_rpm=0, vibration=False))
+        experiment = analyze.analyze([both.folder]).experiments[0][0]
+        self.assertTrue(analyze.both_legs_measured(experiment))
+        self.assertEqual(analyze.target_legs(experiment)[4000.0], "both")
+        self.assertEqual(analyze.leg_mark(analyze.target_legs(experiment), (4000.0, 4000.0), (5000.0, 5000.0),
+                                          4000.0), "↕")
+
+    def test_the_headlines_over_the_range_the_runs_share(self):
+        # Each run's headline over the speeds every run against the base reached, not over its own.
+        third = fake_experiment.make_experiment(os.path.join(self.folder, "short"), a_later_propeller(
+            self.setup, "s05c", 3, kind="propeller", base=self.base.id, top_rpm=5000, vibration=False))
+        analysis = analyze.analyze([self.first.folder, third.folder, self.base.folder])
+        outcomes = {experiment.id: outcome for experiment, outcome in analysis.experiments}
+        shared = outcomes[self.first.id]["comparison"]["shared"]["rpm"]
+        self.assertEqual((round(shared["low"]), round(shared["high"]), shared["runs"]), (3000, 5000, 2))
+        own = outcomes[self.first.id]["comparison"]["headlines"]["rpm"]["words"]
+        self.assertTrue(own.startswith("At equal speed (3,000 to 6,500 RPM, 8 points): "), own)
+        self.assertTrue(shared["headline"]["words"].startswith("At equal speed (3,000 to 5,000 RPM, 5 points): "))
+        section = analyze.comparison_markdown(analysis.experiments[0][0], outcomes[self.first.id],
+                                              analysis.experiments[2][0])
+        self.assertIn("- Over the range of speed the 2 runs against this base share, each end widened by 1 %, so that "
+                      "their headlines read alike. At equal speed (3,000 to 5,000 RPM, 5 points): ", section)
+        self.assertNotIn("6,500 RPM, 8 points", section.split("Every verdict")[0])
+        # The table of every verdict keeps the run's own range, and says so.
+        self.assertIn("along this run's own range, not the range the runs against the base share", section)
+        # Where the runs share no range, the run's own headline, said so, not a line without one.
+        alone = copy.deepcopy(outcomes[self.first.id])
+        alone["comparison"]["shared"]["rpm"] = {"low": None, "high": None, "runs": 2, "headline": None}
+        section = analyze.comparison_markdown(analysis.experiments[0][0], alone, analysis.experiments[2][0])
+        self.assertIn(f"- The 2 runs against this base share no range of speed, so this run's headline at equal speed "
+                      f"is over its own range alone, not set beside theirs. {own}", section)
+        # The verdict judged again over the range: the deltas within it alone.
+        rows = [row for row in outcomes[self.first.id]["comparison"]["rows"]
+                if (row["axis"], row["quantity"], row["position"]) == ("rpm", "a_weighted_db", "mean")
+                and 3000 - 1 <= row["x"] <= 5000 + 1]
+        verdict = analyze.verdict_of(analyze.restricted_comparison(outcomes[self.first.id]["comparison"], "rpm",
+                                                                   shared["low"], shared["high"]),
+                                     "rpm", "a_weighted_db", "mean")
+        self.assertAlmostEqual(verdict["mean_delta"], sum(row["delta"] for row in rows) / len(rows), delta=1e-12)
+        # A point within 1 % beyond an end counts in, as one target measured by two runs lands a few RPM
+        # apart; one further out does not.
+        comparison = outcomes[self.first.id]["comparison"]
+        for high, points in ((4960.0, 5), (4940.0, 4)):
+            narrowed = analyze.restricted_comparison(comparison, "rpm", shared["low"], high)
+            self.assertEqual(analyze.verdict_of(narrowed, "rpm", "a_weighted_db", "mean")["points"], points, high)
+        # A base with one run: no shared range.
+        alone = analyze.analyze([self.first.folder, self.base.folder])
+        self.assertNotIn("shared", alone.experiments[0][1]["comparison"])
+
+    def test_the_vibration(self):
+        # Each axis's RMS against speed and thrust, the share of each dwell's samples at the rail
+        # worked here from its file, ≥ before a clipped value, and its section.
+        first = self.experiment(self.first)
+        dwell = [row for row in first.rows if row.kind == "dwell" and (row.sweep, row.leg, row.index) == (1, "up", 5)][0]
+        samples = fake_experiment_samples_of(self.first.folder, "vibration/sweep1_up_05.wav")
+        rail = int(numpy.sum((samples[:, 1] <= -32_767) | (samples[:, 1] >= 32_767)))
+        self.assertGreater(rail, 0)
+        self.assertEqual((dwell.derived["vibration_y_rail"], dwell.derived["vibration_x_rail"]), (rail, 0))
+        self.assertEqual(dwell.derived["vibration_samples"], len(samples))
+        share = 100.0 * rail / len(samples)
+        self.assertEqual(analyze.rail_shares(first, dwell), {"y": share})
+        section = section_of(section_of(self.report, f"## `{self.first.id}`"), "### Vibration")
+        self.assertIn(f"{share:.1f} % of its samples at the rail, so at least that", section)
+        self.assertIn("1 dwell of 9 reached the rail: `sweep 1, up leg, point 5 (7000 RPM)`.", section)
+        _, _, rows = table_after(section, "<summary>The vibration of each dwell: 9 rows</summary>")
+        clipped = [row for row in rows if row[0] == "`sweep 1, up leg, point 5 (7000 RPM)`"][0]
+        y_mg = analyze.chart_value(dwell, "vibration_y_mg", first)
+        self.assertEqual(clipped[3:7], [f"{analyze.chart_value(dwell, 'vibration_x_mg', first):,.0f}",
+                                        f"≥ {y_mg:,.0f}", f"{analyze.chart_value(dwell, 'vibration_z_mg', first):,.0f}",
+                                        f"y {share:.1f}"])
+        kinds = [re.sub(r"^charts/.*_[0-9]{2,}_", "", link) for link in image_links(section)]
+        self.assertEqual(kinds, ["vibration_against_speed.svg", "vibration_against_thrust.svg"])
+        self.assertIn("No dwell reached the rail.", section_of(section_of(self.report, f"## `{self.second.id}`"),
+                                                               "### Vibration"))
+        # A down leg shaking past twice its up leg is said, once, as a banner.
+        self.assertEqual(analyze.down_leg_shakes(first), [])
+        self.assertEqual(analyze.share_words(0.016), "0.02")
+        self.assertEqual(analyze.share_words(0.004), "< 0.01")
+
+    def test_a_propeller_as_the_base(self):
+        # Two propellers against the first: at equal speed and at equal thrust, each run's power at the
+        # base's thrusts interpolated along its own, never extrapolated; the column "At equal thrust"
+        # filled; no propeller's own g/W.
+        folder = os.path.join(self.folder, "propeller_base")
+        stronger = fake_experiment.make_experiment(folder, a_later_propeller(
+            self.setup, "q10a", 3, kind="propeller", base=self.first.id, thrust_scale=1.2, power_scale=0.9,
+            vibration=False))
+        weaker = fake_experiment.make_experiment(folder, a_later_propeller(
+            self.setup, "q11b", 4, kind="propeller", base=self.first.id, thrust_scale=0.8, vibration=False))
+        out = os.path.join(folder, "report")
+        # The motor alone among the inputs, --base naming the first propeller: never set against it.
+        status, _ = run_main([stronger.folder, weaker.folder, self.first.folder, self.base.folder, "--base",
+                              self.first.id, "--out", out])
+        self.assertEqual(status, analyze.EXIT_PASSED)
+        report = report_of(out)
+        header, _, rows = table_after(report, "## Experiments")
+        self.assertEqual(header[-1], "At equal thrust")
+        self.assertRegex(rows[0][-1], r"^[+-]?[0-9.]+ dB\(A\), -[0-9.]+ % W$")
+        bases = {held_text(re.fullmatch(r"\[(.+)\]\(#.+\)", row[0]).group(1), in_table=True): row[-2] for row in rows}
+        self.assertEqual(bases[self.base.id], "")
+        self.assertIn(f"- **Base:** none: the motor alone is not set against the propeller given with `--base`, "
+                      f"`{self.first.id}`, as it makes no thrust to compare", section_of(report, f"## `{self.base.id}`"))
+        analysis = analyze.analyze([stronger.folder, self.first.folder, self.base.folder], base=self.first.id)
+        by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+        self.assertIsNone(by_id[self.base.id].base_experiment)
+        self.assertIs(by_id[stronger.id].base_experiment, by_id[self.first.id])
+        section = section_of(report, "## Every run against the base")
+        # The two propellers alone are the runs; the motor alone named as left out.
+        self.assertIn("The motor alone, `the motor alone (base01)`, is not set against this propeller", section)
+        header, _, _ = table_after(section, "**Δ electrical power at the base's speeds (W).** Each run's electrical "
+                                            "power less the base's, the base's own beside it.")
+        self.assertEqual(len(header), 6)
+        kinds = [re.sub(r"^charts/together_[0-9]{2,}_", "", link) for link in image_links(section)]
+        self.assertIn("delta_power_at_equal_thrust.svg", kinds)
+        self.assertIn("delta_grams_per_watt_against_speed.svg", kinds)
+        self.assertNotIn("propeller_grams_per_watt.svg", kinds)
+        title = "**Δ electrical power at the base's thrusts (%).**"
+        header, _, rows = table_after(section, f"{title} Each run's electrical power at equal thrust against the "
+                                               "base's, in %, with the range both runs' zeros allow, the base's thrust "
+                                               "and the run's own each moved to the ends of theirs; the base's column "
+                                               "its own, in W.")
+        analysis = analyze.analyze([stronger.folder, weaker.folder, self.first.folder])
+        by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+        base = by_id[self.first.id]
+        run = by_id[weaker.id]
+        # The base's own thrust and power at each of its points, by target: the row's thrust is printed
+        # to a tenth, the arithmetic takes it whole.
+        base_points = {target: (x, value) for target, x, value, _, _ in
+                       analyze.settled_along(base, "thrust_g", analyze.load_of(base, "power_w"))}
+        base_power = {target: value for target, (_, value) in base_points.items()}
+        run_points = sorted(analyze.settled_along(run, "thrust_g", analyze.load_of(run, "power_w")))
+        thrusts = [x for _, x, _, _, _ in run_points]
+        checked = 0
+        for row in rows:
+            x = base_points[float(row[0])][0]
+            cell_text = row[5]
+            if x < min(thrusts) or x > max(thrusts):
+                # Outside the run's thrusts: nothing extrapolated.
+                self.assertEqual(cell_text, "–", x)
+                continue
+            # The run walked by its targets, the one stretch holding x, worked here by hand.
+            for first, second in zip(run_points, run_points[1:]):
+                if first[1] <= x <= second[1]:
+                    value = first[2] + (x - first[1]) / (second[1] - first[1]) * (second[2] - first[2])
+                    break
+            expected = 100.0 * (value - base_power[float(row[0])]) / base_power[float(row[0])]
+            self.assertEqual(cell_text.split(" ")[0], f"{expected:+.1f}")
+            checked += 1
+        self.assertGreater(checked, 3)
+        self.assertTrue(any(row[5] == "–" for row in rows))
+        # No propeller's own g/W against a propeller: the first itself, against the motor alone by its
+        # own config.json, has it in its section.
+        for made in (stronger, weaker):
+            self.assertNotIn("Thrust ÷ Δ less idle", section_of(report, f"## `{made.id}`"))
+        self.assertNotIn("Thrust ÷ Δ less idle", section)
+
+    def test_a_speed_a_few_rpm_past_the_end(self):
+        # The third run's speeds sit 3 RPM past its targets: its top, 7,003 RPM, lies past the base's
+        # 7,000 by less than 1 %, the same target measured again, and is set against that point's own
+        # value -- in deltas.csv's numbers, the comparisons, the propeller's own g/W, a delta drawn and
+        # the tables at the base's speeds -- where 1 % further out nothing is.
+        found = self.analysed(self.third, self.base)
+        third, base = found[self.third.id], found[self.base.id]
+        top = [x for target, x, _, _, _ in analyze.settled_along(third, "rpm", analyze.load_of(third, "rpm"))
+               if target == 7000.0][0]
+        self.assertAlmostEqual(top, 7003.0, delta=0.01)
+        base_thrusts = {target: value for target, _, value in analyze.settled_points(base, "thrust_g")}
+        entries = [entry for entry in analyze.base_deltas(third, base)
+                   if entry["target_rpm"] == 7000.0 and entry["quantity"] == "thrust_g"]
+        self.assertEqual([entry["note"] for entry in entries], [""])
+        self.assertEqual(entries[0]["base_value"], base_thrusts[7000.0])
+        analysis = analyze.analyze([self.third.folder, self.base.folder])
+        outcome = [outcome for experiment, outcome in analysis.experiments if experiment.id == self.third.id][0]
+        rows = [row for row in outcome["comparison"]["rows"] if row["axis"] == "rpm" and row["target_rpm"] == 7000.0
+                and row["quantity"] == "a_weighted_db" and row["position"] == analyze.MEAN_POSITION]
+        self.assertEqual(len(rows), 1)
+        self.assertIsNotNone(rows[0]["base_value"])
+        shares = {target: share for target, _, _, _, share in analyze.propeller_shares(third, base)}
+        self.assertIsNotNone(shares[7000.0])
+        base_power = {target: value for target, _, value, _, _ in
+                      analyze.settled_along(base, "rpm", analyze.load_of(base, "power_w"))}
+        transform = analyze.base_transform(base, "rpm", analyze.load_of(base, "power_w"), "delta")
+        self.assertEqual(transform(top, 10.0), 10.0 - base_power[7000.0])
+        self.assertIsNone(transform(7000.0 * 1.0101, 10.0))
+        # The run at the base's 3,000 RPM, 3 RPM below its own first point: that point's own value.
+        third_power = {target: value for target, _, value, _, _ in
+                       analyze.settled_along(third, "rpm", analyze.load_of(third, "power_w"))}
+        self.assertEqual(analyze.run_at(third, "rpm", analyze.load_of(third, "power_w"), 3000.0)[0], third_power[3000.0])
+        markdown = analyze.common_tables_markdown(base, [third], analyze.run_labels([third, base]), ["bottom"])
+        _, _, rows = table_after(markdown, "**Δ electrical power at the base's speeds (W).** Each run's electrical "
+                                           "power less the base's, the base's own beside it.")
+        cells = {row[0]: row[4] for row in rows}
+        self.assertEqual(cells["3000"], f"{third_power[3000.0] - base_power[3000.0]:+.2f} ↑")
+        # At the base's 7,000 RPM, between its own 6,503 and 7,003, within 1 % of the up leg's top: by hand.
+        speeds = {target: x for target, x, _, _, _ in analyze.settled_along(third, "rpm", analyze.load_of(third, "rpm"))}
+        value = third_power[6500.0] + (7000.0 - speeds[6500.0]) / (speeds[7000.0] - speeds[6500.0]) * (
+            third_power[7000.0] - third_power[6500.0])
+        self.assertEqual(cells["7000"], f"{value - base_power[7000.0]:+.2f} ↑")
+
+    def test_the_common_tables_worked_by_hand(self):
+        # At the base's 3,500 RPM the third run lies between its own 3,003 and 3,503 RPM points: each
+        # cell its value there, interpolated by hand, its thrust's range the two points' interpolated
+        # alike, the share over the delta of power less idle, the level less the base's, the largest
+        # axis's vibration, ≥ beside a dwell at the rail.
+        found = self.analysed(self.first, self.third, self.base)
+        first, third, base = found[self.first.id], found[self.third.id], found[self.base.id]
+        labels = analyze.run_labels([first, third, base])
+        markdown = analyze.common_tables_markdown(base, [first, third], labels, ["bottom"])
+
+        def by_target(experiment, value_of):
+            return {target: (x, value) for target, x, value, _, _ in analyze.settled_along(experiment, "rpm", value_of)}
+
+        def at(points, below, above, x):
+            # Linear between two points (x, value) by hand.
+            (x0, v0), (x1, v1) = points[below], points[above]
+            return v0 + (x - x0) / (x1 - x0) * (v1 - v0)
+
+        x = 3500.0
+        thrust = by_target(third, analyze.load_of(third, "thrust_g"))
+        self.assertAlmostEqual(thrust[3000.0][0], 3003.0, delta=0.01)
+        self.assertAlmostEqual(thrust[3500.0][0], 3503.0, delta=0.01)
+        value = at(thrust, 3000.0, 3500.0, x)
+        ranges = analyze.zero_ranges(third)
+        low = ranges[3000.0][0] + (x - thrust[3000.0][0]) / (thrust[3500.0][0] - thrust[3000.0][0]) * (
+            ranges[3500.0][0] - ranges[3000.0][0])
+        high = ranges[3000.0][1] + (x - thrust[3000.0][0]) / (thrust[3500.0][0] - thrust[3000.0][0]) * (
+            ranges[3500.0][1] - ranges[3000.0][1])
+        # The two points' ranges differ, so a range taken from one of them alone would read otherwise.
+        self.assertNotAlmostEqual(ranges[3000.0][1] - ranges[3000.0][0], ranges[3500.0][1] - ranges[3500.0][0],
+                                  delta=0.05)
+
+        def cell(title, words):
+            _, _, rows = table_after(markdown, f"**{title}.** {words}")
+            return {row[0]: row for row in rows}
+
+        rows = cell("Thrust at the base's speeds (g)", "Each run's thrust from the zero line, with the range its "
+                    "zeros allow where the zero moved by more than 0.1 g; the base's own beside it so.")
+        # Within 1 % of the 3,503 RPM point, on the down leg: its mark.
+        self.assertEqual(rows["3500"][5], analyze.ranged_cell(value, low, high, 2) + " ↓")
+        less_idle = by_target(third, analyze.load_of(third, "power_less_idle_w"))
+        base_less_idle = by_target(base, analyze.load_of(base, "power_less_idle_w"))
+        delta = at(less_idle, 3000.0, 3500.0, x) - base_less_idle[3500.0][1]
+        rows = cell("The propeller's own thrust per watt at the base's speeds (g/W)", "Each run's thrust over its power "
+                    "less idle less the base's, with the thrust's range by its zeros: the propeller's share of the "
+                    "power, with the drive's extra losses under its load; the base's column its power less idle, in W.")
+        self.assertEqual(rows["3500"][5], analyze.ranged_cell(value / delta, low / delta, high / delta, 2) + " ↓")
+        level = by_target(third, analyze.level_of("a_weighted_db", analyze.MEAN_POSITION, ["bottom"]))
+        base_level = by_target(base, analyze.level_of("a_weighted_db", analyze.MEAN_POSITION, ["bottom"]))
+        rows = cell("Δ A-weighted level at the base's speeds (dB)", "Each run's A-weighted level, the microphones' "
+                    "energy mean over the bottom microphone, less the base's; the base's column its own, in dB.")
+        self.assertEqual(rows["3500"][5], f"{at(level, 3000.0, 3500.0, x) - base_level[3500.0][1]:+.2f} ↓")
+
+        def largest(row):
+            return max(analyze.chart_value(row, f"vibration_{axis}_mg", third) for axis in ("x", "y", "z"))
+
+        means = {}
+        for row in third.rows:
+            if analyze.is_settled(row):
+                means.setdefault(row.target_rpm, []).append(largest(row))
+        rows = cell("The largest vibration at the base's speeds (mg)", "Each run's largest RMS of its three axes, ≥ "
+                    "where a dwell beside it reached the sensor's rail, a lower bound; the base's beside it so.")
+        shaking = {target: sum(values) / len(values) for target, values in means.items()}
+        shaken = at({target: (thrust[target][0], value) for target, value in shaking.items()}, 3000.0, 3500.0, x)
+        self.assertEqual(rows["3500"][5], f"{shaken:,.0f} ↓")
+        # Its 4,003 RPM dwell at the rail, its y axis the largest there: ≥ before it.
+        railed = [row for row in third.rows if analyze.is_settled(row) and row.target_rpm == 4000.0][0]
+        self.assertGreater(railed.derived["vibration_y_rail"], 0)
+        self.assertEqual(largest(railed), analyze.chart_value(railed, "vibration_y_mg", third))
+        shaken = at({target: (thrust[target][0], value) for target, value in shaking.items()}, 3500.0, 4000.0, 4000.0)
+        self.assertEqual(rows["4000"][5], f"≥ {shaken:,.0f} ↑")
+        self.assertEqual(rows["4000"][3], f"{by_target(base, analyze.largest_vibration(base))[4000.0][1]:,.0f}")
+        # A base at the rail: its column marked so, with its thousands separator.
+        markdown = analyze.common_tables_markdown(third, [first], labels, ["bottom"])
+        _, _, rows = table_after(markdown, "**The largest vibration at the base's speeds (mg).** Each run's largest RMS "
+                                           "of its three axes, ≥ where a dwell beside it reached the sensor's rail, a "
+                                           "lower bound; the base's beside it so.")
+        self.assertEqual({row[0]: row[3] for row in rows}["4000"], f"≥ {shaking[4000.0]:,.0f}")
+        self.assertGreaterEqual(shaking[4000.0], 1000.0)
+        # A row no run reaches is left out: a run that stops at 5,000 RPM, against the base's 7,000.
+        short = fake_experiment.make_experiment(os.path.join(self.folder, "short_common"), a_later_propeller(
+            self.setup, "s06d", 6, kind="propeller", base=self.base.id, top_rpm=5000, vibration=False))
+        short_run = analyze.analyze([short.folder]).experiments[0][0]
+        markdown = analyze.common_tables_markdown(base, [short_run], analyze.run_labels([short_run, base]), ["bottom"])
+        _, _, rows = table_after(markdown, "**Δ electrical power at the base's speeds (W).** Each run's electrical "
+                                           "power less the base's, the base's own beside it.")
+        self.assertEqual([row[0] for row in rows], ["3000", "3500", "4000", "4500", "5000"])
+
+    def test_each_run_at_equal_thrust(self):
+        # Against the motor alone, each propeller's own values at round thrusts every one reaches,
+        # each along its own points walked by target, worked here by hand for the first.
+        section = section_of(self.report, "## Every run against the base")
+        self.assertIn("**Nothing here is at equal thrust:** the motor alone makes none", section)
+        first, second = self.experiment(self.first), self.experiment(self.second)
+        lows, highs = [], []
+        for run in (first, second):
+            thrusts = [x for _, x, _, _, _ in analyze.settled_along(run, "thrust_g", analyze.load_of(run, "power_w"))]
+            lows.append(min(thrusts))
+            highs.append(max(thrusts))
+        ladder = analyze.thrust_ladder(max(lows), min(highs))
+        header, _, rows = table_after(section, "**Electrical power at equal thrust (W).**")
+        self.assertEqual(header, ["Thrust (g)", analyze.literal(self.names[self.first.id], in_table=True),
+                                  analyze.literal(self.names[self.second.id], in_table=True)])
+        self.assertEqual([float(row[0]) for row in rows], ladder)
+        walked = sorted(analyze.settled_along(first, "thrust_g", analyze.load_of(first, "power_w")))
+        for row in rows:
+            thrust = float(row[0])
+            for below, above in zip(walked, walked[1:]):
+                if min(below[1], above[1]) <= thrust <= max(below[1], above[1]):
+                    value = below[2] + (thrust - below[1]) / (above[1] - below[1]) * (above[2] - below[2])
+                    break
+            self.assertEqual(row[1].split(" ")[0], f"{value:.2f}")
+        _, _, rows = table_after(section, "**g/W less idle at equal thrust.**")
+        walked = sorted(analyze.settled_along(first, "thrust_g", analyze.load_of(first, "power_less_idle_w")))
+        thrust = float(rows[0][0])
+        for below, above in zip(walked, walked[1:]):
+            if min(below[1], above[1]) <= thrust <= max(below[1], above[1]):
+                value = below[2] + (thrust - below[1]) / (above[1] - below[1]) * (above[2] - below[2])
+                break
+        self.assertEqual(rows[0][1].split(" ")[0], f"{thrust / value:.2f}")
+        # Round thrusts: the multiples of the smallest step that gives at most eight.
+        self.assertEqual(analyze.thrust_ladder(7.45, 14.49), [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0])
+        self.assertEqual(analyze.thrust_ladder(2.0, 30.0), [5.0, 10.0, 15.0, 20.0, 25.0, 30.0])
+        self.assertEqual(analyze.thrust_ladder(5.0, 4.0), [])
+
+    def test_the_run_line_s_throttle(self):
+        # The throttle over a dwell that did not settle, from telemetry.csv by hand: a copy whose
+        # throttle steps from 650 to 700 halfway through the dwell's window, across the ceiling.
+        copied = os.path.join(self.folder, "throttle_copy")
+        shutil.copytree(self.first.folder, copied)
+        _, points = csv_rows(copied, "points.csv")
+        window = [row for row in points if row["kind"] == "dwell" and row["leg"] == "up" and row["index"] == "5"][0]
+        start, end = int(window["start_us"]), int(window["end_us"])
+        middle = (start + end) // 2
+        kept = []
+
+        def step(rows):
+            header = rows[0]
+            time_column, throttle_column = header.index("time_us"), header.index("throttle")
+            for row in rows[1:]:
+                time_us = int(row[time_column])
+                if start <= time_us <= end and row[throttle_column] != "":
+                    row[throttle_column] = "600" if time_us < middle else "700"
+                    kept.append(float(row[throttle_column]))
+            return rows
+
+        rewrite_rows(os.path.join(copied, "telemetry.csv"), step)
+        experiment = analyze.analyze([copied]).experiments[0][0]
+        summary = analyze.run_summary(experiment)
+        entry = summary["not_settled"][0]
+        self.assertAlmostEqual(entry["throttle"], sum(kept) / len(kept), delta=1e-9)
+        self.assertEqual(entry["throttle_greatest"], 700.0)
+        row = [row for row in experiment.rows if row.label == entry["label"]][0]
+        supply = analyze.chart_value(row, "supply_v", experiment)
+        self.assertAlmostEqual(entry["motor_v"], sum(kept) / len(kept) / 1999 * supply, delta=1e-9)
+        words = analyze.run_summary_words(experiment, summary)
+        ceiling = summary["throttle_ceiling"]
+        self.assertTrue(sum(kept) / len(kept) < ceiling < 700)
+        self.assertIn(f"the throttle over it {sum(kept) / len(kept):,.0f} on average and 700 at most (a mean below the "
+                      "ceiling where the throttle reached it for part of the window; a greatest above it where the "
+                      "ceiling rose as the loaded supply sagged), about "
+                      f"{sum(kept) / len(kept) / 1999 * supply:.1f} V to the motor on average", words)
+
+    def test_the_down_leg_banner(self):
+        # A down leg shaking past twice its up leg at the same speed, said as a banner; where a dwell
+        # there or beside it reached the rail, the ratio of two lower bounds not decided.
+        experiment = analyze.analyze([self.second.folder]).experiments[0][0]
+        for row in experiment.rows:
+            if row.kind == "dwell" and row.leg == "down":
+                for axis in ("x", "y", "z"):
+                    row.recomputed[f"vibration_{axis}_mg"] = 3.0 * analyze.chart_value(row, f"vibration_{axis}_mg",
+                                                                                         experiment)
+        shakes = analyze.down_leg_shakes(experiment)
+        value_of = analyze.largest_vibration(experiment)
+        up = analyze.settled_along(experiment, "rpm", value_of, "up")
+        down = analyze.settled_along(experiment, "rpm", value_of, "down")
+        expected = []
+        for _, speed, value, _, _ in down:
+            up_value = analyze.interpolation(up, speed)[0]
+            if up_value is not None and value > 2.0 * up_value:
+                expected.append((speed, value, up_value, True))
+        self.assertTrue(expected)
+        self.assertEqual(shakes, expected)
+        markdown = analyze.vibration_markdown(experiment, None, analyze.Charts(), {})
+        speeds = analyze.joined_words([f"{speed:,.0f}" for speed, _, _, _ in expected])
+        self.assertIn(f"> **The down leg shakes harder:** at {speeds} RPM its largest RMS", markdown)
+        # One down dwell at the rail: its speed left out of the banner, said undecided.
+        railed = [row for row in experiment.rows if row.kind == "dwell" and row.leg == "down"
+                  and analyze.is_settled(row)][0]
+        railed.derived["vibration_y_rail"] = 10
+        shakes = analyze.down_leg_shakes(experiment)
+        speed = analyze.chart_value(railed, "rpm", experiment)
+        self.assertEqual([found[3] for found in shakes if abs(found[0] - speed) < 1.0], [False])
+        markdown = analyze.vibration_markdown(experiment, None, analyze.Charts(), {})
+        self.assertIn(f"At {speed:,.0f} RPM the down leg reads past twice the up leg's too, but a dwell there or beside "
+                      "it reached the rail, so the ratio of two lower bounds is not decided.", markdown)
+        decided = analyze.joined_words([f"{found[0]:,.0f}" for found in shakes if found[3]])
+        self.assertIn(f"> **The down leg shakes harder:** at {decided} RPM its largest RMS", markdown)
+
+    def test_the_masses_set_apart(self):
+        # The declared mass and the weighing set apart only past 1 g and 20 %: 1.2 g declared and
+        # 1.7 g weighed are not, 6 g and 12.995 g are.
+        # A shallow copy with its own config.json, so that the class's experiment stays as it is.
+        experiment = copy.copy(self.experiment(self.first))
+        experiment.config = copy.deepcopy(experiment.config)
+        experiment.config["propeller"]["mass_g"] = 1.2
+        experiment.config["propeller"]["weighed_mass_g"] = 1.7
+        self.assertEqual(analyze.weighed_cell(experiment), "1.7")
+        experiment.config["propeller"]["mass_g"] = 6
+        experiment.config["propeller"]["weighed_mass_g"] = 12.995
+        self.assertEqual(analyze.weighed_cell(experiment), "12.995, 7.0 g over the declared")
+        experiment.config["propeller"]["weighed_mass_g"] = 4.5
+        self.assertEqual(analyze.weighed_cell(experiment), "4.5, 1.5 g under the declared")
+
+    def test_the_charts_against_the_base(self):
+        # Against speed, the x axis the runs' span and a twentieth either side, the base clipped to
+        # it at the chart's edge; the vibration on a logarithmic scale.
+        self.assertEqual(analyze.clipped_line([(1000.0, 1.0), (3000.0, 3.0), (9000.0, 9.0)], 2000.0, 5000.0),
+                         [(2000.0, 2.0), (3000.0, 3.0), (5000.0, 5.0)])
+        run = {"up": [(3000.0, 100.0), (5000.0, 400.0)], "down": [], "unsettled": [(5500.0, 900.0)], "bounds": []}
+        base = {"up": [(2000.0, 50.0), (10000.0, 60.0), (20000.0, 80.0)], "down": [], "unsettled": [], "bounds": []}
+        figures, _ = kept_figures(self, analyze.against_base_chart, [(None, [("a run", analyze.SERIES[0], run)],
+                                                                     ("the base", base))],
+                                  "Speed (RPM)", "Vibration RMS (mg)", analyze.SVG, False, None, True, True)
+        axes = figures[0].axes[0]
+        low, high = axes.get_xlim()
+        self.assertAlmostEqual(low, 3000.0 - 125.0, delta=1e-6)
+        self.assertAlmostEqual(high, 5500.0 + 125.0, delta=1e-6)
+        self.assertEqual(axes.get_yscale(), "log")
+        grey = [line for line in axes.lines if line.get_color() == analyze.MUTED_INK]
+        self.assertEqual(max(grey[0].get_xdata()), high)
+        # In the report: the composite's vibration on a logarithmic scale, the delta's linear; the
+        # experiments together's vibration against thrust, every propeller's.
+        figures, _ = kept_figures(self, analyze.against_base_markdown, self.analysis, analyze.Charts(), self.names)
+        self.assertEqual([axes.get_yscale() for axes in figures[3].axes], ["log"] * 3)
+        self.assertEqual([axes.get_yscale() for axes in figures[9].axes], ["linear"] * 3)
+        together = section_of(self.report, "## The experiments together")
+        self.assertIn("charts/together_", together)
+        self.assertTrue(any(link.endswith("_vibration_against_thrust.svg") for link in image_links(together)))
+        figures, markdown = kept_figures(self, analyze.together_vibration_markdown, self.analysis, analyze.Charts())
+        self.assertTrue(markdown.startswith("**The vibration against thrust.** 2 propellers"))
+        self.assertEqual([axes.get_title() for axes in figures[0].axes], ["x", "y", "z"])
+        self.assertEqual(figures[0].axes[0].get_yscale(), "log")
+
+    def test_each_section_and_caption_names_its_run(self):
+        # The run's label first under its heading; the base named so in a run's captions and in its
+        # vibration's legends, as the table of the runs names it: with its supply, as the report's
+        # runs' differ, although the first run's and the base's are the same.
+        section = section_of(self.report, f"## `{self.first.id}`")
+        self.assertIn(f"\n**Run:** {analyze.literal(self.names[self.first.id])}, as the legends and tables name it.\n",
+                      section)
+        self.assertEqual(self.names[self.base.id], "the motor alone, 9.0 V (base01)")
+        named = f"The base, {analyze.literal(self.names[self.base.id])} ({analyze.literal(self.base.id)}), "
+        self.assertIn(named + "as a thin grey line", section_of(section, "### Against speed"))
+        self.assertIn(named + "at each settled point's mean speed", section_of(section, "### Against the base"))
+        self.assertIn(named + "as a thin grey line", section_of(section, "### Vibration"))
+        (content,) = [content for name, content in chart_files(self.out).items()
+                      if name.startswith(self.first.id) and name.endswith("_vibration_against_speed.svg")]
+        texts = [element.text for element in ElementTree.fromstring(content.encode("utf-8")).iter(
+            "{http://www.w3.org/2000/svg}text")]
+        self.assertIn(self.names[self.first.id], texts)
+        self.assertIn(self.names[self.base.id] + ", the base", texts)
+        # The base named by the map given; its id not given again where its label ends in it, as
+        # two runs that would read alike are named; without a map, by its own label.
+        base = self.experiment(self.base)
+        alike = f"the motor alone (base01), {base.id}"
+        self.assertEqual(analyze.base_name_words(base, {base.id: alike}), analyze.literal(alike))
+        self.assertEqual(analyze.base_name_words(base, self.names),
+                         f"{analyze.literal(self.names[base.id])} ({analyze.literal(base.id)})")
+        self.assertEqual(analyze.base_name_words(base),
+                         f"{analyze.literal('the motor alone (base01)')} ({analyze.literal(base.id)})")
+
+    def test_a_base_whose_zero_moved(self):
+        # The third run, its zero moving, as the base of the first: its own thrust given with its
+        # range, and the first's delta taking it -- the first's least less the base's greatest.
+        found = self.analysed(self.first, self.third, self.base)
+        first, third, base = found[self.first.id], found[self.third.id], found[self.base.id]
+        labels = analyze.run_labels([first, second_run(self), third, base])
+        ranges = analyze.zero_ranges(third)
+        thrusts = {target: value for target, _, value in analyze.settled_points(third, "thrust_g")}
+        markdown = analyze.common_tables_markdown(third, [first, second_run(self)], labels, ["bottom"])
+        _, _, rows = table_after(markdown, "**Thrust at the base's speeds (g).** Each run's thrust from the zero line, "
+                                           "with the range its zeros allow where the zero moved by more than 0.1 g; the "
+                                           "base's own beside it so.")
+        cells = {row[0]: row[3] for row in rows}
+        self.assertEqual(cells["4000"], analyze.ranged_cell(thrusts[4000.0], *ranges[4000.0], 2))
+        markdown = analyze.deltas_markdown(first, third)
+        header, _, rows = table_after(markdown, "### Against the base")
+        row = [row for row in rows if row[0] == "4000"][0]
+        own = {target: value for target, _, value in analyze.settled_points(first, "thrust_g")}[4000.0]
+        speed = float(row[1].replace(",", ""))
+        base_value = analyze.interpolated(analyze.settled_points(third, "thrust_g"), speed)
+        low, high = analyze.zero_range_at(third, "thrust_g", speed)
+        self.assertEqual(row[header.index("Base (g)")], analyze.ranged_cell(base_value, low, high, 2))
+        self.assertEqual(row[header.index("Δ thrust (g)")], analyze.ranged_cell(own - base_value, own - high, own - low, 2))
+        corners = [100.0 * (own - each) / each for each in (low, high)]
+        self.assertEqual(row[header.index("Δ thrust (%)")],
+                         analyze.ranged_cell(100.0 * (own - base_value) / base_value, min(corners), max(corners), 1))
+        # The base named among those whose zero moved.
+        self.assertIn(" and the base, `u12c, 100 mm, 9.0 V`: the tables give each such thrust",
+                      analyze.against_base_group_markdown(third, [first, second_run(self)], labels, analyze.Charts()))
+        # The first's g/W against the base's in %, the base's own moved with its thrust, by hand: each
+        # dwell's g/W times its least and its greatest thrust over its thrust, the mean of each.
+        lows, highs = [], []
+        for row in third.rows:
+            if analyze.is_settled(row) and row.target_rpm == 4000.0:
+                grams, thrust = row.derived["grams_per_watt"], analyze.chart_value(row, "thrust_g", third)
+                ends = analyze.dwell_zero_range(row)
+                lows.append(min(grams * ends[0] / thrust, grams * ends[1] / thrust))
+                highs.append(max(grams * ends[0] / thrust, grams * ends[1] / thrust))
+        base_low, base_high = sum(lows) / len(lows), sum(highs) / len(highs)
+        base_grams = {target: (x, value) for target, x, value, _, _ in
+                      analyze.settled_along(third, "rpm", analyze.load_of(third, "grams_per_watt"))}
+        own = {target: (x, value) for target, x, value, _, _ in
+               analyze.settled_along(first, "rpm", analyze.load_of(first, "grams_per_watt"))}
+        x = base_grams[4000.0][0]
+        value = own[4000.0][1] + (x - own[4000.0][0]) / (own[4500.0][0] - own[4000.0][0]) * (own[4500.0][1] - own[4000.0][1])
+        percent = 100.0 * (value - base_grams[4000.0][1]) / base_grams[4000.0][1]
+        corners = [100.0 * (value - each) / each for each in (base_low, base_high)]
+        markdown = analyze.common_tables_markdown(third, [first, base], labels, ["bottom"])
+        _, _, rows = table_after(markdown, "**Δ g/W less idle at the base's speeds (%).** Each run's thrust per watt "
+                                           "less idle against the base's, in %, with the range both runs' zeros allow; "
+                                           "the base's column its own, in g/W.")
+        self.assertEqual({row[0]: row[4] for row in rows}["4000"],
+                         analyze.ranged_cell(percent, min(corners), max(corners), 1, signed=True) + " ↑")
+        # A baseline's g/W, the cell's noise, set against a propeller's: a dash, never -100 %.
+        _, _, rows = table_after(markdown, "**Δ g/W less idle at the base's speeds (%).** Each run's thrust per watt "
+                                           "less idle against the base's, in %, with the range both runs' zeros allow; "
+                                           "the base's column its own, in g/W.")
+        self.assertTrue(rows and all(row[4] != "–" and row[5] == "–" for row in rows))
+
+    def test_the_motor_alone_never_against_a_propeller(self):
+        # Whatever names the base, a baseline is no run of a propeller base's section.
+        found = self.analysed(self.first, self.third, self.base)
+        first, third, base = (copy.copy(found[made.id]) for made in (self.first, self.third, self.base))
+        for experiment in (first, base):
+            experiment.base = self.third.id
+        third.base = None
+        analysis = SimpleNamespace(experiments=[(first, {}), (third, {}), (base, {})])
+        self.assertEqual(analyze.against_base_groups(analysis), [])
+        second = copy.copy(found[self.first.id])
+        second.id = "again"
+        second.base = self.third.id
+        analysis = SimpleNamespace(experiments=[(first, {}), (second, {}), (third, {}), (base, {})])
+        self.assertEqual([(base_experiment.id, [run.id for run in runs])
+                          for base_experiment, runs in analyze.against_base_groups(analysis)],
+                         [(self.third.id, [self.first.id, "again"])])
+
+    def test_a_value_at_an_uncertain_thrust(self):
+        # The run's value at a thrust, its points moved to each end of what its zeros allow and the
+        # thrust to each end of its own, worked by hand: a run whose zero held moves only with x.
+        found = self.analysed(self.first, self.third, self.base)
+        first, third = found[self.first.id], found[self.third.id]
+
+        def walked_at(points, x):
+            for below, above in zip(points, points[1:]):
+                if min(below[1], above[1]) <= x <= max(below[1], above[1]):
+                    return below[2] + (x - below[1]) / (above[1] - below[1]) * (above[2] - below[2])
+            return None
+
+        points = sorted(analyze.settled_along(first, "thrust_g", analyze.load_of(first, "power_w")))
+        low, high = analyze.along_thrust_range(first, analyze.load_of(first, "power_w"), (8.0, 9.0))
+        self.assertAlmostEqual(low, walked_at(points, 8.0), delta=1e-9)
+        self.assertAlmostEqual(high, walked_at(points, 9.0), delta=1e-9)
+        self.assertIsNone(analyze.along_thrust_range(first, analyze.load_of(first, "power_w"), (8.0, 8.0)))
+        points = sorted(analyze.settled_along(third, "thrust_g", analyze.load_of(third, "power_w")))
+        ranges = analyze.zero_ranges(third)
+        moved = [[(point[0], ranges[point[0]][end]) + tuple(point[2:]) for point in points] for end in (0, 1)]
+        values = [walked_at(curve, 10.0) for curve in moved]
+        low, high = analyze.along_thrust_range(third, analyze.load_of(third, "power_w"), (10.0, 10.0))
+        self.assertAlmostEqual(low, min(values), delta=1e-9)
+        self.assertAlmostEqual(high, max(values), delta=1e-9)
+
+    def test_older_folders_as_they_were(self):
+        # A folder without health.csv, without vibration, without the room sensors' columns, a
+        # baseline alone, one experiment alone: no problem, no section of every run against a base,
+        # and the table of the runs.
+        older = fake_experiment.make_experiment(os.path.join(self.folder, "older"), quiet_setup(
+            health=False, sensor_columns=False))
+        for number, inputs in enumerate(([older.folder], [self.base.folder], [self.second.folder])):
+            out = os.path.join(self.folder, f"older_report_{number}")
+            status, _ = run_main([*inputs, "--out", out])
+            self.assertEqual(status, analyze.EXIT_PASSED, inputs)
+            report = report_of(out)
+            self.assertIn("\n## The runs\n", report)
+            self.assertNotIn("## Every run against the base", report)
+            self.assertNotIn("At equal thrust", table_after(report, "## Experiments")[0])
+            if number == 0:
+                # No vibration sensor: its section the one sentence, no table, no chart, and nothing
+                # said of its rail.
+                section = section_of(report, "### Vibration")
+                self.assertEqual(section.strip(), f"### Vibration\n\n{vibration.NO_LEVEL_WORDS}")
+                self.assertNotIn("rail", section)
+
+    def test_the_fake_s_new_fields_change_only_what_they_say(self):
+        # Each off by default; each changing its own file alone: the declared mass config.json, the
+        # notes and the warnings events.csv, the supply config.json and the INA226's numbers.
+        plain = fake_experiment.make_experiment(os.path.join(self.folder, "plain"), quiet_setup())
+        setup = fake_experiment.Setup()
+        self.assertEqual((setup.supply_v, setup.mass_g, setup.notes, setup.check_warnings, setup.vibration_rail,
+                          setup.speed_offset_rpm), (None, None, (), (), (), 0))
+        # A speed offset: each dwell's measured speed its target and 3 RPM, the board's numbers agreeing.
+        _, points = csv_rows(self.third.folder, "points.csv")
+        dwells = [row for row in points if row["kind"] == "dwell"]
+        self.assertTrue(dwells)
+        for row in dwells:
+            self.assertAlmostEqual(float(row["rpm"]), float(row["target_rpm"]) + 3.0, delta=0.01)
+        self.assertEqual(self.analysed(self.third, self.base) and analyze.analyze([self.third.folder]).experiments[0][1][
+            "verdict"], "passed")
+        for name, changes, files in (("mass", {"mass_g": 3.0}, {"config.json"}),
+                                     ("notes", {"notes": ("a%20note",), "check_warnings": (("x", "y"),)},
+                                      {"events.csv"})):
+            made = fake_experiment.make_experiment(os.path.join(self.folder, name), quiet_setup(**changes))
+            differing = {each for each in plain.files
+                         if read_text_or_bytes(plain.folder, each) != read_text_or_bytes(made.folder, each)}
+            self.assertEqual(differing, files, name)
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "supply"), quiet_setup(supply_v=15.0))
+        with open(os.path.join(made.folder, "config.json"), encoding="utf-8") as file:
+            self.assertEqual(json.load(file)["supply"], {"voltage_mv": 14986, "setting_v": 15, "start_mv": 14986,
+                                                         "end_mv": 14979})
+        self.assertAlmostEqual(made.means[SECOND_POINT]["supply_v"] - plain.means[SECOND_POINT]["supply_v"], 6.0,
+                               delta=0.002)
+        self.assertEqual(analyze.analyze([made.folder]).experiments[0][1]["verdict"], "passed")
+
+
+def read_text_or_bytes(folder, name):
+    """A file's bytes, for the fake's tests that compare two folders' files."""
+    with open(os.path.join(folder, name), "rb") as file:
+        return file.read()
 
 
 if __name__ == "__main__":

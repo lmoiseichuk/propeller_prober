@@ -21,7 +21,8 @@ Every loose file is grouped by the record id its name holds ([`record_of`]). The
   ([`strongest_peaks`]), the comb of lines 9.77 Hz apart that the access point's beacons make
   ([`comb_lines`]) and the display's lines ([`display_lines`]);
 - **the vibration sensor's files** judged against bring-up's ranges, in the axes the board wrote
-  them, the stand's: never turned again ([`vibration_rows`]);
+  them, the stand's: never turned again ([`vibration_rows`]); a sample at the rail is one at either
+  end as the file holds it, an experiment's dwell's and a loose file's alike ([`at_rail`]);
 - **the pole count** from the blade-passing tone ([`pole_count`]);
 - **the swap test**, the microphones' offsets in the board's sign ([`swap_test`]);
 - **the tap test**, the stand's modes, their damping, the cell's stiffness and the holder's sway in
@@ -153,8 +154,9 @@ VERTICAL_SEARCH_SHARES = (0.5, 1.5)
 #: ±0.2 g of 0, in the axes the board wrote, the stand's (protocol.md, `stand.vibration_axes`).
 GRAVITY_G = {"x": 0.0, "y": 0.0, "z": 1.0}
 GRAVITY_REACH_G = 0.2
-#: **A sample at full scale**, ±16 g, the int16's ends: the tap too hard, its ring a bound.
-FULL_SCALE_COUNTS = (-32_768, 32_767)
+#: **A sample at full scale**, ±16 g: at or beyond this many counts either way, the int16's ends and
+#: −32,767 too, as a file holds them ([`at_rail`]). In a tap, the tap too hard, its ring a bound.
+FULL_SCALE_COUNTS = 32_767
 
 # --- the pole count (doc/bringup.md, "The pole count") ----------------------------------------------
 
@@ -681,6 +683,27 @@ def sound_file(counts, rate_hz, nominal_db):
     peaks = standing_peaks(spectrum)
     return {"spectrum": spectrum, "standing": peaks, "peaks": strongest_peaks(peaks, spectrum["band_hz"]),
             "comb": comb_lines(peaks), "display": display_lines(spectrum)}
+
+
+# --- the vibration sensor's rail ---------------------------------------------------------------------
+
+
+def at_rail(values):
+    """**Which of a vibration file's samples sit at the sensor's rail**, ±16 g, where the chip clipped
+    them ([`FULL_SCALE_COUNTS`]): an array of counts, one axis's or several, tested element by element,
+    True at −32,768, −32,767 and 32,767. A dwell's file and a loose one alike.
+
+    **The ends as the file holds them**: the board writes every vibration file in the stand's axes,
+    turning round an axis that `stand.vibration_axes` marks `-` (crates/experiment/src/axes.rs): the
+    chip's 32,767 there becomes −32,767, and its −32,768, which would not fit, 32,767. So −32,767 is
+    the rail too, and the test counts every sample the board's own `vibration_full_scale` test, on
+    the chip's axes, takes for one at the rail, whichever way round the axis is. On an axis the
+    chip's own way round, −32,767 is one count, half a mg, inside the rail, and counted with it: a
+    sample that close to full scale the chip all but clipped."""
+    values = numpy.asarray(values)
+    # The two ends one comparison each, joined by `|`, numpy's element-wise or of two boolean
+    # arrays; never `abs`, which turns an int16's −32,768 into itself.
+    return (values <= -FULL_SCALE_COUNTS) | (values >= FULL_SCALE_COUNTS)
 
 
 # --- the tap test, file by file ----------------------------------------------------------------------

@@ -299,6 +299,9 @@ Markdown viewer. Both link the charts in charts/, so the folder stays together.
   and thrust, and for a propeller its ratio to the average loading, the ring of the disc the mouth
   samples, and what the wake cannot tell; the air, its density and the room's pressure, temperature
   and humidity, and the diameter the ratio rests on are among the experiment's facts.
+- **Vibration**, after the wake: each axis against speed and thrust, the base's beside it, and each
+  dwell against the run's own ceiling and watch, with what reached the sensor's ±16 g. A banner
+  that the down leg shakes harder says to inspect the print and its seat before the next run.
 - **The room's sensors**, at the head of *The room's air*: from firmware 0.5 on, each of the three
   room sensors made the room's by the board with its own offset from config.json, beside the room's,
   and how many windows had the room's temperature from the BMP280 because the SHT45 gave nothing. A
@@ -312,7 +315,7 @@ Markdown viewer. Both link the charts in charts/, so the folder stays together.
 
 Distrust what the report flags: numbers not trusted, a room that changed, a base absent, a
 propeller's wake that reads zero throughout (the probe lifted out of the wake), a wake marked ≥
-(past the sensor's range).
+(past the sensor's range), a vibration marked ≥ (at the sensor's rail) or near the ceiling.
 A dry run's speeds are simulated, and it is never compared. What each table and chart holds is
 [analysis.md](analysis.md#the-analyzer)'s.
 

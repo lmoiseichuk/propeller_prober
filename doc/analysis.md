@@ -306,6 +306,36 @@ gyroscope's drive, 12.5 times the rate, to exactly half the rate, a fixed line, 
 harmonic to 0 Hz, which the mean removes; the ESC's PWM, 24 kHz by default, and the motor's own
 tones, anywhere below the Nyquist frequency as the rate varies within its ±5 %, placed by each
 dwell's measured rate. The analyzer marks lines fixed in frequency or off the shaft's orders.
+**Built, in [the analyzer](#the-analyzer):** the stand's safety view, *Vibration* in each run's
+section, after the wake and before the dwells' table, one section beside the run's own limits
+([the vibration's limits](#the-vibrations-limits-and-the-stops)): each axis's RMS less its mean in
+mg, points.csv's, the analyzer's own from the dwell's file where it read one, against the speed,
+the base's beside it, and against the thrust, a panel per axis, the legs apart and a dwell that did
+not settle a ×; each axis's samples at the sensor's rail, ±16 g at the board's 2,048 counts per g,
+counted from the file, where the chip clipped them, so that the window's RMS reads low: a lower
+bound, marked with an open triangle in the charts, ≥ in the tables, its share of the samples given.
+The file's rail is 16-bit PCM's two ends and −32,767 too: the board writes the file in the stand's
+axes, and an axis `stand.vibration_axes` turns round holds the chip's 32,767 as −32,767. **One way
+for each dwell**: where the analyzer read the dwell's file, the file says which axes reached the
+rail and how often, as it holds every sample the board's `vibration_full_scale` warning is raised
+on; where it read none, that warning inside the dwell's window, in its own boot, marks all three of
+its axes ≥, as the warning names no axis and counts no sample, its share then "warned". The charts
+are on a logarithmic scale, so that a run that shakes ten times another's leaves both readable, the
+base's against speed over the run's speeds alone; the words give the largest RMS and the base's at
+that speed, ≥ where a dwell of either point it is taken between reached the rail, the dwells that
+reached the rail, and the run's watch and ceiling; a down leg whose
+largest RMS is more than twice the up leg's interpolated at the same speed is said as a banner, as a
+print or its seat may have changed at the top, where neither side rests on a dwell at the rail -- a
+ratio of two lower bounds bounds nothing, and is said undecided; and one table, folded, gives every
+dwell's three axes, its thrust with the range its zeros allow, its share at the rail, its highest
+axis as a % of the ceiling and the watch's excursion as a share of its band. With dwells and no
+level in any, the section is one sentence saying so. *The experiments together* draw every
+propeller's vibration against thrust, a panel per axis, the stand's view at equal work; the section
+of every run against one base draws it against speed ([every run against one
+base](#every-run-against-one-base)); analysis.json's windows carry each dwell's samples and its
+samples at the rail by axis (`vibration_samples`, `vibration_<axis>_rail`), and whether the board's
+warning came inside it (`vibration_warned`). The spectra, the orders and the rest above are still
+design.
 
 ### Diagnostics
 
@@ -328,7 +358,10 @@ thrust, from the zero line, at equal electrical power and at equal speed: the po
 the axis over the dwells that have both the axis and the quantity, and the base's value there, in dB
 for a level or a band, by its order of the shaft for a tone; none outside the base's range, never
 extrapolated ([the base](protocol.md#the-base)). Along the speed the value is interpolated between
-the base's two settled points nearest in speed, as deltas.csv's; along thrust and power, the base's
+the base's two settled points nearest in speed, as deltas.csv's, and a point a few RPM past the
+base's first or last settled point, within 1 % of its speed, is that point measured again -- one
+target measured by two runs lands a few RPM apart, and no other target lies so near -- and takes its
+value; along thrust and power, the base's
 settled points are walked in the order of their target speeds, as a sweep visits them, and the value
 is interpolated along the one stretch between two of them that holds the point's thrust or power.
 Where the base's thrust or power falls back as its speed rises -- a printed blade that flexes at the
@@ -371,7 +404,12 @@ Their numbers are given to a tenth, or to a hundredth where a tenth would read 0
 verdict's range to a hundredth, so that none reads -0.0. **The experiments together**, when two or
 more with levels that turned are analysed: the microphones' mean of dB(A) against thrust and against
 power, g/W less idle against thrust, and the level above 18 kHz against thrust, a dry run left out; a
-baseline, which makes no thrust, stands there as a column near 0 g, the cell's noise, and the words say so.
+baseline, which makes no thrust, stands there as a column near 0 g, the cell's noise, and the words say so;
+against speed, as the wake is drawn, the x axis is the propellers' span, a baseline drawn over it alone.
+Each run is named as the table of the runs names it ([every run against one
+base](#every-run-against-one-base)), its up leg a solid line with filled marks and its down leg
+dashed with open ones, so that a leg's offset is not read as the speed's, and a dwell that did not
+settle a × of its colour off both lines.
 **The rest is design**: the 95 % intervals by Welch's t-test, the targets `--thrust` and `--power`,
 the Pareto view, the backgrounds' corrections and the psychoacoustics, as below.
 
@@ -392,6 +430,129 @@ thrust out of reach in its window); *tonal* or *broadband* (the tonal share, the
 tone-to-noise ratio); *harsh* (sharpness or roughness above the others' at equal loudness);
 *unbalanced* or *blades unlike* (order 1 or the blade index above the base's); *hysteretic* (legs
 apart beyond the scatter); *no difference* (every interval spans zero).
+
+### Every run against one base
+
+**Built, in [the analyzer](#the-analyzer).** A report of several runs reads as one comparison: who
+is who first, then each run against one base, the same for every run, so that each reads beside the
+others in one place. No run is set against another: the base alone is the reference. To set C
+against A, make A the base, `--base <A's id>`, and analyse the two: a propeller as the base makes
+thrust, so C is then compared with it at equal speed and at equal thrust and electrical power, as
+[comparisons and verdicts](#comparisons-and-verdicts) says, within A's range and never extrapolated,
+and the experiments table's column *At equal thrust* gives C's headline there in short; that column
+is shown only where some run has such a headline, which only a run set against a propeller can, as
+against the motor alone there is no thrust to be equal to, and a run without one reads a dash there.
+**The motor alone is never set against a propeller**: a baseline among the inputs when `--base`
+names a propeller keeps its own base, or none, as it makes no thrust to compare and its g/W against
+the propeller's would read -100 %; its section says so, it is left out of the section of every run
+against that base, which names it, and it is drawn with the rest in the experiments together.
+
+**The table of the runs**, the report's first, before any check: each run's name, as every legend
+and table gives it -- the propeller's id and diameter from config.json, or "the motor alone" for a
+baseline, its supply to a tenth of a volt where the runs' supplies differ, its own name in
+parentheses where the propeller's id is not already it, and its id after it where two would read
+alike -- its id linked to its section, the propeller, its diameter, the mass it was declared with
+(`propeller.mass_g`) and the stand's weighing of it (`propeller.weighed_mass_g`), the two set apart
+where they differ by more than 1 g and 20 %, for a baseline what the cell read with nothing mounted,
+the blades, the material, the supply kept at Start, the firmware, its dwells settled of those
+recorded and the dwells its sweep planned, a dry run said so, the highest speed a dwell reached with
+its thrust and power, "not settled" where that dwell did not and "simulated" in a dry run, what ended
+each up leg's climb -- the range or power rule in the analyzer's own words with the speed it turned
+at, two points in a row unsettled, which the board turns at and gives no event of its own, a stop and
+its reason, or the planned top reached -- and the operator's notes as typed, each `%20` a space and
+`%25` a percent sign again. Each run's section gives its name first, under the heading, which stays
+its id, the anchor the tables link by. The experiments table names each run beside its id, names
+the base so beside its own, and flags a base whose supply is more than 10 % from the run's, the
+board's own `base_supply` rule.
+
+**Each run's line**, under its facts: its dwells settled of those recorded, and of those planned;
+each that did not, its target and the speed it reached, and where the throttle held it, the throttle
+ceiling at the run's voltage, the throttle's mean and greatest over each dwell from telemetry.csv --
+a mean below the ceiling where the throttle reached it for part of the window, a greatest above it
+where the board, working the ceiling out again from the loaded supply, raised it as the supply
+sagged -- and the volts the mean gave the motor, the throttle's share of the supply; its top; what
+ended its climb; and, where no target speed was measured settled on both legs, as one sweep with its
+down leg offset measures none, that a leg's offset cannot be told from the speed's own effect there.
+The facts give the operator's notes too, and the declared mass beside the weighing. **A dwell that
+did not settle**, unsettled or aborted, is a × of its colour in every chart that draws dwells or
+points, off its leg's line, which joins the settled ones alone, the legend and the caption naming
+the mark; **the loudest point** names a louder dwell that did not settle, which it passes over.
+**The Events** show the setup check's warnings and refusals at Start, the replies to the client that
+started the run, beside the stops, warnings and notes.
+
+**Against the base**, each run's table gives each settled point's leg, "both" where its dwells were
+on each; against the motor alone **the propeller's own thrust per watt**, the thrust over the power
+less idle less the base's at the point's speed, in place of the run's g/W less the base's, which
+would set the thrust against the cell's noise. That delta of power is the power the propeller adds
+to the unloaded motor's, and it also carries the load's own losses in the motor's windings and the
+ESC, which grow with the current: so the share is the propeller's and the drive's together, not the
+propeller's at its shaft, which [the motor model](#thrust-and-efficiency) would give. **A base whose
+supply differs** by more than 10 % is said in a sentence there, with the ESC's idle draw at each
+voltage, the mean over each run's zeros of the idle current times the supply: the base's power and
+sound are then a drive's at its own voltage, whose losses and noise at the run's were not measured.
+
+**The range the zeros allow**: where the cell's zero moved by more than 0.1 g between the zeros
+either side of a dwell, the board's `zero_drift`, the zero may have moved at any moment between its
+two readings, so the true zero under the dwell lies between them and the true thrust between the
+dwell's thrust against the zero before alone and against the zero after alone. The zero line's
+thrust lies between the two, but in their middle only for a dwell midway between the zeros, so the
+report gives the line's thrust and, in brackets, those two ends, "7.4 (6.1 to 7.7)", never a ± about
+the line. A point's ends are the mean of its dwells', and a value interpolated between two points
+has its ends interpolated the same way. Each value made from the thrust has its range moved with
+it: g/W by the same share as the thrust, a delta from the run's least less the base's greatest to
+the run's greatest less the base's least, a percentage at each corner of the two ranges, and a value
+at a thrust -- the power or the level at the base's thrust, or at a round thrust -- with the run's
+points moved to each end of theirs and the thrust looked up at each end of its own. Each is given to
+the decimals that show the first significant digit of half the range's width, rounded to that one
+digit first, never more than the column's own; a range that rounds to nothing leaves the value
+alone.
+
+**The headlines** of *Which is louder*, where two runs or more are set against one base, are judged
+again over the range every one of them reached, from the greatest of their least speeds, or
+thrusts, on the microphones' mean A-weighted level to the least of their greatest, a point within
+1 % of either end counted in, as one target measured by two runs lands a few RPM apart, so that the
+runs' headlines read alike; where the runs share no range, each run's headline is over its own,
+said so. The table of every verdict keeps each run's own range, and says that its means may differ
+from the headline's for it.
+
+**Every run against the base**, a section after the experiments together for each base two runs or
+more are set against, a dry run left out: the plain quantities with the base beside them against
+the speed -- thrust, electrical power, the microphones' mean A-weighted level and each axis's
+vibration, the last on a logarithmic scale, so that a run shaking ten times another's leaves both
+readable, and without the base where it recorded none -- then each run's delta against the base at
+its own points' speeds, the base interpolated between its two settled points nearest in speed, or
+its end point's own within 1 % past it, and never extrapolated: thrust, electrical power, power less
+idle, against the motor alone the propeller's own thrust per watt and against a propeller the delta
+of g/W less idle in %, the A-weighted level a panel per microphone and one for their mean, and the
+vibration a panel per axis; against a propeller, the electrical power in % and the mean level at
+equal thrust too. Against speed the x axis is the runs' span and a twentieth of it either side, the
+base drawn over that alone, as a base that runs on to 20,000 RPM would squeeze the propellers into
+a corner. Each run in its colour, its legs apart, a dwell that did not settle a × off both lines, a
+value whose dwell reached the vibration sensor's rail marked with an open triangle, a lower bound;
+the base a thin grey line, its down leg dashed; a delta's chart dots the base's 0. The words name the
+runs whose supplies differ from the base's, those that measured no speed on both legs and those,
+the base too, whose zero moved; against the motor alone they say that nothing there is at equal
+thrust. **The common tables** follow, one per quantity: a row per settled point of the base, its
+leg, its speed and its own value, then a column per run, the run's value at the base's speed between
+its own two settled points nearest in speed, or its end point's own within 1 % past it, never
+extrapolated, a dash outside its range, and a row no run reaches left out: the thrust with the range
+its zeros allow, the base's so too, the deltas of electrical power and of the power less idle, the
+propeller's own thrust per watt or the delta of g/W in %, the mean level's delta and the largest
+axis's vibration, ≥ where a dwell beside it reached the rail, the base's column so too; against a
+propeller, the power's delta in % and the level's at the base's thrusts, the run walked along the
+one stretch of its points that holds the thrust. After each value, the leg it is from: a value within
+1 % of one of the run's points is that point measured again, ↑ on its up leg and ↓ on its down leg;
+else ↑ or ↓ where both points it lies between are on that leg, and ↕ where one is on each or a point
+holds both, as a leg's offset may then sit in the value. **Each run at equal thrust**, last against
+the motor alone, which makes none: each propeller's own electrical power, power less idle, g/W less
+idle -- the thrust over the power less idle there -- and mean level, at round thrusts every
+propeller reaches, the multiples of 0.5, 1, 2, 2.5 or 5 g times a power of ten that give at most
+eight of them, each run along its own settled points walked by target, never extrapolated, its leg's
+mark after each: its own values side by side, none set against another. analysis.json gives each
+run's name (`labels`), each base with its runs (`against_base`), and for each experiment its line
+(`run`), its notes as typed, each point's thrust range by its zeros (`zero_ranges_g`) and the
+propeller's own thrust per watt (`propeller_shares`); a comparison's axis carries its headline over
+the shared range (`shared`).
 
 ## The analyzer
 
@@ -497,7 +658,8 @@ deviation of the quietest 0.1 s, 0.5 s after the last and twice as far as the 50
 before it, in z, y and x in turn and in the sound; the 0.5 s after each, its second half tapered,
 zero-padded and the taps' powers averaged, the three strongest modes, each 10 dB above the median an
 octave either side and 3 dB above the stretches before the taps, where a steady line stands as high;
-none at full scale, ±16 g; the damping ratio ζ = σ ÷ (2π f) from the envelope of a band ±10 % about
+none at full scale, ±16 g, −32,767 too as in a dwell's file ([above](#vibration)); the damping ratio
+ζ = σ ÷ (2π f) from the envelope of a band ±10 % about
 the strongest mode, σ the slope of its logarithm from 3 to 30 dB below its peak, within 10 % up to
 ζ = 0.035 and high beyond it (0.05 reads 0.061); in the side's sound, the holder's sway, its
 strongest mode from 200 Hz that is none of the vibration files', near stand.md's 702-820 Hz and not
@@ -540,7 +702,10 @@ no delta at all left out; *Spectra per point*, folded, each settled point's spec
 frequency, the region above 18 kHz shaded, and its A-weighted bands, the base's point nearest in
 speed within 5 % dotted, a point whose files hold only zeros a line in its chart's place; and, with
 two experiments or more with levels, a dry run left out, *The experiments together* after the
-experiments table, whose column *At equal thrust* gives each headline in short. They come in
+experiments table, whose column *At equal thrust*, shown where a run is set against a propeller,
+gives each headline in short; before the experiments table, *The runs*, who is who, and after the
+experiments together, with two runs or more set against one base, *Every run against the base*
+([every run against one base](#every-run-against-one-base)). They come in
 bands.csv, a row per experiment, recorded window and microphone, its levels and its 31 bands
 unweighted (`z_<nominal>`) and A-weighted (`a_<nominal>`); point_bands.csv, a row per settled point
 and microphone, its loads, levels, bands and tones; point_spectra.csv, each point's spectrum in
@@ -786,7 +951,9 @@ as written and learns from config.json alone which offsets the board used: it ne
 From firmware 0.6 on, one more column follows them, the watch's vibration rule's,
 `watch_vibration` ([below](#the-vibrations-limits-and-the-stops)), and **such a folder needs
 analyzer 0.17 or later**: an earlier one takes that column too for one protocol.md does not give
-and reports the folder as a problem.
+and reports the folder as a problem. Analyzer 0.18 reads every folder 0.17 reads, and no new file
+format: what it adds is its report's, every run against one base
+([above](#every-run-against-one-base)) and the one section on vibration ([above](#vibration)).
 
 For such a folder the report's *The room's air* opens with their table instead: for each part, the
 mean of its own temperature, the offset config.json names, "none set" where it names none, the mean
@@ -818,8 +985,9 @@ analysis.json, each window's `points_csv_room_sensors` with them, and `room_sens
 `room_none`, `room` (the room's `temperature` and `humidity`), and `sensors`, each part's `sensor`,
 `offset_member`, `offset_c`, `own_c`, `room_temperature` and `room_humidity` (`mean`, `low`, `high`,
 `windows`, or null), `above_room_c` and `humidity_above_room_percent`. **A folder from firmware 0.4
-or earlier is read exactly as analyzer 0.15 read it**: no new arithmetic on it, its report the same
-but for the version; its new experiments.csv columns are empty and `corrected` is null.
+or earlier has its room read exactly as analyzer 0.15 read it**: no new arithmetic on its room
+sensors, its report's room the same; its new experiments.csv columns are empty and `corrected` is
+null.
 
 ### The board's health
 
@@ -881,14 +1049,16 @@ a baseline, whose thrust rule is off; and
 where: the ceiling's value read as its axis, its level, the ceiling and the motor's speed, the
 watch's as its rule and excursion. **A stop's reason the analyzer does not know** is shown as the
 board wrote it, literal, never an error and never a cause of a failing exit status, so that a
-firmware's new limit reads at once. The section *Vibration*, after the dwells' table, sets each
-dwell's RMS less its mean on each axis -- from its file, else points.csv's -- beside the ceiling, the
-highest axis as a whole % of it, marked near from 90 % as shown, and points.csv's `watch_vibration`,
-the rule's largest excursion in the dwell as a share of its band: a dwell's level is over its whole
-window and the ceiling's over 0.5 s, so a dwell near the ceiling may have held 0.5 s above it. A
-dwell with the board's `vibration_full_scale` warning inside it, in its own boot, had a sample at
-±16 g: its levels are bounds, marked "≥", as the wake's are at the SDP810's full scale. With no level
-in any dwell, the section says so in one sentence. points.csv's `watch_vibration` column, the
+firmware's new limit reads at once. The section *Vibration* ([above](#vibration)), the run's one,
+words the run's watch and ceiling again and sets each dwell's RMS less its mean on each axis -- from
+its file, else points.csv's -- beside the ceiling, the highest axis as a whole % of it, marked near
+from 90 % as shown, and points.csv's `watch_vibration`, the rule's largest excursion in the dwell as
+a share of its band: a dwell's level is over its whole window and the ceiling's over 0.5 s, so a
+dwell near the ceiling may have held 0.5 s above it. A dwell at the sensor's ±16 g, by its file's
+samples at the rail or, where the analyzer read no file for it, by the board's
+`vibration_full_scale` warning inside it, in its own boot, has levels that are bounds, marked "≥", as
+the wake's are at the SDP810's full scale, and its share of the ceiling a bound with them. With no
+level in any dwell, the section says so in one sentence. points.csv's `watch_vibration` column, the
 file's last from firmware 0.6 on, after each room sensor's reading made the room's, which analyzer
 0.17 or later reads ([the room's sensors](#the-rooms-sensors)), is taken when it is there and
 missing in a folder from before it, and, like the watch's other columns, never checked: no other

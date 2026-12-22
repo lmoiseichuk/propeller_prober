@@ -72,6 +72,16 @@ by default: every shape without them is as it was, to the byte.
 fake's own A-weighted level counts. Each is off by default, and every shape without them is as it
 was, to the byte.
 
+**Runs set against one base** (doc/analysis.md, "Every run against one base"): `Setup.supply_v`,
+another supply's voltage, the INA226's bus about it, sagging under the current as at 9 V, and
+config.json's `supply` 14 mV below it; `mass_g`, the propeller's declared mass; `notes`, the
+operator's notes, typed as a client writes them, each space `%20` and each `%` `%25`;
+`check_warnings`, the setup check's warnings at Start, replies before its `ok`; and `vibration_rail`,
+dwells whose y axis is driven past ±16 g and cut at 16-bit PCM's ends as the chip cuts it, the
+board's RMS of the samples as written a lower bound; and `speed_offset_rpm`, each dwell's measured
+speed a few RPM off its target, as one target measured by two runs lands. Each is off by default,
+and every file without them is as it was, to the byte.
+
 **The room** (protocol.md, Steps): after the last sweep's zero after the board disarms, waits 3 s
 idle and records the silence after, which it compares with the silence before the sweeps. The
 fake's silence after is the silence's own sound, its every sine scaled by --room-change's dB, so
@@ -437,6 +447,28 @@ class Setup:
     #: **A stop of the vibration's** in the first sweep's last up dwell: None, `watch_vibration` or
     #: `vibration_high` (the module's notes).
     stopped_by: str = None
+    #: **The supply's voltage**, in V, for a run at another voltage than its base's (doc/analysis.md,
+    #: "Every run against one base"): the INA226's bus about it, sagging under the current as at 9 V,
+    #: and config.json's `supply` 14 mV below it at Start. None, the default, is the fake's 9 V as
+    #: it has always written it, to the byte.
+    supply_v: float = None
+    #: **The propeller's declared mass**, config.json's `propeller.mass_g`, in g; None, as the fake
+    #: has always written it.
+    mass_g: float = None
+    #: **The operator's notes** beside the fake's own, each `experiment note text=<it>` as given --
+    #: a client writes each space `%20` and each `%` `%25` -- in events.csv after the run's start.
+    notes: tuple = ()
+    #: **The setup check's warnings at Start**, (code, text) each, as `check level=warning code=<code>
+    #: text=<text>` replies to the command that started the run, before its `ok`.
+    check_warnings: tuple = ()
+    #: **Dwells whose vibration reaches the sensor's rail**, (sweep, leg, index) each: their y axis
+    #: shaking far past ±16 g, cut at 16-bit PCM's ends as the chip cuts it, so that the board's RMS
+    #: of the samples as written is a lower bound. Empty, the default, changes no file.
+    vibration_rail: tuple = ()
+    #: **How far each dwell's measured speed sits from its target**, in RPM, whole: one target
+    #: measured by two runs lands a few RPM apart, as on the stand, so that a run's end point lies
+    #: just past its base's. 0, the default, is the target itself, as the fake has always written it.
+    speed_offset_rpm: int = 0
 
 
 @dataclasses.dataclass
@@ -636,10 +668,13 @@ def choose_values(setup, windows):
             window.cell = zero - round(thrust_g * counts_per_gram)
             load_a = (0.004 * thousands ** 3 if propeller else 0.0012 * thousands ** 2) * later * setup.power_scale
             amperes = 0.050 + load_a
-        volts = 9.0 - 0.12 * amperes
+        # 9 V unless the setup gives another supply, each sagging alike under the current.
+        volts = (9.0 if setup.supply_v is None else setup.supply_v) - 0.12 * amperes
         window.bus = round(volts / BUS_VOLTS_PER_STEP)
         window.shunt = round(amperes * 0.010 / SHUNT_VOLTS_PER_STEP)
-        window.electrical_rpm = (window.target_rpm or 0) * POLE_PAIRS if window.kind == "dwell" else 0
+        # The measured speed the target, or a few RPM off it with `speed_offset_rpm`.
+        window.electrical_rpm = ((window.target_rpm or 0) + setup.speed_offset_rpm) * POLE_PAIRS \
+            if window.kind == "dwell" else 0
         window.esc_temperature_c = 24 + (round(amperes * 6) if window.kind == "dwell" else 0)
         base_wake = 0.120 + 0.004 * (windows.index(window) % 3)
         # The wake's pressure rises with the loading, the square of the speed, or follows the thrust
@@ -1114,12 +1149,18 @@ def vibration_recording(setup, window, generator, counter_start):
     times = numpy.arange(frames) / VIBRATION_RATE_HZ
     shaft_hz = (window.target_rpm or 0) / 60.0
     size = 40.0 + (0.002 * (window.target_rpm or 0) ** 1.5 if window.kind == "dwell" else 0.0)
+    railed = window.kind == "dwell" and (window.sweep, window.leg, window.index) in setup.vibration_rail
     axes = []
     for axis, phase in enumerate((0.0, 1.0, 2.0)):
         noise = generator.normal(0.0, 6.0, frames)
         value = size * (1.0 - 0.3 * axis) * numpy.sin(2 * math.pi * shaft_hz * times + phase) + noise
         if axis == 2:
             value = value + VIBRATION_COUNTS_PER_G
+        if railed and axis == 1:
+            # 20 g of shaking on y, cut at 16-bit PCM's ends as the chip cuts it at ±16 g: the
+            # samples as written, and the board's RMS of them, a lower bound.
+            value = numpy.clip(value + 20.0 * VIBRATION_COUNTS_PER_G * numpy.sin(2 * math.pi * shaft_hz * times),
+                               -32_768, 32_767)
         axes.append(numpy.round(value).astype(numpy.int64))
     steps = numpy.ones(frames, dtype=numpy.int64)
     lost = 0
@@ -1299,7 +1340,8 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
     unix_ms = int((epoch - datetime.datetime(1970, 1, 1)).total_seconds() * 1000)
     propeller = None
     if setup.kind == "propeller":
-        propeller = {"id": setup.name, "diameter_mm": setup.diameter_mm, "blades": BLADES, "mass_g": None, "material": "PLA",
+        propeller = {"id": setup.name, "diameter_mm": setup.diameter_mm, "blades": BLADES, "mass_g": setup.mass_g,
+                     "material": "PLA",
                      "layer_strength_mpa": None, "density_g_cm3": None, "weighed_mass_g": 3.021,
                      "strength_limit_rpm": 14853.07}
     progress = {"silence_kept": "yes"}
@@ -1349,7 +1391,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "started": iso_time(setup, 0),
         "finished": iso_time(setup, duration_s),
         "clock": {"set_time_us": START_US, "unix_ms": unix_ms, "utc_offset_min": setup.utc_offset_min, "by": "browser1"},
-        "supply": {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": 8979},
+        "supply": supply_member(setup),
         "propeller": propeller,
         "sweep": {"start_rpm": setup.start_rpm, "top_rpm": setup.top_rpm, "step_up_rpm": setup.step_up_rpm,
                   "step_down_rpm": setup.step_down_rpm, "down_offset_rpm": setup.down_offset_rpm,
@@ -1417,6 +1459,16 @@ def start_room_temperature_c(setup):
     if writes_corrected(setup) and start_part(setup) == "BMP280":
         return round(bmp280_room_c(setup, 0), 2)
     return 21.5
+
+
+def supply_member(setup):
+    """**config.json's `supply`**: the fake's 9 V as it has always written it, or, with
+    `Setup.supply_v`, that voltage 14 mV low at Start and 21 mV low at the end, its setting the
+    nearest whole volt."""
+    if setup.supply_v is None:
+        return {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": 8979}
+    kept_mv = round(setup.supply_v * 1000) - 14
+    return {"voltage_mv": kept_mv, "setting_v": round(setup.supply_v), "start_mv": kept_mv, "end_mv": kept_mv - 7}
 
 
 def readme_text(identifier, dry_run, health=False):
@@ -1616,9 +1668,17 @@ def events_rows(setup, windows, identifier, changes=()):
     start_us = setup.start_us
     rows = [[start_us - 400_000, "browser1", "command", f"experiment set name={setup.name} dwell_s={setup.dwell_s}"],
             [start_us - 390_000, "browser1", "reply", f"ok experiment set name={setup.name} dwell_s={setup.dwell_s}"],
-            [start_us - 200_000, "browser1", "command", "experiment start"],
-            [start_us, "", "event", f"event time_us={start_us} kind=start text={identifier}"],
-            [start_us + 10, "browser1", "reply", f"ok experiment start id={identifier}"]]
+            [start_us - 200_000, "browser1", "command", "experiment start"]]
+    # The setup check's warnings, replies to the command, before its `ok`.
+    for number, (code, text) in enumerate(setup.check_warnings):
+        rows.append([start_us - 199_000 + number, "browser1", "reply",
+                     f"check level=warning code={code} text={text}"])
+    rows += [[start_us, "", "event", f"event time_us={start_us} kind=start text={identifier}"],
+             [start_us + 10, "browser1", "reply", f"ok experiment start id={identifier}"]]
+    # The operator's notes as typed, after the start; each reply after its note.
+    for number, text in enumerate(setup.notes):
+        rows.append([start_us + 100 + 20 * number, "browser1", "note", f"experiment note text={text}"])
+        rows.append([start_us + 110 + 20 * number, "browser1", "reply", "ok experiment note"])
     if setup.silence:
         rows.append([windows[0].start_us, "", "event",
                      f"event time_us={windows[0].start_us} kind=silence text=the silence, {setup.dwell_s} s"])

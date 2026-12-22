@@ -44,7 +44,7 @@ const FIELD_HELP = {
   dwell_s: "How long each point records once the speed has settled, in seconds: 5 to 30.",
   sweeps: "How many times the whole sweep, up and down, runs: more sweeps show how repeatable each point is.",
   top_turn_zero: "Ticked, the default: at the top the motor comes down to the start, stops, and the load cell is zeroed before the down leg, so a mount that moved in the up leg is caught. Cleared: the motor runs straight on from the top into the down leg, quicker and with no stop from speed, but the down leg's thrust then rests on the zero before the up leg, and the check warns of it, or notes it in a baseline.",
-  room_temperature_c: "Typed only while the room's sensor, the SHT45, does not answer: otherwise the board takes the SHT45's reading plus config.json's calibration.room_temperature_offset_c at Start.",
+  room_temperature_c: "Typed only while neither the SHT45 nor the BMP280 answers: otherwise the board takes the SHT45's reading plus config.json's calibration.room_temperature_offset_c at Start, or while the SHT45 does not answer the BMP280's plus calibration.bmp280_temperature_offset_c.",
 };
 const KINDS = {
   propeller: "An experiment with a propeller.",
@@ -125,18 +125,38 @@ export function bothWays(lifting, pushing) {
   return `${lift}, or ${push}`;
 }
 
+/** **A field's help**, as its "?" opens it: FIELD_HELP's words, "" for a field without any.
+ *  `hasOwnProperty` rather than `FIELD_HELP[field]` alone, so that a name an object has from its
+ *  prototype, `toString` say, is never taken for a field's. */
+export function fieldHelp(field) {
+  if (!Object.prototype.hasOwnProperty.call(FIELD_HELP, field)) {
+    return "";
+  }
+  return FIELD_HELP[field];
+}
+
 /** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer, each
  *  group said with the sensor it comes from: the temperature and humidity the room's, the SHT45's
- *  with config.json's calibration.room_temperature_offset_c; the pressure the BMP280's, in hPa. */
-export function roomWords(temperature, pressurePa, humidity) {
+ *  with config.json's calibration.room_temperature_offset_c -- or, `from` `bmp280`, the temperature
+ *  the BMP280's with its calibration.bmp280_temperature_offset_c, as the SHT45 does not answer and
+ *  so gives no humidity; the pressure the BMP280's, in hPa. `from` is `get room_temperature_from`'s
+ *  answer, `-` from a firmware before it, whose room's temperature was the SHT45's alone, and from
+ *  one with it while neither part gives a temperature. With no temperature, the words ask for one
+ *  typed, naming both parts, as neither gives the room's: true of a firmware before the BMP280
+ *  stood in too, whose BMP280 never gave it. */
+export function roomWords(temperature, pressurePa, humidity, from = "-") {
+  const groups = [];
+  if (from === "bmp280" && temperature !== "-") {
+    const humidityWords = humidity === "-" ? " and so gives no humidity" : "";
+    groups.push(`${temperature} \u00b0C, the BMP280's with config.json's calibration.bmp280_temperature_offset_c, as the SHT45 does not answer${humidityWords}`);
+  }
   const fromSht45 = [];
-  if (temperature !== "-") {
+  if (temperature !== "-" && from !== "bmp280") {
     fromSht45.push(`${temperature} \u00b0C`);
   }
   if (humidity !== "-") {
     fromSht45.push(`${humidity} % humidity`);
   }
-  const groups = [];
   if (fromSht45.length > 0) {
     groups.push(`${fromSht45.join(" and ")}, the SHT45's with config.json's calibration.room_temperature_offset_c`);
   }
@@ -147,7 +167,7 @@ export function roomWords(temperature, pressurePa, humidity) {
   if (groups.length === 0) {
     return "The room's sensors do not answer: type the room's temperature below.";
   }
-  const typed = temperature === "-" ? " The SHT45 does not answer: type the room's temperature below." : "";
+  const typed = temperature === "-" ? " Neither the SHT45 nor the BMP280 gives the room's temperature: type it below." : "";
   return `The room now: ${groups.join(", and ")}; the board records them with every point.${typed}`;
 }
 
@@ -366,8 +386,9 @@ function wire() {
     const box = make("div", "field", "");
     label.before(box);
     box.append(label);
-    if (Object.prototype.hasOwnProperty.call(FIELD_HELP, row.field)) {
-      const help = make("p", "help-text", FIELD_HELP[row.field]);
+    const helpText = fieldHelp(row.field);
+    if (helpText !== "") {
+      const help = make("p", "help-text", helpText);
       help.id = `help-${row.field}`;
       help.hidden = true;
       // A span with the button role, not a form control: a fieldset disabled while a run holds
@@ -751,8 +772,15 @@ function showBaseAbout() {
 
 /** **The load cell's and the room's readings**, asked with `get` on entering and every few seconds
  *  while the page is shown and no experiment holds the stand: the weighed propeller under what is
- *  on the shaft, the room's air in its panel, and the typed temperature only while the SHT45 does
- *  not answer. */
+ *  on the shaft, the room's air in its panel with the part its temperature comes from, and the typed
+ *  temperature only while neither the SHT45 nor the BMP280 answers. A firmware before
+ *  `room_temperature_from` refuses it, read as `-`.
+ *
+ *  **The part is asked before the room's readings and again after them**, as each `get` is its own
+ *  question and the part may change between two -- the SHT45 lost or back: where the two answers
+ *  differ, the room's line keeps what it said last, rather than name one part beside another's
+ *  reading, and the next round, 5 s on, says it anew. The typed field rests on the temperature
+ *  alone, and follows it every round. */
 async function readReadings() {
   // A guard clause: one round at a time, as a slow link could make a round outlast the timer's 5 s.
   if (reading || !visible || held || !connection.isReady()) {
@@ -760,11 +788,14 @@ async function readReadings() {
   }
   reading = true;
   const values = {};
+  let fromAfter = "-";
   try {
-    for (const name of ["weighed_mass_g", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
+    for (const name of ["weighed_mass_g", "room_temperature_from", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
       const reply = await connection.askCommand(["get", name]);
       values[name] = reply.ok ? shown(reply.line, name) : "-";
     }
+    const reply = await connection.askCommand(["get", "room_temperature_from"]);
+    fromAfter = reply.ok ? shown(reply.line, "room_temperature_from") : "-";
   } finally {
     reading = false;
   }
@@ -772,7 +803,12 @@ async function readReadings() {
     return;
   }
   element("setup-weighed-now").textContent = weighedWords(values.weighed_mass_g);
-  element("setup-room-now").textContent = roomWords(values.room_temperature_c, values.room_pressure_pa, values.room_humidity_percent);
+  // A guard on the line alone: the part changed between the two asks, so this round's readings may
+  // be two parts'.
+  if (values.room_temperature_from === fromAfter) {
+    element("setup-room-now").textContent = roomWords(values.room_temperature_c, values.room_pressure_pa, values.room_humidity_percent,
+      values.room_temperature_from);
+  }
   element("setup-room-typed").hidden = values.room_temperature_c !== "-";
 }
 

@@ -776,7 +776,8 @@ fn points_column(name: &str) -> Option<&'static str> {
         "room_pressure_pa" => "the room's pressure, the mean of once-a-second reads, in Pa, to 0.1",
         "room_temperature_c" => {
             "the room's temperature, the SHT45's plus config.json's \
-             calibration.room_temperature_offset_c, in degrees Celsius, to 0.01"
+             calibration.room_temperature_offset_c, or while the SHT45 gave nothing the BMP280's \
+             plus calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01"
         }
         "room_humidity_percent" => {
             "the room's relative humidity, the SHT45's at the room's temperature, in percent, to 0.01"
@@ -810,6 +811,29 @@ fn points_column(name: &str) -> Option<&'static str> {
              never the room's"
         }
         "aht20_humidity_percent" => "the AHT20's relative humidity, in percent, to 0.01",
+        // Each room sensor's reading made the room's with its own offset, as the board makes it,
+        // so that the three can be set against the room's and against a reference thermometer
+        // with nothing added after.
+        "sht45_room_temperature_c" => {
+            "the SHT45's temperature made the room's, its own plus config.json's \
+             calibration.room_temperature_offset_c, the mean of once-a-second reads, in degrees \
+             Celsius, to 0.01; empty without the SHT45"
+        }
+        "sht45_room_humidity_percent" => {
+            "the SHT45's relative humidity moved to that temperature, in percent, to 0.01"
+        }
+        "bmp280_room_temperature_c" => {
+            "the BMP280's temperature made the room's, its own plus \
+             calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01; empty without \
+             the BMP280"
+        }
+        "aht20_room_temperature_c" => {
+            "the AHT20's temperature made the room's, its own plus \
+             calibration.aht20_temperature_offset_c, in degrees Celsius, to 0.01; never the room's"
+        }
+        "aht20_room_humidity_percent" => {
+            "the AHT20's relative humidity moved to that temperature, in percent, to 0.01"
+        }
         _ => return None,
     };
     Some(meaning)

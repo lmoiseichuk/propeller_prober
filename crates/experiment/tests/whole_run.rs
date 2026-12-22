@@ -462,6 +462,10 @@ impl Bench {
                 sht45_temperature_c: Some(24.5),
                 sht45_humidity_percent: Some(37.75),
                 bmp280_temperature_c: Some(24.75),
+                // Each made the room's: the SHT45's the room's own, the BMP280's with -3 °C.
+                sht45_room_temperature_c: Some(21.5),
+                sht45_room_humidity_percent: Some(45.0),
+                bmp280_room_temperature_c: Some(21.75),
             }),
             false => None,
         };
@@ -471,6 +475,9 @@ impl Bench {
                 time_us: now_us,
                 temperature_c: 24.25,
                 humidity_percent: 39.5,
+                // No offset set for the AHT20: its own made the room's is itself.
+                room_temperature_c: 24.25,
+                room_humidity_percent: 39.5,
             }),
             _ => None,
         };

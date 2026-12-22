@@ -13,9 +13,10 @@
 //! path through something that is not an object and a file past its bound, and reads the file
 //! again before each whole write, which replaces the file rather than writing into it, so that a
 //! second write keeps the first and a power cut leaves one of the two whole. `esc.settings` is
-//! read by `config set`'s rule, as the check reads a base's. The room's temperature offset is
-//! read by `config set`'s rule too: 0 °C where none is set, written out as 0 beside the pressure's
-//! offset, and null in the copy where the board refused the file's.
+//! read by `config set`'s rule, as the check reads a base's. The three room sensors' temperature
+//! offsets, the SHT45's, the BMP280's and the AHT20's, are read by `config set`'s rule too, one rule
+//! for the three: 0 °C where none is set, written out as 0 beside the pressure's offset, and null in
+//! the copy where the board refused the file's, which leaves the other two as they were.
 
 // **The crates' own style, as crates/experiment's src/lib.rs explains it**: an `Option`'s two
 // outcomes spelled out in a `match`, rather than folded into `?`. A test file is a crate of its
@@ -248,6 +249,8 @@ fn valid_members_are_copied_as_they_are() {
             offsets_db: [2.5, -1.25, 0.0],
             axes: "y,-x,z".to_string(),
             room_temperature_offset_c: 0.0,
+            bmp280_temperature_offset_c: 0.0,
+            aht20_temperature_offset_c: 0.0,
         }
     );
     assert_eq!(
@@ -863,6 +866,19 @@ fn a_first_save_writes_the_fallbacks_as_the_defaults() {
     assert_eq!(taken.axes_refusal, None);
     assert_eq!(taken.room_temperature_offset_c, 0.0);
     assert_eq!(taken.room_temperature_offset_refusal, None);
+    assert_eq!(taken.bmp280_temperature_offset_c, 0.0);
+    assert_eq!(taken.bmp280_temperature_offset_refusal, None);
+    assert_eq!(taken.aht20_temperature_offset_c, 0.0);
+    assert_eq!(taken.aht20_temperature_offset_refusal, None);
+    // Each written out as 0, a whole number, as the room's always has been.
+    let saved = members_of(&read(&card, config::NAME));
+    for name in [
+        config::ROOM_TEMPERATURE_OFFSET,
+        config::BMP280_TEMPERATURE_OFFSET,
+        config::AHT20_TEMPERATURE_OFFSET,
+    ] {
+        assert_eq!(at(&saved, name), Some(&number("0")), "{name}");
+    }
 }
 
 /// **The room's temperature offset, by `config set`'s rule** (crates/experiment's members.rs and
@@ -933,4 +949,144 @@ fn the_rooms_temperature_offset_is_read_by_config_sets_rule() {
         );
         assert_eq!(copied.copy.room_temperature_offset_refusal, None, "{file}");
     }
+}
+
+/// **A room sensor's offset as a test looks at it**: its value and its refusal in a [`Taken`].
+type OffsetOf = fn(&Taken) -> (f32, Option<String>);
+
+/// The BMP280's, from a `Taken`.
+fn bmp280_offset(taken: &Taken) -> (f32, Option<String>) {
+    (
+        taken.bmp280_temperature_offset_c,
+        taken.bmp280_temperature_offset_refusal.clone(),
+    )
+}
+
+/// The AHT20's, from a `Taken`.
+fn aht20_offset(taken: &Taken) -> (f32, Option<String>) {
+    (
+        taken.aht20_temperature_offset_c,
+        taken.aht20_temperature_offset_refusal.clone(),
+    )
+}
+
+/// **The BMP280's and the AHT20's temperature offsets, by the room's rule**, each case of
+/// [`the_rooms_temperature_offset_is_read_by_config_sets_rule`] again for each: none set is 0 °C,
+/// the part's own temperature, written out as 0 in the copy; the bench's -3 taken, in `in_use` too,
+/// and copied as the file has it, a text a hand wrote too; a null none set, with nothing to say;
+/// one the rule refuses -- out of its -10 to 10 °C, a word, a boolean -- 0 °C with why, null in the
+/// copy, and read back with nothing to refuse. Neither touches the other two.
+#[test]
+fn the_bmp280s_and_the_aht20s_offsets_are_read_by_config_sets_rule() {
+    let parts: [(&str, &str, OffsetOf); 2] = [
+        (
+            config::BMP280_TEMPERATURE_OFFSET,
+            "bmp280_temperature_offset_c",
+            bmp280_offset,
+        ),
+        (
+            config::AHT20_TEMPERATURE_OFFSET,
+            "aht20_temperature_offset_c",
+            aht20_offset,
+        ),
+    ];
+    assert_eq!(parts[0].0, "calibration.bmp280_temperature_offset_c");
+    assert_eq!(parts[1].0, "calibration.aht20_temperature_offset_c");
+    for (member, key, offset_of) in parts {
+        let copied = the_copy_resumes("{}");
+        assert_eq!(offset_of(&copied.device), (0.0, None), "{member}");
+        assert_eq!(at(&copied.members, member), Some(&number("0")), "{member}");
+
+        let file = format!(r#"{{"calibration": {{"{key}": -3}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (-3.0, None), "{member}");
+        assert_eq!(at(&copied.members, member), Some(&number("-3")), "{member}");
+        // The SHT45's untouched beside it.
+        assert_eq!(copied.device.room_temperature_offset_c, 0.0, "{member}");
+        let in_use = copied.device.in_use();
+        let in_use_offset = match key {
+            "bmp280_temperature_offset_c" => in_use.bmp280_temperature_offset_c,
+            _ => in_use.aht20_temperature_offset_c,
+        };
+        assert_eq!(in_use_offset, -3.0, "{member}");
+
+        // A hundredth, as a later calibration may set: kept as typed, read as an `f32`.
+        let file = format!(r#"{{"calibration": {{"{key}": -2.65}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (-2.65, None), "{member}");
+
+        let file = format!(r#"{{"calibration": {{"{key}": " -2.5 "}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (-2.5, None), "{member}");
+        assert_eq!(
+            at(&copied.members, member),
+            Some(&text(" -2.5 ")),
+            "{member}"
+        );
+
+        let file = format!(r#"{{"calibration": {{"{key}": null}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (0.0, None), "{member}");
+        assert_eq!(at(&copied.members, member), Some(&Json::Null), "{member}");
+
+        for (value, typed) in [
+            ("12", "12"),
+            ("-10.5", "-10.5"),
+            (r#""warm""#, "warm"),
+            ("true", "true"),
+        ] {
+            // The SHT45's set beside it, -3, stays as the file has it whatever this one is.
+            let file = format!(
+                r#"{{"calibration": {{"room_temperature_offset_c": -3, "{key}": {value}}}}}"#
+            );
+            let copied = the_copy_resumes(&file);
+            assert_eq!(
+                offset_of(&copied.device),
+                (
+                    0.0,
+                    Some(format!(
+                        "{member} takes a number from -10 to 10, or - to clear it, not {typed}"
+                    ))
+                ),
+                "{file}"
+            );
+            assert_eq!(at(&copied.members, member), Some(&Json::Null), "{file}");
+            assert_eq!(offset_of(&copied.copy), (0.0, None), "{file}");
+            assert_eq!(copied.device.room_temperature_offset_c, -3.0, "{file}");
+            assert_eq!(
+                at(&copied.members, config::ROOM_TEMPERATURE_OFFSET),
+                Some(&number("-3")),
+                "{file}"
+            );
+        }
+    }
+}
+
+/// **Each refused offset named with its member**, in the members' order, for the `config` warning
+/// and the copy's nulls: the SHT45's, the BMP280's, the AHT20's.
+#[test]
+fn each_offsets_refusal_is_named_with_its_member() {
+    let file = r#"{"calibration": {"room_temperature_offset_c": 11,
+        "bmp280_temperature_offset_c": -3, "aht20_temperature_offset_c": "cold"}}"#;
+    let taken = device(file).taken();
+    let refusals = taken.temperature_offset_refusals();
+    assert_eq!(refusals[0].0, config::ROOM_TEMPERATURE_OFFSET);
+    assert_eq!(refusals[1].0, config::BMP280_TEMPERATURE_OFFSET);
+    assert_eq!(refusals[2].0, config::AHT20_TEMPERATURE_OFFSET);
+    assert_eq!(
+        refusals[0].1,
+        &Some(
+            "calibration.room_temperature_offset_c takes a number from -10 to 10, or - to clear it, not 11"
+                .to_string()
+        )
+    );
+    assert_eq!(refusals[1].1, &None);
+    assert_eq!(
+        refusals[2].1,
+        &Some(
+            "calibration.aht20_temperature_offset_c takes a number from -10 to 10, or - to clear it, not cold"
+                .to_string()
+        )
+    );
+    assert_eq!(taken.bmp280_temperature_offset_c, -3.0);
 }

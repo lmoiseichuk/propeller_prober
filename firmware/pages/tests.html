@@ -30,7 +30,7 @@
 import { parseLine, shown, numberOf, lineRefusal, buildCommand, withDecimalPoint, withPassphraseHidden, sameValue, groupDigits, durationFromSeconds, sizeFromBytes, refusalText, wordText } from "./js/lines.js";
 import { routeLine, CommandQueue, reconnectPause, watchdogVerdict, timeCommand, boardRestarted } from "./js/connection.js";
 import { keptBox, rgbOf, darkPixels } from "./js/pictures.js";
-import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, conditionRows, refusalsOf, planWords, startHeldBecause, startSummary, turnWords, DESCRIPTION_LONGEST } from "./js/views/setup.js";
+import { kindAsked, baseOptionText, weighedWords, bothWays, roomWords, fieldHelp, listenWords, draftValue, setCommand, descriptionRoom, findingsByLevel, conditionRows, refusalsOf, planWords, startHeldBecause, startSummary, turnWords, DESCRIPTION_LONGEST } from "./js/views/setup.js";
 import { whenFromId, newestFirst, nameOf, basedOn, tickWithBase, packNotes, packAddress, fileAddress, entriesOf, packEstimate, packWords, idAsked, resultsWords, resultsPageAddress } from "./js/views/experiments.js";
 import { progressWords, phaseWords, flagList, flagWords, watchWords, powerWords, fixed, dwellOf, newLog, addDwell, dwellGroups, retryCommand, noteCommand, noteRoom, NOTE_LONGEST,
   heartbeatWords, bannerWords, outcomeWords, confirmWords, rehearsalOf } from "./js/views/run.js";
@@ -143,12 +143,22 @@ function setupTests() {
   check("setup: a rule's thrusts both ways, the push given below zero",
     [bothWays("135.00", "-42.00"), bothWays("1135.50", "-62.00"), bothWays("-", "-"), bothWays("135.00", "-")],
     ["135.00 g of lift, or 42.00 g of push", "1135.50 g of lift, or 62.00 g of push", "-", "135.00 g of lift, or -"]);
-  check("setup: the room's air from its sensors, each group with its sensor; the temperature typed only without the SHT45",
+  check("setup: the room's air from its sensors, each group with its sensor; the temperature typed only without the SHT45, from a firmware before the BMP280 stood in",
     [roomWords("22.40", "101325", "45.5"), roomWords("22.40", "-", "45.5"), roomWords("-", "101325", "-"), roomWords("-", "-", "-")],
     ["The room now: 22.40 \u00b0C and 45.5 % humidity, the SHT45's with config.json's calibration.room_temperature_offset_c, and 1013.3 hPa, the BMP280's; the board records them with every point.",
       "The room now: 22.40 \u00b0C and 45.5 % humidity, the SHT45's with config.json's calibration.room_temperature_offset_c; the board records them with every point.",
-      "The room now: 1013.3 hPa, the BMP280's; the board records them with every point. The SHT45 does not answer: type the room's temperature below.",
+      "The room now: 1013.3 hPa, the BMP280's; the board records them with every point. Neither the SHT45 nor the BMP280 gives the room's temperature: type it below.",
       "The room's sensors do not answer: type the room's temperature below."]);
+  check("setup: the room's temperature named with the part it came from: the SHT45's, or the BMP280's while the SHT45 does not answer, which leaves no humidity; neither, typed",
+    [roomWords("22.40", "101325", "45.5", "sht45"), roomWords("22.65", "101325", "-", "bmp280"), roomWords("-", "-", "-", "-"),
+      roomWords("-", "101325", "-", "-")],
+    ["The room now: 22.40 \u00b0C and 45.5 % humidity, the SHT45's with config.json's calibration.room_temperature_offset_c, and 1013.3 hPa, the BMP280's; the board records them with every point.",
+      "The room now: 22.65 \u00b0C, the BMP280's with config.json's calibration.bmp280_temperature_offset_c, as the SHT45 does not answer and so gives no humidity, and 1013.3 hPa, the BMP280's; the board records them with every point.",
+      "The room's sensors do not answer: type the room's temperature below.",
+      "The room now: 1013.3 hPa, the BMP280's; the board records them with every point. Neither the SHT45 nor the BMP280 gives the room's temperature: type it below."]);
+  check("setup: the typed temperature's help names both parts that stand before it; a field without help has none",
+    [fieldHelp("room_temperature_c").startsWith("Typed only while neither the SHT45 nor the BMP280 answers:"), fieldHelp("toString")],
+    [true, ""]);
   check("setup: a listen's levels in words, '-' for a microphone not heard; none heard, why",
     [listenWords("38.2", "36.9", "-"), listenWords("-", "-", "-")],
     ["The room's noise now, over 2 s: top 38.2 dB(A), plane 36.9 dB(A), bottom -.",
@@ -807,6 +817,10 @@ function sensorsTests() {
   const SHT45 = "item sensor name=sht45 state=running age_ms=431 temperature_c=28.06 humidity_percent=41.20 offset_c=-3.00 room_temperature_c=25.06 room_humidity_percent=49.16";
   const BMP280 = "item sensor name=bmp280 state=running age_ms=611 pressure_pa=101234.5 temperature_c=27.41";
   const AHT20 = "item sensor name=aht20 state=idle age_ms=95 temperature_c=29.10 humidity_percent=38.20";
+  // Firmware 0.5's: each part beside it made the room's, and `room` on the two that may give it.
+  const SHT45_NOW = "item sensor name=sht45 state=running age_ms=431 temperature_c=28.06 humidity_percent=41.20 offset_c=-3.00 room_temperature_c=25.06 room_humidity_percent=49.16 room=yes";
+  const BMP280_NOW = "item sensor name=bmp280 state=running age_ms=611 pressure_pa=101234.5 temperature_c=28.23 offset_c=-3.00 room_temperature_c=25.23 room=no";
+  const AHT20_NOW = "item sensor name=aht20 state=idle age_ms=95 temperature_c=29.10 humidity_percent=38.20 offset_c=0.00 room_temperature_c=29.10 room_humidity_percent=38.20";
   const ESC = "item sensor name=esc state=idle age_ms=- electrical_rpm=- rpm=- temperature_c=27 temperature_age_ms=2500 text=no frames go to it, so it does not answer: it answers while armed; its telemetry's voltage and current are meaningless on this ESC, not shown";
   const SDP810 = "item sensor name=sdp810 state=running age_ms=12 pressure_pa=0.112 temperature_c=24.5 temperature_age_ms=61000";
   const SPOTS = "Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand, "
@@ -829,8 +843,13 @@ function sensorsTests() {
     readingWords(parseLine("item sensor name=x x_g=0.012 vibration_mg=9.6 raw_counts=104125 level_dba=38.2 electrical_rpm=56014 rpm=8002 bus_mv=9013.75 current_ma=12.50 rate_hz=10.0 setting_v=9")),
     ["x 0.012 g", "vibration 9.6 mg", "raw 104125 counts", "level 38.2 dB(A)", "electrical speed 56014 RPM", "speed 8002 RPM", "bus 9013.75 mV", "current 12.50 mA", "setting 9 V"]);
   check("sensors: a value's space and percent sign read back from %20 and %25", readingWords(parseLine("item sensor name=x mode_word=a%20b%25")), ["mode word a b%"]);
+  check("sensors: the BMP280's and the AHT20's own said as their own beside them made the room's, as the SHT45's; `room` not a reading",
+    [readingWords(parseLine(BMP280_NOW)), readingWords(parseLine(AHT20_NOW)), readingWords(parseLine(SHT45_NOW))],
+    [["pressure 101234.5 Pa", "own temperature 28.23 °C", "offset -3.00 °C", "room temperature 25.23 °C"],
+      ["own temperature 29.10 °C", "own humidity 38.20 %", "offset 0.00 °C", "room temperature 29.10 °C", "room humidity 38.20 %"],
+      ["own temperature 28.06 °C", "own humidity 41.20 %", "offset -3.00 °C", "room temperature 25.06 °C", "room humidity 49.16 %"]]);
   check("sensors: a row: the part and what it is, its readings, the age, the state and the board's words", [sensorRow(parseLine(BMP280)), sensorRow(parseLine(ESC))], [
-    { part: "bmp280", what: "the room's pressure", readings: "pressure 101234.5 Pa, temperature 27.41 °C", age: "611 ms", state: "running", note: "" },
+    { part: "bmp280", what: "the room's pressure, and its temperature without the SHT45", readings: "pressure 101234.5 Pa, temperature 27.41 °C", age: "611 ms", state: "running", note: "" },
     { part: "esc", what: "the motor's controller", readings: "temperature 27 °C (2.5 s old)", age: "-", state: "idle",
       note: "no frames go to it, so it does not answer: it answers while armed; its telemetry's voltage and current are meaningless on this ESC, not shown" },
   ]);
@@ -838,18 +857,40 @@ function sensorsTests() {
     [sensorRow(parseLine(BMP280), 125000).age, sensorRow(parseLine("item sensor name=lidar state=running age_ms=4")).what], ["2 min 6 s", ""]);
   const items = [SHT45, BMP280, AHT20, ESC].map(parseLine);
   const temperatures = roomTemperatures(items);
-  check("sensors: the room's temperature, then the three sensors' own side by side, each with its age", temperatures, {
-    room: { value: "25.06", age: "431 ms" }, sht45: { value: "28.06", age: "431 ms" }, bmp280: { value: "27.41", age: "611 ms" },
+  check("sensors: the room's temperature, then the three sensors' own side by side, each with its age; a firmware with no `room` the SHT45's", temperatures, {
+    room: { value: "25.06", age: "431 ms" }, from: "sht45", sht45: { value: "28.06", age: "431 ms" }, bmp280: { value: "27.41", age: "611 ms" },
     aht20: { value: "29.10", age: "95 ms" }, offset: { value: "-3.00", age: "431 ms" },
   });
+  check("sensors: the room's from the part that says `room=yes`, the SHT45 while it answers",
+    roomTemperatures([SHT45_NOW, BMP280_NOW, AHT20_NOW].map(parseLine)), {
+      room: { value: "25.06", age: "431 ms" }, from: "sht45", sht45: { value: "28.06", age: "431 ms" }, bmp280: { value: "28.23", age: "611 ms" },
+      aht20: { value: "29.10", age: "95 ms" }, offset: { value: "-3.00", age: "431 ms" },
+    });
+  const bmp280Room = roomTemperatures([
+    parseLine("item sensor name=sht45 state=failed age_ms=- temperature_c=- humidity_percent=- offset_c=-3.00 room_temperature_c=- room_humidity_percent=- room=no"),
+    parseLine("item sensor name=bmp280 state=running age_ms=611 pressure_pa=101234.5 temperature_c=28.23 offset_c=-2.65 room_temperature_c=25.58 room=yes"),
+  ]);
+  check("sensors: the SHT45 silent: the room's the BMP280's made the room's, with its offset",
+    [bmp280Room.room, bmp280Room.from, bmp280Room.offset, bmp280Room.sht45], [{ value: "25.58", age: "611 ms" }, "bmp280", { value: "-2.65", age: "611 ms" }, null]);
+  check("sensors: the line names the BMP280's member while it gives the room's", roomNote(bmp280Room),
+    `${SPOTS} The SHT45 does not answer now, so the experiments have no humidity and take the BMP280's plus calibration.bmp280_temperature_offset_c (now -2.65 °C), found against a reference thermometer.`);
+  const bmp280Unset = roomTemperatures([parseLine("item sensor name=bmp280 state=running age_ms=5 pressure_pa=101234.5 temperature_c=28.23 offset_c=0.00 room_temperature_c=28.23 room=yes")]);
+  check("sensors: the BMP280's offset none set: where to set it", roomNote(bmp280Unset),
+    `${SPOTS} The SHT45 does not answer now, so the experiments have no humidity and take the BMP280's plus calibration.bmp280_temperature_offset_c, none set now: if a reference thermometer beside the stand reads otherwise, set the difference as calibration.bmp280_temperature_offset_c in config.json above.`);
+  const neither = roomTemperatures([
+    parseLine("item sensor name=sht45 state=absent age_ms=- temperature_c=- humidity_percent=- offset_c=-3.00 room_temperature_c=- room_humidity_percent=- room=no"),
+    parseLine("item sensor name=bmp280 state=failed age_ms=- pressure_pa=- temperature_c=- offset_c=-3.00 room_temperature_c=- room=no"),
+  ]);
+  check("sensors: neither answers: no room's, and the typed temperature", [neither.room, neither.from, roomNote(neither)],
+    [null, null, `${SPOTS} The experiments take the SHT45's plus calibration.room_temperature_offset_c, or while the SHT45 does not answer the BMP280's plus calibration.bmp280_temperature_offset_c: with neither reading now, the setup asks for the room's temperature typed.`]);
   check("sensors: the temperatures' ages counted on, a while after their answer", roomTemperatures(items, 2000).aht20, { value: "29.10", age: "2.1 s" });
   check("sensors: the line: why the three differ, and the room's the experiments take, with the offset in use", roomNote(temperatures),
     `${SPOTS} The experiments take the SHT45's plus calibration.room_temperature_offset_c (now -3.00 °C), found against a reference thermometer.`);
   const unset = roomTemperatures([parseLine("item sensor name=sht45 state=running age_ms=5 temperature_c=24.10 humidity_percent=40.00 offset_c=0.00 room_temperature_c=24.10 room_humidity_percent=40.00")]);
   check("sensors: no offset set: where to set one, only if a reference reads otherwise; the others none", [unset.bmp280, unset.aht20, roomNote(unset)],
     [null, null, `${SPOTS} The experiments take the SHT45's plus calibration.room_temperature_offset_c, none set now: if a reference thermometer beside the stand reads otherwise, set the difference as calibration.room_temperature_offset_c in config.json above.`]);
-  check("sensors: no SHT45: the typed temperature", roomNote(roomTemperatures([parseLine("item sensor name=sht45 state=absent age_ms=- temperature_c=- humidity_percent=- offset_c=0.00 room_temperature_c=- room_humidity_percent=-")])),
-    `${SPOTS} The experiments take the SHT45's plus calibration.room_temperature_offset_c: with no SHT45 reading now, the setup asks for the room's temperature typed.`);
+  check("sensors: no SHT45 from a firmware before the BMP280 stood in: the typed temperature", roomNote(roomTemperatures([parseLine("item sensor name=sht45 state=absent age_ms=- temperature_c=- humidity_percent=- offset_c=0.00 room_temperature_c=- room_humidity_percent=-")])),
+    `${SPOTS} The experiments take the SHT45's plus calibration.room_temperature_offset_c, or while the SHT45 does not answer the BMP280's plus calibration.bmp280_temperature_offset_c: with neither reading now, the setup asks for the room's temperature typed.`);
   check("probe: a problem's words, a well part's reading, an older firmware's item a problem", probeRows([
     parseLine("item probe part=aht20 problem=yes temperature_c=61.20 humidity_percent=12.00 text=temperature 61.2 C, outside -10 to 60 C"),
     parseLine("item probe part=sht45 problem=no temperature_c=28.06 humidity_percent=41.20 text=well"),

@@ -53,7 +53,7 @@ fn value<'a>(split: &'a [(String, String)], key: &str) -> Option<&'a str> {
 }
 
 /// **The SHT45 as the bench's evening had it**: 28.06 °C and 41.20 % among the electronics, -3 °C
-/// of offset, the room's 25.06 °C and 49.16 %.
+/// of offset, made the room's 25.06 °C and 49.16 %, which are the room's (`room=yes`).
 fn sht45() -> Snapshot {
     Snapshot {
         name: "sht45",
@@ -69,6 +69,7 @@ fn sht45() -> Snapshot {
             ("offset_c", "-3.00".to_string()),
             ("room_temperature_c", "25.06".to_string()),
             ("room_humidity_percent", "49.16".to_string()),
+            ("room", "yes".to_string()),
         ],
         note: None,
     }
@@ -252,12 +253,69 @@ fn a_get_line_gives_the_readings_with_their_units_and_age() {
     let line = get_line(&sht45());
     assert_eq!(
         line,
-        "item sensor name=sht45 state=running age_ms=431 temperature_c=28.06 humidity_percent=41.20 offset_c=-3.00 room_temperature_c=25.06 room_humidity_percent=49.16"
+        "item sensor name=sht45 state=running age_ms=431 temperature_c=28.06 humidity_percent=41.20 offset_c=-3.00 room_temperature_c=25.06 room_humidity_percent=49.16 room=yes"
     );
     let (name, words, split) = fields(&line);
     assert_eq!((name.as_str(), words), ("item", vec!["sensor".to_string()]));
     assert_eq!(value(&split, "room_temperature_c"), Some("25.06"));
     assert_eq!(value(&split, "text"), None);
+}
+
+/// **The BMP280's and the AHT20's lines, each part's own beside it made the room's**, as the
+/// SHT45's: the BMP280's die at 27.71 °C with -3 °C, 24.71 °C, and `room=yes` while the SHT45 is
+/// silent; the AHT20 at 27.46 °C and 43.00 % with no offset, its own two back, and no `room`, as it
+/// is never the room's.
+#[test]
+fn the_bmp280s_and_the_aht20s_lines_carry_their_offsets() {
+    let bmp280 = Snapshot {
+        name: "bmp280",
+        bus: "internal".to_string(),
+        address: "0x77".to_string(),
+        found: Some(true),
+        state: State::Running,
+        age_ms: Some(212),
+        rate_hz: Some(1.0),
+        fields: vec![
+            ("pressure_pa", "101325.0".to_string()),
+            ("temperature_c", "27.71".to_string()),
+            ("offset_c", "-3.00".to_string()),
+            ("room_temperature_c", "24.71".to_string()),
+            ("room", "yes".to_string()),
+        ],
+        note: None,
+    };
+    assert_eq!(
+        get_line(&bmp280),
+        "item sensor name=bmp280 state=running age_ms=212 pressure_pa=101325.0 temperature_c=27.71 offset_c=-3.00 room_temperature_c=24.71 room=yes"
+    );
+    let aht20 = Snapshot {
+        name: "aht20",
+        bus: "internal".to_string(),
+        address: "0x38".to_string(),
+        found: Some(true),
+        state: State::Idle,
+        age_ms: Some(1800),
+        rate_hz: None,
+        fields: vec![
+            ("temperature_c", "27.46".to_string()),
+            ("humidity_percent", "43.00".to_string()),
+            ("offset_c", "0.00".to_string()),
+            ("room_temperature_c", "27.46".to_string()),
+            ("room_humidity_percent", "43.00".to_string()),
+        ],
+        note: None,
+    };
+    assert_eq!(
+        get_line(&aht20),
+        "item sensor name=aht20 state=idle age_ms=1800 temperature_c=27.46 humidity_percent=43.00 offset_c=0.00 room_temperature_c=27.46 room_humidity_percent=43.00"
+    );
+    // Each part's list words name its offset's member, and the BMP280's when it is the room's.
+    let what = |name: &str| part(name).expect("a part").what;
+    assert!(what("sht45").contains("calibration.room_temperature_offset_c"));
+    assert!(what("bmp280").contains("calibration.bmp280_temperature_offset_c"));
+    assert!(what("bmp280").contains("the room's temperature while the SHT45 does not answer"));
+    assert!(what("aht20").contains("calibration.aht20_temperature_offset_c"));
+    assert!(what("aht20").contains("never the room's"));
 }
 
 /// **A note goes last, as `text`**, its spaces kept: a part not read, a failed one's words.
@@ -386,11 +444,13 @@ fn a_whole_answer_fits_a_clients_queue() {
             age_ms: Some(86_400_000),
             rate_hz: Some(48_000.0),
             fields: vec![
+                ("pressure_pa", "110000.0".to_string()),
                 ("temperature_c", "-123.45".to_string()),
                 ("humidity_percent", "100.00".to_string()),
                 ("offset_c", "-10.00".to_string()),
                 ("room_temperature_c", "-133.45".to_string()),
                 ("room_humidity_percent", "100.00".to_string()),
+                ("room", "yes".to_string()),
             ],
             note: Some(note.to_string()),
         };

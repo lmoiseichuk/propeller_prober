@@ -689,11 +689,16 @@ fn the_observation_keeps_its_fields() {
             sht45_temperature_c: None,
             sht45_humidity_percent: None,
             bmp280_temperature_c: Some(24.62f32),
+            sht45_room_temperature_c: None,
+            sht45_room_humidity_percent: None,
+            bmp280_room_temperature_c: Some(21.62f32),
         }),
         aht20: Some(Aht20Read {
             time_us: 296_100_000i64,
             temperature_c: 24.18f32,
             humidity_percent: 43.05f32,
+            room_temperature_c: 24.18f32,
+            room_humidity_percent: 43.05f32,
         }),
         supply: Some(experiment::supply::Second {
             mean_mv: 9_012f32,

@@ -1377,7 +1377,7 @@ impl Sequencer {
         }
         let members = members_of(&sequence, &facts, ConfigState::Running, None, false);
         // README.txt's text is made by the job, once the folder is on the card: `readme` is
-        // handed over as the function itself, not its 11 KB of text (journal.rs, `Folder`).
+        // handed over as the function itself, not its 14 KB of text (journal.rs, `Folder`).
         let folder = Folder { id, readme, device, members };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
         match self.journal.make_folder(folder, gate.clone(), Some(jobs)) {
@@ -1598,23 +1598,31 @@ impl Sequencer {
         // The voltage the supply holds steadily now: the job refuses a run kept at one more than
         // 10 % from it, or with none held steadily (the crate's `supply::resume_refusal`), which
         // would not go on there.
-        let (supply_now_mv, room_temperature_offset_c) = {
+        let (supply_now_mv, offsets) = {
             let shared = readings::lock();
             let supply_now_mv =
                 supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv());
-            (supply_now_mv, shared.room.temperature_offset_c)
+            (supply_now_mv, shared.room.offsets)
         };
         // **The members the board records with now**: each position's bus and offset
-        // (recorder.rs), the vibration sensor's axes (tower.rs) and the room's temperature offset
-        // (readings.rs), as config.json's copy put them in use. The job refuses an experiment that
-        // ran with others (the crate's `members::resume_refusal`), whose later recordings would be
-        // made on other sockets or in other axes than its earlier ones and its config.json, whose
-        // live levels would take other offsets off than its points.csv, which keeps the
-        // experiment's own, and whose later rows' room would be the SHT45's plus another offset.
+        // (recorder.rs), the vibration sensor's axes (tower.rs) and the three room sensors'
+        // temperature offsets (readings.rs), as config.json's copy put them in use. The job refuses
+        // an experiment that ran with others (the crate's `members::resume_refusal`), whose later
+        // recordings would be made on other sockets or in other axes than its earlier ones and its
+        // config.json, whose live levels would take other offsets off than its points.csv, which
+        // keeps the experiment's own, and whose later rows' room, and each part's reading made the
+        // room's, would be a part's plus another offset.
         // Nothing changes them meanwhile: `config set`, `save` and `card mount` wait for the
         // retry's answer, as for a run, and none was under way, as `config_settled` says above.
         let (buses, offsets_db) = recorder::microphones_in_use();
-        let in_use = InUse { buses, offsets_db, axes: tower::vibration_axes().text(), room_temperature_offset_c };
+        let in_use = InUse {
+            buses,
+            offsets_db,
+            axes: tower::vibration_axes().text(),
+            room_temperature_offset_c: offsets.sht45_c,
+            bmp280_temperature_offset_c: offsets.bmp280_c,
+            aht20_temperature_offset_c: offsets.aht20_c,
+        };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
         match self.journal.resume(id, inspected, supply_now_mv, in_use, gate.clone(), Some(jobs)) {
             Some(answer) => {
@@ -1879,7 +1887,8 @@ impl Run {
             true => {
                 self.room_reads = live.room.reads;
                 match live.room.read_us {
-                    // The room's, and each part's own beside it, before any offset.
+                    // The room's, each part's own beside it, before any offset, and each made the
+                    // room's with its own offset.
                     Some(time_us) => Some(RoomRead {
                         time_us,
                         pressure_pa: live.room.pressure_pa,
@@ -1888,6 +1897,9 @@ impl Run {
                         sht45_temperature_c: live.room.sht45_temperature_c,
                         sht45_humidity_percent: live.room.sht45_humidity_percent,
                         bmp280_temperature_c: live.room.bmp280_temperature_c,
+                        sht45_room_temperature_c: live.room.sht45_room_temperature_c,
+                        sht45_room_humidity_percent: live.room.sht45_room_humidity_percent,
+                        bmp280_room_temperature_c: live.room.bmp280_room_temperature_c,
                     }),
                     None => None,
                 }
@@ -1904,6 +1916,8 @@ impl Run {
                         time_us: reading.time_us,
                         temperature_c: reading.temperature_c,
                         humidity_percent: reading.humidity_percent,
+                        room_temperature_c: reading.room_temperature_c,
+                        room_humidity_percent: reading.room_humidity_percent,
                     }),
                     None => None,
                 }
@@ -2646,8 +2660,8 @@ fn is_inspected_event(order: &Order) -> bool {
 
 /// **The sensors found at Start**, as config.json keeps them (protocol.md, "config.json"): the
 /// SDP810 by its product's name and the counts per pascal it streams; the vibration sensor by its
-/// WHO_AM_I and REVISION_ID, raw, and its counts per g; the room's that answer. Each empty without
-/// its sensor streaming.
+/// WHO_AM_I and REVISION_ID, raw, and its counts per g; the room's that answer, and the one the
+/// room's temperature came from. Each empty without its sensor streaming.
 fn sensors_at_start(room: &Room) -> Sensors {
     let status = tower::status();
     let wake_sensor = match (status.sdp.streaming, status.sdp.product) {
@@ -2675,12 +2689,18 @@ fn sensors_at_start(room: &Room) -> Sensors {
     if room.pressure_pa.is_some() {
         room_sensors.push("BMP280".to_string());
     }
-    // The room's temperature is the SHT45's alone, never the AHT20's in its
-    // place (sensors.rs), so a temperature present names the SHT45.
-    if room.temperature_c.is_some() {
+    // The SHT45 by its own reading: the room's temperature may be the BMP280's
+    // while the SHT45 is silent (readings.rs).
+    if room.sht45_temperature_c.is_some() {
         room_sensors.push("SHT45".to_string());
     }
-    Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors }
+    // The part the room's temperature at Start came from, by name, as
+    // `room_sensors` names it: config.json's `room_temperature_from`.
+    let room_temperature_from = match room.temperature_from {
+        Some(part) => Some(part.name().to_string()),
+        None => None,
+    };
+    Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors, room_temperature_from }
 }
 
 /// **README.txt**: the crate's; for a run that is not a dry run while real runs are off, with the
@@ -2877,7 +2897,9 @@ fn board(context: &Context, base: Option<BaseConditions>) -> Board {
     if room.pressure_pa.is_none() {
         room_sensors_missing.push("BMP280".to_string());
     }
-    if room.temperature_c.is_none() {
+    // The SHT45 by its own reading, as the room's temperature may be the
+    // BMP280's without it.
+    if room.sht45_temperature_c.is_none() {
         room_sensors_missing.push("SHT45".to_string());
     }
     // The wall clock now, in Unix milliseconds, once a `time` line has set it.
@@ -2910,6 +2932,8 @@ fn board(context: &Context, base: Option<BaseConditions>) -> Board {
         // `esc.settings`, as bring-up wrote them; its RPM range no member holds yet.
         today: Conditions {
             date_unix_ms,
+            // The room's: the SHT45's made the room's, else the BMP280's; the draft's typed one
+            // stands in only without either (the crate's check.rs, `today_room_c`).
             room_temperature_c: room.temperature_c,
             // The voltage motor.rs holds at rest, compared with the base's within 10 %.
             supply_rest_mv: context.supply_rest_mv,

@@ -865,8 +865,8 @@ fn make_files(path: &str, folder: &Folder) -> Result<(), String> {
     if let Err(error) = fatfs_scratch::create_dir(path) {
         return Err(format!("{} not made: {error}", files::folder(&folder.id)));
     }
-    // README.txt made now, after the folder, in PSRAM (crate::folder_texts, `readme`): some 11 KB
-    // of text, grown a push at a time to 22 KB of room and 33 KB at its peak, only ever written
+    // README.txt made now, after the folder, in PSRAM (crate::folder_texts, `readme`): some 14 KB
+    // of text, grown a push at a time to 22 KB of room and 36 KB at its peak, only ever written
     // to the card. Written, then let go at the block's end, before config.json's text is made.
     {
         let readme = format!("{path}/{}", files::README_TXT);
@@ -890,7 +890,7 @@ fn make_files(path: &str, folder: &Folder) -> Result<(), String> {
 /// **A CSV file's header row with its line end**, in one block of its exact length (the crate's
 /// `record::header_line`, which crates/firmware_host counts at Start): `format!` would grow its
 /// copy to twice the header's length as the line end goes on, some 2 KB of internal RAM for
-/// points.csv's 41 columns at its peak.
+/// points.csv's 46 columns at its peak.
 fn header_line(name: &str) -> String {
     record::header_line(&csv_header(name))
 }
@@ -1004,8 +1004,8 @@ fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
 /// checked -- an experiment of this id, `interrupted`, its inspection confirmed where one of its
 /// stops needs it (protocol.md, "After a stop or a reset": "even after a restart"), the supply
 /// within 10 % of the voltage it ran at (`supply_now_mv`, the one it held steadily when the
-/// command came), the buses, offsets and axes it ran with those the board records with
-/// (`in_use`), no other experiment's marker on the card -- then the running marker written, as
+/// command came), the buses, offsets, axes and room sensors' temperature offsets it ran with
+/// those the board records with (`in_use`), no other experiment's marker on the card -- then the running marker written, as
 /// Start writes it first, so that a reset from now on finds it again.
 fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Option<f32>, in_use: &InUse) -> Result<Resumed, Refused> {
     if !card.mounted() {
@@ -1084,15 +1084,16 @@ fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Opti
         Ok(device) => device,
         Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
     };
-    // **The buses, offsets, axes and room's temperature offset it ran with, those the board
-    // records with now** (the crate's `members::resume_refusal`): read from its own config.json by
-    // the board's rule, fallbacks and all (crate::config, `Config::taken`), as its copy records the
-    // values used. Resumed with others, its later recordings would come from other sockets or in
-    // other axes than its earlier ones and than its config.json says, the board's own levels, the
-    // status line's and `listen`'s, would take other offsets off than its points.csv, which keeps
-    // the experiment's own, and its later rows' room would be the SHT45's plus another offset;
-    // refused, it stays interrupted until the device's config.json is set back, or a new
-    // experiment is begun.
+    // **The buses, offsets, axes and room sensors' temperature offsets it ran with, those the
+    // board records with now** (the crate's `members::resume_refusal`): read from its own
+    // config.json by the board's rule, fallbacks and all (crate::config, `Config::taken`), as its
+    // copy records the values used -- a folder from a firmware before the BMP280's and the AHT20's
+    // offsets has neither, read as 0, as none was added then. Resumed with others, its later
+    // recordings would come from other sockets or in other axes than its earlier ones and than its
+    // config.json says, the board's own levels, the status line's and `listen`'s, would take other
+    // offsets off than its points.csv, which keeps the experiment's own, and its later rows' room,
+    // and each part's reading made the room's, would be a part's plus another offset; refused, it
+    // stays interrupted until the device's config.json is set back, or a new experiment is begun.
     if let Some(why) = experiment::members::resume_refusal(&device.taken().in_use(), in_use) {
         return Err(("refused", format!("{id}: {why}")));
     }

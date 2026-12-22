@@ -622,6 +622,7 @@ fn the_examples_members(dry_run: bool) -> ExperimentMembers {
             vibration_sensor: None,
             vibration_scale: None,
             room_sensors: vec!["BMP280".to_string(), "SHT45".to_string()],
+            room_temperature_from: Some("SHT45".to_string()),
         },
         microphones: vec![Position::Top, Position::Bottom],
         // A listen 41 s before Start that heard the bottom microphone alone, and the silence's
@@ -665,8 +666,8 @@ fn the_experiments_file(members: &ExperimentMembers) -> String {
 }
 
 /// **protocol.md's members, and those proposed beside them**, in the order written:
-/// `dry_run` after `state`, `resumptions` after `clock`, `progress` after `base`, `microphones`
-/// and `room_noise` last.
+/// `dry_run` after `state`, `room_temperature_from` after `room_temperature_c`, `resumptions` after
+/// `clock`, `progress` after `base`, `microphones` and `room_noise` last.
 #[test]
 fn the_experiments_members_are_protocols_and_those_proposed() {
     let members = json::experiment_members(&the_examples_members(false));
@@ -682,6 +683,7 @@ fn the_experiments_members_are_protocols_and_those_proposed() {
             "firmware",
             "description",
             "room_temperature_c",
+            "room_temperature_from",
             "started",
             "finished",
             "clock",
@@ -1119,6 +1121,58 @@ fn the_room_temperature_is_the_measured_one_or_the_typed_one() {
     );
 }
 
+/// **The part the room's temperature came from**, beside it: the SHT45 or, while it was silent at
+/// Start, the BMP280, as Start found it; `typed` for the setup's typed one, which stands in only
+/// without either; `null` with no temperature at all. Each is read back as written, so that Retry
+/// by id writes the folder's own again, a typed one too; a file from a firmware before the member
+/// reads as none.
+#[test]
+fn the_room_temperatures_part_is_written_beside_it() {
+    let from = |written: &[(String, Json)]| json::member(written, "room_temperature_from").cloned();
+    let mut members = the_examples_members(false);
+    members.room_temperature_c = Some(21.25);
+    for part in ["SHT45", "BMP280"] {
+        members.sensors.room_temperature_from = Some(part.to_string());
+        let written = json::experiment_members(&members);
+        assert_eq!(from(&written), Some(Json::Text(part.to_string())));
+        let text = the_experiments_file(&members);
+        let read = json::read_experiment(&object(&text)).expect("read back");
+        assert_eq!(read.sensors, members.sensors);
+        assert_eq!(read.room_temperature_c, Some(21.25));
+    }
+    // Typed: none measured, so the setup's stands in, and the part is the word `typed`.
+    members.room_temperature_c = None;
+    members.sensors.room_temperature_from = None;
+    members.setup.room_temperature_c = Some(22.0);
+    let written = json::experiment_members(&members);
+    assert_eq!(from(&written), Some(Json::Text(json::TYPED.to_string())));
+    assert_eq!(json::TYPED, "typed");
+    // Read back, the one member is both the setup's and the measured one, and the part the word
+    // read, so that the file is written again as it was.
+    let text = the_experiments_file(&members);
+    let read = json::read_experiment(&object(&text)).expect("read back");
+    assert_eq!(read.room_temperature_c, Some(22.0));
+    assert_eq!(
+        read.sensors.room_temperature_from,
+        Some("typed".to_string())
+    );
+    assert_eq!(
+        json::render(&json::experiment_members(&read)),
+        json::render(&json::experiment_members(&members))
+    );
+    // Neither measured nor typed: null.
+    members.setup.room_temperature_c = None;
+    let written = json::experiment_members(&members);
+    assert_eq!(from(&written), Some(Json::Null));
+    // A file without the member, as every firmware before it wrote: none, and the rest as it was.
+    let without = changed(|top| {
+        top.retain(|(name, _)| name != "room_temperature_from");
+    })
+    .expect("read without the member");
+    assert_eq!(without.sensors.room_temperature_from, None);
+    assert_eq!(without.room_temperature_c, Some(21.5));
+}
+
 /// The example's file with one change: `change` gets the experiment's members' tree to edit.
 fn changed(change: impl FnOnce(&mut Vec<(String, Json)>)) -> Result<ExperimentMembers, String> {
     let mut top = object(&the_experiments_file(&the_examples_members(false)));
@@ -1428,6 +1482,7 @@ fn json_keeps_its_signatures() {
             vibration_sensor: None,
             vibration_scale: None,
             room_sensors: vec!["BMP280".to_string()],
+            room_temperature_from: Some("BMP280".to_string()),
         },
         microphones: Position::ALL.to_vec(),
         room_noise: RoomNoiseRecord {

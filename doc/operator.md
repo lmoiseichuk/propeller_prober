@@ -254,6 +254,16 @@ Markdown viewer. Both link the charts in charts/, so the folder stays together.
   and thrust, and for a propeller its ratio to the average loading, the ring of the disc the mouth
   samples, and what the wake cannot tell; the air, its density and the room's pressure, temperature
   and humidity, and the diameter the ratio rests on are among the experiment's facts.
+- **The room's sensors**, at the head of *The room's air*: from firmware 0.5 on, each of the three
+  room sensors made the room's by the board with its own offset from config.json, beside the room's,
+  and how many windows had the room's temperature from the BMP280 because the SHT45 gave nothing. A
+  part with an offset set whose "Above the room's" drifts from 0 run after run wants its offset
+  found again against a reference thermometer, three subtractions from one reading
+  ([bring-up](bringup.md#the-rooms-air)); the offsets are set on the device page's config.json
+  panel. A part whose offset is still 0, the template's, stands its own warmth above the room's
+  there, a few degrees, as expected. A run without the SHT45 still has the room's temperature, the
+  BMP280's, but no humidity: the air's density then takes 50 %, as the window table's last column
+  says, and the setup's check warns of it before Start.
 
 Distrust what the report flags: numbers not trusted, a room that changed, a base absent, a
 propeller's wake that reads zero throughout (the probe lifted out of the wake), a wake marked ≥

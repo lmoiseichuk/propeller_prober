@@ -192,6 +192,11 @@ fn row(kind: WindowKind, start_us: i64, rpm: Option<f64>, flags: Flags) -> Point
             bmp280_temperature_c: Some(24.62),
             aht20_temperature_c: Some(24.18),
             aht20_humidity_percent: Some(39.04),
+            sht45_room_temperature_c: Some(21.5),
+            sht45_room_humidity_percent: Some(45.25),
+            bmp280_room_temperature_c: Some(21.62),
+            aht20_room_temperature_c: Some(24.18),
+            aht20_room_humidity_percent: Some(39.04),
         },
         watch: Excursions {
             thrust: Some(-0.32),

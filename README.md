@@ -81,7 +81,10 @@ analyzer compares the experiment with its base, any saved experiment
 - **The room's air:** the BMP280 of an AHT20 and BMP280 module under the screen, and an SHT45 in a
   slot of its own beside the electronics, for the air's density; the module's AHT20, in the
   electronics' warm air there, is read when `probe` or `sensor` asks and every 2 s in a run, never
-  for the room, and each part's own reading goes into points.csv beside the room's.
+  for the room. Each part has a temperature offset of its own in config.json, found against one
+  reference thermometer; the room's temperature is the SHT45's plus its offset, or while the SHT45
+  does not answer the BMP280's plus its own, and each part's own reading and its reading made the
+  room's go into points.csv beside the room's.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Screen:** a 2.8-inch ILI9341 display, 320 by 240 pixels, on a printed stand over the perfboard.

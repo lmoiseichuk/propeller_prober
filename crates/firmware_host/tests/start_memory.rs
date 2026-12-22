@@ -12,20 +12,21 @@
 //! **The desktop is 64-bit and the P4 32-bit**: a pointer, a `String`'s or a `Vec`'s header take
 //! twice the room here, so these are bounds of the board's, its text's bytes the same.
 //!
-//! - **README.txt** (crates/experiment's `files::readme`): some 11 KB of text for a dry run,
-//!   built a push at a time, its `String` doubling its room as it grew: 22 KB held once done,
-//!   33 KB at its peak while it moved. Made by the folder's job through folder_texts.rs, `readme`:
+//! - **README.txt** (crates/experiment's `files::readme`): some 14 KB of text for a dry run,
+//!   13.8 KB since points.csv's five columns made the room's were explained in it, built a push at
+//!   a time, its `String` doubling its room as it grew: 22 KB held once done, 36 KB at its peak
+//!   while it moved. Made by the folder's job through folder_texts.rs, `readme`:
 //!   every byte of it PSRAM's, none of internal RAM; made as it was before, outside the placing,
 //!   every byte internal RAM's.
 //! - **config.json's text** (folder_texts.rs, `config_json`, around config.rs's
 //!   `Config::experiment_text`), made by the job after README.txt, and again before each save and
 //!   at the run's end: the device's keys as a save would write them, parsed again with the
 //!   experiment's members added, rendered. With the stand's first baseline's config.json, 3 KB, as
-//!   the device's file and its members: some 3 KB written, under 20 KB at its peak, all of it
-//!   PSRAM's.
+//!   the device's file and its members: some 3 KB written, 23 KB at its peak, all of it PSRAM's.
 //! - **The device's part** (journal.rs, `Device`): the board's copy of config.json, some 9 KB here,
 //!   internal RAM, made once at Start on the main loop.
-//! - **The CSV files' headers**: 25 to 429 bytes each, under 2 KB at their peaks, internal RAM.
+//! - **The CSV files' headers**: 25 to 668 bytes each, points.csv's the longest, under 2 KB at
+//!   their peaks, internal RAM.
 //! - **The run's step machine** (crates/experiment, `Sequence`), boxed at Start and kept through the
 //!   run: some 4 KB of internal RAM.
 //!
@@ -225,18 +226,23 @@ fn members() -> json::ExperimentMembers {
 
 #[test]
 fn what_start_makes_and_where() {
-    // README.txt, for a dry run and a real one: some 11 KB, 33 KB at its peak, made by the job in
-    // PSRAM, not a byte of internal RAM; its text, the answer, is PSRAM's too.
+    // README.txt, for a dry run and a real one: 13.8 KB since points.csv's columns made the room's
+    // were explained in it, its column of names five characters wider for their longest name, and
+    // 35.7 KB at its peak, made by the job in PSRAM, not a byte of internal RAM; its text, the
+    // answer, is PSRAM's too. **The bounds leave room for the next columns**, 16 KB of text and
+    // 40 KB at the peak: PSRAM has megabytes to spare, and the bounds are here to show the text
+    // growing, which a bound a few hundred bytes above today's would trip at the next column
+    // explained.
     for dry_run in [true, false] {
         let (text, taken) = measured(|| folder_texts::readme(files::readme, ID, dry_run));
-        assert!(text.len() < 12 * 1024, "README.txt is {} bytes", text.len());
+        assert!(text.len() < 16 * 1024, "README.txt is {} bytes", text.len());
         assert_eq!(
             taken.internal_peak, 0,
             "README.txt took internal RAM: {taken:?}"
         );
         assert_eq!(taken.psram_held, text.capacity());
         assert!(
-            taken.psram_peak < 36 * 1024,
+            taken.psram_peak < 40 * 1024,
             "README.txt peaked at {} bytes",
             taken.psram_peak
         );
@@ -295,8 +301,12 @@ fn what_start_makes_and_where() {
     assert_eq!(taken.psram_peak, 0);
     drop(copy);
 
-    // config.json's text, on the card's thread: some 3 KB written, under 20 KB at its peak, the
-    // parsed tree of the device's part most of it; PSRAM's, every byte, the text among them.
+    // config.json's text, on the card's thread: some 3 KB written, 23.0 KB at its peak, under the
+    // 24 KB bound, the parsed tree of the device's part most of it; PSRAM's, every byte, the text
+    // among them. The peak was 19.4 KB until `room_temperature_from` came: the 33rd member at the
+    // top of the file, it doubles the parsed tree's list of members from 32 places to 64 as it
+    // goes in, some 3.6 KB more for a moment, in PSRAM, which has megabytes to spare. The next
+    // top-level member adds a place, not another doubling, until the 65th.
     let members = members();
     let (text, taken) =
         measured(|| folder_texts::config_json(&device, &parameters, &kv_source, &members));
@@ -310,7 +320,7 @@ fn what_start_makes_and_where() {
         "config.json's text took internal RAM: {taken:?}"
     );
     assert!(
-        taken.psram_peak < 20 * 1024,
+        taken.psram_peak < 24 * 1024,
         "config.json's text peaked at {} bytes",
         taken.psram_peak
     );

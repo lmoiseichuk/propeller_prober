@@ -53,6 +53,9 @@
 use core::sync::atomic::Ordering;
 use std::time::Instant;
 
+// The part the room's temperature comes from, as the `sensor` lines and `get` name it
+// (crates/experiment's air.rs).
+use experiment::air::RoomSensor;
 // stand.md's axes, which the vibration files are written in while config.json's cannot be taken
 // (crates/experiment's axes.rs), named by the `config` warning that says so.
 use experiment::axes::FIXED_AXES;
@@ -80,7 +83,7 @@ use crate::lines::{self, Fixed, Maybe};
 use crate::memory;
 use crate::motor::{self, Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
-use crate::readings::{self, Aht20Reading, BusParts, CellSample, EscPacket, Ina226Result, PartHealth, Room};
+use crate::readings::{self, Aht20Reading, BusParts, CellSample, EscPacket, Ina226Result, PartHealth, Room, TemperatureOffsets};
 use crate::recorder::{self, Recorder};
 use crate::report;
 use crate::sensor_lines::{self, ProbeAnswer, Snapshot, State as PartState};
@@ -352,11 +355,12 @@ impl Said {
         }
     }
 
-    /// Whether the room's temperature offset says why it falls back to 0 °C.
-    fn room_temperature(&self) -> bool {
+    /// Whether the room sensor's temperature offset `name`, one of config.rs's
+    /// three, says why it falls back to 0 °C.
+    fn temperature_offset(&self, name: &str) -> bool {
         match self {
             Said::All => true,
-            Said::Member(name) => name == config::ROOM_TEMPERATURE_OFFSET,
+            Said::Member(member) => member == name,
             Said::Nothing => false,
         }
     }
@@ -1226,7 +1230,8 @@ impl Stand {
             ("INA226", shared.ina226_answering),
             ("SDP810", sdp810_running),
             ("BMP280", shared.room.pressure_pa.is_some()),
-            ("SHT45", shared.room.temperature_c.is_some()),
+            // The SHT45 by its own reading: the room's temperature may be the BMP280's.
+            ("SHT45", shared.room.sht45_temperature_c.is_some()),
             ("QMI8658C", qmi8658c_running),
             ("Wi-Fi", wifi_running),
         ];
@@ -1954,9 +1959,11 @@ impl Stand {
     /// copy: each position's I2S bus, `microphone_buses`, and its offset,
     /// `calibration.microphone_offsets_db`, for the recordings and the levels
     /// (recorder.rs); the vibration sensor's axes, `stand.vibration_axes`, for
-    /// its files (tower.rs); the room's temperature less the SHT45's,
-    /// `calibration.room_temperature_offset_c`, for the room's air
-    /// (readings.rs). One the board cannot take falls back -- the fixed
+    /// its files (tower.rs); the room's temperature less each room sensor's
+    /// own, `calibration.room_temperature_offset_c` the SHT45's,
+    /// `calibration.bmp280_temperature_offset_c` and
+    /// `calibration.aht20_temperature_offset_c`, for the room's air and each
+    /// part's reading made the room's (readings.rs). One the board cannot take falls back -- the fixed
     /// buses, 0 dB, the axes as stand.md mounts the sensor, 0 °C ([`Config::taken`],
     /// the rule an experiment's config.json records them by too) -- with a
     /// `config` warning naming why when `said` asks for it. They change only
@@ -1998,15 +2005,32 @@ impl Stand {
             }
         }
         tower::use_axes(taken.axes);
-        // The room's temperature offset: the room's values worked again at once from the SHT45's
-        // last reading (readings.rs), so that `get room_temperature_c` right after `config set`
-        // already has it. It changes only between experiments, as the others do.
-        if said.room_temperature() {
-            if let Some(why) = &taken.room_temperature_offset_refusal {
-                lines::warning("config", &format!("{why}: 0 C in use, the SHT45's own temperature for the room's"));
+        // The room sensors' temperature offsets: the room's air and each part's reading made the
+        // room's worked again at once from the parts' last readings (readings.rs), so that `get
+        // room_temperature_c` or `sensor` right after `config set` already has them. They change
+        // only between experiments, as the others do. A refused one is said with its part's.
+        for (name, refusal) in taken.temperature_offset_refusals() {
+            let Some(why) = refusal else {
+                continue;
+            };
+            if said.temperature_offset(name) {
+                // A `match` on a `&str` against the constants' texts: a `const` may stand as a
+                // pattern, compared by value as a literal is.
+                let in_use = match name {
+                    config::BMP280_TEMPERATURE_OFFSET => {
+                        "the BMP280's own temperature for its column made the room's, and the room's while the SHT45 is silent"
+                    }
+                    config::AHT20_TEMPERATURE_OFFSET => "the AHT20's own temperature for its columns made the room's",
+                    _ => "the SHT45's own temperature for the room's",
+                };
+                lines::warning("config", &format!("{why}: 0 C in use, {in_use}"));
             }
         }
-        readings::lock().room.use_temperature_offset(taken.room_temperature_offset_c);
+        readings::lock().use_temperature_offsets(TemperatureOffsets {
+            sht45_c: taken.room_temperature_offset_c,
+            bmp280_c: taken.bmp280_temperature_offset_c,
+            aht20_c: taken.aht20_temperature_offset_c,
+        });
     }
 
     /// Print a probe's answer once every part asked has answered: the bus's
@@ -3027,7 +3051,9 @@ fn ina226_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
     snapshot
 }
 
-/// The BMP280's pressure as read, its offset the analyzer's, and its own temperature.
+/// **The BMP280's pressure as read, its offset the analyzer's, and its own temperature beside it
+/// made the room's**: its die's temperature, the offset in use, and the two summed, with `room`
+/// saying whether that is the room's temperature now, as it is while the SHT45 does not answer.
 fn bmp280_snapshot(looked: &Looked) -> Snapshot {
     let health = &looked.bus_parts.bmp280;
     let address = match looked.bus_parts.bmp280_address {
@@ -3039,17 +3065,22 @@ fn bmp280_snapshot(looked: &Looked) -> Snapshot {
     snapshot.state = bus_state(health, looked.room.pressure_pa.is_some());
     snapshot.rate_hz = Some(1.0);
     snapshot.age_ms = sensor_lines::age_ms(looked.now, looked.room.bmp280_us);
+    let room = &looked.room;
     snapshot.fields = vec![
-        ("pressure_pa", shown(looked.room.pressure_pa, 1)),
-        ("temperature_c", shown(looked.room.bmp280_temperature_c, 2)),
+        ("pressure_pa", shown(room.pressure_pa, 1)),
+        ("temperature_c", shown(room.bmp280_temperature_c, 2)),
+        ("offset_c", shown(Some(room.offsets.bmp280_c), 2)),
+        ("room_temperature_c", shown(room.bmp280_room_temperature_c, 2)),
+        ("room", the_rooms(room, RoomSensor::Bmp280)),
     ];
     snapshot.note = health.problem.clone();
     snapshot
 }
 
-/// **The SHT45's own reading beside the room's**: what it measured among the electronics, the
-/// offset in use, and the room's temperature and humidity the experiments take, so that a
-/// recalibration can be checked against a reference.
+/// **The SHT45's own reading beside it made the room's**: what it measured among the electronics,
+/// the offset in use, and the two made the room's, which are the room's temperature and humidity the
+/// experiments take while it answers, as `room` says, so that a recalibration can be checked against
+/// a reference.
 fn sht45_snapshot(looked: &Looked) -> Snapshot {
     let health = &looked.bus_parts.sht45;
     let room = &looked.room;
@@ -3061,17 +3092,28 @@ fn sht45_snapshot(looked: &Looked) -> Snapshot {
     snapshot.fields = vec![
         ("temperature_c", shown(room.sht45_temperature_c, 2)),
         ("humidity_percent", shown(room.sht45_humidity_percent, 2)),
-        ("offset_c", shown(Some(room.temperature_offset_c), 2)),
-        ("room_temperature_c", shown(room.temperature_c, 2)),
-        ("room_humidity_percent", shown(room.humidity_percent, 2)),
+        ("offset_c", shown(Some(room.offsets.sht45_c), 2)),
+        ("room_temperature_c", shown(room.sht45_room_temperature_c, 2)),
+        ("room_humidity_percent", shown(room.sht45_room_humidity_percent, 2)),
+        ("room", the_rooms(room, RoomSensor::Sht45)),
     ];
     snapshot.note = health.problem.clone();
     snapshot
 }
 
+/// **`room`, whether the room's temperature is `part`'s now**: `yes` or `no`, for the SHT45's line
+/// and the BMP280's, the two that may give it (readings.rs).
+fn the_rooms(room: &Room, part: RoomSensor) -> String {
+    match room.temperature_from == Some(part) {
+        true => "yes".to_string(),
+        false => "no".to_string(),
+    }
+}
+
 /// The AHT20's last reading, its probe's, a `get`'s or a run's: idle between reads outside an
 /// experiment, as nothing reads it continuously then, and running in one, `run` true, which
-/// measures it every 2 s.
+/// measures it every 2 s. Its own temperature and humidity, the offset in use, and the two made
+/// the room's with it, which are never the room's.
 fn aht20_snapshot(looked: &Looked, note: Option<&str>, run: bool) -> Snapshot {
     let health = &looked.bus_parts.aht20;
     let mut snapshot = blank("aht20", "internal", "0x38");
@@ -3085,12 +3127,24 @@ fn aht20_snapshot(looked: &Looked, note: Option<&str>, run: bool) -> Snapshot {
     if snapshot.state == PartState::Running {
         snapshot.rate_hz = Some(1_000_000.0 / aht20::LEAST_INTERVAL_US as f32);
     }
-    let (temperature_c, humidity_percent, time_us) = match looked.aht20 {
-        Some(reading) => (Some(reading.temperature_c), Some(reading.humidity_percent), Some(reading.time_us)),
-        None => (None, None, None),
+    let (temperature_c, humidity_percent, room_temperature_c, room_humidity_percent, time_us) = match looked.aht20 {
+        Some(reading) => (
+            Some(reading.temperature_c),
+            Some(reading.humidity_percent),
+            Some(reading.room_temperature_c),
+            Some(reading.room_humidity_percent),
+            Some(reading.time_us),
+        ),
+        None => (None, None, None, None, None),
     };
     snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
-    snapshot.fields = vec![("temperature_c", shown(temperature_c, 2)), ("humidity_percent", shown(humidity_percent, 2))];
+    snapshot.fields = vec![
+        ("temperature_c", shown(temperature_c, 2)),
+        ("humidity_percent", shown(humidity_percent, 2)),
+        ("offset_c", shown(Some(looked.room.offsets.aht20_c), 2)),
+        ("room_temperature_c", shown(room_temperature_c, 2)),
+        ("room_humidity_percent", shown(room_humidity_percent, 2)),
+    ];
     // Why it was not read now, before its own problem, when there are both; the problem once,
     // when the note already gives its words (a read that failed for that very problem).
     snapshot.note = match (note, &health.problem) {
@@ -3534,6 +3588,11 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "weighed_mass_g" => Fixed(stand.cell.weighed_mass_g(&stand.parameters), 2).to_string(),
         "room_pressure_pa" => Fixed(room.pressure_pa, 0).to_string(),
         "room_temperature_c" => Fixed(room.temperature_c, 2).to_string(),
+        // The part the room's temperature is from now, as `sensor` names it, `-` for none.
+        "room_temperature_from" => match room.temperature_from {
+            Some(part) => part.word().to_string(),
+            None => "-".to_string(),
+        },
         "room_humidity_percent" => Fixed(room.humidity_percent, 1).to_string(),
         "esc_voltage_mv" => Maybe(esc_voltage_mv).to_string(),
         "esc_current_ma" => Maybe(esc_current_ma).to_string(),

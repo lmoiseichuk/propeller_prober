@@ -11,6 +11,11 @@ the SDP810's differential pressure. This module turns them into what the analysi
   each the mean and the range of its windows' means, how far each temperature stands above the
   room's, and each humidity moved to the room's temperature, where the two compare, so that
   `calibration.room_temperature_offset_c` can be judged again from any run ([`room_sensors`]);
+- **each room sensor's reading made the room's by the board**, from firmware 0.5 on, read from
+  points.csv's own columns for it beside the offset config.json says was used, and set against the
+  room's, so that the three calibrations can be seen to agree or not; and which part gave the room's
+  temperature, window by window ([`corrected_sensors`]). Nothing here adds an offset: the board did,
+  and config.json alone says with which;
 - **the air's density** by CIPM-2007 (Picard and others, 2008), from the room's pressure, less the
   BMP280's offset from a weather station, its temperature and its humidity, each input that is
   missing replaced alone and said so ([`room_air`], [`density`]);
@@ -43,8 +48,16 @@ import stand
 #: temperature and humidity. A folder from a firmware before them has none of them.
 ROOM_SENSOR_COLUMNS = ("sht45_temperature_c", "sht45_humidity_percent", "bmp280_temperature_c",
                        "aht20_temperature_c", "aht20_humidity_percent")
-#: **points.csv's columns of the room's air the experiments take**, the SHT45's made the room's
-#: with config.json's offset.
+#: **points.csv's columns of each room sensor's reading made the room's**, appended by firmware 0.5
+#: after the parts' own, each the mean of the part's own reading plus its offset from config.json
+#: inside the window, its humidity moved to that temperature by the board: the SHT45's temperature
+#: and humidity, the BMP280's temperature, the AHT20's temperature and humidity. A folder from a
+#: firmware before them has none of them, and is read as before ([`room_sensors`] alone).
+ROOM_CORRECTED_COLUMNS = ("sht45_room_temperature_c", "sht45_room_humidity_percent", "bmp280_room_temperature_c",
+                          "aht20_room_temperature_c", "aht20_room_humidity_percent")
+#: **points.csv's columns of the room's air the experiments take**: the temperature the SHT45's made
+#: the room's with config.json's offset, or from firmware 0.5 on, while the SHT45 gave nothing, the
+#: BMP280's made the room's with its own; the humidity the SHT45's alone.
 ROOM_COLUMNS = ("room_temperature_c", "room_humidity_percent")
 #: **Each sensor set side by side, in the order shown**: its name, what it reads, and its
 #: temperature's and humidity's columns in points.csv, None for a quantity it does not give. The
@@ -188,6 +201,144 @@ def sensor_summary_columns(found):
             columns[f"{sensor}_{quantity}_{part}_{unit}"] = values[part]
     for sensor, member in SENSOR_PAIRED:
         columns[f"{sensor}_{member}"] = by_name[sensor][member]
+    return columns
+
+
+# --- each room sensor's reading made the room's (firmware 0.5 on) -------------------------------------
+
+#: **Each part made the room's, in the order shown**: its name; its offset's member in config.json's
+#: `calibration`; its own temperature's column and its made the room's; its own humidity's and its
+#: made the room's, None for the BMP280, which measures none. The SHT45's offset keeps the name it
+#: has always had, `room_temperature_offset_c`.
+CORRECTED_SENSORS = (("SHT45", "room_temperature_offset_c", "sht45_temperature_c", "sht45_room_temperature_c",
+                      "sht45_humidity_percent", "sht45_room_humidity_percent"),
+                     ("BMP280", "bmp280_temperature_offset_c", "bmp280_temperature_c", "bmp280_room_temperature_c",
+                      None, None),
+                     ("AHT20", "aht20_temperature_offset_c", "aht20_temperature_c", "aht20_room_temperature_c",
+                      "aht20_humidity_percent", "aht20_room_humidity_percent"))
+
+
+def mean_of(values):
+    """The mean of some numbers; None for none."""
+    return sum(values) / len(values) if values else None
+
+
+def room_temperature_from(window):
+    """**The part a window's room temperature came from**, read from its own columns as the board
+    chose it (crates/experiment's air.rs, `room_temperature`): "SHT45" wherever the SHT45 gave a
+    reading in the window -- a window in which it was lost or came back mixes the two, and counts as
+    the SHT45's -- "BMP280" where the room's temperature is there and the SHT45's own is empty, and
+    None where the window has no room's temperature."""
+    if window.get("room_temperature_c") is None:
+        return None
+    if window.get("sht45_temperature_c") is not None:
+        return "SHT45"
+    return "BMP280"
+
+
+def set_against_the_rooms(name, window):
+    """**Whether a part's temperature made the room's is set against the room's in a window**: not
+    where the part gave the room's temperature itself, as the BMP280 does while the SHT45 is silent,
+    since it would then be set against its own reading and pull its difference toward 0 -- to
+    exactly 0 with the SHT45 silent throughout, which would look like a calibration that agrees.
+    The SHT45 is the exception, kept in every window: it is the room's part, its difference 0 by
+    construction where it gave the room's, and not 0 only in a window it was lost or came back in,
+    whose room's mean mixes the two parts' reads -- which its row then shows."""
+    if name == "SHT45":
+        return True
+    return room_temperature_from(window) != name
+
+
+def corrected_sensors(windows, offsets):
+    """**Each room sensor's reading made the room's by the board, beside the room's** (doc/analysis.md,
+    "The room's sensors"): `windows` is one dict a window of points.csv's room columns, the parts' own
+    ([`ROOM_SENSOR_COLUMNS`]) and their made the room's ([`ROOM_CORRECTED_COLUMNS`]), each the
+    window's mean as printed, None where its cell is empty; `offsets` is each part's offset as
+    config.json's `calibration` says the board used it, by the part's name, None for one none set.
+
+    Returns a dict: `windows`; `room_from`, how many windows had the room's temperature from each
+    part ([`room_temperature_from`]), "SHT45" and "BMP280", and `room_none`, how many had none;
+    `room`, the room's own `temperature` and `humidity`, each [`spread`]'s; and `sensors`, one dict
+    a part in [`CORRECTED_SENSORS`]' order: `sensor`, `offset_member`, `offset_c`; `own_c`, the
+    mean of its own temperature over the windows that have it; `room_temperature` and
+    `room_humidity`, [`spread`]'s of its made the room's, None for none or for the BMP280's humidity;
+    `above_room_c`, the mean of its temperature made the room's less the room's over the windows
+    that have both and whose room's temperature it did not give itself ([`set_against_the_rooms`]),
+    and `humidity_above_room_percent`, the same for its humidity -- near 0 where its calibration
+    agrees with the room's part's. Every number is the board's or a mean of the board's: nothing
+    here adds an offset."""
+    room_from = {"SHT45": 0, "BMP280": 0}
+    room_none = 0
+    for window in windows:
+        part = room_temperature_from(window)
+        if part is None:
+            room_none += 1
+        else:
+            room_from[part] += 1
+    sensors = []
+    for name, offset_member, own_column, room_column, own_humidity_column, room_humidity_column in CORRECTED_SENSORS:
+        own = [window[own_column] for window in windows if window.get(own_column) is not None]
+        made = [window[room_column] for window in windows if window.get(room_column) is not None]
+        above = [window[room_column] - window["room_temperature_c"] for window in windows
+                 if window.get(room_column) is not None and window.get("room_temperature_c") is not None
+                 and set_against_the_rooms(name, window)]
+        humidity = None
+        humidity_above = None
+        if room_humidity_column is not None:
+            humidities = [window[room_humidity_column] for window in windows
+                          if window.get(room_humidity_column) is not None]
+            humidity = spread(humidities)
+            humidity_above = mean_of([window[room_humidity_column] - window["room_humidity_percent"] for window in windows
+                                      if window.get(room_humidity_column) is not None
+                                      and window.get("room_humidity_percent") is not None])
+        sensors.append({"sensor": name, "offset_member": offset_member, "offset_c": offsets.get(name),
+                        "own_c": mean_of(own), "room_temperature": spread(made), "room_humidity": humidity,
+                        "above_room_c": mean_of(above), "humidity_above_room_percent": humidity_above})
+    room = {"temperature": spread([window["room_temperature_c"] for window in windows
+                                   if window.get("room_temperature_c") is not None]),
+            "humidity": spread([window["room_humidity_percent"] for window in windows
+                                if window.get("room_humidity_percent") is not None])}
+    return {"windows": len(windows), "room_from": room_from, "room_none": room_none, "room": room,
+            "sensors": sensors}
+
+
+#: **experiments.csv's columns for each part made the room's**, appended after the room sensors' own
+#: ([`SENSOR_SUMMARY_COLUMNS`]): the BMP280's and the AHT20's offsets as the board used them, 0 where
+#: config.json names none, as `room_temperature_offset_c` has always been written; each part's made
+#: the room's, the mean of its windows' means; each set against the room's over the windows that
+#: have both and whose room's temperature it did not give ([`set_against_the_rooms`]); and how many
+#: windows had the room's temperature from the BMP280. Empty for a folder from a firmware before
+#: them, which is read as before.
+CORRECTED_SUMMARY_COLUMNS = ("bmp280_temperature_offset_c", "aht20_temperature_offset_c",
+                             "sht45_room_temperature_mean_c", "bmp280_room_temperature_mean_c",
+                             "aht20_room_temperature_mean_c", "sht45_room_humidity_mean_percent",
+                             "aht20_room_humidity_mean_percent", "sht45_room_above_room_c", "bmp280_room_above_room_c",
+                             "aht20_room_above_room_c", "aht20_room_humidity_above_room_percent",
+                             "room_temperature_bmp280_windows")
+
+
+def corrected_summary_columns(found):
+    """**The experiment's row's columns for each part made the room's** in experiments.csv, in
+    [`CORRECTED_SUMMARY_COLUMNS`]' order, each None, an empty cell, where nothing was read, and
+    every one None for a folder without the columns (`found` None). An offset none set is 0, the
+    board's own fallback, as experiments.csv's `room_temperature_offset_c` writes the SHT45's: the
+    report's table and analysis.json keep "none set" apart."""
+    columns = dict.fromkeys(CORRECTED_SUMMARY_COLUMNS)
+    if not found:
+        return columns
+    by_name = {sensor["sensor"].lower(): sensor for sensor in found["sensors"]}
+    for part in ("bmp280", "aht20"):
+        offset_c = by_name[part]["offset_c"]
+        columns[f"{part}_temperature_offset_c"] = 0.0 if offset_c is None else offset_c
+    for part in ("sht45", "bmp280", "aht20"):
+        temperature = by_name[part]["room_temperature"]
+        columns[f"{part}_room_temperature_mean_c"] = temperature["mean"] if temperature else None
+        columns[f"{part}_room_above_room_c"] = by_name[part]["above_room_c"]
+    for part in ("sht45", "aht20"):
+        humidity = by_name[part]["room_humidity"]
+        columns[f"{part}_room_humidity_mean_percent"] = humidity["mean"] if humidity else None
+    columns["aht20_room_humidity_above_room_percent"] = by_name["aht20"]["humidity_above_room_percent"]
+    columns["room_temperature_bmp280_windows"] = found["room_from"]["BMP280"]
     return columns
 
 

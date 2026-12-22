@@ -32,7 +32,10 @@
 //! what an experiment's Start makes in memory and where: README.txt and config.json's text
 //! through folder_texts.rs, in PSRAM, and the CSV headers, the device's part and the run's step
 //! machine, in internal RAM; tests/sensor_lines.rs sensor_lines.rs's, the `sensor` command's
-//! arguments read and refused, its parts, and its lines as a client gets them.
+//! arguments read and refused, its parts, and its lines as a client gets them; tests/readings.rs
+//! readings.rs's, each room sensor's reading made the room's with its own offset, worked again
+//! when an offset changes and gone with its part, and the room's temperature the SHT45's, else the
+//! BMP280's.
 //! examples/report.rs
 //! runs report.rs on a card's folder, for tools/test_results.py. Nothing here goes into the board's
 //! image.
@@ -56,7 +59,8 @@
 //! uses config.rs, parameters.rs and the same stand-in;
 //! captive.rs, boot_button.rs, channels.rs, health_reading.rs, sensor_lines.rs,
 //! bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs,
-//! dma_memory.rs and memory_reading.rs use nothing but the standard library; aht20_frame.rs uses
+//! dma_memory.rs and memory_reading.rs use nothing but the standard library; readings.rs uses
+//! the standard library and crates/experiment's air.rs and supply.rs; aht20_frame.rs uses
 //! crc8.rs, both drivers' files, compiled at this crate's root.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
@@ -118,6 +122,10 @@ pub mod folder_texts;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/sensor_lines.rs"]
 pub mod sensor_lines;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/readings.rs"]
+pub mod readings;
 
 // Seven of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's

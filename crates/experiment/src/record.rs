@@ -181,7 +181,7 @@ fn csv_header(names: &[&str]) -> String {
 /// it at Start and in a folder that has none (the firmware's journal.rs). `format!("{header}\n")`
 /// would build its copy from nothing, growing it to the header's length and then, for the line
 /// end, to twice that, both blocks held for a moment beside the header itself: some 2 KB of
-/// internal RAM at the peak for points.csv's 41 columns. `with_capacity` asks for the header's
+/// internal RAM at the peak for points.csv's 46 columns. `with_capacity` asks for the header's
 /// length and one byte more, once, and the two pushes fit in it.
 pub fn header_line(header: &str) -> String {
     let mut line = String::with_capacity(header.len() + 1);
@@ -321,10 +321,11 @@ impl HealthRow {
 
 impl PointsRow {
     /// **points.csv's columns**, protocol.md's, `attempt` after `sweep`. **Each room sensor's own
-    /// reading comes last**, after the watch's columns, appended so that every column before keeps
-    /// its place for a reader that counts them: a folder begun on a firmware before them has
-    /// none, and a reader that takes columns by name, as every one here does, reads both.
-    pub const COLUMNS: [&'static str; 41] = [
+    /// reading comes after the watch's columns, and each made the room's with its own offset
+    /// last**, each appended in its turn so that every column before keeps its place for a reader
+    /// that counts them: a folder begun on a firmware before them has none, and a reader that
+    /// takes columns by name, as every one here does, reads both.
+    pub const COLUMNS: [&'static str; 46] = [
         "sweep",
         "attempt",
         "leg",
@@ -366,6 +367,11 @@ impl PointsRow {
         "bmp280_temperature_c",
         "aht20_temperature_c",
         "aht20_humidity_percent",
+        "sht45_room_temperature_c",
+        "sht45_room_humidity_percent",
+        "bmp280_room_temperature_c",
+        "aht20_room_temperature_c",
+        "aht20_room_humidity_percent",
     ];
 
     /// points.csv's header.
@@ -380,7 +386,7 @@ impl PointsRow {
         let (leg, index, target_rpm) = point_cells(kind);
         let means = &self.means;
         let watch = &self.watch;
-        let cells: [Option<String>; 41] = [
+        let cells: [Option<String>; 46] = [
             integer(kind.sweep()),
             integer(kind.attempt()),
             leg,
@@ -427,6 +433,12 @@ impl PointsRow {
             decimals(means.bmp280_temperature_c, HUNDREDTHS),
             decimals(means.aht20_temperature_c, HUNDREDTHS),
             decimals(means.aht20_humidity_percent, HUNDREDTHS),
+            // Each part's reading made the room's with its own offset, to the same places.
+            decimals(means.sht45_room_temperature_c, HUNDREDTHS),
+            decimals(means.sht45_room_humidity_percent, HUNDREDTHS),
+            decimals(means.bmp280_room_temperature_c, HUNDREDTHS),
+            decimals(means.aht20_room_temperature_c, HUNDREDTHS),
+            decimals(means.aht20_room_humidity_percent, HUNDREDTHS),
         ];
         csv_row(&cells)
     }

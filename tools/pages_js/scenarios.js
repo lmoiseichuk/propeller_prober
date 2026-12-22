@@ -313,6 +313,82 @@ conn.tell("card", parse("card state=ok free_mb=59000"));
 expect("settings: free again with the card back", [el("members-held").hidden, memberRows[0].children[1].disabled, memberRows[0].children[2].hidden], [true, false, false]);
 settings.leave();
 // ---
+// Step 15b: the three room sensors' temperature offsets, each a number from -10 to 10 °C with its
+// help behind its "?", edited as any member: the BMP280's set to a fraction of a degree typed with a
+// decimal comma, -2,75, sent as -2.75 and kept, the AHT20's refused at 12 with the board's words, its
+// field put back; then the BMP280's cleared with a typed `-`, and the SHT45's with an empty field,
+// which sends `-` too.
+conn.reset();
+var OFFSET_HELP = {
+  sht45: "The SHT45's: a reference thermometer's temperature beside the stand less the SHT45's own, in C. The board adds it to the SHT45's, which makes the room's temperature and humidity while it answers, so -3 for a sensor that reads 3 C warm among the electronics.",
+  bmp280: "The BMP280's: a reference thermometer's temperature beside the stand less the BMP280's own, in C. The board adds it to the BMP280's temperature, which is the room's while the SHT45 does not answer; its pressure's compensation keeps the die's own temperature.",
+  aht20: "The AHT20's: a reference thermometer's temperature beside the stand less the AHT20's own, in C. The board adds it to the AHT20's temperature and moves its humidity to that, for its columns made the room's in points.csv: never the room's.",
+};
+var offsetLines = [
+  `item member name=calibration.room_temperature_offset_c value=-3 kind=number range=-10-10 text=${OFFSET_HELP.sht45}`,
+  `item member name=calibration.bmp280_temperature_offset_c value=0 kind=number range=-10-10 text=${OFFSET_HELP.bmp280}`,
+  `item member name=calibration.aht20_temperature_offset_c value=0 kind=number range=-10-10 text=${OFFSET_HELP.aht20}`,
+];
+var AHT20_REFUSED = "calibration.aht20_temperature_offset_c takes a number from -10 to 10, or - to clear it, not 12";
+var offsetsResponder = conn.responder;
+conn.responder = (line) => {
+  if (line === "config") {
+    return { lines: offsetLines, reply: `ok config count=${offsetLines.length}` };
+  }
+  if (line === "config set name=calibration.bmp280_temperature_offset_c text=-2.75") {
+    return { reply: "ok config set name=calibration.bmp280_temperature_offset_c value=-2.75" };
+  }
+  if (line === "config set name=calibration.bmp280_temperature_offset_c text=-") {
+    return { reply: "ok config set name=calibration.bmp280_temperature_offset_c value=-" };
+  }
+  if (line === "config set name=calibration.aht20_temperature_offset_c text=12") {
+    return { reply: `error config set code=bad_argument text=${AHT20_REFUSED}` };
+  }
+  if (line === "config set name=calibration.room_temperature_offset_c text=-") {
+    return { reply: "ok config set name=calibration.room_temperature_offset_c value=-" };
+  }
+  return offsetsResponder(line);
+};
+settings.enter({});
+// ---
+var offsetRows = el("members-list").children;
+expect("offsets: the three, each a number from -10 to 10, its value in its field, a full keyboard for the minus", offsetRows.map(rowShown), [
+  ["calibration.room_temperature_offset_c", "INPUT", "-3", false, "a number, -10-10; empty clears it"],
+  ["calibration.bmp280_temperature_offset_c", "INPUT", "0", false, "a number, -10-10; empty clears it"],
+  ["calibration.aht20_temperature_offset_c", "INPUT", "0", false, "a number, -10-10; empty clears it"],
+]);
+expect("offsets: each one's help behind its '?', naming its part", offsetRows.map((form) => form.children[3].textContent), [OFFSET_HELP.sht45, OFFSET_HELP.bmp280, OFFSET_HELP.aht20]);
+conn.reset();
+offsetRows[1].children[1].value = " -2,75 ";
+offsetRows[1].fire("submit", { preventDefault() {} });
+offsetRows[2].children[1].value = "12";
+offsetRows[2].fire("submit", { preventDefault() {} });
+// ---
+expect("offsets: each Set sends config set, a decimal comma sent as a point", conn.sent, [
+  "config set name=calibration.bmp280_temperature_offset_c text=-2.75",
+  "config set name=calibration.aht20_temperature_offset_c text=12",
+]);
+expect("offsets: the BMP280's fraction kept, the AHT20's refused with the board's words and put back", [
+  [offsetRows[1].children[1].value, offsetRows[1].children[5].textContent],
+  [offsetRows[2].children[1].value, offsetRows[2].children[5].textContent, offsetRows[2].children[5].classList.contains("refused")],
+], [["-2.75", "Kept in config.json: -2.75."], ["0", `Refused, bad_argument: ${AHT20_REFUSED}`, true]]);
+conn.reset();
+offsetRows[1].children[1].value = "-";
+offsetRows[1].fire("submit", { preventDefault() {} });
+offsetRows[0].children[1].value = "";
+offsetRows[0].fire("submit", { preventDefault() {} });
+// ---
+expect("offsets: a typed `-` and an empty field each send `-` to clear", conn.sent, [
+  "config set name=calibration.bmp280_temperature_offset_c text=-",
+  "config set name=calibration.room_temperature_offset_c text=-",
+]);
+expect("offsets: the BMP280's and the SHT45's cleared, their fields empty", [
+  [offsetRows[1].children[1].value, offsetRows[1].children[5].textContent],
+  [offsetRows[0].children[1].value, offsetRows[0].children[5].textContent],
+], [["", "Cleared in config.json."], ["", "Cleared in config.json."]]);
+settings.leave();
+conn.responder = offsetsResponder;
+// ---
 // Step 16: Settings follows the replies the board sends this page, its console's included, as the
 // connection tells each one, "answer": Save's `ok` reads the members again, as a save adds the
 // defaults a file lacks; a mount reads the parameters and the members again a second later, once
@@ -437,6 +513,51 @@ conn.responder = (line) => (line === "experiment check" ? { reply: "error experi
 el("setup-recheck").fire("click");
 // ---
 expect("refused: the table the last check showed goes", [hiddenBefore, el("setup-conditions").hidden, el("setup-conditions-rows").children.length], [false, true, 0]);
+conn.responder = answering;
+// The room's line names the part its temperature came from: the BMP280's while the SHT45 does not
+// answer, no humidity then, and no typed field; neither part, the typed field shown.
+var roomReadings = { room_temperature_c: "22.65", room_temperature_from: "bmp280", room_pressure_pa: "101325", room_humidity_percent: "-" };
+conn.responder = (line) => {
+  const name = line.startsWith("get ") ? line.slice(4) : null;
+  if (name !== null && Object.prototype.hasOwnProperty.call(roomReadings, name)) {
+    return { reply: `ok get ${name}=${roomReadings[name]}` };
+  }
+  return answering(line);
+};
+conn.reset();
+runIntervalsOf(5000);
+// ---
+expect("room: each reading asked, the part the temperature came from before the readings and again after them",
+  conn.sent, ["get weighed_mass_g", "get room_temperature_from", "get room_temperature_c", "get room_pressure_pa", "get room_humidity_percent", "get room_temperature_from"]);
+var BMP280_ROOM = "The room now: 22.65 \u00b0C, the BMP280's with config.json's calibration.bmp280_temperature_offset_c, as the SHT45 does not answer and so gives no humidity, and 1013.3 hPa, the BMP280's; the board records them with every point.";
+expect("room: the BMP280's while the SHT45 does not answer, named so, no humidity, and no field to type",
+  [el("setup-room-now").textContent, el("setup-room-typed").hidden], [BMP280_ROOM, true]);
+// The SHT45 back between the two asks of the part: the readings may be two parts', so the line keeps
+// what it said, never the SHT45's temperature named the BMP280's; the next round says it anew.
+var fromAsks = 0;
+roomReadings = { room_temperature_c: "25.06", room_temperature_from: "bmp280", room_pressure_pa: "101325", room_humidity_percent: "49.2" };
+var raceResponder = conn.responder;
+conn.responder = (line) => {
+  if (line === "get room_temperature_from") {
+    fromAsks += 1;
+    return { reply: `ok get room_temperature_from=${fromAsks === 1 ? "bmp280" : "sht45"}` };
+  }
+  return raceResponder(line);
+};
+runIntervalsOf(5000);
+// ---
+expect("room: the part changed between its two asks: the line as it was", [fromAsks, el("setup-room-now").textContent], [2, BMP280_ROOM]);
+conn.responder = raceResponder;
+roomReadings = { room_temperature_c: "25.06", room_temperature_from: "sht45", room_pressure_pa: "101325", room_humidity_percent: "49.2" };
+runIntervalsOf(5000);
+// ---
+expect("room: the next round, the SHT45's again",
+  el("setup-room-now").textContent, "The room now: 25.06 \u00b0C and 49.2 % humidity, the SHT45's with config.json's calibration.room_temperature_offset_c, and 1013.3 hPa, the BMP280's; the board records them with every point.");
+roomReadings = { room_temperature_c: "-", room_temperature_from: "-", room_pressure_pa: "-", room_humidity_percent: "-" };
+runIntervalsOf(5000);
+// ---
+expect("room: neither the SHT45 nor the BMP280: the field to type shown",
+  [el("setup-room-now").textContent, el("setup-room-typed").hidden], ["The room's sensors do not answer: type the room's temperature below.", false]);
 conn.responder = answering;
 setup.leave();
 // ---
@@ -953,8 +1074,8 @@ setPanel(true);
 // ---
 expect("sensors: opened, every part asked at once, and one 3 s interval set", [sensorAsks(), sensorIntervals()], [["sensor command=get"], 1]);
 expect("sensors: the answer counted", el("sensors-status").textContent, "6 parts, as the board last read them.");
-expect("sensors: the room's temperature, then the three sensors' own side by side, each with its age", boxTexts(),
-  ["25.06 °C", "431 ms old", "28.06 °C", "431 ms old", "27.41 °C", "611 ms old", "29.10 °C", "95 ms old"]);
+expect("sensors: the room's temperature, the part it came from, then the three sensors' own side by side, each with its age", boxTexts(),
+  ["25.06 °C", "the SHT45's, 431 ms old", "28.06 °C", "431 ms old", "27.41 °C", "611 ms old", "29.10 °C", "95 ms old"]);
 expect("sensors: the line saying why the three differ and which the experiments take, its member name breakable",
   [el("sensors-room-note").textContent, el("sensors-room-note").children[1].tagName, el("sensors-room-note").children[1].children.filter((child) => typeof child !== "string").length],
   ["Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm each differently, so the three differ and none is the room's. The experiments take the SHT45's plus calibration.room_temperature_offset_c (now -3.00 °C), found against a reference thermometer.",
@@ -963,7 +1084,7 @@ expect("sensors: a row a part, its name and what it is, its readings in words, t
   [el("sensors-table").hidden, rowCells()],
   [false, [
     ["", ["ina226the supply's current", "bus 9013.75 mV, current 12.50 mA", "12 ms", "running"]],
-    ["", ["bmp280the room's pressure", "pressure 101234.5 Pa, temperature 27.41 °C", "611 ms", "running"]],
+    ["", ["bmp280the room's pressure, and its temperature without the SHT45", "pressure 101234.5 Pa, temperature 27.41 °C", "611 ms", "running"]],
     ["", ["sht45the room's temperature and humidity", "own temperature 28.06 °C, own humidity 41.20 %, offset -3.00 °C, room temperature 25.06 °C, room humidity 49.16 %", "431 ms", "running"]],
     ["", ["aht20the air under the display", "temperature 29.10 °C, humidity 38.20 %", "95 ms", "idle"]],
     ["refused", ["hx711the load cell", "-no count since boot", "-", "absent"]],
@@ -1007,7 +1128,7 @@ expect("sensors: an experiment runs: a tick asks nothing, and says why", [sensor
   [[], "Paused while an experiment runs: each ask would be a row of its events.csv. The Run view shows the run's readings. Below, in grey, the last readings the board gave, their ages counted on from then."]);
 expect("sensors: paused, the last readings kept, greyed, each age counted on from its answer, none in milliseconds",
   [boxTexts(), ageCells(), el("sensors-table").classList.contains("stale"), el("sensors-trio").classList.contains("stale")],
-  [["25.06 °C", "2 min 5 s old", "28.06 °C", "2 min 5 s old", "27.41 °C", "2 min 6 s old", "29.10 °C", "2 min 5 s old"], ["2 min 5 s", "2 min 6 s", "2 min 5 s", "2 min 5 s", "-", "-"], true, true]);
+  [["25.06 °C", "the SHT45's, 2 min 5 s old", "28.06 °C", "2 min 5 s old", "27.41 °C", "2 min 6 s old", "29.10 °C", "2 min 5 s old"], ["2 min 5 s", "2 min 6 s", "2 min 5 s", "2 min 5 s", "-", "-"], true, true]);
 conn.tell("status", parse("status experiment_state=waiting flags=-"));
 runIntervalsOf(3000);
 // ---
@@ -1031,6 +1152,34 @@ runIntervalsOf(3000);
 // ---
 expect("sensors: a firmware without the command, said so",
   el("sensors-status").textContent.startsWith("This firmware has no sensor command: get room_temperature_c in the console below gives the room's temperature."), true);
+// Firmware 0.5's answer with the SHT45 silent: the BMP280's made the room's is the room's, said so in
+// its box and in the line, its own and its offset in its row as the SHT45's are; the AHT20's too,
+// never the room's.
+var silentLines = [
+  "item sensor name=bmp280 state=running age_ms=611 pressure_pa=101234.5 temperature_c=28.23 offset_c=-3.00 room_temperature_c=25.23 room=yes",
+  "item sensor name=sht45 state=failed age_ms=- temperature_c=- humidity_percent=- offset_c=-3.00 room_temperature_c=- room_humidity_percent=- room=no text=SHT45 at 0x44 not answering: ESP_ERR_TIMEOUT",
+  "item sensor name=aht20 state=idle age_ms=95 temperature_c=29.10 humidity_percent=38.20 offset_c=0.00 room_temperature_c=29.10 room_humidity_percent=38.20",
+];
+sensorAnswer = { lines: silentLines, reply: `ok sensor command=get count=${silentLines.length}` };
+runIntervalsOf(3000);
+// ---
+expect("sensors: the SHT45 silent: the room's the BMP280's, named in its box; the SHT45's own none", boxTexts(),
+  ["25.23 °C", "the BMP280's, 611 ms old", "-", "", "28.23 °C", "611 ms old", "29.10 °C", "95 ms old"]);
+expect("sensors: the line names the BMP280's offset as the one in use, and no humidity", el("sensors-room-note").textContent,
+  "Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm each differently, so the three differ and none is the room's. The SHT45 does not answer now, so the experiments have no humidity and take the BMP280's plus calibration.bmp280_temperature_offset_c (now -3.00 °C), found against a reference thermometer.");
+// The BMP280's member breakable as the SHT45's is: a <code> holding the name, a <wbr> after each
+// dot and underscore, so that a phone breaks the 39 letters there.
+// The note's first <code>, or null where the name was left as text: an expectation that fails
+// then, rather than a step that throws.
+var bmp280Code = el("sensors-room-note").children.find((child) => typeof child !== "string" && child.tagName === "CODE") || null;
+expect("sensors: the BMP280's member name breakable at its dots and underscores",
+  bmp280Code === null ? null : [bmp280Code.textContent, bmp280Code.children.filter((child) => typeof child !== "string").map((child) => child.tagName)],
+  ["calibration.bmp280_temperature_offset_c", ["WBR", "WBR", "WBR", "WBR", "WBR"]]);
+expect("sensors: the BMP280's and the AHT20's rows read as the SHT45's: own, offset, room", rowCells().map((row) => row[1].slice(0, 2)), [
+  ["bmp280the room's pressure, and its temperature without the SHT45", "pressure 101234.5 Pa, own temperature 28.23 °C, offset -3.00 °C, room temperature 25.23 °C"],
+  ["sht45the room's temperature and humidity", "offset -3.00 °CSHT45 at 0x44 not answering: ESP_ERR_TIMEOUT"],
+  ["aht20the air under the display", "own temperature 29.10 °C, own humidity 38.20 %, offset 0.00 °C, room temperature 29.10 °C, room humidity 38.20 %"],
+]);
 setPanel(false);
 conn.reset();
 el("settings-sensors-link").fire("click");

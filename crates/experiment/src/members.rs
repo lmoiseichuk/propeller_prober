@@ -20,15 +20,19 @@
 //! never turned into a float and printed again -- only put into JSON's own form: no leading `+`,
 //! no leading zero but the one before a point, no point without a digit after it.
 //!
-//! **Four members the board reads itself**: `microphone_buses`, which puts each position's
+//! **Six members the board reads itself**: `microphone_buses`, which puts each position's
 //! microphone on its I2S bus ([`microphone_buses`] holds the three to the rule that they differ,
 //! and [`FIXED_BUSES`] stand in for them where they cannot be taken);
-//! `calibration.microphone_offsets_db`, taken off each microphone's levels;
-//! `calibration.room_temperature_offset_c`, added to the SHT45's temperature to make the room's
-//! ([`crate::air`]); and `stand.vibration_axes`, the axes the vibration files are written in, read
-//! by axes.rs's rule ([`crate::axes`]). The others are kept for the analyzer and the setup's check,
-//! or for the record. **An interrupted experiment resumes only with the four it ran with**
-//! ([`InUse`], [`resume_refusal`]): Retry by id compares them.
+//! `calibration.microphone_offsets_db`, taken off each microphone's levels; the three room
+//! sensors' temperature offsets, each added to its part's own temperature to make that part's
+//! reading the room's ([`crate::air`]): `calibration.room_temperature_offset_c`, the SHT45's, whose
+//! reading is the room's while it answers, `calibration.bmp280_temperature_offset_c`, the
+//! BMP280's, the room's temperature while the SHT45 does not answer, and
+//! `calibration.aht20_temperature_offset_c`, the AHT20's, never the room's; and
+//! `stand.vibration_axes`, the axes the vibration files are written in, read by axes.rs's rule
+//! ([`crate::axes`]). The others are kept for the analyzer and the setup's check, or for the
+//! record. **An interrupted experiment resumes only with the six it ran with** ([`InUse`],
+//! [`resume_refusal`]): Retry by id compares them.
 //!
 //! **A value as the lines carry it** ([`line_value`]): one word, as a field in the middle of a
 //! line must be, so a text's spaces go as `%20`; the device page puts them back.
@@ -139,9 +143,11 @@ const BUS: Takes = whole(0, 2);
 /// is a typing mistake, never a microphone.
 const OFFSET_DB: Takes = number(-20.0, 20.0);
 
-/// **The room's temperature less the SHT45's**, in °C: its box among the electronics runs a few
-/// degrees warm, and 10 °C either way is a sensor in the sun or a typing mistake, never the box.
-const ROOM_TEMPERATURE_OFFSET_C: Takes = number(-10.0, 10.0);
+/// **The room's temperature less a room sensor's own**, in °C, the SHT45's, the BMP280's or the
+/// AHT20's: each stands among the electronics, whose air runs a few degrees warm, and 10 °C either
+/// way is a sensor in the sun or a typing mistake, never the box. One range for the three, so that
+/// one reference thermometer's reading sets each the same way.
+const TEMPERATURE_OFFSET_C: Takes = number(-10.0, 10.0);
 
 /// The wake probe's mouth, in mm: within the 300 mm cage.
 const PLACE_MM: Takes = number(0.0, 300.0);
@@ -153,7 +159,7 @@ const DATE: Takes = Takes::Date;
 /// the ESC, the stand, and last `parameters.kv_source`, which the first baseline sets. The
 /// `config` command lists them in this order; the count in the type is the compiler's check that
 /// a row added is a row counted.
-pub const MEMBERS: [Member; 31] = [
+pub const MEMBERS: [Member; 33] = [
     Member {
         name: "charger_current_ma.5",
         takes: CHARGER,
@@ -231,8 +237,18 @@ pub const MEMBERS: [Member; 31] = [
     },
     Member {
         name: "calibration.room_temperature_offset_c",
-        takes: ROOM_TEMPERATURE_OFFSET_C,
-        help: "A reference thermometer's temperature beside the stand less the SHT45's, in C: the board adds it to the SHT45's, so -3 for a sensor that reads 3 C warm among the electronics.",
+        takes: TEMPERATURE_OFFSET_C,
+        help: "The SHT45's: a reference thermometer's temperature beside the stand less the SHT45's own, in C. The board adds it to the SHT45's, which makes the room's temperature and humidity while it answers, so -3 for a sensor that reads 3 C warm among the electronics.",
+    },
+    Member {
+        name: "calibration.bmp280_temperature_offset_c",
+        takes: TEMPERATURE_OFFSET_C,
+        help: "The BMP280's: a reference thermometer's temperature beside the stand less the BMP280's own, in C. The board adds it to the BMP280's temperature, which is the room's while the SHT45 does not answer; its pressure's compensation keeps the die's own temperature.",
+    },
+    Member {
+        name: "calibration.aht20_temperature_offset_c",
+        takes: TEMPERATURE_OFFSET_C,
+        help: "The AHT20's: a reference thermometer's temperature beside the stand less the AHT20's own, in C. The board adds it to the AHT20's temperature and moves its humidity to that, for its columns made the room's in points.csv: never the room's.",
     },
     Member {
         name: "calibration.microphone_offsets_db.top",
@@ -428,31 +444,37 @@ pub fn microphone_buses(stored: [Option<&str>; 3]) -> Result<[u8; 3], String> {
     Ok(buses)
 }
 
-/// **The four members the board reads itself, as it records with them**: each position's I2S bus
+/// **The six members the board reads itself, as it records with them**: each position's I2S bus
 /// and its offset from the swap test, in dB, both in [`Position::ALL`]'s order, the vibration
 /// sensor's axes in the form [`check`] keeps them, `-x,y,-z` ([`Axes::text`]), and the room's
-/// temperature less the SHT45's, in °C -- each after the board's own fallback where config.json's
-/// cannot be taken: the fixed buses ([`FIXED_BUSES`]), 0 dB, the axes as stand.md mounts the
-/// sensor ([`crate::axes::FIXED_AXES`]), 0 °C. A bus is a `usize`, as the firmware indexes its
-/// buses with it.
+/// temperature less each room sensor's own, in °C, the SHT45's, the BMP280's and the AHT20's --
+/// each after the board's own fallback where config.json's cannot be taken: the fixed buses
+/// ([`FIXED_BUSES`]), 0 dB, the axes as stand.md mounts the sensor
+/// ([`crate::axes::FIXED_AXES`]), 0 °C. A bus is a `usize`, as the firmware indexes its buses with
+/// it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InUse {
     pub buses: [usize; 3],
     pub offsets_db: [f32; 3],
     pub axes: String,
     pub room_temperature_offset_c: f32,
+    pub bmp280_temperature_offset_c: f32,
+    pub aht20_temperature_offset_c: f32,
 }
 
 /// **Why an interrupted experiment may not be resumed with the members the board records with
-/// now**, for Retry by id: `ran_with`, the buses, offsets, axes and room's temperature offset the
-/// experiment's own config.json says it ran with, against `in_use`, the board's now. Resumed with
-/// others, its later recordings would be made on other sockets or in other axes than its earlier
-/// ones, and than its config.json says, the board's own levels, the status line's and `listen`'s,
-/// would take other offsets off than its points.csv, which keeps the experiment's own, and its
-/// later rows' room temperature would be the SHT45's plus another offset than its earlier rows';
-/// refused, it stays interrupted until the device's config.json is set back, or a new experiment
-/// is begun instead. The words name each member that differs with both values, as
-/// [`crate::supply::resume_refusal`] names both voltages. `None` when all four agree.
+/// now**, for Retry by id: `ran_with`, the buses, offsets, axes and room sensors' temperature
+/// offsets the experiment's own config.json says it ran with, against `in_use`, the board's now.
+/// Resumed with others, its later recordings would be made on other sockets or in other axes than
+/// its earlier ones, and than its config.json says, the board's own levels, the status line's and
+/// `listen`'s, would take other offsets off than its points.csv, which keeps the experiment's own,
+/// and its later rows' room temperature, and each part's reading made the room's, would be the
+/// part's plus another offset than its earlier rows' -- the BMP280's too, which is the room's while
+/// the SHT45 is silent; refused, it stays interrupted until the device's config.json is set back,
+/// or a new experiment is begun instead. The words name each member that differs with both values,
+/// as [`crate::supply::resume_refusal`] names both voltages. `None` when all six agree. A folder
+/// from a firmware before the BMP280's and the AHT20's offsets reads them as 0, as the board then
+/// recorded none (the firmware's config.rs).
 ///
 /// An offset is compared exactly: both are the same decimal text read by the same parse, the
 /// experiment's copy of config.json keeping the device's numbers as they were written.
@@ -484,12 +506,29 @@ pub fn resume_refusal(ran_with: &InUse, in_use: &InUse) -> Option<String> {
             ran_with.axes, in_use.axes
         ));
     }
-    let ran_c = ran_with.room_temperature_offset_c;
-    let now_c = in_use.room_temperature_offset_c;
-    if ran_c != now_c {
-        differences.push(format!(
-            "calibration.room_temperature_offset_c {ran_c} C, the board's now {now_c} C"
-        ));
+    // The three room sensors' offsets, each named with both values in °C, the SHT45's first, in
+    // the members' order.
+    let temperature_offsets = [
+        (
+            "calibration.room_temperature_offset_c",
+            ran_with.room_temperature_offset_c,
+            in_use.room_temperature_offset_c,
+        ),
+        (
+            "calibration.bmp280_temperature_offset_c",
+            ran_with.bmp280_temperature_offset_c,
+            in_use.bmp280_temperature_offset_c,
+        ),
+        (
+            "calibration.aht20_temperature_offset_c",
+            ran_with.aht20_temperature_offset_c,
+            in_use.aht20_temperature_offset_c,
+        ),
+    ];
+    for (name, ran_c, now_c) in temperature_offsets {
+        if ran_c != now_c {
+            differences.push(format!("{name} {ran_c} C, the board's now {now_c} C"));
+        }
     }
     if differences.is_empty() {
         return None;

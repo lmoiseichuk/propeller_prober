@@ -10,9 +10,10 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 
-// The room's air from the SHT45's: its temperature plus config.json's offset, its humidity moved
-// to that temperature (crates/experiment's air.rs, where `cargo test` runs the arithmetic).
-use experiment::air;
+// Each room sensor's reading made the room's: its temperature plus its own offset from config.json,
+// a humidity moved to that temperature, and the room's temperature the SHT45's, else the BMP280's
+// (crates/experiment's air.rs, where `cargo test` runs the arithmetic).
+use experiment::air::{self, RoomSensor};
 use experiment::supply::Second;
 
 /// One INA226 result: its two registers as read, and when it was ready.
@@ -44,34 +45,64 @@ impl Ina226Result {
     }
 }
 
+/// **The three room sensors' temperature offsets in use**, in °C, each the room's temperature less
+/// the part's own, from config.json's `calibration`: `sht45_c` its `room_temperature_offset_c`,
+/// `bmp280_c` its `bmp280_temperature_offset_c`, `aht20_c` its `aht20_temperature_offset_c` -- 0
+/// until the file is read and wherever one cannot be taken (console.rs, `use_config`). A struct
+/// with a name for each, rather than three `f32`s in a row, so that no call can put one part's in
+/// another's place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TemperatureOffsets {
+    pub sht45_c: f32,
+    pub bmp280_c: f32,
+    pub aht20_c: f32,
+}
+
+impl TemperatureOffsets {
+    /// None set: each part's own temperature. A `const`, as [`Readings::new`] is built at compile
+    /// time.
+    pub const NONE: TemperatureOffsets = TemperatureOffsets { sht45_c: 0.0, bmp280_c: 0.0, aht20_c: 0.0 };
+}
+
 /// The room's air as last read: `None` for a part that has not answered.
 ///
-/// **`temperature_c` and `humidity_percent` are the room's**, the SHT45's reading made the room's
-/// with config.json's `calibration.room_temperature_offset_c` (crates/experiment's air.rs): every
-/// reader of the room takes them -- `get room_temperature_c`, an experiment's points.csv and its
-/// config.json at Start, the setup's check -- so that the offset is applied in this one place. The
-/// SHT45's own reading stays beside them, for `sensor`, so that a later recalibration can be
-/// checked against a reference.
+/// **`temperature_c` and `humidity_percent` are the room's**, made here from the parts' own readings
+/// with config.json's offsets (crates/experiment's air.rs), in this one place: the temperature the
+/// SHT45's plus its offset while the SHT45 answers, else the BMP280's plus its own, and
+/// `temperature_from` names the part; the humidity the SHT45's alone, moved to its temperature made
+/// the room's. Every reader of the room takes them -- `get room_temperature_c`, an experiment's
+/// points.csv and its config.json at Start, the setup's check -- so that the offsets are applied
+/// nowhere else. Each part's own reading stays beside them, and each made the room's on its own,
+/// for `sensor` and for points.csv's own columns, so that the three can be checked against a
+/// reference and against each other.
 #[derive(Clone, Copy)]
 pub struct Room {
     /// The BMP280's pressure, in Pa, as read: its offset is the analyzer's.
     pub pressure_pa: Option<f32>,
-    /// The room's temperature, in °C: the SHT45's plus the offset in use.
+    /// The room's temperature, in °C: the SHT45's made the room's while it answers, else the
+    /// BMP280's; and which of the two it is.
     pub temperature_c: Option<f32>,
-    /// The room's relative humidity, in %: the SHT45's at the room's temperature.
+    pub temperature_from: Option<RoomSensor>,
+    /// The room's relative humidity, in %: the SHT45's at its temperature made the room's.
     pub humidity_percent: Option<f32>,
     /// **The SHT45's own reading**, as it measured it among the electronics, and when, µs since
     /// boot.
     pub sht45_temperature_c: Option<f32>,
     pub sht45_humidity_percent: Option<f32>,
     pub sht45_us: Option<i64>,
-    /// **The offset in use**, in °C: config.json's, 0 until it is read and wherever it cannot be
-    /// taken (console.rs, `use_config`).
-    pub temperature_offset_c: f32,
+    /// **The SHT45's reading made the room's** with its offset: the room's own while it answers.
+    pub sht45_room_temperature_c: Option<f32>,
+    pub sht45_room_humidity_percent: Option<f32>,
+    /// **The offsets in use** ([`TemperatureOffsets`]).
+    pub offsets: TemperatureOffsets,
     /// **The BMP280's own temperature**, its die's among the electronics, which its pressure's
-    /// compensation needs, and when it was read, µs since boot: for `sensor`, never the room's.
+    /// compensation needs, and when it was read, µs since boot. Its offset reaches only its
+    /// temperature made the room's, below, never the compensation (sensors.rs).
     pub bmp280_temperature_c: Option<f32>,
     pub bmp280_us: Option<i64>,
+    /// **The BMP280's temperature made the room's** with its offset: the room's while the SHT45 is
+    /// silent.
+    pub bmp280_room_temperature_c: Option<f32>,
     /// **The once-a-second reads so far, and when the last ended**: an
     /// experiment's window takes the reads inside it (protocol.md,
     /// "Analysis", the room's air), each told from the last by the count.
@@ -85,13 +116,17 @@ impl Room {
         Room {
             pressure_pa: None,
             temperature_c: None,
+            temperature_from: None,
             humidity_percent: None,
             sht45_temperature_c: None,
             sht45_humidity_percent: None,
             sht45_us: None,
-            temperature_offset_c: 0.0,
+            sht45_room_temperature_c: None,
+            sht45_room_humidity_percent: None,
+            offsets: TemperatureOffsets::NONE,
             bmp280_temperature_c: None,
             bmp280_us: None,
+            bmp280_room_temperature_c: None,
             reads: 0,
             read_us: None,
         }
@@ -103,61 +138,122 @@ impl Room {
         self.read_us = Some(time_us);
     }
 
-    /// **An SHT45 reading**, at `time_us`: kept as measured, and made the room's with the offset
-    /// in use.
+    /// **An SHT45 reading**, at `time_us`: kept as measured, and made the room's with its offset.
     pub fn sht45_read(&mut self, temperature_c: f32, humidity_percent: f32, time_us: i64) {
         self.sht45_temperature_c = Some(temperature_c);
         self.sht45_humidity_percent = Some(humidity_percent);
         self.sht45_us = Some(time_us);
-        self.make_the_rooms();
+        self.make_the_sht45s();
+        self.choose_the_rooms();
     }
 
-    /// **The SHT45 silent**: its reading goes, and the room's with it.
+    /// **The SHT45 silent**: its reading goes, its made the room's with it, and the room's
+    /// temperature becomes the BMP280's, if it answers; the room's humidity goes.
     pub fn sht45_lost(&mut self) {
         self.sht45_temperature_c = None;
         self.sht45_humidity_percent = None;
-        self.make_the_rooms();
+        self.make_the_sht45s();
+        self.choose_the_rooms();
     }
 
-    /// **The offset from now on**, in °C: the room's values worked again at once from the SHT45's
-    /// last reading, so that a `get room_temperature_c` right after `config set` already has it,
-    /// rather than at the next read, up to a second later.
-    pub fn use_temperature_offset(&mut self, offset_c: f32) {
-        self.temperature_offset_c = offset_c;
-        self.make_the_rooms();
+    /// **A BMP280 reading**, at `time_us`: its pressure as read, its own temperature as the
+    /// compensation gave it, and that made the room's with its offset.
+    pub fn bmp280_read(&mut self, pressure_pa: f32, temperature_c: f32, time_us: i64) {
+        self.pressure_pa = Some(pressure_pa);
+        self.bmp280_temperature_c = Some(temperature_c);
+        self.bmp280_us = Some(time_us);
+        self.make_the_bmp280s();
+        self.choose_the_rooms();
     }
 
-    /// The room's temperature and humidity from the SHT45's reading and the offset; none without
-    /// a reading. Without a humidity, which the SHT45 always gives with its temperature, the
-    /// temperature alone.
-    fn make_the_rooms(&mut self) {
-        let Some(sensor_c) = self.sht45_temperature_c else {
-            self.temperature_c = None;
-            self.humidity_percent = None;
-            return;
+    /// **The BMP280 silent**: its pressure and its temperature go, and with them a room's
+    /// temperature that was its own.
+    pub fn bmp280_lost(&mut self) {
+        self.pressure_pa = None;
+        self.bmp280_temperature_c = None;
+        self.make_the_bmp280s();
+        self.choose_the_rooms();
+    }
+
+    /// **The offsets from now on**: every value made the room's worked again at once from the
+    /// parts' last readings, so that a `get room_temperature_c` or a `sensor` right after
+    /// `config set` already has them, rather than at the next read, up to a second later.
+    fn use_offsets(&mut self, offsets: TemperatureOffsets) {
+        self.offsets = offsets;
+        self.make_the_sht45s();
+        self.make_the_bmp280s();
+        self.choose_the_rooms();
+    }
+
+    // **Each part made the room's by its own function**, and the room's chosen after, so that a
+    // part's reading works again only its own values: the once-a-second read takes the BMP280 and
+    // then the SHT45, and the SHT45's humidity, two `exp` in `f64`, which the P4's single-precision
+    // FPU leaves to software, is worked once a read, on its own reading, never again on the
+    // BMP280's.
+
+    /// **The SHT45's reading made the room's** with its offset: its temperature and humidity --
+    /// without a humidity, which the SHT45 always gives with its temperature, the temperature
+    /// alone -- none without a reading (air.rs, `room_air`).
+    fn make_the_sht45s(&mut self) {
+        // A tuple of places on the left of `=`, a destructuring assignment: each field takes its
+        // half of the pair the `match` answers, so the two are always set together.
+        (self.sht45_room_temperature_c, self.sht45_room_humidity_percent) = match (self.sht45_temperature_c, self.sht45_humidity_percent) {
+            (Some(sensor_c), Some(sensor_percent)) => {
+                let room = air::room_air(sensor_c, sensor_percent, self.offsets.sht45_c);
+                (Some(room.temperature_c), Some(room.humidity_percent))
+            }
+            (Some(sensor_c), None) => (Some(air::room_temperature_c(sensor_c, self.offsets.sht45_c)), None),
+            (None, _) => (None, None),
         };
-        match self.sht45_humidity_percent {
-            Some(sensor_percent) => {
-                let room = air::room_air(sensor_c, sensor_percent, self.temperature_offset_c);
-                self.temperature_c = Some(room.temperature_c);
-                self.humidity_percent = Some(room.humidity_percent);
-            }
-            None => {
-                self.temperature_c = Some(air::room_temperature_c(sensor_c, self.temperature_offset_c));
-                self.humidity_percent = None;
-            }
-        }
+    }
+
+    /// **The BMP280's temperature made the room's** with its own offset; none without a reading.
+    fn make_the_bmp280s(&mut self) {
+        self.bmp280_room_temperature_c = match self.bmp280_temperature_c {
+            Some(sensor_c) => Some(air::room_temperature_c(sensor_c, self.offsets.bmp280_c)),
+            None => None,
+        };
+    }
+
+    /// **The room's air from the parts made the room's**: its temperature the SHT45's while it has
+    /// one, else the BMP280's (air.rs, `room_temperature`), with the part's name; its humidity the
+    /// SHT45's alone. A choice between values already made, with no arithmetic of its own.
+    fn choose_the_rooms(&mut self) {
+        (self.temperature_c, self.temperature_from) = match air::room_temperature(self.sht45_room_temperature_c, self.bmp280_room_temperature_c) {
+            Some(room) => (Some(room.temperature_c), Some(room.from)),
+            None => (None, None),
+        };
+        self.humidity_percent = self.sht45_room_humidity_percent;
     }
 }
 
 /// **One AHT20 reading**, taken by its self-test, by `sensor command=get`, or every 2 s while an
-/// experiment runs, for points.csv's own columns: it is never read for the room (sensors.rs).
+/// experiment runs, for points.csv's own columns: its own temperature and humidity, and the two made
+/// the room's with config.json's `calibration.aht20_temperature_offset_c` ([`Readings::aht20_read`],
+/// worked again when the offset changes). Never the room's (sensors.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aht20Reading {
     /// Microseconds since boot when it was read.
     pub time_us: i64,
     pub temperature_c: f32,
     pub humidity_percent: f32,
+    pub room_temperature_c: f32,
+    pub room_humidity_percent: f32,
+}
+
+impl Aht20Reading {
+    /// **A reading made the room's with `offset_c`**, the AHT20's own two values as read: its
+    /// temperature plus the offset, its humidity moved to that (air.rs, `room_air`).
+    pub fn made(time_us: i64, temperature_c: f32, humidity_percent: f32, offset_c: f32) -> Aht20Reading {
+        let room = air::room_air(temperature_c, humidity_percent, offset_c);
+        Aht20Reading {
+            time_us,
+            temperature_c,
+            humidity_percent,
+            room_temperature_c: room.temperature_c,
+            room_humidity_percent: room.humidity_percent,
+        }
+    }
 }
 
 /// **What the internal bus's owner last made of one of its parts**, for `sensor command=list`:
@@ -346,8 +442,9 @@ pub struct Readings {
 
 impl Readings {
     /// Nothing read yet. A `const fn`, so the shared copy below can be built
-    /// at compile time, with no lazy initialisation.
-    const fn new() -> Readings {
+    /// at compile time, with no lazy initialisation; public, so that
+    /// crates/firmware_host's tests can make one of their own beside it.
+    pub const fn new() -> Readings {
         Readings {
             ina226: None,
             ina226_count: 0,
@@ -415,11 +512,23 @@ impl Readings {
         }
     }
 
-    /// **A new AHT20 reading**, kept as the last and counted. `wrapping_add`: the count wraps
+    /// **A new AHT20 reading**, its own temperature and humidity at `time_us`, made the room's with
+    /// the AHT20's offset in use, kept as the last and counted. `wrapping_add`: the count wraps
     /// instead of panicking, and a reader tells a new one by its change alone.
-    pub fn aht20_read(&mut self, reading: Aht20Reading) {
-        self.aht20 = Some(reading);
+    pub fn aht20_read(&mut self, time_us: i64, temperature_c: f32, humidity_percent: f32) {
+        self.aht20 = Some(Aht20Reading::made(time_us, temperature_c, humidity_percent, self.room.offsets.aht20_c));
         self.aht20_reads = self.aht20_reads.wrapping_add(1);
+    }
+
+    /// **The three room sensors' offsets from now on** (console.rs, `use_config`): the room's air
+    /// and each part's reading made the room's worked again at once from the parts' last readings,
+    /// the AHT20's last reading too, which keeps its time and is not counted again, as it is no new
+    /// measurement: a run's windows count only new ones.
+    pub fn use_temperature_offsets(&mut self, offsets: TemperatureOffsets) {
+        self.room.use_offsets(offsets);
+        if let Some(reading) = self.aht20 {
+            self.aht20 = Some(Aht20Reading::made(reading.time_us, reading.temperature_c, reading.humidity_percent, offsets.aht20_c));
+        }
     }
 
     /// Keep a new INA226 result, and drop the ones older than a second.

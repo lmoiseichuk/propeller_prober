@@ -8094,9 +8094,10 @@ class Wake(Temporary):
     def test_points_and_experiments_csv_gain_their_air_and_wake_columns(self):
         experiment, outcome = self.by_id[self.made.id]
         header, rows = csv_rows(self.out, "points.csv")
-        # The room sensors' own readings come after these, last (test_room_sensors.py).
-        own = len(analyze.air.ROOM_SENSOR_COLUMNS)
-        self.assertEqual(header[-own:], list(analyze.air.ROOM_SENSOR_COLUMNS))
+        # The room sensors' own readings come after these, then each made the room's, last
+        # (test_room_sensors.py).
+        own = len(analyze.air.ROOM_SENSOR_COLUMNS) + len(analyze.air.ROOM_CORRECTED_COLUMNS)
+        self.assertEqual(header[-own:], list(analyze.air.ROOM_SENSOR_COLUMNS + analyze.air.ROOM_CORRECTED_COLUMNS))
         self.assertEqual(header[-own - len(analyze.AIR_AND_WAKE_COLUMNS):-own],
                          ["air_pressure_pa", "air_temperature_c", "air_humidity_percent", "density_kg_m3",
                           "density_from", "wake_bound", "average_loading_pa", "local_loading_ratio"])
@@ -8119,9 +8120,10 @@ class Wake(Temporary):
                 self.assertEqual((row["average_loading_pa"], row["local_loading_ratio"]), ("", ""))
         header, rows = csv_rows(self.out, "experiments.csv")
         # The board's health's four columns come after these (tools/analyzer/health.py), then the room
-        # sensors', last (test_room_sensors.py).
-        sensors = len(analyze.air.SENSOR_SUMMARY_COLUMNS)
-        self.assertEqual(header[-sensors:], list(analyze.air.SENSOR_SUMMARY_COLUMNS))
+        # sensors', then each made the room's, last (test_room_sensors.py).
+        sensors = len(analyze.air.SENSOR_SUMMARY_COLUMNS) + len(analyze.air.CORRECTED_SUMMARY_COLUMNS)
+        self.assertEqual(header[-sensors:],
+                         list(analyze.air.SENSOR_SUMMARY_COLUMNS + analyze.air.CORRECTED_SUMMARY_COLUMNS))
         header = header[:-sensors]
         self.assertEqual(header[-4:], list(analyze.health.SUMMARY_COLUMNS))
         self.assertEqual(header[-17:-4], ["air_pressure_low_hpa", "air_pressure_high_hpa", "density_low_kg_m3",

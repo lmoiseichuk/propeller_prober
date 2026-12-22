@@ -318,9 +318,10 @@ fn the_means_against_values_worked_by_hand() {
         (10_500_000, Some(9.0), Some(9.0), Some(9.0)),
     ] {
         // Each part's own beside the room's: the SHT45's 3 °C warmer, its humidity where the
-        // room's is, the BMP280's own temperature a half degree above the SHT45's. A read without
-        // the room's temperature has no SHT45 behind it, as the firmware's never has
-        // (readings.rs): its own temperature is `None` then too.
+        // room's is, the BMP280's own temperature a half degree above the SHT45's. Each made the
+        // room's with its own offset beside them: the SHT45's the room's itself, as the room's
+        // is the SHT45's while it answers, the BMP280's with -3.25 °C, a quarter of a degree
+        // above it. A read without the room's temperature has neither part behind it here.
         let own_c = match temperature_c {
             Some(room_c) => Some(room_c + 3.0),
             None => None,
@@ -333,6 +334,10 @@ fn the_means_against_values_worked_by_hand() {
             Some(sht45_c) => Some(sht45_c + 0.5),
             None => None,
         };
+        let bmp280_room_temperature_c = match bmp280_temperature_c {
+            Some(bmp280_c) => Some(bmp280_c - 3.25),
+            None => None,
+        };
         sums.add_room(&RoomRead {
             time_us,
             pressure_pa,
@@ -341,10 +346,13 @@ fn the_means_against_values_worked_by_hand() {
             sht45_temperature_c: own_c,
             sht45_humidity_percent,
             bmp280_temperature_c,
+            sht45_room_temperature_c: temperature_c,
+            sht45_room_humidity_percent: humidity_percent,
+            bmp280_room_temperature_c,
         });
     }
     // The AHT20's measurements by their own times, as a room read's: the moment before the start
-    // and the end itself left out.
+    // and the end itself left out. Each made the room's 2.5 °C lower, its humidity 4 % higher.
     for (time_us, temperature_c, humidity_percent) in [
         (9_999_999, 1.0, 1.0),
         (10_000_000, 24.25, 36.0),
@@ -355,6 +363,8 @@ fn the_means_against_values_worked_by_hand() {
             time_us,
             temperature_c,
             humidity_percent,
+            room_temperature_c: temperature_c - 2.5,
+            room_humidity_percent: humidity_percent + 4.0,
         });
     }
     let vibration = VibrationSummary {
@@ -450,6 +460,33 @@ fn the_means_against_values_worked_by_hand() {
         close_some(means.aht20_humidity_percent, 36.5),
         "{:?}",
         means.aht20_humidity_percent
+    );
+    // Each made the room's, by the same reads: the SHT45's the room's own, the BMP280's a quarter
+    // of a degree above it, the AHT20's 2.5 °C below its own and its humidity 4 % above.
+    assert!(
+        close_some(means.sht45_room_temperature_c, 21.25),
+        "{:?}",
+        means.sht45_room_temperature_c
+    );
+    assert!(
+        close_some(means.sht45_room_humidity_percent, 40.0),
+        "{:?}",
+        means.sht45_room_humidity_percent
+    );
+    assert!(
+        close_some(means.bmp280_room_temperature_c, 21.5),
+        "{:?}",
+        means.bmp280_room_temperature_c
+    );
+    assert!(
+        close_some(means.aht20_room_temperature_c, 22.0),
+        "{:?}",
+        means.aht20_room_temperature_c
+    );
+    assert!(
+        close_some(means.aht20_room_humidity_percent, 40.5),
+        "{:?}",
+        means.aht20_room_humidity_percent
     );
 
     // Before the first zero nothing is reckoned from one: no thrust, no idle to take off, no
@@ -682,12 +719,13 @@ fn an_empty_window_has_no_means() {
 }
 
 /// **A read of the room's air in which one part is silent**, as the firmware's are when that part
-/// does not answer (readings.rs): its own columns, and the room's that come from it, empty, while
+/// does not answer (readings.rs): its own columns, and those made the room's from it, empty, while
 /// the other part's carry their means. First the SHT45 silent through the window -- no room's
-/// temperature or humidity, no SHT45 of its own -- while the BMP280 reads 101,000 and 101,002 Pa at
-/// 25 and 26 °C; then the BMP280 silent -- no pressure, no temperature of its own -- while the
-/// SHT45 reads 24 and 25 °C, 38 and 40 %, the room's 3 °C below. No AHT20 measurement reaches
-/// either window, so its two columns are empty in both.
+/// humidity, no SHT45 of its own or made the room's -- while the BMP280 reads 101,000 and 101,002 Pa
+/// at 25 and 26 °C, which with its -3 °C make the room's temperature, 22 and 23 °C; then the BMP280
+/// silent -- no pressure, no temperature of its own or made the room's -- while the SHT45 reads 24
+/// and 25 °C, 38 and 40 %, the room's 3 °C below. No AHT20 measurement reaches either window, so
+/// its four columns are empty in both.
 #[test]
 fn each_parts_own_reading_is_summed_alone() {
     let parameters = fixtures::calibrated();
@@ -699,11 +737,14 @@ fn each_parts_own_reading_is_summed_alone() {
         sht45_silent.add_room(&RoomRead {
             time_us,
             pressure_pa: Some(pressure_pa),
-            temperature_c: None,
+            temperature_c: Some(bmp280_c - 3.0),
             humidity_percent: None,
             sht45_temperature_c: None,
             sht45_humidity_percent: None,
             bmp280_temperature_c: Some(bmp280_c),
+            sht45_room_temperature_c: None,
+            sht45_room_humidity_percent: None,
+            bmp280_room_temperature_c: Some(bmp280_c - 3.0),
         });
     }
     let means = sht45_silent.means(None);
@@ -717,12 +758,26 @@ fn each_parts_own_reading_is_summed_alone() {
         "{:?}",
         means.bmp280_temperature_c
     );
-    assert_eq!(means.room_temperature_c, None);
+    // The room's temperature the BMP280's made the room's; no humidity without the SHT45.
+    assert!(
+        close_some(means.room_temperature_c, 22.5),
+        "{:?}",
+        means.room_temperature_c
+    );
+    assert!(
+        close_some(means.bmp280_room_temperature_c, 22.5),
+        "{:?}",
+        means.bmp280_room_temperature_c
+    );
     assert_eq!(means.room_humidity_percent, None);
     assert_eq!(means.sht45_temperature_c, None);
     assert_eq!(means.sht45_humidity_percent, None);
+    assert_eq!(means.sht45_room_temperature_c, None);
+    assert_eq!(means.sht45_room_humidity_percent, None);
     assert_eq!(means.aht20_temperature_c, None);
     assert_eq!(means.aht20_humidity_percent, None);
+    assert_eq!(means.aht20_room_temperature_c, None);
+    assert_eq!(means.aht20_room_humidity_percent, None);
 
     let mut bmp280_silent = WindowSums::new(dwell_window(0, 5_000_000), &parameters);
     for (time_us, sht45_c, sht45_percent) in [(1_000_000, 24.0, 38.0), (2_000_000, 25.0, 40.0)] {
@@ -734,6 +789,9 @@ fn each_parts_own_reading_is_summed_alone() {
             sht45_temperature_c: Some(sht45_c),
             sht45_humidity_percent: Some(sht45_percent),
             bmp280_temperature_c: None,
+            sht45_room_temperature_c: Some(sht45_c - 3.0),
+            sht45_room_humidity_percent: Some(sht45_percent + 7.0),
+            bmp280_room_temperature_c: None,
         });
     }
     let means = bmp280_silent.means(None);
@@ -757,10 +815,105 @@ fn each_parts_own_reading_is_summed_alone() {
         "{:?}",
         means.room_humidity_percent
     );
+    assert!(
+        close_some(means.sht45_room_temperature_c, 21.5),
+        "{:?}",
+        means.sht45_room_temperature_c
+    );
+    assert!(
+        close_some(means.sht45_room_humidity_percent, 46.0),
+        "{:?}",
+        means.sht45_room_humidity_percent
+    );
     assert_eq!(means.room_pressure_pa, None);
     assert_eq!(means.bmp280_temperature_c, None);
+    assert_eq!(means.bmp280_room_temperature_c, None);
     assert_eq!(means.aht20_temperature_c, None);
     assert_eq!(means.aht20_humidity_percent, None);
+    assert_eq!(means.aht20_room_temperature_c, None);
+    assert_eq!(means.aht20_room_humidity_percent, None);
+}
+
+/// **A window in which the SHT45 is lost, and one in which it comes back**: each read counts for
+/// the part that gave it, so the room's mean mixes the two parts' reads in that window alone and
+/// says so through the parts' own columns -- the SHT45's holding only the reads it gave -- while
+/// the window before and the window after hold one part's each. The SHT45 reads 25 °C, the room's
+/// 22 °C with its -3 °C; the BMP280 25.5 °C, the room's 22.5 °C with its own -3 °C.
+#[test]
+fn a_window_across_the_sht45s_loss_mixes_that_window_alone() {
+    let parameters = fixtures::calibrated();
+    // One read a second, the SHT45 there at `answers`, as readings.rs makes them.
+    let read = |time_us: i64, answers: bool| {
+        let sht45_c = match answers {
+            true => Some(25.0f32),
+            false => None,
+        };
+        let sht45_room_c = match sht45_c {
+            Some(own_c) => Some(own_c - 3.0),
+            None => None,
+        };
+        let bmp280_room_c = Some(25.5f32 - 3.0);
+        // The room's: the SHT45's while it answers, else the BMP280's (air.rs).
+        let room_c = match sht45_room_c {
+            Some(sht45) => Some(sht45),
+            None => bmp280_room_c,
+        };
+        RoomRead {
+            time_us,
+            pressure_pa: Some(101_000.0),
+            temperature_c: room_c,
+            humidity_percent: match answers {
+                true => Some(45.0),
+                false => None,
+            },
+            sht45_temperature_c: sht45_c,
+            sht45_humidity_percent: match answers {
+                true => Some(38.0),
+                false => None,
+            },
+            bmp280_temperature_c: Some(25.5),
+            sht45_room_temperature_c: sht45_room_c,
+            sht45_room_humidity_percent: match answers {
+                true => Some(45.0),
+                false => None,
+            },
+            bmp280_room_temperature_c: bmp280_room_c,
+        }
+    };
+    // Before the loss: the SHT45 through the window.
+    let mut before = WindowSums::new(dwell_window(0, 4_000_000), &parameters);
+    // The loss's window: the SHT45 answers the first two reads, not the last two.
+    let mut across = WindowSums::new(dwell_window(4_000_000, 8_000_000), &parameters);
+    // After: the SHT45 silent throughout, the room's the BMP280's.
+    let mut after = WindowSums::new(dwell_window(8_000_000, 12_000_000), &parameters);
+    for second in 0..12i64 {
+        let answers = second < 6;
+        let room = read(second * 1_000_000, answers);
+        before.add_room(&room);
+        across.add_room(&room);
+        after.add_room(&room);
+    }
+    let before = before.means(None);
+    assert!(close_some(before.room_temperature_c, 22.0));
+    assert!(close_some(before.sht45_room_temperature_c, 22.0));
+    assert!(close_some(before.sht45_temperature_c, 25.0));
+    let across = across.means(None);
+    // Two reads of 22 °C and two of 22.5 °C.
+    assert!(
+        close_some(across.room_temperature_c, 22.25),
+        "{:?}",
+        across.room_temperature_c
+    );
+    assert!(close_some(across.sht45_temperature_c, 25.0));
+    assert!(close_some(across.sht45_room_temperature_c, 22.0));
+    assert!(close_some(across.bmp280_room_temperature_c, 22.5));
+    assert!(close_some(across.room_humidity_percent, 45.0));
+    let after = after.means(None);
+    assert!(close_some(after.room_temperature_c, 22.5));
+    assert!(close_some(after.bmp280_room_temperature_c, 22.5));
+    assert_eq!(after.sht45_temperature_c, None);
+    assert_eq!(after.sht45_room_temperature_c, None);
+    assert_eq!(after.room_humidity_percent, None);
 }
 
 /// **window.rs's interface, held still** (tests/types.rs says how): the window rules, the means

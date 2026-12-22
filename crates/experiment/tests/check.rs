@@ -1209,7 +1209,35 @@ fn a_sensor_not_answering_is_warned() {
     };
     let checked = check_on(&example, &no_room);
     assert_eq!(found(&checked), vec![(Level::Warning, "room_silent"); 2]);
-    assert!(checked.findings[1].text.contains("SHT45"));
+    // Both silent: the plain words for each, the typed temperature the setup's to ask for.
+    assert_eq!(
+        checked.findings[1].text,
+        "the SHT45 does not answer: the experiment runs without it"
+    );
+
+    // The SHT45 alone silent: the words name the BMP280's temperature and its offset standing in,
+    // and the humidity missing.
+    let no_sht45 = Board {
+        room_sensors_missing: vec!["SHT45".to_string()],
+        ..a_good_bench()
+    };
+    let checked = check_on(&example, &no_sht45);
+    assert_eq!(found(&checked), vec![(Level::Warning, "room_silent")]);
+    assert_eq!(
+        checked.findings[0].text,
+        "the SHT45 does not answer: the experiment runs without it, the room's temperature the \
+         BMP280's plus calibration.bmp280_temperature_offset_c, and no humidity"
+    );
+    // The BMP280 alone silent: its plain words.
+    let no_bmp280 = Board {
+        room_sensors_missing: vec!["BMP280".to_string()],
+        ..a_good_bench()
+    };
+    let checked = check_on(&example, &no_bmp280);
+    assert_eq!(
+        checked.findings[0].text,
+        "the BMP280 does not answer: the experiment runs without it"
+    );
 }
 
 /// **The weighed mass**: under −0.5 g or over 20 g in any experiment, over 0.5 g in a baseline,

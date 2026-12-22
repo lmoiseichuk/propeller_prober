@@ -33,11 +33,13 @@
 //! it, and writes the board's own only into a file without one. Unknown
 //! members, inside `parameters` too, are kept.
 //!
-//! **Four members the board reads itself**, through the copy the console
+//! **Six members the board reads itself**, through the copy the console
 //! keeps: [`Config::microphone_buses`], [`Config::microphone_offsets_db`],
-//! [`Config::vibration_axes`] and [`Config::room_temperature_offset_c`], each
-//! with the reason it cannot be taken, when it cannot -- the microphones'
-//! offsets position by position. [`Config::taken`] puts the
+//! [`Config::vibration_axes`] and the three room sensors' temperature offsets,
+//! the SHT45's, the BMP280's and the AHT20's, read by one rule
+//! ([`Config::temperature_offset_c`]), each with the reason it cannot be
+//! taken, when it cannot -- the microphones' offsets position by position.
+//! [`Config::taken`] puts the
 //! board's fallbacks in their place, so that the console uses them and says
 //! why, **an experiment's config.json records what was used** rather than what
 //! the board refused ([`Config::experiment_base`]), and Retry by id compares
@@ -61,7 +63,7 @@ use std::io::{self, Read, Write as _};
 // the board's fallback for them (crates/experiment's axes.rs).
 use experiment::axes::{Axes, FIXED_AXES};
 // config.json's own members: their table, the check of a typed value, a value as a line carries
-// it, and the three the board reads itself as it records with them, with the fixed buses, the
+// it, and the six the board reads itself as it records with them, with the fixed buses, the
 // board's fallback for the microphones' (crates/experiment's members.rs).
 use experiment::members::{self, InUse, Value, FIXED_BUSES};
 use experiment::Position;
@@ -80,8 +82,20 @@ use crate::parameters::Parameters;
 pub const NAME: &str = "config.json";
 
 /// **The room's temperature less the SHT45's**, the member the board adds to
-/// the SHT45's temperature (crates/experiment's air.rs).
+/// the SHT45's temperature (crates/experiment's air.rs): the room's while the
+/// SHT45 answers. Its name says the room's, as every config.json and every
+/// experiment's folder has held it under that name since before the other two.
 pub const ROOM_TEMPERATURE_OFFSET: &str = "calibration.room_temperature_offset_c";
+
+/// **The room's temperature less the BMP280's own**, the member the board adds
+/// to the BMP280's temperature: the room's while the SHT45 does not answer. It
+/// never reaches the BMP280's own compensation of its pressure, which takes
+/// the die's temperature as the part measured it (drivers/bmp280.rs).
+pub const BMP280_TEMPERATURE_OFFSET: &str = "calibration.bmp280_temperature_offset_c";
+
+/// **The room's temperature less the AHT20's own**, the member the board adds
+/// to the AHT20's temperature, its humidity moved to that: never the room's.
+pub const AHT20_TEMPERATURE_OFFSET: &str = "calibration.aht20_temperature_offset_c";
 
 /// The kept parameters: protocol.md, "Parameters", the Kept column, in its
 /// order. They load from the file at boot and `save` writes them.
@@ -179,7 +193,7 @@ pub enum Loaded {
     Unreadable(String),
 }
 
-/// **The four members the board reads itself, as it takes them from a
+/// **The six members the board reads itself, as it takes them from a
 /// config.json** ([`Config::taken`]): each value the board records with -- the
 /// file's own, or the fallback in its place -- and, beside each, why the
 /// fallback, `None` where the file's was taken. In [`Position::ALL`]'s order.
@@ -202,6 +216,12 @@ pub struct Taken {
     /// 0 °C where the one set cannot be taken, with why.
     pub room_temperature_offset_c: f32,
     pub room_temperature_offset_refusal: Option<String>,
+    /// The same for the BMP280, `calibration.bmp280_temperature_offset_c`,
+    /// and for the AHT20, `calibration.aht20_temperature_offset_c`.
+    pub bmp280_temperature_offset_c: f32,
+    pub bmp280_temperature_offset_refusal: Option<String>,
+    pub aht20_temperature_offset_c: f32,
+    pub aht20_temperature_offset_refusal: Option<String>,
 }
 
 impl Taken {
@@ -213,7 +233,21 @@ impl Taken {
             offsets_db: self.offsets_db,
             axes: self.axes.text(),
             room_temperature_offset_c: self.room_temperature_offset_c,
+            bmp280_temperature_offset_c: self.bmp280_temperature_offset_c,
+            aht20_temperature_offset_c: self.aht20_temperature_offset_c,
         }
+    }
+
+    /// **The three room sensors' temperature offsets' refusals**, each with its
+    /// member's name, in the members' order, the SHT45's first: for the `config`
+    /// warning, and for the experiment's copy, which records each refused one
+    /// as `null`. A reference to each `Option` is lent, so nothing is copied.
+    pub fn temperature_offset_refusals(&self) -> [(&'static str, &Option<String>); 3] {
+        [
+            (ROOM_TEMPERATURE_OFFSET, &self.room_temperature_offset_refusal),
+            (BMP280_TEMPERATURE_OFFSET, &self.bmp280_temperature_offset_refusal),
+            (AHT20_TEMPERATURE_OFFSET, &self.aht20_temperature_offset_refusal),
+        ]
     }
 }
 
@@ -448,13 +482,34 @@ impl Config {
     }
 
     /// **The room's temperature less the SHT45's**, in °C, from
-    /// `calibration.room_temperature_offset_c`, checked as `config set` checks
-    /// it, -10 to 10 °C, so that a file edited by hand is held to the same
-    /// range: 0 °C where none is set; also 0 °C where the one set cannot be
-    /// taken, with why beside it, for the `config` warning.
+    /// `calibration.room_temperature_offset_c`, by the three offsets' one rule
+    /// ([`Config::temperature_offset_c`]).
     pub fn room_temperature_offset_c(&self) -> (f32, Option<String>) {
-        let name = ROOM_TEMPERATURE_OFFSET;
-        // None set: 0 °C, the SHT45's own temperature, as before the offset.
+        self.temperature_offset_c(ROOM_TEMPERATURE_OFFSET)
+    }
+
+    /// **The room's temperature less the BMP280's own**, in °C, from
+    /// `calibration.bmp280_temperature_offset_c`, by the same rule.
+    pub fn bmp280_temperature_offset_c(&self) -> (f32, Option<String>) {
+        self.temperature_offset_c(BMP280_TEMPERATURE_OFFSET)
+    }
+
+    /// **The room's temperature less the AHT20's own**, in °C, from
+    /// `calibration.aht20_temperature_offset_c`, by the same rule.
+    pub fn aht20_temperature_offset_c(&self) -> (f32, Option<String>) {
+        self.temperature_offset_c(AHT20_TEMPERATURE_OFFSET)
+    }
+
+    /// **A room sensor's temperature offset**, in °C, from the member `name`,
+    /// [`ROOM_TEMPERATURE_OFFSET`], [`BMP280_TEMPERATURE_OFFSET`] or
+    /// [`AHT20_TEMPERATURE_OFFSET`], checked as `config set` checks it, -10
+    /// to 10 °C, so that a file edited by hand is held to the same range: 0 °C
+    /// where none is set; also 0 °C where the one set cannot be taken, with why
+    /// beside it, for the `config` warning. Read as an `f32`, the board's
+    /// readings' own type, so that a hundredth of a degree typed is a hundredth
+    /// added. One rule for the three, so that they cannot come to differ.
+    pub fn temperature_offset_c(&self, name: &str) -> (f32, Option<String>) {
+        // None set: 0 °C, the part's own temperature, as before the offset.
         let Some(text) = self.stored_text(name) else {
             return (0.0, None);
         };
@@ -485,10 +540,11 @@ impl Config {
         }
     }
 
-    /// **The four members the board reads itself, as it takes them from
+    /// **The six members the board reads itself, as it takes them from
     /// this file**: the readers above, each fallback put in its place -- the
-    /// fixed buses, 0 dB, stand.md's axes, 0 °C (crates/experiment's
-    /// members.rs and axes.rs) -- with the words of why beside it. One rule for
+    /// fixed buses, 0 dB, stand.md's axes, 0 °C for each room sensor's offset
+    /// (crates/experiment's members.rs and axes.rs) -- with the words of why
+    /// beside it. One rule for
     /// the console's copy, whose values the board records with, and for an
     /// experiment's own config.json, whose values Retry by id compares with
     /// those.
@@ -509,6 +565,8 @@ impl Config {
             Err(why) => (FIXED_AXES, Some(why)),
         };
         let (room_temperature_offset_c, room_temperature_offset_refusal) = self.room_temperature_offset_c();
+        let (bmp280_temperature_offset_c, bmp280_temperature_offset_refusal) = self.bmp280_temperature_offset_c();
+        let (aht20_temperature_offset_c, aht20_temperature_offset_refusal) = self.aht20_temperature_offset_c();
         Taken {
             buses,
             buses_refusal,
@@ -518,6 +576,10 @@ impl Config {
             axes_refusal,
             room_temperature_offset_c,
             room_temperature_offset_refusal,
+            bmp280_temperature_offset_c,
+            bmp280_temperature_offset_refusal,
+            aht20_temperature_offset_c,
+            aht20_temperature_offset_refusal,
         }
     }
 
@@ -738,8 +800,8 @@ impl Config {
     /// **The values the board used, put where it did not use the file's**
     /// ([`Config::taken`]), so that an experiment's config.json records what its
     /// recordings were made with: an offset it refused becomes `null`, the 0 dB
-    /// it took off, which the analyzer reads as none set, and so does a room's
-    /// temperature offset it refused, the 0 °C it added; buses it could not
+    /// it took off, which the analyzer reads as none set, and so does each room
+    /// sensor's temperature offset it refused, the 0 °C it added; buses it could not
     /// take become the fixed buses it recorded on, all three; axes it could
     /// not take, stand.md's it wrote in. Every member it took stays as it is.
     /// A member that lies in something that is not an object, which only a
@@ -761,8 +823,10 @@ impl Config {
         if taken.axes_refusal.is_some() {
             let _ = self.set_member("stand.vibration_axes", &Value::Text(taken.axes.text()));
         }
-        if taken.room_temperature_offset_refusal.is_some() {
-            let _ = self.set_member(ROOM_TEMPERATURE_OFFSET, &Value::Null);
+        for (name, refusal) in taken.temperature_offset_refusals() {
+            if refusal.is_some() {
+                let _ = self.set_member(name, &Value::Null);
+            }
         }
     }
 
@@ -1044,11 +1108,21 @@ fn fill_defaults(top: &mut Vec<(String, Json)>) {
         ("microphone_buses", buses),
         // The charger's current at each supply setting, in mA.
         ("charger_current_ma", charger),
-        // The BMP280's offset, 0 until checked against a weather station, and
-        // the room's temperature less the SHT45's, 0 until checked against a
-        // reference thermometer: an experiment's config.json then holds both,
-        // and a file from before the second reads as 0 wherever it is read.
-        ("calibration", vec![("room_pressure_offset_pa", number("0")), ("room_temperature_offset_c", number("0"))]),
+        // The BMP280's pressure offset, 0 until checked against a weather
+        // station, and the room's temperature less each room sensor's own --
+        // the SHT45's, the BMP280's, the AHT20's -- each 0 until checked
+        // against a reference thermometer: an experiment's config.json then
+        // holds all four, and a file from before one reads it as 0 wherever it
+        // is read.
+        (
+            "calibration",
+            vec![
+                ("room_pressure_offset_pa", number("0")),
+                ("room_temperature_offset_c", number("0")),
+                ("bmp280_temperature_offset_c", number("0")),
+                ("aht20_temperature_offset_c", number("0")),
+            ],
+        ),
         // The wake probe's mouth from the axis and above the base, as stand.md
         // places it (tools/stand.py prints 102.0 mm), and the vibration
         // sensor's axes as stand.md mounts it, `-x,y,-z`.

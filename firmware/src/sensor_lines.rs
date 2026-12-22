@@ -45,17 +45,17 @@ pub const PARTS: [Part; 13] = [
     Part {
         name: "bmp280",
         bus: "internal",
-        what: "the room's pressure as read, its offset the analyzer's, and its own temperature, among the electronics",
+        what: "the room's pressure as read, its offset the analyzer's; its own temperature among the electronics, and that plus calibration.bmp280_temperature_offset_c, the room's temperature while the SHT45 does not answer",
     },
     Part {
         name: "sht45",
         bus: "internal",
-        what: "the temperature and humidity it reads beside the electronics, and the room's the experiments use: its temperature plus calibration.room_temperature_offset_c, its humidity at that temperature",
+        what: "the temperature and humidity it reads beside the electronics, and the room's the experiments use while it answers: its temperature plus calibration.room_temperature_offset_c, its humidity at that temperature",
     },
     Part {
         name: "aht20",
         bus: "internal",
-        what: "temperature and humidity under the display's stand, read when asked and every 2 s in an experiment, never for the room",
+        what: "temperature and humidity under the display's stand, read when asked and every 2 s in an experiment, and the two made the room's with calibration.aht20_temperature_offset_c, never the room's",
     },
     Part {
         name: "hx711",

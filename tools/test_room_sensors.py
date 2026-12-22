@@ -2,8 +2,8 @@
 
 # propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 
-"""Each room sensor's own reading in the analyzer: points.csv's last five columns, set side by side
-with the room's, on experiments tools/fake_experiment.py makes.
+"""Each room sensor's own reading in the analyzer, and each made the room's by the board: points.csv's
+last columns, set side by side with the room's, on experiments tools/fake_experiment.py makes.
 
     python3 -B -m unittest tools/test_room_sensors.py         # from the repository's root
     uv run python -B -m unittest tools/test_room_sensors.py   # through uv, on any system
@@ -21,8 +21,21 @@ SHT45 the room's row too, and where the air came from then; the arithmetic on it
 sensor set against the room's only over the windows that have both, a humidity moved to the room's
 temperature as the board moves the SHT45's; a part missing from some windows, and a row with no
 window; a column the board never writes still a problem; and the fake's other files the same bytes
-with the columns or without, its config.json's offset a whole 0 unless one is set. Each class makes
-its folders in a temporary folder of its own and removes it afterwards.
+with the columns or without, its config.json's offset a whole 0 unless one is set.
+
+From firmware 0.5 on, points.csv ends with each part's reading made the room's by the board, its own
+plus its offset from config.json, and config.json names the BMP280's and the AHT20's offsets and the
+part the room's temperature came from at Start; while the SHT45 is silent, the room's temperature is
+the BMP280's made the room's. The tests: a folder with them, the BMP280 the room's in three windows,
+read without a problem, its table of the parts made the room's -- each one's own, the offset
+config.json names, "none set" where it names none, the board's made the room's and that less the
+room's, every number from the fake's own cells, and how many windows had the room's temperature from
+each part -- the facts naming the BMP280's windows, the analyzer's points.csv, experiments.csv and
+analysis.json carrying them, appended after every column before; firmware 0.4's folder read exactly
+as before, its report's room section the old table and its new columns empty; the arithmetic on its
+own numbers; and the fake's 0.4 folder the same bytes as its 0.5 one but for points.csv's five last
+columns and config.json's three members. Each class makes its folders in a temporary folder of its
+own and removes it afterwards.
 """
 import csv
 import dataclasses
@@ -49,9 +62,16 @@ TABLE_HEADER = ("| Sensor | Temperature (°C) | Its range (°C) | Above the room
 WHY = "Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand"
 
 
+#: The table of each part made the room's in the report, from firmware 0.5 on.
+CORRECTED_HEADER = ("| Sensor | Its own (°C) | Its offset (°C) | Made the room's (°C) | Its range (°C) "
+                    "| Above the room's (°C) | Humidity made the room's (%) | Above the room's (%) | Windows |")
+
+
 def quiet_setup(**changes):
-    """The fake's default setup with one microphone, which keeps the files small, and `changes`."""
-    return dataclasses.replace(fake_experiment.Setup(microphones=("bottom",)), **changes)
+    """**The fake's default setup with one microphone**, which keeps the files small, **as firmware 0.4
+    wrote it**, without the parts made the room's, and `changes`: the classes of firmware 0.5's
+    columns ask for them with `corrected_columns=True`."""
+    return dataclasses.replace(fake_experiment.Setup(microphones=("bottom",), corrected_columns=False), **changes)
 
 
 def read_text(path):
@@ -80,13 +100,14 @@ def section_of(report, heading):
     return "\n".join(lines[start:end])
 
 
-def table_rows(section):
+def table_rows(section, header=TABLE_HEADER):
     """**The room sensors' table's rows** in a section, each a list of its cells, stripped; empty
-    without the table."""
+    without the table. `header`, the table's header line: the parts' own, or from firmware 0.5 on
+    the parts made the room's."""
     lines = section.split("\n")
-    if TABLE_HEADER not in lines:
+    if header not in lines:
         return []
-    number = lines.index(TABLE_HEADER) + 2
+    number = lines.index(header) + 2
     rows = []
     while number < len(lines) and lines[number].startswith("|"):
         rows.append([cell.strip() for cell in lines[number].split("|")[1:-1]])
@@ -146,11 +167,17 @@ class Temporary(unittest.TestCase):
         """A fake made with `setup`, analysed and its outputs written: (the `Made`, its experiment,
         its outcome, the output folder, report.md's text)."""
         made = fake_experiment.make_experiment(os.path.join(cls.folder, name), setup)
-        analysis = analyze.analyze([made.folder])
+        return (made,) + cls.analyzed_folder(made.folder, name)
+
+    @classmethod
+    def analyzed_folder(cls, folder, name):
+        """A folder already made, perhaps changed by hand, analysed and its outputs written: (its
+        experiment, its outcome, the output folder, report.md's text)."""
+        analysis = analyze.analyze([folder])
         experiment, outcome = analysis.experiments[0]
         out = os.path.join(cls.folder, name + "_out")
         analyze.write_outputs(analysis, out)
-        return made, experiment, outcome, out, read_text(os.path.join(out, analyze.REPORT_FILE))
+        return experiment, outcome, out, read_text(os.path.join(out, analyze.REPORT_FILE))
 
 
 class WithTheColumns(Temporary):
@@ -264,9 +291,13 @@ class WithTheColumns(Temporary):
 
     def test_the_analyzers_points_csv_carries_them_last(self):
         rows = csv_rows(os.path.join(self.out, "points.csv"))
-        self.assertEqual(tuple(rows[0][-5:]), air.ROOM_SENSOR_COLUMNS)
+        # The parts' own, then each made the room's, empty for a folder from firmware 0.4.
+        self.assertEqual(tuple(rows[0][-10:-5]), air.ROOM_SENSOR_COLUMNS)
+        self.assertEqual(tuple(rows[0][-5:]), air.ROOM_CORRECTED_COLUMNS)
+        for row in rows[1:]:
+            self.assertEqual(row[-5:], [""] * 5)
         # After the room's air and the wake's columns, which were the last before them.
-        self.assertEqual(rows[0][-6], analyze.AIR_AND_WAKE_COLUMNS[-1])
+        self.assertEqual(rows[0][-11], analyze.AIR_AND_WAKE_COLUMNS[-1])
         for name in air.ROOM_SENSOR_COLUMNS:
             own = column_values(self.points, name)
             written = [float(row[rows[0].index(name)]) for row in rows[1:]]
@@ -274,7 +305,11 @@ class WithTheColumns(Temporary):
 
     def test_experiments_csv_appends_the_summary_after_the_boards_health(self):
         rows = csv_rows(os.path.join(self.out, "experiments.csv"))
-        header = rows[0]
+        # The parts made the room's last, after the parts' own: every one empty for firmware 0.4's.
+        corrected = len(air.CORRECTED_SUMMARY_COLUMNS)
+        self.assertEqual(tuple(rows[0][-corrected:]), air.CORRECTED_SUMMARY_COLUMNS)
+        self.assertEqual(rows[1][-corrected:], [""] * corrected)
+        header = rows[0][:-corrected]
         count = len(air.SENSOR_SUMMARY_COLUMNS)
         self.assertEqual(tuple(header[-count:]), air.SENSOR_SUMMARY_COLUMNS)
         self.assertEqual(tuple(header[-count - len(health.SUMMARY_COLUMNS):-count]), health.SUMMARY_COLUMNS)
@@ -360,10 +395,11 @@ class BeforeTheColumns(Temporary):
                 self.assertEqual(values[name], "", name)
         room = column_values(self.points, "room_temperature_c")
         self.assertEqual(float(values["room_temperature_low_c"]), min(room))
+        # The analyzer's points.csv: the parts' own, then each made the room's, all empty here.
         points = csv_rows(os.path.join(self.out, "points.csv"))
-        self.assertEqual(tuple(points[0][-5:]), air.ROOM_SENSOR_COLUMNS)
+        self.assertEqual(tuple(points[0][-10:]), air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS)
         for row in points[1:]:
-            self.assertEqual(row[-5:], ["", "", "", "", ""])
+            self.assertEqual(row[-10:], [""] * 10)
         with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
             document = json.load(file)
         member = document["experiments"][0]["room_sensor_readings"]
@@ -664,6 +700,521 @@ class TheFakesOtherFiles(Temporary):
         self.assertEqual(column_values(after, "sht45_temperature_c"),
                          [round(value + 3.0, 2) for value in column_values(before, "sht45_temperature_c")])
         self.assertTrue(math.isclose(column_values(before, "sht45_humidity_percent")[0], 45.0))
+
+
+def fives_setup(**changes):
+    """**Firmware 0.5's folder, as on the bench**: the SHT45's and the BMP280's offsets -3 °C, the
+    AHT20's none but its template's 0, and the SHT45 silent in windows 4, 5 and 6, where the room's
+    temperature is the BMP280's made the room's; `changes` after."""
+    setup = {"corrected_columns": True, "room_temperature_offset_c": -3.0, "bmp280_temperature_offset_c": -3.0,
+             "sht45_silent_windows": (4, 5, 6)}
+    setup.update(changes)
+    return quiet_setup(**setup)
+
+
+class MadeTheRooms(Temporary):
+    """**An experiment from firmware 0.5 on**: each part made the room's by the board, read from
+    points.csv's own columns beside the offsets config.json names, never added to again; the BMP280
+    the room's in the three windows the SHT45 was silent in."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made, cls.experiment, cls.outcome, cls.out, cls.report = cls.analyzed(fives_setup(), "fives")
+        cls.points = csv_rows(os.path.join(cls.made.folder, "points.csv"))
+        with open(os.path.join(cls.made.folder, "config.json"), encoding="utf-8") as file:
+            cls.config = json.load(file)
+
+    def test_the_fake_appends_the_five_made_the_rooms_last(self):
+        self.assertEqual(tuple(self.points[0][-5:]), air.ROOM_CORRECTED_COLUMNS)
+        self.assertEqual(tuple(self.points[0][-10:-5]), air.ROOM_SENSOR_COLUMNS)
+        self.assertEqual(self.config["calibration"]["bmp280_temperature_offset_c"], -3.0)
+        self.assertEqual(self.config["calibration"]["aht20_temperature_offset_c"], 0)
+        self.assertEqual(self.config["room_temperature_from"], "SHT45")
+        room = column_values(self.points, "room_temperature_c")
+        sht45 = column_values(self.points, "sht45_temperature_c")
+        sht45_room = column_values(self.points, "sht45_room_temperature_c")
+        bmp280 = column_values(self.points, "bmp280_temperature_c")
+        bmp280_room = column_values(self.points, "bmp280_room_temperature_c")
+        aht20 = column_values(self.points, "aht20_temperature_c")
+        aht20_room = column_values(self.points, "aht20_room_temperature_c")
+        for window in range(len(room)):
+            self.assertAlmostEqual(bmp280_room[window], bmp280[window] - 3.0, delta=0.0101)
+            self.assertAlmostEqual(aht20_room[window], aht20[window], delta=0.0001)
+            if window in (4, 5, 6):
+                # The SHT45 silent: its columns empty, the room's the BMP280's made the room's.
+                self.assertIsNone(sht45[window])
+                self.assertIsNone(sht45_room[window])
+                self.assertEqual(room[window], bmp280_room[window])
+            else:
+                self.assertEqual(room[window], sht45_room[window])
+
+    def test_no_problem_with_the_folder(self):
+        self.assertEqual(self.experiment.problems, [])
+        self.assertEqual(self.outcome["verdict"], "passed")
+
+    def test_the_table_of_the_parts_made_the_rooms(self):
+        section = section_of(self.report, "### The room's air")
+        paragraphs = section.split("\n\n")
+        self.assertTrue(paragraphs[1].startswith("Each room sensor's reading made the room's by the board over the "
+                                                 "run"), paragraphs[1])
+        self.assertIn("nothing is added here", paragraphs[1])
+        windows = len(self.points) - 1
+        self.assertIn(f"Of its {windows} windows, the room's temperature was the SHT45's in {windows - 3} and the "
+                      "BMP280's in 3, where the SHT45 gave nothing.", paragraphs[1])
+        self.assertEqual(paragraphs[2].split("\n")[0], CORRECTED_HEADER)
+        self.assertNotIn(TABLE_HEADER, section)
+        self.assertTrue(paragraphs[3].startswith(WHY), paragraphs[3])
+        self.assertIn("three subtractions from one reading", paragraphs[3])
+        # The window's table after them names the BMP280's windows, and both parts as the temperature's
+        # stand-ins.
+        self.assertIn(f"the temperature the BMP280's made the room's in 3 of the {windows} windows, where the SHT45 "
+                      "was silent", paragraphs[4])
+        self.assertIn("config.json's temperature for the SHT45's and the BMP280's", paragraphs[4])
+        # The table's words say no count of 0, and how the BMP280 is set against the room's.
+        self.assertNotIn("in 0", paragraphs[1])
+        self.assertIn("the BMP280 never set against itself", paragraphs[1])
+
+    def test_each_row_is_the_fakes_own_cells(self):
+        rows = table_rows(section_of(self.report, "### The room's air"), CORRECTED_HEADER)
+        self.assertEqual([row[0] for row in rows], ["Room, as the experiments take it", "SHT45", "BMP280", "AHT20"])
+        room = column_values(self.points, "room_temperature_c")
+        room_percent = column_values(self.points, "room_humidity_percent")
+        self.assertEqual(rows[0][3], f"{sum(room) / len(room):.2f}")
+        self.assertEqual(rows[0][6], f"{sum(present(room_percent)) / len(present(room_percent)):.2f}")
+        self.assertEqual(rows[0][8], str(len(room)))
+        for row, part, offset in zip(rows[1:], ("sht45", "bmp280", "aht20"), ("-3", "-3", "0")):
+            own = present(column_values(self.points, f"{part}_temperature_c"))
+            made = column_values(self.points, f"{part}_room_temperature_c")
+            self.assertEqual(row[1], f"{sum(own) / len(own):.2f}", row)
+            self.assertEqual(row[2], offset, row)
+            self.assertEqual(row[3], f"{sum(present(made)) / len(present(made)):.2f}", row)
+            self.assertEqual(row[4], f"{min(present(made)):.2f} to {max(present(made)):.2f}", row)
+            # Set against the room's where both are there, the BMP280 never in the windows it gave
+            # the room's itself, the SHT45 silent there.
+            pairs = [(value, room_c) for window, (value, room_c) in enumerate(zip(made, room))
+                     if value is not None and not (part == "bmp280" and window in (4, 5, 6))]
+            above = sum(value - room_c for value, room_c in pairs) / len(pairs)
+            self.assertEqual(row[5], f"{above:.2f}".replace("-0.00", "0.00"), row)
+            self.assertEqual(row[8], str(len(present(made))), row)
+        # The SHT45 the room's in its own windows: 0 above it; the BMP280 0.05 °C above, as the fake's
+        # parts read, over the SHT45's windows alone; the AHT20 with no offset stands its warmth above.
+        self.assertEqual(rows[1][5], "0.00")
+        self.assertEqual(rows[2][5], "0.05")
+        self.assertEqual(rows[1][8], str(len(room) - 3))
+        self.assertEqual(rows[2][7], "–")
+        aht20_percent = column_values(self.points, "aht20_room_humidity_percent")
+        self.assertEqual(rows[3][6], f"{sum(aht20_percent) / len(aht20_percent):.2f}")
+        pairs = [(value, room_c) for value, room_c in zip(aht20_percent, room_percent) if room_c is not None]
+        self.assertEqual(rows[3][7], f"{sum(value - room_c for value, room_c in pairs) / len(pairs):.2f}")
+
+    def test_the_facts_name_the_bmp280s_windows(self):
+        windows = len(self.points) - 1
+        fact = [line for line in self.report.split("\n") if line.startswith("- **Room's temperature:**")]
+        self.assertEqual(len(fact), 1, fact)
+        self.assertIn(f"or in 3 of the {windows} windows, the SHT45 silent, the BMP280's plus -3 °C "
+                      "(`calibration.bmp280_temperature_offset_c` in config.json)", fact[0])
+        air_fact = [line for line in self.report.split("\n") if line.startswith("- **Air:**")][0]
+        self.assertIn(f"the room's temperature and humidity, the SHT45's plus -3 °C, the temperature the BMP280's made "
+                      f"the room's in 3 of the {windows} windows, where the SHT45 was silent", air_fact)
+        # Its humidity assumed in those three windows, in place of the SHT45's.
+        self.assertIn(f"50 % humidity (assumed) in place of the SHT45's in 3 of the {windows} windows", air_fact)
+
+    def test_the_analyzers_points_csv_carries_them_last(self):
+        rows = csv_rows(os.path.join(self.out, "points.csv"))
+        self.assertEqual(tuple(rows[0][-5:]), air.ROOM_CORRECTED_COLUMNS)
+        for name in air.ROOM_CORRECTED_COLUMNS:
+            made = column_values(self.points, name)
+            written = [float(row[rows[0].index(name)]) if row[rows[0].index(name)] else None for row in rows[1:]]
+            self.assertEqual(written, made, name)
+
+    def test_experiments_csv_appends_them_last(self):
+        rows = csv_rows(os.path.join(self.out, "experiments.csv"))
+        corrected = len(air.CORRECTED_SUMMARY_COLUMNS)
+        self.assertEqual(tuple(rows[0][-corrected:]), air.CORRECTED_SUMMARY_COLUMNS)
+        self.assertEqual(tuple(rows[0][-corrected - len(air.SENSOR_SUMMARY_COLUMNS):-corrected]),
+                         air.SENSOR_SUMMARY_COLUMNS)
+        values = dict(zip(rows[0], rows[1]))
+        self.assertEqual(float(values["bmp280_temperature_offset_c"]), -3.0)
+        self.assertEqual(float(values["aht20_temperature_offset_c"]), 0.0)
+        self.assertEqual(values["room_temperature_bmp280_windows"], "3")
+        room = column_values(self.points, "room_temperature_c")
+        room_percent = column_values(self.points, "room_humidity_percent")
+        for part in ("sht45", "bmp280", "aht20"):
+            made = column_values(self.points, f"{part}_room_temperature_c")
+            self.assertAlmostEqual(float(values[f"{part}_room_temperature_mean_c"]),
+                                   sum(present(made)) / len(present(made)), places=9)
+            # The BMP280 never set against the room's it gave itself, in windows 4 to 6.
+            pairs = [(value, room_c) for window, (value, room_c) in enumerate(zip(made, room))
+                     if value is not None and not (part == "bmp280" and window in (4, 5, 6))]
+            self.assertAlmostEqual(float(values[f"{part}_room_above_room_c"]),
+                                   sum(value - room_c for value, room_c in pairs) / len(pairs), places=9)
+        # The humidities, each part's own column's mean, and the AHT20's against the room's, which is
+        # the SHT45's alone: never one taken for another.
+        for part in ("sht45", "aht20"):
+            made = column_values(self.points, f"{part}_room_humidity_percent")
+            self.assertAlmostEqual(float(values[f"{part}_room_humidity_mean_percent"]),
+                                   sum(present(made)) / len(present(made)), places=9)
+        aht20_percent = column_values(self.points, "aht20_room_humidity_percent")
+        pairs = [(value, room_c) for value, room_c in zip(aht20_percent, room_percent) if room_c is not None]
+        self.assertAlmostEqual(float(values["aht20_room_humidity_above_room_percent"]),
+                               sum(value - room_c for value, room_c in pairs) / len(pairs), places=9)
+        self.assertNotAlmostEqual(float(values["aht20_room_humidity_mean_percent"]),
+                                  float(values["sht45_room_humidity_mean_percent"]), places=3)
+        # Every column of the twelve read.
+        for name in air.CORRECTED_SUMMARY_COLUMNS:
+            self.assertNotEqual(values[name], "", name)
+
+    def test_analysis_json_holds_them(self):
+        member = analysis_member(self.out)
+        corrected = member["corrected"]
+        windows = len(self.points) - 1
+        self.assertEqual(corrected["windows"], windows)
+        self.assertEqual(corrected["room_from"], {"SHT45": windows - 3, "BMP280": 3})
+        self.assertEqual(corrected["room_none"], 0)
+        self.assertEqual([sensor["sensor"] for sensor in corrected["sensors"]], ["SHT45", "BMP280", "AHT20"])
+        self.assertEqual([sensor["offset_c"] for sensor in corrected["sensors"]], [-3.0, -3.0, 0.0])
+        self.assertEqual([sensor["offset_member"] for sensor in corrected["sensors"]],
+                         ["room_temperature_offset_c", "bmp280_temperature_offset_c", "aht20_temperature_offset_c"])
+        self.assertIsNone(corrected["sensors"][1]["room_humidity"])
+        # The parts' own table's numbers stay beside it, as for firmware 0.4's folder.
+        self.assertTrue(member["recorded"])
+        with open(os.path.join(self.out, "analysis.json"), encoding="utf-8") as file:
+            window = json.load(file)["experiments"][0]["windows"][4]
+        self.assertIsNone(window["points_csv_room_sensors"]["sht45_room_temperature_c"])
+        self.assertIsNotNone(window["points_csv_room_sensors"]["bmp280_room_temperature_c"])
+
+
+class AnOffsetNoneSet(Temporary):
+    """**An offset config.json does not hold**, as a hand that cleared it with `-` leaves it, null:
+    "none set" in the table and null in analysis.json, never a 0 the analyzer made up; the columns
+    the board wrote read as they are."""
+
+    def test_none_set_is_said_so(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "cleared"), fives_setup())
+        path = os.path.join(made.folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["calibration"]["aht20_temperature_offset_c"] = None
+        del config["calibration"]["bmp280_temperature_offset_c"]
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(config, file, indent=2)
+        analysis = analyze.analyze([made.folder])
+        experiment = analysis.experiments[0][0]
+        self.assertEqual(analyze.temperature_offsets(experiment), {"SHT45": -3.0, "BMP280": None, "AHT20": None})
+        rows = table_rows(analyze.room_sensors_markdown(analyze.room_sensors_summary(experiment)), CORRECTED_HEADER)
+        self.assertEqual([row[2] for row in rows], ["–", "-3", "none set", "none set"])
+        # experiments.csv writes 0 for one none set, the board's own fallback, as it always has the
+        # SHT45's in room_temperature_offset_c; the table and analysis.json keep "none set" apart.
+        columns = air.corrected_summary_columns(analyze.room_sensors_summary(experiment)["corrected"])
+        self.assertEqual(columns["bmp280_temperature_offset_c"], 0.0)
+        self.assertEqual(columns["aht20_temperature_offset_c"], 0.0)
+        # The BMP280's windows said with no offset of its own.
+        self.assertIn("the BMP280's own, no offset set", analyze.room_temperature_words(experiment))
+
+    def test_a_text_offset_is_read_as_the_board_reads_it(self):
+        # A hand wrote the offsets as texts, which the board takes, and copies into the experiment's
+        # config.json as written: the analyzer names them as the board used them, never "none set".
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "texts"), fives_setup())
+        path = os.path.join(made.folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+        config["calibration"]["room_temperature_offset_c"] = " -3 "
+        config["calibration"]["bmp280_temperature_offset_c"] = "-3"
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(config, file, indent=2)
+        experiment = analyze.analyze([made.folder]).experiments[0][0]
+        self.assertEqual(analyze.temperature_offsets(experiment), {"SHT45": -3.0, "BMP280": -3.0, "AHT20": 0.0})
+        self.assertEqual(analyze.room_temperature_offset(experiment), -3.0)
+        rows = table_rows(analyze.room_sensors_markdown(analyze.room_sensors_summary(experiment)), CORRECTED_HEADER)
+        self.assertEqual([row[2] for row in rows], ["–", "-3", "-3", "0"])
+        self.assertIn("the BMP280's plus -3 °C", analyze.room_temperature_words(experiment))
+
+
+class TheSht45SilentThroughout(Temporary):
+    """**Firmware 0.5's folder without the SHT45**: the room's temperature the BMP280's made the
+    room's in every window, said so in every place that names it, never the SHT45's; the BMP280
+    never set against itself, so its difference is none rather than a 0 that would look agreed;
+    config.json naming the BMP280 as the part at Start. Then the same folder with one window in
+    which the BMP280 too gave nothing: that window none's, its temperature config.json's, the BMP280's
+    at Start."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.made, cls.experiment, cls.outcome, cls.out, cls.report = cls.analyzed(
+            fives_setup(room_sensors=("BMP280",), sht45_silent_windows=()), "no_sht45")
+        cls.points = csv_rows(os.path.join(cls.made.folder, "points.csv"))
+        with open(os.path.join(cls.made.folder, "config.json"), encoding="utf-8") as file:
+            cls.config = json.load(file)
+
+    def test_config_json_names_the_bmp280(self):
+        self.assertEqual(self.config["room_temperature_from"], "BMP280")
+        # Its temperature at Start the BMP280's made the room's in the first window.
+        bmp280_room = column_values(self.points, "bmp280_room_temperature_c")
+        self.assertEqual(self.config["room_temperature_c"], bmp280_room[0])
+        self.assertEqual(self.experiment.problems, [])
+
+    def test_the_facts_name_the_bmp280_throughout(self):
+        fact = [line for line in self.report.split("\n") if line.startswith("- **Room's temperature:**")]
+        self.assertEqual(fact, ["- **Room's temperature:** the BMP280's plus -3 °C "
+                                "(`calibration.bmp280_temperature_offset_c` in config.json), the SHT45 silent "
+                                "throughout: points.csv's room temperature is the room's, as the board corrected it"])
+        air_fact = [line for line in self.report.split("\n") if line.startswith("- **Air:**")][0]
+        self.assertIn("the room's temperature, the BMP280's made the room's, the SHT45 silent throughout", air_fact)
+        self.assertNotIn("the SHT45's temperature and humidity", air_fact)
+        self.assertNotIn("the SHT45's plus", air_fact)
+        # Throughout, not in some windows of the run.
+        self.assertNotIn("where the SHT45 was silent", air_fact)
+
+    def test_the_table_and_its_words(self):
+        section = section_of(self.report, "### The room's air")
+        windows = len(self.points) - 1
+        self.assertIn(f"Of its {windows} windows, the room's temperature was the BMP280's in {windows}, where the "
+                      "SHT45 gave nothing.", section)
+        self.assertIn("No reading at all from the SHT45: its row is dashes.", section)
+        self.assertIn("its temperature made the room's as the SHT45 was silent throughout", section)
+        rows = table_rows(section, CORRECTED_HEADER)
+        # The BMP280 never set against its own reading: none, not 0.00.
+        self.assertEqual(rows[2][5], "–")
+        values = dict(zip(*csv_rows(os.path.join(self.out, "experiments.csv"))))
+        self.assertEqual(values["bmp280_room_above_room_c"], "")
+        self.assertEqual(values["room_temperature_bmp280_windows"], str(windows))
+        # The AHT20, never the room's, set against the BMP280's in every window.
+        aht20 = column_values(self.points, "aht20_room_temperature_c")
+        room = column_values(self.points, "room_temperature_c")
+        above = sum(value - room_c for value, room_c in zip(aht20, room)) / len(room)
+        self.assertEqual(rows[3][5], f"{above:.2f}")
+
+    def test_a_window_with_neither(self):
+        # The BMP280 silent too in window 2: its cells and the room's temperature empty there, as the
+        # board writes them; the analyzer takes config.json's temperature, the BMP280's at Start.
+        folder = os.path.join(self.folder, "neither")
+        shutil.copytree(self.made.folder, folder)
+        path = os.path.join(folder, "points.csv")
+        rows = csv_rows(path)
+        header = rows[0]
+        for name in ("room_pressure_pa", "room_temperature_c", "bmp280_temperature_c", "bmp280_room_temperature_c"):
+            rows[3][header.index(name)] = ""
+        with open(path, "w", newline="", encoding="utf-8") as file:
+            csv.writer(file, lineterminator="\n").writerows(rows)
+        experiment, _, out, report = self.analyzed_folder(folder, "neither")
+        self.assertEqual(experiment.problems, [])
+        windows = len(rows) - 1
+        self.assertEqual(analyze.room_temperature_sources(experiment), {"SHT45": 0, "BMP280": windows - 1})
+        section = section_of(report, "### The room's air")
+        self.assertIn(f"Of its {windows} windows, the room's temperature was the BMP280's in {windows - 1}, where the "
+                      "SHT45 gave nothing and none in 1, where neither gave one.", section)
+        air_fact = [line for line in report.split("\n") if line.startswith("- **Air:**")][0]
+        # Still the SHT45 silent throughout, never a claim of its temperature or humidity.
+        self.assertIn("the room's temperature, the BMP280's made the room's, the SHT45 silent throughout", air_fact)
+        self.assertIn(f"config.json's temperature (the BMP280's at Start) in place of the SHT45's and the BMP280's in 1 "
+                      f"of the {windows} windows", air_fact)
+        fact = [line for line in report.split("\n") if line.startswith("- **Room's temperature:**")][0]
+        self.assertIn("the SHT45 silent throughout", fact)
+        # The AHT20 set against the room's only where the room has a temperature: not in window 2.
+        aht20 = column_values(rows, "aht20_room_temperature_c")
+        room = column_values(rows, "room_temperature_c")
+        pairs = [(value, room_c) for value, room_c in zip(aht20, room) if room_c is not None]
+        self.assertEqual(len(pairs), windows - 1)
+        corrected = analysis_member(out)["corrected"]
+        self.assertAlmostEqual(corrected["sensors"][2]["above_room_c"],
+                               sum(value - room_c for value, room_c in pairs) / len(pairs), places=9)
+        self.assertEqual(corrected["room_none"], 1)
+
+
+class TheFakesOtherParts(Temporary):
+    """**The fake's other parts made the room's**: the AHT20's offset added to its temperature and
+    its humidity moved to that temperature by Magnus, as the board moves it; the SHT45 silent at
+    Start, config.json naming the BMP280."""
+
+    def test_the_aht20s_offset_and_its_humidity_moved(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "aht20"),
+                                               fives_setup(aht20_temperature_offset_c=-2.4))
+        points = csv_rows(os.path.join(made.folder, "points.csv"))
+        own = column_values(points, "aht20_temperature_c")
+        own_percent = column_values(points, "aht20_humidity_percent")
+        made_c = column_values(points, "aht20_room_temperature_c")
+        made_percent = column_values(points, "aht20_room_humidity_percent")
+        for window in range(len(own)):
+            # Both printed to 0.01, so within a hundredth and a half of the sum of the printed.
+            self.assertAlmostEqual(made_c[window], own[window] - 2.4, delta=0.0151)
+            moved = air.humidity_moved_percent(own_percent[window], own[window], own[window] - 2.4)
+            self.assertAlmostEqual(made_percent[window], moved, delta=0.05)
+            # Cooler air holds less: the humidity made the room's above its own.
+            self.assertGreater(made_percent[window], own_percent[window] + 5)
+        with open(os.path.join(made.folder, "config.json"), encoding="utf-8") as file:
+            self.assertEqual(json.load(file)["calibration"]["aht20_temperature_offset_c"], -2.4)
+
+    def test_the_sht45_silent_at_start(self):
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "silent_at_start"),
+                                               fives_setup(sht45_silent_windows=(0, 1)))
+        with open(os.path.join(made.folder, "config.json"), encoding="utf-8") as file:
+            config = json.load(file)
+        self.assertEqual(config["room_temperature_from"], "BMP280")
+        points = csv_rows(os.path.join(made.folder, "points.csv"))
+        self.assertEqual(config["room_temperature_c"], column_values(points, "bmp280_room_temperature_c")[0])
+        # Neither part, the typed temperature: firmware 0.5 says so.
+        made = fake_experiment.make_experiment(os.path.join(self.folder, "typed"), fives_setup(room_sensors=()))
+        with open(os.path.join(made.folder, "config.json"), encoding="utf-8") as file:
+            config = json.load(file)
+        self.assertEqual((config["room_temperature_from"], config["room_temperature_c"]), ("typed", 21.5))
+
+    def test_neither_part_at_all(self):
+        # No room sensor in any window, the SHT45's offset set: no fact of a temperature corrected,
+        # as none was measured; the Air fact names the typed temperature as typed, in place of both.
+        experiment, _, _, report = self.analyzed(fives_setup(room_sensors=()), "neither_part")[1:]
+        self.assertEqual(analyze.room_temperature_sources(experiment), {"SHT45": 0, "BMP280": 0})
+        self.assertIsNone(analyze.room_temperature_words(experiment))
+        self.assertNotIn("- **Room's temperature:**", report)
+        air_fact = [line for line in report.split("\n") if line.startswith("- **Air:**")][0]
+        self.assertIn("config.json's temperature (typed at setup)", air_fact)
+        self.assertNotIn("the SHT45's plus", air_fact)
+
+
+class FirmwareFoursReport(Temporary):
+    """**A folder from firmware 0.4, without the parts made the room's, read exactly as before**: no
+    new arithmetic on it, its room section the parts' own table, its facts as before, its new columns
+    in experiments.csv empty and `corrected` null in analysis.json -- whatever offsets its config.json
+    may hold."""
+
+    def test_read_as_before(self):
+        # The BMP280's offset set in config.json, as a hand might have: still no new arithmetic.
+        setup = quiet_setup(room_temperature_offset_c=-3.0, bmp280_temperature_offset_c=-3.0)
+        made, experiment, _, out, report = self.analyzed(setup, "fours")
+        self.assertIsNone(analyze.room_sensors_summary(experiment)["corrected"])
+        self.assertEqual(analyze.bmp280_room_windows(experiment), 0)
+        section = section_of(report, "### The room's air")
+        self.assertIn(TABLE_HEADER, section)
+        self.assertNotIn(CORRECTED_HEADER, section)
+        self.assertNotIn("BMP280's made the room's", report)
+        fact = [line for line in report.split("\n") if line.startswith("- **Room's temperature:**")][0]
+        self.assertEqual(fact, "- **Room's temperature:** the SHT45's plus -3 °C (`calibration.room_temperature_offset_c` "
+                               "in config.json): points.csv's room temperature and humidity are the room's, as the board "
+                               "corrected them")
+        values = dict(zip(*csv_rows(os.path.join(out, "experiments.csv"))))
+        for name in air.CORRECTED_SUMMARY_COLUMNS:
+            self.assertEqual(values[name], "", name)
+        self.assertIsNone(analysis_member(out)["corrected"])
+
+    def test_no_offset_no_fact_as_before(self):
+        # No offset set and no part made the room's: no "Room's temperature" fact at all, as before;
+        # nor for firmware 0.5's folder whose room's temperature was the SHT45's own throughout.
+        for corrected in (False, True):
+            _, experiment, _, _, report = self.analyzed(quiet_setup(corrected_columns=corrected),
+                                                        f"no_offset_{corrected}")
+            self.assertIsNone(analyze.room_temperature_words(experiment))
+            self.assertNotIn("- **Room's temperature:**", report)
+
+
+class MadeTheRoomsArithmetic(unittest.TestCase):
+    """**The numbers made the room's on their own** (tools/analyzer/air.py): which part gave each
+    window's room temperature; each part set against the room's only over the windows that have both;
+    an offset none set said so; the summary's columns."""
+
+    def window(self, room_c, sht45_c, bmp280_room_c, sht45_room_c=None, room_percent=None):
+        """One window's columns: the room's, the SHT45's own and made the room's, the BMP280's made
+        the room's."""
+        return {"room_temperature_c": room_c, "room_humidity_percent": room_percent, "sht45_temperature_c": sht45_c,
+                "sht45_room_temperature_c": sht45_room_c, "bmp280_room_temperature_c": bmp280_room_c}
+
+    def test_the_part_each_windows_room_came_from(self):
+        self.assertEqual(air.room_temperature_from(self.window(21.0, 24.0, 21.1)), "SHT45")
+        self.assertEqual(air.room_temperature_from(self.window(21.1, None, 21.1)), "BMP280")
+        self.assertIsNone(air.room_temperature_from(self.window(None, None, None)))
+        windows = [self.window(21.0, 24.0, 21.1, 21.0), self.window(21.1, None, 21.1), self.window(None, None, None)]
+        found = air.corrected_sensors(windows, {"SHT45": -3.0, "BMP280": -3.0, "AHT20": None})
+        self.assertEqual((found["room_from"], found["room_none"], found["windows"]), ({"SHT45": 1, "BMP280": 1}, 1, 3))
+        by_name = {sensor["sensor"]: sensor for sensor in found["sensors"]}
+        # The BMP280 set against the room's only in the window the SHT45 gave it, 0.1 above: never in
+        # the window it gave itself, where it would be 0.
+        self.assertAlmostEqual(by_name["BMP280"]["above_room_c"], 0.1, places=9)
+        self.assertEqual(by_name["BMP280"]["room_temperature"]["windows"], 2)
+        self.assertEqual(by_name["SHT45"]["above_room_c"], 0.0)
+        self.assertIsNone(by_name["AHT20"]["room_temperature"])
+        self.assertIsNone(by_name["AHT20"]["above_room_c"])
+        self.assertIsNone(by_name["AHT20"]["offset_c"])
+        self.assertEqual(found["room"]["temperature"]["windows"], 2)
+
+    def test_a_window_without_the_rooms_is_never_counted(self):
+        # The AHT20 read in a window the room had no temperature in: set against the room's only in
+        # the window that has one.
+        windows = [dict(self.window(21.0, 24.0, None, 21.0), aht20_room_temperature_c=23.0),
+                   dict(self.window(None, None, None), aht20_room_temperature_c=30.0)]
+        found = air.corrected_sensors(windows, {"SHT45": -3.0, "BMP280": None, "AHT20": 0.0})
+        by_name = {sensor["sensor"]: sensor for sensor in found["sensors"]}
+        self.assertEqual(by_name["AHT20"]["above_room_c"], 2.0)
+        self.assertEqual(by_name["AHT20"]["room_temperature"]["windows"], 2)
+        markdown = analyze.corrected_sensors_markdown(found)
+        self.assertIn("Of its 2 windows, the room's temperature was the SHT45's in 1 and none in 1, where neither "
+                      "gave one.", markdown)
+        # No window with one at all: said so, with no count of 0.
+        found = air.corrected_sensors(windows[1:], {"SHT45": None, "BMP280": None, "AHT20": None})
+        self.assertIn("Neither the SHT45 nor the BMP280 gave the room's temperature in any window.",
+                      analyze.corrected_sensors_markdown(found))
+
+    def test_an_offset_none_set_and_a_part_silent(self):
+        windows = [self.window(21.0, 24.0, 21.3, 21.0, 45.0), self.window(21.2, 24.2, 21.5, 21.2, 45.0)]
+        found = air.corrected_sensors(windows, {"SHT45": -3.0, "BMP280": None, "AHT20": 0.0})
+        markdown = analyze.corrected_sensors_markdown(found)
+        rows = table_rows(markdown, CORRECTED_HEADER)
+        self.assertEqual(rows[2][2], "none set")
+        self.assertEqual(rows[3][2], "0")
+        self.assertEqual(rows[2][5], "0.30")
+        self.assertEqual(rows[3][1:], ["–", "0", "–", "–", "–", "–", "–", "0"])
+        self.assertIn(" No reading at all from the AHT20: its row is dashes.", markdown)
+        self.assertIn("Of its 2 windows, the room's temperature was the SHT45's in 2.", markdown)
+
+    def test_the_summary_columns(self):
+        self.assertEqual(air.corrected_summary_columns(None), dict.fromkeys(air.CORRECTED_SUMMARY_COLUMNS))
+        windows = [self.window(21.0, 24.0, 21.3, 21.0, 45.0), self.window(21.5, None, 21.5, None, None)]
+        columns = air.corrected_summary_columns(air.corrected_sensors(windows, {"SHT45": -3.0, "BMP280": -2.7,
+                                                                                "AHT20": None}))
+        self.assertEqual(columns["bmp280_temperature_offset_c"], -2.7)
+        # None set: 0, as room_temperature_offset_c writes the SHT45's.
+        self.assertEqual(columns["aht20_temperature_offset_c"], 0.0)
+        self.assertEqual(columns["room_temperature_bmp280_windows"], 1)
+        self.assertAlmostEqual(columns["bmp280_room_temperature_mean_c"], 21.4, places=9)
+        # Against the room's in the SHT45's window alone, 0.3: its own window would have made it 0.15.
+        self.assertAlmostEqual(columns["bmp280_room_above_room_c"], 0.3, places=9)
+        self.assertEqual(columns["sht45_room_temperature_mean_c"], 21.0)
+        self.assertIsNone(columns["aht20_room_temperature_mean_c"])
+        self.assertEqual(len(air.CORRECTED_SUMMARY_COLUMNS), 12)
+
+
+class TheFakesFirmwareFour(Temporary):
+    """**The fake's firmware 0.4 folder**, `corrected_columns` False, is the same bytes as its 0.5
+    one but for points.csv's five last columns and config.json's three members: the BMP280's and the
+    AHT20's offsets, and `room_temperature_from`."""
+
+    def test_the_same_bytes_but_the_five_columns_and_the_three_members(self):
+        files = {}
+        for corrected in (True, False):
+            made = fake_experiment.make_experiment(os.path.join(self.folder, str(corrected)),
+                                                   quiet_setup(corrected_columns=corrected, vibration=True))
+            found = {}
+            for walked, _, names in os.walk(made.folder):
+                for name in names:
+                    path = os.path.join(walked, name)
+                    with open(path, "rb") as file:
+                        found[os.path.relpath(path, made.folder)] = file.read()
+            files[corrected] = found
+        self.assertEqual(set(files[True]), set(files[False]))
+        for name, data in files[False].items():
+            if name in ("points.csv", "config.json"):
+                continue
+            self.assertEqual(files[True][name], data, name)
+        with_lines = files[True]["points.csv"].decode("utf-8").split("\n")
+        without_lines = files[False]["points.csv"].decode("utf-8").split("\n")
+        for with_line, without_line in zip(with_lines, without_lines):
+            if without_line:
+                self.assertTrue(with_line.startswith(without_line + ","), with_line)
+                self.assertEqual(with_line.count(","), without_line.count(",") + 5)
+        added = [line for line in files[True]["config.json"].decode("utf-8").split("\n")
+                 if line not in files[False]["config.json"].decode("utf-8").split("\n")]
+        self.assertEqual([line.strip() for line in added], ['"bmp280_temperature_offset_c": 0,',
+                                                            '"aht20_temperature_offset_c": 0,',
+                                                            '"room_temperature_from": "SHT45",'])
 
 
 if __name__ == "__main__":

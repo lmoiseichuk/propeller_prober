@@ -1031,10 +1031,12 @@ pub struct SoundBlock {
 
 /// **One once-a-second read of the room's air**, with its time (protocol.md, "Analysis", The
 /// room's air): each `None` without its sensor. `temperature_c` and `humidity_percent` are the
-/// room's, the SHT45's made the room's with config.json's offset; the parts' own readings come
-/// beside them, as each measured it among the electronics, before any offset: the SHT45's
-/// temperature and humidity, and the BMP280's own temperature, its die's, which its pressure's
-/// compensation reads.
+/// room's: the temperature the SHT45's made the room's with its offset while it answers, else the
+/// BMP280's with its own (the crate's air.rs, `room_temperature`), the humidity the SHT45's alone.
+/// The parts' own readings come beside them, as each measured it among the electronics, before
+/// any offset: the SHT45's temperature and humidity, and the BMP280's own temperature, its die's,
+/// which its pressure's compensation reads; then each made the room's with its own offset, the
+/// SHT45's temperature and humidity and the BMP280's temperature, `None` with its part silent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoomRead {
     pub time_us: i64,
@@ -1044,17 +1046,24 @@ pub struct RoomRead {
     pub sht45_temperature_c: Option<f32>,
     pub sht45_humidity_percent: Option<f32>,
     pub bmp280_temperature_c: Option<f32>,
+    pub sht45_room_temperature_c: Option<f32>,
+    pub sht45_room_humidity_percent: Option<f32>,
+    pub bmp280_room_temperature_c: Option<f32>,
 }
 
 /// **One AHT20 measurement in a run**, with the time it was read (protocol.md, "Analysis", The
 /// room's air): the AHT20 of the AHT20 and BMP280 module, among the electronics, measured every
 /// 2 s while an experiment runs, as its datasheet advises against its own warming. Its own
-/// reading, never the room's: the room's temperature and humidity are the SHT45's alone.
+/// reading, and the same made the room's with config.json's `aht20_temperature_offset_c`, its
+/// humidity moved to that temperature (the crate's air.rs, `room_air`): never the room's, whose
+/// temperature is the SHT45's or the BMP280's and whose humidity is the SHT45's alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aht20Read {
     pub time_us: i64,
     pub temperature_c: f32,
     pub humidity_percent: f32,
+    pub room_temperature_c: f32,
+    pub room_humidity_percent: f32,
 }
 
 /// **One microphone's recording of a window, as it came back.**
@@ -1129,7 +1138,7 @@ pub struct Setup {
     pub name: String,
     /// ASCII, as typed; empty for none.
     pub description: String,
-    /// The room's temperature as typed, used only without an SHT45.
+    /// The room's temperature as typed, used only when neither the SHT45 nor the BMP280 gives one.
     pub room_temperature_c: Option<f32>,
     pub propeller: Propeller,
     /// The sweep's five numbers.
@@ -1419,12 +1428,20 @@ pub struct Means {
     pub esc_temperature_c: Option<f64>,
     /// **Each room sensor's own reading**, the means of its reads inside the window, before any
     /// offset: the SHT45's temperature and humidity, the BMP280's own temperature, the AHT20's
-    /// temperature and humidity -- points.csv's last columns, after the watch's.
+    /// temperature and humidity -- points.csv's columns after the watch's.
     pub sht45_temperature_c: Option<f64>,
     pub sht45_humidity_percent: Option<f64>,
     pub bmp280_temperature_c: Option<f64>,
     pub aht20_temperature_c: Option<f64>,
     pub aht20_humidity_percent: Option<f64>,
+    /// **Each room sensor's reading made the room's** with its own offset from config.json, the
+    /// means of the same reads: the SHT45's temperature and humidity, the BMP280's temperature, the
+    /// AHT20's temperature and humidity -- points.csv's last columns, after the parts' own.
+    pub sht45_room_temperature_c: Option<f64>,
+    pub sht45_room_humidity_percent: Option<f64>,
+    pub bmp280_room_temperature_c: Option<f64>,
+    pub aht20_room_temperature_c: Option<f64>,
+    pub aht20_room_humidity_percent: Option<f64>,
 }
 
 /// **One microphone's room over a run** (protocol.md, "Steps", the silence after): its level in

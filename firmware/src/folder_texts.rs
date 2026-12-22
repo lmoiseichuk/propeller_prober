@@ -6,9 +6,9 @@
 //!
 //! **Why PSRAM**: each is made on the card's thread a push at a time, its `String` doubling its
 //! room as it grows and its blocks held twice for the moment each move takes. README.txt is some
-//! 11 KB of text, 22 KB of room once done and 33 KB at its peak; config.json's text some 3 KB, the
+//! 14 KB of text, 22 KB of room once done and 36 KB at its peak; config.json's text some 3 KB, the
 //! device's part parsed again into a tree beside the members and the text rendered from them,
-//! some 19 KB at its peak (crates/firmware_host, tests/start_memory.rs, on the desktop). In
+//! some 23 KB at its peak (crates/firmware_host, tests/start_memory.rs, on the desktop). In
 //! internal RAM they were taken at the same moments as FatFs's 32 KB for clearing a new folder's
 //! cluster, and beside the Wi-Fi's, and brought its least free down to a few KB. Both texts are
 //! only ever written to the card, from where they lie, as the recordings are, and never read into:

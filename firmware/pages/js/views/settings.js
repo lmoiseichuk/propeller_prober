@@ -945,22 +945,30 @@ const UNITS = [["_percent", "%"], ["_counts", "counts"], ["_dba", "dB(A)"], ["_r
  *  `_` before its unit, and "electrical" alone says nothing of a speed. */
 const LABELS = new Map([["rpm", ["speed", "RPM"]], ["electrical_rpm", ["electrical speed", "RPM"]]]);
 
-/** A `sensor` or `probe` item's fields that are not readings: who and how it is, not what it reads. */
-const NOT_READINGS = ["name", "part", "problem", "state", "age_ms", "text", "bus", "address", "found", "rate_hz"];
+/** A `sensor` or `probe` item's fields that are not readings: who and how it is, not what it reads.
+ *  `room`, whether the room's temperature is the part's now, is said in the boxes above the table. */
+const NOT_READINGS = ["name", "part", "problem", "state", "age_ms", "text", "bus", "address", "found", "rate_hz", "room"];
 
 /** **What each part is, in a few words**, under its name in the table: the chips' names say
  *  nothing to a reader without the docs. A part a later firmware adds has none, and shows its
  *  name alone. */
 const PART_WORDS = new Map([
-  ["ina226", "the supply's current"], ["bmp280", "the room's pressure"], ["sht45", "the room's temperature and humidity"],
+  ["ina226", "the supply's current"], ["bmp280", "the room's pressure, and its temperature without the SHT45"],
+  ["sht45", "the room's temperature and humidity"],
   ["aht20", "the air under the display"], ["hx711", "the load cell"], ["sdp810", "the wake's pressure"],
   ["qmi8658c", "the vibration"], ["microphone_top", "a microphone"], ["microphone_plane", "a microphone"],
   ["microphone_bottom", "a microphone"], ["esc", "the motor's controller"], ["chip", "the P4's own temperature"],
   ["supply", "the supply, from the INA226"],
 ]);
 
-/** The config.json member the room's line names, set in the config.json panel above. */
-const OFFSET_MEMBER = "calibration.room_temperature_offset_c";
+/** **Each room sensor's temperature offset in config.json**, by the part's name, set in the
+ *  config.json panel above: the room's line names the one in use. The SHT45's keeps the name it has
+ *  always had, as every config.json and experiment holds it. */
+const OFFSET_MEMBERS = new Map([["sht45", "calibration.room_temperature_offset_c"],
+  ["bmp280", "calibration.bmp280_temperature_offset_c"], ["aht20", "calibration.aht20_temperature_offset_c"]]);
+
+/** **The two parts that may give the room's temperature**, in words, by their names. */
+const ROOM_PARTS = new Map([["sht45", "the SHT45's"], ["bmp280", "the BMP280's"]]);
 
 /** Milliseconds as "430 ms", "2.5 s" or "3 min 5 s"; `-` for none. */
 export function ageWords(milliseconds) {
@@ -1030,10 +1038,12 @@ export function sensorRow(item, laterMs = 0) {
 }
 
 /**
- * **The room's temperature and the three sensors' own, side by side**: the room's, the SHT45's
- * plus the offset in use, which the experiments take; then the SHT45's own, the BMP280's and the
- * AHT20's, each as its part's item gives it, with its age, `laterMs` on. Null for a part not in
- * the answer or without a reading.
+ * **The room's temperature and the three sensors' own, side by side**: the room's, which the
+ * experiments take -- the SHT45's plus its offset while it answers, else the BMP280's plus its own,
+ * the part whose item says `room=yes` -- with `from`, that part's name, and `offset`, its offset in
+ * use; then the SHT45's own, the BMP280's and the AHT20's, each as its part's item gives it, with
+ * its age, `laterMs` on. Null for a part not in the answer or without a reading. **A firmware
+ * before the BMP280 could stand in** sends no `room`: its room's is the SHT45's alone, as then.
  */
 export function roomTemperatures(items, laterMs = 0) {
   const byName = new Map();
@@ -1049,48 +1059,81 @@ export function roomTemperatures(items, laterMs = 0) {
     }
     return { value: shown(item, field), age: ageWords(agedBy(numberOf(item, "age_ms"), laterMs)) };
   };
+  // The part whose item says it is the room's now; with no `room` anywhere, an older firmware's
+  // answer, the SHT45, whose made the room's was the room's then. A guard clause per part.
+  let from = null;
+  let anyRoomField = false;
+  for (const name of ROOM_PARTS.keys()) {
+    const item = byName.get(name);
+    if (item === undefined || !item.fields.has("room")) {
+      continue;
+    }
+    anyRoomField = true;
+    if (shown(item, "room") === "yes") {
+      from = name;
+    }
+  }
+  if (!anyRoomField) {
+    from = "sht45";
+  }
+  const room = from === null ? null : reading(from, "room_temperature_c");
   return {
-    room: reading("sht45", "room_temperature_c"),
+    room,
+    from: room === null ? null : from,
     sht45: reading("sht45", "temperature_c"),
     bmp280: reading("bmp280", "temperature_c"),
     aht20: reading("aht20", "temperature_c"),
-    offset: reading("sht45", "offset_c"),
+    // The offset of the part the room's comes from; the SHT45's while there is none, the one
+    // that would be added first.
+    offset: reading(room === null ? "sht45" : from, "offset_c"),
   };
 }
 
 /** **Why the three differ, and which the experiments take**, in words, under the boxes: each
- *  sensor reads the air where it stands, and the room's is the SHT45's plus the offset, found
- *  against a reference thermometer; with no offset, where to set one; without the SHT45, what the
- *  setup asks for instead. */
+ *  sensor reads the air where it stands, and the room's is the SHT45's plus its offset, or while
+ *  the SHT45 is silent the BMP280's plus its own, with no humidity then, each found against a
+ *  reference thermometer; with no offset, where to set one; without either part, what the setup
+ *  asks for instead. */
 export function roomNote(temperatures) {
   const spots = "Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand, "
     + "the SHT45 stands in its slot beside the perfboard, and the electronics warm each differently, so the three differ and none is the room's.";
+  const sht45 = OFFSET_MEMBERS.get("sht45");
+  const bmp280 = OFFSET_MEMBERS.get("bmp280");
   if (temperatures.room === null) {
-    return `${spots} The experiments take the SHT45's plus ${OFFSET_MEMBER}: with no SHT45 reading now, the setup asks for the room's temperature typed.`;
+    return `${spots} The experiments take the SHT45's plus ${sht45}, or while the SHT45 does not answer the BMP280's plus ${bmp280}: `
+      + "with neither reading now, the setup asks for the room's temperature typed.";
   }
+  const member = OFFSET_MEMBERS.get(temperatures.from);
+  const takes = temperatures.from === "bmp280"
+    ? `The SHT45 does not answer now, so the experiments have no humidity and take the BMP280's plus ${member}`
+    : `The experiments take the SHT45's plus ${member}`;
   const offset = temperatures.offset === null ? 0 : Number(temperatures.offset.value);
   if (offset === 0) {
-    return `${spots} The experiments take the SHT45's plus ${OFFSET_MEMBER}, none set now: if a reference thermometer beside the stand reads otherwise, set the difference as ${OFFSET_MEMBER} in config.json above.`;
+    return `${spots} ${takes}, none set now: if a reference thermometer beside the stand reads otherwise, set the difference as ${member} in config.json above.`;
   }
-  return `${spots} The experiments take the SHT45's plus ${OFFSET_MEMBER} (now ${temperatures.offset.value} \u00b0C), found against a reference thermometer.`;
+  return `${spots} ${takes} (now ${temperatures.offset.value} \u00b0C), found against a reference thermometer.`;
 }
 
-/** **A text with the offset's member name breakable at its dots and underscores**: a `<code>` with
- *  a `<wbr>` after each, so that a phone breaks the 37 letters there rather than anywhere, and a
- *  copy of the name is still the name. The rest stays text. */
+/** **A text with each offset's member name breakable at its dots and underscores**: a `<code>`
+ *  with a `<wbr>` after each, so that a phone breaks each long name there rather than anywhere,
+ *  and a copy of the name is still the name. The rest stays text. */
 function withMemberBreaks(text) {
   const nodes = [];
-  const pieces = text.split(OFFSET_MEMBER);
+  // `split` with a regular expression that has a capturing group keeps each match among the
+  // pieces: text, a member's name, text, and so on. The names hold only letters, digits, `_` and
+  // `.`, and each `.` is escaped so that it matches a dot alone.
+  const names = [...OFFSET_MEMBERS.values()].map((name) => name.replace(/\./g, "\\."));
+  const pieces = text.split(new RegExp(`(${names.join("|")})`));
   pieces.forEach((piece, index) => {
-    if (index > 0) {
+    // The odd places hold the names matched.
+    if (index % 2 === 1) {
       const code = make("code", "", "");
       // Each dot and underscore kept at the end of its piece: "calibration.", "room_", ... "c".
-      for (const part of OFFSET_MEMBER.replace(/([._])/g, "$1\n").split("\n")) {
+      for (const part of piece.replace(/([._])/g, "$1\n").split("\n")) {
         code.append(part, document.createElement("wbr"));
       }
       nodes.push(code);
-    }
-    if (piece !== "") {
+    } else if (piece !== "") {
       nodes.push(piece);
     }
   });
@@ -1193,6 +1236,10 @@ function drawSensors(items, laterMs, stale) {
     const reading = temperatures[name];
     element(id).textContent = reading === null ? "-" : `${reading.value} \u00b0C`;
     element(`${id}-age`).textContent = reading === null ? "" : `${reading.age} old`;
+  }
+  // The room's says which part it came from.
+  if (temperatures.room !== null) {
+    element("sensors-room-age").textContent = `${ROOM_PARTS.get(temperatures.from)}, ${temperatures.room.age} old`;
   }
   element("sensors-room-note").replaceChildren(...withMemberBreaks(roomNote(temperatures)));
   const rows = items.map((item) => {

@@ -99,8 +99,8 @@ motor down to the start.
 card, refuses (`refused`) while `supply::resume_refusal` says the supply holds steadily no voltage,
 or one more than 10 % from the one config.json kept (`supply::kept_voltage_mv`: its
 `supply.voltage_mv`, or an older file's `setting_v` × 1000), and while `members::resume_refusal`
-says the buses, offsets, axes or room's temperature offset the board records with differ from those
-its config.json says it ran with (each a `members::InUse`: the firmware's recorder.rs, tower.rs and
+says the buses, offsets, axes or room sensors' temperature offsets the board records with differ
+from those its config.json says it ran with (each a `members::InUse`: the firmware's recorder.rs, tower.rs and
 readings.rs give the ones in use, and config.rs reads the experiment's by the board's own rule,
 fallbacks and all -- `members::FIXED_BUSES`, 0 dB, `axes::FIXED_AXES`, 0 °C), and begins a
 `Sequence` with `resume` (its `progress`), its `stops`, its `weighed_mass_g`, that voltage and its
@@ -219,8 +219,8 @@ columns in its order: `time_us: i64`; `cpu_percent: Option<f32>`, printed to 0.1
 |---|---|---|
 | `SpeedSample` | `time_us`, `rpm: f32`, `weight: u32` | the speed the rules use: a record's electrical RPM ÷ `pole_pairs` weighted by its good replies, or the plant's in a dry run |
 | `SoundBlock` | `position`, `time_us`, `level_db: f32` | a microphone's 50 ms A-weighted level, before its offset, for the sound rule |
-| `RoomRead` | `time_us`, `pressure_pa`, `temperature_c`, `humidity_percent`, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c` (each `Option<f32>`) | a once-a-second read of the room's air, the room's temperature and humidity the SHT45's made the room's with the offset, each part's own beside them, before any offset |
-| `Aht20Read` | `time_us`, `temperature_c`, `humidity_percent` (`f32`) | one AHT20 measurement in a run, every 2 s, with the moment it was read: its own reading, never the room's |
+| `RoomRead` | `time_us`, `pressure_pa`, `temperature_c`, `humidity_percent`, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c`, `sht45_room_temperature_c`, `sht45_room_humidity_percent`, `bmp280_room_temperature_c` (each `Option<f32>`) | a once-a-second read of the room's air: the room's temperature the SHT45's made the room's with its offset, else the BMP280's with its own, the humidity the SHT45's alone; each part's own beside them, before any offset, and each made the room's with its own offset |
+| `Aht20Read` | `time_us`, `temperature_c`, `humidity_percent`, `room_temperature_c`, `room_humidity_percent` (`f32`) | one AHT20 measurement in a run, every 2 s, with the moment it was read: its own reading and the same made the room's with its offset, never the room's |
 | `SoundLevel` | `position`, `level_db: Option<f32>` (`None`: zeros, a silent microphone), `dropped_frames: u32` | one microphone's recording of a window, before its offset |
 | `VibrationSummary` | `x_mg`, `y_mg`, `z_mg`, `rate_hz` (`f64`), `lost: u32` | the vibration recording's per-axis RMS less the mean, its rate, the samples lost |
 | `RecordingsBack` | `sound: Vec<SoundLevel>`, `vibration: Option<VibrationSummary>`; `Default` | a window's recordings once all are in; a position missing was given up on |
@@ -251,7 +251,7 @@ microphones at offset 0, the charger's 3,000 mA); `calibrated()`, `telemetry_per
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `Means` | `samples: u32`, then each `Option<f64>` in points.csv's order: `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba`, `wake_pa`, `wake_deviation_pa`, `vibration_x_mg`, `vibration_y_mg`, `vibration_z_mg`, `vibration_rate_hz`, `vibration_lost: Option<u32>`, `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, `esc_temperature_c`, then, after the watch's columns, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c`, `aht20_temperature_c`, `aht20_humidity_percent`; `Default` | a window's means |
+| `Means` | `samples: u32`, then each `Option<f64>` in points.csv's order: `thrust_g`, `cell_mean`, `cell_deviation`, `rpm`, `supply_v`, `current_a`, `power_w`, `power_less_idle_w`, `sound_top_dba`, `sound_plane_dba`, `sound_bottom_dba`, `wake_pa`, `wake_deviation_pa`, `vibration_x_mg`, `vibration_y_mg`, `vibration_z_mg`, `vibration_rate_hz`, `vibration_lost: Option<u32>`, `room_pressure_pa`, `room_temperature_c`, `room_humidity_percent`, `esc_temperature_c`, then, after the watch's columns, `sht45_temperature_c`, `sht45_humidity_percent`, `bmp280_temperature_c`, `aht20_temperature_c`, `aht20_humidity_percent`, then each made the room's, `sht45_room_temperature_c`, `sht45_room_humidity_percent`, `bmp280_room_temperature_c`, `aht20_room_temperature_c`, `aht20_room_humidity_percent`; `Default` | a window's means |
 | `RoomNoise` | `position`, `before_dba`, `after_dba`, `floor_dba`, `change_db` (`f64`), `changed: bool` | one microphone's room over a run: its level in each silence less its offset, the floor their energy mean, after less before, and more than 3 dB apart |
 | `ZeroReading` | `cell_mean`, `current_a`, `wake_pa` (`Option<f64>`); `from_means(&Means)` | the last zero, which later windows are reckoned from as their rows are written, the silence after's from the zero after |
 | `Excursions` | `thrust`, `power`, `sound`, `speed` (`Option<f32>`) | each rule's largest excursion at a point, signed, as a share of its band: 1.0 is the edge |
@@ -620,14 +620,16 @@ caught by a second attempt, handed over at 204, held at 252 until its 28 revolut
 | `fn sound_levels(&Means) -> [Option<f64>; 3]` | a window's three levels, less their offsets, in `Position::ALL`'s order |
 | `fn room_noise(before: &[Option<f64>; 3], after: &[Option<f64>; 3], positions: &[Position]) -> Vec<RoomNoise>` | the room over a run: one `RoomNoise` for each of `positions` recorded in both silences, in `Position::ALL`'s order, changed when more than `ROOM_CHANGE_DB` apart |
 | `fn six_significant_digits(f64) -> String` | how a mean is printed, plain decimal notation |
-| `WindowSums::new(Window, &RunParameters)`, `add_record(&Telemetry)`, `add_speed(&SpeedSample)`, `add_room(&RoomRead)`, `add_aht20(&Aht20Read)`, `add_recordings(&RecordingsBack)`, `complete() -> bool`, `flags() -> Flags`, `means(Option<&ZeroReading>) -> Means` | a window's sums; speed only through `add_speed`, so a dry run's is the plant's; a room read and an AHT20 measurement count when taken inside the window, each part's own summed alone |
+| `WindowSums::new(Window, &RunParameters)`, `add_record(&Telemetry)`, `add_speed(&SpeedSample)`, `add_room(&RoomRead)`, `add_aht20(&Aht20Read)`, `add_recordings(&RecordingsBack)`, `complete() -> bool`, `flags() -> Flags`, `means(Option<&ZeroReading>) -> Means` | a window's sums; speed only through `add_speed`, so a dry run's is the plant's; a room read and an AHT20 measurement count when taken inside the window, each part's own and each made the room's summed alone |
 
 Tests: each window rule at its edge (100 ms, 68 ms, one period); the means against values worked by
 hand; six significant digits; thrust from the last zero; `zero_drift` at 0.1 g; the energy mean,
 40 and 43 dB giving 41.754 dB; the room of two silences, 65 to 69 dB a floor of 67.445 dB and a
 change, exactly 3 dB none and 3.001 dB one either way, a position not recorded left out; the
-silence after's wake as read; each room sensor's own reading summed alone, a silent SHT45's or
-BMP280's columns empty and the other's filled.
+silence after's wake as read; each room sensor's own reading and each made the room's summed alone,
+a silent SHT45's or BMP280's columns empty and the other's filled, the room's temperature the
+BMP280's made the room's while the SHT45 is silent; a window across the SHT45's loss mixing that
+window's room alone, its own columns holding the SHT45's reads.
 
 ## C, the run
 
@@ -714,7 +716,7 @@ The column orders are part of the interface.
 | Item | Meaning |
 |---|---|
 | `Telemetry::KEYS: [&str; 22]`, `line()`, `csv_header()`, `csv_row()` | the line, the header (the keys), the row (`-` empty) |
-| `PointsRow::COLUMNS: [&str; 41]`, `csv_header()`, `csv_row()` | points.csv; `attempt` after `sweep`; flags `;`; the means to six significant digits, the cell's mean count to 0.1 count; each room sensor's own reading last, after the watch's, to 0.01 |
+| `PointsRow::COLUMNS: [&str; 46]`, `csv_header()`, `csv_row()` | points.csv; `attempt` after `sweep`; flags `;`; the means to six significant digits, the cell's mean count to 0.1 count; each room sensor's own reading after the watch's, then each made the room's last, to 0.01 |
 | `IndexRow::COLUMNS: [&str; 10]` (`file`, `sweep`, `attempt`, `leg`, `point`, `microphone`, `target_rpm`, `rpm`, `start_us`, `end_us`), `csv_header()`, `csv_row()` | index.csv |
 | `DwellLine::from_row(&PointsRow) -> Option<DwellLine>`, `line()` | the `dwell` line |
 | `EventsRow::COLUMNS: [&str; 4]`, `csv_header()`, `csv_row()`, `from_command(time_us, client, line)`, `from_board_line(emitted_us, client: Option<&str>, line)`, `boot(time_us, line)` | events.csv, which line becomes which row |
@@ -747,7 +749,8 @@ not finite as none; a header's line its header and line end, in one block of exa
 Tests: `sweep2_down_07_plane.wav`, `silence_bottom.wav`, `silence_after_bottom.wav`, the id from a
 local time and a name, and an id's shape, a path or a name too long refused; a retry's names with
 `_retry<k>`; README.txt, with the silence after's names
-and its place in the dating rule; CSV quoting; `redact`; cutting back to the last LF; every moment
+and its place in the dating rule, and each room sensor's own columns and each made the room's, the
+room's temperature the BMP280's while the SHT45 gave nothing; CSV quoting; `redact`; cutting back to the last LF; every moment
 `iso_8601` writes read back, at eight offsets from 1999 to 2103, and the texts it could not have
 written refused.
 
@@ -769,17 +772,19 @@ and `is_word`.
 | `fn member`, `position`, `upsert`, `object_member` | members by name |
 | `fn render(&[(String, Json)]) -> String`, `compact(&Json) -> String`, `quoted(&str) -> String` | writing |
 | `struct Supply { voltage_mv, setting_v, start_mv, end_mv: Option<u32> }` | the experiment's voltage in whole mV (an older file without it reads as none), its label, and the supply at the start and the end |
-| `struct Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors: Vec<String> }` | the sensors found at Start |
+| `struct Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors: Vec<String>, room_temperature_from: Option<String> }` | the sensors found at Start, and the part the room's temperature at Start came from, `SHT45` or `BMP280` |
+| `TYPED: &str = "typed"` | `room_temperature_from` for a temperature typed at setup, which stands in only without either part |
 | `struct Resumption { time_us: i64, sweep: u32, attempt: u32, stops: u32, clock: Option<Clock> }` | one Retry by id: the new boot's moment, where the resumed run began as `Sequence::resumes_at` answers it -- (0, 0) for the silence, (sweeps + 1, 0) for the silence after, (sweeps + 1, 1) when nothing was left to run -- the stops recorded before it, the new boot's clock; a row belongs to the last resumption at or before its sweep and attempt, the silence counting as sweep 0, attempt 0, and the silence after as the sweep after the last, attempt 0; a stop to the boot its place in `stops` says |
 | `struct ExperimentMembers { id, setup, state: ConfigState, firmware, room_temperature_c, started, finished, clock: Option<Clock>, resumptions: Vec<Resumption>, supply, weighed_mass_g: Option<f64>, strength_limit_rpm, speed_cap_rpm, stops: Vec<StopRecord>, progress, sensors, microphones: Vec<Position>, room_noise: RoomNoiseRecord }` | an experiment's own members |
-| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; five members a file written before them lacks read as it was: `direction` as `normal`, `supply.voltage_mv` as none, `sweep.top_turn_zero` as yes, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
+| `fn experiment_members(&ExperimentMembers) -> Vec<(String, Json)>`, `read_experiment(&[(String, Json)]) -> Result<ExperimentMembers, String>` | written, and read back for Retry by id, `copy_points` and `experiment list`; `room_temperature_from` right after `room_temperature_c`, the sensor's name for a measured one, `TYPED` for a typed one, null with neither; `room_noise` written last, the silences' levels to 0.001 dB and the listen's to 0.1 dB; six members a file written before them lacks read as it was: `direction` as `normal`, `room_temperature_from` as none, `supply.voltage_mv` as none, `sweep.top_turn_zero` as yes, `progress.silence_after_kept` as not kept, `room_noise` (or any of its five) as nothing known |
 
 Tests: order kept, numbers kept as written, unknown members kept; the experiment's members written
 and read back, `resumptions`, `progress` and `room_noise` among them, a refused speed's stop as
 `speed_refused`; the supply's member, `voltage_mv` first, near no setting with a `null` label, an
 older file without it read as none and its setting standing in, one not a whole number named; an
 older file without `silence_after_kept` or `room_noise`; the levels kept to a thousandth; a wrong
-`silence_after_kept` or `room_noise` named.
+`silence_after_kept` or `room_noise` named; the room's temperature's part written beside it, the
+SHT45, the BMP280, `typed` and null, read back and written again as it was, a file without it none.
 
 ### src/members.rs (protocol.md, "config.json"; "Commands", `config`)
 
@@ -794,14 +799,14 @@ offset, which Retry by id compares, as an experiment ran with them, with those i
 | `CLEAR: &str = "-"` | the text that clears any member, and a line's value for none |
 | `enum Takes { Whole { lowest, highest: u32 }, Number { lowest, highest: f64 }, AnyNumber, Date, YesNo, Text { longest: usize }, Word { longest: usize }, Axes, List { most: usize, lowest, highest: f64 } }`; `kind(self) -> &'static str`, `range(self) -> String` | what a member takes; its kind as the `item member` line names it, `whole`, `number` (any number too), `date`, `yes_no`, `text`, `word`, `axes` or `list`; its range as one word, `500-10000`, `YYYY-MM-DD`, `yes\|no`, a text's or a word's most characters, or `-` |
 | `struct Member { name: &'static str, takes: Takes, help: &'static str }` | a member: its dotted name, what it takes, and the words behind the page's "?", printable ASCII without `=` |
-| `MEMBERS: [Member; 31]` | every member, in the board's order: `charger_current_ma.5`, `charger_current_ma.9`, `charger_current_ma.12`, `charger_current_ma.15`, `charger_current_ma.20`; `microphone_buses.top`, `microphone_buses.plane`, `microphone_buses.bottom`; `calibration.date`, `calibration.known_mass_g`, `calibration.averages_counts.empty`, `calibration.averages_counts.assembly`, `calibration.averages_counts.pan`, `calibration.averages_counts.weight`, `calibration.room_pressure_offset_pa`, `calibration.room_temperature_offset_c`, `calibration.microphone_offsets_db.top`, `calibration.microphone_offsets_db.plane`, `calibration.microphone_offsets_db.bottom`; `motor.resistance_ohm`, `motor.runs_at_5_v`, `motor.lowest_steady_rpm`, `motor.pole_pairs_check`; `esc.firmware`, `esc.settings`; `stand.wake_radius_mm`, `stand.wake_height_mm`, `stand.vibration_axes`, `stand.modes_hz`, `stand.modes_date`; `parameters.kv_source` |
+| `MEMBERS: [Member; 33]` | every member, in the board's order: `charger_current_ma.5`, `charger_current_ma.9`, `charger_current_ma.12`, `charger_current_ma.15`, `charger_current_ma.20`; `microphone_buses.top`, `microphone_buses.plane`, `microphone_buses.bottom`; `calibration.date`, `calibration.known_mass_g`, `calibration.averages_counts.empty`, `calibration.averages_counts.assembly`, `calibration.averages_counts.pan`, `calibration.averages_counts.weight`, `calibration.room_pressure_offset_pa`, `calibration.room_temperature_offset_c`, `calibration.bmp280_temperature_offset_c`, `calibration.aht20_temperature_offset_c`, `calibration.microphone_offsets_db.top`, `calibration.microphone_offsets_db.plane`, `calibration.microphone_offsets_db.bottom`; `motor.resistance_ohm`, `motor.runs_at_5_v`, `motor.lowest_steady_rpm`, `motor.pole_pairs_check`; `esc.firmware`, `esc.settings`; `stand.wake_radius_mm`, `stand.wake_height_mm`, `stand.vibration_axes`, `stand.modes_hz`, `stand.modes_date`; `parameters.kv_source` |
 | `enum Value { Null, Number(String), Text(String), List(Vec<String>) }`; `line(&self) -> String` | a value as config.json keeps it, which config.rs's writer renders: `null`; a number's text as typed, in JSON's form; a text; a list of numbers' texts; and the value as a line shows it, `line_value`'s |
 | `fn member(&str) -> Option<&'static Member>` | a member by its dotted name |
 | `fn check(name: &str, text: &str) -> Result<Value, String>` | `config set`'s check: the text trimmed, `-` clearing the member, else the member's form and range -- a number put into JSON's form (no `+`, no leading zero but the one before a point, `0.5` for `.5`, `5` for `5.`), a date the calendar has, the axes a right-handed set by axes.rs's rule (`Axes::read`), kept as `Axes::text` writes them, a text printable ASCII without `"` or `\` -- or the refusal's words, which give the form and the range, for its `bad_argument` |
 | `fn microphone_buses([Option<&str>; 3]) -> Result<[u8; 3], String>` | the three buses as the board takes them, from the values the file holds in `Position::ALL`'s order: each set, 0 to 2, all different; else why not, for the `config` warning that the board then records on its fixed buses |
 | `FIXED_BUSES: [usize; 3] = [1, 0, 2]` | the fixed buses, in `Position::ALL`'s order, as pinmap.md wires the sockets and config.json's defaults name them: the buses the board records on until config.json's `microphone_buses` is read, and whenever it cannot be taken |
-| `struct InUse { buses: [usize; 3], offsets_db: [f32; 3], axes: String, room_temperature_offset_c: f32 }` | the four members the board reads itself as it records with them, after its fallbacks: each position's bus and offset in `Position::ALL`'s order, the axes in the form `check` keeps, `-x,y,-z`, and the room's temperature less the SHT45's, 0 °C where none can be taken |
-| `fn resume_refusal(ran_with: &InUse, in_use: &InUse) -> Option<String>` | Retry by id's refusal while the board records with other buses, offsets, axes or room's temperature offset than the experiment's config.json says it ran with: each one that differs named with both values, the buses first, then each offset by position, then the axes, then the room's temperature offset, and what to do; none when all four agree, an offset compared exactly |
+| `struct InUse { buses: [usize; 3], offsets_db: [f32; 3], axes: String, room_temperature_offset_c: f32, bmp280_temperature_offset_c: f32, aht20_temperature_offset_c: f32 }` | the six members the board reads itself as it records with them, after its fallbacks: each position's bus and offset in `Position::ALL`'s order, the axes in the form `check` keeps, `-x,y,-z`, and the room's temperature less each room sensor's own, the SHT45's, the BMP280's and the AHT20's, 0 °C where none can be taken, as a folder from before the last two reads them |
+| `fn resume_refusal(ran_with: &InUse, in_use: &InUse) -> Option<String>` | Retry by id's refusal while the board records with other buses, offsets, axes or room sensors' temperature offsets than the experiment's config.json says it ran with: each one that differs named with both values, the buses first, then each offset by position, then the axes, then the SHT45's, the BMP280's and the AHT20's temperature offsets, and what to do; none when all six agree, an offset compared exactly |
 | `fn line_value(&str) -> String` | a value as a line carries it: one word, each space as `%20` and each `%` as `%25`, a character outside printable ASCII as `?`, an empty text `-` |
 
 Tests: the table's names, once each, and its help, printable ASCII without `=`; every row's name,
@@ -812,13 +817,17 @@ clearing every kind; numbers kept as typed, in JSON's form; each refusal's words
 mirror; dates the calendar has, 2026-02-30 refused, the leap years; a text's characters and length;
 a list of one to eight numbers; an unknown name refused with the table's first names; the buses all
 different; the fixed buses pinmap.md's, and three the rule takes; Retry by id refused with other
-buses, offsets, axes or room's temperature offset, each named, and taken with the same; a value as
-a line carries it.
+buses, offsets, axes or room sensors' temperature offsets, each named, and taken with the same; the
+three temperature offsets one rule, -3, " -2.5 " and 0.01 taken, 12, -10.5, a word and `true`
+refused with the same words, each help naming its part; a value as a line carries it.
 
 ### src/air.rs (protocol.md, "config.json", the `calibration` row; "Commands", `sensor`)
 
-The room's air from the SHT45's, which stands among the electronics: its temperature plus
-config.json's `calibration.room_temperature_offset_c`, and its relative humidity moved to that
+The room's air from the room sensors' own readings, all three among the electronics: a part's
+temperature plus its own offset from config.json -- `calibration.room_temperature_offset_c` the
+SHT45's, `calibration.bmp280_temperature_offset_c`, `calibration.aht20_temperature_offset_c` -- and
+the room's temperature the SHT45's so made while it answers, else the BMP280's. The SHT45's
+temperature plus `calibration.room_temperature_offset_c`, and its relative humidity moved to that
 temperature -- the vapour pressure at the sensor over the saturation pressure at the room's
 temperature, by the Magnus formula over water (WMO-No. 8, Annex 4.B), held to 100 %. The firmware's
 sensors.rs makes every SHT45 reading the room's with it, and keeps the SHT45's own beside it.
@@ -830,13 +839,17 @@ sensors.rs makes every SHT45 reading the room's with it, and keeps the SHT45's o
 | `fn saturation_pressure_hpa(f64) -> f64` | e_s(t) = 6.112 hPa × exp(17.62 t ÷ (243.12 °C + t)) |
 | `fn room_temperature_c(sensor_c: f32, offset_c: f32) -> f32` | the SHT45's temperature plus the offset |
 | `fn room_humidity_percent(sensor_percent: f32, sensor_c: f32, room_c: f32) -> f32` | the SHT45's relative humidity at the room's temperature, sensor × e_s(sensor_c) ÷ e_s(room_c), held to 0 to 100 %; the sensor's own when the ratio is not a number |
-| `struct RoomAir { temperature_c: f32, humidity_percent: f32 }`; `fn room_air(sensor_c: f32, sensor_percent: f32, offset_c: f32) -> RoomAir` | one SHT45 reading made the room's |
+| `struct RoomAir { temperature_c: f32, humidity_percent: f32 }`; `fn room_air(sensor_c: f32, sensor_percent: f32, offset_c: f32) -> RoomAir` | one SHT45 or AHT20 reading made the room's |
+| `enum RoomSensor { Sht45, Bmp280 }`; `word(self) -> &'static str` (`sht45`, `bmp280`, as `sensor` names them), `name(self) -> &'static str` (`SHT45`, `BMP280`, as config.json's `room_sensors` names them) | the part the room's temperature comes from |
+| `struct RoomTemperature { temperature_c: f32, from: RoomSensor }`; `fn room_temperature(sht45_c: Option<f32>, bmp280_c: Option<f32>) -> Option<RoomTemperature>` | the room's temperature from the two parts' made the room's: the SHT45's whenever it has one, the BMP280's only without it, none without either |
 
 Tests: the constants and the pressures a table gives, 6.112 hPa at 0 °C exactly, rising with the
 temperature; the bench's evening, 28.06 °C and 41.2 % with -3 °C, as 25.06 °C and 49.16 %, the
 vapour pressure the same at the sensor and in the room; an offset of 0 giving back the SHT45's two
 values exactly; a warmer room drier, a cooler one damper, held to 100 %, 0 % staying 0 %; a ratio
-that is not a number leaving the sensor's humidity; the signatures.
+that is not a number leaving the sensor's humidity; the room's temperature the SHT45's whenever it
+has one, the BMP280's only without it, none without either, each part's word and name; the AHT20's
+and the BMP280's made the room's by the same rule, a hundredth of a degree kept; the signatures.
 
 ### src/axes.rs (protocol.md, "config.json", "Vibration")
 

@@ -1,13 +1,17 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The room's air from the SHT45's** (protocol.md, "config.json", the `calibration` row): the
-//! Magnus formula against its own constants and the values every table gives, the room's
-//! temperature the SHT45's plus the offset, its humidity moved to that temperature -- the bench's
-//! own evening worked through, 28.06 °C and 41.2 % with -3 °C -- an offset of 0 giving back the
-//! SHT45's two values exactly, a warmer room drier, a cooler one held to 100 %, and the module's
+//! **The room's air from the parts' own readings** (protocol.md, "config.json", the `calibration`
+//! row): the Magnus formula against its own constants and the values every table gives, a part's
+//! temperature made the room's with its offset, its humidity moved to that temperature -- the
+//! bench's own evening worked through, 28.06 °C and 41.2 % with -3 °C -- an offset of 0 giving back
+//! the part's two values exactly, a warmer room drier, a cooler one held to 100 %, the room's
+//! temperature the SHT45's while it has one and the BMP280's only without it, and the module's
 //! interface held still.
 
-use experiment::air::{self, RoomAir, MAGNUS_BETA, MAGNUS_HPA, MAGNUS_LAMBDA_C, SATURATED_PERCENT};
+use experiment::air::{
+    self, RoomAir, RoomSensor, RoomTemperature, MAGNUS_BETA, MAGNUS_HPA, MAGNUS_LAMBDA_C,
+    SATURATED_PERCENT,
+};
 
 /// Within `within` of `expected`, with the values in the message.
 fn near(actual: f64, expected: f64, within: f64) {
@@ -111,6 +115,66 @@ fn a_temperature_past_the_formula_leaves_the_sensors_humidity() {
     assert_eq!(air::room_humidity_percent(40.0, f32::NAN, 20.0), 40.0);
 }
 
+/// **The room's temperature, and the part it came from**: the SHT45's made the room's whenever it
+/// has one, whatever the BMP280's; the BMP280's only without it; none without either. The bench's
+/// three: the SHT45 at 28.06 °C, the BMP280 at 27.71 °C, each with -3 °C.
+#[test]
+fn the_rooms_temperature_is_the_sht45s_else_the_bmp280s() {
+    let sht45 = air::room_temperature_c(28.06, -3.0);
+    let bmp280 = air::room_temperature_c(27.71, -3.0);
+    assert_eq!(
+        air::room_temperature(Some(sht45), Some(bmp280)),
+        Some(RoomTemperature {
+            temperature_c: sht45,
+            from: RoomSensor::Sht45
+        })
+    );
+    assert_eq!(
+        air::room_temperature(Some(sht45), None),
+        Some(RoomTemperature {
+            temperature_c: sht45,
+            from: RoomSensor::Sht45
+        })
+    );
+    assert_eq!(
+        air::room_temperature(None, Some(bmp280)),
+        Some(RoomTemperature {
+            temperature_c: bmp280,
+            from: RoomSensor::Bmp280
+        })
+    );
+    assert_eq!(air::room_temperature(None, None), None);
+    // Each part named as `sensor` and `get` name it, and as config.json's `room_sensors` does.
+    assert_eq!(RoomSensor::Sht45.word(), "sht45");
+    assert_eq!(RoomSensor::Bmp280.word(), "bmp280");
+    assert_eq!(RoomSensor::Sht45.name(), "SHT45");
+    assert_eq!(RoomSensor::Bmp280.name(), "BMP280");
+}
+
+/// **One rule for every part**: the AHT20's reading made the room's as the SHT45's is, by its own
+/// offset -- the bench's AHT20 at 27.46 °C and 43.0 %, with no offset its own two values back, with
+/// -2.4 °C 25.06 °C and its humidity moved there -- and the BMP280's temperature by the same sum.
+#[test]
+fn every_part_is_made_the_rooms_by_one_rule() {
+    assert_eq!(
+        air::room_air(27.46, 43.0, 0.0),
+        RoomAir {
+            temperature_c: 27.46,
+            humidity_percent: 43.0
+        }
+    );
+    let aht20 = air::room_air(27.46, 43.0, -2.4);
+    near(aht20.temperature_c as f64, 25.06, 1e-5);
+    near(
+        aht20.humidity_percent as f64,
+        43.0 * air::saturation_pressure_hpa(27.46) / air::saturation_pressure_hpa(25.06),
+        0.002,
+    );
+    near(air::room_temperature_c(27.71, -3.0) as f64, 24.71, 1e-5);
+    // A hundredth of a degree, as a later calibration may set, is kept.
+    near(air::room_temperature_c(27.71, -2.65) as f64, 25.06, 1e-5);
+}
+
 /// **air.rs's interface, held still** (tests/types.rs says how).
 #[test]
 fn air_keeps_its_signatures() {
@@ -122,6 +186,14 @@ fn air_keeps_its_signatures() {
     let _: fn(f32, f32) -> f32 = air::room_temperature_c;
     let _: fn(f32, f32, f32) -> f32 = air::room_humidity_percent;
     let _: fn(f32, f32, f32) -> RoomAir = air::room_air;
+    let _: fn(Option<f32>, Option<f32>) -> Option<RoomTemperature> = air::room_temperature;
+    let _: fn(RoomSensor) -> &'static str = RoomSensor::word;
+    let _: fn(RoomSensor) -> &'static str = RoomSensor::name;
+    let room = RoomTemperature {
+        temperature_c: 25.0,
+        from: RoomSensor::Bmp280,
+    };
+    let _: (f32, RoomSensor) = (room.temperature_c, room.from);
     let room = RoomAir {
         temperature_c: 25.0,
         humidity_percent: 50.0,

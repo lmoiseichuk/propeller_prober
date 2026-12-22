@@ -281,7 +281,7 @@ from setup_host import is_wsl, open_command  # noqa: E402
 import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -600,10 +600,11 @@ EVENTS_COLUMNS = ("time_us", "client", "kind", "text")
 #: Each file's columns, required and allowed beside them: the crate's `attempt` after `sweep`
 #: (decision D3), which tells a retried sweep's rows from the stopped attempt's; and points.csv's
 #: room sensors' own readings, which firmware 0.4 appended and a folder from before it lacks
-#: ([`air.ROOM_SENSOR_COLUMNS`]).
+#: ([`air.ROOM_SENSOR_COLUMNS`]), and each made the room's, which firmware 0.5 appended after them
+#: ([`air.ROOM_CORRECTED_COLUMNS`]): an analyzer before 0.16 reports those five as unknown.
 CSV_COLUMNS = {
     "telemetry.csv": (TELEMETRY_KEYS, ()),
-    "points.csv": (POINTS_COLUMNS, ("attempt",) + air.ROOM_SENSOR_COLUMNS),
+    "points.csv": (POINTS_COLUMNS, ("attempt",) + air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS),
     "index.csv": (INDEX_COLUMNS, ("attempt",)),
     "events.csv": (EVENTS_COLUMNS, ()),
 }
@@ -1394,9 +1395,11 @@ class PointsRow:
         self.columns = [quantity for quantity in QUANTITIES if quantity in header]
         self.unchecked_columns = {name: read_number(row.get(name)) for name in UNCHECKED_COLUMNS if name in header}
         #: **Each room sensor's own reading over the window** as points.csv printed it, by column, those
-        #: the file has: none from a firmware before 0.4 ([`air.ROOM_SENSOR_COLUMNS`]). Kept, shown and
-        #: summed over the run, never checked, as no other file holds them.
-        self.room_sensor_columns = {name: read_number(row.get(name)) for name in air.ROOM_SENSOR_COLUMNS
+        #: the file has: none from a firmware before 0.4 ([`air.ROOM_SENSOR_COLUMNS`]), and each made
+        #: the room's by the board, none from a firmware before 0.5 ([`air.ROOM_CORRECTED_COLUMNS`]).
+        #: Kept, shown and summed over the run, never checked, as no other file holds them.
+        self.room_sensor_columns = {name: read_number(row.get(name))
+                                    for name in air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS
                                     if name in header}
         self.recomputed = {}
         self.derived = {}
@@ -3028,19 +3031,70 @@ def room_temperature_words(experiment):
     """**The report's fact on the room's temperature**, said only when the board corrected it:
     "the SHT45's plus -3 °C (config.json's calibration.room_temperature_offset_c): points.csv's
     room_temperature_c and room_humidity_percent are the room's, as the board corrected them"; None
-    for an offset of 0, or none."""
+    for an offset of 0, or none. **From firmware 0.5 on, the part that gave it** is read from the
+    windows ([`room_temperature_sources`]): the SHT45's as before where it gave every window's, the
+    BMP280's with its own offset where the SHT45 was silent throughout, both where it was silent in
+    some windows, and None where neither gave any; a folder without the parts made the room's reads
+    exactly as analyzer 0.15 read it."""
     offset_c = room_temperature_offset(experiment)
+    sources = room_temperature_sources(experiment)
+    sht45 = f"the SHT45's plus {offset_c:g} °C ({literal('calibration.room_temperature_offset_c')} in config.json)"
+    said = "points.csv's room temperature and humidity are the room's, as the board corrected them"
+    if sources is None:
+        # Before firmware 0.5: the SHT45's alone, said only with an offset, as before.
+        if offset_c == 0:
+            return None
+        return f"{sht45}: {said}"
+    sht45_windows = sources["SHT45"]
+    bmp280_windows = sources["BMP280"]
+    if bmp280_windows == 0:
+        # The SHT45's in every window that had one, or no window with one: as before, said only
+        # with an offset, and nothing where no part gave the room's temperature.
+        if offset_c == 0 or sht45_windows == 0:
+            return None
+        return f"{sht45}: {said}"
+    offset = temperature_offsets(experiment)["BMP280"]
+    bmp280 = "the BMP280's own, no offset set"
+    if offset:
+        bmp280 = f"the BMP280's plus {offset:g} °C ({literal('calibration.bmp280_temperature_offset_c')} in config.json)"
+    if sht45_windows == 0:
+        # The SHT45 silent in every window: the BMP280's throughout, and no humidity to name.
+        return (f"{bmp280}, the SHT45 silent throughout: points.csv's room temperature is the room's, as the board "
+                "corrected it")
     if offset_c == 0:
-        return None
-    return (f"the SHT45's plus {offset_c:g} °C ({literal('calibration.room_temperature_offset_c')} in config.json): "
-            "points.csv's room temperature and humidity are the room's, as the board corrected them")
+        sht45 = "the SHT45's own, no offset set"
+    windows = room_sensors_summary(experiment)["corrected"]["windows"]
+    return f"{sht45}, or in {bmp280_windows} of the {windows} windows, the SHT45 silent, {bmp280}: {said}"
+
+
+def temperature_offsets(experiment):
+    """**Each room sensor's temperature offset as config.json says the board used it**, by the
+    part's name, "SHT45", "BMP280" and "AHT20" ([`air.CORRECTED_SENSORS`]), each in °C, None for one
+    none set -- missing, `null`, which the board records for one it refused, or not a number. Read
+    by the board's rule, as [`room_temperature_offset`] reads the SHT45's: a number, or a text that
+    holds one, as a hand may write it and the board takes it (its config.rs). Named, never added:
+    the board added each before writing points.csv's columns made the room's."""
+    calibration = member_object(experiment.config, "calibration")
+    return {name: number(calibration.get(member)) for name, member, *_ in air.CORRECTED_SENSORS}
+
+
+def corrected_recorded(experiment):
+    """**Whether points.csv has each part made the room's**, as from firmware 0.5 on
+    ([`air.ROOM_CORRECTED_COLUMNS`]): a folder without them is read exactly as analyzer 0.15 read it."""
+    header = experiment.points_header or []
+    for name in air.ROOM_CORRECTED_COLUMNS:
+        if name in header:
+            return True
+    return False
 
 
 def room_sensors_summary(experiment):
     """**Each room sensor's own reading over the run, beside the room's** ([`air.room_sensors`]): every
     window points.csv gives one, its room's temperature and humidity and each part's own, with the
     offset the board applied ([`room_temperature_offset`]); `recorded` only when points.csv has the
-    parts' own columns, which a folder from a firmware before 0.4 lacks."""
+    parts' own columns, which a folder from a firmware before 0.4 lacks. **`corrected`**, each part
+    made the room's by the board beside the offset config.json names ([`air.corrected_sensors`]), only
+    when points.csv has those columns, from firmware 0.5 on; None otherwise, the rest as before."""
     header = experiment.points_header or []
     recorded = False
     for name in air.ROOM_SENSOR_COLUMNS:
@@ -3053,7 +3107,42 @@ def room_sensors_summary(experiment):
         window = {name: row.unchecked_columns.get(name) for name in air.ROOM_COLUMNS}
         window.update(row.room_sensor_columns)
         windows.append(window)
-    return air.room_sensors(windows, room_temperature_offset(experiment), recorded)
+    found = air.room_sensors(windows, room_temperature_offset(experiment), recorded)
+    found["corrected"] = None
+    if corrected_recorded(experiment):
+        found["corrected"] = air.corrected_sensors(windows, temperature_offsets(experiment))
+    return found
+
+
+def room_temperature_sources(experiment):
+    """**How many windows had the room's temperature from each part**, from firmware 0.5 on, by the
+    windows' own columns ([`air.room_temperature_from`]): {"SHT45": n, "BMP280": m}, a window with
+    neither in no count. None for a folder without the parts made the room's, from a firmware before
+    0.5, whose room's temperature was the SHT45's alone and is read as analyzer 0.15 read it."""
+    corrected = room_sensors_summary(experiment)["corrected"]
+    if corrected is None:
+        return None
+    return corrected["room_from"]
+
+
+def bmp280_room_windows(experiment):
+    """**How many windows had the room's temperature from the BMP280**, the SHT45 silent in them
+    ([`room_temperature_sources`]): 0 for a folder without the parts made the room's, from a
+    firmware before 0.5, whose room's temperature was the SHT45's alone."""
+    sources = room_temperature_sources(experiment)
+    if sources is None:
+        return 0
+    return sources["BMP280"]
+
+
+def typed_temperature_from(experiment):
+    """**config.json's `room_temperature_from`**, the part its `room_temperature_c` came from at
+    Start, as firmware 0.5 writes it: "SHT45", "BMP280" or "typed"; None for a file without it, or
+    with anything but a text there."""
+    value = experiment.config.get("room_temperature_from")
+    if isinstance(value, str):
+        return value
+    return None
 
 
 def zero_step_g(before, after, counts_per_gram):
@@ -8964,7 +9053,11 @@ def experiment_summary(experiment, outcome, present_ids):
     summary.update(health.summary_columns(outcome.get("health")))
     # Each room sensor's own reading beside the room's, after them, appended in turn: the mean and
     # the range of its windows' means, and the offset in use.
-    summary.update(air.sensor_summary_columns(room_sensors_summary(experiment)))
+    sensors = room_sensors_summary(experiment)
+    summary.update(air.sensor_summary_columns(sensors))
+    # Each part made the room's by the board, last, appended in turn: empty for a folder from a
+    # firmware before 0.5.
+    summary.update(air.corrected_summary_columns(sensors["corrected"]))
     return summary
 
 
@@ -8998,9 +9091,9 @@ def points_table(analysis):
     # The room's air and the wake's loading after them (doc/analysis.md, "Thrust and efficiency"),
     # appended, so that every column before keeps its place.
     header += list(AIR_AND_WAKE_COLUMNS)
-    # Each room sensor's own reading last, as points.csv printed it, appended in turn: empty for a
-    # folder from a firmware before 0.4.
-    header += list(air.ROOM_SENSOR_COLUMNS)
+    # Each room sensor's own reading, as points.csv printed it, appended in turn: empty for a
+    # folder from a firmware before 0.4; then each made the room's, last: empty before 0.5.
+    header += list(air.ROOM_SENSOR_COLUMNS) + list(air.ROOM_CORRECTED_COLUMNS)
     rows = []
     for experiment, outcome in analysis.experiments:
         disagreeing = {}
@@ -9022,7 +9115,8 @@ def points_table(analysis):
             values += [row.derived.get("zero_line", ""), cell(row.segment + 1 if row.segment is not None else None),
                        row.placement, ";".join(disagreeing.get(row.number, []))]
             values += [cell(row.derived.get(name)) for name in AIR_AND_WAKE_COLUMNS]
-            values += [cell(row.room_sensor_columns.get(name)) for name in air.ROOM_SENSOR_COLUMNS]
+            values += [cell(row.room_sensor_columns.get(name))
+                       for name in air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS]
             rows.append(values)
     return header, rows
 
@@ -9663,7 +9757,8 @@ def analysis_document(analysis, summaries):
             # The board's own health over the run (tools/analyzer/health.py): its summary and flags;
             # the rows stay in health.csv.
             "health": health.document(outcome.get("health")),
-            # Each room sensor's own reading over the run, beside the room's and the offset in use:
+            # Each room sensor's own reading over the run, beside the room's and the offset in use,
+            # and from firmware 0.5 on each made the room's by the board, `corrected`, null before:
             # named apart from config.json's `room_sensors`, the parts found at Start.
             "room_sensor_readings": room_sensors_summary(experiment),
         })
@@ -11093,14 +11188,41 @@ AIR_REPLACEMENT_WORDS = {
     air.ASSUMED_TEMPERATURE_WORDS: (f"{air.ASSUMED_TEMPERATURE_C:g} °C (assumed)", "the SHT45's"),
     air.ASSUMED_HUMIDITY_WORDS: (f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity (assumed)", "the SHT45's")}
 
+#: **config.json's temperature in the report's words, by the part its `room_temperature_from`
+#: names** ([`typed_temperature_from`]), from firmware 0.5 on: where the temperature typed or read at
+#: Start came from. A file without it keeps [`AIR_REPLACEMENT_WORDS`]' own.
+TYPED_FROM_WORDS = {"typed": "typed at setup", "SHT45": "the SHT45's at Start", "BMP280": "the BMP280's at Start"}
 
-def air_words(summary, offset_c=0.0):
+
+def replacement_words(part, room_from=None, typed_from=None):
+    """**One replacement of the room's air in the report's words**, what took the input's place and
+    whose place it took ([`AIR_REPLACEMENT_WORDS`]), None for a part it does not know. From firmware
+    0.5 on, `room_from` given ([`room_temperature_sources`]), a temperature replaced took the place of
+    the SHT45's and the BMP280's, either of which could have given it, and config.json's temperature
+    names the part `typed_from` says it came from ([`TYPED_FROM_WORDS`]); a folder from before, its
+    `room_from` None, keeps the words as they were."""
+    words = AIR_REPLACEMENT_WORDS.get(part)
+    if words is None or room_from is None:
+        return words
+    what, instead = words
+    if part in (air.TYPED_TEMPERATURE_WORDS, air.ASSUMED_TEMPERATURE_WORDS):
+        instead = "the SHT45's and the BMP280's"
+    if part == air.TYPED_TEMPERATURE_WORDS and typed_from in TYPED_FROM_WORDS:
+        what = f"config.json's temperature ({TYPED_FROM_WORDS[typed_from]})"
+    return what, instead
+
+
+def air_words(summary, offset_c=0.0, room_from=None, typed_from=None):
     """**The room's air as the report's facts give it** ([`air_summary`]): the density by CIPM-2007
     over the run, the ranges it came from over the run's windows, and where each input came from;
     the BMP280's offset only where some window had its pressure; the room's temperature and
     humidity named as the SHT45's plus `offset_c`, config.json's
-    `calibration.room_temperature_offset_c`, where it is not 0 ([`room_temperature_offset`]); None
-    without a window."""
+    `calibration.room_temperature_offset_c`, where it is not 0 ([`room_temperature_offset`]). **From
+    firmware 0.5 on**, `room_from`, the windows by the part that gave the room's temperature
+    ([`room_temperature_sources`]): the BMP280's named in the windows it gave it, or throughout where
+    the SHT45 gave none; and `typed_from`, config.json's `room_temperature_from`, naming where its
+    temperature came from in a replacement ([`replacement_words`]). `room_from` None, a folder from
+    before, reads as analyzer 0.15 read it. None without a window."""
     if not summary["windows"] or summary["density_kg_m3_low"] is None:
         return None
     windows = summary["windows"]
@@ -11117,7 +11239,10 @@ def air_words(summary, offset_c=0.0):
     humidity_replaced = replaced.get(air.ASSUMED_HUMIDITY_WORDS, 0)
     if pressure_replaced == windows and temperature_replaced == windows and humidity_replaced == windows:
         # No sensor of the room answered in any window: the replacements alone, and no offset.
-        what = [AIR_REPLACEMENT_WORDS.get(part, (part, ""))[0] for part in replaced]
+        what = []
+        for part in replaced:
+            known = replacement_words(part, room_from, typed_from)
+            what.append(part if known is None else known[0])
         return f"{words}: no room sensor read, so {joined_words(what)} in every window"
     # The sensors read in some window at least, the BMP280's with its offset; then the replacements.
     read = []
@@ -11129,20 +11254,43 @@ def air_words(summary, offset_c=0.0):
         else:
             read.append(f"the BMP280's pressure plus its offset from a weather station, "
                         f"`calibration.room_pressure_offset_pa`, {offset:g} Pa,")
-    if (temperature_replaced < windows or humidity_replaced < windows) and offset_c == 0:
+    # From firmware 0.5 on, the windows each part gave the room's temperature in; before it, the
+    # SHT45's in every window that had one, its count unknown here and never needed.
+    sht45_windows = None
+    bmp280_windows = 0
+    if room_from is not None:
+        sht45_windows = room_from["SHT45"]
+        bmp280_windows = room_from["BMP280"]
+    if sht45_windows == 0 and bmp280_windows > 0:
+        # The SHT45 silent in every window: the room's temperature the BMP280's, and no humidity.
+        read.append("the room's temperature, the BMP280's made the room's, the SHT45 silent throughout")
+    elif (temperature_replaced < windows or humidity_replaced < windows) and offset_c == 0:
         read.append("the SHT45's temperature and humidity")
     elif temperature_replaced < windows or humidity_replaced < windows:
         read.append(f"the room's temperature and humidity, the SHT45's plus {offset_c:g} °C")
+    if sht45_windows and bmp280_windows > 0:
+        # Both: the SHT45's words above, the BMP280's windows after them.
+        read[-1] += f", {bmp280_windows_words(bmp280_windows, windows)}"
     text = f"{words}: from {' and '.join(read)}"
     parts = []
     for part, count in replaced.items():
-        what, instead = AIR_REPLACEMENT_WORDS.get(part, (part, "a sensor's"))
+        known = replacement_words(part, room_from, typed_from)
+        what, instead = (part, "a sensor's") if known is None else known
         where = "in every window" if count == windows else f"in {count} of the {windows} windows"
         parts.append(f"{what} in place of {instead} {where}")
     if parts:
         text += f", but {'; '.join(parts)}"
     # A pressure's clause ends in a dash or a comma, which nothing then follows.
     return text.rstrip(" -,")
+
+
+def bmp280_windows_words(bmp280_windows, windows):
+    """**The windows whose room's temperature was the BMP280's**, in the report's words, where the
+    SHT45 gave the others': "the temperature the BMP280's made the room's in 3 of the 14 windows,
+    where the SHT45 was silent". Only the windows the BMP280 gave are counted: a window in which
+    neither part gave one is a replacement, and said as one."""
+    return (f"the temperature the BMP280's made the room's in {bmp280_windows} of the {windows} windows, where the "
+            "SHT45 was silent")
 
 
 def wake_cell(value, bound, places=2):
@@ -11585,19 +11733,29 @@ def says_wake_cautions(experiment, outcome):
 ROOM_SENSORS_HEADER = ("Sensor", "Temperature (°C)", "Its range (°C)", "Above the room's (°C)", "Humidity (%)",
                        "Its range (%)", "At the room's temperature (%)", "Windows")
 
+#: **Where each room sensor stands, and its accuracy** (doc/pinmap.md, "The AHT20, the BMP280 and the
+#: SHT45"), each part's typical accuracy in its datasheet -- Sensirion's SHT4x, Aosong's AHT20, Bosch's
+#: BMP280 -- the words under both room sensors' tables begin with.
+SENSORS_WHERE = ("Each reads the air where it stands: the BMP280 and the AHT20 share one module under the "
+                 "display's stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm "
+                 "each differently, so the three differ and none is the room's. Each part's own accuracy adds a "
+                 "little, typically ±0.1 °C and ±1 % for the SHT45, ±0.3 °C and ±2 % for the AHT20, and ±0.5 °C "
+                 "at 25 °C for the BMP280, whose temperature is its die's, kept to compensate its pressure (their "
+                 "datasheets).")
 #: **Why the room's sensors read apart, and how to read the table**, the words after it: where each
-#: stands (doc/pinmap.md, "The AHT20, the BMP280 and the SHT45"), each part's typical accuracy in its
-#: datasheet -- Sensirion's SHT4x, Aosong's AHT20, Bosch's BMP280 -- and a relative humidity's
-#: temperature.
-ROOM_SENSORS_WHY = ("Each reads the air where it stands: the BMP280 and the AHT20 share one module under the "
-                    "display's stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm "
-                    "each differently, so the three differ and none is the room's. Each part's own accuracy adds a "
-                    "little, typically ±0.1 °C and ±1 % for the SHT45, ±0.3 °C and ±2 % for the AHT20, and ±0.5 °C "
-                    "at 25 °C for the BMP280, whose temperature is its die's, kept to compensate its pressure (their "
-                    "datasheets). A relative humidity belongs to its own part's temperature: the same air reads "
+#: stands and its accuracy, then a relative humidity's temperature, and the offset found again.
+ROOM_SENSORS_WHY = (f"{SENSORS_WHERE} A relative humidity belongs to its own part's temperature: the same air reads "
                     "higher where it is cooler, so the SHT45's and the AHT20's agree only once both are moved to one "
                     "temperature, as the last humidity column has them. A reference thermometer in the room set "
                     "against the SHT45's own gives the offset again (bring-up, \"The room's air\").")
+#: **The same words under the table of each part made the room's** ([`corrected_sensors_markdown`]):
+#: where each stands and its accuracy, then a humidity's temperature as the board moves each, and
+#: how each offset is found again.
+CORRECTED_WHY = (f"{SENSORS_WHERE} A relative humidity belongs to its own part's temperature: the board moves each "
+                 "part's to its own temperature made the room's, so the AHT20's agrees with the room's, the SHT45's, "
+                 "only where its offset brings its temperature to the room's. A reference thermometer in the room set "
+                 "against each part's own gives each offset again, three subtractions from one reading (bring-up, "
+                 "\"The room's air\").")
 
 
 def room_sensors_markdown(found):
@@ -11608,9 +11766,12 @@ def room_sensors_markdown(found):
     of its windows' means, how far each temperature stands above the room's, each humidity moved to
     the room's temperature, and the windows with a reading; the words name the offset in use and
     every row of dashes. "" for a folder whose points.csv has no part's own columns, a firmware's
-    before 0.4, or no window."""
+    before 0.4, or no window. **A folder with each part made the room's**, from firmware 0.5 on, has
+    their table instead ([`corrected_sensors_markdown`]); one without is read as before."""
     if not found["recorded"] or not found["windows"]:
         return ""
+    if found.get("corrected") is not None:
+        return corrected_sensors_markdown(found["corrected"])
     offset_c = found["offset_c"]
     # The humidity moved only where an offset moved the temperature: with none, the two are the same.
     if offset_c == 0:
@@ -11669,6 +11830,86 @@ def room_sensors_markdown(found):
     return "\n\n".join([words, table, ROOM_SENSORS_WHY])
 
 
+#: **The table of each part made the room's** ([`corrected_sensors_markdown`]): its own temperature,
+#: the offset config.json names, the two summed by the board and its range, that less the room's,
+#: then its humidity made the room's and that less the room's, and the windows with it.
+CORRECTED_HEADER = ("Sensor", "Its own (°C)", "Its offset (°C)", "Made the room's (°C)", "Its range (°C)",
+                    "Above the room's (°C)", "Humidity made the room's (%)", "Above the room's (%)", "Windows")
+
+
+def corrected_sensors_markdown(corrected):
+    """**Each room sensor made the room's by the board, beside the room's** (doc/analysis.md, "The
+    room's sensors"), for a folder from firmware 0.5 on ([`air.corrected_sensors`]): a paragraph, the
+    table and why the sensors differ ([`CORRECTED_WHY`]). Each number is a mean of points.csv's own
+    columns, as the board wrote them, beside the offset config.json names, "none set" for one it does
+    not: nothing is added here. The room's row says which part gave its temperature, window by
+    window, and how many; a part that gave nothing is named, its row dashes."""
+    windows = corrected["windows"]
+    room = corrected["room"]
+    room_from = corrected["room_from"]
+    rows = []
+    # The room's row first: its temperature and humidity, the experiments' own, with no offset or
+    # difference of its own.
+    room_row = ["Room, as the experiments take it", shown(None), shown(None)]
+    temperature = room["temperature"]
+    if temperature is None:
+        room_row += [shown(None), shown(None)]
+    else:
+        room_row += [shown(temperature["mean"], 2), span_words(temperature["low"], temperature["high"], 2, "").strip()]
+    room_row.append(shown(None))
+    room_row.append(shown(room["humidity"]["mean"], 2) if room["humidity"] is not None else shown(None))
+    room_row.append(shown(None))
+    room_row.append(str(room["temperature"]["windows"]) if room["temperature"] is not None else "0")
+    rows.append(room_row)
+    silent = []
+    for sensor in corrected["sensors"]:
+        made = sensor["room_temperature"]
+        if made is None:
+            silent.append(f"the {sensor['sensor']}")
+        offset = sensor["offset_c"]
+        row = [sensor["sensor"], shown(sensor["own_c"], 2), "none set" if offset is None else f"{offset:g}"]
+        if made is None:
+            row += [shown(None), shown(None)]
+        else:
+            row += [shown(made["mean"], 2), span_words(made["low"], made["high"], 2, "").strip()]
+        row.append(shown_delta(sensor["above_room_c"], 2) if sensor["above_room_c"] is not None else shown(None))
+        humidity = sensor["room_humidity"]
+        row.append(shown(humidity["mean"], 2) if humidity is not None else shown(None))
+        against = sensor["humidity_above_room_percent"]
+        row.append(shown_delta(against, 2) if against is not None else shown(None))
+        row.append(str(made["windows"]) if made is not None else "0")
+        rows.append(row)
+    words = ("Each room sensor's reading made the room's by the board over the run, beside the room's, which the "
+             "experiments take: its own plus the offset config.json says it used -- "
+             "`calibration.room_temperature_offset_c` the SHT45's, `calibration.bmp280_temperature_offset_c` the "
+             "BMP280's, `calibration.aht20_temperature_offset_c` the AHT20's -- each the mean, and the range, of its "
+             "windows' means in points.csv, as the board wrote them: nothing is added here. Above the room's, the "
+             "part's made the room's less the room's, the mean over the windows that have both and whose room's "
+             "temperature another part gave, the BMP280 never set against itself: near 0 where its offset agrees "
+             "with the room's part's, the SHT45's while it answers, and the part's own warmth where its offset is "
+             "still 0.")
+    # Which part gave the room's temperature, by the windows' own columns, each count said only
+    # where it is not 0.
+    sources = []
+    if room_from["SHT45"]:
+        sources.append(f"the SHT45's in {room_from['SHT45']}")
+    if room_from["BMP280"]:
+        sources.append(f"the BMP280's in {room_from['BMP280']}, where the SHT45 gave nothing")
+    window_words = "window" if windows == 1 else "windows"
+    if sources:
+        if corrected["room_none"]:
+            sources.append(f"none in {corrected['room_none']}, where neither gave one")
+        words += f" Of its {windows} {window_words}, the room's temperature was {joined_words(sources)}."
+    else:
+        # No part gave the room's temperature in any window: the table's Windows column counts them.
+        words += " Neither the SHT45 nor the BMP280 gave the room's temperature in any window."
+    if silent:
+        rows_words = "its row is" if len(silent) == 1 else "their rows are"
+        words += f" No reading at all from {joined_words(silent)}: {rows_words} dashes."
+    table = table_markdown("The room's sensors", list(CORRECTED_HEADER), rows, numeric=(1, 3, 5, 6, 7, 8))
+    return "\n\n".join([words, table, CORRECTED_WHY])
+
+
 def room_air_markdown(experiment):
     """**The room's air in each window** ([`window_air`]), a table, under the room's noise: the
     pressure with the BMP280's offset, the temperature, the humidity and the density by CIPM-2007,
@@ -11690,15 +11931,26 @@ def room_air_markdown(experiment):
     # the offset where one is set, which the words then say, as the room sensors' table above them
     # shows the SHT45's own apart.
     offset_c = room_temperature_offset(experiment)
-    if offset_c == 0:
+    # From firmware 0.5 on, the windows by the part that gave the room's temperature; None before.
+    sources = room_temperature_sources(experiment)
+    if sources is not None and sources["SHT45"] == 0 and sources["BMP280"] > 0:
+        # The SHT45 silent throughout: the BMP280's reads alone, its temperature the room's.
+        means_words = ("the means of the BMP280's reads inside it, its temperature made the room's as the SHT45 was "
+                       "silent throughout")
+    elif offset_c == 0:
         means_words = "the means of the BMP280's and the SHT45's reads inside it"
     else:
         means_words = (f"the means of the BMP280's reads and of the room's temperature and humidity, the SHT45's plus "
                        f"{offset_c:g} °C, inside it")
+    windows = len(rows)
+    if sources is not None and sources["SHT45"] > 0 and sources["BMP280"] > 0:
+        means_words += f", {bmp280_windows_words(sources['BMP280'], windows)}"
+    # The temperature's stand-in: the SHT45's, and from firmware 0.5 on the BMP280's too.
+    instead = "the SHT45's" if sources is None else "the SHT45's and the BMP280's"
     words = (f"Each window's air, {means_words}, the pressure with the "
              "BMP280's offset from a weather station (`calibration.room_pressure_offset_pa`), and the air's density "
              "from them by CIPM-2007 (Picard and others); an input that is missing is replaced alone, standard "
-             "pressure for the BMP280's, config.json's temperature for the SHT45's, and "
+             f"pressure for the BMP280's, config.json's temperature for {instead}, and "
              f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity, as the last column says.")
     parts = ["### The room's air"]
     sensors = room_sensors_markdown(room_sensors_summary(experiment))
@@ -11778,7 +12030,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     # room_noise; with neither, nothing is said of the room.
     facts.append(("Room's floor", floor_words(room)))
     # The air across the run: its density, and the pressure, temperature and humidity it came from.
-    facts.append(("Air", air_words(air_summary(experiment), room_temperature_offset(experiment))))
+    facts.append(("Air", air_words(air_summary(experiment), room_temperature_offset(experiment),
+                                   room_temperature_sources(experiment), typed_temperature_from(experiment))))
     listened = listen_before_start(experiment)
     if listened is not None:
         facts.append(("Listen before Start", listen_words(listened)))

@@ -21,7 +21,7 @@ index ([download](protocol.md#download)).
 | The wake's pressure | the SDP810 in the cage, its P+ barb's open end the mouth in the wake, P- tubed out to still air, read at least 50 times a second; the ring of the disc it samples, per diameter, in [stand.md](stand.md#the-holder-the-cell-and-the-support); at 50 mm the bare barb's opening reaches 0.89 R and a sleeve's rim 0.98 R, by the slipstream's edge, where the tip vortices pass | each telemetry line's mean in telemetry.csv; each window's mean and standard deviation in points.csv | the local loading ([below](#thrust-and-efficiency)) |
 | Sound | one WAV file per microphone and dwell, at the rate and depth of [the audio files](protocol.md#audio) | audio/; each window's A-weighted level | everything acoustic |
 | Vibration | the vibration sensor under the motor's seat, its three axes about 1,880 times a second ([the files](protocol.md#vibration)) | vibration/, a WAV file per dwell; each window's RMS per axis, measured rate and lost samples in points.csv | imbalance, the stand's modes ([below](#vibration)) |
-| The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second; the module's AHT20 beside the BMP280, every 2 s in a run | each window's means in points.csv, the room's and, from firmware 0.4, each part's own before any offset; the temperature at Start in config.json | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)); each part set beside the room's, to judge the SHT45's offset again ([below](#the-rooms-sensors)) |
+| The room's air | the BMP280 under the screen and the SHT45 in its slot beside the electronics, read once a second; the module's AHT20 beside the BMP280, every 2 s in a run | each window's means in points.csv, the room's and, from firmware 0.4, each part's own before any offset, and from firmware 0.5 each made the room's by the board with its own offset; the temperature at Start in config.json, and from 0.5 the part it came from | the air's density per dwell; the wake's pressure corrected ([below](#thrust-and-efficiency)); each part set beside the room's, to judge each part's offset again ([below](#the-rooms-sensors)) |
 | The silences; the zeros | sound and vibration with the motor still, before the sweeps and after them, and a `listen` before Start, if any; the cell, the wake's pressure and the idle current before, at the turn -- unless the sweep runs straight on, `top_turn_zero` no -- and after each sweep | audio/ and vibration/; points.csv; config.json's `room_noise` | the backgrounds, the room's floor and its change, the zero lines, the idle draw |
 | Events | commands, stops, warnings, notes | events.csv | what happened, and when |
 | The board's health | its one core's load, its internal RAM and PSRAM free and its chip's temperature, once a second ([the board's health](protocol.md#the-boards-health)) | health.csv, from firmware 0.2 on | whether the board itself had room through the run ([below](#the-boards-health)) |
@@ -713,7 +713,15 @@ neither the silence rows nor the member, the report says nothing about the room'
 temperature, before it writes points.csv ([protocol.md](protocol.md#configjson), the `calibration`
 row): the analyzer takes points.csv's `room_temperature_c` and `room_humidity_percent` as they are,
 never adds the offset again, and names it among the report's facts, "Room's temperature", and in
-analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file from before it.
+analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file from before it. From
+firmware 0.5 on, a read in which the SHT45 gave nothing has the BMP280's temperature plus
+`calibration.bmp280_temperature_offset_c` as the room's, and no humidity: the analyzer counts those
+windows by their own columns -- the room's temperature there, the SHT45's own empty -- names them in
+the "Room's temperature" and "Air" facts and in the window table's words, with the BMP280's offset,
+or says the SHT45 silent throughout where it gave no window's, and takes their temperature as
+measured, their humidity as missing. A window with neither part takes config.json's temperature, in
+place of the SHT45's and the BMP280's, named by the part config.json's `room_temperature_from` says
+it came from: the SHT45's or the BMP280's at Start, or typed at setup.
 
 ### The room's sensors
 
@@ -764,6 +772,49 @@ at Start: `recorded`, whether points.csv has the parts' columns, `windows`, `off
 `high`, `windows`, or null), `above_room_c` and `humidity_at_room_percent`. A folder from a firmware
 before 0.4 has none of the five columns: no problem is said and no table is drawn, its parts'
 columns are empty, and the room's own come from its room columns as ever.
+
+**From firmware 0.5 on, each part made the room's by the board.** points.csv ends with five more
+columns ([protocol.md](protocol.md#the-csv-files)), `sht45_room_temperature_c`,
+`sht45_room_humidity_percent`, `bmp280_room_temperature_c`, `aht20_room_temperature_c` and
+`aht20_room_humidity_percent`: each part's own plus its offset from config.json --
+`calibration.room_temperature_offset_c` the SHT45's, `calibration.bmp280_temperature_offset_c` and
+`calibration.aht20_temperature_offset_c` -- its humidity moved to that temperature, as the board
+worked them. **Such a folder needs analyzer 0.16 or later**: an earlier one takes the five columns
+for columns protocol.md does not give and reports the folder as a problem. The analyzer takes them
+as written and learns from config.json alone which offsets the board used: it never adds one.
+
+For such a folder the report's *The room's air* opens with their table instead: for each part, the
+mean of its own temperature, the offset config.json names, "none set" where it names none, the mean
+of its temperature made the room's and their range, how far that stands above the room's -- the
+mean over the windows that have both and whose room's temperature another part gave, so that the
+BMP280 is never set against its own reading, which would pull its difference to 0 and show it agreed
+where nothing was compared, and is a dash where the SHT45 gave no window's; near 0 where its offset
+agrees with the room's part's, the SHT45's 0 itself but in a window it was lost or came back in, and
+a part's own warmth where its offset is still 0 -- its humidity made the room's and how far that
+stands above the room's humidity, and the windows with it;
+the room's row first, with its temperature, range and humidity. The words above it say which part
+gave the room's temperature, from the windows' own columns: the SHT45's where it gave a reading in
+the window, the BMP280's where the room's temperature is there and the SHT45's own empty, and how
+many of each, a count of none left unsaid; a window in which the SHT45 was lost or came back counts
+as the SHT45's, its room's mean mixing the two parts' reads. The words under it say why the parts differ, and that one
+reference thermometer's reading gives all three offsets again.
+
+They come in the analyzer's points.csv, appended last after the parts' own, as points.csv printed
+them; in experiments.csv, appended after the room sensors' own, `bmp280_temperature_offset_c` and
+`aht20_temperature_offset_c` as the board used them, 0 where config.json names none, as
+`room_temperature_offset_c` has always been written -- the table and analysis.json say "none set"
+and null there -- each part's mean made the room's,
+`sht45_room_temperature_mean_c`, `bmp280_room_temperature_mean_c`, `aht20_room_temperature_mean_c`,
+`sht45_room_humidity_mean_percent` and `aht20_room_humidity_mean_percent`, each against the room's,
+`sht45_room_above_room_c`, `bmp280_room_above_room_c`, `aht20_room_above_room_c` and
+`aht20_room_humidity_above_room_percent`, and `room_temperature_bmp280_windows`; and in
+analysis.json, each window's `points_csv_room_sensors` with them, and `room_sensor_readings`'s
+`corrected`: `windows`, `room_from` (the windows by the part the room's temperature came from),
+`room_none`, `room` (the room's `temperature` and `humidity`), and `sensors`, each part's `sensor`,
+`offset_member`, `offset_c`, `own_c`, `room_temperature` and `room_humidity` (`mean`, `low`, `high`,
+`windows`, or null), `above_room_c` and `humidity_above_room_percent`. **A folder from firmware 0.4
+or earlier is read exactly as analyzer 0.15 read it**: no new arithmetic on it, its report the same
+but for the version; its new experiments.csv columns are empty and `corrected` is null.
 
 ### The board's health
 

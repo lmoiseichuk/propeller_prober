@@ -17,7 +17,7 @@
 //! none of it touched by a DMA; a pack (crate::pack, on web.rs's download thread) lists every
 //! file it sends, a name, a path and an entry each, a few dozen KB for an experiment and its base;
 //! and an experiment's README.txt and config.json are made on the card's thread at Start, and
-//! config.json again before each save and at the run's end, some 33 KB and 19 KB at their peaks
+//! config.json again before each save and at the run's end, some 36 KB and 23 KB at their peaks
 //! (crate::folder_texts). Inside [`in_psram`] those blocks go to PSRAM, of which the recordings
 //! leave megabytes, and internal RAM keeps only what must be there. The two texts are then written
 //! to the card from PSRAM, as the recordings are, and nothing is ever read into them.

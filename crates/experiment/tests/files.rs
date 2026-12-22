@@ -407,6 +407,31 @@ fn readme_says_each_room_sensors_own_reading() {
     }
 }
 
+/// **README.txt says each room sensor's reading made the room's**, the offset each adds named, and
+/// the room's temperature the BMP280's while the SHT45 gave nothing.
+#[test]
+fn readme_says_each_room_sensors_reading_made_the_rooms() {
+    let readme = files::readme("2026-12-06_1510_p08a", false);
+    // The text as one line, its wrapping undone: the words, one space between each two.
+    let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "room_temperature_c the room's temperature, the SHT45's plus config.json's \
+         calibration.room_temperature_offset_c, or while the SHT45 gave nothing the BMP280's plus \
+         calibration.bmp280_temperature_offset_c,",
+        "sht45_room_temperature_c the SHT45's temperature made the room's, its own plus \
+         config.json's calibration.room_temperature_offset_c,",
+        "sht45_room_humidity_percent the SHT45's relative humidity moved to that temperature,",
+        "bmp280_room_temperature_c the BMP280's temperature made the room's, its own plus \
+         calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01; empty without the \
+         BMP280",
+        "aht20_room_temperature_c the AHT20's temperature made the room's, its own plus \
+         calibration.aht20_temperature_offset_c, in degrees Celsius, to 0.01; never the room's",
+        "aht20_room_humidity_percent the AHT20's relative humidity moved to that temperature,",
+    ] {
+        assert!(flat.contains(expected), "{expected} not in:\n{readme}");
+    }
+}
+
 #[test]
 fn readme_says_the_id_the_format_version_and_the_layout() {
     let readme = files::readme("2026-12-06_1510_p08a", false);

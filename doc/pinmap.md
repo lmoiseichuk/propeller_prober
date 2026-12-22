@@ -181,7 +181,8 @@ on its own column of the I2C block, 1 and 2. The module's BMP280 reads the room'
 or 0x77, as the module's strap on its SDO pin sets: the firmware looks at both for its chip id,
 0x58, and `scan` shows which answers. Its AHT20, at 0x38, is read by `probe` and `sensor` and every
 2 s in a run, for points.csv's own columns, never for the room: under the stand it reads the
-electronics' warm air, so the room's temperature and humidity are the SHT45's, at 0x44
+electronics' warm air, so the room's temperature and humidity are the SHT45's, at 0x44, and while
+the SHT45 does not answer the room's temperature is the BMP280's, each with its offset
 ([protocol.md](protocol.md#analysis)). Both take 3.3 V: the module at its VCC, where a regulator,
 if it has one, passes a little less, within both chips' ranges; the SHT45 breakout with its pull-ups
 cut. Each line's pull-ups are the board's 2.2 kΩ (its R18 and R19) and the modules' own, usually

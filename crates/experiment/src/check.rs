@@ -1061,8 +1061,9 @@ fn differs<T: Display>(what_differs: &str, today: &Option<T>, base: &Option<T>) 
     )
 }
 
-/// **Today's room, as the base's is compared with it**: the SHT45's, else the draft's typed
-/// temperature, which is used only without it.
+/// **Today's room, as the base's is compared with it**: the board's, the SHT45's made the room's,
+/// or while the SHT45 is silent the BMP280's; else the draft's typed temperature, which is used
+/// only when neither answers.
 fn today_room_c(setup: &Setup, board: &Board) -> Option<f32> {
     match board.today.room_temperature_c {
         Some(measured) => Some(measured),
@@ -1350,13 +1351,31 @@ fn sensor_findings(board: &Board, findings: &mut Vec<Finding>) {
                 .to_string(),
         ));
     }
+    // The SHT45 silent names what stands in for it while the BMP280 answers: the BMP280's
+    // temperature plus its own offset, which an offset still at the template's 0 leaves a few
+    // degrees warm, and no humidity at all. With both silent, the typed temperature stands in,
+    // as the setup asks for it.
+    let mut bmp280_missing = false;
     for sensor in &board.room_sensors_missing {
-        findings.push(warning(
-            "room_silent",
-            format!("the {sensor} does not answer: the experiment runs without it"),
-        ));
+        if sensor == "BMP280" {
+            bmp280_missing = true;
+        }
+    }
+    for sensor in &board.room_sensors_missing {
+        // A `match` on the name as a `&str`, its first arm guarded: taken only for the SHT45 and
+        // only while the BMP280 answers; every other case falls to the plain words.
+        let text = match sensor.as_str() {
+            "SHT45" if !bmp280_missing => SHT45_SILENT_WORDS.to_string(),
+            _ => format!("the {sensor} does not answer: the experiment runs without it"),
+        };
+        findings.push(warning("room_silent", text));
     }
 }
+
+/// **The `room_silent` words for the SHT45 while the BMP280 answers.** A `\` at a line's end inside
+/// a string literal joins the next line to it, its leading spaces dropped.
+const SHT45_SILENT_WORDS: &str = "the SHT45 does not answer: the experiment runs without it, the \
+    room's temperature the BMP280's plus calibration.bmp280_temperature_offset_c, and no humidity";
 
 /// **The weighed mass**: under −0.5 g or over 20 g in any experiment -- a foreign object, a lead
 /// caught, a stale calibration -- over 0.5 g in a baseline, under 0.3 g with a propeller. One

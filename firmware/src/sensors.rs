@@ -6,15 +6,16 @@
 //!
 //! **The AHT20 is probed, read when `sensor` asks, and measured every 2 s
 //! while an experiment runs, never read for the room**: under the display's
-//! stand it reads the electronics' warm air, so the room's temperature and
-//! humidity are the SHT45's alone, and without the SHT45 they are missing, as
-//! the `room_silent` warning says, never the AHT20's in their place
-//! ([`crate::drivers::aht20`]). An experiment's config.json relies on it: its
-//! `room_sensors` names the SHT45 whenever a temperature is present
-//! (sequencer.rs). A run's measurements go to points.csv's own columns, beside
-//! the SHT45's and the BMP280's own readings, so that the three can be set side
-//! by side, run by run, and the room's offset judged again
-//! ([`aht20_for_run`]).
+//! stand it reads the electronics' warm air, so the room's temperature is the
+//! SHT45's, or while the SHT45 does not answer the BMP280's, each made the
+//! room's with its own offset, and the room's humidity the SHT45's alone:
+//! without the SHT45 it is missing, as the `room_silent` warning says, never
+//! the AHT20's in its place ([`crate::drivers::aht20`]). An experiment's
+//! config.json names the part the room's temperature came from at Start
+//! (sequencer.rs). A run's measurements go to points.csv's own columns, its own
+//! and made the room's with its own offset, beside the SHT45's and the
+//! BMP280's, so that the three can be set side by side, run by run, and each
+//! offset judged again ([`aht20_for_run`]).
 //!
 //! **A run's AHT20 measurements run inside its windows too.** The rule that
 //! keeps a window clean is about the card and the screen, whose 250 ms of busy
@@ -32,10 +33,18 @@
 //! on demand stays held from a window ([`hold_aht20`]): the console's rule,
 //! kept as it was.
 //!
-//! **The SHT45's reading is made the room's here**, as it is published
-//! ([`readings::Room::sht45_read`]): its temperature plus config.json's
-//! `calibration.room_temperature_offset_c`, its humidity moved to that
-//! temperature, the SHT45's own kept beside them.
+//! **Each part's reading is made the room's as it is published**, in
+//! readings.rs's one place: the SHT45's ([`readings::Room::sht45_read`]), its
+//! temperature plus config.json's `calibration.room_temperature_offset_c`, its
+//! humidity moved to that temperature; the BMP280's
+//! ([`readings::Room::bmp280_read`]), its temperature plus
+//! `calibration.bmp280_temperature_offset_c`; the AHT20's
+//! ([`readings::Readings::aht20_read`]), its temperature plus
+//! `calibration.aht20_temperature_offset_c`, its humidity moved too. Each
+//! part's own is kept beside its own made the room's. **The BMP280's offset
+//! never reaches its pressure**: drivers/bmp280.rs compensates the pressure
+//! with the die's temperature as the part measured it, before anything is
+//! published here, and the offset is added only to the temperature published.
 //!
 //! **What each part last did is published too** ([`readings::BusParts`]):
 //! whether it answered since boot, why it does not now, the BMP280's address
@@ -65,7 +74,7 @@ use crate::drivers::esc_telemetry::{EscTelemetry, Received};
 use crate::drivers::{aht20, aht20_frame, ina226, sht45};
 use crate::lines;
 use crate::placement::{self, Stack};
-use crate::readings::{self, Aht20Reading, EscPacket, Ina226Result};
+use crate::readings::{self, EscPacket, Ina226Result};
 // A self-test's answer for one part, with the reading it took (sensor_lines.rs).
 use crate::sensor_lines::ProbeAnswer;
 
@@ -562,10 +571,10 @@ fn read_bmp280(bus: &mut Bus, device: &mut Option<Bmp280>, health: &mut Health, 
             health.answering = true;
             *warned = false;
             let mut shared = readings::lock();
-            shared.room.pressure_pa = Some(measured.pressure_pa);
-            // Its own temperature, for `sensor` alone: never the room's.
-            shared.room.bmp280_temperature_c = Some(measured.temperature_c);
-            shared.room.bmp280_us = Some(lines::now_us());
+            // The pressure as the driver compensated it, with the die's own temperature; that
+            // temperature kept as measured, and made the room's with its offset in readings.rs
+            // alone, the room's while the SHT45 does not answer.
+            shared.room.bmp280_read(measured.pressure_pa, measured.temperature_c, lines::now_us());
             shared.bus_parts.bmp280.answers();
             shared.bus_parts.bmp280_address = Some(address);
         }
@@ -578,8 +587,8 @@ fn read_bmp280(bus: &mut Bus, device: &mut Option<Bmp280>, health: &mut Health, 
             let text = format!("BMP280 at 0x{address:02X}: {error}");
             {
                 let mut shared = readings::lock();
-                shared.room.pressure_pa = None;
-                shared.room.bmp280_temperature_c = None;
+                // Its readings go, and a room's temperature that was its own with them.
+                shared.room.bmp280_lost();
                 shared.i2c_error = true;
                 shared.bus_parts.bmp280.fails(&text);
             }
@@ -589,8 +598,8 @@ fn read_bmp280(bus: &mut Bus, device: &mut Option<Bmp280>, health: &mut Health, 
     }
 }
 
-/// The SHT45 failed: its readings go, the room's with them, and a warning is
-/// said once.
+/// The SHT45 failed: its readings go, the room's humidity with them and the
+/// room's temperature to the BMP280's, and a warning is said once.
 fn sht45_failed(health: &mut Health, warned: &mut bool, problem: &str) {
     health.answering = false;
     {
@@ -717,8 +726,9 @@ fn finish_aht20(bus: &mut Bus, waiting: Waiting, now: i64) -> Option<Waiting> {
     };
     {
         let mut shared = readings::lock();
+        // Kept as measured, and made the room's with its offset (readings.rs).
         if let Some((temperature_c, humidity_percent)) = published {
-            shared.aht20_read(Aht20Reading { time_us: lines::now_us(), temperature_c, humidity_percent });
+            shared.aht20_read(lines::now_us(), temperature_c, humidity_percent);
         }
         // **Its health is the self-test's verdict**, the same for a read as
         // for a probe: well, or failed with the verdict's words, which

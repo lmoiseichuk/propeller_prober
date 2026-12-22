@@ -264,7 +264,7 @@ from analyzer import bringup, report_html  # noqa: E402
 from setup_host import is_wsl, open_command  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -545,7 +545,9 @@ TELEMETRY_SOURCES = {
     ("esc_temperature_c",): ("esc_time_us", "esc_temperature_c"),
 }
 
-#: points.csv's columns no file but points.csv holds: kept and shown, never checked.
+#: points.csv's columns no file but points.csv holds: kept and shown, never checked. The room's
+#: temperature and humidity arrive as the board made them the room's, the SHT45's with config.json's
+#: calibration.room_temperature_offset_c ([`room_temperature_offset`]): nothing here adds it again.
 UNCHECKED_COLUMNS = ("room_pressure_pa", "room_temperature_c", "room_humidity_percent",
                      "watch_thrust", "watch_power", "watch_sound", "watch_speed")
 
@@ -2907,6 +2909,32 @@ def zero_line(experiment):
         # either unknown, the other there, leaves g/W unknown too.
         row.derived["grams_per_watt"] = grams_per_watt(row.derived["thrust_zero_line_g"],
                                                        row.derived["power_less_idle_zero_line_w"])
+
+
+def room_temperature_offset(experiment):
+    """**The room's temperature less the SHT45's that the board added**, in °C: config.json's
+    calibration.room_temperature_offset_c, as the experiment ran with it; 0 for a file from before
+    the offset, or one whose offset is none (null, which is what the board records for one it
+    refused). The board applied it before writing points.csv's room_temperature_c, its humidity
+    moved to that temperature (crates/experiment's air.rs), so the analyzer only names it, and never
+    adds it to those columns again."""
+    calibration = experiment.config.get("calibration")
+    if not isinstance(calibration, dict):
+        return 0.0
+    offset_c = number(calibration.get("room_temperature_offset_c"))
+    return 0.0 if offset_c is None else offset_c
+
+
+def room_temperature_words(experiment):
+    """**The report's fact on the room's temperature**, said only when the board corrected it:
+    "the SHT45's plus -3 °C (config.json's calibration.room_temperature_offset_c): points.csv's
+    room_temperature_c and room_humidity_percent are the room's, as the board corrected them"; None
+    for an offset of 0, or none."""
+    offset_c = room_temperature_offset(experiment)
+    if offset_c == 0:
+        return None
+    return (f"the SHT45's plus {offset_c:g} °C ({literal('calibration.room_temperature_offset_c')} in config.json): "
+            "points.csv's room temperature and humidity are the room's, as the board corrected them")
 
 
 def grams_per_watt(thrust_g, less_idle_w):
@@ -8827,6 +8855,8 @@ def analysis_document(analysis, summaries):
                 "telemetry_period_ms": experiment.parameter("telemetry_period_ms", DEFAULT_TELEMETRY_PERIOD_MS),
                 "counts_per_gram": experiment.parameter("counts_per_gram"), "microphone_offsets_db": experiment.offsets_db,
                 "offsets_from": experiment.offsets_source,
+                # The board's, already in points.csv's room columns: named, never applied again.
+                "room_temperature_offset_c": room_temperature_offset(experiment),
             },
             "check": {"verdict": outcome.get("verdict"), "compared": outcome.get("compared"),
                       "both_empty": outcome.get("both_empty"), "not_checked_count": outcome.get("unchecked"),
@@ -10163,6 +10193,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     head = head_numbers(experiment)
     facts.append(("Supply", supply_words(head)))
     facts.append(("Limits at the experiment's voltage", limits_words(head)))
+    # The room's temperature, said when the board added an offset to the SHT45's.
+    facts.append(("Room's temperature", room_temperature_words(experiment)))
     # The room's noise: the floor from points.csv's silences, the listen from config.json's
     # room_noise; with neither, nothing is said of the room.
     facts.append(("Room's floor", floor_words(room)))

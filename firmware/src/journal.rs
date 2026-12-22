@@ -1077,13 +1077,14 @@ fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Opti
         Ok(device) => device,
         Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
     };
-    // **The buses, offsets and axes it ran with, those the board records with now** (the crate's
-    // `members::resume_refusal`): read from its own config.json by the board's rule, fallbacks and
-    // all (crate::config, `Config::taken`), as its copy records the values used. Resumed with
-    // others, its later recordings would come from other sockets or in other axes than its earlier
-    // ones and than its config.json says, and the board's own levels, the status line's and
-    // `listen`'s, would take other offsets off than its points.csv, which keeps the experiment's
-    // own; refused, it stays interrupted until the device's config.json is set back, or a new
+    // **The buses, offsets, axes and room's temperature offset it ran with, those the board
+    // records with now** (the crate's `members::resume_refusal`): read from its own config.json by
+    // the board's rule, fallbacks and all (crate::config, `Config::taken`), as its copy records the
+    // values used. Resumed with others, its later recordings would come from other sockets or in
+    // other axes than its earlier ones and than its config.json says, the board's own levels, the
+    // status line's and `listen`'s, would take other offsets off than its points.csv, which keeps
+    // the experiment's own, and its later rows' room would be the SHT45's plus another offset;
+    // refused, it stays interrupted until the device's config.json is set back, or a new
     // experiment is begun.
     if let Some(why) = experiment::members::resume_refusal(&device.taken().in_use(), in_use) {
         return Err(("refused", format!("{id}: {why}")));

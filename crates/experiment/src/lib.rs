@@ -42,6 +42,7 @@
 //! | [`members`] | the device's config.json members the device page edits: their table, each one's form, range and help, the check of a typed value, the microphones' buses as the board takes them and the fixed buses in their place, and Retry by id's refusal of other buses, offsets or axes than an experiment ran with | config.json; Commands, `config`; After a stop or a reset |
 //! | [`axes`] | the vibration sensor's axes in the stand's: config.json's text read by the one rule, a right-handed set only, written back without spaces, a sample turned into the stand's axes, and stand.md's axes, the board's fallback | config.json; Vibration |
 //! | [`banner`] | the stopped page's sentence | A stop |
+//! | [`air`] | the room's air from the SHT45's: its temperature plus config.json's offset, and its relative humidity moved to that temperature by the Magnus formula | config.json, `calibration`; Commands, `sensor` |
 //!
 //! ## Conventions
 //!
@@ -70,6 +71,7 @@
     clippy::manual_find
 )]
 
+pub mod air;
 pub mod axes;
 pub mod banner;
 pub mod check;

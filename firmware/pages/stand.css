@@ -346,6 +346,42 @@ p.rehearsal { margin: 0 0 0.5rem; }
 .points .group th { background: var(--grey-band); }
 .points .aborted td { color: var(--quiet); }
 
+/* --- the sensors --------------------------------------------------------------------------------- */
+
+/* The panel folds: its heading is the summary's, the triangle beside it, a finger's height to tap,
+   as the other folds' summaries are. */
+details.panel > summary { padding: 0.6rem 0; cursor: pointer; }
+details.panel > summary h2 { display: inline; margin: 0; }
+/* The room's temperature the experiments take, outlined, then the three sensors' own, side by side,
+   each over its age on a line of its own: two to a row on a phone, four on a wide screen, never
+   pushing the page sideways. */
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.5rem; margin: 0.5rem 0; }
+.trio > div { padding: 0.4rem 0.6rem; background: var(--page); border: 1px solid var(--rule); border-radius: 0.5rem; }
+.trio > .used { border: 0.15rem solid var(--link); }
+.trio-name { display: block; color: var(--quiet); font-size: 0.875rem; }
+.trio-value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.trio .hint { display: block; }
+/* Readings the board gave a while ago, paused or not answered since: greyed, their ages counted on. */
+.trio.stale .trio-value, .points.sensors.stale td { color: var(--quiet); }
+/* The readings wrap in their cell: a part's line of readings is longer than a phone is wide. The
+   part's name, its age and its state are short words, never broken: the page's `overflow-wrap:
+   anywhere` would let the table squeeze them to a letter a line and give the room to the readings. */
+.points.sensors th, .points.sensors td { text-align: left; white-space: normal; vertical-align: top; }
+.points.sensors tbody th, .points.sensors td.sensor-age, .points.sensors td.sensor-state { white-space: nowrap; overflow-wrap: normal; }
+.points.sensors tbody th { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; }
+.sensor-note { display: block; color: var(--quiet); font-size: 0.875rem; }
+/* What the part is, under its name, in the page's own letters, wrapping as words do. */
+.points.sensors .sensor-what { display: block; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 400; color: var(--quiet); font-size: 0.875rem; white-space: normal; }
+/* A narrow screen stacks each part's cells, as the experiments' list does: its name and what it
+   is, its readings, then "Age:" and "State:" from each cell's data-label. */
+@media (max-width: 40rem) {
+  .points.sensors thead { display: none; }
+  .points.sensors tr, .points.sensors th, .points.sensors td { display: block; }
+  .points.sensors tr { padding: 0.4rem 0; border-top: 1px solid var(--rule); }
+  .points.sensors th, .points.sensors td { padding: 0.1rem 0; border-top: 0; }
+  .points.sensors td[data-label]::before { content: attr(data-label) ": "; color: var(--quiet); }
+}
+
 /* --- the console -------------------------------------------------------------------------------- */
 
 .console-log {

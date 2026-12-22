@@ -382,7 +382,7 @@
   <p class="contents">
     <a href="#settings-parameters">Parameters</a> <a href="#settings-config">config.json</a> <a href="#settings-network">Network</a>
     <a href="#settings-card">Card</a> <a href="#settings-board">Board</a> <a href="#settings-clients">Clients</a>
-    <a href="#settings-probe">Probe</a> <a href="#settings-console">Console</a>
+    <a href="#settings-sensors" id="settings-sensors-link">Sensors</a> <a href="#settings-probe">Probe</a> <a href="#settings-console">Console</a>
   </p>
 
   <div class="panel" id="settings-parameters">
@@ -464,6 +464,25 @@
     <h2>The clients</h2>
     <ul id="clients-list"><li>-</li></ul>
   </div>
+
+  <details class="panel" id="settings-sensors">
+    <summary><h2>Sensors</h2></summary>
+    <p class="hint">Every part's latest reading, with its unit and its age, asked again every 3 s while this panel is open (sensor command=get), but not while an experiment runs or waits; the AHT20 is measured for it at most every 2 s, never during a recording, a zero, an average or a listen.</p>
+    <p id="sensors-status" role="status">Asking the stand ...</p>
+    <div class="trio" id="sensors-trio">
+      <div class="used"><span class="trio-name">The room, for the experiments</span> <span id="sensors-room" class="trio-value">-</span> <span id="sensors-room-age" class="hint"></span></div>
+      <div><span class="trio-name">SHT45, its own</span> <span id="sensors-sht45" class="trio-value">-</span> <span id="sensors-sht45-age" class="hint"></span></div>
+      <div><span class="trio-name">BMP280, its own</span> <span id="sensors-bmp280" class="trio-value">-</span> <span id="sensors-bmp280-age" class="hint"></span></div>
+      <div><span class="trio-name">AHT20, its own</span> <span id="sensors-aht20" class="trio-value">-</span> <span id="sensors-aht20-age" class="hint"></span></div>
+    </div>
+    <p id="sensors-room-note"></p>
+    <div class="table-scroll">
+      <table id="sensors-table" class="points sensors" hidden>
+        <thead><tr><th>Part</th><th>Readings</th><th>Age</th><th>State</th></tr></thead>
+        <tbody id="sensors-rows"></tbody>
+      </table>
+    </div>
+  </details>
 
   <div class="panel" id="settings-probe">
     <h2>The parts' self-test</h2>

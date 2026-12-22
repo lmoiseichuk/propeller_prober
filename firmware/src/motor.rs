@@ -111,8 +111,9 @@ const ARMING_TRIES: u32 = 3;
 /// The main loop renews the line's lease by this much on each pass.
 const LEASE_MS: u32 = 250;
 
-/// A reply's speed counts for this long; older, the speed is unknown.
-const FRESH_REPLY_MS: u32 = 100;
+/// A reply's speed counts for this long; older, the speed is unknown. `sensor`
+/// shows the ESC's speed by the same rule (console.rs).
+pub const FRESH_REPLY_MS: u32 = 100;
 
 /// An INA226 result this old no longer says the supply is there.
 const FRESH_RESULT_US: i64 = 300_000;

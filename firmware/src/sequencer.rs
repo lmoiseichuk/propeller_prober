@@ -1591,20 +1591,23 @@ impl Sequencer {
         // The voltage the supply holds steadily now: the job refuses a run kept at one more than
         // 10 % from it, or with none held steadily (the crate's `supply::resume_refusal`), which
         // would not go on there.
-        let supply_now_mv = {
+        let (supply_now_mv, room_temperature_offset_c) = {
             let shared = readings::lock();
-            supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv())
+            let supply_now_mv =
+                supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv());
+            (supply_now_mv, shared.room.temperature_offset_c)
         };
         // **The members the board records with now**: each position's bus and offset
-        // (recorder.rs) and the vibration sensor's axes (tower.rs), as config.json's copy put them
-        // in use. The job refuses an experiment that ran with others (the crate's
-        // `members::resume_refusal`), whose later recordings would be made on other sockets or in
-        // other axes than its earlier ones and its config.json, and whose live levels would take
-        // other offsets off than its points.csv, which keeps the experiment's own.
+        // (recorder.rs), the vibration sensor's axes (tower.rs) and the room's temperature offset
+        // (readings.rs), as config.json's copy put them in use. The job refuses an experiment that
+        // ran with others (the crate's `members::resume_refusal`), whose later recordings would be
+        // made on other sockets or in other axes than its earlier ones and its config.json, whose
+        // live levels would take other offsets off than its points.csv, which keeps the
+        // experiment's own, and whose later rows' room would be the SHT45's plus another offset.
         // Nothing changes them meanwhile: `config set`, `save` and `card mount` wait for the
         // retry's answer, as for a run, and none was under way, as `config_settled` says above.
         let (buses, offsets_db) = recorder::microphones_in_use();
-        let in_use = InUse { buses, offsets_db, axes: tower::vibration_axes().text() };
+        let in_use = InUse { buses, offsets_db, axes: tower::vibration_axes().text(), room_temperature_offset_c };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
         match self.journal.resume(id, inspected, supply_now_mv, in_use, gate.clone(), Some(jobs)) {
             Some(answer) => {

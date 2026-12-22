@@ -179,8 +179,9 @@ An AHT20 and BMP280 module, under the display's stand, and an SHT45 in its own s
 perfboard, out of the electronics' box ([stand.md](stand.md#overview)), share the internal bus, each
 on its own column of the I2C block, 1 and 2. The module's BMP280 reads the room's pressure at 0x76
 or 0x77, as the module's strap on its SDO pin sets: the firmware looks at both for its chip id,
-0x58, and `scan` shows which answers. Its AHT20, at 0x38, is only probed: under the stand it reads
-the electronics' warm air, so the room's temperature and humidity are the SHT45's, at 0x44
+0x58, and `scan` shows which answers. Its AHT20, at 0x38, is read only by `probe` and `sensor`,
+never for the room: under the stand it reads the electronics' warm air, so the room's temperature
+and humidity are the SHT45's, at 0x44
 ([protocol.md](protocol.md#analysis)). Both take 3.3 V: the module at its VCC, where a regulator,
 if it has one, passes a little less, within both chips' ranges; the SHT45 breakout with its pull-ups
 cut. Each line's pull-ups are the board's 2.2 kΩ (its R18 and R19) and the modules' own, usually

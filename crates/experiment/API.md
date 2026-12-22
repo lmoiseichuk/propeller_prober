@@ -19,7 +19,7 @@ the stable toolchain.
 | A, the setup | src/points.rs, src/plan.rs, src/strength.rs, src/draft.rs, src/check.rs | tests/points.rs, tests/plan.rs, tests/strength.rs, tests/draft.rs, tests/check.rs |
 | B, the run's rules | src/settle.rs, src/turning.rs, src/watch.rs, src/window.rs, src/supply.rs, src/speed_loop.rs | tests/settle.rs, tests/turning.rs, tests/watch.rs, tests/watch_memory.rs, tests/window.rs, tests/supply.rs, tests/speed_loop.rs |
 | C, the run | src/sequence.rs, src/plant.rs | tests/sequence.rs, tests/plant.rs, tests/whole_run.rs, tests/dry_run.rs |
-| D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/axes.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/axes.rs, tests/banner.rs |
+| D, the files | src/record.rs, src/files.rs, src/json.rs, src/members.rs, src/axes.rs, src/air.rs, src/banner.rs | tests/record.rs, tests/files.rs, tests/json.rs, tests/members.rs, tests/axes.rs, tests/air.rs, tests/banner.rs |
 | E, the report | src/points_csv.rs, src/results.rs; examples/results.rs | tests/points_csv.rs, tests/results.rs, tests/results_memory.rs, tests/whole_run.rs |
 | shared | Cargo.toml, rust-toolchain.toml, src/lib.rs, src/types.rs, API.md | tests/types.rs, tests/fixtures/mod.rs |
 
@@ -99,10 +99,10 @@ motor down to the start.
 card, refuses (`refused`) while `supply::resume_refusal` says the supply holds steadily no voltage,
 or one more than 10 % from the one config.json kept (`supply::kept_voltage_mv`: its
 `supply.voltage_mv`, or an older file's `setting_v` × 1000), and while `members::resume_refusal`
-says the buses, offsets or axes the board records with differ from those its config.json says it ran
-with (each a `members::InUse`: the firmware's recorder.rs and tower.rs give the ones in use, and
-config.rs reads the experiment's by the board's own rule, fallbacks and all --
-`members::FIXED_BUSES`, 0 dB, `axes::FIXED_AXES`), and begins a
+says the buses, offsets, axes or room's temperature offset the board records with differ from those
+its config.json says it ran with (each a `members::InUse`: the firmware's recorder.rs, tower.rs and
+readings.rs give the ones in use, and config.rs reads the experiment's by the board's own rule,
+fallbacks and all -- `members::FIXED_BUSES`, 0 dB, `axes::FIXED_AXES`, 0 °C), and begins a
 `Sequence` with `resume` (its `progress`), its `stops`, its `weighed_mass_g`, that voltage and its
 whole `room_noise`, its parameters' `microphones` cut to the positions config.json's `microphones`
 lists, so that one left out at the silence for reading only zeros stays out. It adds a
@@ -760,23 +760,23 @@ older file without `silence_after_kept` or `room_noise`; the levels kept to a th
 
 config.json's own members, as the device page's config.json panel and `config set` edit them: every
 member bring-up fills beside the kept parameters, by its dotted name, its path in the file. The
-firmware's config.rs puts a checked value at that path, keeping every other member, and reads three
-back: the microphones' buses and offsets, and the vibration sensor's axes, which Retry by id
-compares, as an experiment ran with them, with those in use.
+firmware's config.rs puts a checked value at that path, keeping every other member, and reads four
+back: the microphones' buses and offsets, the vibration sensor's axes and the room's temperature
+offset, which Retry by id compares, as an experiment ran with them, with those in use.
 
 | Item | Meaning |
 |---|---|
 | `CLEAR: &str = "-"` | the text that clears any member, and a line's value for none |
 | `enum Takes { Whole { lowest, highest: u32 }, Number { lowest, highest: f64 }, AnyNumber, Date, YesNo, Text { longest: usize }, Word { longest: usize }, Axes, List { most: usize, lowest, highest: f64 } }`; `kind(self) -> &'static str`, `range(self) -> String` | what a member takes; its kind as the `item member` line names it, `whole`, `number` (any number too), `date`, `yes_no`, `text`, `word`, `axes` or `list`; its range as one word, `500-10000`, `YYYY-MM-DD`, `yes\|no`, a text's or a word's most characters, or `-` |
 | `struct Member { name: &'static str, takes: Takes, help: &'static str }` | a member: its dotted name, what it takes, and the words behind the page's "?", printable ASCII without `=` |
-| `MEMBERS: [Member; 30]` | every member, in the board's order: `charger_current_ma.5`, `charger_current_ma.9`, `charger_current_ma.12`, `charger_current_ma.15`, `charger_current_ma.20`; `microphone_buses.top`, `microphone_buses.plane`, `microphone_buses.bottom`; `calibration.date`, `calibration.known_mass_g`, `calibration.averages_counts.empty`, `calibration.averages_counts.assembly`, `calibration.averages_counts.pan`, `calibration.averages_counts.weight`, `calibration.room_pressure_offset_pa`, `calibration.microphone_offsets_db.top`, `calibration.microphone_offsets_db.plane`, `calibration.microphone_offsets_db.bottom`; `motor.resistance_ohm`, `motor.runs_at_5_v`, `motor.lowest_steady_rpm`, `motor.pole_pairs_check`; `esc.firmware`, `esc.settings`; `stand.wake_radius_mm`, `stand.wake_height_mm`, `stand.vibration_axes`, `stand.modes_hz`, `stand.modes_date`; `parameters.kv_source` |
+| `MEMBERS: [Member; 31]` | every member, in the board's order: `charger_current_ma.5`, `charger_current_ma.9`, `charger_current_ma.12`, `charger_current_ma.15`, `charger_current_ma.20`; `microphone_buses.top`, `microphone_buses.plane`, `microphone_buses.bottom`; `calibration.date`, `calibration.known_mass_g`, `calibration.averages_counts.empty`, `calibration.averages_counts.assembly`, `calibration.averages_counts.pan`, `calibration.averages_counts.weight`, `calibration.room_pressure_offset_pa`, `calibration.room_temperature_offset_c`, `calibration.microphone_offsets_db.top`, `calibration.microphone_offsets_db.plane`, `calibration.microphone_offsets_db.bottom`; `motor.resistance_ohm`, `motor.runs_at_5_v`, `motor.lowest_steady_rpm`, `motor.pole_pairs_check`; `esc.firmware`, `esc.settings`; `stand.wake_radius_mm`, `stand.wake_height_mm`, `stand.vibration_axes`, `stand.modes_hz`, `stand.modes_date`; `parameters.kv_source` |
 | `enum Value { Null, Number(String), Text(String), List(Vec<String>) }`; `line(&self) -> String` | a value as config.json keeps it, which config.rs's writer renders: `null`; a number's text as typed, in JSON's form; a text; a list of numbers' texts; and the value as a line shows it, `line_value`'s |
 | `fn member(&str) -> Option<&'static Member>` | a member by its dotted name |
 | `fn check(name: &str, text: &str) -> Result<Value, String>` | `config set`'s check: the text trimmed, `-` clearing the member, else the member's form and range -- a number put into JSON's form (no `+`, no leading zero but the one before a point, `0.5` for `.5`, `5` for `5.`), a date the calendar has, the axes a right-handed set by axes.rs's rule (`Axes::read`), kept as `Axes::text` writes them, a text printable ASCII without `"` or `\` -- or the refusal's words, which give the form and the range, for its `bad_argument` |
 | `fn microphone_buses([Option<&str>; 3]) -> Result<[u8; 3], String>` | the three buses as the board takes them, from the values the file holds in `Position::ALL`'s order: each set, 0 to 2, all different; else why not, for the `config` warning that the board then records on its fixed buses |
 | `FIXED_BUSES: [usize; 3] = [1, 0, 2]` | the fixed buses, in `Position::ALL`'s order, as pinmap.md wires the sockets and config.json's defaults name them: the buses the board records on until config.json's `microphone_buses` is read, and whenever it cannot be taken |
-| `struct InUse { buses: [usize; 3], offsets_db: [f32; 3], axes: String }` | the three members the board reads itself as it records with them, after its fallbacks: each position's bus and offset in `Position::ALL`'s order, and the axes in the form `check` keeps, `-x,y,-z` |
-| `fn resume_refusal(ran_with: &InUse, in_use: &InUse) -> Option<String>` | Retry by id's refusal while the board records with other buses, offsets or axes than the experiment's config.json says it ran with: each one that differs named with both values, the buses first, then each offset by position, then the axes, and what to do; none when all three agree, an offset compared exactly |
+| `struct InUse { buses: [usize; 3], offsets_db: [f32; 3], axes: String, room_temperature_offset_c: f32 }` | the four members the board reads itself as it records with them, after its fallbacks: each position's bus and offset in `Position::ALL`'s order, the axes in the form `check` keeps, `-x,y,-z`, and the room's temperature less the SHT45's, 0 °C where none can be taken |
+| `fn resume_refusal(ran_with: &InUse, in_use: &InUse) -> Option<String>` | Retry by id's refusal while the board records with other buses, offsets, axes or room's temperature offset than the experiment's config.json says it ran with: each one that differs named with both values, the buses first, then each offset by position, then the axes, then the room's temperature offset, and what to do; none when all four agree, an offset compared exactly |
 | `fn line_value(&str) -> String` | a value as a line carries it: one word, each space as `%20` and each `%` as `%25`, a character outside printable ASCII as `?`, an empty text `-` |
 
 Tests: the table's names, once each, and its help, printable ASCII without `=`; every row's name,
@@ -787,7 +787,31 @@ clearing every kind; numbers kept as typed, in JSON's form; each refusal's words
 mirror; dates the calendar has, 2026-02-30 refused, the leap years; a text's characters and length;
 a list of one to eight numbers; an unknown name refused with the table's first names; the buses all
 different; the fixed buses pinmap.md's, and three the rule takes; Retry by id refused with other
-buses, offsets or axes, each named, and taken with the same; a value as a line carries it.
+buses, offsets, axes or room's temperature offset, each named, and taken with the same; a value as
+a line carries it.
+
+### src/air.rs (protocol.md, "config.json", the `calibration` row; "Commands", `sensor`)
+
+The room's air from the SHT45's, which stands among the electronics: its temperature plus
+config.json's `calibration.room_temperature_offset_c`, and its relative humidity moved to that
+temperature -- the vapour pressure at the sensor over the saturation pressure at the room's
+temperature, by the Magnus formula over water (WMO-No. 8, Annex 4.B), held to 100 %. The firmware's
+sensors.rs makes every SHT45 reading the room's with it, and keeps the SHT45's own beside it.
+
+| Item | Meaning |
+|---|---|
+| `MAGNUS_HPA: f64 = 6.112`, `MAGNUS_BETA: f64 = 17.62`, `MAGNUS_LAMBDA_C: f64 = 243.12` | the formula's constants: the saturation pressure at 0 °C in hPa, the exponent's factor and its temperature in °C |
+| `SATURATED_PERCENT: f32 = 100.0` | the highest relative humidity the room's air is given |
+| `fn saturation_pressure_hpa(f64) -> f64` | e_s(t) = 6.112 hPa × exp(17.62 t ÷ (243.12 °C + t)) |
+| `fn room_temperature_c(sensor_c: f32, offset_c: f32) -> f32` | the SHT45's temperature plus the offset |
+| `fn room_humidity_percent(sensor_percent: f32, sensor_c: f32, room_c: f32) -> f32` | the SHT45's relative humidity at the room's temperature, sensor × e_s(sensor_c) ÷ e_s(room_c), held to 0 to 100 %; the sensor's own when the ratio is not a number |
+| `struct RoomAir { temperature_c: f32, humidity_percent: f32 }`; `fn room_air(sensor_c: f32, sensor_percent: f32, offset_c: f32) -> RoomAir` | one SHT45 reading made the room's |
+
+Tests: the constants and the pressures a table gives, 6.112 hPa at 0 °C exactly, rising with the
+temperature; the bench's evening, 28.06 °C and 41.2 % with -3 °C, as 25.06 °C and 49.16 %, the
+vapour pressure the same at the sensor and in the room; an offset of 0 giving back the SHT45's two
+values exactly; a warmer room drier, a cooler one damper, held to 100 %, 0 % staying 0 %; a ratio
+that is not a number leaving the sensor's humidity; the signatures.
 
 ### src/axes.rs (protocol.md, "config.json", "Vibration")
 
@@ -946,6 +970,7 @@ folder through `.new`, flushed, synced and renamed, the folder's bytes counted b
 | results | points_csv, points (`legs`), record (`field`), window (`six_significant_digits`, `energy_mean_db`, `ROOM_CHANGE_DB`), json (`member`, `quoted`, `compact`), files (`unix_ms_from_iso_8601`, `RESULTS_JSON`, `NEW_SUFFIX`) |
 | json | may take draft's field names and ranges to check a setup it reads back |
 | members | axes (`Axes::read`, `Axes::text`), for `stand.vibration_axes` |
+| air | nothing: plain arithmetic |
 | sequence | points, plan (`remaining_s`), settle, turning, watch, window, record (`DwellLine::from_row`), files (`audio_path`, `vibration_path`), banner, supply (`VoltageGuard`, `Moved`) |
 | banner | supply (`STAND_MAX_MV`), for an arming refused for the supply |
 | tests/whole_run.rs | sequence, plant, and anything it checks a run against |

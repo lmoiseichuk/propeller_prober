@@ -13,7 +13,9 @@
 //! path through something that is not an object and a file past its bound, and reads the file
 //! again before each whole write, which replaces the file rather than writing into it, so that a
 //! second write keeps the first and a power cut leaves one of the two whole. `esc.settings` is
-//! read by `config set`'s rule, as the check reads a base's.
+//! read by `config set`'s rule, as the check reads a base's. The room's temperature offset is
+//! read by `config set`'s rule too: 0 °C where none is set, written out as 0 beside the pressure's
+//! offset, and null in the copy where the board refused the file's.
 
 // **The crates' own style, as crates/experiment's src/lib.rs explains it**: an `Option`'s two
 // outcomes spelled out in a `match`, rather than folded into `?`. A test file is a crate of its
@@ -245,6 +247,7 @@ fn valid_members_are_copied_as_they_are() {
             buses: [2, 0, 1],
             offsets_db: [2.5, -1.25, 0.0],
             axes: "y,-x,z".to_string(),
+            room_temperature_offset_c: 0.0,
         }
     );
     assert_eq!(
@@ -858,4 +861,76 @@ fn a_first_save_writes_the_fallbacks_as_the_defaults() {
     assert_eq!(taken.buses_refusal, None);
     assert_eq!(taken.axes, FIXED_AXES);
     assert_eq!(taken.axes_refusal, None);
+    assert_eq!(taken.room_temperature_offset_c, 0.0);
+    assert_eq!(taken.room_temperature_offset_refusal, None);
+}
+
+/// **The room's temperature offset, by `config set`'s rule** (crates/experiment's members.rs and
+/// air.rs): none set is 0 °C, the SHT45's own temperature, and the copy writes it out as 0 beside
+/// the pressure's offset, as a `save` adds both; one set is taken and copied as the file has it,
+/// a text a hand wrote too; a null is none set, with nothing to say; one the rule refuses -- out
+/// of its -10 to 10 °C, a word, a boolean -- is 0 °C with why, and null in the copy, as the 0 °C
+/// the board added, which Retry by id then reads back with nothing to refuse.
+#[test]
+fn the_rooms_temperature_offset_is_read_by_config_sets_rule() {
+    let offset_member = config::ROOM_TEMPERATURE_OFFSET;
+    assert_eq!(offset_member, "calibration.room_temperature_offset_c");
+    let copied = the_copy_resumes("{}");
+    assert_eq!(copied.device.room_temperature_offset_c, 0.0);
+    assert_eq!(copied.device.room_temperature_offset_refusal, None);
+    assert_eq!(at(&copied.members, offset_member), Some(&number("0")));
+    assert_eq!(
+        at(&copied.members, "calibration.room_pressure_offset_pa"),
+        Some(&number("0"))
+    );
+
+    let copied = the_copy_resumes(r#"{"calibration": {"room_temperature_offset_c": -3}}"#);
+    assert_eq!(copied.device.room_temperature_offset_c, -3.0);
+    assert_eq!(copied.device.room_temperature_offset_refusal, None);
+    assert_eq!(copied.device.in_use().room_temperature_offset_c, -3.0);
+    assert_eq!(at(&copied.members, offset_member), Some(&number("-3")));
+
+    let copied = the_copy_resumes(r#"{"calibration": {"room_temperature_offset_c": " -2.5 "}}"#);
+    assert_eq!(copied.device.room_temperature_offset_c, -2.5);
+    assert_eq!(at(&copied.members, offset_member), Some(&text(" -2.5 ")));
+
+    let copied = the_copy_resumes(r#"{"calibration": {"room_temperature_offset_c": null}}"#);
+    assert_eq!(copied.device.room_temperature_offset_c, 0.0);
+    assert_eq!(copied.device.room_temperature_offset_refusal, None);
+    assert_eq!(at(&copied.members, offset_member), Some(&Json::Null));
+
+    for (file, typed) in [
+        (
+            r#"{"calibration": {"room_temperature_offset_c": 12}}"#,
+            "12",
+        ),
+        (
+            r#"{"calibration": {"room_temperature_offset_c": -10.5}}"#,
+            "-10.5",
+        ),
+        (
+            r#"{"calibration": {"room_temperature_offset_c": "warm"}}"#,
+            "warm",
+        ),
+        (
+            r#"{"calibration": {"room_temperature_offset_c": true}}"#,
+            "true",
+        ),
+    ] {
+        let copied = the_copy_resumes(file);
+        assert_eq!(copied.device.room_temperature_offset_c, 0.0, "{file}");
+        assert_eq!(
+            copied.device.room_temperature_offset_refusal,
+            Some(format!(
+                "calibration.room_temperature_offset_c takes a number from -10 to 10, or - to clear it, not {typed}"
+            )),
+            "{file}"
+        );
+        assert_eq!(
+            at(&copied.members, offset_member),
+            Some(&Json::Null),
+            "{file}"
+        );
+        assert_eq!(copied.copy.room_temperature_offset_refusal, None, "{file}");
+    }
 }

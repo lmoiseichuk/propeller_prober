@@ -151,6 +151,12 @@ impl Health {
         self.last
     }
 
+    /// **Whether the temperature sensor's driver started** at boot: without it `chip_c` stays
+    /// empty, as `warning chip_temperature` said (`sensor` names it absent).
+    pub fn has_sensor(&self) -> bool {
+        self.sensor.is_some()
+    }
+
     /// **The chip's temperature now**, in °C; `None` without the sensor, or for a reading the
     /// driver refused or one that is not a number in its range (health_reading.rs).
     fn chip_c(&self) -> Option<f32> {

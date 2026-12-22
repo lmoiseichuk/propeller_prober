@@ -44,7 +44,7 @@ const FIELD_HELP = {
   dwell_s: "How long each point records once the speed has settled, in seconds: 5 to 30.",
   sweeps: "How many times the whole sweep, up and down, runs: more sweeps show how repeatable each point is.",
   top_turn_zero: "Ticked, the default: at the top the motor comes down to the start, stops, and the load cell is zeroed before the down leg, so a mount that moved in the up leg is caught. Cleared: the motor runs straight on from the top into the down leg, quicker and with no stop from speed, but the down leg's thrust then rests on the zero before the up leg, and the check warns of it, or notes it in a baseline.",
-  room_temperature_c: "Typed only while the room's sensor, the SHT45, does not answer: otherwise the board takes its reading at Start.",
+  room_temperature_c: "Typed only while the room's sensor, the SHT45, does not answer: otherwise the board takes the SHT45's reading plus config.json's calibration.room_temperature_offset_c at Start.",
 };
 const KINDS = {
   propeller: "An experiment with a propeller.",
@@ -125,25 +125,30 @@ export function bothWays(lifting, pushing) {
   return `${lift}, or ${push}`;
 }
 
-/** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer: the
- *  temperature and humidity are the SHT45's, the pressure the BMP280's, in hPa. */
+/** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer, each
+ *  group said with the sensor it comes from: the temperature and humidity the room's, the SHT45's
+ *  with config.json's calibration.room_temperature_offset_c; the pressure the BMP280's, in hPa. */
 export function roomWords(temperature, pressurePa, humidity) {
-  const parts = [];
+  const fromSht45 = [];
   if (temperature !== "-") {
-    parts.push(`${temperature} \u00b0C`);
+    fromSht45.push(`${temperature} \u00b0C`);
+  }
+  if (humidity !== "-") {
+    fromSht45.push(`${humidity} % humidity`);
+  }
+  const groups = [];
+  if (fromSht45.length > 0) {
+    groups.push(`${fromSht45.join(" and ")}, the SHT45's with config.json's calibration.room_temperature_offset_c`);
   }
   const hectopascals = Number(pressurePa) / 100;
   if (pressurePa !== "-" && Number.isFinite(hectopascals)) {
-    parts.push(`${hectopascals.toFixed(1)} hPa`);
+    groups.push(`${hectopascals.toFixed(1)} hPa, the BMP280's`);
   }
-  if (humidity !== "-") {
-    parts.push(`${humidity} % humidity`);
-  }
-  if (parts.length === 0) {
+  if (groups.length === 0) {
     return "The room's sensors do not answer: type the room's temperature below.";
   }
   const typed = temperature === "-" ? " The SHT45 does not answer: type the room's temperature below." : "";
-  return `The room now: ${parts.join(", ")}, as its sensors read it; the board records them with every point.${typed}`;
+  return `The room now: ${groups.join(", and ")}; the board records them with every point.${typed}`;
 }
 
 /** A `listen`'s answer in words: each position's level in dB(A), as the reply gives it, `-` for

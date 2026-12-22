@@ -1134,7 +1134,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "microphone_buses": {"top": 1, "plane": 0, "bottom": 2},
         "charger_current_ma": {"5": 3000, "9": 3000, "12": 3000, "15": 3000, "20": 3000},
         "calibration": {
-            "date": "2026-12-01", "known_mass_g": 50, "room_pressure_offset_pa": 0,
+            "date": "2026-12-01", "known_mass_g": 50, "room_pressure_offset_pa": 0, "room_temperature_offset_c": 0,
             # protocol.md gives the offsets a home in `calibration` but no member's name: this
             # one is the fake's, and the analyzer looks for it among others.
             "microphone_offsets_db": dict(setup.offsets_db),

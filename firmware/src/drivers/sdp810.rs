@@ -232,8 +232,10 @@ pub struct Health {
     pub product: Option<u32>,
     /// The scale factor its stream gave at the start.
     pub scale: Option<i16>,
-    /// Its own temperature at the start, in °C.
+    /// Its own temperature at the start, in °C, and when it was read, µs
+    /// since boot: the stream's short reads carry no temperature.
     pub temperature_c: Option<f32>,
+    pub temperature_us: Option<i64>,
     /// When its last good read was taken, in µs since boot.
     pub last_good_us: Option<i64>,
     /// Reads whose CRC failed.
@@ -256,6 +258,7 @@ impl Health {
             product: None,
             scale: None,
             temperature_c: None,
+            temperature_us: None,
             last_good_us: None,
             bad_checksums: 0,
             failed_reads: 0,

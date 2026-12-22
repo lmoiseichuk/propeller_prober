@@ -774,8 +774,13 @@ fn points_column(name: &str) -> Option<&'static str> {
         "vibration_rate_hz" => "the vibration sensor's measured rate, in Hz, to 0.001",
         "vibration_lost" => "the vibration samples lost in the window, 0 expected",
         "room_pressure_pa" => "the room's pressure, the mean of once-a-second reads, in Pa, to 0.1",
-        "room_temperature_c" => "the room's temperature, in degrees Celsius, to 0.01",
-        "room_humidity_percent" => "the room's relative humidity, in percent, to 0.01",
+        "room_temperature_c" => {
+            "the room's temperature, the SHT45's plus config.json's \
+             calibration.room_temperature_offset_c, in degrees Celsius, to 0.01"
+        }
+        "room_humidity_percent" => {
+            "the room's relative humidity, the SHT45's at the room's temperature, in percent, to 0.01"
+        }
         "esc_temperature_c" => {
             "the ESC's temperature, the mean of its packets, in degrees Celsius, to 0.1"
         }

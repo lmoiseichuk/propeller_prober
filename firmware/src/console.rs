@@ -9,7 +9,13 @@
 //! `average` answer a little later, from [`Stand::pass`]: arming takes
 //! `arm_ms`, a probe of the bus's parts runs on the bus's own thread, a listen
 //! runs the microphones' buses for 2.5 s, as a probe of theirs does, and a
-//! zero or an average answers when its window ends.
+//! zero or an average answers when its window ends; so does a `sensor
+//! command=get` that reads the AHT20, 80 ms on the bus's thread.
+//!
+//! **`sensor`** (sensor_lines.rs has its words and lines): every part's
+//! readings side by side, from what the threads published, never asking a
+//! bus but for one AHT20 measurement, which is never taken while an
+//! experiment runs or a recording, a zero, an average or a listen does.
 //!
 //! **The clients** (protocol.md, "Transport"): the USB console, and up to 4
 //! browsers on the WebSocket (web.rs). Every command runs here, on the main
@@ -69,17 +75,19 @@ use crate::journal;
 use crate::drivers::card::{self, Card};
 use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
-use crate::drivers::microphone::{self, Microphone};
+use crate::drivers::microphone::{self, Microphone, Verdict};
+use crate::drivers::{hx711, ina226, qmi8658};
 use crate::lines::{self, Fixed, Maybe};
 use crate::memory;
-use crate::motor::{Control, Heartbeat, Inputs, Motor, RunControl, State};
+use crate::motor::{self, Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
-use crate::readings::{self, CellSample, EscPacket, Ina226Result};
+use crate::readings::{self, Aht20Reading, BusParts, CellSample, EscPacket, Ina226Result, PartHealth, Room};
 use crate::recorder::{self, Recorder};
 use crate::report;
+use crate::sensor_lines::{self, ProbeAnswer, Snapshot, State as PartState};
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
 use crate::sequencer::{self, Sequencer};
-use crate::tower::{self, LineSums};
+use crate::tower::{self, LineSums, LineValues};
 use crate::web::{self, ClientId, Recipients};
 use crate::wifi::{self, Wifi};
 
@@ -344,6 +352,15 @@ impl Said {
             Said::Nothing => false,
         }
     }
+
+    /// Whether the room's temperature offset says why it falls back to 0 °C.
+    fn room_temperature(&self) -> bool {
+        match self {
+            Said::All => true,
+            Said::Member(name) => name == config::ROOM_TEMPERATURE_OFFSET,
+            Said::Nothing => false,
+        }
+    }
 }
 
 /// One status interval's means and flags, as its line prints them.
@@ -357,16 +374,44 @@ struct StatusValues {
     flags: Flags,
 }
 
+/// **Which command a probe answers**: `probe [part]`, or `sensor
+/// command=probe [name=<part>]`, whose lines are the same but for the reply's
+/// first words, `ok sensor command=probe`, which a page matches its command by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ProbeAsked {
+    Probe,
+    Sensor,
+}
+
+impl ProbeAsked {
+    /// The command word its `ok` and its errors name.
+    fn word(self) -> &'static str {
+        match self {
+            ProbeAsked::Probe => "probe",
+            ProbeAsked::Sensor => "sensor",
+        }
+    }
+
+    /// Its `ok` line, with the count of problems.
+    fn ok(self, problems: u32) {
+        match self {
+            ProbeAsked::Probe => lines::ok("probe", &format!("problems={problems}")),
+            ProbeAsked::Sensor => lines::ok("sensor", &format!("command=probe problems={problems}")),
+        }
+    }
+}
+
 /// A `probe` waiting for the bus's thread, and for the card's when the card
 /// was asked.
 struct ProbeWaiting {
-    /// Who asked: the answer goes to that client.
+    /// Who asked: the answer goes to that client, as the command it sent.
     asker: Asker,
-    answers: Receiver<Vec<(&'static str, Option<String>)>>,
+    asked: ProbeAsked,
+    answers: Receiver<Vec<ProbeAnswer>>,
     /// The bus's answers, kept once they are in.
-    bus_answers: Option<Vec<(&'static str, Option<String>)>>,
+    bus_answers: Option<Vec<ProbeAnswer>>,
     /// The ESC's parts, answered here when the probe was asked.
-    esc_answers: Vec<(&'static str, Option<String>)>,
+    esc_answers: Vec<ProbeAnswer>,
     /// The channel the card's answer comes on, when the card was asked, and
     /// the answer once it is in.
     card: Option<Receiver<Option<String>>>,
@@ -385,6 +430,16 @@ struct ListenWaiting {
     asker: Asker,
     /// When it is answered, µs since boot.
     due_us: i64,
+}
+
+/// **`sensor command=get`s waiting for one AHT20 read** (sensors.rs,
+/// `Request::ReadAht20`): every client that asked while it measures, with the
+/// part it named, answered together once the read is published, or once 2 s
+/// have passed without it.
+struct SensorWaiting {
+    askers: Vec<(Asker, Option<String>)>,
+    answer: Receiver<Option<String>>,
+    asked_us: i64,
 }
 
 /// A `scan` waiting for the bus's thread.
@@ -412,6 +467,12 @@ pub struct Stand {
     /// (sequencer.rs, Start).
     last_listen: Option<(i64, [Option<f32>; 3])>,
     scan_waiting: Option<ScanWaiting>,
+    /// `sensor command=get`s waiting for the AHT20's read.
+    sensor_waiting: Option<SensorWaiting>,
+    /// **The last telemetry line's tower values, and when it was built**:
+    /// `sensor`'s wake pressure, each axis's acceleration and the vibration,
+    /// kept as the line computed them, a copy of a few numbers a line.
+    last_line: Option<(i64, LineValues)>,
     /// The microphones' handles, `record`'s recordings and their files.
     recorder: Recorder,
     /// Whether a recording holds the card against downloads (web.rs, "the
@@ -596,6 +657,8 @@ impl Stand {
             listen_waiting: None,
             last_listen: None,
             scan_waiting: None,
+            sensor_waiting: None,
+            last_line: None,
             asker: Asker::Usb,
             usb_show: Show::default(),
             browsers: Vec::new(),
@@ -726,6 +789,8 @@ impl Stand {
         self.asker = asker;
         lines::to(asker.recipients(), || self.run_line(word, line));
         self.asker = Asker::Usb;
+        // A window or a Start this command began holds the AHT20 from now.
+        publish_aht20_hold(self);
     }
 
     /// Run one line through garden's table, with `help` and an unknown word
@@ -994,6 +1059,10 @@ impl Stand {
         self.answer_probe(now);
         self.answer_listen(now);
         self.answer_scan(now);
+        self.answer_sensor(now);
+        // The windows this pass began or ended, the boot's zero among them, and a run's start or
+        // end: the AHT20's hold as they leave it.
+        publish_aht20_hold(self);
         self.watch_browsers(now);
         // What the tower's thread had to say, which it never prints itself.
         tower::take_warnings();
@@ -1539,6 +1608,8 @@ impl Stand {
         };
         let printed_cell: Option<CellSample> = self.cell.telemetry(cell_sample, cell_count);
         let tower_values = self.tower_line.take(wake, vibration);
+        // Kept for `sensor`: a copy of a few numbers, the line's own values.
+        self.last_line = Some((now, tower_values));
         let speed = self.motor.control == Control::Speed && self.motor.state == State::Run;
         let electrical_rpm = match count {
             0 => None,
@@ -1877,8 +1948,10 @@ impl Stand {
     /// copy: each position's I2S bus, `microphone_buses`, and its offset,
     /// `calibration.microphone_offsets_db`, for the recordings and the levels
     /// (recorder.rs); the vibration sensor's axes, `stand.vibration_axes`, for
-    /// its files (tower.rs). One the board cannot take falls back -- the fixed
-    /// buses, 0 dB, the axes as stand.md mounts the sensor ([`Config::taken`],
+    /// its files (tower.rs); the room's temperature less the SHT45's,
+    /// `calibration.room_temperature_offset_c`, for the room's air
+    /// (readings.rs). One the board cannot take falls back -- the fixed
+    /// buses, 0 dB, the axes as stand.md mounts the sensor, 0 °C ([`Config::taken`],
     /// the rule an experiment's config.json records them by too) -- with a
     /// `config` warning naming why when `said` asks for it. They change only
     /// between recordings and experiments: config.json is never written in an
@@ -1919,6 +1992,15 @@ impl Stand {
             }
         }
         tower::use_axes(taken.axes);
+        // The room's temperature offset: the room's values worked again at once from the SHT45's
+        // last reading (readings.rs), so that `get room_temperature_c` right after `config set`
+        // already has it. It changes only between experiments, as the others do.
+        if said.room_temperature() {
+            if let Some(why) = &taken.room_temperature_offset_refusal {
+                lines::warning("config", &format!("{why}: 0 C in use, the SHT45's own temperature for the room's"));
+            }
+        }
+        readings::lock().room.use_temperature_offset(taken.room_temperature_offset_c);
     }
 
     /// Print a probe's answer once every part asked has answered: the bus's
@@ -1935,8 +2017,11 @@ impl Stand {
                 Err(TryRecvError::Empty) if !late => {}
                 // No answer in 2 s, or the thread has gone: say so for its parts.
                 Err(_) => {
-                    let silent = BUS_PARTS.iter().map(|&name| (name, Some("the bus's thread did not answer".to_string())));
-                    waiting.bus_answers = Some(silent.collect());
+                    let mut silent = Vec::new();
+                    for name in BUS_PARTS {
+                        silent.push(ProbeAnswer::plain(name, Some("the bus's thread did not answer".to_string())));
+                    }
+                    waiting.bus_answers = Some(silent);
                 }
             }
         }
@@ -1963,21 +2048,26 @@ impl Stand {
         let mut answers = waiting.bus_answers.unwrap_or_default();
         answers.extend(waiting.esc_answers);
         if let Some(answer) = waiting.card_answer {
-            answers.push((CARD_PART, answer));
+            answers.push(ProbeAnswer::plain(CARD_PART, answer));
         }
         for part in waiting.microphones {
-            answers.push((part, recorder::probe(part)));
+            answers.push(ProbeAnswer::plain(part, recorder::probe(part)));
         }
-        // To the client that asked.
+        // To the client that asked, as the command it sent: an `item probe`
+        // line for each part with a problem, and for each well part whose
+        // self-test took a reading (sensor_lines.rs, `probe_item`).
+        let asked = waiting.asked;
         lines::to(waiting.asker.recipients(), || {
             let mut problems = 0;
-            for (name, problem) in answers {
-                if let Some(text) = problem {
+            for answer in &answers {
+                if answer.problem.is_some() {
                     problems += 1;
-                    lines::say!("item probe part={name} text={text}");
+                }
+                if let Some(line) = sensor_lines::probe_item(answer) {
+                    lines::say!("{line}");
                 }
             }
-            lines::ok("probe", &format!("problems={problems}"));
+            asked.ok(problems);
         });
     }
 
@@ -2023,6 +2113,30 @@ impl Stand {
             )
         });
     }
+
+    /// **`sensor command=get`s answered once the AHT20's read is in** ([`get_sensors`]), or once
+    /// [`SENSOR_LATE_US`] has passed without it: each client that asked gets every part it asked
+    /// for, the AHT20's from the reading just published, or its last with why none came.
+    fn answer_sensor(&mut self, now: i64) {
+        let Some(waiting) = self.sensor_waiting.as_ref() else {
+            return;
+        };
+        let note = match waiting.answer.try_recv() {
+            Ok(None) => None,
+            Ok(Some(problem)) => Some(format!("not read: {problem}; its last reading shown")),
+            Err(TryRecvError::Empty) if now - waiting.asked_us < SENSOR_LATE_US => return,
+            // Nothing in 2 s, or the thread has gone.
+            Err(_) => Some("not read: the bus's thread did not answer in 2 s; its last reading shown".to_string()),
+        };
+        // `take` moves the waiting gets out, leaving `None`: each is answered once.
+        let Some(waiting) = self.sensor_waiting.take() else {
+            return;
+        };
+        for (asker, only) in waiting.askers {
+            // The closure borrows the Stand to read it; nothing here changes it.
+            lines::to(asker.recipients(), || answer_get(self, only.as_deref(), note.as_deref()));
+        }
+    }
 }
 
 // --- the commands -------------------------------------------------------------
@@ -2044,7 +2158,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 32] = [
+static COMMANDS: [Command<Stand>; 33] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps, from rest after a spin-up (USB)", speed),
@@ -2064,7 +2178,13 @@ static COMMANDS: [Command<Stand>; 32] = [
         trip,
     ),
     command("stop", "", "stop the motor: zero throttle, it coasts", stop),
-    command("probe", "[part]", "each part's self-test: only the problems are listed", probe),
+    command("probe", "[part]", "each part's self-test: the problems, and the readings it took", probe),
+    command(
+        "sensor",
+        sensor_lines::USAGE,
+        "the parts: list each with its bus, state, age and rate; get their readings, with units and age; probe their self-test",
+        sensor,
+    ),
     command(
         "listen",
         "",
@@ -2450,6 +2570,16 @@ fn stop(stand: &mut Stand, _rest: &str) {
 
 fn probe(stand: &mut Stand, rest: &str) {
     let only = rest.split_whitespace().next().filter(|word| *word != "all").map(str::to_string);
+    start_probe(stand, only, ProbeAsked::Probe);
+}
+
+/// **A probe begun**, of every part or the one named, for `probe [part]` or
+/// `sensor command=probe [name=<part>]`: the parts answered here at once, the
+/// bus's and the card's asked of their threads, the microphones' buses run
+/// first when they must be; [`Stand::answer_probe`] prints it all. Its errors
+/// name the command that asked.
+fn start_probe(stand: &mut Stand, only: Option<String>, asked: ProbeAsked) {
+    let word = asked.word();
     if let Some(name) = only.as_deref() {
         // The parts answered here, from what their threads have seen.
         let known_here = name == CARD_PART || name == cell::PART || tower::PARTS.contains(&name);
@@ -2464,22 +2594,22 @@ fn probe(stand: &mut Stand, rest: &str) {
             ]
             .concat()
             .join(", ");
-            lines::error("probe", "bad_argument", &format!("no part {name}: {known}"));
+            lines::error(word, "bad_argument", &format!("no part {name}: {known}"));
             return;
         }
     }
     if stand.probe_waiting.is_some() {
-        lines::error("probe", "busy", "a probe is running");
+        lines::error(word, "busy", "a probe is running");
         return;
     }
     if stand.listen_waiting.is_some() {
-        lines::error("probe", "busy", "a listen is running");
+        lines::error(word, "busy", "a listen is running");
         return;
     }
     // The ESC's two, from what the line and the pad have seen.
     let mut esc_answers = Vec::new();
     if only.as_deref().is_none_or(|name| name == "esc") {
-        esc_answers.push(("esc", dshot::probe()));
+        esc_answers.push(ProbeAnswer::plain("esc", dshot::probe()));
     }
     if only.as_deref().is_none_or(|name| name == "esc_telemetry") {
         // Packets are asked for once the frames have gone for a second; their
@@ -2493,10 +2623,10 @@ fn probe(stand: &mut Stand, rest: &str) {
             }
             _ => (false, None),
         };
-        esc_answers.push(("esc_telemetry", esc_telemetry::probe(asking, age_ms, stand.esc_bad_last_second)));
+        esc_answers.push(ProbeAnswer::plain("esc_telemetry", esc_telemetry::probe(asking, age_ms, stand.esc_bad_last_second)));
     }
     if only.as_deref().is_none_or(|name| name == "display") {
-        esc_answers.push(("display", display::probe()));
+        esc_answers.push(ProbeAnswer::plain("display", display::probe()));
     }
     // The microphones' three: at once when their buses are running and
     // judged; else the buses run first, for a judged second of samples.
@@ -2505,7 +2635,7 @@ fn probe(stand: &mut Stand, rest: &str) {
     for part in recorder::PARTS {
         if only.as_deref().is_none_or(|name| name == part) {
             match recorder::judged(part) {
-                true => esc_answers.push((part, recorder::probe(part))),
+                true => esc_answers.push(ProbeAnswer::plain(part, recorder::probe(part))),
                 false => microphones.push(part),
             }
         }
@@ -2519,11 +2649,11 @@ fn probe(stand: &mut Stand, rest: &str) {
     // nothing but reads while it streams.
     for part in tower::PARTS {
         if only.as_deref().is_none_or(|name| name == part) {
-            esc_answers.push((part, tower::probe(part)));
+            esc_answers.push(ProbeAnswer::plain(part, tower::probe(part)));
         }
     }
     if only.as_deref().is_none_or(|name| name == cell::PART) {
-        esc_answers.push((cell::PART, cell::probe()));
+        esc_answers.push(ProbeAnswer::plain(cell::PART, cell::probe()));
     }
     // The bus's, on its own thread.
     let (reply, answers) = channels::channel();
@@ -2532,7 +2662,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         true => {
             let request = Request::Probe { only: only.clone(), reply };
             if stand.probes.send(request).is_err() {
-                lines::error("probe", "busy", "the bus's thread has gone");
+                lines::error(word, "busy", "the bus's thread has gone");
                 return;
             }
         }
@@ -2554,7 +2684,7 @@ fn probe(stand: &mut Stand, rest: &str) {
             (_, true) => "not checked while a zero or an average runs",
             (_, false) => "not checked while a recording runs",
         };
-        esc_answers.push((CARD_PART, Some(why.to_string())));
+        esc_answers.push(ProbeAnswer::plain(CARD_PART, Some(why.to_string())));
     }
     if !card_held && only.as_deref().is_none_or(|name| name == CARD_PART) {
         let (reply, answer) = channels::channel();
@@ -2566,11 +2696,12 @@ fn probe(stand: &mut Stand, rest: &str) {
         };
         match sent {
             true => card_answers = Some(answer),
-            false => esc_answers.push((CARD_PART, Some("the card's thread is not running".to_string()))),
+            false => esc_answers.push(ProbeAnswer::plain(CARD_PART, Some("the card's thread is not running".to_string()))),
         }
     }
     stand.probe_waiting = Some(ProbeWaiting {
         asker: stand.asker,
+        asked,
         answers,
         bus_answers: None,
         esc_answers,
@@ -2654,6 +2785,609 @@ fn scan(stand: &mut Stand, _rest: &str) {
         return;
     }
     stand.scan_waiting = Some(ScanWaiting { asker: stand.asker, addresses, asked_us: lines::now_us() });
+}
+
+// --- sensor ---------------------------------------------------------------------------------------
+
+/// **How long a `sensor command=get` waits for the AHT20's read**: its 80 ms measurement, behind a
+/// probe's at most, with room to spare. Past it the rest is answered and the AHT20 said not read.
+const SENSOR_LATE_US: i64 = 2_000_000;
+
+/// **An AHT20 reading this recent is the one `get` gives**, rather than a new measurement: no more
+/// than one every 2 s, as its datasheet advises against its own warming, whatever the pages ask.
+const AHT20_FRESH_US: i64 = 2_000_000;
+
+/// **`sensor command=list|get|probe [name=<part>]`** (protocol.md, "Commands"; sensor_lines.rs):
+/// the parts with their bus, state, age and rate; their readings side by side; or `probe`'s
+/// self-test, answered as `sensor`.
+fn sensor(stand: &mut Stand, rest: &str) {
+    let asked = match sensor_lines::parse(rest) {
+        Ok(asked) => asked,
+        Err((code, why)) => {
+            lines::error("sensor", code, &why);
+            return;
+        }
+    };
+    // `sensor_lines::Command` named in full: this file's `Command` is garden's table entry.
+    match asked.command {
+        sensor_lines::Command::Probe => start_probe(stand, asked.name, ProbeAsked::Sensor),
+        sensor_lines::Command::Get => get_sensors(stand, asked.name),
+        sensor_lines::Command::List => {
+            let snapshots = sensor_snapshots(stand, asked.name.as_deref(), None);
+            for snapshot in &snapshots {
+                let what = match sensor_lines::part(snapshot.name) {
+                    Some(part) => part.what,
+                    None => "",
+                };
+                lines::say!("{}", sensor_lines::list_line(snapshot, what));
+            }
+            lines::ok("sensor", &format!("command={} count={}", asked.command.word(), snapshots.len()));
+        }
+    }
+}
+
+/// **`sensor command=get [name=<part>]`**: answered at once from what the threads published, but
+/// for the AHT20, which nothing reads continuously. For it, one measurement on the bus's thread
+/// ([`Request::ReadAht20`]), answered from a pass 80 ms on ([`Stand::answer_sensor`]), unless one
+/// was read in the last 2 s, or the rule that keeps windows clean forbids it now
+/// ([`aht20_refused`]): then `name=aht20` is refused `busy` with the words, and a `get` of every
+/// part answers with the AHT20's last reading and why it was not read again. A get asked while a
+/// read is under way joins it.
+fn get_sensors(stand: &mut Stand, only: Option<String>) {
+    let aht20_wanted = match only.as_deref() {
+        None => true,
+        Some(name) => name == "aht20",
+    };
+    if !aht20_wanted {
+        answer_get(stand, only.as_deref(), None);
+        return;
+    }
+    let now = lines::now_us();
+    let fresh = match readings::lock().aht20 {
+        Some(reading) => now - reading.time_us < AHT20_FRESH_US,
+        None => false,
+    };
+    if fresh {
+        answer_get(stand, only.as_deref(), None);
+        return;
+    }
+    if let Some(why) = aht20_refused(stand) {
+        match only.as_deref() {
+            Some(_) => lines::error("sensor", "busy", &format!("the AHT20 is not read now: {why}")),
+            None => answer_get(stand, None, Some(&format!("not read now: {why}; its last reading shown"))),
+        }
+        return;
+    }
+    // A read under way: this client's get waits for it too.
+    if let Some(waiting) = stand.sensor_waiting.as_mut() {
+        waiting.askers.push((stand.asker, only));
+        return;
+    }
+    let (reply, answer) = channels::channel();
+    if stand.probes.send(Request::ReadAht20 { reply }).is_err() {
+        answer_get(stand, only.as_deref(), Some("not read: the bus's thread has gone"));
+        return;
+    }
+    stand.sensor_waiting = Some(SensorWaiting { askers: vec![(stand.asker, only)], answer, asked_us: now });
+}
+
+/// **The AHT20's hold, told to the bus's owner** ([`bus_owner::hold_aht20`]): a read asked
+/// before a window or an experiment began is then left unbegun, or its result unread, so that
+/// no transfer to the AHT20 lands inside one. Set after every command and every pass, the
+/// moments at which one begins.
+fn publish_aht20_hold(stand: &Stand) {
+    bus_owner::hold_aht20(aht20_refused(stand).is_some());
+}
+
+/// **Why the AHT20 may not be measured now, if it may not**: the rule that keeps a window clean --
+/// nothing that could disturb a recording, a zero, an average or a listen happens beside one
+/// (protocol.md, "Audio") -- and, in an experiment, the run's ownership of the internal bus, which
+/// `probe` and `scan` are refused for ([`refused_in_an_experiment`]). So no read ever adds a
+/// transfer an experiment's timing could feel.
+fn aht20_refused(stand: &Stand) -> Option<&'static str> {
+    if stand.sequencer.running() {
+        return Some("an experiment runs, and owns the internal bus until its end");
+    }
+    if stand.recorder.holds_card() {
+        return Some("a recording runs");
+    }
+    if stand.cell.averaging() {
+        return Some("a zero or an average runs");
+    }
+    if stand.listen_waiting.is_some() {
+        return Some("a listen runs");
+    }
+    None
+}
+
+/// **`get`'s answer**: an `item sensor` line for each part asked, its readings with units and
+/// age, then `ok sensor command=get count=<n>`. `aht20_note` is why the AHT20 was not read for
+/// it, if it was not.
+fn answer_get(stand: &Stand, only: Option<&str>, aht20_note: Option<&str>) {
+    let snapshots = sensor_snapshots(stand, only, aht20_note);
+    for snapshot in &snapshots {
+        lines::say!("{}", sensor_lines::get_line(snapshot));
+    }
+    lines::ok("sensor", &format!("command={} count={}", sensor_lines::Command::Get.word(), snapshots.len()));
+}
+
+/// **What the shared readings held at one look**, copied out under one lock, which is let go
+/// before any line is built.
+struct Looked {
+    now: i64,
+    room: Room,
+    aht20: Option<Aht20Reading>,
+    bus_parts: BusParts,
+    ina226: Option<Ina226Result>,
+    ina226_answering: bool,
+    supply_second: Option<supply::Second>,
+    esc: Option<EscPacket>,
+    esc_count: u32,
+    cell: Option<CellSample>,
+}
+
+/// **Every part's snapshot, or the one named** (sensor_lines.rs's [`PARTS`]), from what the
+/// threads published: the shared readings, the tower's and the cell's status, the microphones'
+/// buses, the DShot line, the board's health -- each a lock held for a copy, never a bus asked.
+///
+/// [`PARTS`]: sensor_lines::PARTS
+fn sensor_snapshots(stand: &Stand, only: Option<&str>, aht20_note: Option<&str>) -> Vec<Snapshot> {
+    let now = lines::now_us();
+    let looked = {
+        let shared = readings::lock();
+        Looked {
+            now,
+            room: shared.room,
+            aht20: shared.aht20,
+            bus_parts: shared.bus_parts.clone(),
+            ina226: shared.ina226,
+            ina226_answering: shared.ina226_answering,
+            supply_second: shared.supply_second(now),
+            esc: shared.esc,
+            esc_count: shared.esc_count,
+            cell: shared.cell,
+        }
+    };
+    let mut snapshots = Vec::new();
+    for part in sensor_lines::PARTS.iter() {
+        if let Some(wanted) = only {
+            if wanted != part.name {
+                continue;
+            }
+        }
+        let snapshot = match part.name {
+            "ina226" => ina226_snapshot(stand, &looked),
+            "bmp280" => bmp280_snapshot(&looked),
+            "sht45" => sht45_snapshot(&looked),
+            "aht20" => aht20_snapshot(&looked, aht20_note),
+            "hx711" => hx711_snapshot(stand, &looked),
+            "sdp810" => sdp810_snapshot(stand, &looked),
+            "qmi8658c" => qmi8658c_snapshot(stand, &looked),
+            "esc" => esc_snapshot(stand, &looked),
+            "chip" => chip_snapshot(stand, &looked),
+            "supply" => supply_snapshot(stand, &looked),
+            // The three microphones, by their position.
+            _ => microphone_snapshot(part.name, &looked),
+        };
+        snapshots.push(snapshot);
+    }
+    snapshots
+}
+
+/// A snapshot with nothing read yet, for each part's own function to fill.
+fn blank(name: &'static str, bus: &str, address: &str) -> Snapshot {
+    Snapshot {
+        name,
+        bus: bus.to_string(),
+        address: address.to_string(),
+        found: None,
+        state: PartState::Absent,
+        age_ms: None,
+        rate_hz: None,
+        fields: Vec::new(),
+        note: None,
+    }
+}
+
+/// **An internal bus part's state**: running while it gives readings; else failed when it was
+/// found once, absent when never.
+fn bus_state(health: &PartHealth, running: bool) -> PartState {
+    match (running, health.found) {
+        (true, _) => PartState::Running,
+        (false, true) => PartState::Failed,
+        (false, false) => PartState::Absent,
+    }
+}
+
+/// A number to `decimals` places, or `-`.
+fn shown(value: Option<f32>, decimals: usize) -> String {
+    sensor_lines::fixed(value, decimals)
+}
+
+/// The INA226's newest result: the bus voltage and the shunt's current as the result gives them.
+fn ina226_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.ina226;
+    let mut snapshot = blank("ina226", "internal", "0x40");
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, looked.ina226_answering);
+    snapshot.rate_hz = Some(1_000_000.0 / ina226::RESULT_PERIOD_US);
+    let (bus_mv, current_ma, time_us) = match looked.ina226 {
+        Some(result) => (Some(result.bus_mv()), Some(result.current_ma(stand.parameters.shunt_milliohm)), Some(result.time_us)),
+        None => (None, None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    snapshot.fields = vec![("bus_mv", shown(bus_mv, 2)), ("current_ma", shown(current_ma, 2))];
+    snapshot.note = health.problem.clone();
+    snapshot
+}
+
+/// The BMP280's pressure as read, its offset the analyzer's, and its own temperature.
+fn bmp280_snapshot(looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.bmp280;
+    let address = match looked.bus_parts.bmp280_address {
+        Some(address) => format!("0x{address:02X}"),
+        None => "-".to_string(),
+    };
+    let mut snapshot = blank("bmp280", "internal", &address);
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, looked.room.pressure_pa.is_some());
+    snapshot.rate_hz = Some(1.0);
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, looked.room.bmp280_us);
+    snapshot.fields = vec![
+        ("pressure_pa", shown(looked.room.pressure_pa, 1)),
+        ("temperature_c", shown(looked.room.bmp280_temperature_c, 2)),
+    ];
+    snapshot.note = health.problem.clone();
+    snapshot
+}
+
+/// **The SHT45's own reading beside the room's**: what it measured among the electronics, the
+/// offset in use, and the room's temperature and humidity the experiments take, so that a
+/// recalibration can be checked against a reference.
+fn sht45_snapshot(looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.sht45;
+    let room = &looked.room;
+    let mut snapshot = blank("sht45", "internal", "0x44");
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, room.sht45_temperature_c.is_some());
+    snapshot.rate_hz = Some(1.0);
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, room.sht45_us);
+    snapshot.fields = vec![
+        ("temperature_c", shown(room.sht45_temperature_c, 2)),
+        ("humidity_percent", shown(room.sht45_humidity_percent, 2)),
+        ("offset_c", shown(Some(room.temperature_offset_c), 2)),
+        ("room_temperature_c", shown(room.temperature_c, 2)),
+        ("room_humidity_percent", shown(room.humidity_percent, 2)),
+    ];
+    snapshot.note = health.problem.clone();
+    snapshot
+}
+
+/// The AHT20's last reading, its probe's or a `get`'s: idle between reads, as nothing reads it
+/// continuously.
+fn aht20_snapshot(looked: &Looked, note: Option<&str>) -> Snapshot {
+    let health = &looked.bus_parts.aht20;
+    let mut snapshot = blank("aht20", "internal", "0x38");
+    snapshot.found = Some(health.found);
+    snapshot.state = match (health.found, &health.problem) {
+        (_, None) if health.found => PartState::Idle,
+        (true, Some(_)) => PartState::Failed,
+        _ => PartState::Absent,
+    };
+    let (temperature_c, humidity_percent, time_us) = match looked.aht20 {
+        Some(reading) => (Some(reading.temperature_c), Some(reading.humidity_percent), Some(reading.time_us)),
+        None => (None, None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    snapshot.fields = vec![("temperature_c", shown(temperature_c, 2)), ("humidity_percent", shown(humidity_percent, 2))];
+    // Why it was not read now, before its own problem, when there are both; the problem once,
+    // when the note already gives its words (a read that failed for that very problem).
+    snapshot.note = match (note, &health.problem) {
+        (Some(note), Some(problem)) if note.contains(problem.as_str()) => Some(note.to_string()),
+        (Some(note), Some(problem)) => Some(format!("{note}; {problem}")),
+        (Some(note), None) => Some(note.to_string()),
+        (None, Some(problem)) => Some(problem.clone()),
+        (None, None) => None,
+    };
+    snapshot
+}
+
+/// **The cell's newest count**, and in grams once calibrated: its load from its empty reading,
+/// `(raw - empty_counts) / counts_per_gram`, and the thrust from the zero, as telemetry's.
+fn hx711_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = cell::health_now();
+    let mut snapshot = blank(cell::PART, "gpio", "-");
+    snapshot.found = Some(health.last_ready_us.is_some());
+    let problem = hx711::probe(&health, looked.now);
+    snapshot.state = match (&problem, health.last_ready_us.is_some()) {
+        (None, _) => PartState::Running,
+        (Some(_), true) => PartState::Failed,
+        (Some(_), false) => PartState::Absent,
+    };
+    snapshot.rate_hz = match health.interval_us {
+        Some(interval) if interval > 0 => Some(1.0e6 / interval as f32),
+        _ => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, health.last_ready_us);
+    let raw = match looked.cell {
+        Some(sample) => Some(sample.raw),
+        None => None,
+    };
+    let load_g = match (raw, stand.parameters.empty_counts, stand.parameters.counts_per_gram) {
+        (Some(raw), Some(empty), Some(per_gram)) if per_gram != 0.0 => Some((raw as f32 - empty) / per_gram),
+        _ => None,
+    };
+    let thrust_g = match raw {
+        Some(raw) => stand.cell.thrust_of(raw, &stand.parameters),
+        None => None,
+    };
+    let raw_text = match raw {
+        Some(raw) => raw.to_string(),
+        None => "-".to_string(),
+    };
+    snapshot.fields = vec![("raw_counts", raw_text), ("load_g", shown(load_g, 2)), ("thrust_g", shown(thrust_g, 2))];
+    snapshot.note = problem;
+    snapshot
+}
+
+/// **The tower's part as its probe sees it**, from its thread's status: running while its probe
+/// finds nothing, failed once found, absent before.
+fn tower_state(part: &str, found: bool) -> (PartState, Option<String>) {
+    let problem = tower::probe(part);
+    let state = match (&problem, found) {
+        (None, _) => PartState::Running,
+        (Some(_), true) => PartState::Failed,
+        (Some(_), false) => PartState::Absent,
+    };
+    (state, problem)
+}
+
+/// **The wake's pressure**, the last telemetry line's mean of the SDP810's reads, before its zero
+/// line, and its own temperature, read at its stream's start, with that reading's own age.
+fn sdp810_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = tower::status().sdp;
+    let mut snapshot = blank("sdp810", "tower", "0x25");
+    let found = health.product.is_some() || health.streaming;
+    snapshot.found = Some(found);
+    let (state, problem) = tower_state("sdp810", found);
+    snapshot.state = state;
+    let period_us = stand.parameters.telemetry_period_ms as i64 * 1000;
+    if period_us > 0 {
+        snapshot.rate_hz = Some(tower::reads_per_line(period_us) as f32 * 1.0e6 / period_us as f32);
+    }
+    let (pressure_pa, line_us) = match stand.last_line {
+        Some((time_us, values)) if values.wake_pa.is_some() => (values.wake_pa, Some(time_us)),
+        _ => (None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, line_us);
+    let temperature_age = sensor_lines::whole_or_dash(sensor_lines::age_ms(looked.now, health.temperature_us));
+    snapshot.fields = vec![
+        ("pressure_pa", shown(pressure_pa, 3)),
+        ("temperature_c", shown(health.temperature_c, 1)),
+        ("temperature_age_ms", temperature_age),
+    ];
+    snapshot.note = problem;
+    snapshot
+}
+
+/// **Each axis's acceleration in the stand's axes**, x along the cell, z up, in g: the last
+/// telemetry line's mean of each of the sensor's axes, put in the stand's by
+/// `stand.vibration_axes` as its files are; and the vibration's RMS less the mean, as telemetry's.
+fn qmi8658c_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = tower::status().qmi;
+    let address = match health.address {
+        Some(address) => format!("0x{address:02X}"),
+        None => "-".to_string(),
+    };
+    let mut snapshot = blank("qmi8658c", "tower", &address);
+    let found = health.address.is_some();
+    snapshot.found = Some(found);
+    let (state, problem) = tower_state("qmi8658c", found);
+    snapshot.state = state;
+    snapshot.rate_hz = health.rate_hz;
+    let (means, vibration_mg, line_us) = match stand.last_line {
+        Some((time_us, values)) if values.axes_mean_counts.is_some() => (values.axes_mean_counts, values.vibration_mg, Some(time_us)),
+        _ => (None, None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, line_us);
+    // Each mean rounded to a whole count, half a milli-g, and turned into the stand's axes by the
+    // same rule as every sample of the files ([`experiment::axes::Axes::stand`]).
+    let stand_g: [Option<f32>; 3] = match means {
+        Some(means) => {
+            let mut counts = [0i16; 3];
+            for (axis, mean) in means.iter().enumerate() {
+                counts[axis] = mean.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+            }
+            let turned = tower::vibration_axes().stand(counts);
+            [
+                Some(turned[0] as f32 / qmi8658::COUNTS_PER_G),
+                Some(turned[1] as f32 / qmi8658::COUNTS_PER_G),
+                Some(turned[2] as f32 / qmi8658::COUNTS_PER_G),
+            ]
+        }
+        None => [None; 3],
+    };
+    snapshot.fields = vec![
+        ("x_g", shown(stand_g[0], 3)),
+        ("y_g", shown(stand_g[1], 3)),
+        ("z_g", shown(stand_g[2], 3)),
+        ("vibration_mg", shown(vibration_mg, 1)),
+    ];
+    snapshot.note = problem;
+    snapshot
+}
+
+/// **A microphone's level while its bus runs**: the A-weighted level over the last 0.5 s less its
+/// offset, as the status line's, while its samples say it hears; never a bus started for it.
+fn microphone_snapshot(name: &'static str, looked: &Looked) -> Snapshot {
+    let position = match name.strip_prefix("microphone_") {
+        Some(position) => position,
+        None => name,
+    };
+    let Some(bus) = recorder::bus_of(position) else {
+        let mut snapshot = blank(name, "i2s", "-");
+        snapshot.note = Some(format!("no bus for {position}"));
+        return snapshot;
+    };
+    let status = microphone::status(bus as u8);
+    let mut snapshot = blank(name, &format!("i2s{bus}"), "-");
+    snapshot.found = match status.verdict {
+        Some(Verdict::Live) => Some(true),
+        Some(_) => Some(false),
+        None => None,
+    };
+    let problem = microphone::probe(bus as u8);
+    snapshot.state = match (status.start_error, status.started_us, &problem, status.verdict) {
+        (Some(_), _, _, _) => PartState::Failed,
+        (None, None, _, _) => PartState::Idle,
+        (None, Some(_), None, _) => PartState::Running,
+        // Judged and found wanting: failed; not judged yet, just started: running.
+        (None, Some(_), Some(_), Some(_)) => PartState::Failed,
+        (None, Some(_), Some(_), None) => PartState::Running,
+    };
+    snapshot.note = match snapshot.state {
+        PartState::Idle => Some(
+            "its bus is stopped: the buses run while an experiment, record, a probe or a listen needs them, never for sensor".to_string(),
+        ),
+        _ => problem,
+    };
+    // Live, its level less its offset; otherwise none, as the status line gives none.
+    let level = match (status.verdict, status.level_db, status.started_us) {
+        (Some(Verdict::Live), Some(level), Some(_)) => Some(level - recorder::offset_db(position)),
+        _ => None,
+    };
+    snapshot.rate_hz = match status.started_us {
+        Some(_) => status.rate_hz,
+        None => None,
+    };
+    let last = match status.started_us {
+        Some(_) => status.last_buffer_us,
+        None => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, last);
+    snapshot.fields = vec![("level_dba", shown(level, 1))];
+    snapshot
+}
+
+/// **The ESC**: the electrical speed of its latest good reply, the motor's speed from it with the
+/// pole pairs known, and the temperature of its latest telemetry packet with that packet's age.
+/// Its packets' voltage and current are left out: meaningless on this ESC (protocol.md, "The
+/// ESC's speed and packet").
+fn esc_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let mut snapshot = blank("esc", "dshot", "-");
+    let good_replies = LINE.good_replies.load(Ordering::Relaxed);
+    snapshot.found = Some(good_replies > 0 || looked.esc_count > 0);
+    let sending = LINE.sending.load(Ordering::Relaxed);
+    let problem = dshot::probe();
+    snapshot.state = match (sending, &problem) {
+        (false, _) => PartState::Idle,
+        (true, None) => PartState::Running,
+        (true, Some(_)) => PartState::Failed,
+    };
+    snapshot.rate_hz = match sending {
+        true => Some(LINE.frames_per_s.load(Ordering::Relaxed) as f32),
+        false => None,
+    };
+    // **Both speeds from one look at the line, by the motor's own rule** (motor.rs, `Motor::rpm`):
+    // while good replies keep coming, the latest's electrical speed and, with the pole pairs
+    // known, the motor's; past `FRESH_REPLY_MS` neither, so that a disarmed ESC's last spin is
+    // never shown as its speed now. The reply's age either way. Its stamp is in milliseconds since
+    // boot, as the line keeps it, read before the clock, so that `motor::age_ms` is never negative
+    // across their wrap after 49 days.
+    let (electrical_rpm, rpm, reply_age_ms) = match good_replies {
+        0 => (None, None, None),
+        _ => {
+            let last_good = LINE.last_good_ms.load(Ordering::Acquire);
+            let age = motor::age_ms(machine::uptime_ms(), last_good);
+            let electrical = LINE.electrical_rpm.load(Ordering::Relaxed);
+            match age <= motor::FRESH_REPLY_MS {
+                true => {
+                    let rpm = match stand.parameters.pole_pairs {
+                        Some(pairs) if pairs > 0 => Some((electrical as f32 / pairs as f32).round() as i64),
+                        _ => None,
+                    };
+                    (Some(electrical as i64), rpm, Some(age as i64))
+                }
+                false => (None, None, Some(age as i64)),
+            }
+        }
+    };
+    snapshot.age_ms = reply_age_ms;
+    // The packet's temperature is a whole number of degrees, as the ESC sends it.
+    let (temperature_c, packet_us) = match looked.esc {
+        Some(packet) => (Some(packet.temperature_c as i64), Some(packet.time_us)),
+        None => (None, None),
+    };
+    snapshot.fields = vec![
+        ("electrical_rpm", sensor_lines::whole_or_dash(electrical_rpm)),
+        ("rpm", sensor_lines::whole_or_dash(rpm)),
+        ("temperature_c", sensor_lines::whole_or_dash(temperature_c)),
+        ("temperature_age_ms", sensor_lines::whole_or_dash(sensor_lines::age_ms(looked.now, packet_us))),
+    ];
+    let left_out = "its telemetry's voltage and current are meaningless on this ESC, not shown";
+    snapshot.note = match (sending, problem) {
+        (false, _) => Some(format!("no frames go to it, so it does not answer: it answers while armed; {left_out}")),
+        (true, Some(problem)) => Some(format!("{problem}; {left_out}")),
+        (true, None) => Some(left_out.to_string()),
+    };
+    snapshot
+}
+
+/// **The chip's own temperature**, the board's health's last second (health.rs).
+fn chip_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let row = stand.health.last();
+    let mut snapshot = blank("chip", "-", "-");
+    let started = stand.health.has_sensor();
+    snapshot.found = Some(started);
+    // A sensor whose driver never started was never found: absent, as protocol.md words it.
+    snapshot.state = match started {
+        true => PartState::Running,
+        false => PartState::Absent,
+    };
+    snapshot.rate_hz = Some(1.0);
+    let time_us = match row.chip_c {
+        Some(_) => Some(row.time_us),
+        None => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    snapshot.fields = vec![("temperature_c", shown(row.chip_c, 1))];
+    if !started {
+        snapshot.note = Some("its sensor did not start at boot, as warning chip_temperature said".to_string());
+    }
+    snapshot
+}
+
+/// **The supply as the board judges it**: the mean of the INA226's results of the last second and
+/// the lowest of them, the PD setting it matches at rest, and the voltage held at rest.
+fn supply_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.ina226;
+    let mut snapshot = blank("supply", "-", "-");
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, looked.supply_second.is_some());
+    snapshot.rate_hz = Some(1_000_000.0 / ina226::RESULT_PERIOD_US);
+    let time_us = match looked.ina226 {
+        Some(result) => Some(result.time_us),
+        None => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    let (mean_mv, lowest_mv) = match looked.supply_second {
+        Some(second) => (Some(second.mean_mv), Some(second.lowest_mv)),
+        None => (None, None),
+    };
+    let setting_v = match stand.motor.supply_setting_v {
+        Some(volts) => volts.to_string(),
+        None => "-".to_string(),
+    };
+    snapshot.fields = vec![
+        ("supply_mv", shown(mean_mv, 0)),
+        ("lowest_mv", shown(lowest_mv, 0)),
+        ("setting_v", setting_v),
+        ("rest_mv", shown(stand.motor.rest_mv, 0)),
+    ];
+    if looked.supply_second.is_none() {
+        snapshot.note = Some("no INA226 result in the last second".to_string());
+    }
+    snapshot
 }
 
 fn screen_command(stand: &mut Stand, rest: &str) {
@@ -3481,6 +4215,10 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         // The heap's low-water marks are health.csv's `internal_min_kb`: a reset
         // in a run would move them under the run's own rows.
         "memory" => second == "command=reset",
+        // `sensor command=probe` is `probe`, which talks on the internal bus;
+        // `list` and `get` read what the threads published, and in an
+        // experiment never read the AHT20.
+        "sensor" => line.split_whitespace().any(|word| word == "command=probe"),
         _ => false,
     }
 }

@@ -5,7 +5,8 @@
 //! SHT45"). **The board never reads it for the room**: where it sits it reads
 //! the electronics' warm air, and the room's temperature and humidity are the
 //! SHT45's alone (protocol.md, "Analysis", the room's air row). It is reset at
-//! boot and measured only for its self-test.
+//! boot and measured only for its self-test and when `sensor command=get` asks
+//! for it, so that its temperature shows beside the SHT45's and the BMP280's.
 //!
 //! What its datasheet asks (Aosong's AHT20, version 1.1, 5.4 and 5.5):
 //!
@@ -20,9 +21,9 @@
 //!   own command, as every part on the bus is reset by its own and never by
 //!   a general call (doc/pinmap.md).
 //!
-//! The self-test comes in two halves, [`start`] and, [`MEASURE_US`] later,
-//! [`fetch`], so that the bus's owner goes on with the INA226 while the part
-//! measures, rather than wait 80 ms for it.
+//! A measurement, the self-test's or a read's, comes in two halves, [`start`]
+//! and, [`MEASURE_US`] later, [`fetch`], so that the bus's owner goes on with
+//! the INA226 while the part measures, rather than wait 80 ms for it.
 
 use std::time::Duration;
 
@@ -31,8 +32,8 @@ use esp_idf_svc::sys::EspError;
 use super::aht20_frame;
 use super::bus::Bus;
 
-// The second half's outcome is the frame's file's, where the desktop tests
-// it; `pub use` makes it this module's name too, `aht20::Fetched`.
+// The self-test's verdict is the frame's file's, where the desktop tests it;
+// `pub use` makes it this module's name too, `aht20::Fetched`.
 pub use super::aht20_frame::Fetched;
 
 pub const ADDRESS: u8 = 0x38;
@@ -66,7 +67,7 @@ fn status(bus: &mut Bus) -> Result<u8, EspError> {
     Ok(byte[0])
 }
 
-/// **The self-test's first half**: the part answers, has its calibration
+/// **A measurement's first half**, the self-test's or a read's: the part answers, has its calibration
 /// loaded, the initialisation sent first when it has not, and starts a
 /// measurement. `None` when the measurement runs: [`fetch`] it
 /// [`MEASURE_US`] later. Else what is wrong.
@@ -92,13 +93,14 @@ pub fn start(bus: &mut Bus) -> Option<String> {
     }
 }
 
-/// **The self-test's second half**: the measurement read, then judged
-/// ([`aht20_frame::judge`]): its CRC checked, and its temperature one a bench
-/// indoors can have, the electronics' warmth included.
-pub fn fetch(bus: &mut Bus) -> Fetched {
+/// **The measurement's second half**: its seven bytes read, for the self-test
+/// to judge ([`aht20_frame::judge`]: its CRC checked, and its temperature one a
+/// bench indoors can have, the electronics' warmth included) and for a read to
+/// decode ([`aht20_frame::decode`]). `Err` holds the problem's words.
+pub fn fetch(bus: &mut Bus) -> Result<[u8; 7], String> {
     let mut bytes = [0u8; 7];
-    if let Err(error) = bus.read(ADDRESS, &mut bytes) {
-        return Fetched::Done(Some(format!("measurement unread: {error}")));
+    match bus.read(ADDRESS, &mut bytes) {
+        Ok(()) => Ok(bytes),
+        Err(error) => Err(format!("measurement unread: {error}")),
     }
-    aht20_frame::judge(&bytes)
 }

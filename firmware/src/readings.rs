@@ -10,6 +10,9 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 
+// The room's air from the SHT45's: its temperature plus config.json's offset, its humidity moved
+// to that temperature (crates/experiment's air.rs, where `cargo test` runs the arithmetic).
+use experiment::air;
 use experiment::supply::Second;
 
 /// One INA226 result: its two registers as read, and when it was ready.
@@ -42,14 +45,33 @@ impl Ina226Result {
 }
 
 /// The room's air as last read: `None` for a part that has not answered.
-#[derive(Clone, Copy, Default)]
+///
+/// **`temperature_c` and `humidity_percent` are the room's**, the SHT45's reading made the room's
+/// with config.json's `calibration.room_temperature_offset_c` (crates/experiment's air.rs): every
+/// reader of the room takes them -- `get room_temperature_c`, an experiment's points.csv and its
+/// config.json at Start, the setup's check -- so that the offset is applied in this one place. The
+/// SHT45's own reading stays beside them, for `sensor`, so that a later recalibration can be
+/// checked against a reference.
+#[derive(Clone, Copy)]
 pub struct Room {
     /// The BMP280's pressure, in Pa, as read: its offset is the analyzer's.
     pub pressure_pa: Option<f32>,
-    /// The SHT45's temperature, in °C.
+    /// The room's temperature, in °C: the SHT45's plus the offset in use.
     pub temperature_c: Option<f32>,
-    /// The SHT45's relative humidity, in %.
+    /// The room's relative humidity, in %: the SHT45's at the room's temperature.
     pub humidity_percent: Option<f32>,
+    /// **The SHT45's own reading**, as it measured it among the electronics, and when, µs since
+    /// boot.
+    pub sht45_temperature_c: Option<f32>,
+    pub sht45_humidity_percent: Option<f32>,
+    pub sht45_us: Option<i64>,
+    /// **The offset in use**, in °C: config.json's, 0 until it is read and wherever it cannot be
+    /// taken (console.rs, `use_config`).
+    pub temperature_offset_c: f32,
+    /// **The BMP280's own temperature**, its die's among the electronics, which its pressure's
+    /// compensation needs, and when it was read, µs since boot: for `sensor`, never the room's.
+    pub bmp280_temperature_c: Option<f32>,
+    pub bmp280_us: Option<i64>,
     /// **The once-a-second reads so far, and when the last ended**: an
     /// experiment's window takes the reads inside it (protocol.md,
     /// "Analysis", the room's air), each told from the last by the count.
@@ -58,10 +80,140 @@ pub struct Room {
 }
 
 impl Room {
+    /// Nothing read, no offset. A `const fn`, as [`Readings::new`] is built at compile time.
+    pub const fn new() -> Room {
+        Room {
+            pressure_pa: None,
+            temperature_c: None,
+            humidity_percent: None,
+            sht45_temperature_c: None,
+            sht45_humidity_percent: None,
+            sht45_us: None,
+            temperature_offset_c: 0.0,
+            bmp280_temperature_c: None,
+            bmp280_us: None,
+            reads: 0,
+            read_us: None,
+        }
+    }
+
     /// **One read of the room's air ended**, whatever each part answered.
     pub fn read_ended(&mut self, time_us: i64) {
         self.reads = self.reads.wrapping_add(1);
         self.read_us = Some(time_us);
+    }
+
+    /// **An SHT45 reading**, at `time_us`: kept as measured, and made the room's with the offset
+    /// in use.
+    pub fn sht45_read(&mut self, temperature_c: f32, humidity_percent: f32, time_us: i64) {
+        self.sht45_temperature_c = Some(temperature_c);
+        self.sht45_humidity_percent = Some(humidity_percent);
+        self.sht45_us = Some(time_us);
+        self.make_the_rooms();
+    }
+
+    /// **The SHT45 silent**: its reading goes, and the room's with it.
+    pub fn sht45_lost(&mut self) {
+        self.sht45_temperature_c = None;
+        self.sht45_humidity_percent = None;
+        self.make_the_rooms();
+    }
+
+    /// **The offset from now on**, in °C: the room's values worked again at once from the SHT45's
+    /// last reading, so that a `get room_temperature_c` right after `config set` already has it,
+    /// rather than at the next read, up to a second later.
+    pub fn use_temperature_offset(&mut self, offset_c: f32) {
+        self.temperature_offset_c = offset_c;
+        self.make_the_rooms();
+    }
+
+    /// The room's temperature and humidity from the SHT45's reading and the offset; none without
+    /// a reading. Without a humidity, which the SHT45 always gives with its temperature, the
+    /// temperature alone.
+    fn make_the_rooms(&mut self) {
+        let Some(sensor_c) = self.sht45_temperature_c else {
+            self.temperature_c = None;
+            self.humidity_percent = None;
+            return;
+        };
+        match self.sht45_humidity_percent {
+            Some(sensor_percent) => {
+                let room = air::room_air(sensor_c, sensor_percent, self.temperature_offset_c);
+                self.temperature_c = Some(room.temperature_c);
+                self.humidity_percent = Some(room.humidity_percent);
+            }
+            None => {
+                self.temperature_c = Some(air::room_temperature_c(sensor_c, self.temperature_offset_c));
+                self.humidity_percent = None;
+            }
+        }
+    }
+}
+
+/// **One AHT20 reading**, taken by its self-test or by `sensor command=get`: it is never read for
+/// the room (sensors.rs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aht20Reading {
+    /// Microseconds since boot when it was read.
+    pub time_us: i64,
+    pub temperature_c: f32,
+    pub humidity_percent: f32,
+}
+
+/// **What the internal bus's owner last made of one of its parts**, for `sensor command=list`:
+/// whether it has answered since boot, and why it does not answer now, in its warning's words,
+/// `None` while it does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartHealth {
+    pub found: bool,
+    pub problem: Option<String>,
+}
+
+impl PartHealth {
+    /// Not looked at yet. A `const fn`, for [`Readings::new`].
+    pub const fn new() -> PartHealth {
+        PartHealth { found: false, problem: None }
+    }
+
+    /// It answered as it should.
+    pub fn answers(&mut self) {
+        self.found = true;
+        self.problem = None;
+    }
+
+    /// It did not, for this reason.
+    pub fn fails(&mut self, problem: &str) {
+        self.problem = Some(problem.to_string());
+    }
+
+    /// It answered, so it is there, but not as it should: the AHT20's frame
+    /// whose temperature no bench can have, or whose CRC fails.
+    pub fn found_failing(&mut self, problem: &str) {
+        self.found = true;
+        self.problem = Some(problem.to_string());
+    }
+}
+
+/// **The internal bus's four parts**, as its owner last saw them, and the BMP280's address once
+/// found, 0x76 or 0x77.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BusParts {
+    pub ina226: PartHealth,
+    pub bmp280: PartHealth,
+    pub bmp280_address: Option<u8>,
+    pub sht45: PartHealth,
+    pub aht20: PartHealth,
+}
+
+impl BusParts {
+    const fn new() -> BusParts {
+        BusParts {
+            ina226: PartHealth::new(),
+            bmp280: PartHealth::new(),
+            bmp280_address: None,
+            sht45: PartHealth::new(),
+            aht20: PartHealth::new(),
+        }
     }
 }
 
@@ -167,6 +319,10 @@ pub struct Readings {
     pub ina226_answering: bool,
     /// The room's air, each part as last read.
     pub room: Room,
+    /// The AHT20's last reading, by a probe or a `sensor` read.
+    pub aht20: Option<Aht20Reading>,
+    /// The internal bus's parts as its owner last saw them.
+    pub bus_parts: BusParts,
     /// The latest good packet from the ESC's telemetry pad.
     pub esc: Option<EscPacket>,
     /// How many good packets there have been since boot.
@@ -194,7 +350,9 @@ impl Readings {
             ina226_count: 0,
             ina226_second: VecDeque::new(),
             ina226_answering: false,
-            room: Room { pressure_pa: None, temperature_c: None, humidity_percent: None, reads: 0, read_us: None },
+            room: Room::new(),
+            aht20: None,
+            bus_parts: BusParts::new(),
             esc: None,
             esc_count: 0,
             esc_bad: 0,

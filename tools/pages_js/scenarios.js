@@ -905,3 +905,169 @@ runTimersOf(1000);
 expect("experiments closing: closed, the list read, the run's row done, with its Results",
   [conn.sent.slice(2), experimentRows()[0].children[4].textContent, experimentRows()[0].children[7].children[0].textContent, timers.length], [["card status", "experiment list"], "done", "Results", 0]);
 experimentsView.leave();
+// ---
+// Step 31: Settings' Sensors panel: nothing asked while it is shut; opened, `sensor command=get`
+// at once and then every 3 s, never a second while the first is unanswered; the room's temperature
+// and the three sensors' own side by side, the line saying why they differ and which the
+// experiments take, and a row a part with what it is, its readings in words, their age and the
+// part's state, a failed part's words under its readings; shut, or the view left, nothing asked;
+// back with the panel open, asked again; in an experiment, running or waiting, nothing asked, the
+// last readings kept, greyed, their ages counted on; a refusal said the same way; a firmware
+// without the command said so; the contents' link opens the panel.
+conn.reset();
+conn.status = parse("status experiment_state=idle flags=-");
+var sensorLines = [
+  "item sensor name=ina226 state=running age_ms=12 bus_mv=9013.75 current_ma=12.50",
+  "item sensor name=bmp280 state=running age_ms=611 pressure_pa=101234.5 temperature_c=27.41",
+  "item sensor name=sht45 state=running age_ms=431 temperature_c=28.06 humidity_percent=41.20 offset_c=-3.00 room_temperature_c=25.06 room_humidity_percent=49.16",
+  "item sensor name=aht20 state=idle age_ms=95 temperature_c=29.10 humidity_percent=38.20",
+  "item sensor name=hx711 state=absent age_ms=- raw_counts=- load_g=- thrust_g=- text=no count since boot",
+  "item sensor name=qmi8658c state=failed age_ms=- x_g=- y_g=- z_g=- vibration_mg=- text=not answering at 0x6B or 0x6A",
+];
+var sensorAnswer = { lines: sensorLines, reply: `ok sensor command=get count=${sensorLines.length}` };
+conn.responder = (line) => (line === "sensor command=get" ? sensorAnswer : settingsResponder(line));
+var sensorsPanel = el("settings-sensors");
+var sensorAsks = () => conn.sent.filter((line) => line.startsWith("sensor"));
+var sensorIntervals = () => intervals.filter((interval) => interval.ms === 3000).length;
+var setPanel = (open) => {
+  sensorsPanel.open = open;
+  sensorsPanel.fire("toggle");
+};
+var boxTexts = () => ["sensors-room", "sensors-room-age", "sensors-sht45", "sensors-sht45-age", "sensors-bmp280", "sensors-bmp280-age", "sensors-aht20", "sensors-aht20-age"].map((id) => el(id).textContent);
+var rowCells = () => el("sensors-rows").children.map((row) => [row.className, row.children.map((cell) => cell.textContent)]);
+var ageCells = () => el("sensors-rows").children.map((row) => row.children[2].textContent);
+// The status's writes counted: a `role="status"` region is read out at each write.
+var statusWrites = 0;
+var textProperty = Object.getOwnPropertyDescriptor(FakeElement.prototype, "textContent");
+Object.defineProperty(el("sensors-status"), "textContent", { configurable: true,
+  get() { return textProperty.get.call(this); },
+  set(text) { statusWrites += 1; textProperty.set.call(this, text); } });
+// A clock of the step's own for `performance.now()`, put back at the step's end.
+var realNow = performance.now;
+var clockMs = 1000000;
+performance.now = () => clockMs;
+settings.enter({});
+// ---
+expect("sensors: nothing asked, and no interval set, while the panel is shut", [sensorAsks(), sensorIntervals(), el("sensors-table").hidden], [[], 0, true]);
+setPanel(true);
+// ---
+expect("sensors: opened, every part asked at once, and one 3 s interval set", [sensorAsks(), sensorIntervals()], [["sensor command=get"], 1]);
+expect("sensors: the answer counted", el("sensors-status").textContent, "6 parts, as the board last read them.");
+expect("sensors: the room's temperature, then the three sensors' own side by side, each with its age", boxTexts(),
+  ["25.06 °C", "431 ms old", "28.06 °C", "431 ms old", "27.41 °C", "611 ms old", "29.10 °C", "95 ms old"]);
+expect("sensors: the line saying why the three differ and which the experiments take, its member name breakable",
+  [el("sensors-room-note").textContent, el("sensors-room-note").children[1].tagName, el("sensors-room-note").children[1].children.filter((child) => typeof child !== "string").length],
+  ["Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm each differently, so the three differ and none is the room's. The experiments take the SHT45's plus calibration.room_temperature_offset_c (now -3.00 °C), found against a reference thermometer.",
+    "CODE", 5]);
+expect("sensors: a row a part, its name and what it is, its readings in words, their age and its state; an absent or failed one marked, its words under its readings",
+  [el("sensors-table").hidden, rowCells()],
+  [false, [
+    ["", ["ina226the supply's current", "bus 9013.75 mV, current 12.50 mA", "12 ms", "running"]],
+    ["", ["bmp280the room's pressure", "pressure 101234.5 Pa, temperature 27.41 °C", "611 ms", "running"]],
+    ["", ["sht45the room's temperature and humidity", "own temperature 28.06 °C, own humidity 41.20 %, offset -3.00 °C, room temperature 25.06 °C, room humidity 49.16 %", "431 ms", "running"]],
+    ["", ["aht20the air under the display", "temperature 29.10 °C, humidity 38.20 %", "95 ms", "idle"]],
+    ["refused", ["hx711the load cell", "-no count since boot", "-", "absent"]],
+    ["refused", ["qmi8658cthe vibration", "-not answering at 0x6B or 0x6A", "-", "failed"]],
+  ]]);
+expect("sensors: the age and the state cells labelled for a phone's stacked rows, the readings not greyed",
+  [el("sensors-rows").children[0].children.map((cell) => [cell.className, cell.dataset.label === undefined ? null : cell.dataset.label]), el("sensors-table").classList.contains("stale")],
+  [[["", null], ["", null], ["sensor-age", "Age"], ["sensor-state", "State"]], false]);
+conn.reset();
+clockMs += 3000;
+statusWrites = 0;
+runIntervalsOf(3000);
+runIntervalsOf(3000);
+// ---
+expect("sensors: a tick asks again; a second tick while that answer is still out asks nothing", sensorAsks(), ["sensor command=get"]);
+expect("sensors: the same words not written again, so a screen reader is not told them anew", [el("sensors-status").textContent, statusWrites], ["6 parts, as the board last read them.", 0]);
+conn.reset();
+setPanel(false);
+runIntervalsOf(3000);
+// ---
+expect("sensors: shut: the interval cleared, nothing asked", [sensorIntervals(), sensorAsks()], [0, []]);
+// Opened again, its answer of two parts held until after the view is left: dropped then.
+sensorAnswer = { lines: sensorLines.slice(0, 2), reply: "ok sensor command=get count=2" };
+setPanel(true);
+conn.reset();
+settings.leave();
+runIntervalsOf(3000);
+// ---
+expect("sensors: the view left with the panel open: the interval cleared, nothing asked, an answer that came after leaving dropped",
+  [sensorIntervals(), sensorAsks(), el("sensors-status").textContent, el("sensors-rows").children.length], [0, [], "6 parts, as the board last read them.", 6]);
+sensorAnswer = { lines: sensorLines, reply: `ok sensor command=get count=${sensorLines.length}` };
+settings.enter({});
+// ---
+expect("sensors: back with the panel still open: asked at once, the interval set again", [sensorAsks(), sensorIntervals()], [["sensor command=get"], 1]);
+conn.reset();
+conn.tell("status", parse("status experiment_state=running flags=-"));
+clockMs += 125000;
+runIntervalsOf(3000);
+// ---
+expect("sensors: an experiment runs: a tick asks nothing, and says why", [sensorAsks(), el("sensors-status").textContent],
+  [[], "Paused while an experiment runs: each ask would be a row of its events.csv. The Run view shows the run's readings. Below, in grey, the last readings the board gave, their ages counted on from then."]);
+expect("sensors: paused, the last readings kept, greyed, each age counted on from its answer, none in milliseconds",
+  [boxTexts(), ageCells(), el("sensors-table").classList.contains("stale"), el("sensors-trio").classList.contains("stale")],
+  [["25.06 °C", "2 min 5 s old", "28.06 °C", "2 min 5 s old", "27.41 °C", "2 min 6 s old", "29.10 °C", "2 min 5 s old"], ["2 min 5 s", "2 min 6 s", "2 min 5 s", "2 min 5 s", "-", "-"], true, true]);
+conn.tell("status", parse("status experiment_state=waiting flags=-"));
+runIntervalsOf(3000);
+// ---
+expect("sensors: waiting after a stop: still nothing asked", sensorAsks(), []);
+conn.tell("status", parse("status experiment_state=done flags=-"));
+runIntervalsOf(3000);
+// ---
+expect("sensors: the run over: asked again, the readings fresh, no longer greyed",
+  [sensorAsks(), el("sensors-sht45-age").textContent, el("sensors-table").classList.contains("stale"), el("sensors-status").textContent],
+  [["sensor command=get"], "431 ms old", false, "6 parts, as the board last read them."]);
+conn.reset();
+sensorAnswer = { reply: "error sensor code=busy text=the AHT20 is not read now: a zero or an average runs" };
+clockMs += 6000;
+runIntervalsOf(3000);
+// ---
+expect("sensors: a refusal's words, the last readings kept, greyed and aged",
+  [sensorAsks(), el("sensors-status").textContent, el("sensors-sht45-age").textContent, el("sensors-table").classList.contains("stale")],
+  [["sensor command=get"], "Not read. Refused, busy: the AHT20 is not read now: a zero or an average runs. Below, in grey, the last readings the board gave, their ages counted on from then.", "6.4 s old", true]);
+sensorAnswer = { reply: "error sensor code=unknown_command text=no such command in this firmware" };
+runIntervalsOf(3000);
+// ---
+expect("sensors: a firmware without the command, said so",
+  el("sensors-status").textContent.startsWith("This firmware has no sensor command: get room_temperature_c in the console below gives the room's temperature."), true);
+setPanel(false);
+conn.reset();
+el("settings-sensors-link").fire("click");
+sensorsPanel.fire("toggle");
+// ---
+expect("sensors: the contents' link opens the panel, which then asks", [sensorsPanel.open, sensorAsks()], [true, ["sensor command=get"]]);
+setPanel(false);
+settings.leave();
+performance.now = realNow;
+conn.responder = settingsResponder;
+// ---
+// Step 32: Settings' self-test: a problem's row marked and its words; a well part's reading, not
+// marked; no "No problem found" beside a problem; with none, the board's count.
+conn.reset();
+var probeAnswer = { lines: [
+  "item probe part=aht20 problem=yes temperature_c=61.20 humidity_percent=12.00 text=temperature 61.2 C, outside -10 to 60 C",
+  "item probe part=sht45 problem=no temperature_c=28.06 humidity_percent=41.20 text=well",
+], reply: "ok probe problems=1" };
+conn.responder = (line) => (line === "probe" ? probeAnswer : settingsResponder(line));
+settings.enter({});
+el("probe-run").fire("click");
+// ---
+var probeRowsShown = () => el("probe-list").children.map((row) => [row.className, row.textContent]);
+expect("probe: the problem marked, the well part's reading not, and no 'No problem found' beside a problem", probeRowsShown(), [
+  ["refused", "aht20: temperature 61.2 C, outside -10 to 60 C (temperature 61.20 °C, humidity 12.00 %)"],
+  ["", "sht45: well (temperature 28.06 °C, humidity 41.20 %)"],
+]);
+probeAnswer = { lines: ["item probe part=sht45 problem=no temperature_c=28.06 humidity_percent=41.20 text=well"], reply: "ok probe problems=0" };
+el("probe-run").fire("click");
+// ---
+expect("probe: none a problem: the well part's reading, then the board's count", probeRowsShown(), [
+  ["", "sht45: well (temperature 28.06 °C, humidity 41.20 %)"],
+  ["", "No problem found (the board counted 0)."],
+]);
+probeAnswer = { reply: "error probe code=busy text=a probe is running" };
+el("probe-run").fire("click");
+// ---
+expect("probe: a refusal, its words, marked", probeRowsShown(), [["refused", "Refused, busy: a probe is running"]]);
+settings.leave();
+conn.responder = settingsResponder;

@@ -616,7 +616,14 @@ flag. A microphone whose level in the silence config.json's `room_noise` does no
 of that check, as the board had nothing to compare it with: an experiment begun on a firmware before
 the silence after and resumed on one with it. With one silence the floor is its level. config.json's
 `room_noise` adds the last `listen` before Start, when there was one, to the report's facts; with
-neither the silence rows nor the member, the report says nothing about the room.
+neither the silence rows nor the member, the report says nothing about the room's noise.
+
+**The room's temperature and humidity arrive corrected.** The board adds config.json's
+`calibration.room_temperature_offset_c` to the SHT45's temperature, and moves its humidity to that
+temperature, before it writes points.csv ([protocol.md](protocol.md#configjson), the `calibration`
+row): the analyzer takes points.csv's `room_temperature_c` and `room_humidity_percent` as they are,
+never adds the offset again, and names it among the report's facts, "Room's temperature", and in
+analysis.json's `parameters_used`, `room_temperature_offset_c`, 0 for a file from before it.
 
 ## What runs where
 

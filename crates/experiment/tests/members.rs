@@ -27,12 +27,12 @@ fn shown(value: f64) -> String {
     format!("{value}")
 }
 
-/// **The table**: thirty members, each name once, each a dotted path of lowercase words, letters
+/// **The table**: thirty-one members, each name once, each a dotted path of lowercase words, letters
 /// digits and `_`, each help printable ASCII without `=` -- it goes last in a line, as its `text`
 /// -- and neither empty nor padded.
 #[test]
 fn the_table_names_each_member_once_with_its_help() {
-    assert_eq!(MEMBERS.len(), 30);
+    assert_eq!(MEMBERS.len(), 31);
     for (index, member) in MEMBERS.iter().enumerate() {
         for other in &MEMBERS[index + 1..] {
             assert_ne!(member.name, other.name);
@@ -63,10 +63,10 @@ fn the_table_names_each_member_once_with_its_help() {
     assert_eq!(MEMBERS[0].name, "charger_current_ma.5");
     assert_eq!(MEMBERS[5].name, "microphone_buses.top");
     assert_eq!(MEMBERS[8].name, "calibration.date");
-    assert_eq!(MEMBERS[18].name, "motor.resistance_ohm");
-    assert_eq!(MEMBERS[22].name, "esc.firmware");
-    assert_eq!(MEMBERS[24].name, "stand.wake_radius_mm");
-    assert_eq!(MEMBERS[29].name, "parameters.kv_source");
+    assert_eq!(MEMBERS[19].name, "motor.resistance_ohm");
+    assert_eq!(MEMBERS[23].name, "esc.firmware");
+    assert_eq!(MEMBERS[25].name, "stand.wake_radius_mm");
+    assert_eq!(MEMBERS[30].name, "parameters.kv_source");
     assert_eq!(members::member("calibration"), None);
 }
 
@@ -100,6 +100,10 @@ fn each_kind_and_range_is_one_word() {
     assert_eq!(
         kind_and_range("calibration.room_pressure_offset_pa"),
         ("number", "-2000-2000".to_string())
+    );
+    assert_eq!(
+        kind_and_range("calibration.room_temperature_offset_c"),
+        ("number", "-10-10".to_string())
     );
     assert_eq!(
         kind_and_range("calibration.microphone_offsets_db.top"),
@@ -156,7 +160,7 @@ fn each_kind_and_range_is_one_word() {
 /// list's most numbers, 8, its refusal's words hold (`every_refusal_says_the_form_and_the_range`).
 #[test]
 fn every_row_has_the_documents_name_kind_and_range() {
-    let expected: [(&str, &str, &str); 30] = [
+    let expected: [(&str, &str, &str); 31] = [
         ("charger_current_ma.5", "whole", "500-10000"),
         ("charger_current_ma.9", "whole", "500-10000"),
         ("charger_current_ma.12", "whole", "500-10000"),
@@ -176,6 +180,7 @@ fn every_row_has_the_documents_name_kind_and_range() {
             "number",
             "-2000-2000",
         ),
+        ("calibration.room_temperature_offset_c", "number", "-10-10"),
         ("calibration.microphone_offsets_db.top", "number", "-20-20"),
         (
             "calibration.microphone_offsets_db.plane",
@@ -528,7 +533,7 @@ fn a_list_holds_one_to_eight_numbers() {
 /// **An unknown name is refused with the table's first few names**, and how many more there are.
 #[test]
 fn an_unknown_name_is_refused_with_the_first_few_names() {
-    let expected = "no member stand.modes here: charger_current_ma.5, charger_current_ma.9, charger_current_ma.12, charger_current_ma.15, and 26 more, which config lists";
+    let expected = "no member stand.modes here: charger_current_ma.5, charger_current_ma.9, charger_current_ma.12, charger_current_ma.15, and 27 more, which config lists";
     assert_eq!(set("stand.modes", "1"), Err(expected.to_string()));
     assert!(set("parameters.kv", "2900")
         .expect_err("not a member")
@@ -591,17 +596,19 @@ fn the_fixed_buses_are_pinmaps_and_the_rule_takes_them() {
     assert_eq!(taken, Ok([1, 0, 2]));
 }
 
-/// **Retry by id with the members it ran with, and only with them**: the buses, the offsets and
-/// the axes the board records with now, against those the experiment's config.json says it ran
-/// with -- each after the board's fallbacks, which the firmware applies before asking. Each one
-/// that differs is named with both values, the buses first, then each offset by position, then
-/// the axes, and the words end with what to do.
+/// **Retry by id with the members it ran with, and only with them**: the buses, the offsets, the
+/// axes and the room's temperature offset the board records with now, against those the
+/// experiment's config.json says it ran with -- each after the board's fallbacks, which the
+/// firmware applies before asking. Each one that differs is named with both values, the buses
+/// first, then each offset by position, then the axes, then the room's temperature offset, and the
+/// words end with what to do.
 #[test]
 fn a_resume_is_refused_with_other_buses_offsets_or_axes() {
     let ran_with = InUse {
         buses: [1, 0, 2],
         offsets_db: [2.5, 0.0, -1.7],
         axes: "-x,y,-z".to_string(),
+        room_temperature_offset_c: -3.0,
     };
     assert_eq!(members::resume_refusal(&ran_with, &ran_with.clone()), None);
     let advice =
@@ -649,16 +656,25 @@ fn a_resume_is_refused_with_other_buses_offsets_or_axes() {
             "it ran with stand.vibration_axes -x,y,-z, the board's now x,-y,-z: {advice}"
         ))
     );
-    // All three at once: the buses, each offset that differs by its position, the axes.
+    // The room's temperature offset, compared exactly as the microphones' are: the SHT45's
+    // temperature plus another offset would give the later rows another room.
+    let mut room = ran_with.clone();
+    room.room_temperature_offset_c = -2.5;
+    assert_eq!(
+        members::resume_refusal(&ran_with, &room),
+        Some(format!("it ran with calibration.room_temperature_offset_c -3 C, the board's now -2.5 C: {advice}"))
+    );
+    // All four at once: the buses, each offset that differs by its position, the axes, the room's.
     let all = InUse {
         buses: [0, 1, 2],
         offsets_db: [0.0, 0.5, -1.7],
         axes: "x,y,z".to_string(),
+        room_temperature_offset_c: 0.0,
     };
     let words = members::resume_refusal(&ran_with, &all).expect("a refusal");
     assert_eq!(
         words,
-        format!("it ran with microphone_buses top on bus 1, plane on 0, bottom on 2, the board's now top on bus 0, plane on 1, bottom on 2; with calibration.microphone_offsets_db.top 2.5 dB, the board's now 0 dB; with calibration.microphone_offsets_db.plane 0 dB, the board's now 0.5 dB; with stand.vibration_axes -x,y,-z, the board's now x,y,z: {advice}")
+        format!("it ran with microphone_buses top on bus 1, plane on 0, bottom on 2, the board's now top on bus 0, plane on 1, bottom on 2; with calibration.microphone_offsets_db.top 2.5 dB, the board's now 0 dB; with calibration.microphone_offsets_db.plane 0 dB, the board's now 0.5 dB; with stand.vibration_axes -x,y,-z, the board's now x,y,z; with calibration.room_temperature_offset_c -3 C, the board's now 0 C: {advice}")
     );
     // The words go last in an `error` line, as its `text`: printable ASCII, and no `=`.
     for character in words.chars() {
@@ -691,7 +707,7 @@ fn a_value_in_a_line_is_one_word() {
 #[test]
 #[allow(clippy::type_complexity)]
 fn members_keeps_its_signatures() {
-    let _: [Member; 30] = MEMBERS;
+    let _: [Member; 31] = MEMBERS;
     let _: &str = CLEAR;
     let _: fn(&str) -> Option<&'static Member> = members::member;
     let _: fn(&str, &str) -> Result<Value, String> = members::check;
@@ -703,8 +719,14 @@ fn members_keeps_its_signatures() {
         buses: [1, 0, 2],
         offsets_db: [0.0; 3],
         axes: "-x,y,-z".to_string(),
+        room_temperature_offset_c: 0.0,
     };
-    let _: ([usize; 3], [f32; 3], String) = (in_use.buses, in_use.offsets_db, in_use.axes);
+    let _: ([usize; 3], [f32; 3], String, f32) = (
+        in_use.buses,
+        in_use.offsets_db,
+        in_use.axes,
+        in_use.room_temperature_offset_c,
+    );
     let _: fn(&Value) -> String = Value::line;
     let _: fn(Takes) -> &'static str = Takes::kind;
     let _: fn(Takes) -> String = Takes::range;

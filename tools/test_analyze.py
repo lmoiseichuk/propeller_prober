@@ -2319,6 +2319,48 @@ class RoomFloor(Temporary):
         self.assertIn("config.json's room_noise is not an object", experiment.problems)
         self.assertIsNone(analyze.listen_before_start(experiment))
 
+    def test_the_rooms_temperature_offset_is_named_and_never_applied_again(self):
+        # config.json's calibration.room_temperature_offset_c: the board added it to the SHT45's
+        # temperature, and moved the humidity to the room's, before it wrote points.csv, so the
+        # analyzer names it among the facts and in analysis.json and leaves points.csv's room
+        # columns as they are. A file from before the offset, a 0 or a null says nothing.
+        folder = self.copy_of(self.steady, "offset")
+        path = os.path.join(folder, "config.json")
+        with open(path, encoding="utf-8") as file:
+            config = json.load(file)
+
+        def analysed(offset):
+            if offset == "missing":
+                config["calibration"].pop("room_temperature_offset_c", None)
+            else:
+                config["calibration"]["room_temperature_offset_c"] = offset
+            with open(path, "w", newline="\n", encoding="utf-8") as file:
+                json.dump(config, file)
+            analysis = analyze.analyze([folder])
+            experiment, outcome = analysis.experiments[0]
+            summary = analyze.experiment_summary(experiment, outcome, {experiment.id})
+            page = analyze.experiment_markdown(experiment, outcome, summary, None, analyze.Charts())
+            document = analyze.analysis_document(analysis, [summary])
+            room = [row.unchecked_columns.get("room_temperature_c") for row in experiment.rows]
+            humidity = [row.unchecked_columns.get("room_humidity_percent") for row in experiment.rows]
+            return experiment, page, document["experiments"][0]["parameters_used"], room, humidity
+
+        for offset in ("missing", 0, None):
+            experiment, page, used, room, humidity = analysed(offset)
+            self.assertEqual(analyze.room_temperature_offset(experiment), 0.0, offset)
+            self.assertIsNone(analyze.room_temperature_words(experiment), offset)
+            self.assertNotIn("Room's temperature", page)
+            self.assertEqual(used["room_temperature_offset_c"], 0.0)
+        experiment, page, used, offset_room, offset_humidity = analysed(-3)
+        self.assertEqual(analyze.room_temperature_offset(experiment), -3.0)
+        self.assertIn("\n- **Room's temperature:** the SHT45's plus -3 °C (`calibration.room_temperature_offset_c` in "
+                      "config.json): points.csv's room temperature and humidity are the room's, as the board "
+                      "corrected them\n", page)
+        self.assertEqual(used["room_temperature_offset_c"], -3.0)
+        # points.csv's columns as the board wrote them, the offset nowhere added again.
+        self.assertEqual((offset_room, offset_humidity), (room, humidity))
+        self.assertTrue(any(value is not None for value in room))
+
 
 class BaseInterpolation(unittest.TestCase):
     """**The base's value at a point's speed** (protocol.md, "The base"): linear between its two nearest

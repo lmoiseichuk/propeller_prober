@@ -30,7 +30,8 @@
 //! tests/start_memory.rs, with an allocator that counts PSRAM's blocks and internal RAM's apart,
 //! what an experiment's Start makes in memory and where: README.txt and config.json's text
 //! through folder_texts.rs, in PSRAM, and the CSV headers, the device's part and the run's step
-//! machine, in internal RAM.
+//! machine, in internal RAM; tests/sensor_lines.rs sensor_lines.rs's, the `sensor` command's
+//! arguments read and refused, its parts, and its lines as a client gets them.
 //! examples/report.rs
 //! runs report.rs on a card's folder, for tools/test_results.py. Nothing here goes into the board's
 //! image.
@@ -52,10 +53,10 @@
 //! stand-in, [`placement`], which only marks the work that the board's allocator puts in PSRAM
 //! and makes the report's DMA buffers as plain `Vec`s, noted by their addresses; folder_texts.rs
 //! uses config.rs, parameters.rs and the same stand-in;
-//! captive.rs, boot_button.rs, channels.rs, health_reading.rs, bmp280_search.rs,
-//! microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs, dma_memory.rs and
-//! memory_reading.rs use nothing but the standard library; aht20_frame.rs uses crc8.rs, both
-//! drivers' files, compiled at this crate's root.
+//! captive.rs, boot_button.rs, channels.rs, health_reading.rs, sensor_lines.rs,
+//! bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs,
+//! dma_memory.rs and memory_reading.rs use nothing but the standard library; aht20_frame.rs uses
+//! crc8.rs, both drivers' files, compiled at this crate's root.
 
 // **The firmware's style, which Clippy would fold**: its files spell out an `Option`'s and a
 // `Result`'s outcomes in a `match`, each with its own arm, rather than in `map`, `ok()` or `?`, as
@@ -112,6 +113,10 @@ pub mod memory_reading;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/folder_texts.rs"]
 pub mod folder_texts;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/sensor_lines.rs"]
+pub mod sensor_lines;
 
 // Seven of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's

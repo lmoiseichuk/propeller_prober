@@ -77,6 +77,7 @@ mod psram;
 mod readings;
 mod recorder;
 mod report;
+mod sensor_lines;
 mod sensors;
 mod sequencer;
 mod telnet;

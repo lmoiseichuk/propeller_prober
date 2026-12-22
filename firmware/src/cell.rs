@@ -309,6 +309,12 @@ fn set_up_interrupt(hx711: &mut Hx711, notifier: Arc<Notifier>) -> Result<(), Es
     unsafe { data.subscribe(on_edge) }
 }
 
+/// **The cell as its thread last saw it**, copied out for `sensor`: its last
+/// result and when, its mean interval, why it does not run.
+pub fn health_now() -> hx711::Health {
+    health().clone()
+}
+
 /// **The probe of the HX711**, from what its thread has seen.
 pub fn probe() -> Option<String> {
     let health = health().clone();

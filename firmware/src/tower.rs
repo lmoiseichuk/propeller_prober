@@ -620,9 +620,29 @@ pub struct LineSums {
 }
 
 /// What a line takes from the tower.
+#[derive(Clone, Copy)]
 pub struct LineValues {
     pub wake_pa: Option<f32>,
     pub vibration_mg: Option<f32>,
+    /// **Each axis's mean over the line's period**, in counts, in the
+    /// sensor's own axes: the acceleration the stand holds it at, gravity
+    /// among it, which `sensor` shows in the stand's axes; `None` with no
+    /// sample. The line itself does not print it.
+    pub axes_mean_counts: Option<[f64; 3]>,
+}
+
+/// **Each axis's mean** over the samples between two looks at the sums, in
+/// counts, the sensor's own axes; `None` with no sample.
+pub fn axes_mean_counts(before: &VibrationSums, now: &VibrationSums) -> Option<[f64; 3]> {
+    let samples = now.samples.wrapping_sub(before.samples);
+    if samples == 0 {
+        return None;
+    }
+    let mut means = [0.0f64; 3];
+    for (axis, mean) in means.iter_mut().enumerate() {
+        *mean = now.sum[axis].wrapping_sub(before.sum[axis]) as f64 / samples as f64;
+    }
+    Some(means)
 }
 
 impl LineSums {
@@ -632,7 +652,11 @@ impl LineSums {
 
     /// This line's values, and the sums kept for the next.
     pub fn take(&mut self, wake: WakeSums, vibration: VibrationSums) -> LineValues {
-        let values = LineValues { wake_pa: wake_pa(&self.wake, &wake), vibration_mg: vibration_mg(&self.vibration, &vibration) };
+        let values = LineValues {
+            wake_pa: wake_pa(&self.wake, &wake),
+            vibration_mg: vibration_mg(&self.vibration, &vibration),
+            axes_mean_counts: axes_mean_counts(&self.vibration, &vibration),
+        };
         self.wake = wake;
         self.vibration = vibration;
         values
@@ -1649,6 +1673,7 @@ impl Tower {
                         self.sdp_health.scale = Some(full.scale);
                         self.sdp_health.temperature_c = Some(full.temperature_c);
                         let header = now_us();
+                        self.sdp_health.temperature_us = Some(header);
                         let due = next_read_due(grid_in_use(self.started_us), header);
                         self.sdp = Sdp::Streaming { due_us: due, last_header_us: header };
                         self.sdp_health.streaming = true;

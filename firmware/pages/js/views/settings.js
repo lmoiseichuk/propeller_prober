@@ -2,8 +2,9 @@
 //
 // views/settings.js: Settings, `/device` (doc/protocol.md, "The pages"): the parameters, set,
 // restored and saved; config.json's own members, each set and kept in the file at once; the
-// network for the next restart, and Restart; the card; the board; the clients; the parts'
-// self-test; a console for any line. Its markup is index.html's `view-settings`; the parameters'
+// network for the next restart, and Restart; the card; the board; the clients; the sensors, every
+// part's readings side by side, asked again every few seconds while their panel is open; the
+// parts' self-test; a console for any line. Its markup is index.html's `view-settings`; the parameters'
 // and the members' rows are made here. The board holds every rule: the page checks no range and
 // shows the board's words when it refuses. No confirm() and no modal dialog: either would keep the
 // STOP bar from being pressed, so Restart asks inline.
@@ -26,6 +27,12 @@ let cancels = [];
 let waitingTimer = null;
 let clientsTimer = null;
 let mountTimer = null;
+let sensorsTimer = null;         // the Sensors panel's interval while it is open, null otherwise
+let sensorsAsking = false;       // a `sensor command=get` sent and not answered yet
+let sensorsLast = null;          // the last good answer's items and when it came, null before one
+
+/** How often the Sensors panel asks for every part's readings while it is open. */
+const SENSORS_EVERY_MS = 3000;
 
 /** What a set does beyond its own value, where it matters (protocol.md, the Parameters table):
  *  said on the row, as the `item parameter` line has no field for it. */
@@ -80,6 +87,11 @@ export function enter() {
   if (connection.isReady()) {
     refresh();
   }
+  // An address that ends in the panel's own #jump opens it, as its contents link does.
+  if (location.hash === "#settings-sensors") {
+    element("settings-sensors").open = true;
+  }
+  followSensorsPanel();
 }
 
 export function leave() {
@@ -90,6 +102,7 @@ export function leave() {
   clearInterval(waitingTimer);
   clearTimeout(clientsTimer);
   clearTimeout(mountTimer);
+  stopSensors();
 }
 
 /** The controls, once: the markup stays in the document between visits. */
@@ -115,6 +128,13 @@ function wire() {
   element("card-eject").addEventListener("click", () => cardAction("card eject", "Ejected: the card can come out. Put it back only with the board unplugged."));
   element("card-mount").addEventListener("click", () => cardAction("card mount", "Mounted."));
   element("board-refresh").addEventListener("click", loadBoard);
+  // A <details> says "toggle" whenever it opens or shuts, by a click or a script.
+  element("settings-sensors").addEventListener("toggle", followSensorsPanel);
+  // The contents' link opens the fold it jumps to, which would otherwise show its title alone; the
+  // fold's "toggle" then starts the asking. The jump itself is the browser's, after this.
+  element("settings-sensors-link").addEventListener("click", () => {
+    element("settings-sensors").open = true;
+  });
   element("probe-run").addEventListener("click", probe);
   element("console-form").addEventListener("submit", sendFromConsole);
 }
@@ -886,7 +906,318 @@ async function loadClients() {
 async function probe() {
   element("probe-list").replaceChildren(make("li", "", "Probing every part ..."));
   const reply = await connection.ask("probe");
-  listInto("probe-list", reply, "probe", (item) => `${shown(item, "part")}: ${shown(item, "text")}`, `No problem found (the board counted ${shown(reply.line, "problems")}).`);
+  const rows = probeRows(reply.items).map((row) => make("li", row.problem ? "refused" : "", row.text));
+  if (!reply.ok) {
+    rows.push(make("li", "refused", refusalText(reply)));
+  } else if (!rows.some((row) => row.className === "refused")) {
+    rows.push(make("li", "", `No problem found (the board counted ${shown(reply.line, "problems")}).`));
+  }
+  element("probe-list").replaceChildren(...rows);
+}
+
+/**
+ * **`probe`'s items as rows**: each part's problem, or `well` for a part whose self-test took a
+ * reading, with that reading in words. An item without `problem=`, a firmware's from before the
+ * readings, is a problem, as every item was then.
+ */
+export function probeRows(items) {
+  const rows = [];
+  for (const item of items) {
+    if (item.name !== "item" || item.words[0] !== "probe") {
+      continue;
+    }
+    const problem = shown(item, "problem") !== "no";
+    const readings = readingWords(item);
+    const reading = readings.length === 0 ? "" : ` (${readings.join(", ")})`;
+    rows.push({ problem, text: `${shown(item, "part")}: ${problem ? shown(item, "text") : "well"}${reading}` });
+  }
+  return rows;
+}
+
+// --- the sensors ------------------------------------------------------------------------------------
+
+/** Each unit a field's name ends with (protocol.md, `sensor`), and how the page writes it; the
+ *  longer endings first, so that `_mg` is not taken for `_g`. */
+const UNITS = [["_percent", "%"], ["_counts", "counts"], ["_dba", "dB(A)"], ["_rpm", "RPM"], ["_hz", "Hz"], ["_mv", "mV"], ["_ma", "mA"], ["_mg", "mg"], ["_pa", "Pa"],
+  ["_c", "\u00b0C"], ["_g", "g"], ["_v", "V"]];
+
+/** **The fields whose name alone reads wrongly**, each with its words and its unit: `rpm` has no
+ *  `_` before its unit, and "electrical" alone says nothing of a speed. */
+const LABELS = new Map([["rpm", ["speed", "RPM"]], ["electrical_rpm", ["electrical speed", "RPM"]]]);
+
+/** A `sensor` or `probe` item's fields that are not readings: who and how it is, not what it reads. */
+const NOT_READINGS = ["name", "part", "problem", "state", "age_ms", "text", "bus", "address", "found", "rate_hz"];
+
+/** **What each part is, in a few words**, under its name in the table: the chips' names say
+ *  nothing to a reader without the docs. A part a later firmware adds has none, and shows its
+ *  name alone. */
+const PART_WORDS = new Map([
+  ["ina226", "the supply's current"], ["bmp280", "the room's pressure"], ["sht45", "the room's temperature and humidity"],
+  ["aht20", "the air under the display"], ["hx711", "the load cell"], ["sdp810", "the wake's pressure"],
+  ["qmi8658c", "the vibration"], ["microphone_top", "a microphone"], ["microphone_plane", "a microphone"],
+  ["microphone_bottom", "a microphone"], ["esc", "the motor's controller"], ["chip", "the P4's own temperature"],
+  ["supply", "the supply, from the INA226"],
+]);
+
+/** The config.json member the room's line names, set in the config.json panel above. */
+const OFFSET_MEMBER = "calibration.room_temperature_offset_c";
+
+/** Milliseconds as "430 ms", "2.5 s" or "3 min 5 s"; `-` for none. */
+export function ageWords(milliseconds) {
+  if (milliseconds === null) {
+    return "-";
+  }
+  if (milliseconds < 1000) {
+    return `${milliseconds} ms`;
+  }
+  return milliseconds < 60000 ? `${(milliseconds / 1000).toFixed(1)} s` : durationFromSeconds(milliseconds / 1000);
+}
+
+/** **An age the board gave, `laterMs` on**: what the reading's age is now, when the answer it came
+ *  in is that old; null stays null. */
+function agedBy(milliseconds, laterMs) {
+  return milliseconds === null ? null : milliseconds + laterMs;
+}
+
+/**
+ * **An item's readings in words**, in its order: `temperature_c=28.06` as "temperature 28.06 degrees C",
+ * the unit taken from the field's name, the name's words before it, or the words of
+ * [`LABELS`]; a part's own reading that has the room's beside it (`temperature_c` beside
+ * `room_temperature_c`) said as its own; a reading with an age of its own (`temperature_age_ms`)
+ * with that age, `laterMs` on; one without a value left out, so that a part reads as what it has.
+ * A value's `%20` and `%25` read back as a space and a percent sign (lines.js, `wordText`).
+ */
+export function readingWords(item, laterMs = 0) {
+  const words = [];
+  for (const [field, value] of item.fields) {
+    if (NOT_READINGS.includes(field) || field.endsWith("_age_ms") || value === null) {
+      continue;
+    }
+    const unit = UNITS.find(([ending]) => field.endsWith(ending));
+    const stem = unit === undefined ? field : field.slice(0, field.length - unit[0].length);
+    let label = stem.replace(/_/g, " ");
+    let unitWords = unit === undefined ? "" : unit[1];
+    if (LABELS.has(field)) {
+      [label, unitWords] = LABELS.get(field);
+    } else if (item.fields.has(`room_${field}`)) {
+      // A Map's `has` is true for a field present without a value too: the SHT45's own is its
+      // own whether or not the room's could be worked out.
+      label = `own ${label}`;
+    }
+    let text = unitWords === "" ? `${label} ${wordText(value)}` : `${label} ${wordText(value)} ${unitWords}`;
+    const ownAge = numberOf(item, `${stem}_age_ms`);
+    if (ownAge !== null) {
+      text += ` (${ageWords(agedBy(ownAge, laterMs))} old)`;
+    }
+    words.push(text);
+  }
+  return words;
+}
+
+/** **A `sensor command=get` item as a row of the table**: the part, what it is, its readings in
+ *  words, the age of its reading, `laterMs` on, its state, and the board's words on it, if any. */
+export function sensorRow(item, laterMs = 0) {
+  const readings = readingWords(item, laterMs);
+  const part = shown(item, "name");
+  return {
+    part,
+    what: PART_WORDS.has(part) ? PART_WORDS.get(part) : "",
+    readings: readings.length === 0 ? "-" : readings.join(", "),
+    age: ageWords(agedBy(numberOf(item, "age_ms"), laterMs)),
+    state: shown(item, "state"),
+    note: shown(item, "text") === "-" ? "" : shown(item, "text"),
+  };
+}
+
+/**
+ * **The room's temperature and the three sensors' own, side by side**: the room's, the SHT45's
+ * plus the offset in use, which the experiments take; then the SHT45's own, the BMP280's and the
+ * AHT20's, each as its part's item gives it, with its age, `laterMs` on. Null for a part not in
+ * the answer or without a reading.
+ */
+export function roomTemperatures(items, laterMs = 0) {
+  const byName = new Map();
+  for (const item of items) {
+    if (item.name === "item" && item.words[0] === "sensor") {
+      byName.set(shown(item, "name"), item);
+    }
+  }
+  const reading = (name, field) => {
+    const item = byName.get(name);
+    if (item === undefined || shown(item, field) === "-") {
+      return null;
+    }
+    return { value: shown(item, field), age: ageWords(agedBy(numberOf(item, "age_ms"), laterMs)) };
+  };
+  return {
+    room: reading("sht45", "room_temperature_c"),
+    sht45: reading("sht45", "temperature_c"),
+    bmp280: reading("bmp280", "temperature_c"),
+    aht20: reading("aht20", "temperature_c"),
+    offset: reading("sht45", "offset_c"),
+  };
+}
+
+/** **Why the three differ, and which the experiments take**, in words, under the boxes: each
+ *  sensor reads the air where it stands, and the room's is the SHT45's plus the offset, found
+ *  against a reference thermometer; with no offset, where to set one; without the SHT45, what the
+ *  setup asks for instead. */
+export function roomNote(temperatures) {
+  const spots = "Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display's stand, "
+    + "the SHT45 stands in its slot beside the perfboard, and the electronics warm each differently, so the three differ and none is the room's.";
+  if (temperatures.room === null) {
+    return `${spots} The experiments take the SHT45's plus ${OFFSET_MEMBER}: with no SHT45 reading now, the setup asks for the room's temperature typed.`;
+  }
+  const offset = temperatures.offset === null ? 0 : Number(temperatures.offset.value);
+  if (offset === 0) {
+    return `${spots} The experiments take the SHT45's plus ${OFFSET_MEMBER}, none set now: if a reference thermometer beside the stand reads otherwise, set the difference as ${OFFSET_MEMBER} in config.json above.`;
+  }
+  return `${spots} The experiments take the SHT45's plus ${OFFSET_MEMBER} (now ${temperatures.offset.value} \u00b0C), found against a reference thermometer.`;
+}
+
+/** **A text with the offset's member name breakable at its dots and underscores**: a `<code>` with
+ *  a `<wbr>` after each, so that a phone breaks the 37 letters there rather than anywhere, and a
+ *  copy of the name is still the name. The rest stays text. */
+function withMemberBreaks(text) {
+  const nodes = [];
+  const pieces = text.split(OFFSET_MEMBER);
+  pieces.forEach((piece, index) => {
+    if (index > 0) {
+      const code = make("code", "", "");
+      // Each dot and underscore kept at the end of its piece: "calibration.", "room_", ... "c".
+      for (const part of OFFSET_MEMBER.replace(/([._])/g, "$1\n").split("\n")) {
+        code.append(part, document.createElement("wbr"));
+      }
+      nodes.push(code);
+    }
+    if (piece !== "") {
+      nodes.push(piece);
+    }
+  });
+  return nodes;
+}
+
+/** The panel open and the view shown: ask now and every few seconds; otherwise stop asking. */
+function followSensorsPanel() {
+  if (visible && element("settings-sensors").open) {
+    startSensors();
+  } else {
+    stopSensors();
+  }
+}
+
+function startSensors() {
+  if (sensorsTimer !== null) {
+    return;
+  }
+  sensorsTimer = setInterval(readSensors, SENSORS_EVERY_MS);
+  readSensors();
+}
+
+function stopSensors() {
+  clearInterval(sensorsTimer);
+  sensorsTimer = null;
+}
+
+/**
+ * **Every part's readings, asked once** (`sensor command=get`): never a second while the first is
+ * unanswered, as the board answers one command at a time and a slow answer would pile them up; and
+ * none while an experiment runs or waits after a stop, as each command would become a row of its
+ * events.csv -- the Run view shows the run's readings, and the console still sends one by hand.
+ * Paused, the last readings stay, their ages counted on.
+ */
+async function readSensors() {
+  if (!visible || sensorsAsking) {
+    return;
+  }
+  if (["running", "waiting"].includes(experimentState)) {
+    showSensorsStale("Paused while an experiment runs: each ask would be a row of its events.csv. The Run view shows the run's readings.");
+    return;
+  }
+  sensorsAsking = true;
+  const reply = await connection.ask("sensor command=get");
+  sensorsAsking = false;
+  if (visible) {
+    showSensors(reply);
+  }
+}
+
+/** **The status line under the hint, set only when its words change**: it is a `role="status"`
+ *  region, which a screen reader reads out at each change, and the same words every 3 s would be
+ *  read out every 3 s. */
+function sensorsStatus(text) {
+  if (element("sensors-status").textContent !== text) {
+    element("sensors-status").textContent = text;
+  }
+}
+
+/** The answer into the panel: the four temperatures, the line under them, and a row a part; a
+ *  refusal said, the last readings kept with their ages counted on. */
+function showSensors(reply) {
+  if (!reply.ok) {
+    showSensorsStale(reply.code === "unknown_command"
+      ? "This firmware has no sensor command: get room_temperature_c in the console below gives the room's temperature."
+      : `Not read. ${asSentence(refusalText(reply))}`);
+    return;
+  }
+  const items = reply.items.filter((item) => item.name === "item" && item.words[0] === "sensor");
+  // `performance.now()`: milliseconds on a clock that only goes forward, whatever the wall
+  // clock does, for the ages counted on from this answer.
+  sensorsLast = { items, at: performance.now() };
+  drawSensors(items, 0, false);
+  sensorsStatus(`${items.length} parts, as the board last read them.`);
+}
+
+/** Words ended with a full stop, unless they end a sentence already: the board's own words end
+ *  with none, and more follow them in the status. */
+function asSentence(words) {
+  return /[.!?]$/.test(words) ? words : `${words}.`;
+}
+
+/** **No new answer**, paused or refused: the words why, and the last answer's readings, if there
+ *  was one, greyed, each age the board gave plus the time since. */
+function showSensorsStale(why) {
+  if (sensorsLast === null) {
+    sensorsStatus(why);
+    return;
+  }
+  drawSensors(sensorsLast.items, Math.round(performance.now() - sensorsLast.at), true);
+  sensorsStatus(`${why} Below, in grey, the last readings the board gave, their ages counted on from then.`);
+}
+
+/** The boxes, the line under them and the table, from an answer's items, `laterMs` after it came;
+ *  `stale` greys them. */
+function drawSensors(items, laterMs, stale) {
+  const temperatures = roomTemperatures(items, laterMs);
+  for (const [name, id] of [["room", "sensors-room"], ["sht45", "sensors-sht45"], ["bmp280", "sensors-bmp280"], ["aht20", "sensors-aht20"]]) {
+    const reading = temperatures[name];
+    element(id).textContent = reading === null ? "-" : `${reading.value} \u00b0C`;
+    element(`${id}-age`).textContent = reading === null ? "" : `${reading.age} old`;
+  }
+  element("sensors-room-note").replaceChildren(...withMemberBreaks(roomNote(temperatures)));
+  const rows = items.map((item) => {
+    const row = sensorRow(item, laterMs);
+    const tr = make("tr", row.state === "failed" || row.state === "absent" ? "refused" : "", "");
+    const part = make("th", "", row.part);
+    if (row.what !== "") {
+      part.append(make("span", "sensor-what", row.what));
+    }
+    const readings = make("td", "", row.readings);
+    if (row.note !== "") {
+      readings.append(make("span", "sensor-note", row.note));
+    }
+    // `data-label` is the cell's heading when a phone stacks a row's cells (stand.css).
+    const age = make("td", "sensor-age", row.age);
+    age.dataset.label = "Age";
+    const state = make("td", "sensor-state", row.state);
+    state.dataset.label = "State";
+    tr.append(part, readings, age, state);
+    return tr;
+  });
+  element("sensors-rows").replaceChildren(...rows);
+  element("sensors-table").hidden = rows.length === 0;
+  element("sensors-table").classList.toggle("stale", stale);
+  element("sensors-trio").classList.toggle("stale", stale);
 }
 
 // --- the console ------------------------------------------------------------------------------------

@@ -183,7 +183,7 @@ settled points; this firmware does not work it out yet: the analyzer does
 | the speed above 105 % of `speed_cap_rpm` for 100 ms | `overspeed` | RPM |
 | the cell's net load ([The range rule](#the-range-rule)), lifting or pushing, above `force_limit_percent` of `cell_rating_g` in two samples running: 110 g on the cell either way with the defaults, 825 g with a 750 g cell | `force_limit` | g |
 | the throttle above zero and no good reply from the ESC for 100 ms (an unpowered ESC, a broken signal wire), or no INA226 result for 300 ms, about four, on which every voltage, current and power limit and the throttle ceiling depend | `esc_silent`, `ina226_silent` | ms |
-| the throttle above zero and every good reply from the ESC reporting zero speed, or none ([The ESC's speed and packet](#the-escs-speed-and-packet)), for 500 ms: a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears; or a [spin-up](#states) that holds no speed in 2 s, a motor left in the ESC's open-loop start | `no_rotation` | ms; for the spin-up, since it began |
+| the throttle above zero and every good reply from the ESC reporting zero speed, or none ([The ESC's speed and packet](#the-escs-speed-and-packet)), for 500 ms, and during a [spin-up](#states) for 2 s, as long as it waits, which from rest it ends first (after `throttle`, the 2 s count from that earlier rise, and this rule may end it, its value then 2,001 or more): a motor lead open, a jammed propeller, a motor that does not start, which the speed loop would otherwise drive to the throttle ceiling and start at that throttle when the fault clears; or a spin-up that holds no speed in 2 s, a motor left in the ESC's open-loop start or one that never turned, its throttle stepped up twice | `no_rotation` | ms; for the spin-up, since it began |
 | the supply above `supply_max_mv`, or, while the throttle is above zero, below the floor: `supply_min_mv` less 0.54 Ω × the current ([The supply](#the-supply)) | `supply_high`, `supply_low` | mV |
 | the current above `current_max_ma` for 200 ms | `current_high` | mA |
 | the power at the ESC above `power_hard_limit_w` for 200 ms: the hard limit | `power_high` | W |
@@ -193,11 +193,15 @@ settled points; this firmware does not work it out yet: the analyzer does
 
 AM32 reports zero speed while it is not turning the motor; with a throttle but no back-EMF it steps
 the motor every 22.5 ms, and its reply, the period of its last six steps, reads zero within about
-0.16 s (computed), while a healthy start shows a speed within about 0.2 s (an estimate), its sine
-start-up being off ([bring-up](bringup.md#the-escs-settings)). A motor that does turn in that
-open-loop start, slower than AM32 hears its back-EMF, reports its slow speed instead, about 1,000 to
-1,500 electrical RPM on the bench's motor, for 2.4 s at throttle 60 before AM32 gives up: the
-spin-up stops it first, at 2 s.
+0.16 s (computed), and below 917 electrical RPM, 153 RPM on the bench's motor, its sine start-up
+being off ([bring-up](bringup.md#the-escs-settings)). A motor that does turn in that open-loop
+start, slower than AM32 hears its back-EMF, reports its slow speed instead, about 1,000 to 1,500
+electrical RPM on the bench's motor, for 2.4 s at throttle 60 before AM32 gives up: the spin-up
+stops it first, at 2 s. With the motor alone and the standard propeller every start reported a
+speed within 50 ms; a printed propeller of 6 g, 110 mm across, started at 136 reported none for
+about its first 0.3 s, and twice in three starts a speed near 0.3 s and then zeros, which stopped
+the motor at 0.8 s while AM32 was still starting it. So during a spin-up the zeros are the spin-up's
+to judge: it steps its throttle on them, and gives up at its own 2 s.
 
 ### The watch
 
@@ -646,7 +650,7 @@ with the values it started with; those marked *disarmed* change only while the E
 |---|---|---|---|
 | `pole_pairs`, `shunt_milliohm` | none, 10 | RPM = electrical RPM ÷ `pole_pairs`, `speed` refused until it is set ([bringup.md](bringup.md#the-pole-count)); the INA226's shunt in mΩ, R010 on the module ([pinmap.md](pinmap.md#the-ina226)); disarmed | yes |
 | `speed_cap_rpm`, `throttle_max`, `throttle_margin`, `throttle_manual_max` | 0, 1999, 1.2, 200 | the speed cap: a higher target refused (`above_speed_cap`), 105 % of it for 100 ms a stop, an experiment's set to its top × 1.03 at its arming and put back at its disarming; the throttle ceiling, the loop's highest throttle, set at arm and from each INA226 result, never by `set` ([The supply](#the-supply)); its margin for the load's I × R drop; `throttle`'s limit, 10 %; `speed_cap_rpm` and `throttle_margin` disarmed | `throttle_margin` |
-| `feed_forward`, `kp`, `ki` | at arm, 0.05, 0.5 | the loop's throttle per RPM, set at every arm to 1999 ÷ (kv × V), and the [spin-up](#states)'s throttle its product with the lower of `motor.lowest_steady_rpm` and the target; its gains ([bringup.md](bringup.md#the-speed-loop)), `ki` held while the throttle is at a limit or the ESC reports zero speed | `kp`, `ki` |
+| `feed_forward`, `kp`, `ki` | at arm, 0.05, 0.5 | the loop's throttle per RPM, set at every arm to 1999 ÷ (kv × V), and the [spin-up](#states)'s first throttle its product with the lower of `motor.lowest_steady_rpm` and the target; its gains ([bringup.md](bringup.md#the-speed-loop)), `ki` held while the throttle is at a limit or the ESC reports zero speed | `kp`, `ki` |
 | `ramp_up_rpm_per_s`, `ramp_down_rpm_per_s`, `arm_ms`, `dshot_rate`, `dshot_frames_per_s` | 2000, 1000, 1500, 600, 1000 | the ramps, gently down so that no braking energy reaches the charger, between points and at each leg's end, which comes down to the start at `ramp_down_rpm_per_s` before its zero throttle ([Steps](#steps), 4); 10-100,000 RPM/s; ms of zero throttle before the ESC counts as armed; DShot300 or DShot600; frames per second, 500-4,000; the last three disarmed | yes |
 | `cell_rating_g`, `counts_per_gram`, `empty_counts`, `moving_mass_g` | 100, none, none, none | the cell's rated load in g, the base of the range rule's and the force stop's percentages, a change clearing the calibration, as a new cell needs one; counts per gram of downward load, signed; the cell's reading with nothing on its free end; the motor assembly's mass in g, as the cell weighs it; the last three set by the [calibration](bringup.md#calibrating-the-load-cell), `arm` refused until then (`not_calibrated`); disarmed | yes |
 | `range_percent`, `force_limit_percent`, `power_soft_percent`, `power_hard_limit_w` | 90, 110, 75, 40 | % of `cell_rating_g` for [the range rule](#the-range-rule) and the force stop; % of the charger's power for the soft limit, at most 90 % of the hard limit; the hard limit in W, the motor's maximum ([Limits](#limits)) | yes |
@@ -663,7 +667,7 @@ with the values it started with; those marked *disarmed* change only while the E
 | `idle` | none | still; the ESC disarmed | `arm`: to `arming`; the state after every reset: the motor never turns without `arm`, then `speed` or `throttle` |
 | `arming` | zero throttle | still | after `arm_ms`: to `armed` if the ESC answered, else to `idle` with `esc_silent` |
 | `armed` | zero throttle | still or coasting | a target or throttle above zero: to `run`; `disarm`: to `idle`; a stop: to `stopped` |
-| `run` | the speed loop's throttle, from rest the spin-up's first | turning | `speed rpm=0`: to `armed`; a stop: to `stopped` |
+| `run` | the speed loop's throttle, from rest the spin-up's | turning | `speed rpm=0`: to `armed`; a stop: to `stopped` |
 | `stopped` | zero throttle, so that the coast shows in the telemetry; none, the line held low, after `esc_runaway` | coasting, then still | `arm`: to `arming`, answered `inspection_needed` as [After a stop](#after-a-stop-or-a-reset) says; `disarm`: to `idle` |
 | any, while the supply reads below the floor ([The supply](#the-supply): the ESC unpowered, the board on USB alone) | none, the line held low, so that no current flows into the ESC's signal pad | still | |
 
@@ -673,18 +677,39 @@ the set point's ramp, and a throttle that moves through AM32's open-loop start l
 leg's first point and after a Retry -- with no speed reported, one below config.json's
 `motor.lowest_steady_rpm`, or one above `speed_cap_rpm` (a garbled reply), first aims at the lower
 of `motor.lowest_steady_rpm` and the target, and holds one throttle, `feed_forward` × that speed,
-rounded, at least 1 and at most `throttle_max` in every pass: the throttle that turns the unloaded
-motor at about that speed, 136 at 9.13 V for a 2,900 kv motor whose lowest steady speed is 1,800
-RPM. The set point reads 0 meanwhile. Once the latest reply, read at every pass of the main loop,
-about once a millisecond, has reported a speed in the band for 0.1 s -- from half the speed aimed
-at, but never below 3,000 electrical RPM ÷ `pole_pairs`, about twice the fastest AM32's open-loop
-start reported on the bench, to twice it -- the loop takes over with no bump: its set point the
-median of the last five replies, its integral the throttle held less `feed_forward` × that set
-point, then the ramp to the target. A reply out of the band, or a pass with none, starts the 0.1 s
-again. No speed held within 2 s of the spin-up's first throttle: a `no_rotation` stop
-([Limits](#limits)). A motor turning between its lowest steady speed and the speed cap is taken by
-the loop at its speed, with no spin-up. A new target during the spin-up changes the target alone.
-Every stop acts through the spin-up as through the loop, and a dry run's arming never reaches it.
+rounded, at least 1 and at most `throttle_max`, in every pass until it steps (below): the throttle
+that turns the unloaded motor at about that speed, 136 at 9.13 V for a 2,900 kv motor whose lowest
+steady speed is 1,800 RPM. The set point reads 0 meanwhile. Once the latest reply, read at every
+pass of the main loop, about once a millisecond, has reported a speed in the band for 0.1 s -- from
+half the speed aimed at, but never below 3,000 electrical RPM ÷ `pole_pairs`, about twice the
+fastest AM32's open-loop start reported on the bench, to twice it -- the loop takes over with no
+bump: its set point the median of the last five replies, its integral the throttle held less
+`feed_forward` × that set point, then the ramp to the target. A reply out of the band, or a pass
+with none, starts the 0.1 s again. **Every reply zero, or none, for 0.5 s** -- since the spin-up's
+first throttle, its last reply above zero, or its last step -- **steps the throttle up by half the
+first throttle, twice at most**, more torque for a heavy propeller that AM32 has not yet caught:
+136, 204 and 252 at 9.13 V, 83, 125 and 166 at 15 V; never past 252, the throttle whose DShot value,
+299, is the last under the 300 at which AM32's stuck-rotor protection allows a start 10 blind steps
+instead of 100, and never past `throttle_max`. A reply above zero keeps the throttle, since one that
+moves while AM32 turns the motor can lose it; a step takes that risk where it cannot see it, as AM32
+replies zero below 153 RPM even while it turns the rotor. The hand-over then takes the throttle
+held, with no bump as before, and **for the next 1,000 zero crosses**, about 28 revolutions of a
+motor with 6 pole pairs, counted from the replies' speeds, each at most the set point, **the loop's
+throttle stays at 252 or below**, `throttle_limited` while that holds it: AM32 forgets its count of
+blind steps after 1,000 zero crosses, or after 100 while its input, the throttle + 47, is under 200;
+from an input of 300 it cuts the motor once that count has passed 10, and after a step the count may
+be 20 or more while the loop, its integral from the throttle held, would ask past 252 within a
+fraction of a second. A spin-up handed over above 252, below about 5 V, gets no such hold. A motor a
+step started may first turn faster than the speed aimed at, up to twice it unloaded: with a speed
+cap set just over a low target, an `overspeed` stop. No speed held within 2 s of the spin-up's first
+throttle: a `no_rotation` stop ([Limits](#limits)), whose 0.5 s of zeros waits for the spin-up
+meanwhile. A jammed propeller is so driven for 2 s, not 0.5 s: at 252 about 1.15 V on the motor at
+any supply, 1.7 to 2.9 A in its windings, 6 to 10 mN·m, about half of what a 6 g propeller needed at
+6,700 RPM, 3 to 5 J over the 2 s, and about 0.2 to 0.4 A from a 9 V supply (estimates, from the
+motor's 0.4 Ω at bring-up and the 0.66 Ω its 6,700 RPM point gives). A motor turning between its
+lowest steady speed and the speed cap is taken by the loop at its speed, with no spin-up. A new
+target during the spin-up changes the target alone. Every stop acts through the spin-up as through
+the loop, and a dry run's arming never reaches it.
 
 **A dry run's arming** ([The dry run](#the-dry-run)) goes through the same states, its throttle
 always 0: it never reaches `run`, and from its `arming` to its `disarm` no target or throttle above

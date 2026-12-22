@@ -46,15 +46,23 @@
 //! `motor.lowest_steady_rpm`, starts a spin-up first: one throttle,
 //! `feed_forward` × the lower of that speed and the target, held until the ESC
 //! reports a speed held, then the loop takes over from that speed with no
-//! bump; not held in 2 s, a `no_rotation` stop. The spin-up and the loop --
-//! its ramps, its PI, when its integral may grow -- are crates/experiment's
+//! bump, its throttle at 252 or below for the next 1,000 zero crosses; every
+//! reply zero for 0.5 s, the throttle a step higher, twice at most and never
+//! past 252; not held in 2 s, a `no_rotation` stop. The spin-up and the loop
+//! -- its ramps, its PI, when its integral may grow -- are crates/experiment's
 //! speed_loop.rs, a [`SpeedLoop`] kept here, tested on the desktop with the
-//! bench's starts. What stays here has no host test, only the build:
-//! `speed` entering it from the open loop with the speed of the latest reply,
-//! each pass handing it that speed and sending the throttle it answers or
-//! stopping the motor, and every stop, arming, `throttle` and `speed rpm=0`
-//! setting it off. Every stop acts through the spin-up as through the loop:
-//! the limits are judged first in each pass.
+//! bench's starts, a heavy propeller's among them. What stays here has no
+//! host test, only the build: `speed` entering it from the open loop with the
+//! speed of the latest reply, each pass handing it that speed and sending the
+//! throttle it answers or stopping the motor, the zero-reply rule's ms handed
+//! to it, and every stop, arming, `throttle` and `speed rpm=0` setting it off.
+//! Every stop acts through the spin-up as through the loop: the limits are
+//! judged first in each pass. **The zero-reply rule alone waits for a
+//! spin-up**: its 0.5 s becomes the spin-up's 2 s while one is under way, as
+//! the loop decides (`SpeedLoop::still_too_long`), so that the spin-up, which
+//! steps its throttle on those zeros, judges them -- a heavy propeller replies
+//! zero for longer than the motor alone, and was stopped 0.8 s into a start
+//! AM32 was still making.
 
 use core::sync::atomic::Ordering;
 
@@ -1006,14 +1014,18 @@ impl Motor {
             }
             // Every good reply at zero speed for 500 ms since the throttle rose:
             // no turning reply since the rise counts from the rise, one counts
-            // from the last.
+            // from the last. During a spin-up, as long as the spin-up waits,
+            // 2 s: it steps its throttle on these zeros and from rest gives up
+            // first, at its own 2 s, `no_rotation` too (the module's comment).
+            // The loop decides, so that the rule is host-tested whole: this
+            // hands it the ms and acts on the answer.
             if let Some(rose_ms) = self.throttle_rose_ms {
                 let turned_since_rise = LINE.turning_replies.load(Ordering::Acquire) != self.turning_at_rise;
                 let still_ms = match turned_since_rise {
                     true => age_ms(now_ms, LINE.last_turning_ms.load(Ordering::Acquire)),
                     false => age_ms(now_ms, rose_ms),
                 };
-                if still_ms > 500 {
+                if self.speed_loop.still_too_long(still_ms) {
                     self.stop(StopReason::NoRotation, &still_ms.to_string(), now);
                     return;
                 }
@@ -1032,10 +1044,11 @@ impl Motor {
 
     /// **The speed loop's pass** (crates/experiment's speed_loop.rs): the
     /// spin-up's while there is one, then the ramps and the PI. It answers a
-    /// throttle, sent here with its `throttle_limited` flag; nothing, with no
-    /// fresh reply, the throttle staying where it was; or, from a spin-up that
-    /// held no speed in 2 s, a `no_rotation` stop, its value the ms waited --
-    /// a motor that did not start.
+    /// throttle, sent here with its `throttle_limited` flag -- a spin-up's
+    /// steps, and the hold at 252 after its hand-over, included; nothing, with
+    /// no fresh reply, the throttle staying where it was; or, from a spin-up
+    /// that held no speed in 2 s, a `no_rotation` stop, its value the ms
+    /// waited -- a motor that did not start.
     fn speed_loop_pass(&mut self, parameters: &Parameters, now: i64, elapsed_s: f32) {
         let loop_parameters = LoopParameters {
             feed_forward: parameters.feed_forward,

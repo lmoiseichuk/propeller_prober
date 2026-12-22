@@ -75,8 +75,11 @@ other brake off; sine start-up off, as AM32 reports no speed while it turns the 
 which the `no_rotation` stop ([protocol.md](protocol.md#limits)) would take for a motor that does
 not turn; the beacon off, to keep the silence recordings silent; telemetry on a timer off, where
 offered, as the board asks for each packet ([pinmap.md](pinmap.md#the-esc-and-the-motor)); a current
-limit near the charger's current at 9 V, if offered. Write them, read them back, then the charger
-out and the leads back on their pins. **Leaves in config.json**, on the device page's config.json
+limit near the charger's current at 9 V, if offered. Stuck-rotor protection may stay on: AM32 then
+also cuts a motor it steps blindly too long, and the [spin-up](protocol.md#states)'s steps and the
+loop's hold after them keep within its count. Note its setting and the startup power with the rest,
+as both decide how a heavy propeller starts. Write them, read them back, then the charger out and
+the leads back on their pins. **Leaves in config.json**, on the device page's config.json
 panel, or `config set name=<name> text=<value>` ([above](#before-the-first-run)): the firmware and
 its version as `esc.firmware`, these settings as `esc.settings`.
 
@@ -214,9 +217,12 @@ back down.
 
 | Check | Expect | If not |
 |---|---|---|
+| The start from rest, `show telemetry=on status=on` before the first `speed` | the [spin-up](protocol.md#states)'s throttle, 136 at 9 V, in every `telemetry` line until the set point leaves 0, within about 0.2 s, `electrical_rpm` above 0 from the first line; no `throttle_limited` among the `status` line's flags in the seconds after, the hold at 252 after a spin-up never reached | a higher throttle, its step after 0.5 s of zeros: the motor alone starts at once, so a phase lead or [the ESC's settings](#the-escs-settings); the flag just after the start: the hold reached, by a `ramp_up_rpm_per_s` above its default or a kv far from the motor's |
 | Each step | settled ([the settle test](protocol.md#steps)) in about 5 s with little overshoot | it swings: halve `kp`; it creeps: raise `ki`; it starts far off: kv is far from the motor's |
 | Every step up to the cap | no `throttle_limited` among the `status` line's flags; no restart | the flag: a low voltage, or kv far above the motor's; a restart: a lower `ramp_up_rpm_per_s` |
 | The ceiling: disarmed, `set throttle_margin=0.8`; `arm`, `speed rpm=<the cap>`; afterwards `speed rpm=0` and `disarm`, then `throttle_margin` back to its default | the throttle held at `throttle_max`, `throttle_limited` among the flags, the speed near 0.8 times the cap | the speed at the cap: there is no ceiling: go no further |
+| A spin-up that never turns: `disarm`, the charger out, MOTOR_PLUG parted, all three phases open; the charger in, `arm`, `show telemetry=on`, `speed rpm=3000` | in the `telemetry` lines, `electrical_rpm` 0 throughout and the throttle 136, then 204 from 0.5 s, then 252 from 1 s, at 9 V; a `no_rotation` stop 2 s after the throttle rose, `value=2000`, or 2001 as the two clocks fall; `arm` then answers `inspection_needed` until the charger is unplugged; the charger out, the plug joined again | no stop by 2.5 s, or a throttle above 252: go no further |
+| A spin-up against a held rotor: the charger out, the bell blocked against turning by something fixed in place, a strap or a wedge, never a hand; the cage home, the charger in, `arm`, `set current_max_ma=1000`, `show telemetry=on status=on`, `speed rpm=3000`; the charger out before the block comes off | the throttle 136, 204 from 0.5 s and 252 from 1 s; `current_ma` at most about 0.4 A (an estimate); a `no_rotation` stop 2 s after the throttle rose, `value=2000` or 2001; the bell barely warm | a `current_high` stop: the stall draws far more than estimated, so look at the motor's resistance before a heavy propeller; no stop by 2.5 s: go no further |
 
 `save` keeps the gains. **Leaves in config.json:** `kp` and `ki`.
 

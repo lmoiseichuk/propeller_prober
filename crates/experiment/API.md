@@ -515,19 +515,25 @@ current by setting, else the smallest, numbers that are not whole passed over.
 The speed loop that the firmware's motor.rs keeps and runs once a pass with the speed of the ESC's
 latest reply: `from_open_loop` when `speed` leaves the open loop, `pass` after, which answers a
 `Step`, a `GiveUp` being motor.rs's `no_rotation` stop. motor.rs keeps the target, maps the
-firmware's parameters into `LoopParameters`, and sets the loop `off` at every arming, stop,
-`throttle` and `speed rpm=0`: that glue has no host test, only the firmware's build.
+firmware's parameters into `LoopParameters`, sets the loop `off` at every arming, stop, `throttle`
+and `speed rpm=0`, and hands its zero-reply rule's ms still to `still_too_long`, stopping the motor
+when it answers true: that glue has no host test, only the firmware's build. The rule's decision is
+the loop's, tested here, and the rule's place in motor.rs's order of a pass is modelled in the
+tests.
 
 | Item | Meaning |
 |---|---|
 | `FLOOR_SHARE = 0.5`, `FLOOR_ELECTRICAL_RPM = 3_000.0`, `CEILING_SHARE = 2.0` (`f32`); `HOLD_US = 100_000`, `TIMEOUT_US = 2_000_000` (`i64`); `MEDIAN_OF: usize = 5` | the band, from half the speed aimed at, never below 3,000 electrical RPM ÷ `pole_pairs`, to twice it; the latest reply in it at every pass for 0.1 s; the spin-up given up after 2 s; the hand-over's set point the median of the hold's last five replies |
+| `STILL_LIMIT_MS: u32 = 500`; `STILL_US: i64 = 500_000`; `STEP_SHARE: f32 = 0.5`, `MAX_STEPS: u32 = 2`; `STEP_CEILING_THROTTLE: u16 = 252` | motor.rs's zero-reply rule outside a spin-up; every reply zero, or none, this long in a spin-up and its throttle steps; half the start throttle a step, twice at most; no step above 252, whose DShot value stays under the 300 from which AM32 allows a start 10 blind steps rather than 100, nor the loop's throttle after a spin-up until its zero crosses are counted |
+| `CLEARING_CROSSES: f32 = 1_000.0`; `CROSSES_PER_ELECTRICAL_TURN: f32 = 6.0` | the zero crosses after which AM32 forgets its blind steps, counted from a spin-up's hand-over before the loop may pass 252; six an electrical turn |
+| `fn spin_up_throttle(start: u16, steps: u32, throttle_max: u32) -> u16` | the start throttle after `steps` steps: raised by half itself a step, two at most, never above 252 unless the start throttle is, never below the start throttle, never above the ceiling |
 | `struct LoopParameters { feed_forward, kp, ki, ramp_up_rpm_per_s, ramp_down_rpm_per_s: f32, throttle_max: u32 }` | the firmware's parameters of those names, read each pass |
 | `enum Step { Throttle { throttle: u16, limited: bool }, Keep, GiveUp { waited_ms: i64 } }` | a pass's answer: a throttle and its `throttle_limited`; no fresh reply, the throttle kept; the spin-up's timeout, ms since its first pass |
 | `fn needs_spin_up(rpm: Option<f32>, lowest_steady_rpm: f32, speed_cap_rpm: u32) -> bool` | from the open loop, a spin-up with no speed known, one below the lowest steady speed, or one above the speed cap |
 | `fn start_throttle(feed_forward: f32, aim_rpm: f32, throttle_max: u32) -> u16` | `feed_forward` × the speed aimed at, rounded, at least 1, at most the ceiling |
 | `fn band(aim_rpm: f32, pole_pairs: u32) -> (f32, f32)` | the band's floor and ceiling, in RPM |
 | `fn integrates(wanted: f32, ceiling: f32, rpm: f32) -> bool` | the loop's integral grows only with its throttle above 1 and below the ceiling and the motor reporting a speed |
-| `SpeedLoop::off()`, `from_open_loop(rpm: Option<f32>, target_rpm: f32, lowest_steady_rpm: f32, pole_pairs: u32, speed_cap_rpm: u32)`, `set_point_rpm() -> f32`, `spinning_up() -> bool`, `pass(now_us: i64, rpm: Option<f32>, elapsed_s: f32, target_rpm: f32, &LoopParameters) -> Step` | the loop: off; entered at the motor's speed, or with a spin-up toward the lower of the lowest steady speed and the target, its aim and band fixed then, its throttle under each pass's ceiling, its timeout counted from its first pass; the set point, 0 while spinning up; a pass, the spin-up's while there is one, at its hand-over the set point the median and the integral the throttle held less `feed_forward` × it, then the ramps and the PI |
+| `SpeedLoop::off()`, `from_open_loop(rpm: Option<f32>, target_rpm: f32, lowest_steady_rpm: f32, pole_pairs: u32, speed_cap_rpm: u32)`, `set_point_rpm() -> f32`, `spinning_up() -> bool`, `still_too_long(&self, still_ms: u32) -> bool`, `pass(now_us: i64, rpm: Option<f32>, elapsed_s: f32, target_rpm: f32, &LoopParameters) -> Step` | the loop: off; entered at the motor's speed, or with a spin-up toward the lower of the lowest steady speed and the target, its aim and band fixed then, its throttle under each pass's ceiling and stepped after each 0.5 s of zeros, its timeout counted from its first pass; the set point, 0 while spinning up; motor.rs's zero-reply rule decided, more than 500 ms, during a spin-up more than 2,000; a pass, the spin-up's while there is one, at its hand-over the set point the median and the integral the throttle held less `feed_forward` × it, then the ramps and the PI, after a spin-up handed over at 252 or below no higher than 252 until 1,000 zero crosses since the hand-over |
 
 Tests, through `SpeedLoop` as motor.rs drives it, on the bench's own starts, 2,900 kv at 9.132 V,
 6 pole pairs, 1,800 RPM the lowest steady speed, `kp` 0.07 and `ki` 0.5: the start throttle 136,
@@ -535,15 +541,36 @@ Tests, through `SpeedLoop` as motor.rs drives it, on the bench's own starts, 2,9
 mistyped 18,000, 113 toward a target of 1,500; a ceiling lowered mid-spin-up holding it, and the
 hand-over taking the throttle held; a spin-up needed at rest, with no reply, at 1,703 RPM and above
 the speed cap, not from 1,800 to the cap; through the loop's failed start the throttle 136 and the
-set point 0 in every pass and the timeout at 2 s; manual throttle 140's speeds handed over at 200 ms,
+set point 0 in every pass, 136 until 0.5 s of zeros, then 204 and 252, and the timeout at 2 s;
+manual throttle 140's speeds handed over at 200 ms,
 the loop's throttle at the set point the start throttle; a garbled reply read twice at the hand-over
 leaving the set point at the true speed; manual throttle 100's at 850 ms, its garbled line no
 hand-over; manual throttle 60's, AM32's open loop for 2.45 s, timed out at 2 s, and still with the
-lowest steady speed at 300 or 400 RPM; the timeout from the first pass; zeros never a start; a pass
+lowest steady speed at 300 or 400 RPM, 136 throughout as its replies read a speed; the timeout and
+the steps from the first pass; zeros never a start, stepped at 0.5 and 1 s and given up at 2 s; a pass
 with no reply and a garbled reply each starting the hold again, the median the new run's alone; the
 band's edges; the integral held at no speed, at the ceiling and at 1, and a stalled motor's throttle
 not climbing; the loop's ramps, PI, kept throttle, ceiling and floor of 1 as before; and a whole start
 on a model of the bench's motor, with no bump at the hand-over and 3,000 RPM within 0.5 % by 3 s.
+A heavy propeller, a printed toroid of 6 g, with motor.rs's zero-reply rule modelled in its order of
+a pass: the rule's decision, stopping at 2,001 ms and not 2,000 in a spin-up, at 501 and not 500
+with the loop off, entered at a turning motor, or after a hand-over; its two failed starts
+reproduced under the rule as it was, stopped 784 and 828 ms after the rise at 501 ms as the bench's
+stop lines say, now stepped at 783 and 827 ms and given up at 2 s; its good start, on a model,
+handed over at 1,036 ms at 136 under both rules, and 0.2 s later stopped at 501 ms under the old
+one, handed over at 1,236 ms at 204 now; one caught after a step handed over inside 2 s at 204 with
+no bump; a step's hand-over taking the stepped throttle; no reply and a reply not a number still,
+one reply above zero starting the half second again; the steps 136, 204, 252 at 9.132 V, 83, 125,
+166 at 15 V, 248 and 252 at 5 V, 276 unstepped at 4.5 V, under the ceiling; and the ceiling holding
+a step, `throttle_limited`. After the hand-over: a stepped one at a steady 2,000 RPM held at 252,
+`throttle_limited`, from the loop's 135th pass to its 834th, where its crosses, 1.2 a pass, pass
+1,000, then 456, its integral held meanwhile; a garbled reply counted at the set point, the hold still
+ending in the 834th pass, 100 passes with no reply putting it off to the 934th, and passes 2 ms
+apart ending it in the 417th; a lower `throttle_max`, 230, holding through and after it; no hold for
+a motor taken turning, nor after a spin-up handed over at 276, at 4.5 V; the motor alone's model
+toward 5,950 never held, past 252 only after the 1,000 crosses; and a model of the toroid caught
+after a step, handed over at 204, held at 252 until its 28 revolutions, about 8 % past 2,200, and
+within 0.5 % from 5 s.
 
 ### src/window.rs (protocol.md, "Analysis", "Steps")
 

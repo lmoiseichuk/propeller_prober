@@ -30,55 +30,55 @@
     <g id="xtick_1">
      <g id="line2d_1"/>
      <g id="text_1">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="50.4" y="217.9">0</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="45.5" y="217.9">0</text>
      </g>
     </g>
     <g id="xtick_2">
      <g id="line2d_2"/>
      <g id="text_2">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="97.8" y="217.9">5</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="93.5" y="217.9">5</text>
      </g>
     </g>
     <g id="xtick_3">
      <g id="line2d_3"/>
      <g id="text_3">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="145.2" y="217.9">10</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="141.5" y="217.9">10</text>
      </g>
     </g>
     <g id="xtick_4">
      <g id="line2d_4"/>
      <g id="text_4">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="192.6" y="217.9">15</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="189.6" y="217.9">15</text>
      </g>
     </g>
     <g id="xtick_5">
      <g id="line2d_5"/>
      <g id="text_5">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="240" y="217.9">20</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="237.6" y="217.9">20</text>
      </g>
     </g>
     <g id="xtick_6">
      <g id="line2d_6"/>
      <g id="text_6">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="287.4" y="217.9">25</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="285.6" y="217.9">25</text>
      </g>
     </g>
     <g id="xtick_7">
      <g id="line2d_7"/>
      <g id="text_7">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="334.8" y="217.9">30</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="333.7" y="217.9">30</text>
      </g>
     </g>
     <g id="xtick_8">
      <g id="line2d_8"/>
      <g id="text_8">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="382.1" y="217.9">35</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="381.7" y="217.9">35</text>
      </g>
     </g>
     <g id="xtick_9">
      <g id="line2d_9"/>
      <g id="text_9">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="429.5" y="217.9">40</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="429.7" y="217.9">40</text>
      </g>
     </g>
     <g id="text_10">
@@ -88,56 +88,56 @@
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
      <g id="line2d_10">
-      <path d="M 31.1 188 L 432.8 188 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 31.1 203.8 L 432.8 203.8 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_11"/>
      <g id="text_11">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="191.8">0</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="207.6">0</text>
      </g>
     </g>
     <g id="ytick_2">
      <g id="line2d_12">
-      <path d="M 31.1 156.7 L 432.8 156.7 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 31.1 169.6 L 432.8 169.6 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_13"/>
      <g id="text_12">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="160.5">1</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="173.4">1</text>
      </g>
     </g>
     <g id="ytick_3">
      <g id="line2d_14">
-      <path d="M 31.1 125.3 L 432.8 125.3 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 31.1 135.3 L 432.8 135.3 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_15"/>
      <g id="text_13">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="129.1">2</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="139.1">2</text>
      </g>
     </g>
     <g id="ytick_4">
      <g id="line2d_16">
-      <path d="M 31.1 93.9 L 432.8 93.9 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 31.1 101.1 L 432.8 101.1 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_17"/>
      <g id="text_14">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="97.7">3</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="104.9">3</text>
      </g>
     </g>
     <g id="ytick_5">
      <g id="line2d_18">
-      <path d="M 31.1 62.6 L 432.8 62.6 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 31.1 66.9 L 432.8 66.9 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_19"/>
      <g id="text_15">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="66.4">4</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="70.7">4</text>
      </g>
     </g>
     <g id="ytick_6">
      <g id="line2d_20">
-      <path d="M 31.1 31.2 L 432.8 31.2 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 31.1 32.6 L 432.8 32.6 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_21"/>
      <g id="text_16">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="35">5</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="27.6" y="36.4">5</text>
      </g>
     </g>
     <g id="text_17">
@@ -145,41 +145,41 @@
     </g>
    </g>
    <g id="line2d_22">
-    <path d="M 49.3 197.7 L 49.8 191.3 L 50.4 188.1 L 50.9 186.5 L 51.4 185.6 L 50.4 188.1 L 51.6 185.9 L 52.4 184.8 L 52.4 185.2 L 52.6 185.2 L 52.9 184.9 L 53.6 184.4 L 53.9 184.2 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #898781; stroke-width: 1.8; stroke-linecap: square"/>
+    <path d="M 54.1 104.1 L 53.6 146.8 L 53.2 165.6 L 53 176.7 L 52.8 182.6 L 50.3 192.2 L 50.2 194.3 L 50.6 194.6 L 51.9 193.5 L 51.2 195.4 L 50.8 196.6 L 50.5 197.4 L 50.5 197.6 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #898781; stroke-width: 1.8; stroke-linecap: square"/>
     <defs>
      <path id="m371df77152" d="M 0 1.5 C 0.4 1.5 0.8 1.3 1.1 1.1 C 1.3 0.8 1.5 0.4 1.5 0 C 1.5 -0.4 1.3 -0.8 1.1 -1.1 C 0.8 -1.3 0.4 -1.5 0 -1.5 C -0.4 -1.5 -0.8 -1.3 -1.1 -1.1 C -1.3 -0.8 -1.5 -0.4 -1.5 0 C -1.5 0.4 -1.3 0.8 -1.1 1.1 C -0.8 1.3 -0.4 1.5 0 1.5 z" style="stroke: #898781"/>
     </defs>
     <g clip-path="url(#pd62fd2d995)">
-     <use xlink:href="#m371df77152" x="49.3" y="197.7" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="49.8" y="191.3" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="50.4" y="188.1" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="50.9" y="186.5" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="51.4" y="185.6" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="50.4" y="188.1" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="51.6" y="185.9" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="52.4" y="184.8" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="52.4" y="185.2" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="52.6" y="185.2" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="52.9" y="184.9" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="53.6" y="184.4" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="53.9" y="184.2" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="54.1" y="104.1" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="53.6" y="146.8" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="53.2" y="165.6" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="53" y="176.7" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="52.8" y="182.6" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.3" y="192.2" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.2" y="194.3" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.6" y="194.6" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="51.9" y="193.5" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="51.2" y="195.4" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.8" y="196.6" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.5" y="197.4" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.5" y="197.6" style="fill: #fcfcfb; stroke: #898781"/>
     </g>
    </g>
    <g id="line2d_23">
-    <path d="M 55.7 137.6 L 55.6 156.4 L 55.6 165.6 L 55.7 170.6 L 55 175.7 L 54.9 177.8 L 55.4 178.4 L 55.4 179.5 L 55 180.9 L 54.8 181.8 L 54.9 182.1 L 54.8 182.6 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke-dasharray: 7,5.2; stroke-dashoffset: 0; stroke: #898781; stroke-width: 1.8"/>
+    <path d="M 50.1 155.6 L 50.1 173.3 L 50.2 181.9 L 50.2 186.7 L 49.6 191.4 L 49.3 194.1 L 49.9 194.3 L 50.6 194.1 L 50.6 195.1 L 50.4 196.2 L 50.2 197.1 L 50.1 197.7 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke-dasharray: 7,5.2; stroke-dashoffset: 0; stroke: #898781; stroke-width: 1.8"/>
     <g clip-path="url(#pd62fd2d995)">
-     <use xlink:href="#m371df77152" x="55.7" y="137.6" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55.6" y="156.4" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55.6" y="165.6" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55.7" y="170.6" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55" y="175.7" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="54.9" y="177.8" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55.4" y="178.4" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55.4" y="179.5" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="55" y="180.9" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="54.8" y="181.8" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="54.9" y="182.1" style="fill: #fcfcfb; stroke: #898781"/>
-     <use xlink:href="#m371df77152" x="54.8" y="182.6" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.1" y="155.6" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.1" y="173.3" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.2" y="181.9" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.2" y="186.7" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="49.6" y="191.4" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="49.3" y="194.1" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="49.9" y="194.3" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.6" y="194.1" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.6" y="195.1" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.4" y="196.2" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.2" y="197.1" style="fill: #fcfcfb; stroke: #898781"/>
+     <use xlink:href="#m371df77152" x="50.1" y="197.7" style="fill: #fcfcfb; stroke: #898781"/>
     </g>
    </g>
    <g id="patch_3">
@@ -189,31 +189,31 @@
     <path d="M 31.1 206.8 L 432.8 206.8 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
    <g id="line2d_24">
-    <path d="M 67.4 59.9 L 88.1 83.2 L 129.6 91 L 188.9 106.1 L 257.7 116.8 L 341.3 127.5 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: round"/>
+    <path d="M 62.7 63.9 L 83.7 89.4 L 125.8 97.9 L 185.9 114.4 L 255.6 126.1 L 340.3 137.7 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: round"/>
     <defs>
      <path id="mfdb38ea65f" d="M 0 2.5 C 0.7 2.5 1.3 2.2 1.8 1.8 C 2.2 1.3 2.5 0.7 2.5 0 C 2.5 -0.7 2.2 -1.3 1.8 -1.8 C 1.3 -2.2 0.7 -2.5 0 -2.5 C -0.7 -2.5 -1.3 -2.2 -1.8 -1.8 C -2.2 -1.3 -2.5 -0.7 -2.5 0 C -2.5 0.7 -2.2 1.3 -1.8 1.8 C -1.3 2.2 -0.7 2.5 0 2.5 z" style="stroke: #2a78d6; stroke-width: 1.5"/>
     </defs>
     <g clip-path="url(#pd62fd2d995)">
-     <use xlink:href="#mfdb38ea65f" x="67.4" y="59.9" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#mfdb38ea65f" x="88.1" y="83.2" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#mfdb38ea65f" x="129.6" y="91" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#mfdb38ea65f" x="188.9" y="106.1" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#mfdb38ea65f" x="257.7" y="116.8" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#mfdb38ea65f" x="341.3" y="127.5" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#mfdb38ea65f" x="62.7" y="63.9" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#mfdb38ea65f" x="83.7" y="89.4" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#mfdb38ea65f" x="125.8" y="97.9" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#mfdb38ea65f" x="185.9" y="114.4" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#mfdb38ea65f" x="255.6" y="126.1" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#mfdb38ea65f" x="340.3" y="137.7" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 1.5"/>
     </g>
    </g>
    <g id="line2d_25">
-    <path d="M 90.7 16.3 L 123.1 59 L 162.5 99.7 L 220.5 110.4 L 301.9 121.4 L 389.4 132.2 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke-dasharray: 8,6; stroke-dashoffset: 0; stroke: #2a78d6; stroke-width: 2"/>
+    <path d="M 86.4 16.3 L 119.1 62.9 L 159.1 107.4 L 217.9 119.1 L 300.4 131.1 L 389.1 142.9 " clip-path="url(#pd62fd2d995)" style="fill: none; stroke-dasharray: 8,6; stroke-dashoffset: 0; stroke: #2a78d6; stroke-width: 2"/>
     <defs>
      <path id="m9436f30217" d="M 0 2.5 C 0.7 2.5 1.3 2.2 1.8 1.8 C 2.2 1.3 2.5 0.7 2.5 0 C 2.5 -0.7 2.2 -1.3 1.8 -1.8 C 1.3 -2.2 0.7 -2.5 0 -2.5 C -0.7 -2.5 -1.3 -2.2 -1.8 -1.8 C -2.2 -1.3 -2.5 -0.7 -2.5 0 C -2.5 0.7 -2.2 1.3 -1.8 1.8 C -1.3 2.2 -0.7 2.5 0 2.5 z" style="stroke: #2a78d6; stroke-width: 1.5"/>
     </defs>
     <g clip-path="url(#pd62fd2d995)">
-     <use xlink:href="#m9436f30217" x="90.7" y="16.3" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#m9436f30217" x="123.1" y="59" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#m9436f30217" x="162.5" y="99.7" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#m9436f30217" x="220.5" y="110.4" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#m9436f30217" x="301.9" y="121.4" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
-     <use xlink:href="#m9436f30217" x="389.4" y="132.2" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#m9436f30217" x="86.4" y="16.3" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#m9436f30217" x="119.1" y="62.9" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#m9436f30217" x="159.1" y="107.4" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#m9436f30217" x="217.9" y="119.1" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#m9436f30217" x="300.4" y="131.1" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
+     <use xlink:href="#m9436f30217" x="389.1" y="142.9" style="fill: #fcfcfb; stroke: #2a78d6; stroke-width: 1.5"/>
     </g>
    </g>
    <g id="line2d_26">
@@ -221,7 +221,7 @@
      <path id="m5fed0899ab" d="M -4 4 L 4 -4 M -4 -4 L 4 4 " style="stroke: #2a78d6; stroke-width: 2"/>
     </defs>
     <g clip-path="url(#pd62fd2d995)">
-     <use xlink:href="#m5fed0899ab" x="414.6" y="134.1" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 2"/>
+     <use xlink:href="#m5fed0899ab" x="414.6" y="145" style="fill: #2a78d6; stroke: #2a78d6; stroke-width: 2"/>
     </g>
    </g>
    <g id="legend_1">
@@ -244,7 +244,7 @@
      </g>
     </g>
     <g id="text_19">
-     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="483.6" y="35.6">the motor alone, 9.0 V (base061), baseline</text>
+     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="483.6" y="35.6">the motor alone, 9.0 V (base080), baseline</text>
     </g>
     <g id="line2d_29">
      <path d="M 453 46 L 464.7 46 L 476.4 46 " style="fill: none; stroke: #52514e; stroke-width: 2; stroke-linecap: square"/>

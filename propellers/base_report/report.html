@@ -47,13 +47,13 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <body>
 <main>
 <h1 id="propeller-analysis">Propeller analysis</h1>
-<p>propeller_prober&#x27;s analyzer 0.19.0, a first cut, made 2026-12-22T17:15:36-05:00: 1 experiment(s) and 0 loose recording(s) from <code>propellers/base_data</code>.</p>
+<p>propeller_prober&#x27;s analyzer 0.19.0, a first cut, made 2026-12-22T21:03:07-05:00: 1 experiment(s) and 0 loose recording(s) from <code>propellers/base_data</code>.</p>
 <nav aria-label="Contents">
 <strong>Contents</strong>
 <ul>
 <li><a href="#the-runs">The runs</a></li>
 <li><a href="#experiments">Experiments</a></li>
-<li><a href="#2026-12-22_1432_base061">2026-12-22_1432_base061</a></li>
+<li><a href="#2026-12-22_2038_base080">2026-12-22_2038_base080</a></li>
 </ul>
 </nav>
 <section>
@@ -77,7 +77,7 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Notes</th>
 </tr></thead>
 <tbody>
-<tr><td><code>the motor alone (base061)</code></td><td><a href="#2026-12-22_1432_base061"><code>2026-12-22_1432_base061</code></a></td><td>none</td><td class="right">–</td><td class="right">–</td><td>nothing mounted: the cell read -1.692 g</td><td class="right">–</td><td>–</td><td class="right">8.96</td><td><code>0.6.e36223b</code></td><td>25 of 25 (25 planned)</td><td>19,997 RPM, 0.4 g, 3.3 W</td><td>its planned top, 20,000 RPM</td><td><code>motor alone, holder off, the cell re-zeroed (empty_counts -166090): firmware 0.6.1&#x27;s reference for the two-core test</code></td></tr>
+<tr><td><code>the motor alone (base080)</code></td><td><a href="#2026-12-22_2038_base080"><code>2026-12-22_2038_base080</code></a></td><td>none</td><td class="right">–</td><td class="right">–</td><td>nothing mounted: the cell read -1.312 g</td><td class="right">–</td><td>–</td><td class="right">8.96</td><td><code>0.8.32d6d73</code></td><td>25 of 25 (25 planned)</td><td>20,001 RPM, 0.5 g, 3.1 W</td><td>its planned top, 20,000 RPM</td><td>–</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -97,56 +97,52 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Base</th>
 </tr></thead>
 <tbody>
-<tr><td><a href="#2026-12-22_1432_base061"><code>2026-12-22_1432_base061</code></a></td><td><code>the motor alone (base061)</code></td><td><code>baseline</code></td><td>no</td><td><code>done</code></td><td>✓ trusted</td><td>✓ agrees</td><td>✓</td><td>changed: top -4.8 dB, plane -4.3 dB</td><td></td></tr>
+<tr><td><a href="#2026-12-22_2038_base080"><code>2026-12-22_2038_base080</code></a></td><td><code>the motor alone (base080)</code></td><td><code>baseline</code></td><td>no</td><td><code>done</code></td><td>✓ trusted</td><td>✓ agrees</td><td>✓</td><td>steady</td><td></td></tr>
 </tbody>
 </table></div>
 </section>
 <section>
-<h2 id="2026-12-22_1432_base061"><code>2026-12-22_1432_base061</code></h2>
-<p><strong>Run:</strong> <code>the motor alone (base061)</code>, as the legends and tables name it.</p>
-<blockquote>
-<p><strong>The room changed:</strong> between the silence and the silence after, top 4.8 dB quieter, plane 4.3 dB quieter. Its floor, their energy mean, held at neither end: equipment started or stopped nearby?</p>
-</blockquote>
+<h2 id="2026-12-22_2038_base080"><code>2026-12-22_2038_base080</code></h2>
+<p><strong>Run:</strong> <code>the motor alone (base080)</code>, as the legends and tables name it.</p>
 <ul>
 <li><strong>Kind:</strong> <code>baseline</code></li>
-<li><strong>Name:</strong> <code>base061</code></li>
+<li><strong>Name:</strong> <code>base080</code></li>
 <li><strong>State:</strong> <code>done</code></li>
-<li><strong>Firmware:</strong> <code>0.6.e36223b</code></li>
-<li><strong>Started:</strong> <code>2026-12-22T14:32:40-05:00</code></li>
+<li><strong>Firmware:</strong> <code>0.8.32d6d73</code></li>
+<li><strong>Started:</strong> <code>2026-12-22T20:38:10-05:00</code></li>
 <li><strong>Sweeps:</strong> <code>1</code></li>
 <li><strong>Dwell:</strong> <code>10 s</code></li>
 <li><strong>Zero at the top&#x27;s turn:</strong> yes: each sweep set to stop for a zero between its legs</li>
 <li><strong>Where:</strong> <code>propellers/base_data</code></li>
 <li><strong>Sensors:</strong> cell: calibrated; wake: <code>SDP810-500Pa</code>; vibration: yes; microphones: <code>top, plane, bottom</code></li>
-<li><strong>Supply:</strong> 8,962 mV, near the 9 V setting; the charger 3,000 mA; the motor&#x27;s unloaded top 25,990 RPM (kv × V)</li>
-<li><strong>Limits at the experiment&#x27;s voltage:</strong> the throttle ceiling 1901 of 1999 (while armed, the board works it out again at each INA226 result from the loaded voltage, so under load it was higher by the supply&#x27;s sag); the soft limit 20.16 W; the range rule at 101.67 g lifting, -78.33 g pushing; the force stop at 121.67 g lifting, -98.33 g pushing; the cell rated 100 g; nothing mounted: the cell read -1.692 g</li>
+<li><strong>Supply:</strong> 8,964 mV, near the 9 V setting; the charger 3,000 mA; the motor&#x27;s unloaded top 25,996 RPM (kv × V)</li>
+<li><strong>Limits at the experiment&#x27;s voltage:</strong> the throttle ceiling 1901 of 1999 (while armed, the board works it out again at each INA226 result from the loaded voltage, so under load it was higher by the supply&#x27;s sag); the soft limit 20.17 W; the range rule at 101.67 g lifting, -78.33 g pushing; the force stop at 121.67 g lifting, -98.33 g pushing; the cell rated 100 g; nothing mounted: the cell read -1.312 g</li>
 <li><strong>Thrust&#x27;s floor:</strong> none: the thrust rule is off in a baseline</li>
 <li><strong>Vibration&#x27;s watch and ceiling:</strong> the watch stops a dwell when an axis&#x27;s 50 ms level runs over 100 % above its median, and at least 1 g above it, for 0.5 s; the ceiling stops the motor wherever it turns at 11 g RMS over 0.5 s on any axis (the experiment&#x27;s own, config.json&#x27;s <code>vibration</code>)</li>
 <li><strong>Room&#x27;s temperature:</strong> the SHT45&#x27;s plus -3 °C (<code>calibration.room_temperature_offset_c</code> in config.json): points.csv&#x27;s room temperature and humidity are the room&#x27;s, as the board corrected them</li>
-<li><strong>Room&#x27;s floor:</strong> top 67.6, plane 66.7, bottom 67.8 dB(A), the energy mean of the two silences</li>
-<li><strong>Air:</strong> ρ 1.1697 to 1.1715 kg/m³ over the run (CIPM-2007), from 1015.52 to 1015.73 hPa, 26.68 to 27.02 °C and 57.8 to 60.0 % over its 30 windows: from the BMP280&#x27;s pressure as read -- its offset, <code>calibration.room_pressure_offset_pa</code>, is 0 Pa, not yet set against a weather station (bring-up, &quot;The room&#x27;s air&quot;) -- and the room&#x27;s temperature and humidity, the SHT45&#x27;s plus -3 °C</li>
-<li><strong>kv measured:</strong> <code>3,203 RPM/V, over the upper 13 of its 25 settled points; it ran with 2,900 (nominal), +10.5 %</code></li>
-<li><strong>Notes:</strong> <code>motor alone, holder off, the cell re-zeroed (empty_counts -166090): firmware 0.6.1&#x27;s reference for the two-core test</code></li>
+<li><strong>Room&#x27;s floor:</strong> top 62.0, plane 61.8, bottom 64.3 dB(A), the energy mean of the two silences</li>
+<li><strong>Air:</strong> ρ 1.1744 to 1.1770 kg/m³ over the run (CIPM-2007), from 1015.36 to 1015.40 hPa, 25.40 to 26.00 °C and 55.9 to 58.2 % over its 30 windows: from the BMP280&#x27;s pressure as read -- its offset, <code>calibration.room_pressure_offset_pa</code>, is 0 Pa, not yet set against a weather station (bring-up, &quot;The room&#x27;s air&quot;) -- and the room&#x27;s temperature and humidity, the SHT45&#x27;s plus -3 °C</li>
+<li><strong>kv measured:</strong> <code>3,209 RPM/V, over the upper 13 of its 25 settled points; it ran with 2,900 (nominal), +10.7 %</code></li>
 </ul>
-<p><strong>The run:</strong> 25 of the 25 dwells recorded settled, of 25 planned; the top reached 19,997 RPM, 0.4 g, 3.3 W; the climb ended: its planned top, 20,000 RPM. No speed was measured settled on both legs, so a leg&#x27;s offset cannot be told from the speed&#x27;s own effect: each point is one leg&#x27;s.</p>
+<p><strong>The run:</strong> 25 of the 25 dwells recorded settled, of 25 planned; the top reached 20,001 RPM, 0.5 g, 3.1 W; the climb ended: its planned top, 20,000 RPM. No speed was measured settled on both legs, so a leg&#x27;s offset cannot be told from the speed&#x27;s own effect: each point is one leg&#x27;s.</p>
 <h3 id="the-boards-numbers">The board&#x27;s numbers</h3>
 <p>✓ <strong>Trusted.</strong> All 600 numbers of points.csv the files can give agree with them: means within 0.01 % or 0.001 of their unit, levels within 0.01 dB; the telemetry means of 30 of 30 windows worked out.</p>
-<p><strong>The zero:</strong> points.csv&#x27;s thrust, idle draw and wake agree reckoned against the last zero before each window, as the board writes them; against the zero line, 40 of the 86 would disagree.</p>
+<p><strong>The zero:</strong> points.csv&#x27;s thrust, idle draw and wake agree reckoned against the last zero before each window, as the board writes them; against the zero line, 32 of the 86 would disagree.</p>
 <p>32 cells are empty in points.csv and in the files alike, a part that was missing: consistent, and not counted as numbers compared. The room&#x27;s air and the watch&#x27;s columns are in no other file, so are never checked.</p>
 <h3 id="the-boards-report">The board&#x27;s report</h3>
-<p>✓ <strong>results.json agrees.</strong> All 372 of its members compared agree with the analyzer&#x27;s own working of the same points.csv, config.json, events.csv and files: counts, words and copied numbers equal, worked-out numbers within half a unit in the sixth significant digit it printed.</p>
+<p>✓ <strong>results.json agrees.</strong> All 371 of its members compared agree with the analyzer&#x27;s own working of the same points.csv, config.json, events.csv and files: counts, words and copied numbers equal, worked-out numbers within half a unit in the sixth significant digit it printed.</p>
 <h3 id="files">Files</h3>
 <p>✓ 116 files; index.csv names every recording present and each one it names is there.</p>
 <p><strong>Notes:</strong></p>
 <ul>
-<li><code>config.json&#x27;s id is 2026-12-22_1432_base061, its folder base_data</code></li>
+<li><code>config.json&#x27;s id is 2026-12-22_2038_base080, its folder base_data</code></li>
 </ul>
-<p>telemetry.csv: 8754 lines over 437.6 s, 0 dropped. Microphone offsets: <code>none in config.json&#x27;s calibration: 0 dB assumed</code>.</p>
+<p>telemetry.csv: 8721 lines over 436.0 s, 0 dropped. Microphone offsets: <code>none in config.json&#x27;s calibration: 0 dB assumed</code>.</p>
 <h3 id="board-health">Board health</h3>
-<p>The main board&#x27;s own state, once a second, from health.csv: 437 rows over 437 s. The CPU&#x27;s load is the share of each second its one core spent outside FreeRTOS&#x27;s idle task; the chip&#x27;s temperature is its own sensor&#x27;s, the silicon&#x27;s, above the board&#x27;s.</p>
-<p>✓ Nothing to flag: internal RAM stayed at 48 KB or more, the CPU under 90 % or there for a second at most, the chip at 70 °C or less.</p>
-<p><strong>The board&#x27;s health over the run.</strong> Each value as read once a second, a long run&#x27;s lines thinned to each stretch&#x27;s least and greatest, the internal RAM&#x27;s least since boot muted under what was free; the flags&#x27; thresholds dotted; the silences and the legs shaded, from points.csv.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_01_board_health.svg"><img src="charts/2026-12-22_1432_base061_01_board_health.svg" alt="The board&#x27;s health over the run" width="619" height="556" loading="lazy"></a></p>
+<p>The main board&#x27;s own state, once a second, from health.csv: 436 rows over 436 s. The CPU&#x27;s load is the share of each second its busier core spent outside its FreeRTOS idle task, each core&#x27;s own beside it: core 0 runs the system&#x27;s work, the Wi-Fi, the card, the web server and the display, and core 1 the measurement&#x27;s, the DShot line, the sensors and the main loop; the chip&#x27;s temperature is its own sensor&#x27;s, the silicon&#x27;s, above the board&#x27;s.</p>
+<p>✓ Nothing to flag: internal RAM stayed at 48 KB or more, the busier core under 90 % or there for a second at most, the chip at 70 °C or less.</p>
+<p><strong>The board&#x27;s health over the run.</strong> Each value as read once a second, a long run&#x27;s lines thinned to each stretch&#x27;s least and greatest, core 0&#x27;s load muted under core 1&#x27;s, the internal RAM&#x27;s least since boot muted under what was free; the flags&#x27; thresholds dotted; the silences and the legs shaded, from points.csv.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_01_board_health.svg"><img src="charts/2026-12-22_2038_base080_01_board_health.svg" alt="The board&#x27;s health over the run" width="619" height="556" loading="lazy"></a></p>
 <div class="table"><table>
 <thead><tr>
 <th>Value</th>
@@ -156,103 +152,105 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th class="right">Rows</th>
 </tr></thead>
 <tbody>
-<tr><td>CPU load (%)</td><td class="right">45.3</td><td class="right">89.8</td><td class="right">61.3</td><td class="right">437</td></tr>
-<tr><td>Internal RAM free (KB)</td><td class="right">156</td><td class="right">168</td><td class="right">161.5</td><td class="right">437</td></tr>
-<tr><td>Internal RAM, least since boot (KB)</td><td class="right">154</td><td class="right">165</td><td class="right">154.5</td><td class="right">437</td></tr>
-<tr><td>PSRAM free (KB)</td><td class="right">18350</td><td class="right">18353</td><td class="right">18352.9</td><td class="right">437</td></tr>
-<tr><td>Chip temperature (°C)</td><td class="right">36.1</td><td class="right">37.1</td><td class="right">37.0</td><td class="right">437</td></tr>
+<tr><td>CPU load, the busier core (%)</td><td class="right">32.2</td><td class="right">56.2</td><td class="right">50.5</td><td class="right">436</td></tr>
+<tr><td>Core 0 load, the system&#x27;s (%)</td><td class="right">2.0</td><td class="right">48.6</td><td class="right">9.8</td><td class="right">436</td></tr>
+<tr><td>Core 1 load, the measurement&#x27;s (%)</td><td class="right">32.2</td><td class="right">56.2</td><td class="right">50.5</td><td class="right">436</td></tr>
+<tr><td>Internal RAM free (KB)</td><td class="right">143</td><td class="right">155</td><td class="right">148.5</td><td class="right">436</td></tr>
+<tr><td>Internal RAM, least since boot (KB)</td><td class="right">141</td><td class="right">151</td><td class="right">141.5</td><td class="right">436</td></tr>
+<tr><td>PSRAM free (KB)</td><td class="right">18340</td><td class="right">18355</td><td class="right">18354.8</td><td class="right">436</td></tr>
+<tr><td>Chip temperature (°C)</td><td class="right">36.1</td><td class="right">37.1</td><td class="right">37.1</td><td class="right">436</td></tr>
 </tbody>
 </table></div>
-<p>The internal RAM&#x27;s lowest during the run, 154 KB, comes from the heaps&#x27; low-water marks, each internal heap&#x27;s least since boot summed, which fell below every once-a-second read: a bound, as each heap&#x27;s least may have come at another moment, so perhaps less than was ever free at once. A mark counts only where it fell during the run: before the boot&#x27;s first row it may be the boot&#x27;s own.</p>
+<p>The internal RAM&#x27;s lowest during the run, 141 KB, comes from the heaps&#x27; low-water marks, each internal heap&#x27;s least since boot summed, which fell below every once-a-second read: a bound, as each heap&#x27;s least may have come at another moment, so perhaps less than was ever free at once. A mark counts only where it fell during the run: before the boot&#x27;s first row it may be the boot&#x27;s own.</p>
 <h3 id="against-speed">Against speed</h3>
 <p><strong>Thrust against speed.</strong> Thrust from the zero line, straight between the zeros either side of each dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_02_thrust_against_speed.svg"><img src="charts/2026-12-22_1432_base061_02_thrust_against_speed.svg" alt="Thrust against speed" width="727" height="322" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_02_thrust_against_speed.svg"><img src="charts/2026-12-22_2038_base080_02_thrust_against_speed.svg" alt="Thrust against speed" width="716" height="322" loading="lazy"></a></p>
 <p><strong>Electrical power against speed.</strong> The mean of V × I at the ESC, from the INA226&#x27;s results in each window.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_03_power_against_speed.svg"><img src="charts/2026-12-22_1432_base061_03_power_against_speed.svg" alt="Electrical power against speed" width="716" height="322" loading="lazy"></a></p>
-<p><strong>The top microphone&#x27;s A-weighted level against speed.</strong> From each dwell&#x27;s WAV file through the board&#x27;s A-weighting, less the position&#x27;s offset; the dotted line is the room&#x27;s floor, the energy mean of the silences before and after the sweeps. The room changed by -4.8 dB between the silences at this microphone: the floor held at neither end.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_04_sound_top_against_speed.svg"><img src="charts/2026-12-22_1432_base061_04_sound_top_against_speed.svg" alt="The top microphone&#x27;s A-weighted level against speed" width="752" height="322" loading="lazy"></a></p>
-<p><strong>The plane microphone&#x27;s A-weighted level against speed.</strong> From each dwell&#x27;s WAV file through the board&#x27;s A-weighting, less the position&#x27;s offset; the dotted line is the room&#x27;s floor, the energy mean of the silences before and after the sweeps. The room changed by -4.3 dB between the silences at this microphone: the floor held at neither end.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_05_sound_plane_against_speed.svg"><img src="charts/2026-12-22_1432_base061_05_sound_plane_against_speed.svg" alt="The plane microphone&#x27;s A-weighted level against speed" width="752" height="322" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_03_power_against_speed.svg"><img src="charts/2026-12-22_2038_base080_03_power_against_speed.svg" alt="Electrical power against speed" width="716" height="322" loading="lazy"></a></p>
+<p><strong>The top microphone&#x27;s A-weighted level against speed.</strong> From each dwell&#x27;s WAV file through the board&#x27;s A-weighting, less the position&#x27;s offset; the dotted line is the room&#x27;s floor, the energy mean of the silences before and after the sweeps.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_04_sound_top_against_speed.svg"><img src="charts/2026-12-22_2038_base080_04_sound_top_against_speed.svg" alt="The top microphone&#x27;s A-weighted level against speed" width="752" height="322" loading="lazy"></a></p>
+<p><strong>The plane microphone&#x27;s A-weighted level against speed.</strong> From each dwell&#x27;s WAV file through the board&#x27;s A-weighting, less the position&#x27;s offset; the dotted line is the room&#x27;s floor, the energy mean of the silences before and after the sweeps.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_05_sound_plane_against_speed.svg"><img src="charts/2026-12-22_2038_base080_05_sound_plane_against_speed.svg" alt="The plane microphone&#x27;s A-weighted level against speed" width="752" height="322" loading="lazy"></a></p>
 <p><strong>The bottom microphone&#x27;s A-weighted level against speed.</strong> From each dwell&#x27;s WAV file through the board&#x27;s A-weighting, less the position&#x27;s offset; the dotted line is the room&#x27;s floor, the energy mean of the silences before and after the sweeps.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_06_sound_bottom_against_speed.svg"><img src="charts/2026-12-22_1432_base061_06_sound_bottom_against_speed.svg" alt="The bottom microphone&#x27;s A-weighted level against speed" width="752" height="322" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_06_sound_bottom_against_speed.svg"><img src="charts/2026-12-22_2038_base080_06_sound_bottom_against_speed.svg" alt="The bottom microphone&#x27;s A-weighted level against speed" width="752" height="322" loading="lazy"></a></p>
 <h3 id="loudness-against-thrust-and-power">Loudness against thrust and power</h3>
 <p>Not drawn against thrust: a baseline makes no thrust, so its cell reads only its own noise.</p>
 <p><strong>The A-weighted level against electrical power.</strong> Each settled point&#x27;s A-weighted level, in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>), against its electrical power, the mean of V × I at the ESC, each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds: a panel per microphone, their levels on one axis.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_07_level_against_power.svg"><img src="charts/2026-12-22_1432_base061_07_level_against_power.svg" alt="The A-weighted level against electrical power" width="820" height="340" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_07_level_against_power.svg"><img src="charts/2026-12-22_2038_base080_07_level_against_power.svg" alt="The A-weighted level against electrical power" width="820" height="340" loading="lazy"></a></p>
 <p><strong>The level above 18 kHz against speed.</strong> Each settled point&#x27;s level above 18 kHz, above most adults&#x27; hearing: unweighted, from 18 kHz to the file&#x27;s Nyquist frequency, 24 kHz at 48,000 a second, from its Welch power, in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>), each settled point the mean of its dwells, its legs and sweeps pooled, joined in the order of their target speeds. The INMP441-class microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz reads low, by an amount the part does not specify: set propeller against propeller at one microphone, both meet the same response. Nothing above the Nyquist frequency is recorded.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_08_above_18khz_against_speed.svg"><img src="charts/2026-12-22_1432_base061_08_above_18khz_against_speed.svg" alt="The level above 18 kHz against speed" width="829" height="340" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_08_above_18khz_against_speed.svg"><img src="charts/2026-12-22_2038_base080_08_above_18khz_against_speed.svg" alt="The level above 18 kHz against speed" width="829" height="340" loading="lazy"></a></p>
 <h3 id="sound-per-frequency">Sound per frequency</h3>
 <p>Each settled point&#x27;s one-third-octave bands (IEC 61260-1, base ten), A-weighted, the mean in dB of its dwells: each band&#x27;s power its bins&#x27; density × the bin width, from the same Welch power as the spectra, a bin straddling a band&#x27;s edge shared in proportion, each bin weighted by the A-weighting its window&#x27;s dB(A) comes from, so that each window&#x27;s bands add up, by energy, to its A-weighted level. A point&#x27;s bands, each the mean in dB of its dwells&#x27;, come close to its A-weighted level where its dwells&#x27; spectra are alike, and fall below it where a tone crosses a band&#x27;s edge between them, reading low in both bands. The levels are in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>). The 20, 25 and 31.5 Hz bands are narrower than three of the spectrum&#x27;s 2.93 Hz bands, so read roughly. A band with no power is drawn at the scale&#x27;s floor, one without a value left blank. The unweighted bands are in point_bands.csv.</p>
 <p><strong>The A-weighted one-third-octave bands.</strong> 25 settled points, in speed order; a colour every 5 dB from 5 to 95 dB(A).</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_09_third_octave_map.svg"><img src="charts/2026-12-22_1432_base061_09_third_octave_map.svg" alt="The A-weighted one-third-octave bands" width="635" height="375" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_09_third_octave_map.svg"><img src="charts/2026-12-22_2038_base080_09_third_octave_map.svg" alt="The A-weighted one-third-octave bands" width="635" height="375" loading="lazy"></a></p>
 <h3 id="spectra-per-point">Spectra per point</h3>
 <p>Each settled point&#x27;s spectra, a chart each in speed order: above, each microphone&#x27;s spectrum, the mean in dB of its dwells&#x27;, each 1/24-octave band the loudest of its 2.93 Hz bands (Welch&#x27;s method, Hann windows of 16,384 samples at 48 kHz overlapping by half), as the noise across the run is, from 20 Hz to the Nyquist frequency, 24 kHz at 48,000 a second, in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>); the region above 18 kHz, above most adults&#x27; hearing, shaded: the microphones are specified to 15 kHz, so a level there reads low, by an amount the part does not specify. The tones at the point&#x27;s mean speed as dashed rules. Below, its one-third-octave bands, A-weighted, as steps, each microphone&#x27;s dB(A), its dwells&#x27; mean, in the legend. A point&#x27;s bands, each the mean in dB of its dwells&#x27;, come close to its A-weighted level where its dwells&#x27; spectra are alike, and fall below it where a tone crosses a band&#x27;s edge between them, reading low in both bands. The 20, 25 and 31.5 Hz bands are narrower than three of the spectrum&#x27;s 2.93 Hz bands, so read roughly.</p>
 <details>
 <summary>Spectra per point: 25 charts</summary>
-<p><strong>The point of 2200 RPM.</strong> 2,201 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_10_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_10_point_spectrum.svg" alt="The point of 2200 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 2200 RPM.</strong> 2,200 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_10_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_10_point_spectrum.svg" alt="The point of 2200 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 2750 RPM.</strong> 2,750 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_11_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_11_point_spectrum.svg" alt="The point of 2750 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 3700 RPM.</strong> 3,700 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_12_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_12_point_spectrum.svg" alt="The point of 3700 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_11_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_11_point_spectrum.svg" alt="The point of 2750 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 3700 RPM.</strong> 3,699 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_12_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_12_point_spectrum.svg" alt="The point of 3700 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 4250 RPM.</strong> 4,250 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_13_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_13_point_spectrum.svg" alt="The point of 4250 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 5200 RPM.</strong> 5,200 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_14_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_14_point_spectrum.svg" alt="The point of 5200 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_13_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_13_point_spectrum.svg" alt="The point of 4250 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 5200 RPM.</strong> 5,199 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_14_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_14_point_spectrum.svg" alt="The point of 5200 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 5750 RPM.</strong> 5,750 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_15_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_15_point_spectrum.svg" alt="The point of 5750 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_15_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_15_point_spectrum.svg" alt="The point of 5750 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 6700 RPM.</strong> 6,700 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_16_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_16_point_spectrum.svg" alt="The point of 6700 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_16_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_16_point_spectrum.svg" alt="The point of 6700 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 7250 RPM.</strong> 7,250 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_17_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_17_point_spectrum.svg" alt="The point of 7250 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 8200 RPM.</strong> 8,200 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_18_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_18_point_spectrum.svg" alt="The point of 8200 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 8750 RPM.</strong> 8,750 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_19_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_19_point_spectrum.svg" alt="The point of 8750 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 9700 RPM.</strong> 9,700 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_20_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_20_point_spectrum.svg" alt="The point of 9700 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_17_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_17_point_spectrum.svg" alt="The point of 7250 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 8200 RPM.</strong> 8,199 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_18_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_18_point_spectrum.svg" alt="The point of 8200 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 8750 RPM.</strong> 8,749 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_19_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_19_point_spectrum.svg" alt="The point of 8750 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 9700 RPM.</strong> 9,699 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_20_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_20_point_spectrum.svg" alt="The point of 9700 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 10250 RPM.</strong> 10,250 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_21_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_21_point_spectrum.svg" alt="The point of 10250 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_21_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_21_point_spectrum.svg" alt="The point of 10250 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 11200 RPM.</strong> 11,199 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_22_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_22_point_spectrum.svg" alt="The point of 11200 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_22_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_22_point_spectrum.svg" alt="The point of 11200 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 11750 RPM.</strong> 11,750 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_23_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_23_point_spectrum.svg" alt="The point of 11750 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_23_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_23_point_spectrum.svg" alt="The point of 11750 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 12700 RPM.</strong> 12,699 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_24_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_24_point_spectrum.svg" alt="The point of 12700 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_24_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_24_point_spectrum.svg" alt="The point of 12700 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 13250 RPM.</strong> 13,250 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_25_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_25_point_spectrum.svg" alt="The point of 13250 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 14200 RPM.</strong> 14,199 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_26_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_26_point_spectrum.svg" alt="The point of 14200 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 14750 RPM.</strong> 14,751 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_27_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_27_point_spectrum.svg" alt="The point of 14750 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_25_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_25_point_spectrum.svg" alt="The point of 13250 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 14200 RPM.</strong> 14,201 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_26_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_26_point_spectrum.svg" alt="The point of 14200 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 14750 RPM.</strong> 14,749 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_27_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_27_point_spectrum.svg" alt="The point of 14750 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 15700 RPM.</strong> 15,701 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_28_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_28_point_spectrum.svg" alt="The point of 15700 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_28_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_28_point_spectrum.svg" alt="The point of 15700 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 16250 RPM.</strong> 16,250 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_29_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_29_point_spectrum.svg" alt="The point of 16250 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_29_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_29_point_spectrum.svg" alt="The point of 16250 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 17200 RPM.</strong> 17,199 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_30_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_30_point_spectrum.svg" alt="The point of 17200 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 17750 RPM.</strong> 17,752 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_31_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_31_point_spectrum.svg" alt="The point of 17750 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_30_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_30_point_spectrum.svg" alt="The point of 17200 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 17750 RPM.</strong> 17,750 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_31_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_31_point_spectrum.svg" alt="The point of 17750 RPM" width="771" height="679" loading="lazy"></a></p>
 <p><strong>The point of 18700 RPM.</strong> 18,701 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_32_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_32_point_spectrum.svg" alt="The point of 18700 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 19250 RPM.</strong> 19,247 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_33_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_33_point_spectrum.svg" alt="The point of 19250 RPM" width="771" height="679" loading="lazy"></a></p>
-<p><strong>The point of 20000 RPM.</strong> 19,997 RPM measured, 1 dwell.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_34_point_spectrum.svg"><img src="charts/2026-12-22_1432_base061_34_point_spectrum.svg" alt="The point of 20000 RPM" width="771" height="679" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_32_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_32_point_spectrum.svg" alt="The point of 18700 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 19250 RPM.</strong> 19,249 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_33_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_33_point_spectrum.svg" alt="The point of 19250 RPM" width="771" height="679" loading="lazy"></a></p>
+<p><strong>The point of 20000 RPM.</strong> 20,001 RPM measured, 1 dwell.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_34_point_spectrum.svg"><img src="charts/2026-12-22_2038_base080_34_point_spectrum.svg" alt="The point of 20000 RPM" width="771" height="679" loading="lazy"></a></p>
 </details>
 <h3 id="the-loudest-point">The loudest point</h3>
 <p>The settled dwell with the greatest A-weighted level at any microphone, each level as the charts take it: its loads, its levels, its spectra and its tones.</p>
 <ul>
-<li><strong>Dwell:</strong> <code>sweep 1, down leg, point 6 (11750 RPM)</code>, 11,750 RPM measured</li>
-<li><strong>Loads:</strong> thrust 0.5 g; electrical power 1.9 W; 1.7 W less the ESC&#x27;s idle draw; 0.31 g/W less idle</li>
-<li><strong>Levels:</strong> top 90.8 dB(A), 99.8 dB unweighted; plane 91.9 dB(A), 101.0 dB unweighted; bottom 89.9 dB(A), 98.9 dB unweighted; the loudest at the plane microphone</li>
+<li><strong>Dwell:</strong> <code>sweep 1, down leg, point 7 (10250 RPM)</code>, 10,250 RPM measured</li>
+<li><strong>Loads:</strong> thrust 0.4 g; electrical power 1.6 W; 1.4 W less the ESC&#x27;s idle draw; 0.28 g/W less idle</li>
+<li><strong>Levels:</strong> top 85.7 dB(A), 94.8 dB unweighted; plane 90.6 dB(A), 99.8 dB unweighted; bottom 91.9 dB(A), 101.0 dB unweighted; the loudest at the bottom microphone</li>
 </ul>
 <p><strong>Notes:</strong></p>
 <ul>
 <li><code>a baseline has no propeller: the shaft&#x27;s orders alone, no blade-passing tone</code></li>
 </ul>
-<p><strong>The loudest point&#x27;s spectrum.</strong> Welch&#x27;s method over the whole recording, Hann windows of 16,384 samples at 48 kHz, as long at another rate, overlapping by half: the level in each band of 2.93 Hz, a tone at its own level, in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>). The tones from the measured speed, 11,750 RPM, as dashed rules.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_35_loudest_spectrum.svg"><img src="charts/2026-12-22_1432_base061_35_loudest_spectrum.svg" alt="The loudest point&#x27;s spectrum" width="693" height="455" loading="lazy"></a></p>
+<p><strong>The loudest point&#x27;s spectrum.</strong> Welch&#x27;s method over the whole recording, Hann windows of 16,384 samples at 48 kHz, as long at another rate, overlapping by half: the level in each band of 2.93 Hz, a tone at its own level, in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>). The tones from the measured speed, 10,250 RPM, as dashed rules.</p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_35_loudest_spectrum.svg"><img src="charts/2026-12-22_2038_base080_35_loudest_spectrum.svg" alt="The loudest point&#x27;s spectrum" width="693" height="455" loading="lazy"></a></p>
 <p>Each tone&#x27;s level, the greatest band within 2 % of its frequency, and at least a band either side, at each microphone.</p>
 <div class="table"><table>
 <thead><tr>
@@ -263,15 +261,15 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th class="right">bottom (dB)</th>
 </tr></thead>
 <tbody>
-<tr><td>shaft</td><td class="right">195.8</td><td class="right">61.8</td><td class="right">66.0</td><td class="right">73.1</td></tr>
-<tr><td>2×shaft</td><td class="right">391.7</td><td class="right">37.9</td><td class="right">39.8</td><td class="right">44.8</td></tr>
-<tr><td>3×shaft</td><td class="right">587.5</td><td class="right">53.4</td><td class="right">57.1</td><td class="right">61.7</td></tr>
-<tr><td>4×shaft</td><td class="right">783.4</td><td class="right">46.6</td><td class="right">52.7</td><td class="right">52.2</td></tr>
-<tr><td>5×shaft</td><td class="right">979.2</td><td class="right">40.3</td><td class="right">41.7</td><td class="right">48.6</td></tr>
-<tr><td>electrical</td><td class="right">1175.0</td><td class="right">41.1</td><td class="right">43.9</td><td class="right">47.2</td></tr>
+<tr><td>shaft</td><td class="right">170.8</td><td class="right">53.9</td><td class="right">63.1</td><td class="right">71.8</td></tr>
+<tr><td>2×shaft</td><td class="right">341.7</td><td class="right">45.9</td><td class="right">48.0</td><td class="right">52.6</td></tr>
+<tr><td>3×shaft</td><td class="right">512.5</td><td class="right">50.0</td><td class="right">58.8</td><td class="right">59.7</td></tr>
+<tr><td>4×shaft</td><td class="right">683.4</td><td class="right">44.1</td><td class="right">52.3</td><td class="right">50.2</td></tr>
+<tr><td>5×shaft</td><td class="right">854.2</td><td class="right">37.1</td><td class="right">41.7</td><td class="right">41.2</td></tr>
+<tr><td>electrical</td><td class="right">1025.0</td><td class="right">34.9</td><td class="right">43.7</td><td class="right">45.3</td></tr>
 </tbody>
 </table></div>
-<p>The strongest other peaks of the plane microphone&#x27;s spectrum, loudest first: each a band standing 6 dB or more above the floor around it, the median of the bands within a sixth of an octave either side, none within a listed tone&#x27;s reach, and none within a louder peak&#x27;s, as a tone spread by a wandering speed is one peak.</p>
+<p>The strongest other peaks of the bottom microphone&#x27;s spectrum, loudest first: each a band standing 6 dB or more above the floor around it, the median of the bands within a sixth of an octave either side, none within a listed tone&#x27;s reach, and none within a louder peak&#x27;s, as a tone spread by a wandering speed is one peak.</p>
 <div class="table"><table>
 <thead><tr>
 <th class="right">Frequency (Hz)</th>
@@ -279,26 +277,26 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th class="right">Against the shaft</th>
 </tr></thead>
 <tbody>
-<tr><td class="right">7013.7</td><td class="right">68.4</td><td class="right">35.81 × shaft</td></tr>
-<tr><td class="right">19678.7</td><td class="right">67.0</td><td class="right">100.48 × shaft</td></tr>
-<tr><td class="right">7210.0</td><td class="right">65.9</td><td class="right">36.82 × shaft</td></tr>
-<tr><td class="right">7403.3</td><td class="right">58.4</td><td class="right">37.80 × shaft</td></tr>
-<tr><td class="right">120.1</td><td class="right">58.3</td><td class="right">0.61 × shaft</td></tr>
+<tr><td class="right">120.1</td><td class="right">73.0</td><td class="right">0.70 × shaft</td></tr>
+<tr><td class="right">6087.9</td><td class="right">69.0</td><td class="right">35.63 × shaft</td></tr>
+<tr><td class="right">6257.8</td><td class="right">65.4</td><td class="right">36.63 × shaft</td></tr>
+<tr><td class="right">5953.1</td><td class="right">59.9</td><td class="right">34.85 × shaft</td></tr>
+<tr><td class="right">2042.0</td><td class="right">57.9</td><td class="right">11.95 × shaft</td></tr>
 </tbody>
 </table></div>
 <h3 id="the-noise-across-the-run">The noise across the run</h3>
 <p>Every recorded window in the order measured, 27 in all, one column each: the silence, each dwell, an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of each 1/24-octave band is the greatest of the bands of the window&#x27;s spectrum that fall in it, from the same Hann windows as at the loudest point, 2.93 Hz each, so that the colours read on its spectrum&#x27;s scale and a tone keeps its level at every frequency; broadband noise reads a dB or two above its level per band. One scale serves all the run&#x27;s microphones, a colour every 5 dB from 10 dB, at or below its quietest band, to 85 dB, above its loudest, in dB SPL less the position&#x27;s offset (<code>none in config.json&#x27;s calibration: 0 dB assumed</code>); a band of zeros is drawn at the floor. Rules part the sweeps and, finer, the legs. On each dwell&#x27;s column, short white marks at its shaft, BPF and 2×BPF from its measured speed, from the bottom up; the shaft&#x27;s alone without blades.</p>
 <p><strong>The top microphone&#x27;s noise across the run.</strong> 27 windows.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_36_noise_map_top.svg"><img src="charts/2026-12-22_1432_base061_36_noise_map_top.svg" alt="The top microphone&#x27;s noise across the run" width="632" height="401" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_36_noise_map_top.svg"><img src="charts/2026-12-22_2038_base080_36_noise_map_top.svg" alt="The top microphone&#x27;s noise across the run" width="632" height="401" loading="lazy"></a></p>
 <p><strong>The plane microphone&#x27;s noise across the run.</strong> 27 windows.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_37_noise_map_plane.svg"><img src="charts/2026-12-22_1432_base061_37_noise_map_plane.svg" alt="The plane microphone&#x27;s noise across the run" width="632" height="401" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_37_noise_map_plane.svg"><img src="charts/2026-12-22_2038_base080_37_noise_map_plane.svg" alt="The plane microphone&#x27;s noise across the run" width="632" height="401" loading="lazy"></a></p>
 <p><strong>The bottom microphone&#x27;s noise across the run.</strong> 27 windows.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_38_noise_map_bottom.svg"><img src="charts/2026-12-22_1432_base061_38_noise_map_bottom.svg" alt="The bottom microphone&#x27;s noise across the run" width="632" height="401" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_38_noise_map_bottom.svg"><img src="charts/2026-12-22_2038_base080_38_noise_map_bottom.svg" alt="The bottom microphone&#x27;s noise across the run" width="632" height="401" loading="lazy"></a></p>
 <h3 id="the-wake">The wake</h3>
-<p>The wake is the SDP810&#x27;s mean at the mouth -- the P+ barb&#x27;s open end, facing up into the wake -- less its zero line, straight between the zeros either side of each dwell, × 966 ÷ p for the window&#x27;s pressure p in hPa: Sensirion calibrates the part at 966 hPa, so in a room at p hPa it reads p ÷ 966 of the true pressure (protocol.md, &quot;Analysis&quot;), here × 0.9511 to 0.9512.</p>
+<p>The wake is the SDP810&#x27;s mean at the mouth -- the P+ barb&#x27;s open end, facing up into the wake -- less its zero line, straight between the zeros either side of each dwell, × 966 ÷ p for the window&#x27;s pressure p in hPa: Sensirion calibrates the part at 966 hPa, so in a room at p hPa it reads p ÷ 966 of the true pressure (protocol.md, &quot;Analysis&quot;), here × 0.9514.</p>
 <p>A baseline&#x27;s wake is the motor&#x27;s own, no propeller turning: it reads zero throughout, within ±0.5 Pa of its zero line at every dwell, as it should -- the probe in place and the probe lifted out read alike.</p>
 <p><strong>The wake against speed.</strong> Each dwell&#x27;s wake, its legs and sweeps as the speed charts draw them, an unsettled dwell too.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_39_wake_against_speed.svg"><img src="charts/2026-12-22_1432_base061_39_wake_against_speed.svg" alt="The wake against speed" width="735" height="322" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_39_wake_against_speed.svg"><img src="charts/2026-12-22_2038_base080_39_wake_against_speed.svg" alt="The wake against speed" width="724" height="322" loading="lazy"></a></p>
 <p><strong>Each settled point</strong>, the mean of its settled dwells over its legs and sweeps: the wake less its zero line, the correction at the point&#x27;s pressure, the wake corrected, and the standard deviation of telemetry&#x27;s 50 ms lines in each dwell, as read -- the wake&#x27;s unsteadiness slower than about 10 Hz, the blades&#x27; passing averaged out by the lines; the room&#x27;s pressure and the air&#x27;s density.</p>
 <details>
 <summary>The wake at each settled point: 25 rows</summary>
@@ -314,39 +312,39 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th class="right">Density (kg/m³)</th>
 </tr></thead>
 <tbody>
-<tr><td class="right">2200</td><td class="right">2201</td><td class="right">-0.003</td><td class="right">0.9511</td><td class="right">-0.003</td><td class="right">0.005</td><td class="right">1015.70</td><td class="right">1.1713</td></tr>
-<tr><td class="right">2750</td><td class="right">2750</td><td class="right">-0.001</td><td class="right">0.9512</td><td class="right">-0.001</td><td class="right">0.006</td><td class="right">1015.52</td><td class="right">1.1700</td></tr>
-<tr><td class="right">3700</td><td class="right">3700</td><td class="right">-0.005</td><td class="right">0.9511</td><td class="right">-0.005</td><td class="right">0.007</td><td class="right">1015.68</td><td class="right">1.1714</td></tr>
-<tr><td class="right">4250</td><td class="right">4250</td><td class="right">-0.004</td><td class="right">0.9512</td><td class="right">-0.004</td><td class="right">0.007</td><td class="right">1015.53</td><td class="right">1.1698</td></tr>
-<tr><td class="right">5200</td><td class="right">5200</td><td class="right">0.005</td><td class="right">0.9511</td><td class="right">0.005</td><td class="right">0.016</td><td class="right">1015.68</td><td class="right">1.1713</td></tr>
-<tr><td class="right">5750</td><td class="right">5750</td><td class="right">0.015</td><td class="right">0.9512</td><td class="right">0.014</td><td class="right">0.014</td><td class="right">1015.52</td><td class="right">1.1698</td></tr>
-<tr><td class="right">6700</td><td class="right">6700</td><td class="right">0.021</td><td class="right">0.9511</td><td class="right">0.020</td><td class="right">0.015</td><td class="right">1015.68</td><td class="right">1.1713</td></tr>
-<tr><td class="right">7250</td><td class="right">7250</td><td class="right">0.021</td><td class="right">0.9512</td><td class="right">0.020</td><td class="right">0.019</td><td class="right">1015.52</td><td class="right">1.1698</td></tr>
-<tr><td class="right">8200</td><td class="right">8200</td><td class="right">0.034</td><td class="right">0.9511</td><td class="right">0.032</td><td class="right">0.020</td><td class="right">1015.67</td><td class="right">1.1712</td></tr>
-<tr><td class="right">8750</td><td class="right">8750</td><td class="right">0.035</td><td class="right">0.9512</td><td class="right">0.033</td><td class="right">0.023</td><td class="right">1015.53</td><td class="right">1.1697</td></tr>
-<tr><td class="right">9700</td><td class="right">9700</td><td class="right">0.026</td><td class="right">0.9511</td><td class="right">0.025</td><td class="right">0.030</td><td class="right">1015.66</td><td class="right">1.1711</td></tr>
-<tr><td class="right">10250</td><td class="right">10250</td><td class="right">0.019</td><td class="right">0.9512</td><td class="right">0.018</td><td class="right">0.030</td><td class="right">1015.54</td><td class="right">1.1697</td></tr>
-<tr><td class="right">11200</td><td class="right">11199</td><td class="right">0.009</td><td class="right">0.9511</td><td class="right">0.008</td><td class="right">0.032</td><td class="right">1015.66</td><td class="right">1.1711</td></tr>
-<tr><td class="right">11750</td><td class="right">11750</td><td class="right">0.011</td><td class="right">0.9512</td><td class="right">0.010</td><td class="right">0.036</td><td class="right">1015.54</td><td class="right">1.1697</td></tr>
-<tr><td class="right">12700</td><td class="right">12699</td><td class="right">0.000</td><td class="right">0.9511</td><td class="right">0.000</td><td class="right">0.038</td><td class="right">1015.65</td><td class="right">1.1711</td></tr>
-<tr><td class="right">13250</td><td class="right">13250</td><td class="right">-0.006</td><td class="right">0.9512</td><td class="right">-0.006</td><td class="right">0.037</td><td class="right">1015.54</td><td class="right">1.1697</td></tr>
-<tr><td class="right">14200</td><td class="right">14199</td><td class="right">-0.011</td><td class="right">0.9511</td><td class="right">-0.010</td><td class="right">0.043</td><td class="right">1015.65</td><td class="right">1.1710</td></tr>
-<tr><td class="right">14750</td><td class="right">14751</td><td class="right">-0.007</td><td class="right">0.9512</td><td class="right">-0.006</td><td class="right">0.044</td><td class="right">1015.54</td><td class="right">1.1700</td></tr>
-<tr><td class="right">15700</td><td class="right">15701</td><td class="right">-0.019</td><td class="right">0.9511</td><td class="right">-0.018</td><td class="right">0.047</td><td class="right">1015.63</td><td class="right">1.1709</td></tr>
-<tr><td class="right">16250</td><td class="right">16250</td><td class="right">0.052</td><td class="right">0.9512</td><td class="right">0.049</td><td class="right">0.053</td><td class="right">1015.54</td><td class="right">1.1701</td></tr>
-<tr><td class="right">17200</td><td class="right">17199</td><td class="right">0.066</td><td class="right">0.9511</td><td class="right">0.063</td><td class="right">0.055</td><td class="right">1015.64</td><td class="right">1.1708</td></tr>
-<tr><td class="right">17750</td><td class="right">17752</td><td class="right">0.072</td><td class="right">0.9512</td><td class="right">0.068</td><td class="right">0.059</td><td class="right">1015.55</td><td class="right">1.1702</td></tr>
-<tr><td class="right">18700</td><td class="right">18701</td><td class="right">0.084</td><td class="right">0.9511</td><td class="right">0.080</td><td class="right">0.064</td><td class="right">1015.63</td><td class="right">1.1707</td></tr>
-<tr><td class="right">19250</td><td class="right">19247</td><td class="right">0.097</td><td class="right">0.9512</td><td class="right">0.092</td><td class="right">0.068</td><td class="right">1015.54</td><td class="right">1.1703</td></tr>
-<tr><td class="right">20000</td><td class="right">19997</td><td class="right">0.095</td><td class="right">0.9512</td><td class="right">0.091</td><td class="right">0.070</td><td class="right">1015.60</td><td class="right">1.1706</td></tr>
+<tr><td class="right">2200</td><td class="right">2200</td><td class="right">0.000</td><td class="right">0.9514</td><td class="right">0.000</td><td class="right">0.005</td><td class="right">1015.39</td><td class="right">1.1768</td></tr>
+<tr><td class="right">2750</td><td class="right">2750</td><td class="right">0.001</td><td class="right">0.9514</td><td class="right">0.001</td><td class="right">0.006</td><td class="right">1015.38</td><td class="right">1.1746</td></tr>
+<tr><td class="right">3700</td><td class="right">3699</td><td class="right">-0.004</td><td class="right">0.9514</td><td class="right">-0.004</td><td class="right">0.006</td><td class="right">1015.39</td><td class="right">1.1766</td></tr>
+<tr><td class="right">4250</td><td class="right">4250</td><td class="right">-0.006</td><td class="right">0.9514</td><td class="right">-0.005</td><td class="right">0.011</td><td class="right">1015.37</td><td class="right">1.1744</td></tr>
+<tr><td class="right">5200</td><td class="right">5199</td><td class="right">0.005</td><td class="right">0.9514</td><td class="right">0.005</td><td class="right">0.017</td><td class="right">1015.39</td><td class="right">1.1764</td></tr>
+<tr><td class="right">5750</td><td class="right">5750</td><td class="right">0.016</td><td class="right">0.9514</td><td class="right">0.015</td><td class="right">0.017</td><td class="right">1015.36</td><td class="right">1.1744</td></tr>
+<tr><td class="right">6700</td><td class="right">6700</td><td class="right">0.024</td><td class="right">0.9514</td><td class="right">0.023</td><td class="right">0.017</td><td class="right">1015.40</td><td class="right">1.1761</td></tr>
+<tr><td class="right">7250</td><td class="right">7250</td><td class="right">0.027</td><td class="right">0.9514</td><td class="right">0.026</td><td class="right">0.018</td><td class="right">1015.38</td><td class="right">1.1744</td></tr>
+<tr><td class="right">8200</td><td class="right">8199</td><td class="right">0.035</td><td class="right">0.9514</td><td class="right">0.033</td><td class="right">0.022</td><td class="right">1015.38</td><td class="right">1.1760</td></tr>
+<tr><td class="right">8750</td><td class="right">8749</td><td class="right">0.033</td><td class="right">0.9514</td><td class="right">0.031</td><td class="right">0.025</td><td class="right">1015.37</td><td class="right">1.1744</td></tr>
+<tr><td class="right">9700</td><td class="right">9699</td><td class="right">0.024</td><td class="right">0.9514</td><td class="right">0.023</td><td class="right">0.029</td><td class="right">1015.39</td><td class="right">1.1760</td></tr>
+<tr><td class="right">10250</td><td class="right">10250</td><td class="right">0.022</td><td class="right">0.9514</td><td class="right">0.021</td><td class="right">0.032</td><td class="right">1015.38</td><td class="right">1.1745</td></tr>
+<tr><td class="right">11200</td><td class="right">11199</td><td class="right">0.012</td><td class="right">0.9514</td><td class="right">0.012</td><td class="right">0.036</td><td class="right">1015.38</td><td class="right">1.1759</td></tr>
+<tr><td class="right">11750</td><td class="right">11750</td><td class="right">0.006</td><td class="right">0.9514</td><td class="right">0.006</td><td class="right">0.038</td><td class="right">1015.38</td><td class="right">1.1746</td></tr>
+<tr><td class="right">12700</td><td class="right">12699</td><td class="right">-0.001</td><td class="right">0.9514</td><td class="right">-0.001</td><td class="right">0.039</td><td class="right">1015.38</td><td class="right">1.1759</td></tr>
+<tr><td class="right">13250</td><td class="right">13250</td><td class="right">-0.010</td><td class="right">0.9514</td><td class="right">-0.009</td><td class="right">0.041</td><td class="right">1015.38</td><td class="right">1.1746</td></tr>
+<tr><td class="right">14200</td><td class="right">14201</td><td class="right">-0.010</td><td class="right">0.9514</td><td class="right">-0.010</td><td class="right">0.042</td><td class="right">1015.39</td><td class="right">1.1759</td></tr>
+<tr><td class="right">14750</td><td class="right">14749</td><td class="right">-0.008</td><td class="right">0.9514</td><td class="right">-0.008</td><td class="right">0.045</td><td class="right">1015.38</td><td class="right">1.1749</td></tr>
+<tr><td class="right">15700</td><td class="right">15701</td><td class="right">-0.003</td><td class="right">0.9514</td><td class="right">-0.003</td><td class="right">0.050</td><td class="right">1015.39</td><td class="right">1.1758</td></tr>
+<tr><td class="right">16250</td><td class="right">16250</td><td class="right">-0.011</td><td class="right">0.9514</td><td class="right">-0.010</td><td class="right">0.054</td><td class="right">1015.38</td><td class="right">1.1750</td></tr>
+<tr><td class="right">17200</td><td class="right">17199</td><td class="right">0.071</td><td class="right">0.9514</td><td class="right">0.068</td><td class="right">0.054</td><td class="right">1015.39</td><td class="right">1.1757</td></tr>
+<tr><td class="right">17750</td><td class="right">17750</td><td class="right">0.076</td><td class="right">0.9514</td><td class="right">0.072</td><td class="right">0.057</td><td class="right">1015.39</td><td class="right">1.1751</td></tr>
+<tr><td class="right">18700</td><td class="right">18701</td><td class="right">0.076</td><td class="right">0.9514</td><td class="right">0.072</td><td class="right">0.063</td><td class="right">1015.38</td><td class="right">1.1755</td></tr>
+<tr><td class="right">19250</td><td class="right">19249</td><td class="right">0.097</td><td class="right">0.9514</td><td class="right">0.092</td><td class="right">0.069</td><td class="right">1015.38</td><td class="right">1.1751</td></tr>
+<tr><td class="right">20000</td><td class="right">20001</td><td class="right">0.111</td><td class="right">0.9514</td><td class="right">0.106</td><td class="right">0.064</td><td class="right">1015.39</td><td class="right">1.1755</td></tr>
 </tbody>
 </table></div>
 </details>
 <h3 id="vibration">Vibration</h3>
-<p>Each dwell&#x27;s vibration, each axis&#x27;s RMS less its mean in mg, in the stand&#x27;s axes as the board wrote them: points.csv&#x27;s, the analyzer&#x27;s own from the dwell&#x27;s file under vibration/ where it read one. It is the stand&#x27;s safety view: a print that cracks or a seat that loosens shakes here first. A dwell some of whose samples sit at the sensor&#x27;s rail, ±16 g, its full scale, was clipped there, so its RMS reads low: a lower bound, marked with an open triangle in the charts and ≥ in the table, with the share of its samples at the rail, counted on each axis in its file; where the analyzer read no file for it, the board&#x27;s <code>vibration_full_scale</code> warning inside its window marks all three of its axes so, as the warning names no axis and counts no sample, its share then &quot;warned&quot;. The largest: y 1,832 mg at 13,250 RPM, <code>sweep 1, down leg, point 5 (13250 RPM)</code>. No dwell reached the rail.</p>
+<p>Each dwell&#x27;s vibration, each axis&#x27;s RMS less its mean in mg, in the stand&#x27;s axes as the board wrote them: points.csv&#x27;s, the analyzer&#x27;s own from the dwell&#x27;s file under vibration/ where it read one. It is the stand&#x27;s safety view: a print that cracks or a seat that loosens shakes here first. A dwell some of whose samples sit at the sensor&#x27;s rail, ±16 g, its full scale, was clipped there, so its RMS reads low: a lower bound, marked with an open triangle in the charts and ≥ in the table, with the share of its samples at the rail, counted on each axis in its file; where the analyzer read no file for it, the board&#x27;s <code>vibration_full_scale</code> warning inside its window marks all three of its axes so, as the warning names no axis and counts no sample, its share then &quot;warned&quot;. The largest: y 2,425 mg at 14,201 RPM, <code>sweep 1, up leg, point 9 (14200 RPM)</code>. No dwell reached the rail.</p>
 <p>The run&#x27;s watch and ceiling: the watch stops a dwell when an axis&#x27;s 50 ms level runs over 100 % above its median, and at least 1 g above it, for 0.5 s; the ceiling stops the motor wherever it turns at 11 g RMS over 0.5 s on any axis (the experiment&#x27;s own, config.json&#x27;s <code>vibration</code>). The ceiling acts on 0.5 s and a dwell&#x27;s level is its whole window&#x27;s, so a dwell under the ceiling may have held 0.5 s above it, which would have stopped it: the table gives each dwell&#x27;s highest axis as a whole % of the ceiling, marked near at 90 % or more. The watch&#x27;s column is its largest excursion in the dwell as a share of its band, points.csv&#x27;s, 1 at the band&#x27;s edge, where the rule fires once held.</p>
 <p><strong>The vibration against speed.</strong> Each axis&#x27;s RMS in mg against the speed, a panel each, on a logarithmic scale, the legs apart, a dwell that did not settle a ×; a value whose dwell reached the rail marked with an open triangle, a lower bound.</p>
-<p class="chart"><a href="charts/2026-12-22_1432_base061_40_vibration_against_speed.svg"><img src="charts/2026-12-22_1432_base061_40_vibration_against_speed.svg" alt="The vibration against speed" width="1094" height="340" loading="lazy"></a></p>
+<p class="chart"><a href="charts/2026-12-22_2038_base080_40_vibration_against_speed.svg"><img src="charts/2026-12-22_2038_base080_40_vibration_against_speed.svg" alt="The vibration against speed" width="1094" height="340" loading="lazy"></a></p>
 <p>Each dwell&#x27;s vibration, the ones that did not settle too: each axis&#x27;s RMS in mg, ≥ where it is a lower bound, and each such axis&#x27;s share of its samples at the rail, in %; the highest axis against the ceiling, and the watch&#x27;s largest excursion as a share of its band.</p>
 <details>
 <summary>The vibration of each dwell: 25 rows</summary>
@@ -364,31 +362,31 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Flags</th>
 </tr></thead>
 <tbody>
-<tr><td><code>sweep 1, up leg, point 1 (2200 RPM)</code></td><td class="right">2201</td><td class="right">-0.1 (-0.2 to 0.5)</td><td class="right">386</td><td class="right">164</td><td class="right">45</td><td>–</td><td>4 % (x)</td><td class="right">0.015</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 2 (3700 RPM)</code></td><td class="right">3700</td><td class="right">-0.1 (-0.2 to 0.5)</td><td class="right">261</td><td class="right">115</td><td class="right">55</td><td>–</td><td>2 % (x)</td><td class="right">0.021</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 3 (5200 RPM)</code></td><td class="right">5200</td><td class="right">0.0 (-0.1 to 0.5)</td><td class="right">96</td><td class="right">194</td><td class="right">163</td><td>–</td><td>2 % (y)</td><td class="right">0.057</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 4 (6700 RPM)</code></td><td class="right">6700</td><td class="right">0.1 (-0.1 to 0.5)</td><td class="right">99</td><td class="right">207</td><td class="right">127</td><td>–</td><td>2 % (y)</td><td class="right">0.071</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 5 (8200 RPM)</code></td><td class="right">8200</td><td class="right">0.1 (-0.1 to 0.6)</td><td class="right">104</td><td class="right">311</td><td class="right">180</td><td>–</td><td>3 % (y)</td><td class="right">0.078</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 6 (9700 RPM)</code></td><td class="right">9700</td><td class="right">0.0 (-0.3 to 0.4)</td><td class="right">403</td><td class="right">710</td><td class="right">372</td><td>–</td><td>6 % (y)</td><td class="right">0.034</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 7 (11200 RPM)</code></td><td class="right">11199</td><td class="right">0.1 (-0.2 to 0.5)</td><td class="right">471</td><td class="right">1,076</td><td class="right">379</td><td>–</td><td>10 % (y)</td><td class="right">0.058</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 8 (12700 RPM)</code></td><td class="right">12699</td><td class="right">0.2 (-0.1 to 0.5)</td><td class="right">445</td><td class="right">1,543</td><td class="right">426</td><td>–</td><td>14 % (y)</td><td class="right">0.080</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 9 (14200 RPM)</code></td><td class="right">14199</td><td class="right">0.2 (-0.2 to 0.5)</td><td class="right">428</td><td class="right">1,790</td><td class="right">450</td><td>–</td><td>16 % (y)</td><td class="right">0.085</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 10 (15700 RPM)</code></td><td class="right">15701</td><td class="right">0.2 (-0.2 to 0.5)</td><td class="right">510</td><td class="right">1,301</td><td class="right">397</td><td>–</td><td>12 % (y)</td><td class="right">0.105</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 11 (17200 RPM)</code></td><td class="right">17199</td><td class="right">0.3 (-0.2 to 0.5)</td><td class="right">526</td><td class="right">988</td><td class="right">384</td><td>–</td><td>9 % (y)</td><td class="right">0.135</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 12 (18700 RPM)</code></td><td class="right">18701</td><td class="right">0.3 (-0.2 to 0.5)</td><td class="right">526</td><td class="right">834</td><td class="right">398</td><td>–</td><td>8 % (y)</td><td class="right">0.093</td><td></td></tr>
-<tr><td><code>sweep 1, up leg, point 13 (20000 RPM)</code></td><td class="right">19997</td><td class="right">0.4 (-0.2 to 0.5)</td><td class="right">623</td><td class="right">842</td><td class="right">418</td><td>–</td><td>8 % (y)</td><td class="right">0.083</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 1 (19250 RPM)</code></td><td class="right">19247</td><td class="right">0.47</td><td class="right">557</td><td class="right">910</td><td class="right">447</td><td>–</td><td>8 % (y)</td><td class="right">0.115</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 2 (17750 RPM)</code></td><td class="right">17752</td><td class="right">0.48</td><td class="right">495</td><td class="right">979</td><td class="right">425</td><td>–</td><td>9 % (y)</td><td class="right">0.096</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 3 (16250 RPM)</code></td><td class="right">16250</td><td class="right">0.47</td><td class="right">525</td><td class="right">1,254</td><td class="right">442</td><td>–</td><td>11 % (y)</td><td class="right">0.057</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 4 (14750 RPM)</code></td><td class="right">14751</td><td class="right">0.49</td><td class="right">429</td><td class="right">1,670</td><td class="right">469</td><td>–</td><td>15 % (y)</td><td class="right">0.049</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 5 (13250 RPM)</code></td><td class="right">13250</td><td class="right">0.52</td><td class="right">452</td><td class="right">1,832</td><td class="right">467</td><td>–</td><td>17 % (y)</td><td class="right">0.089</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 6 (11750 RPM)</code></td><td class="right">11750</td><td class="right">0.53</td><td class="right">506</td><td class="right">1,207</td><td class="right">428</td><td>–</td><td>11 % (y)</td><td class="right">0.068</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 7 (10250 RPM)</code></td><td class="right">10250</td><td class="right">0.48</td><td class="right">520</td><td class="right">885</td><td class="right">432</td><td>–</td><td>8 % (y)</td><td class="right">0.092</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 8 (8750 RPM)</code></td><td class="right">8750</td><td class="right">0.48</td><td class="right">195</td><td class="right">456</td><td class="right">279</td><td>–</td><td>4 % (y)</td><td class="right">0.035</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 9 (7250 RPM)</code></td><td class="right">7250</td><td class="right">0.56</td><td class="right">91</td><td class="right">235</td><td class="right">134</td><td>–</td><td>2 % (y)</td><td class="right">0.021</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 10 (5750 RPM)</code></td><td class="right">5750</td><td class="right">0.55</td><td class="right">93</td><td class="right">198</td><td class="right">164</td><td>–</td><td>2 % (y)</td><td class="right">0.041</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 11 (4250 RPM)</code></td><td class="right">4250</td><td class="right">0.55</td><td class="right">153</td><td class="right">229</td><td class="right">64</td><td>–</td><td>2 % (y)</td><td class="right">0.021</td><td></td></tr>
-<tr><td><code>sweep 1, down leg, point 12 (2750 RPM)</code></td><td class="right">2750</td><td class="right">0.56</td><td class="right">383</td><td class="right">135</td><td class="right">48</td><td>–</td><td>3 % (x)</td><td class="right">0.015</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 1 (2200 RPM)</code></td><td class="right">2200</td><td class="right">0.9 (0.5 to 0.9)</td><td class="right">282</td><td class="right">169</td><td class="right">45</td><td>–</td><td>3 % (x)</td><td class="right">0.031</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 2 (3700 RPM)</code></td><td class="right">3699</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">205</td><td class="right">120</td><td class="right">54</td><td>–</td><td>2 % (x)</td><td class="right">0.034</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 3 (5200 RPM)</code></td><td class="right">5199</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">94</td><td class="right">212</td><td class="right">148</td><td>–</td><td>2 % (y)</td><td class="right">0.080</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 4 (6700 RPM)</code></td><td class="right">6700</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">94</td><td class="right">214</td><td class="right">128</td><td>–</td><td>2 % (y)</td><td class="right">0.032</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 5 (8200 RPM)</code></td><td class="right">8199</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">124</td><td class="right">323</td><td class="right">178</td><td>–</td><td>3 % (y)</td><td class="right">0.037</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 6 (9700 RPM)</code></td><td class="right">9699</td><td class="right">0.5 (0.3 to 0.6)</td><td class="right">376</td><td class="right">588</td><td class="right">350</td><td>–</td><td>5 % (y)</td><td class="right">0.034</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 7 (11200 RPM)</code></td><td class="right">11199</td><td class="right">0.5 (0.3 to 0.7)</td><td class="right">573</td><td class="right">1,032</td><td class="right">425</td><td>–</td><td>9 % (y)</td><td class="right">0.085</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 8 (12700 RPM)</code></td><td class="right">12699</td><td class="right">0.5 (0.4 to 0.7)</td><td class="right">612</td><td class="right">1,458</td><td class="right">439</td><td>–</td><td>13 % (y)</td><td class="right">0.070</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 9 (14200 RPM)</code></td><td class="right">14201</td><td class="right">0.7 (0.5 to 0.9)</td><td class="right">514</td><td class="right">2,425</td><td class="right">541</td><td>–</td><td>22 % (y)</td><td class="right">0.074</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 10 (15700 RPM)</code></td><td class="right">15701</td><td class="right">0.6 (0.5 to 0.8)</td><td class="right">544</td><td class="right">1,885</td><td class="right">504</td><td>–</td><td>17 % (y)</td><td class="right">0.081</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 11 (17200 RPM)</code></td><td class="right">17199</td><td class="right">0.6 (0.5 to 0.8)</td><td class="right">692</td><td class="right">1,351</td><td class="right">464</td><td>–</td><td>12 % (y)</td><td class="right">0.086</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 12 (18700 RPM)</code></td><td class="right">18701</td><td class="right">0.5 (0.4 to 0.8)</td><td class="right">667</td><td class="right">1,091</td><td class="right">459</td><td>–</td><td>10 % (y)</td><td class="right">0.101</td><td></td></tr>
+<tr><td><code>sweep 1, up leg, point 13 (20000 RPM)</code></td><td class="right">20001</td><td class="right">0.5 (0.5 to 0.8)</td><td class="right">553</td><td class="right">970</td><td class="right">464</td><td>–</td><td>9 % (y)</td><td class="right">0.082</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 1 (19250 RPM)</code></td><td class="right">19249</td><td class="right">0.49</td><td class="right">527</td><td class="right">964</td><td class="right">450</td><td>–</td><td>9 % (y)</td><td class="right">0.084</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 2 (17750 RPM)</code></td><td class="right">17750</td><td class="right">0.49</td><td class="right">548</td><td class="right">1,182</td><td class="right">452</td><td>–</td><td>11 % (y)</td><td class="right">0.099</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 3 (16250 RPM)</code></td><td class="right">16250</td><td class="right">0.52</td><td class="right">502</td><td class="right">1,580</td><td class="right">484</td><td>–</td><td>14 % (y)</td><td class="right">0.062</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 4 (14750 RPM)</code></td><td class="right">14749</td><td class="right">0.53</td><td class="right">467</td><td class="right">2,178</td><td class="right">531</td><td>–</td><td>20 % (y)</td><td class="right">0.091</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 5 (13250 RPM)</code></td><td class="right">13250</td><td class="right">0.53</td><td class="right">534</td><td class="right">1,772</td><td class="right">478</td><td>–</td><td>16 % (y)</td><td class="right">0.060</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 6 (11750 RPM)</code></td><td class="right">11750</td><td class="right">0.46</td><td class="right">549</td><td class="right">1,171</td><td class="right">424</td><td>–</td><td>11 % (y)</td><td class="right">0.073</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 7 (10250 RPM)</code></td><td class="right">10250</td><td class="right">0.40</td><td class="right">539</td><td class="right">824</td><td class="right">429</td><td>–</td><td>7 % (y)</td><td class="right">0.072</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 8 (8750 RPM)</code></td><td class="right">8749</td><td class="right">0.43</td><td class="right">212</td><td class="right">462</td><td class="right">279</td><td>–</td><td>4 % (y)</td><td class="right">0.092</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 9 (7250 RPM)</code></td><td class="right">7250</td><td class="right">0.50</td><td class="right">102</td><td class="right">243</td><td class="right">155</td><td>–</td><td>2 % (y)</td><td class="right">0.043</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 10 (5750 RPM)</code></td><td class="right">5750</td><td class="right">0.49</td><td class="right">96</td><td class="right">211</td><td class="right">184</td><td>–</td><td>2 % (y)</td><td class="right">0.074</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 11 (4250 RPM)</code></td><td class="right">4250</td><td class="right">0.48</td><td class="right">139</td><td class="right">238</td><td class="right">74</td><td>–</td><td>2 % (y)</td><td class="right">0.034</td><td></td></tr>
+<tr><td><code>sweep 1, down leg, point 12 (2750 RPM)</code></td><td class="right">2750</td><td class="right">0.48</td><td class="right">381</td><td class="right">116</td><td class="right">45</td><td>–</td><td>3 % (x)</td><td class="right">0.016</td><td></td></tr>
 </tbody>
 </table></div>
 </details>
@@ -413,33 +411,33 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Check</th>
 </tr></thead>
 <tbody>
-<tr><td><code>the silence</code></td><td class="right">–</td><td class="right">–</td><td class="right">0.209</td><td class="right">–</td><td class="right">0.0234</td><td class="right">8.9625</td><td class="right">–</td><td class="right">69.40</td><td class="right">68.37</td><td class="right">68.92</td><td class="right">–</td><td class="right">–</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 1 (2200 RPM)</code></td><td class="right">2200.5</td><td class="right">-0.1 (-0.2 to 0.5)</td><td class="right">0.578</td><td class="right">0.365</td><td class="right">0.0645</td><td class="right">8.9552</td><td class="right">-0.310</td><td class="right">70.43</td><td class="right">80.04</td><td class="right">70.77</td><td class="right">-0.003</td><td class="right">35.1</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 2 (3700 RPM)</code></td><td class="right">3699.9</td><td class="right">-0.1 (-0.2 to 0.5)</td><td class="right">0.823</td><td class="right">0.611</td><td class="right">0.0920</td><td class="right">8.9500</td><td class="right">-0.104</td><td class="right">81.14</td><td class="right">84.56</td><td class="right">81.66</td><td class="right">-0.005</td><td class="right">35.0</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 3 (5200 RPM)</code></td><td class="right">5200.0</td><td class="right">0.0 (-0.1 to 0.5)</td><td class="right">1.074</td><td class="right">0.862</td><td class="right">0.1200</td><td class="right">8.9442</td><td class="right">-0.004</td><td class="right">83.44</td><td class="right">87.37</td><td class="right">82.00</td><td class="right">0.005</td><td class="right">35.3</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 4 (6700 RPM)</code></td><td class="right">6700.3</td><td class="right">0.1 (-0.1 to 0.5)</td><td class="right">1.347</td><td class="right">1.136</td><td class="right">0.1507</td><td class="right">8.9389</td><td class="right">0.048</td><td class="right">88.14</td><td class="right">90.03</td><td class="right">89.23</td><td class="right">0.020</td><td class="right">35.5</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 5 (8200 RPM)</code></td><td class="right">8199.7</td><td class="right">0.1 (-0.1 to 0.6)</td><td class="right">1.578</td><td class="right">1.367</td><td class="right">0.1766</td><td class="right">8.9344</td><td class="right">0.076</td><td class="right">81.47</td><td class="right">86.51</td><td class="right">86.01</td><td class="right">0.032</td><td class="right">36.0</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 6 (9700 RPM)</code></td><td class="right">9700.4</td><td class="right">0.0 (-0.3 to 0.4)</td><td class="right">1.824</td><td class="right">1.614</td><td class="right">0.2043</td><td class="right">8.9302</td><td class="right">-0.002</td><td class="right">82.31</td><td class="right">88.98</td><td class="right">90.29</td><td class="right">0.025</td><td class="right">36.2</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 7 (11200 RPM)</code></td><td class="right">11199.1</td><td class="right">0.1 (-0.2 to 0.5)</td><td class="right">2.072</td><td class="right">1.862</td><td class="right">0.2322</td><td class="right">8.9257</td><td class="right">0.068</td><td class="right">86.72</td><td class="right">88.16</td><td class="right">88.52</td><td class="right">0.008</td><td class="right">36.6</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 8 (12700 RPM)</code></td><td class="right">12699.2</td><td class="right">0.2 (-0.1 to 0.5)</td><td class="right">2.289</td><td class="right">2.079</td><td class="right">0.2566</td><td class="right">8.9206</td><td class="right">0.102</td><td class="right">85.25</td><td class="right">88.47</td><td class="right">88.97</td><td class="right">0.000</td><td class="right">36.7</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 9 (14200 RPM)</code></td><td class="right">14199.4</td><td class="right">0.2 (-0.2 to 0.5)</td><td class="right">2.526</td><td class="right">2.316</td><td class="right">0.2833</td><td class="right">8.9163</td><td class="right">0.090</td><td class="right">84.68</td><td class="right">86.03</td><td class="right">83.51</td><td class="right">-0.010</td><td class="right">36.9</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 10 (15700 RPM)</code></td><td class="right">15701.0</td><td class="right">0.2 (-0.2 to 0.5)</td><td class="right">2.733</td><td class="right">2.524</td><td class="right">0.3066</td><td class="right">8.9131</td><td class="right">0.090</td><td class="right">79.27</td><td class="right">86.02</td><td class="right">83.25</td><td class="right">-0.018</td><td class="right">37.2</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 11 (17200 RPM)</code></td><td class="right">17199.4</td><td class="right">0.3 (-0.2 to 0.5)</td><td class="right">2.943</td><td class="right">2.734</td><td class="right">0.3303</td><td class="right">8.9095</td><td class="right">0.099</td><td class="right">87.62</td><td class="right">90.41</td><td class="right">89.54</td><td class="right">0.063</td><td class="right">37.2</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 12 (18700 RPM)</code></td><td class="right">18700.6</td><td class="right">0.3 (-0.2 to 0.5)</td><td class="right">3.123</td><td class="right">2.914</td><td class="right">0.3507</td><td class="right">8.9056</td><td class="right">0.116</td><td class="right">77.81</td><td class="right">79.39</td><td class="right">80.55</td><td class="right">0.080</td><td class="right">37.2</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, up leg, point 13 (20000 RPM)</code></td><td class="right">19997.3</td><td class="right">0.4 (-0.2 to 0.5)</td><td class="right">3.281</td><td class="right">3.073</td><td class="right">0.3686</td><td class="right">8.9013</td><td class="right">0.122</td><td class="right">72.33</td><td class="right">74.33</td><td class="right">77.28</td><td class="right">0.091</td><td class="right">37.7</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 1 (19250 RPM)</code></td><td class="right">19246.6</td><td class="right">0.469</td><td class="right">2.909</td><td class="right">2.701</td><td class="right">0.3265</td><td class="right">8.9097</td><td class="right">0.174</td><td class="right">74.98</td><td class="right">77.66</td><td class="right">79.06</td><td class="right">0.092</td><td class="right">37.5</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 2 (17750 RPM)</code></td><td class="right">17752.0</td><td class="right">0.477</td><td class="right">2.748</td><td class="right">2.540</td><td class="right">0.3083</td><td class="right">8.9117</td><td class="right">0.188</td><td class="right">81.48</td><td class="right">88.65</td><td class="right">88.14</td><td class="right">0.068</td><td class="right">37.6</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 3 (16250 RPM)</code></td><td class="right">16250.3</td><td class="right">0.465</td><td class="right">2.556</td><td class="right">2.348</td><td class="right">0.2867</td><td class="right">8.9155</td><td class="right">0.198</td><td class="right">77.15</td><td class="right">88.07</td><td class="right">83.31</td><td class="right">0.049</td><td class="right">38.0</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 4 (14750 RPM)</code></td><td class="right">14751.0</td><td class="right">0.485</td><td class="right">2.348</td><td class="right">2.139</td><td class="right">0.2632</td><td class="right">8.9198</td><td class="right">0.227</td><td class="right">83.76</td><td class="right">85.47</td><td class="right">84.08</td><td class="right">-0.006</td><td class="right">38.0</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 5 (13250 RPM)</code></td><td class="right">13250.5</td><td class="right">0.523</td><td class="right">2.146</td><td class="right">1.938</td><td class="right">0.2405</td><td class="right">8.9245</td><td class="right">0.270</td><td class="right">88.07</td><td class="right">88.94</td><td class="right">91.41</td><td class="right">-0.006</td><td class="right">38.1</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 6 (11750 RPM)</code></td><td class="right">11750.5</td><td class="right">0.525</td><td class="right">1.916</td><td class="right">1.708</td><td class="right">0.2146</td><td class="right">8.9280</td><td class="right">0.308</td><td class="right">90.80</td><td class="right">91.91</td><td class="right">89.91</td><td class="right">0.010</td><td class="right">38.1</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 7 (10250 RPM)</code></td><td class="right">10249.5</td><td class="right">0.477</td><td class="right">1.676</td><td class="right">1.467</td><td class="right">0.1876</td><td class="right">8.9330</td><td class="right">0.325</td><td class="right">86.31</td><td class="right">90.02</td><td class="right">91.50</td><td class="right">0.018</td><td class="right">38.2</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 8 (8750 RPM)</code></td><td class="right">8750.3</td><td class="right">0.483</td><td class="right">1.441</td><td class="right">1.232</td><td class="right">0.1613</td><td class="right">8.9376</td><td class="right">0.392</td><td class="right">78.50</td><td class="right">87.03</td><td class="right">82.20</td><td class="right">0.033</td><td class="right">37.9</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 9 (7250 RPM)</code></td><td class="right">7249.9</td><td class="right">0.558</td><td class="right">1.215</td><td class="right">1.007</td><td class="right">0.1359</td><td class="right">8.9433</td><td class="right">0.554</td><td class="right">84.30</td><td class="right">88.91</td><td class="right">88.09</td><td class="right">0.020</td><td class="right">37.9</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 10 (5750 RPM)</code></td><td class="right">5749.8</td><td class="right">0.554</td><td class="right">0.983</td><td class="right">0.774</td><td class="right">0.1099</td><td class="right">8.9481</td><td class="right">0.715</td><td class="right">79.48</td><td class="right">83.09</td><td class="right">82.11</td><td class="right">0.014</td><td class="right">38.1</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 11 (4250 RPM)</code></td><td class="right">4250.1</td><td class="right">0.552</td><td class="right">0.758</td><td class="right">0.549</td><td class="right">0.0847</td><td class="right">8.9520</td><td class="right">1.007</td><td class="right">79.36</td><td class="right">81.71</td><td class="right">80.03</td><td class="right">-0.004</td><td class="right">37.9</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, down leg, point 12 (2750 RPM)</code></td><td class="right">2749.5</td><td class="right">0.555</td><td class="right">0.554</td><td class="right">0.345</td><td class="right">0.0619</td><td class="right">8.9570</td><td class="right">1.608</td><td class="right">71.88</td><td class="right">74.04</td><td class="right">75.23</td><td class="right">-0.001</td><td class="right">37.5</td><td></td><td>✓</td></tr>
-<tr><td><code>the silence after</code></td><td class="right">–</td><td class="right">0.052</td><td class="right">0.206</td><td class="right">–</td><td class="right">0.0230</td><td class="right">8.9632</td><td class="right">–</td><td class="right">64.63</td><td class="right">64.11</td><td class="right">66.30</td><td class="right">–</td><td class="right">–</td><td><code>room_changed</code></td><td>✓</td></tr>
+<tr><td><code>the silence</code></td><td class="right">–</td><td class="right">–</td><td class="right">0.209</td><td class="right">–</td><td class="right">0.0233</td><td class="right">8.9639</td><td class="right">–</td><td class="right">61.14</td><td class="right">61.25</td><td class="right">63.86</td><td class="right">–</td><td class="right">–</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 1 (2200 RPM)</code></td><td class="right">2200.4</td><td class="right">0.9 (0.5 to 0.9)</td><td class="right">0.519</td><td class="right">0.308</td><td class="right">0.0580</td><td class="right">8.9569</td><td class="right">2.913</td><td class="right">71.19</td><td class="right">80.88</td><td class="right">72.33</td><td class="right">0.000</td><td class="right">34.1</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 2 (3700 RPM)</code></td><td class="right">3699.1</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">0.717</td><td class="right">0.506</td><td class="right">0.0800</td><td class="right">8.9527</td><td class="right">1.665</td><td class="right">80.17</td><td class="right">84.57</td><td class="right">81.32</td><td class="right">-0.004</td><td class="right">34.1</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 3 (5200 RPM)</code></td><td class="right">5199.4</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">0.935</td><td class="right">0.724</td><td class="right">0.1045</td><td class="right">8.9486</td><td class="right">1.117</td><td class="right">84.27</td><td class="right">88.22</td><td class="right">82.64</td><td class="right">0.005</td><td class="right">34.3</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 4 (6700 RPM)</code></td><td class="right">6699.5</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">1.194</td><td class="right">0.984</td><td class="right">0.1335</td><td class="right">8.9437</td><td class="right">0.792</td><td class="right">87.62</td><td class="right">90.17</td><td class="right">88.47</td><td class="right">0.023</td><td class="right">34.4</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 5 (8200 RPM)</code></td><td class="right">8198.5</td><td class="right">0.8 (0.5 to 0.9)</td><td class="right">1.447</td><td class="right">1.237</td><td class="right">0.1619</td><td class="right">8.9392</td><td class="right">0.619</td><td class="right">82.60</td><td class="right">86.35</td><td class="right">86.14</td><td class="right">0.033</td><td class="right">34.8</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 6 (9700 RPM)</code></td><td class="right">9699.2</td><td class="right">0.5 (0.3 to 0.6)</td><td class="right">1.685</td><td class="right">1.475</td><td class="right">0.1886</td><td class="right">8.9332</td><td class="right">0.341</td><td class="right">81.57</td><td class="right">87.88</td><td class="right">88.31</td><td class="right">0.023</td><td class="right">35.0</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 7 (11200 RPM)</code></td><td class="right">11199.1</td><td class="right">0.5 (0.3 to 0.7)</td><td class="right">1.975</td><td class="right">1.766</td><td class="right">0.2212</td><td class="right">8.9282</td><td class="right">0.279</td><td class="right">84.63</td><td class="right">85.93</td><td class="right">87.90</td><td class="right">0.012</td><td class="right">35.3</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 8 (12700 RPM)</code></td><td class="right">12699.3</td><td class="right">0.5 (0.4 to 0.7)</td><td class="right">2.215</td><td class="right">2.006</td><td class="right">0.2483</td><td class="right">8.9227</td><td class="right">0.269</td><td class="right">86.93</td><td class="right">88.73</td><td class="right">87.41</td><td class="right">-0.001</td><td class="right">35.4</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 9 (14200 RPM)</code></td><td class="right">14201.1</td><td class="right">0.7 (0.5 to 0.9)</td><td class="right">2.438</td><td class="right">2.229</td><td class="right">0.2733</td><td class="right">8.9196</td><td class="right">0.301</td><td class="right">83.57</td><td class="right">84.72</td><td class="right">84.15</td><td class="right">-0.010</td><td class="right">35.7</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 10 (15700 RPM)</code></td><td class="right">15701.2</td><td class="right">0.6 (0.5 to 0.8)</td><td class="right">2.639</td><td class="right">2.431</td><td class="right">0.2960</td><td class="right">8.9154</td><td class="right">0.246</td><td class="right">77.85</td><td class="right">83.87</td><td class="right">81.84</td><td class="right">-0.003</td><td class="right">36.1</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 11 (17200 RPM)</code></td><td class="right">17199.4</td><td class="right">0.6 (0.5 to 0.8)</td><td class="right">2.813</td><td class="right">2.605</td><td class="right">0.3157</td><td class="right">8.9117</td><td class="right">0.212</td><td class="right">88.38</td><td class="right">90.53</td><td class="right">88.92</td><td class="right">0.068</td><td class="right">36.1</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 12 (18700 RPM)</code></td><td class="right">18700.6</td><td class="right">0.5 (0.4 to 0.8)</td><td class="right">2.978</td><td class="right">2.769</td><td class="right">0.3342</td><td class="right">8.9098</td><td class="right">0.189</td><td class="right">79.65</td><td class="right">80.79</td><td class="right">82.26</td><td class="right">0.072</td><td class="right">36.4</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, up leg, point 13 (20000 RPM)</code></td><td class="right">20000.9</td><td class="right">0.5 (0.5 to 0.8)</td><td class="right">3.094</td><td class="right">2.886</td><td class="right">0.3474</td><td class="right">8.9073</td><td class="right">0.181</td><td class="right">75.73</td><td class="right">76.44</td><td class="right">78.76</td><td class="right">0.106</td><td class="right">36.4</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 1 (19250 RPM)</code></td><td class="right">19248.9</td><td class="right">0.487</td><td class="right">2.932</td><td class="right">2.724</td><td class="right">0.3291</td><td class="right">8.9085</td><td class="right">0.179</td><td class="right">74.76</td><td class="right">77.95</td><td class="right">79.16</td><td class="right">0.092</td><td class="right">36.5</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 2 (17750 RPM)</code></td><td class="right">17749.7</td><td class="right">0.492</td><td class="right">2.719</td><td class="right">2.511</td><td class="right">0.3050</td><td class="right">8.9131</td><td class="right">0.196</td><td class="right">81.49</td><td class="right">89.14</td><td class="right">87.42</td><td class="right">0.072</td><td class="right">36.6</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 3 (16250 RPM)</code></td><td class="right">16250.4</td><td class="right">0.518</td><td class="right">2.519</td><td class="right">2.311</td><td class="right">0.2825</td><td class="right">8.9175</td><td class="right">0.224</td><td class="right">74.93</td><td class="right">86.89</td><td class="right">82.22</td><td class="right">-0.010</td><td class="right">36.5</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 4 (14750 RPM)</code></td><td class="right">14748.8</td><td class="right">0.535</td><td class="right">2.299</td><td class="right">2.091</td><td class="right">0.2577</td><td class="right">8.9214</td><td class="right">0.256</td><td class="right">84.46</td><td class="right">86.10</td><td class="right">83.71</td><td class="right">-0.008</td><td class="right">36.5</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 5 (13250 RPM)</code></td><td class="right">13249.5</td><td class="right">0.532</td><td class="right">2.075</td><td class="right">1.866</td><td class="right">0.2324</td><td class="right">8.9265</td><td class="right">0.285</td><td class="right">86.60</td><td class="right">88.19</td><td class="right">90.80</td><td class="right">-0.009</td><td class="right">36.7</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 6 (11750 RPM)</code></td><td class="right">11749.9</td><td class="right">0.460</td><td class="right">1.862</td><td class="right">1.654</td><td class="right">0.2085</td><td class="right">8.9299</td><td class="right">0.278</td><td class="right">90.29</td><td class="right">91.49</td><td class="right">90.53</td><td class="right">0.006</td><td class="right">36.6</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 7 (10250 RPM)</code></td><td class="right">10250.5</td><td class="right">0.402</td><td class="right">1.630</td><td class="right">1.421</td><td class="right">0.1824</td><td class="right">8.9348</td><td class="right">0.283</td><td class="right">85.67</td><td class="right">90.57</td><td class="right">91.92</td><td class="right">0.021</td><td class="right">36.8</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 8 (8750 RPM)</code></td><td class="right">8749.5</td><td class="right">0.435</td><td class="right">1.409</td><td class="right">1.200</td><td class="right">0.1576</td><td class="right">8.9393</td><td class="right">0.362</td><td class="right">77.06</td><td class="right">87.05</td><td class="right">83.46</td><td class="right">0.031</td><td class="right">36.7</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 9 (7250 RPM)</code></td><td class="right">7249.8</td><td class="right">0.498</td><td class="right">1.201</td><td class="right">0.992</td><td class="right">0.1343</td><td class="right">8.9431</td><td class="right">0.502</td><td class="right">86.57</td><td class="right">90.13</td><td class="right">89.92</td><td class="right">0.026</td><td class="right">36.4</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 10 (5750 RPM)</code></td><td class="right">5750.0</td><td class="right">0.494</td><td class="right">0.979</td><td class="right">0.770</td><td class="right">0.1094</td><td class="right">8.9479</td><td class="right">0.641</td><td class="right">80.58</td><td class="right">83.89</td><td class="right">82.76</td><td class="right">0.015</td><td class="right">36.4</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 11 (4250 RPM)</code></td><td class="right">4250.3</td><td class="right">0.483</td><td class="right">0.751</td><td class="right">0.542</td><td class="right">0.0839</td><td class="right">8.9531</td><td class="right">0.891</td><td class="right">78.10</td><td class="right">81.08</td><td class="right">80.45</td><td class="right">-0.005</td><td class="right">36.2</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, down leg, point 12 (2750 RPM)</code></td><td class="right">2749.8</td><td class="right">0.484</td><td class="right">0.553</td><td class="right">0.344</td><td class="right">0.0617</td><td class="right">8.9559</td><td class="right">1.408</td><td class="right">70.05</td><td class="right">73.62</td><td class="right">73.33</td><td class="right">0.001</td><td class="right">36.1</td><td></td><td>✓</td></tr>
+<tr><td><code>the silence after</code></td><td class="right">–</td><td class="right">0.028</td><td class="right">0.205</td><td class="right">–</td><td class="right">0.0229</td><td class="right">8.9631</td><td class="right">–</td><td class="right">62.68</td><td class="right">62.32</td><td class="right">64.72</td><td class="right">–</td><td class="right">–</td><td></td><td>✓</td></tr>
 </tbody>
 </table></div>
 <h3 id="the-room">The room</h3>
@@ -454,9 +452,9 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Changed</th>
 </tr></thead>
 <tbody>
-<tr><td>top</td><td class="right">69.40</td><td class="right">64.63</td><td class="right">-4.78</td><td class="right">67.64</td><td><strong>yes</strong></td></tr>
-<tr><td>plane</td><td class="right">68.37</td><td class="right">64.11</td><td class="right">-4.26</td><td class="right">66.74</td><td><strong>yes</strong></td></tr>
-<tr><td>bottom</td><td class="right">68.92</td><td class="right">66.30</td><td class="right">-2.62</td><td class="right">67.81</td><td>no</td></tr>
+<tr><td>top</td><td class="right">61.14</td><td class="right">62.68</td><td class="right">+1.54</td><td class="right">61.98</td><td>no</td></tr>
+<tr><td>plane</td><td class="right">61.25</td><td class="right">62.32</td><td class="right">+1.07</td><td class="right">61.82</td><td>no</td></tr>
+<tr><td>bottom</td><td class="right">63.86</td><td class="right">64.72</td><td class="right">+0.86</td><td class="right">64.31</td><td>no</td></tr>
 </tbody>
 </table></div>
 <h3 id="the-rooms-air">The room&#x27;s air</h3>
@@ -474,10 +472,10 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th class="right">Windows</th>
 </tr></thead>
 <tbody>
-<tr><td>Room, as the experiments take it</td><td class="right">–</td><td>–</td><td class="right">26.85</td><td>26.68 to 27.02</td><td class="right">–</td><td class="right">59.02</td><td class="right">–</td><td class="right">30</td></tr>
-<tr><td>SHT45</td><td class="right">29.85</td><td>-3</td><td class="right">26.85</td><td>26.68 to 27.02</td><td class="right">0.00</td><td class="right">59.02</td><td class="right">0.00</td><td class="right">30</td></tr>
-<tr><td>BMP280</td><td class="right">29.17</td><td>-3</td><td class="right">26.17</td><td>25.98 to 26.35</td><td class="right">-0.68</td><td class="right">–</td><td class="right">–</td><td class="right">30</td></tr>
-<tr><td>AHT20</td><td class="right">28.92</td><td>0</td><td class="right">28.92</td><td>28.73 to 29.09</td><td class="right">2.06</td><td class="right">59.13</td><td class="right">0.11</td><td class="right">30</td></tr>
+<tr><td>Room, as the experiments take it</td><td class="right">–</td><td>–</td><td class="right">25.75</td><td>25.40 to 26.00</td><td class="right">–</td><td class="right">57.38</td><td class="right">–</td><td class="right">30</td></tr>
+<tr><td>SHT45</td><td class="right">28.75</td><td>-3</td><td class="right">25.75</td><td>25.40 to 26.00</td><td class="right">0.00</td><td class="right">57.38</td><td class="right">0.00</td><td class="right">30</td></tr>
+<tr><td>BMP280</td><td class="right">28.55</td><td>-3</td><td class="right">25.55</td><td>25.46 to 25.71</td><td class="right">-0.20</td><td class="right">–</td><td class="right">–</td><td class="right">30</td></tr>
+<tr><td>AHT20</td><td class="right">28.29</td><td>0</td><td class="right">28.29</td><td>28.19 to 28.45</td><td class="right">2.54</td><td class="right">56.35</td><td class="right">-1.03</td><td class="right">30</td></tr>
 </tbody>
 </table></div>
 <p>Each reads the air where it stands: the BMP280 and the AHT20 share one module under the display&#x27;s stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm each differently, so the three differ and none is the room&#x27;s. Each part&#x27;s own accuracy adds a little, typically ±0.1 °C and ±1 % for the SHT45, ±0.3 °C and ±2 % for the AHT20, and ±0.5 °C at 25 °C for the BMP280, whose temperature is its die&#x27;s, kept to compensate its pressure (their datasheets). A relative humidity belongs to its own part&#x27;s temperature: the board moves each part&#x27;s to its own temperature made the room&#x27;s, so the AHT20&#x27;s agrees with the room&#x27;s, the SHT45&#x27;s, only where its offset brings its temperature to the room&#x27;s. A reference thermometer in the room set against each part&#x27;s own gives each offset again, three subtractions from one reading (bring-up, &quot;The room&#x27;s air&quot;).</p>
@@ -492,36 +490,36 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>From</th>
 </tr></thead>
 <tbody>
-<tr><td><code>the silence</code></td><td class="right">1015.73</td><td class="right">26.68</td><td class="right">59.12</td><td class="right">1.1715</td><td>measured</td></tr>
-<tr><td><code>sweep 1, the zero before</code></td><td class="right">1015.71</td><td class="right">26.70</td><td class="right">59.08</td><td class="right">1.1714</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 1 (2200 RPM)</code></td><td class="right">1015.70</td><td class="right">26.70</td><td class="right">59.04</td><td class="right">1.1713</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 2 (3700 RPM)</code></td><td class="right">1015.68</td><td class="right">26.69</td><td class="right">59.05</td><td class="right">1.1714</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 3 (5200 RPM)</code></td><td class="right">1015.68</td><td class="right">26.70</td><td class="right">59.05</td><td class="right">1.1713</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 4 (6700 RPM)</code></td><td class="right">1015.68</td><td class="right">26.71</td><td class="right">59.07</td><td class="right">1.1713</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 5 (8200 RPM)</code></td><td class="right">1015.67</td><td class="right">26.73</td><td class="right">59.06</td><td class="right">1.1712</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 6 (9700 RPM)</code></td><td class="right">1015.66</td><td class="right">26.75</td><td class="right">59.03</td><td class="right">1.1711</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 7 (11200 RPM)</code></td><td class="right">1015.66</td><td class="right">26.75</td><td class="right">59.02</td><td class="right">1.1711</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 8 (12700 RPM)</code></td><td class="right">1015.65</td><td class="right">26.75</td><td class="right">59.10</td><td class="right">1.1711</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 9 (14200 RPM)</code></td><td class="right">1015.65</td><td class="right">26.77</td><td class="right">59.20</td><td class="right">1.1710</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 10 (15700 RPM)</code></td><td class="right">1015.63</td><td class="right">26.78</td><td class="right">59.14</td><td class="right">1.1709</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 11 (17200 RPM)</code></td><td class="right">1015.64</td><td class="right">26.80</td><td class="right">59.17</td><td class="right">1.1708</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 12 (18700 RPM)</code></td><td class="right">1015.63</td><td class="right">26.81</td><td class="right">59.49</td><td class="right">1.1707</td><td>measured</td></tr>
-<tr><td><code>sweep 1, up leg, point 13 (20000 RPM)</code></td><td class="right">1015.60</td><td class="right">26.81</td><td class="right">59.69</td><td class="right">1.1706</td><td>measured</td></tr>
-<tr><td><code>sweep 1, the zero at the turn</code></td><td class="right">1015.57</td><td class="right">26.86</td><td class="right">59.13</td><td class="right">1.1705</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 1 (19250 RPM)</code></td><td class="right">1015.54</td><td class="right">26.89</td><td class="right">59.00</td><td class="right">1.1703</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 2 (17750 RPM)</code></td><td class="right">1015.55</td><td class="right">26.92</td><td class="right">59.05</td><td class="right">1.1702</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 3 (16250 RPM)</code></td><td class="right">1015.54</td><td class="right">26.94</td><td class="right">58.99</td><td class="right">1.1701</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 4 (14750 RPM)</code></td><td class="right">1015.54</td><td class="right">26.97</td><td class="right">58.91</td><td class="right">1.1700</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 5 (13250 RPM)</code></td><td class="right">1015.54</td><td class="right">26.99</td><td class="right">60.03</td><td class="right">1.1697</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 6 (11750 RPM)</code></td><td class="right">1015.54</td><td class="right">27.00</td><td class="right">59.95</td><td class="right">1.1697</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 7 (10250 RPM)</code></td><td class="right">1015.54</td><td class="right">27.02</td><td class="right">59.19</td><td class="right">1.1697</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 8 (8750 RPM)</code></td><td class="right">1015.53</td><td class="right">27.02</td><td class="right">58.96</td><td class="right">1.1697</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 9 (7250 RPM)</code></td><td class="right">1015.52</td><td class="right">27.02</td><td class="right">58.76</td><td class="right">1.1698</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 10 (5750 RPM)</code></td><td class="right">1015.52</td><td class="right">27.02</td><td class="right">58.76</td><td class="right">1.1698</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 11 (4250 RPM)</code></td><td class="right">1015.53</td><td class="right">27.02</td><td class="right">58.54</td><td class="right">1.1698</td><td>measured</td></tr>
-<tr><td><code>sweep 1, down leg, point 12 (2750 RPM)</code></td><td class="right">1015.52</td><td class="right">26.99</td><td class="right">58.25</td><td class="right">1.1700</td><td>measured</td></tr>
-<tr><td><code>sweep 1, the zero after</code></td><td class="right">1015.52</td><td class="right">26.95</td><td class="right">58.00</td><td class="right">1.1702</td><td>measured</td></tr>
-<tr><td><code>the silence after</code></td><td class="right">1015.52</td><td class="right">26.88</td><td class="right">57.83</td><td class="right">1.1705</td><td>measured</td></tr>
+<tr><td><code>the silence</code></td><td class="right">1015.40</td><td class="right">25.41</td><td class="right">57.62</td><td class="right">1.1769</td><td>measured</td></tr>
+<tr><td><code>sweep 1, the zero before</code></td><td class="right">1015.39</td><td class="right">25.40</td><td class="right">57.66</td><td class="right">1.1770</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 1 (2200 RPM)</code></td><td class="right">1015.39</td><td class="right">25.44</td><td class="right">57.68</td><td class="right">1.1768</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 2 (3700 RPM)</code></td><td class="right">1015.39</td><td class="right">25.49</td><td class="right">57.57</td><td class="right">1.1766</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 3 (5200 RPM)</code></td><td class="right">1015.39</td><td class="right">25.53</td><td class="right">57.60</td><td class="right">1.1764</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 4 (6700 RPM)</code></td><td class="right">1015.40</td><td class="right">25.59</td><td class="right">58.01</td><td class="right">1.1761</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 5 (8200 RPM)</code></td><td class="right">1015.38</td><td class="right">25.61</td><td class="right">57.68</td><td class="right">1.1760</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 6 (9700 RPM)</code></td><td class="right">1015.39</td><td class="right">25.63</td><td class="right">57.66</td><td class="right">1.1760</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 7 (11200 RPM)</code></td><td class="right">1015.38</td><td class="right">25.64</td><td class="right">57.54</td><td class="right">1.1759</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 8 (12700 RPM)</code></td><td class="right">1015.38</td><td class="right">25.63</td><td class="right">57.61</td><td class="right">1.1759</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 9 (14200 RPM)</code></td><td class="right">1015.39</td><td class="right">25.65</td><td class="right">57.66</td><td class="right">1.1759</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 10 (15700 RPM)</code></td><td class="right">1015.39</td><td class="right">25.67</td><td class="right">57.70</td><td class="right">1.1758</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 11 (17200 RPM)</code></td><td class="right">1015.39</td><td class="right">25.69</td><td class="right">57.63</td><td class="right">1.1757</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 12 (18700 RPM)</code></td><td class="right">1015.38</td><td class="right">25.72</td><td class="right">57.63</td><td class="right">1.1755</td><td>measured</td></tr>
+<tr><td><code>sweep 1, up leg, point 13 (20000 RPM)</code></td><td class="right">1015.39</td><td class="right">25.73</td><td class="right">57.59</td><td class="right">1.1755</td><td>measured</td></tr>
+<tr><td><code>sweep 1, the zero at the turn</code></td><td class="right">1015.39</td><td class="right">25.74</td><td class="right">57.60</td><td class="right">1.1755</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 1 (19250 RPM)</code></td><td class="right">1015.38</td><td class="right">25.82</td><td class="right">57.44</td><td class="right">1.1751</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 2 (17750 RPM)</code></td><td class="right">1015.39</td><td class="right">25.83</td><td class="right">57.32</td><td class="right">1.1751</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 3 (16250 RPM)</code></td><td class="right">1015.38</td><td class="right">25.85</td><td class="right">57.37</td><td class="right">1.1750</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 4 (14750 RPM)</code></td><td class="right">1015.38</td><td class="right">25.87</td><td class="right">57.37</td><td class="right">1.1749</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 5 (13250 RPM)</code></td><td class="right">1015.38</td><td class="right">25.91</td><td class="right">58.17</td><td class="right">1.1746</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 6 (11750 RPM)</code></td><td class="right">1015.38</td><td class="right">25.93</td><td class="right">57.67</td><td class="right">1.1746</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 7 (10250 RPM)</code></td><td class="right">1015.38</td><td class="right">25.96</td><td class="right">57.39</td><td class="right">1.1745</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 8 (8750 RPM)</code></td><td class="right">1015.37</td><td class="right">25.98</td><td class="right">57.24</td><td class="right">1.1744</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 9 (7250 RPM)</code></td><td class="right">1015.38</td><td class="right">25.99</td><td class="right">57.04</td><td class="right">1.1744</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 10 (5750 RPM)</code></td><td class="right">1015.36</td><td class="right">26.00</td><td class="right">57.07</td><td class="right">1.1744</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 11 (4250 RPM)</code></td><td class="right">1015.37</td><td class="right">26.00</td><td class="right">56.67</td><td class="right">1.1744</td><td>measured</td></tr>
+<tr><td><code>sweep 1, down leg, point 12 (2750 RPM)</code></td><td class="right">1015.38</td><td class="right">25.99</td><td class="right">56.07</td><td class="right">1.1746</td><td>measured</td></tr>
+<tr><td><code>sweep 1, the zero after</code></td><td class="right">1015.39</td><td class="right">25.94</td><td class="right">55.89</td><td class="right">1.1748</td><td>measured</td></tr>
+<tr><td><code>the silence after</code></td><td class="right">1015.38</td><td class="right">25.92</td><td class="right">56.15</td><td class="right">1.1749</td><td>measured</td></tr>
 </tbody>
 </table></div>
 <h3 id="the-zeros">The zeros</h3>
@@ -537,9 +535,9 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Check</th>
 </tr></thead>
 <tbody>
-<tr><td><code>sweep 1, the zero before</code></td><td class="right">-353914.1</td><td class="right">–</td><td class="right">0.0238</td><td class="right">-0.039</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, the zero at the turn</code></td><td class="right">-366578.2</td><td class="right">-0.6730</td><td class="right">0.0234</td><td class="right">-0.041</td><td></td><td>✓</td></tr>
-<tr><td><code>sweep 1, the zero after</code></td><td class="right">-366965.8</td><td class="right">-0.0206</td><td class="right">0.0234</td><td class="right">-0.044</td><td><code>zero_drift</code></td><td>✓</td></tr>
+<tr><td><code>sweep 1, the zero before</code></td><td class="right">-361059.4</td><td class="right">–</td><td class="right">0.0236</td><td class="right">-0.043</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, the zero at the turn</code></td><td class="right">-354027.3</td><td class="right">0.3737</td><td class="right">0.0233</td><td class="right">-0.044</td><td></td><td>✓</td></tr>
+<tr><td><code>sweep 1, the zero after</code></td><td class="right">-355109.1</td><td class="right">-0.0575</td><td class="right">0.0234</td><td class="right">-0.044</td><td><code>zero_drift</code></td><td>✓</td></tr>
 </tbody>
 </table></div>
 <h3 id="events">Events</h3>
@@ -551,34 +549,34 @@ main > p:last-child { color: var(--ink-secondary); font-size: 13px; }
 <th>Text</th>
 </tr></thead>
 <tbody>
-<tr><td>14:32:40</td><td><code>reply</code></td><td><code>usb</code></td><td><code>check level=warning code=weighed_mass text=the weighed mass, -1.68 g, is under -0.5 g: a lead caught, or a stale calibration</code></td></tr>
-<tr><td>14:32:40</td><td><code>event</code></td><td></td><td><code>event time_us=26225275 kind=start text=baseline base061: 1 sweep of 13 points up and 12 down, dwell 10 s</code></td></tr>
-<tr><td>14:32:40</td><td><code>note</code></td><td><code>usb</code></td><td><code>experiment note text=motor%20alone,%20holder%20off,%20the%20cell%20re-zeroed%20(empty_counts%20-166090):%20firmware%200.6.1&#x27;s%20reference%20for%20the%20two-core%20test</code></td></tr>
-<tr><td>14:32:40</td><td><code>event</code></td><td></td><td><code>event time_us=26519283 kind=silence text=the silence, 10 s</code></td></tr>
-<tr><td>14:32:51</td><td><code>event</code></td><td></td><td><code>event time_us=36938068 kind=sweep text=sweep 1 of 1</code></td></tr>
-<tr><td>14:33:46</td><td><code>warning</code></td><td></td><td><code>warning time_us=91843213 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_03_plane.wav took 580 ms to write</code></td></tr>
-<tr><td>14:33:46</td><td><code>warning</code></td><td></td><td><code>warning time_us=92508583 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_03_top.wav took 656 ms to write</code></td></tr>
-<tr><td>14:33:47</td><td><code>warning</code></td><td></td><td><code>warning time_us=93093237 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_03_bottom.wav took 576 ms to write</code></td></tr>
-<tr><td>14:34:00</td><td><code>warning</code></td><td></td><td><code>warning time_us=105904746 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_04_plane.wav took 640 ms to write</code></td></tr>
-<tr><td>14:34:00</td><td><code>warning</code></td><td></td><td><code>warning time_us=106512906 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_04_top.wav took 599 ms to write</code></td></tr>
-<tr><td>14:34:01</td><td><code>warning</code></td><td></td><td><code>warning time_us=107170662 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_04_bottom.wav took 646 ms to write</code></td></tr>
-<tr><td>14:34:14</td><td><code>warning</code></td><td></td><td><code>warning time_us=119843323 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_05_plane.wav took 629 ms to write</code></td></tr>
-<tr><td>14:35:37</td><td><code>warning</code></td><td></td><td><code>warning time_us=203598610 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_11_plane.wav took 659 ms to write</code></td></tr>
-<tr><td>14:35:38</td><td><code>warning</code></td><td></td><td><code>warning time_us=204193026 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_11_top.wav took 588 ms to write</code></td></tr>
-<tr><td>14:35:39</td><td><code>warning</code></td><td></td><td><code>warning time_us=204880919 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_11_bottom.wav took 678 ms to write</code></td></tr>
-<tr><td>14:35:51</td><td><code>warning</code></td><td></td><td><code>warning time_us=217552298 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_up_12_plane.wav took 573 ms to write</code></td></tr>
-<tr><td>14:36:04</td><td><code>event</code></td><td></td><td><code>event time_us=230698251 kind=turn text=sweep 1 of 1: the up leg ends at 20000 RPM</code></td></tr>
-<tr><td>14:37:53</td><td><code>warning</code></td><td></td><td><code>warning time_us=339474528 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_05_bottom.wav took 675 ms to write</code></td></tr>
-<tr><td>14:38:07</td><td><code>warning</code></td><td></td><td><code>warning time_us=353415855 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_06_plane.wav took 611 ms to write</code></td></tr>
-<tr><td>14:38:08</td><td><code>warning</code></td><td></td><td><code>warning time_us=354092826 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_06_top.wav took 664 ms to write</code></td></tr>
-<tr><td>14:38:08</td><td><code>warning</code></td><td></td><td><code>warning time_us=354728858 code=card_slow text=experiments/2026-12-22_1432_base061/audio/sweep1_down_06_bottom.wav took 628 ms to write</code></td></tr>
-<tr><td>14:39:44</td><td><code>event</code></td><td></td><td><code>event time_us=449971283 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart</code></td></tr>
-<tr><td>14:39:47</td><td><code>event</code></td><td></td><td><code>event time_us=453311275 kind=silence text=the silence after the sweeps, 10 s</code></td></tr>
-<tr><td>14:39:57</td><td><code>warning</code></td><td></td><td><code>warning time_us=463669197 code=room_changed text=the room changed between the silence and the silence after: the top microphone 4.8 dB quieter, 69.4 to 64.6 dB(A), the plane microphone 4.3 dB quieter, 68.4 to 64.1 dB(A); equipment started or stopped nearby? The room&#x27;s floor, their energy mean, held at neither end</code></td></tr>
-<tr><td>14:39:57</td><td><code>event</code></td><td></td><td><code>event time_us=463658239 kind=done text=done: 1 sweep; the room&#x27;s floor, the energy mean of the two silences: top 67.6, plane 66.7, bottom 67.8 dB(A), the two more than 3 dB apart at the top and plane microphones</code></td></tr>
-<tr><td>14:39:58</td><td><code>warning</code></td><td></td><td><code>warning time_us=464784756 code=card_slow text=experiments/2026-12-22_1432_base061/audio/silence_after_top.wav took 672 ms to write</code></td></tr>
-<tr><td>14:39:59</td><td><code>warning</code></td><td></td><td><code>warning time_us=465384690 code=card_slow text=experiments/2026-12-22_1432_base061/audio/silence_after_bottom.wav took 595 ms to write</code></td></tr>
-<tr><td>14:39:59</td><td><code>event</code></td><td></td><td><code>event time_us=465769043 kind=report text=2026-12-22_1432_base061: results.json written, 25 dwells, in 159 ms; the card&#x27;s thread kept 8780 bytes of its stack; begun with 168 KB of internal RAM free, 129 KB of it DMA-capable, 72 KB in one piece</code></td></tr>
+<tr><td>20:38:10</td><td><code>reply</code></td><td><code>usb</code></td><td><code>check level=warning code=weighed_mass text=the weighed mass, -1.31 g, is under -0.5 g: a lead caught, or a stale calibration</code></td></tr>
+<tr><td>20:38:11</td><td><code>event</code></td><td></td><td><code>event time_us=26226694 kind=start text=baseline base080: 1 sweep of 13 points up and 12 down, dwell 10 s</code></td></tr>
+<tr><td>20:38:11</td><td><code>event</code></td><td></td><td><code>event time_us=26450440 kind=silence text=the silence, 10 s</code></td></tr>
+<tr><td>20:38:21</td><td><code>event</code></td><td></td><td><code>event time_us=36926476 kind=sweep text=sweep 1 of 1</code></td></tr>
+<tr><td>20:38:47</td><td><code>warning</code></td><td></td><td><code>warning time_us=62402773 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_01_top.wav took 553 ms to write</code></td></tr>
+<tr><td>20:38:47</td><td><code>warning</code></td><td></td><td><code>warning time_us=63014690 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_01_bottom.wav took 607 ms to write</code></td></tr>
+<tr><td>20:39:01</td><td><code>warning</code></td><td></td><td><code>warning time_us=76210424 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_02_plane.wav took 622 ms to write</code></td></tr>
+<tr><td>20:39:01</td><td><code>warning</code></td><td></td><td><code>warning time_us=76775377 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_02_top.wav took 560 ms to write</code></td></tr>
+<tr><td>20:39:02</td><td><code>warning</code></td><td></td><td><code>warning time_us=77398149 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_02_bottom.wav took 618 ms to write</code></td></tr>
+<tr><td>20:40:38</td><td><code>warning</code></td><td></td><td><code>warning time_us=173958363 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_09_plane.wav took 542 ms to write</code></td></tr>
+<tr><td>20:40:39</td><td><code>warning</code></td><td></td><td><code>warning time_us=174591204 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_09_top.wav took 628 ms to write</code></td></tr>
+<tr><td>20:40:40</td><td><code>warning</code></td><td></td><td><code>warning time_us=175164655 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_09_bottom.wav took 569 ms to write</code></td></tr>
+<tr><td>20:40:52</td><td><code>warning</code></td><td></td><td><code>warning time_us=187956335 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_10_plane.wav took 563 ms to write</code></td></tr>
+<tr><td>20:40:53</td><td><code>warning</code></td><td></td><td><code>warning time_us=188466995 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_up_10_top.wav took 506 ms to write</code></td></tr>
+<tr><td>20:41:33</td><td><code>event</code></td><td></td><td><code>event time_us=229057524 kind=turn text=sweep 1 of 1: the up leg ends at 20000 RPM</code></td></tr>
+<tr><td>20:42:52</td><td><code>warning</code></td><td></td><td><code>warning time_us=308054759 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_03_bottom.wav took 529 ms to write</code></td></tr>
+<tr><td>20:43:07</td><td><code>warning</code></td><td></td><td><code>warning time_us=322286165 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_04_plane.wav took 645 ms to write</code></td></tr>
+<tr><td>20:43:07</td><td><code>warning</code></td><td></td><td><code>warning time_us=322859358 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_04_top.wav took 569 ms to write</code></td></tr>
+<tr><td>20:43:08</td><td><code>warning</code></td><td></td><td><code>warning time_us=323510770 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_04_bottom.wav took 647 ms to write</code></td></tr>
+<tr><td>20:43:21</td><td><code>warning</code></td><td></td><td><code>warning time_us=336899555 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_05_plane.wav took 549 ms to write</code></td></tr>
+<tr><td>20:44:50</td><td><code>warning</code></td><td></td><td><code>warning time_us=426015931 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_11_bottom.wav took 633 ms to write</code></td></tr>
+<tr><td>20:45:05</td><td><code>warning</code></td><td></td><td><code>warning time_us=440189241 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_12_plane.wav took 650 ms to write</code></td></tr>
+<tr><td>20:45:05</td><td><code>warning</code></td><td></td><td><code>warning time_us=440780159 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_12_top.wav took 586 ms to write</code></td></tr>
+<tr><td>20:45:06</td><td><code>warning</code></td><td></td><td><code>warning time_us=441437988 code=card_slow text=experiments/2026-12-22_2038_base080/audio/sweep1_down_12_bottom.wav took 653 ms to write</code></td></tr>
+<tr><td>20:45:13</td><td><code>event</code></td><td></td><td><code>event time_us=448229639 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart</code></td></tr>
+<tr><td>20:45:16</td><td><code>event</code></td><td></td><td><code>event time_us=451466532 kind=silence text=the silence after the sweeps, 10 s</code></td></tr>
+<tr><td>20:45:26</td><td><code>event</code></td><td></td><td><code>event time_us=461926464 kind=done text=done: 1 sweep; the room&#x27;s floor, the energy mean of the two silences: top 62.0, plane 61.8, bottom 64.3 dB(A), the two within 3 dB of each other</code></td></tr>
+<tr><td>20:45:28</td><td><code>event</code></td><td></td><td><code>event time_us=463244358 kind=report text=2026-12-22_2038_base080: results.json written, 25 dwells, in 171 ms; the card&#x27;s thread kept 8804 bytes of its stack; begun with 155 KB of internal RAM free, 116 KB of it DMA-capable, 62 KB in one piece</code></td></tr>
 </tbody>
 </table></div>
 </section>

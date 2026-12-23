@@ -31,7 +31,7 @@
    </g>
    <g clip-path="url(#p4a369e39da)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAA80lEQVR4nG2PMUvDUBSFv4b3BAcpxCWSRYSUZGshEOjmL/E/ObmKU3+FW+HBgyd0eKGFxqUYl4A4BHyBODySZujZLvfc79wz6yrTH64fSNojARMFAB9fv+dhkABY3t3g5rcE328v3M+vkHXpbbIucVZBV5m+bdu+q0zvAe+vnuasQmYFzipEow0h0GiDCPMVMisIp6GNNn5wVnHa7glkVgAQrxee1mjjNwBhvuKg6zMgySPEcAObC02dVb6ci1KIUmJtmHWV6YfNeLN73nibHGiyLnFRSrxeIJxVSOC03SN4fMJNc8bQz58/ZF36Ckl7HD/4B33VZGsJAQDZAAAAAElFTkSuQmCC" id="imagefa29b6b9a0" width="3" height="31" transform="matrix(37.221882 0 0 -6.795871 46.966406 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
+iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAA50lEQVR4nG2OsUoDQRRFzwwz6UJkGxWbVOJ2BiIL/oeNYK3fka/YPkWwl/yAICwMmXS7CJLG4AZlQCxSTGBSDLMq5FWPd+6794qZfQ+Xp30A5PPbFwDDQQ9Rt99h+fHDzdEnajjoAX384gmp24Z4APl4dYtuG5yxiO28DDov8HWF0nmBP7lAA3IzLdFtg6+rKANwxqKcsaQRu5UNvq6idVqcsci0rF9eUQDZeBRlf4nUedG5dQbAAZIMxG5lw2Za/pLju4f/JBuPEOvJfQBiTno+uz6PDdKPcsaSJVnq1hXtQrfzMhwke8HDcNmus3liAAAAAElFTkSuQmCC" id="image850dacf6a9" width="3" height="31" transform="matrix(37.221882 0 0 -6.795871 46.966406 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -137,7 +137,7 @@ iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAA80lEQVR4nG2PMUvDUBSFv4b3BAcpxCWS
    </g>
    <g clip-path="url(#p28021fa052)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAAzElEQVR4nG2QsQrCQBBE545cYykWgRRWhqQUAgcprMUfSesXWKSxt0pv5Q/4CYGDwBUWkTRWAW3SWpwQi2NzCbrlDjPzdtn7WvQA0FUavKs0AKAtG3CMhs+TNUQsEaShVUytrEIeAH88NOzz0L2pFUQswdo866mHZVj2m8UMq8QHI5z97mjTRCxxyLeutC0bcBFL12NqBaKYKJ6pFYhiYPs9jjzDcbQYcCYBt9MFnvNo8Ne5gPGj0auedxdt/Aht2VgcMS4dnkjRQRriCzq6Tytz27uEAAAAAElFTkSuQmCC" id="image93bca5c139" width="3" height="31" transform="matrix(37.221882 0 0 -6.795871 180.965183 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
+iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAAzklEQVR4nGWQIQ6DQBBFHxu4ABZRR4IkISHB1fUmvUVFj4DCNlVcAFtHQkOCqGiDJ2kNdkXFVmyHLemo+cnf9/+Op7U2XE4AKL5zK2tU8HyIRr3vHUGSO9v73llxK2tni4rYiTBLAYiKGDX3A0GSE2YpPsDrXDG1I96ejQE4HHegm8pcd1uzZ2M83VRm7gdLk2VqR4sWvAJYbJIBsAZIr6kdrVgAQZI7gHwsKmL3JsxS/LkfmNrRttZNZSRYAct1/LkfCOUGYvkLXXf7bf0B1pZfYHdQkeEAAAAASUVORK5CYII=" id="image74972bd682" width="3" height="31" transform="matrix(37.221882 0 0 -6.795871 180.965183 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
    </g>
    <g id="matplotlib.axis_3">
     <g id="xtick_4">
@@ -210,7 +210,7 @@ iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAAzElEQVR4nG2QsQrCQBBE545cYykWgRRW
    </g>
    <g clip-path="url(#p0701b7a8fd)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAAxklEQVR4nGNMZ5D/zwAFTAxIAJNjJ8KF4Bx68w3CgYkyMDAwMMFEMQxgfNqU/v/ApEMQDoalcKPtRLgYVE0kcLjg9pkXEI5Dnh1C2dNjt1CVSVupISzFcE5T3Q4GFiETQwYGBgaGZI9bDEysmuYM786cZ7h95gUD0+/rJxnEYzMYVE0kIHp+Xz/JIG2lhlD29NgtBhaYMgaGGQxM786cZ/gtocHw9NgtiHNYX9yAmKabF84ACy6md2fOM8B8CzcaxW2qJhIMABTuSWYbRDfHAAAAAElFTkSuQmCC" id="image2832f92095" width="3" height="31" transform="matrix(37.221882 0 0 -6.795871 314.963959 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
+iVBORw0KGgoAAAANSUhEUgAAAAMAAAAfCAYAAAAiPHdfAAAA1ElEQVR4nHWPIQvCUBSFvz20LMpAwSAICovKQDAMbfsTJoMmf4rBosUf4B8QoywMJg8WDIMJtoFBFjUszPB4TsNuO+fce865xsWbFvvTHQDBz4ibfOBapgL+81UqAJr4v6kGrmUy97oAGAs6RfVatdu3zmTllkoaJPScVrnWHvdVzsWbFpoQmj1vfIz3cVcAXDcHRN0ekclIGeRxSHO2LA30nRhu1wCkQUItj0MazkApmYyo2yPSIFF18jjkJh8qNJMR/vOlujWcAa5lKvAN1b/0nBYfV+hGHOtRFhUAAAAASUVORK5CYII=" id="image2647b8c7fe" width="3" height="31" transform="matrix(37.221882 0 0 -6.795871 314.963959 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
    </g>
    <g id="matplotlib.axis_5">
     <g id="xtick_7">

@@ -53,19 +53,19 @@
   },
   "kind": "baseline",
   "direction": "normal",
-  "id": "2026-12-22_1432_base061",
-  "name": "base061",
+  "id": "2026-12-22_2038_base080",
+  "name": "base080",
   "state": "done",
   "dry_run": "no",
-  "firmware": "0.6.e36223b",
+  "firmware": "0.8.32d6d73",
   "description": "",
-  "room_temperature_c": 26.678413,
+  "room_temperature_c": 25.418022,
   "room_temperature_from": "SHT45",
-  "started": "2026-12-22T14:32:40-05:00",
-  "finished": "2026-12-22T14:39:57-05:00",
-  "clock": {"set_time_us": 309927, "unix_ms": 1797967934522, "utc_offset_min": -300, "by": "usb"},
+  "started": "2026-12-22T20:38:10-05:00",
+  "finished": "2026-12-22T20:45:26-05:00",
+  "clock": {"set_time_us": 289641, "unix_ms": 1797989865136, "utc_offset_min": -300, "by": "usb"},
   "resumptions": [],
-  "supply": {"voltage_mv": 8962, "setting_v": 9, "start_mv": 8962, "end_mv": 8963},
+  "supply": {"voltage_mv": 8964, "setting_v": 9, "start_mv": 8964, "end_mv": 8963},
   "propeller": {
     "id": "",
     "diameter_mm": null,
@@ -74,7 +74,7 @@
     "material": "",
     "layer_strength_mpa": null,
     "density_g_cm3": null,
-    "weighed_mass_g": -1.692,
+    "weighed_mass_g": -1.312,
     "strength_limit_rpm": null
   },
   "sweep": {
@@ -113,8 +113,8 @@
   "room_noise": {
     "listen_dba": {"top": null, "plane": null, "bottom": null},
     "listen_age_s": null,
-    "silence_dba": {"top": 69.405, "plane": 68.367, "bottom": 68.922},
-    "silence_after_dba": {"top": 64.626, "plane": 64.106, "bottom": 66.303},
-    "floor_dba": {"top": 67.642, "plane": 66.740, "bottom": 67.807}
+    "silence_dba": {"top": 61.143, "plane": 61.254, "bottom": 63.858},
+    "silence_after_dba": {"top": 62.679, "plane": 62.322, "bottom": 64.716},
+    "floor_dba": {"top": 61.979, "plane": 61.821, "bottom": 64.308}
   }
 }

@@ -1,4 +1,4 @@
-propeller_prober experiment 2026-12-22_1432_base061, format version 1
+propeller_prober experiment 2026-12-22_2038_base080, format version 1
 
 This folder is one experiment of the propeller_prober test stand: a propeller, or the motor alone in
 a baseline, measured at each point of its sweeps. Every file is in an open format any tool reads
@@ -181,10 +181,10 @@ the other files hold, and the heartbeat command.
 
 health.csv: one row a second from Start to the run's last rows, the board's health; the status line
 ends with the same values, under the same names.
-  time_us           when the values were read: the moment the idle task's counter was read
-  cpu_percent       the share of the time since the reading before, a second, that the core did not
-                    spend in FreeRTOS's idle task, in percent, to 0.1; empty in the first second
-                    after boot, and for a second whose two readings disagree
+  time_us           when the values were read: the moment the main loop's core's idle task's counter
+                    was read
+  cpu_percent       the busier core's load, the greater of cpu0_percent and cpu1_percent, in
+                    percent, to 0.1; empty when either is
   internal_free_kb  the internal RAM free, in KB of 1,024 bytes
   internal_min_kb   the least internal RAM free since boot, or since the last memory command=reset
                     before the run, each internal heap's own low-water mark summed, which can be
@@ -193,4 +193,12 @@ ends with the same values, under the same names.
   chip_c            the chip's own temperature sensor, in degrees Celsius, in the driver's
                     whole-degree steps less its calibration's tenths, printed to 0.1; empty without
                     the sensor
+  cpu0_percent      the share of the time since the reading before, a second, that core 0, the
+                    system's, or core 1, the measurement's, did not spend in its FreeRTOS idle task,
+                    in percent, to 0.1; empty in the first second after boot, and for a second whose
+                    two readings disagree
+  cpu1_percent      the share of the time since the reading before, a second, that core 0, the
+                    system's, or core 1, the measurement's, did not spend in its FreeRTOS idle task,
+                    in percent, to 0.1; empty in the first second after boot, and for a second whose
+                    two readings disagree
 

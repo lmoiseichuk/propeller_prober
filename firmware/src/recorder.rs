@@ -426,7 +426,7 @@ impl Recorder {
         // as a microphone is while its last recording is not back. Not
         // streaming, or with the tower's bus not started, the microphones
         // record alone, and nothing more is said: the tower's thread, or
-        // main's `i2c` warning, said so once.
+        // the `i2c` warning at boot (tower::spawn), said so once.
         let streaming = tower::running().1;
         let vibration = match self.vibration.as_ref() {
             Some(handle) if streaming && !handle.idle() => {

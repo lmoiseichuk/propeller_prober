@@ -1,8 +1,9 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! DShot to the ESC on GPIO52, bidirectional: the commands go out and the
-//! ESC's electrical speed comes back on the same wire (doc/pinmap.md, "The ESC
-//! and the motor").
+//! DShot to the ESC on pinmap.rs's `ESC_DSHOT`, bidirectional: the commands go
+//! out and the ESC's electrical speed comes back on the same wire
+//! (doc/pinmap.md, "The ESC and the motor"). [`start`] sets the line up, held
+//! low, and [`spawn`] starts its thread; [`super::setup`] calls each once.
 //!
 //! ## One frame
 //!
@@ -44,12 +45,24 @@ use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
 use super::dshot_reply::{self, Reply};
+use crate::cores;
+use crate::lines;
+use crate::pinmap;
 
-/// The pin, row 52 of the IO board.
-pub const GPIO: i32 = 52;
+/// **The line's pin**, pinmap.rs's `ESC_DSHOT`, as ESP-IDF numbers it: a
+/// constant, made by a `const fn` while compiling, so that the interrupt
+/// below ([`on_sent`]) has it without reading anything. -1 for a `None`,
+/// which [`start`] refuses before the line is ever set up.
+const GPIO: i32 = pinmap::gpio_number(pinmap::ESC_DSHOT);
+
+/// The line's thread: the highest priority of the firmware's own, above the
+/// console's and the buses' work, and its stack.
+const THREAD_PRIORITY: u8 = 20;
+const THREAD_STACK_BYTES: usize = 6 * 1024;
 
 /// The RMT's resolution: 40 MHz, 25 ns a tick.
 const RESOLUTION_HZ: u32 = 40_000_000;
@@ -357,8 +370,8 @@ pub struct Line {
 unsafe impl Send for Line {}
 
 impl Line {
-    /// Set up the channels on GPIO52, the line held low.
-    pub fn start() -> Result<Line, EspError> {
+    /// Set up the channels on the line's pin, the line held low.
+    fn new() -> Result<Line, EspError> {
         // SAFETY: ESP-IDF calls with configurations that live through each call.
         unsafe {
             let mut transmit: sys::rmt_channel_handle_t = ptr::null_mut();
@@ -650,6 +663,57 @@ impl Line {
             sys::esp_timer_create(&arguments, &mut timer);
         }
         timer
+    }
+}
+
+/// **Set up the line, held low**: called first of all at boot, so that the
+/// line is low from the earliest moment. Its RMT channels' interrupts are
+/// allocated on the calling task's core, the main task's, core 1, where the
+/// line's thread runs ([`spawn`]). `None`, with the `dshot` warning saying
+/// why, when the line has no pin in pinmap.rs or the RMT refused it: no
+/// frames at all then.
+pub fn start() -> Option<Line> {
+    // A guard clause: the line cannot run without its pin.
+    if let Err(unwired) = pinmap::required(pinmap::ESC_DSHOT, "ESC_DSHOT") {
+        lines::warning("dshot", &format!("the DShot line did not start: {unwired}"));
+        return None;
+    }
+    match Line::new() {
+        Ok(line) => Some(line),
+        Err(error) => {
+            lines::warning("dshot", &format!("the DShot line did not start: {error}"));
+            None
+        }
+    }
+}
+
+/// **Start the line's thread**, when [`start`] made the line: the highest
+/// priority of the firmware's own, on core 1, the measurement's
+/// (crate::cores), with its RMT's interrupts. Its refusals are said as
+/// `dshot` warnings.
+pub fn spawn(line: Option<Line>) {
+    // A guard clause: no line, no thread; [`start`] has said why.
+    let Some(line) = line else {
+        return;
+    };
+    let configuration = ThreadSpawnConfiguration {
+        name: Some(c"dshot"),
+        stack_size: THREAD_STACK_BYTES,
+        priority: THREAD_PRIORITY,
+        pin_to_core: Some(cores::MEASUREMENT),
+        ..Default::default()
+    };
+    if let Err(error) = configuration.set() {
+        lines::warning("dshot", &format!("thread settings refused: {error}"));
+    }
+    // The size given to std as well: std's own default would override it.
+    let spawned = std::thread::Builder::new().stack_size(THREAD_STACK_BYTES).spawn(move || line.run());
+    // Back to the defaults for any thread spawned after this one.
+    if let Err(error) = ThreadSpawnConfiguration::default().set() {
+        lines::warning("dshot", &format!("thread settings not restored: {error}"));
+    }
+    if let Err(error) = spawned {
+        lines::warning("dshot", &format!("the line's thread did not start: {error}"));
     }
 }
 

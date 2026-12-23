@@ -7,8 +7,9 @@
 //! ## The wiring (DFRobot's schematic, sheets 1 and 4)
 //!
 //! The slot is the P4's SDMMC slot 0 on its own IO-MUX pins, four data lines
-//! wide: CLK on GPIO43, CMD on GPIO44, D0 to D3 on GPIO39 to GPIO42. Two things
-//! about it are not in ESP-IDF's example, and they decide the code below:
+//! wide: CLK on GPIO43, CMD on GPIO44, D0 to D3 on GPIO39 to GPIO42, the
+//! numbers pinmap.rs's `CARD_*` constants give. Two things about it are not in
+//! ESP-IDF's example, and they decide the code below:
 //!
 //! - **GPIO45, slot 0's fifth data pin, is the card's power switch here**: the
 //!   gate of a P-channel MOSFET (Q1, an AO3401) between the board's 3.3 V and
@@ -109,6 +110,7 @@ use super::dma_memory;
 use crate::channels::{self, Sender};
 use crate::cores;
 use crate::lines;
+use crate::pinmap;
 use crate::placement::{self, DmaBlock, Stack};
 
 // --- what the build must have --------------------------------------------------
@@ -181,20 +183,36 @@ const NO_DRIVE: u8 = u8::MAX;
 /// SDMMC slot 0, the one with the card's IO-MUX pins.
 const SLOT: i32 = sys::SDMMC_HOST_SLOT_0 as i32;
 
-/// Slot 0's own pins (ESP-IDF's soc/esp32p4/include/soc/sdmmc_pins.h). The
-/// driver takes the IO-MUX path, the only one slot 0 has, when the six match.
-const CLK: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_43;
-const CMD: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_44;
-const D0: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_39;
-const D1: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_40;
-const D2: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_41;
-const D3: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_42;
+/// Slot 0's own pins (ESP-IDF's soc/esp32p4/include/soc/sdmmc_pins.h), from
+/// pinmap.rs, as ESP-IDF numbers them: each made by a `const fn` while
+/// compiling, -1 for a `None`, which [`Card::new`] refuses before the slot is
+/// ever used ([`SLOT_PINS`]). The driver takes the IO-MUX path, the only one
+/// slot 0 has, when the six match.
+const CLK: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_CLOCK);
+const CMD: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_COMMAND);
+const D0: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_0);
+const D1: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_1);
+const D2: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_2);
+const D3: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_3);
+
+/// **The slot's six lines, which it cannot run without**, each with its
+/// constant's name in pinmap.rs, for the problem that names one that is None.
+const SLOT_PINS: [(Option<u8>, &str); 6] = [
+    (pinmap::CARD_CLOCK, "CARD_CLOCK"),
+    (pinmap::CARD_COMMAND, "CARD_COMMAND"),
+    (pinmap::CARD_DATA_0, "CARD_DATA_0"),
+    (pinmap::CARD_DATA_1, "CARD_DATA_1"),
+    (pinmap::CARD_DATA_2, "CARD_DATA_2"),
+    (pinmap::CARD_DATA_3, "CARD_DATA_3"),
+];
 
 /// ESP-IDF's "no pin": D4 to D7, card detect and write protect.
 const NO_PIN: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_NC;
 
-/// The card's power switch: low (or not driven) powers the card.
-const POWER_SWITCH: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_45;
+/// The card's power switch: low (or not driven) powers the card. From
+/// pinmap.rs, -1 for a `None`: then nothing drives it, and R4 alone holds the
+/// card's power on ([`Card::new`], [`power_cycle`]).
+const POWER_SWITCH: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_POWER_SWITCH);
 
 /// VO4 at 3.3 V: ESP-IDF passes the rail straight through at exactly this
 /// value (LDO_LL_RAIL_VOLTAGE_MV); any other is regulated, 0.5 to 2.7 V.
@@ -395,10 +413,11 @@ pub struct Card {
     /// `LdoChannel` releases the channel, so it is kept here, unused, on
     /// purpose; `None` when it could not be had.
     _io_supply: Option<LdoChannel<'static, Adjustable>>,
-    /// Why VO4 could not be had: nothing is tried on the slot without it.
-    supply_problem: Option<String>,
-    /// Why GPIO45 could not be driven low: the card is still powered through
-    /// R4, so this is only said, by [`Card::probe`].
+    /// Why the slot cannot be used: one of its lines None in pinmap.rs, or
+    /// VO4 not had. Nothing is tried on the slot then.
+    slot_problem: Option<String>,
+    /// Why the power switch could not be driven low: the card is still
+    /// powered through R4, so this is only said, by [`Card::probe`].
     switch_problem: Option<String>,
     /// ESP-IDF's structure for the mounted card, which ESP-IDF allocated and
     /// frees at the unmount; null while nothing is mounted.
@@ -418,7 +437,7 @@ impl Card {
     pub fn new(io_supply: LDO4<'static, Adjustable>) -> Card {
         let mut card = Card {
             _io_supply: None,
-            supply_problem: None,
+            slot_problem: None,
             switch_problem: None,
             handle: core::ptr::null_mut(),
             state: State::Absent,
@@ -427,19 +446,34 @@ impl Card {
             attempts: 0,
             timing: None,
         };
+        // The slot's six lines first, a guard clause each: without any one of
+        // them nothing is tried on the slot, and VO4 is not taken.
+        for (pin, name) in SLOT_PINS {
+            if let Err(unwired) = pinmap::required(pin, name) {
+                card.slot_problem = Some(format!("{unwired}: the card's slot cannot be used"));
+                return card;
+            }
+        }
         // The channel as adjustable, since the hal's LDO4 type is: then
         // nothing else can take it, or change its voltage, while it is held.
         match LdoChannel::new(io_supply, &LdoChannelConfig::new(IO_SUPPLY_MV)) {
             Ok(channel) => card._io_supply = Some(channel),
             Err(error) => {
-                card.supply_problem = Some(format!("the slot's IO supply, the P4's LDO channel 4, did not start: {error}"));
+                card.slot_problem = Some(format!("the slot's IO supply, the P4's LDO channel 4, did not start: {error}"));
                 return card;
             }
         }
         std::thread::sleep(IO_SUPPLY_SETTLE);
-        // GPIO45 is on that same supply, so only now can it be driven.
-        if let Err(error) = hold_power_on() {
-            card.switch_problem = Some(format!("GPIO45, the card's power switch, was not set low ({error}): R4 holds it on"));
+        // The power switch is on that same supply, so only now can it be
+        // driven. With no pin for it, R4 alone holds the card on: said once.
+        match pinmap::CARD_POWER_SWITCH {
+            None => lines::warning("card", "CARD_POWER_SWITCH is None in pinmap.rs: R4 holds the card's power on, and it is never cycled"),
+            Some(_) => {
+                if let Err(error) = hold_power_on() {
+                    let switch = pinmap::gpio_words(pinmap::CARD_POWER_SWITCH);
+                    card.switch_problem = Some(format!("{switch}, the card's power switch, was not set low ({error}): R4 holds it on"));
+                }
+            }
         }
         card
     }
@@ -454,7 +488,7 @@ impl Card {
         self.attempts = self.attempts.saturating_add(1);
         self.space = None;
         self.timing = None;
-        if let Some(problem) = &self.supply_problem {
+        if let Some(problem) = &self.slot_problem {
             self.state = State::Failed;
             self.problem = Some(problem.clone());
             return self.state;
@@ -666,7 +700,7 @@ impl Card {
     /// command and takes a 512-byte file that reads back the same; otherwise
     /// a sentence saying what is wrong, as every driver's probe answers.
     pub fn probe(&mut self) -> Option<String> {
-        if let Some(problem) = &self.supply_problem {
+        if let Some(problem) = &self.slot_problem {
             return Some(problem.clone());
         }
         if self.handle.is_null() {
@@ -894,8 +928,12 @@ const POWER_ON_SETTLE: Duration = Duration::from_millis(20);
 /// boot before answers the next boot's first commands and then never finishes its
 /// initialisation (measured: a card put in SPI mode failed every mount after, until this). The
 /// slot's six lines are driven low meanwhile, so that their pull-ups to VO4 do not keep the
-/// card half powered.
+/// card half powered. Nothing, with no power switch in pinmap.rs: the card's power cannot be cut.
 fn power_cycle() -> Result<(), EspError> {
+    // A guard clause: no switch, no cycle.
+    if pinmap::CARD_POWER_SWITCH.is_none() {
+        return Ok(());
+    }
     let lines = [CLK, CMD, D0, D1, D2, D3];
     let mut mask = 0u64;
     for line in lines {
@@ -1230,10 +1268,17 @@ fn read_space() -> Result<Space, EspError> {
 /// **Never `gpio_reset_pin(45)`**: it turns the pin's pull-up on, about
 /// 45 kΩ against R4's 51 kΩ, which leaves the switch's gate near 1.75 V and the
 /// card half powered.
+///
+/// Nothing, with no power switch in pinmap.rs; [`Card::new`] says so.
 fn hold_power_on() -> Result<(), EspError> {
+    // A guard clause, which also gives the mask below a number that is never
+    // -1: a shift by a constant -1 would not compile.
+    let Some(switch) = pinmap::CARD_POWER_SWITCH else {
+        return Ok(());
+    };
     let config = sys::gpio_config_t {
         // A mask of pins, one bit each: GPIO45 alone.
-        pin_bit_mask: 1u64 << POWER_SWITCH,
+        pin_bit_mask: 1u64 << switch,
         mode: sys::gpio_mode_t_GPIO_MODE_OUTPUT,
         pull_up_en: sys::gpio_pullup_t_GPIO_PULLUP_DISABLE,
         pull_down_en: sys::gpio_pulldown_t_GPIO_PULLDOWN_DISABLE,
@@ -1617,8 +1662,23 @@ fn say_rerouted() {
 /// on an internal stack, as it reads the card (crate::placement, "Threads on
 /// PSRAM stacks"): the mount installs the SDMMC host's driver there, and with
 /// it the host's interrupt, which the C6's SDIO link shares (the module's
-/// notes, "The shared host"). Why it did not start, in words.
-pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> Result<Jobs, String> {
+/// notes, "The shared host"). `None` when it did not start, with the `card`
+/// warning saying why. The card's pins are pinmap.rs's: [`Card::new`] checks
+/// them on the thread, and a card that cannot be mounted says why in its state.
+///
+/// The `card` line comes when the mount has ended (console::Stand::pass).
+pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> Option<Jobs> {
+    match spawn_thread(io_supply) {
+        Ok(jobs) => Some(jobs),
+        Err(error) => {
+            lines::warning("card", &format!("the card's thread did not start: {error}"));
+            None
+        }
+    }
+}
+
+/// The thread itself, for [`spawn`]: why it did not start, in words.
+fn spawn_thread(io_supply: LDO4<'static, Adjustable>) -> Result<Jobs, String> {
     let (sender, incoming) = channels::channel::<Job>();
     placement::spawn("card", c"card", STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
         // This thread's task, first, so that the mount's transfers are

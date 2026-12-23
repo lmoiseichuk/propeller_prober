@@ -1,8 +1,9 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! The HX711 reading the TAL221 load cell on channel A at a gain of 128, its
-//! RATE pin low for 10 samples a second: DT on GPIO20, SCK on GPIO21
-//! (doc/pinmap.md, "The HX711 and the load cell").
+//! RATE pin low for 10 samples a second: DT on GPIO20, SCK on GPIO21,
+//! pinmap.rs's `HX711_DATA` and `HX711_CLOCK` (doc/pinmap.md, "The HX711 and
+//! the load cell"), which the cell's thread makes ([`crate::cell`]).
 //!
 //! ## Its two wires (the Avia datasheet)
 //!
@@ -31,6 +32,8 @@ use std::time::Duration;
 use esp_idf_svc::hal::gpio::{Input, InputPin, Output, OutputPin, PinDriver, Pull};
 use esp_idf_svc::hal::interrupt::IsrCriticalSection;
 use esp_idf_svc::sys::{self, EspError};
+
+use crate::pinmap;
 
 /// The lowest and highest results: a reading at either is a bound.
 pub const RAIL_LOW: i32 = -0x80_0000;
@@ -186,11 +189,13 @@ pub fn probe(health: &Health, now_us: i64) -> Option<String> {
             None => Some("its thread is not running".to_string()),
         };
     };
+    // The pins' rows from pinmap.rs, `row 20` and `row 21`.
+    let rows = format!("DT on {}, SCK on {}", pinmap::row_words(pinmap::HX711_DATA), pinmap::row_words(pinmap::HX711_CLOCK));
     match health.last_ready_us {
         Some(last) if now_us - last <= 300_000 => {}
-        Some(last) => return Some(format!("no result for {} ms: DT on row 20, SCK on row 21, or the module's 3V3", (now_us - last) / 1000)),
+        Some(last) => return Some(format!("no result for {} ms: {rows}, or the module's 3V3", (now_us - last) / 1000)),
         None if now_us - started <= SETTLING_US + 300_000 => return Some("settling after its reset: probe again in a second".to_string()),
-        None => return Some("no result since boot: DT on row 20, SCK on row 21, or the module's 3V3".to_string()),
+        None => return Some(format!("no result since boot: {rows}, or the module's 3V3")),
     }
     if let Some(raw) = health.raw {
         if raw == RAIL_LOW || raw == RAIL_HIGH {

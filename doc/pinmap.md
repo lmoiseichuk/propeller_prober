@@ -4,7 +4,8 @@ This page holds every P4 pin the stand uses and every wire between the parts, se
 the parts are listed in [assembly.md](assembly.md#parts). Dupont jumpers join the perfboard and the
 display to the IO board's pins, one for each P4 end below; the tower's leads, from the cage and the
 base, end in [plugs](assembly.md#the-plugs-between-the-tower-and-the-perfboard). The drawings follow
-the tables: change one, then run [tools/wiring.py](../tools/wiring.py).
+the tables: change one, then run [tools/wiring.py](../tools/wiring.py). The firmware takes its pins
+from [firmware/src/pinmap.rs](../firmware/src/pinmap.rs), which a test holds to the table below.
 
 ![Every part and wire](wiring.svg)
 

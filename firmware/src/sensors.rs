@@ -61,9 +61,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
-use esp_idf_svc::sys::EspError;
+use esp_idf_svc::hal::uart::UART1;
 
 use crate::channels::{self, Receiver, Sender};
 use crate::cores;
@@ -73,6 +72,7 @@ use crate::drivers::bus::{self, Bus, Owner};
 use crate::drivers::esc_telemetry::{EscTelemetry, Received};
 use crate::drivers::{aht20, aht20_frame, ina226, sht45};
 use crate::lines;
+use crate::pinmap;
 use crate::placement::{self, Stack};
 use crate::readings::{self, EscPacket, Ina226Result};
 // A self-test's answer for one part, with the reading it took (sensor_lines.rs).
@@ -203,32 +203,62 @@ const _: () = assert!(AHT20_ROOM_READS as i64 * ROOM_PERIOD_US >= aht20::LEAST_I
 /// not for a cache miss on the thread's stack.
 const OWNER: Owner = Owner { name: c"sensors", core: cores::MEASUREMENT, priority: 5, stack_bytes: 10 * 1024, stack: Stack::Psram };
 
-/// **Start the bus's owner** on I2C0 and its two pins; the sender takes probe
-/// requests to it.
+/// **Start the bus's owner** on I2C0 and its two pins, pinmap.rs's
+/// `INTERNAL_I2C_DATA` and `INTERNAL_I2C_CLOCK` (drivers/bus.rs, "Made on its
+/// owner's thread, pinned to its core"); the sender takes probe requests to
+/// it. A bus that did not start is said by the `i2c` warning, and the sender
+/// answered then is one nobody listens to: every probe of the bus then says
+/// so.
+pub fn spawn_bus<Controller: I2c>(controller: Controller) -> Sender<Request> {
+    match start_bus(controller) {
+        Ok(requests) => requests,
+        Err(error) => {
+            lines::warning("i2c", &format!("the internal bus did not start: {error}"));
+            channels::channel().0
+        }
+    }
+}
+
+/// The owner itself, for [`spawn_bus`]: why it did not start, in words.
 ///
-/// The controller and the pins are taken as the proof that nothing else owns
-/// them ([`bus::Wiring::claim`]); the owner's thread then makes the internal
-/// bus itself ([`bus::spawn_owner`]), and this waits for it to say whether
-/// the bus started.
-pub fn spawn_bus<Controller: I2c>(
-    controller: Controller,
-    sda: impl InputPin + OutputPin,
-    scl: impl InputPin + OutputPin,
-) -> Result<Sender<Request>, EspError> {
-    bus::INTERNAL.claim(controller, sda, scl)?;
+/// The controller is taken as the proof that nothing else owns it, and the
+/// pins are checked ([`bus::Wiring::claim`]); the owner's thread then makes
+/// the internal bus itself ([`bus::spawn_owner`]), and this waits for it to
+/// say whether the bus started.
+fn start_bus<Controller: I2c>(controller: Controller) -> Result<Sender<Request>, String> {
+    bus::INTERNAL.claim(controller)?;
     let (requests, incoming) = channels::channel();
     // `move` hands `incoming` to the closure, which the thread calls with
     // the bus once it has made it.
-    bus::spawn_owner(&bus::INTERNAL, &OWNER, move |bus| run_bus(bus, incoming))?;
+    if let Err(error) = bus::spawn_owner(&bus::INTERNAL, &OWNER, move |bus| run_bus(bus, incoming)) {
+        return Err(error.to_string());
+    }
     Ok(requests)
 }
 
-/// Start the ESC telemetry pad's reader, at pthread's default priority, on a
+/// **Start the ESC telemetry pad's reader** on UART1 and pinmap.rs's
+/// `ESC_TELEMETRY`: UART1's driver installed here, on the calling task's
+/// core, the main task's, core 1, the measurement's (crate::cores), so that
+/// its interrupt is core 1's, where the reader's thread runs
+/// ([`EscTelemetry::start`]). The thread at pthread's default priority, on a
 /// PSRAM stack (crate::placement, "Threads on PSRAM stacks"): UART1's driver
 /// copies the pad's bytes to it with the CPU, from a ring buffer of its own.
-/// On core 1, the measurement's (crate::cores), where main.rs installed
-/// UART1's driver, and so its interrupt.
-pub fn spawn_esc_telemetry(mut pad: EscTelemetry) {
+///
+/// With no pin in pinmap.rs the pad is not read, said once by the
+/// `esc_telemetry` warning; so is a UART that did not start.
+pub fn spawn_esc_telemetry(uart: UART1<'static>) {
+    // A guard clause: no pin, no pad to read.
+    if pinmap::ESC_TELEMETRY.is_none() {
+        lines::warning("esc_telemetry", "ESC_TELEMETRY is None in pinmap.rs: the ESC's telemetry pad is not read, and its temperature is missing");
+        return;
+    }
+    let mut pad = match EscTelemetry::start(uart) {
+        Ok(pad) => pad,
+        Err(error) => {
+            lines::warning("esc_telemetry", &format!("UART1 did not start: {error}"));
+            return;
+        }
+    };
     placement::spawn("esc_telemetry", c"esc_telemetry", 6 * 1024, placement::DEFAULT_PRIORITY, cores::MEASUREMENT, Stack::Psram, move || loop {
         match pad.poll(20) {
             Received::Packet(packet) => {

@@ -75,10 +75,10 @@
 //!
 //! - **The main task runs on core 1** (sdkconfig.defaults,
 //!   `CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1`): it is the main loop. The boot
-//!   below runs there too, so the drivers it installs take their interrupts
-//!   on core 1 -- the DShot line's RMT, the microphones' I2S, the ESC pad's
-//!   UART -- as ESP-IDF allocates an interrupt on the core that installs its
-//!   driver; the I2C buses and the cell's GPIO interrupt are installed by
+//!   below runs there too, [`drivers::setup`] with it, so the drivers it
+//!   installs take their interrupts on core 1 -- the DShot line's RMT, the
+//!   microphones' I2S, the ESC pad's UART -- as ESP-IDF allocates an
+//!   interrupt on the core that installs its driver; the I2C buses and the cell's GPIO interrupt are installed by
 //!   their own threads, pinned there. The system's drivers it starts go to
 //!   core 0 through [`cores::run_on`]: the USB console's, the display's SPI.
 //! - **esp_timer's task stays on core 0**, ESP-IDF's default, made explicit
@@ -111,6 +111,21 @@
 //! through a message, and across the two a spinning end burns its core until
 //! the other runs (channels.rs says how).
 //!
+//! ## Start-up
+//!
+//! **`main` knows one call for the devices, [`drivers::setup`]**, which
+//! starts every one of them in the order that matters, each line with its
+//! reason there -- the DShot line first, so that its pin is low at once; the
+//! line's thread last -- each driver taking its controller from esp-idf-hal's
+//! `Peripherals` and its pins from [`pinmap`], every GPIO the firmware uses by
+//! name, and saying itself, as a warning, why it did not start. Then the USB
+//! console's driver, and the console's `Stand`, handed the devices whole: it
+//! sends the card's thread its boot job, then starts the BOOT button and the
+//! Wi-Fi, so that the C6's start is that thread's next job. **This file names
+//! no device and no pin**, so a device added, dropped or moved never changes
+//! it. Each thread's core and priority are its driver's, as "Two cores" lists
+//! them.
+//!
 //! The parts' drivers are in [`drivers`], each with its `probe`.
 
 mod boot_button;
@@ -135,6 +150,8 @@ mod motor;
 mod pack;
 mod pages;
 mod parameters;
+// Every GPIO the firmware uses, by name: the drivers take their pins there, never here.
+mod pinmap;
 // The global allocator: internal RAM, but PSRAM for one thread's work inside `in_psram`.
 mod placement;
 mod psram;
@@ -153,18 +170,8 @@ mod wifi;
 
 use std::time::Duration;
 
-use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
-use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
-use esp_idf_svc::hal::uart::{config::Config as UartConfig, UartRxDriver};
-use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::sys;
-
-use crate::drivers::card;
-use crate::drivers::dshot::Line;
-use crate::drivers::esc_telemetry::EscTelemetry;
-use crate::drivers::microphone::{self, Microphone};
 
 /// **The firmware's version**, as the boot line, `hello`, `get firmware`, an
 /// experiment's config.json and results.json and a pack give it: garden's
@@ -230,132 +237,13 @@ fn main() {
             return;
         }
     };
-    let pins = peripherals.pins;
-
-    // The DShot line first, so that GPIO52 is held low from the earliest
-    // moment. Its RMT channels' interrupts are allocated here, on core 1 with
-    // the main task, where the line's thread runs.
-    let line = match Line::start() {
-        Ok(line) => Some(line),
-        Err(error) => {
-            lines::warning("dshot", &format!("the DShot line did not start: {error}"));
-            None
-        }
-    };
-
-    // The card: its own thread, on core 0, the system's, powers the slot's IO
-    // bank (the P4's LDO channel 4), mounts the card, then runs the card's
-    // jobs one at a time; the SDMMC host's interrupt, which the C6's SDIO
-    // link shares, is allocated by the mount, on core 0.
-    // The `card` line comes when the mount has ended (console::Stand::pass).
-    let card_jobs = match card::spawn(peripherals.ldo4) {
-        Ok(jobs) => Some(jobs),
-        Err(error) => {
-            lines::warning("card", &format!("the card's thread did not start: {error}"));
-            None
-        }
-    };
-
-    // The microphones' I2S buses (pinmap.md, "The microphones"): each clocks
-    // from now on and never stops, a microphone plugged in or not, as an
-    // INMP441 sends zeros for 85 ms after its clock starts (protocol.md,
-    // "Audio"). An empty socket reads zeros, which `probe` reports. Bus 2,
-    // the bottom's socket on GPIO31-33, first. Each channel is made here, on
-    // core 1 with the main task, so that its interrupt is core 1's, where its
-    // reader runs.
-    let mut microphones: [Option<Microphone>; 3] = [None, None, None];
-    let started = [
-        (2, microphone::start(peripherals.i2s2, pins.gpio31, pins.gpio32, pins.gpio33)),
-        (0, microphone::start(peripherals.i2s0, pins.gpio28, pins.gpio29, pins.gpio30)),
-        (1, microphone::start(peripherals.i2s1, pins.gpio49, pins.gpio50, pins.gpio51)),
-    ];
-    for (bus, result) in started {
-        match result {
-            Ok(started) => microphones[bus] = Some(started),
-            Err(error) => lines::warning("microphone", &format!("I2S bus {bus} did not start: {error}")),
-        }
-    }
-
-    // The tower's I2C bus (pinmap.md, "The QMI8658C"): I2C1 on GPIO22 (SDA)
-    // and GPIO23 (SCL) at 384 kHz (drivers/tower_bus.rs says why not 400),
-    // the SDP810 and the QMI8658C, owned by its thread.
-    // Started whether they are plugged in or not: a missing part is said
-    // once (`wake_silent`, `vibration_silent`) and looked for every second.
-    let vibration = match tower::spawn(peripherals.i2c1, pins.gpio22, pins.gpio23) {
-        Ok(vibration) => Some(vibration),
-        Err(error) => {
-            lines::warning("i2c", &format!("the tower's bus did not start: {error}"));
-            None
-        }
-    };
-
-    // The load cell's HX711 (pinmap.md, "The HX711 and the load cell"): SCK
-    // on GPIO21, DT on GPIO20, read by its thread. Started
-    // whether it is wired or not: a missing one is said once (`hx711_late`).
-    if let Err(error) = cell::spawn(pins.gpio21, pins.gpio20) {
-        lines::warning("hx711_late", &format!("the load cell's thread did not start: {error}"));
-    }
-
-    // The internal I2C bus's owner, which makes the bus on its own thread
-    // (drivers/bus.rs, "Made on its owner's thread, pinned to its core").
-    let probes = match sensors::spawn_bus(peripherals.i2c0, pins.gpio7, pins.gpio8) {
-        Ok(requests) => requests,
-        Err(error) => {
-            lines::warning("i2c", &format!("the internal bus did not start: {error}"));
-            // A sender nobody listens to: every probe of the bus then says so.
-            channels::channel().0
-        }
-    };
-
-    // The display: SPI2 on GPIO4 (clock), GPIO5 (data out) and GPIO37 (its
-    // SDO, read for its probe), its chip select on GPIO36 and its data/command
-    // line on GPIO38 (pinmap.md, "The display"). Its driver is installed on
-    // core 0, the system's, where its thread runs (display.rs).
-    display::show(display::Shown::Start);
-    if let Err(error) = display::start(peripherals.spi2, pins.gpio4, pins.gpio5, pins.gpio37, pins.gpio36, pins.gpio38) {
-        lines::warning("display", &format!("SPI2 did not start: {error}"));
-    }
-
-    // The ESC's telemetry pad: UART1's receiver on GPIO34, no pull-up there
-    // (pinmap.md: none into the pad of an unpowered ESC). Installed here, on
-    // core 1 with the main task, so that its interrupt is core 1's, where its
-    // reader runs.
-    let uart_config = UartConfig::new().baudrate(Hertz(115_200));
-    match UartRxDriver::new(peripherals.uart1, pins.gpio34, None::<AnyIOPin<'static>>, None::<AnyIOPin<'static>>, &uart_config) {
-        Ok(uart) => {
-            // SAFETY: a pad register's bit on the pin the UART now owns.
-            unsafe {
-                sys::gpio_pullup_dis(34);
-            }
-            sensors::spawn_esc_telemetry(EscTelemetry::new(uart));
-        }
-        Err(error) => lines::warning("esc_telemetry", &format!("UART1 did not start: {error}")),
-    }
-
-    // The DShot line's thread: the highest priority of the firmware's own,
-    // above the console's and the buses' work, on core 1 with its RMT's
-    // interrupts.
-    if let Some(line) = line {
-        let configuration = ThreadSpawnConfiguration {
-            name: Some(c"dshot"),
-            stack_size: 6 * 1024,
-            priority: 20,
-            pin_to_core: Some(cores::MEASUREMENT),
-            ..Default::default()
-        };
-        if let Err(error) = configuration.set() {
-            lines::warning("dshot", &format!("thread settings refused: {error}"));
-        }
-        // The size given to std as well: std's own default would override it.
-        let spawned = std::thread::Builder::new().stack_size(6 * 1024).spawn(move || line.run());
-        // Back to the defaults for any thread spawned after this one.
-        if let Err(error) = ThreadSpawnConfiguration::default().set() {
-            lines::warning("dshot", &format!("thread settings not restored: {error}"));
-        }
-        if let Err(error) = spawned {
-            lines::warning("dshot", &format!("the line's thread did not start: {error}"));
-        }
-    }
+    // **Every device, started by `drivers::setup`** (drivers/mod.rs), in the
+    // order it gives and says why, each driver with its pins from pinmap.rs;
+    // a device that did not start is said as a warning by its driver. This
+    // file names no device and no pin: it hands `devices` whole to the
+    // `Stand`. The task watchdog's timer comes back with them, for the watch
+    // armed below, just before the loop.
+    let (devices, watchdog_timer) = drivers::setup(peripherals);
 
     // The USB console's driver installed on core 0, the system's, so that its
     // interrupt, which moves every line out to the USB, is core 0's; the main
@@ -369,34 +257,11 @@ fn main() {
             terminal::Terminal::new()
         }
     };
-    // A copy of the card thread's way in for the Wi-Fi: `Jobs` is a channel's
-    // sender, and a clone is a second sender to the same thread.
-    let wifi_card_jobs = card_jobs.clone();
-    let mut stand = console::Stand::new(probes, card_jobs, microphones, vibration, (boot_us, boot_line));
+    // The stand, given every device: it sends the card's thread its boot job,
+    // then starts the BOOT button and the Wi-Fi (console.rs, `Stand::new`).
+    let mut stand = console::Stand::new(devices, (boot_us, boot_line));
 
-    // The BOOT button (pinmap.md): GPIO35, read on every pass for its 5 s
-    // hold, which is `wifi defaults` (console.rs). An input with its own
-    // pull-up on and nothing else, as the board's R24 is not fitted: no
-    // output and no pull-down, which could set its strapping, read at a
-    // reset, to the download mode.
-    match PinDriver::input(pins.gpio35, Pull::Up) {
-        Ok(button) => stand.attach_boot_button(button),
-        Err(error) => lines::warning("boot", &format!("GPIO35, the BOOT button, not read ({error}): wifi defaults over USB alone brings the defaults back")),
-    }
-
-    // The Wi-Fi (wifi.rs), after Stand::new: the card's boot job is then
-    // first on the card's thread, and the C6's start, which is that thread's
-    // next job, cannot fall inside a card transfer. The system event loop
-    // carries the Wi-Fi's events; it is taken once, here.
-    match EspSystemEventLoop::take() {
-        Ok(sysloop) => match wifi::spawn(peripherals.modem, pins.gpio54, sysloop, wifi_card_jobs) {
-            Ok(wifi) => stand.attach_wifi(wifi),
-            Err(error) => lines::warning("wifi", &format!("{error}: USB only")),
-        },
-        Err(error) => lines::warning("wifi", &format!("the system event loop is not available ({error}): USB only")),
-    }
-
-    let mut watch = restart::Watch::this_task(peripherals.twdt, WATCHDOG);
+    let mut watch = restart::Watch::this_task(watchdog_timer, WATCHDOG);
     // Both idle tasks watched again: the watch above keeps core 0's alone.
     if let Err(why) = cores::watch_both_idle_tasks(WATCHDOG) {
         lines::warning("boot", &format!("the task watchdog not set on both idle tasks ({why}): core 1's unwatched"));

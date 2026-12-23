@@ -3,7 +3,8 @@
 //! **The board's I2C buses.** Each has its own [`Wiring`]:
 //!
 //! - **the internal bus** ([`INTERNAL`]): the P4's controller 0 on GPIO7
-//!   (SDA) and GPIO8 (SCL) at 100 kHz, with the INA226, the AHT20 and
+//!   (SDA) and GPIO8 (SCL), pinmap.rs's `INTERNAL_I2C_DATA` and
+//!   `INTERNAL_I2C_CLOCK`, at 100 kHz, with the INA226, the AHT20 and
 //!   BMP280 module and the SHT45 (doc/pinmap.md, "The AHT20, the BMP280 and
 //!   the SHT45"); the board's own 2.2 kΩ pull the lines up. It is this file's
 //!   [`Bus`], on ESP-IDF's I2C master driver;
@@ -77,12 +78,12 @@ use core::ptr;
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
 use crate::channels;
+use crate::pinmap;
 use crate::placement::{self, Stack};
 
 /// **Where a bus is wired, and how fast and how patiently it runs**:
@@ -93,10 +94,16 @@ pub struct Wiring {
     /// 1 is the tower's, which components/tower_i2c takes at its registers
     /// without telling ESP-IDF's driver, so that driver would take it too.
     pub port: sys::i2c_port_num_t,
-    /// The data line's pin, by number.
+    /// The data line's pin, by number: pinmap.rs's, as ESP-IDF numbers it,
+    /// -1 for a `None`, which the bus's owner refuses before the bus is
+    /// made ([`Wiring::claim`]).
     pub sda_gpio: i32,
-    /// The clock line's pin, by number.
+    /// The clock line's pin, by number, as the data line's.
     pub scl_gpio: i32,
+    /// The two pins as pinmap.rs has them, each with its constant's name, for
+    /// [`Wiring::claim`]'s refusal of a `None`.
+    pub sda: (Option<u8>, &'static str),
+    pub scl: (Option<u8>, &'static str),
     /// The clock's frequency.
     pub frequency_hz: u32,
     /// How long a part may hold SCL low, stretching the clock, before the
@@ -108,14 +115,17 @@ pub struct Wiring {
     pub transfer_ms: i32,
 }
 
-/// **The internal bus**: controller 0, SDA on GPIO7, SCL on GPIO8
-/// (pinmap.md, "The P4's pins"). A `static`, which lives for the whole
-/// program, so that a reference to it is a `&'static Wiring`, as [`Bus`]
-/// keeps one.
+/// **The internal bus**: controller 0, SDA and SCL on pinmap.rs's
+/// `INTERNAL_I2C_DATA` and `INTERNAL_I2C_CLOCK`, GPIO7 and GPIO8 (pinmap.md,
+/// "The P4's pins"). A `static`, which lives for the whole program, so that
+/// a reference to it is a `&'static Wiring`, as [`Bus`] keeps one; its
+/// pins' numbers are worked out while compiling, by a `const fn`.
 pub static INTERNAL: Wiring = Wiring {
     port: 0,
-    sda_gpio: 7,
-    scl_gpio: 8,
+    sda_gpio: pinmap::gpio_number(pinmap::INTERNAL_I2C_DATA),
+    scl_gpio: pinmap::gpio_number(pinmap::INTERNAL_I2C_CLOCK),
+    sda: (pinmap::INTERNAL_I2C_DATA, "INTERNAL_I2C_DATA"),
+    scl: (pinmap::INTERNAL_I2C_CLOCK, "INTERNAL_I2C_CLOCK"),
     // This bus stays at 100 kHz, for its capacitance (pinmap.md, "The
     // AHT20, the BMP280 and the SHT45").
     frequency_hz: 100_000,
@@ -143,31 +153,30 @@ const PROBE_MS: i32 = 10;
 pub(super) const GLITCH_FILTER_CYCLES: u8 = 7;
 
 impl Wiring {
-    /// **Take esp-idf-hal's controller and pins for this bus.** Owning them
-    /// is the proof that nothing else in the firmware drives them, since
-    /// `Peripherals::take` hands each out once; the master driver then takes
-    /// the pins by number, so the objects are let go of here, and no one can
-    /// take them again. An error when they are not the ones this wiring
-    /// names: the numbers here and the pins main.rs names must agree.
-    pub fn claim<Controller: I2c>(
-        &self,
-        controller: Controller,
-        sda: impl InputPin + OutputPin,
-        scl: impl InputPin + OutputPin,
-    ) -> Result<(), EspError> {
+    /// **Take esp-idf-hal's controller for this bus, and check its pins.**
+    /// Owning the controller is the proof that nothing else in the firmware
+    /// drives it, since `Peripherals::take` hands each out once; the master
+    /// driver then takes it by number, so the object is let go of here, and
+    /// no one can take it again. The pins are pinmap.rs's, this bus's alone
+    /// (pinmap.rs, "Pins made from their numbers"). Why not, in words: a pin
+    /// None in pinmap.rs, or a controller that is not the one this wiring
+    /// names.
+    pub fn claim<Controller: I2c>(&self, controller: Controller) -> Result<(), String> {
         // esp-idf-hal names the controller in the legacy driver's type, an
         // unsigned number; the master driver's is signed (-1 there means
         // "any"). Both are 0 or 1 here, so `as` converts it unchanged.
         let port = Controller::port() as sys::i2c_port_num_t;
-        // `i32::from` widens the pin's u8 without any loss.
-        let sda_gpio = i32::from(sda.pin());
-        let scl_gpio = i32::from(scl.pin());
-        // `drop` consumes the three: owning them was the point, not using them.
-        drop((controller, sda, scl));
-        let matching = port == self.port && sda_gpio == self.sda_gpio && scl_gpio == self.scl_gpio;
-        match matching {
+        // `drop` consumes it: owning it was the point, not using it.
+        drop(controller);
+        // A guard clause for each pin: the bus cannot run without either.
+        for (pin, name) in [self.sda, self.scl] {
+            if let Err(unwired) = pinmap::required(pin, name) {
+                return Err(unwired.to_string());
+            }
+        }
+        match port == self.port {
             true => Ok(()),
-            false => Err(EspError::from_infallible::<{ sys::ESP_ERR_INVALID_ARG }>()),
+            false => Err(EspError::from_infallible::<{ sys::ESP_ERR_INVALID_ARG }>().to_string()),
         }
     }
 }

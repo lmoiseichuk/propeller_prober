@@ -1,10 +1,10 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! The tower's I2C bus: the P4's controller 1 on GPIO22 (SDA) and GPIO23
-//! (SCL) in fast mode, at 384 kHz ([`WIRING`] says why not 400), with the
-//! SDP810 at 0x25 and the QMI8658C at 0x6B or 0x6A (doc/pinmap.md, "The
-//! SDP810" and "The QMI8658C"). The 2.2 kΩ at TOWER_I2C_SOCKET pull the
-//! lines up.
+//! (SCL), pinmap.rs's `TOWER_I2C_DATA` and `TOWER_I2C_CLOCK`, in fast mode,
+//! at 384 kHz ([`WIRING`] says why not 400), with the SDP810 at 0x25 and the
+//! QMI8658C at 0x6B or 0x6A (doc/pinmap.md, "The SDP810" and "The
+//! QMI8658C"). The 2.2 kΩ at TOWER_I2C_SOCKET pull the lines up.
 //!
 //! [`TowerBus`] has the internal bus's calls ([`super::bus::Bus`]) -- write,
 //! read, write and read after a repeated START, a register's byte, the bus
@@ -144,17 +144,17 @@
 //! is not `Send`.
 
 use super::bus::Wiring;
-
-/// The bus's pins, by number (pinmap.md, "The P4's pins").
-pub const SDA_GPIO: i32 = 22;
-pub const SCL_GPIO: i32 = 23;
+use crate::pinmap;
 
 /// **The tower's bus**: controller 1, in fast mode (pinmap.md, "The
-/// QMI8658C"). A `static`, as [`super::bus::INTERNAL`] is.
+/// QMI8658C"), on pinmap.rs's pins. A `static`, as [`super::bus::INTERNAL`]
+/// is, its pins' numbers worked out while compiling.
 pub static WIRING: Wiring = Wiring {
     port: 1,
-    sda_gpio: SDA_GPIO,
-    scl_gpio: SCL_GPIO,
+    sda_gpio: pinmap::gpio_number(pinmap::TOWER_I2C_DATA),
+    scl_gpio: pinmap::gpio_number(pinmap::TOWER_I2C_CLOCK),
+    sda: (pinmap::TOWER_I2C_DATA, "TOWER_I2C_DATA"),
+    scl: (pinmap::TOWER_I2C_CLOCK, "TOWER_I2C_CLOCK"),
     // **384 kHz, not 400.** ESP-IDF makes each half of SCL's cycle a whole
     // number of its 40 MHz clock's cycles, 40 MHz ÷ the speed ÷ 2, rounded
     // down, and holds SCL low for one half: 50 cycles at 400 kHz, 1.25 µs,

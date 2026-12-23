@@ -5,9 +5,9 @@
 //!
 //! mipidsi's own `SpiInterface` only writes. This link implements mipidsi's
 //! `Interface` trait the same way and adds [`PanelLink::read_register`]: the
-//! panel's SDO on GPIO37 answers a read, so the board can tell a panel that
-//! is there and awake from no panel at all -- a write alone succeeds either
-//! way.
+//! panel's SDO on GPIO37, pinmap.rs's `DISPLAY_DATA_IN`, answers a read, so
+//! the board can tell a panel that is there and awake from no panel at all --
+//! a write alone succeeds either way.
 //!
 //! **Chip select is driven here, as a plain GPIO**, not by the SPI driver: a
 //! read needs D/C low for its command and high for the answer, all inside one
@@ -23,6 +23,8 @@ use esp_idf_svc::hal::gpio::{Output, PinDriver};
 use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver};
 use esp_idf_svc::sys::EspError;
 use mipidsi::interface::{Interface, InterfaceKind};
+
+use crate::pinmap;
 
 /// Read Display Power Mode (0Ah): bit 7 the booster on, 4 out of sleep, 3
 /// normal mode, 2 the display on.
@@ -110,10 +112,11 @@ impl PanelLink {
 pub fn probe(link: &mut PanelLink) -> Option<String> {
     match link.read_register(READ_POWER_MODE) {
         Ok(RUNNING) => None,
-        // GPIO37's pull-up with nothing driving it, or a line held low.
-        Ok(0xFF) | Ok(0x00) => Some(
-            "not answering: its SDO lead on GPIO37, then its other leads and its 3.3 V".to_string(),
-        ),
+        // The data in's pull-up with nothing driving it, or a line held low.
+        Ok(0xFF) | Ok(0x00) => Some(format!(
+            "not answering: its SDO lead on {}, then its other leads and its 3.3 V",
+            pinmap::gpio_words(pinmap::DISPLAY_DATA_IN)
+        )),
         Ok(mode) => Some(format!("power mode 0x{mode:02X}, not 0x{RUNNING:02X}: asleep, or its display off")),
         Err(error) => Some(format!("not read: {error}")),
     }

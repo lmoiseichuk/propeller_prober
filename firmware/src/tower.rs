@@ -117,9 +117,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
-use esp_idf_svc::sys::EspError;
 
 // The sensor's axes in the stand's, the rule config.json's text is read by, and stand.md's set:
 // crates/experiment's axes.rs, where `cargo test` runs them on the desktop.
@@ -1118,21 +1116,34 @@ impl Recording {
 /// path (crate::placement, "Threads on PSRAM stacks").
 const OWNER: Owner = Owner { name: c"tower", core: cores::MEASUREMENT, priority: PRIORITY, stack_bytes: STACK_BYTES, stack: Stack::Internal };
 
-/// **Start the tower's thread** on I2C1 and its two pins, and answer the
-/// vibration sensor's handle for the recorder.
+/// **Start the tower's thread** on I2C1 and its two pins, pinmap.rs's
+/// `TOWER_I2C_DATA` and `TOWER_I2C_CLOCK` (pinmap.md, "The QMI8658C"), at
+/// 384 kHz (drivers/tower_bus.rs says why not 400), and answer the vibration
+/// sensor's handle for the recorder: the SDP810 and the QMI8658C, owned by
+/// the thread.
 ///
-/// The controller and the pins are taken as the proof that nothing else
-/// owns them ([`bus::Wiring::claim`]); the thread then makes the bus itself
-/// ([`bus::spawn_owner`]), and this waits for it to say whether the bus
-/// started. A bus that did not start is an error here, and the probes of
-/// both parts say so. Parts that are not plugged in are no error: the thread
-/// says so once each, and looks for them every second.
-pub fn spawn<Controller: I2c>(
-    controller: Controller,
-    sda: impl InputPin + OutputPin,
-    scl: impl InputPin + OutputPin,
-) -> Result<Vibration, EspError> {
-    if let Err(error) = tower_bus::WIRING.claim(controller, sda, scl) {
+/// Started whether they are plugged in or not: a missing part is no error,
+/// said once (`wake_silent`, `vibration_silent`) and looked for every second.
+/// A bus that did not start is `None`, with the `i2c` warning saying why, and
+/// the probes of both parts say so too.
+pub fn spawn<Controller: I2c>(controller: Controller) -> Option<Vibration> {
+    match start(controller) {
+        Ok(vibration) => Some(vibration),
+        Err(error) => {
+            lines::warning("i2c", &format!("the tower's bus did not start: {error}"));
+            None
+        }
+    }
+}
+
+/// The thread itself, for [`spawn`]: why it did not start, in words.
+///
+/// The controller is taken as the proof that nothing else owns it, and the
+/// pins are checked ([`bus::Wiring::claim`]); the thread then makes the bus
+/// itself ([`bus::spawn_owner`]), and this waits for it to say whether the
+/// bus started.
+fn start<Controller: I2c>(controller: Controller) -> Result<Vibration, String> {
+    if let Err(error) = tower_bus::WIRING.claim(controller) {
         return Err(failed(error));
     }
 
@@ -1172,17 +1183,17 @@ pub fn spawn<Controller: I2c>(
         tower.run();
     });
     if let Err(error) = started {
-        return Err(failed(error));
+        return Err(failed(error.to_string()));
     }
     let memory = buffer.is_some();
     Ok(Vibration { requests, recorded, buffer, memory })
 }
 
 /// **The bus did not start**: kept in the status, where both parts' probes
-/// read it, and handed back for main's `i2c` warning.
-fn failed(error: EspError) -> EspError {
-    locked(&STATUS).bus_problem = Some(error.to_string());
-    error
+/// read it, and handed back for [`spawn`]'s `i2c` warning.
+fn failed(problem: String) -> String {
+    locked(&STATUS).bus_problem = Some(problem.clone());
+    problem
 }
 
 /// What a poll of a streaming sensor came to.

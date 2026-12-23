@@ -33,7 +33,9 @@
 //! readings of its FreeRTOS idle counter across its wrap, the busier core's, bytes as KB, the
 //! chip's temperature kept or not; tests/memory_reading.rs memory_reading.rs's, the `memory`
 //! command's sums of the heap's regions by capability, as ESP-IDF sums them, its walks' times and
-//! its lines, and `memory command=tasks`'s lines;
+//! its lines, and `memory command=tasks`'s lines; tests/pinmap.rs pinmap.rs's, every GPIO the
+//! firmware uses, held to doc/pinmap.md's table "The P4's pins" both ways, every constant in its
+//! list once, and the build's check that no two pins share a GPIO run on lists made to break it;
 //! tests/start_memory.rs, with an allocator that counts PSRAM's blocks and internal RAM's apart,
 //! what an experiment's Start makes in memory and where: README.txt and config.json's text
 //! through folder_texts.rs, in PSRAM, and the CSV headers, the device's part and the run's step
@@ -65,7 +67,9 @@
 //! uses config.rs, parameters.rs and the same stand-in;
 //! captive.rs, boot_button.rs, channels.rs, health_reading.rs, sensor_lines.rs,
 //! bmp280_search.rs, microphone_verdict.rs, dshot_reply.rs, esc_telemetry_packet.rs,
-//! dma_memory.rs and memory_reading.rs use nothing but the standard library; readings.rs uses
+//! dma_memory.rs and memory_reading.rs use nothing but the standard library; so does pinmap.rs,
+//! whose parts that need esp-idf-hal or ESP-IDF's settings are compiled for the board alone
+//! (`#[cfg(target_os = "espidf")]`, which the desktop's target is not); readings.rs uses
 //! the standard library and crates/experiment's air.rs and supply.rs; aht20_frame.rs uses
 //! crc8.rs, both drivers' files, compiled at this crate's root; qmi8658_health.rs uses
 //! sensor_lines.rs's `whole_or_dash`.
@@ -133,6 +137,10 @@ pub mod sensor_lines;
 #[rustfmt::skip]
 #[path = "../../../firmware/src/readings.rs"]
 pub mod readings;
+
+#[rustfmt::skip]
+#[path = "../../../firmware/src/pinmap.rs"]
+pub mod pinmap;
 
 // Eight of the drivers' files, at the crate's root: a `#[path]` inside an inline module is read
 // from a folder named after it, src/drivers/, which does not exist here. aht20_frame.rs's

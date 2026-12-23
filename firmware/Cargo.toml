@@ -1,6 +1,6 @@
 [package]
 name = "firmware"
-version = "0.7.2"
+version = "0.8.0"
 authors = ["Leonid Moiseichuk"]
 edition = "2021"
 license = "MIT"
@@ -98,7 +98,8 @@ codegen-units = 10000
 # CARGO_TARGET_DIR outside it makes that run fail with only a cargo:warning,
 # and the firmware then builds without Wi-Fi. Keep target/ here, or export
 # CARGO_WORKSPACE_DIR=<this folder>; the generated sdkconfig shows which it
-# was (CONFIG_ESP_HOSTED_SDIO_PIN_CLK=18 when esp_hosted is in).
+# was (CONFIG_ESP_HOSTED_HOST_SDIO_PIN_CLK=18 when esp_hosted is in), and
+# src/pinmap.rs's check of the C6's pins against it stops a build without it.
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/esp_wifi_remote", version = "1.6.5" }
 

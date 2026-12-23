@@ -10,11 +10,13 @@
 //!
 //! The P4 has no radio. The board's ESP32-C6 runs Espressif's esp_hosted slave
 //! image and answers over SDIO, on the SDMMC host's slot 1 (GPIO14 to GPIO17
-//! data, GPIO18 clock, GPIO19 command); GPIO54 is the C6's EN. On the P4,
-//! esp_hosted carries the frames, and esp_wifi_remote turns every `esp_wifi_*`
-//! call into a request to the C6 and waits for its answer (a remote procedure
-//! call, RPC), so esp-idf-svc's `EspWifi` works as on a chip with a radio of
-//! its own. Five things follow from that, and they shape this file:
+//! data, GPIO18 clock, GPIO19 command); GPIO54 is the C6's EN. The sdkconfig
+//! sets them, and pinmap.rs lists them as `C6_*`, checked against it while
+//! compiling. On the P4, esp_hosted carries the frames, and esp_wifi_remote
+//! turns every `esp_wifi_*` call into a request to the C6 and waits for its
+//! answer (a remote procedure call, RPC), so esp-idf-svc's `EspWifi` works as
+//! on a chip with a radio of its own. Five things follow from that, and they
+//! shape this file:
 //!
 //! - **Every `esp_wifi_*` call can wait for the C6**: up to 5 s for an answer,
 //!   and the first, `esp_wifi_init`, resets the C6 and waits 1.5 s for it, or
@@ -100,7 +102,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::{Gpio54, Output, PinDriver};
+use esp_idf_svc::hal::gpio::{AnyIOPin, Output, PinDriver};
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::ipv4::{self, Mask, RouterConfiguration, Subnet};
 use esp_idf_svc::netif::{EspNetif, NetifConfiguration, NetifStack};
@@ -115,6 +117,7 @@ use crate::drivers::card;
 use crate::drivers::dshot::LINE;
 use crate::journal;
 use crate::lines;
+use crate::pinmap;
 use crate::placement::{self, Stack};
 use crate::report;
 use crate::telnet;
@@ -746,13 +749,43 @@ impl Wifi {
 /// **Start the Wi-Fi's thread**, which reads the settings and, unless the
 /// Wi-Fi is off, brings the access point up as the card's thread's next job.
 ///
-/// **Call it after [`crate::console::Stand::new`]**, whose boot job then
-/// runs first on the card's thread: config.json is read before the C6 is
-/// started, and the start's 2-3 s do not delay it. Without a card thread the
-/// bring-up runs on the Wi-Fi's own: no card work can then collide with it.
-pub fn spawn(
+/// **Called by [`crate::console::Stand::new`] after its boot job**, which
+/// then runs first on the card's thread: config.json is read before the C6
+/// is started, and the start's 2-3 s do not delay it. Without a card thread
+/// the bring-up runs on the Wi-Fi's own: no card work can then collide with
+/// it.
+///
+/// The system event loop, which carries the Wi-Fi's events, is taken here,
+/// once; the C6's EN, pinmap.rs's `C6_ENABLE`, is made here too. `None`, with
+/// the `wifi` warning saying why, when the Wi-Fi cannot start: USB only.
+pub fn spawn(modem: Modem<'static>, card_jobs: Option<card::Jobs>) -> Option<Wifi> {
+    let sysloop = match EspSystemEventLoop::take() {
+        Ok(sysloop) => sysloop,
+        Err(error) => {
+            lines::warning("wifi", &format!("the system event loop is not available ({error}): USB only"));
+            return None;
+        }
+    };
+    // SAFETY: C6_ENABLE is the Wi-Fi's alone, made once, here, which only
+    // Stand::new calls (pinmap.rs, "Pins made from their numbers"). Never None:
+    // pinmap.rs holds it to the sdkconfig's, which ESP-Hosted drives.
+    let c6_enable = match unsafe { pinmap::take(pinmap::C6_ENABLE, "C6_ENABLE") } {
+        Ok(pin) => Some(pin),
+        Err(_) => None,
+    };
+    match spawn_thread(modem, c6_enable, sysloop, card_jobs) {
+        Ok(wifi) => Some(wifi),
+        Err(error) => {
+            lines::warning("wifi", &format!("{error}: USB only"));
+            None
+        }
+    }
+}
+
+/// The thread itself, for [`spawn`]: why it did not start, in words.
+fn spawn_thread(
     modem: Modem<'static>,
-    c6_enable: Gpio54<'static>,
+    c6_enable: Option<AnyIOPin<'static>>,
     sysloop: EspSystemEventLoop,
     card_jobs: Option<card::Jobs>,
 ) -> Result<Wifi, String> {
@@ -774,7 +807,7 @@ pub fn spawn(
     let (requests, incoming) = channels::channel();
     let radio = Radio {
         modem: Some(modem),
-        c6_enable: Some(c6_enable),
+        c6_enable,
         c6_held: None,
         sysloop,
         card_jobs,
@@ -799,9 +832,9 @@ pub fn spawn(
 struct Radio {
     /// The modem peripheral, until the one bring-up of this boot takes it.
     modem: Option<Modem<'static>>,
-    /// GPIO54, the C6's EN, until it is held low or the bring-up lets
-    /// esp_hosted drive it.
-    c6_enable: Option<Gpio54<'static>>,
+    /// The C6's EN, pinmap.rs's `C6_ENABLE`, until it is held low or the
+    /// bring-up lets esp_hosted drive it.
+    c6_enable: Option<AnyIOPin<'static>>,
     /// GPIO54 driven low: the C6 kept in reset while the Wi-Fi is off from
     /// boot. Dropping the driver lets the pin go, and the board's pull-up
     /// then lets the C6 start.
@@ -856,15 +889,16 @@ impl Radio {
         let Some(pin) = self.c6_enable.take() else {
             return;
         };
+        let enable = pinmap::gpio_words(pinmap::C6_ENABLE);
         match PinDriver::output(pin) {
             Ok(mut driver) => {
                 match driver.set_low() {
                     Ok(()) => {}
-                    Err(error) => lines::warning("wifi", &format!("GPIO54 not set low ({error}): the C6 may run on")),
+                    Err(error) => lines::warning("wifi", &format!("{enable} not set low ({error}): the C6 may run on")),
                 }
                 self.c6_held = Some(driver);
             }
-            Err(error) => lines::warning("wifi", &format!("GPIO54 not taken ({error}): the C6 may run on")),
+            Err(error) => lines::warning("wifi", &format!("{enable} not taken ({error}): the C6 may run on")),
         }
         event("the Wi-Fi is off: the stand is on USB alone until wifi on");
     }

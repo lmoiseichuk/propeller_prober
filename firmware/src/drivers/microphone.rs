@@ -10,8 +10,10 @@
 //!
 //! Each microphone has an I2S controller of its own: bus 0 is the P4's I2S0
 //! on GPIO28-30 (the plane's socket by default), bus 1 is I2S1 on GPIO49-51
-//! (the top's), bus 2 is I2S2 on GPIO31-33 (the bottom's). The controller is
+//! (the top's), bus 2 is I2S2 on GPIO31-33 (the bottom's), each pin
+//! pinmap.rs's `MICROPHONE_BUS_<n>_...` ([`BUS_PINS`]). The controller is
 //! the master: it drives SCK at 3.072 MHz and WS at 48 kHz, and reads SD.
+//! [`start_all`] starts the three, as [`super::setup`] asks once at boot.
 //!
 //! - **Philips format, 32-bit slots**: WS low is the left slot, and the
 //!   microphone's first bit comes one SCK after WS falls. The INMP441 wants
@@ -117,14 +119,15 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use std::sync::{Mutex, MutexGuard};
 
-use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
-use esp_idf_svc::hal::i2s::I2s;
+use esp_idf_svc::hal::i2s::{I2s, I2S0, I2S1, I2S2};
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
 use super::microphone_verdict::{self, Health};
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
 use crate::cores;
+use crate::lines;
+use crate::pinmap::{self, Unwired};
 use crate::psram::Block;
 use crate::wav;
 use crate::weighting::AWeighting;
@@ -365,6 +368,8 @@ impl FrameClock {
 pub struct Status {
     /// The ESP-IDF error that stopped it starting, if one did.
     pub start_error: Option<i32>,
+    /// The pin, None in pinmap.rs, that stopped it starting, if one did.
+    pub start_unwired: Option<Unwired>,
     /// When its clock started, in µs since boot: `None` for a bus that is
     /// not running.
     pub started_us: Option<i64>,
@@ -402,6 +407,7 @@ impl Status {
     const fn new() -> Status {
         Status {
             start_error: None,
+            start_unwired: None,
             started_us: None,
             last_buffer_us: None,
             stalls: 0,
@@ -522,6 +528,9 @@ pub fn probe(bus: u8) -> Option<String> {
 pub fn probe_text(status: &Status, now_us: i64) -> Option<String> {
     if let Some(code) = status.start_error {
         return Some(format!("did not start: {}", error_name(code)));
+    }
+    if let Some(unwired) = status.start_unwired {
+        return Some(format!("did not start: {unwired}"));
     }
     let Some(started_us) = status.started_us else {
         return Some("not running: the buses run while an experiment, a record, a probe or a listen needs them".to_string());
@@ -1050,30 +1059,90 @@ pub fn want(wanted: bool) {
     WANTED.store(wanted, Ordering::Relaxed);
 }
 
-/// **Start one bus**: its controller set up and its thread waiting to be
-/// wanted ([`want`]), the clock off until then.
+/// **Each bus's pins, by the bus's number**: its bit clock, its word select
+/// and its data line, each with its constant's name in pinmap.rs, for the
+/// warning that names one that is None. A bus cannot run without any of the
+/// three.
+const BUS_PINS: [[(Option<u8>, &str); 3]; 3] = [
+    [
+        (pinmap::MICROPHONE_BUS_0_BIT_CLOCK, "MICROPHONE_BUS_0_BIT_CLOCK"),
+        (pinmap::MICROPHONE_BUS_0_WORD_SELECT, "MICROPHONE_BUS_0_WORD_SELECT"),
+        (pinmap::MICROPHONE_BUS_0_DATA, "MICROPHONE_BUS_0_DATA"),
+    ],
+    [
+        (pinmap::MICROPHONE_BUS_1_BIT_CLOCK, "MICROPHONE_BUS_1_BIT_CLOCK"),
+        (pinmap::MICROPHONE_BUS_1_WORD_SELECT, "MICROPHONE_BUS_1_WORD_SELECT"),
+        (pinmap::MICROPHONE_BUS_1_DATA, "MICROPHONE_BUS_1_DATA"),
+    ],
+    [
+        (pinmap::MICROPHONE_BUS_2_BIT_CLOCK, "MICROPHONE_BUS_2_BIT_CLOCK"),
+        (pinmap::MICROPHONE_BUS_2_WORD_SELECT, "MICROPHONE_BUS_2_WORD_SELECT"),
+        (pinmap::MICROPHONE_BUS_2_DATA, "MICROPHONE_BUS_2_DATA"),
+    ],
+];
+
+/// **Start the three buses** (doc/pinmap.md, "The microphones"), each with
+/// its clock off until it is wanted ([`want`]), a microphone plugged in or
+/// not: an empty socket reads zeros, which `probe` reports. Bus 2, the
+/// bottom's socket, first, then 0 and 1. Each channel is made on the calling
+/// task, the main task, on core 1, so that its interrupt is core 1's, where
+/// its reader runs.
 ///
-/// The controller and the pins are the HAL's values for them, taken by value
-/// as proof that nothing else owns them; ESP-IDF's I2S driver is called
-/// directly (esp-idf-hal's would hide the queue-overflow callback), with the
-/// pins' numbers. The controller's number is the bus's (pinmap.md).
+/// The microphones by bus, `None` for one that did not start, with the
+/// `microphone` warning that says why.
+pub fn start_all(bus_0: I2S0<'static>, bus_1: I2S1<'static>, bus_2: I2S2<'static>) -> [Option<Microphone>; 3] {
+    let mut microphones: [Option<Microphone>; 3] = [None, None, None];
+    let started = [(2, start(bus_2)), (0, start(bus_0)), (1, start(bus_1))];
+    for (bus, result) in started {
+        match result {
+            Ok(started) => microphones[bus] = Some(started),
+            Err(error) => lines::warning("microphone", &format!("I2S bus {bus} did not start: {error}")),
+        }
+    }
+    microphones
+}
+
+/// **Start one bus**: its controller set up and its thread waiting to be
+/// wanted ([`want`]), the clock off until then; why not, in words.
+///
+/// The controller is the HAL's value for it, taken by value as proof that
+/// nothing else owns it; its number is the bus's, and picks the bus's pins
+/// from [`BUS_PINS`]. ESP-IDF's I2S driver is called directly (esp-idf-hal's
+/// would hide the queue-overflow callback), with the pins' numbers.
+fn start<I2S: I2s>(controller: I2S) -> Result<Microphone, String> {
+    // `I2S::port()` is the trait's function for this controller's type: 0,
+    // 1 or 2. Its value kept, the HAL value is let go.
+    let port = I2S::port();
+    let bus = port as usize;
+    drop(controller);
+    // The bus's three pins, a guard clause each: without any one of them the
+    // bus is not set up, and its probe says which.
+    let mut numbers = [0i32; 3];
+    let mut place = 0;
+    for (pin, name) in BUS_PINS[bus] {
+        match pinmap::required(pin, name) {
+            Ok(number) => numbers[place] = i32::from(number),
+            Err(unwired) => {
+                let mut status = status(bus as u8);
+                status.start_unwired = Some(unwired);
+                publish(bus, &status);
+                return Err(unwired.to_string());
+            }
+        }
+        place += 1;
+    }
+    match start_on_pins(port, numbers[0], numbers[1], numbers[2]) {
+        Ok(microphone) => Ok(microphone),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// **One bus set up on its pins' numbers**, for [`start`].
 ///
 /// The PSRAM buffer is allocated here; without PSRAM the bus still runs,
 /// levels and all, and only [`Microphone::record`] refuses.
-pub fn start<I2S: I2s>(
-    controller: I2S,
-    bit_clock: impl OutputPin,
-    word_select: impl OutputPin,
-    data: impl InputPin,
-) -> Result<Microphone, EspError> {
-    // `I2S::port()` is the trait's function for this controller's type: 0,
-    // 1 or 2. Its value, the pins' numbers, then the HAL values are let go.
-    let port = I2S::port();
+fn start_on_pins(port: sys::i2s_port_t, bit_clock_gpio: i32, word_select_gpio: i32, data_gpio: i32) -> Result<Microphone, EspError> {
     let bus = port as usize;
-    let bit_clock_gpio = bit_clock.pin() as i32;
-    let word_select_gpio = word_select.pin() as i32;
-    let data_gpio = data.pin() as i32;
-    drop((controller, bit_clock, word_select, data));
 
     // The first lock of a std Mutex on ESP-IDF allocates its pthread mutex:
     // taken once here, so that the thread's loop never allocates.

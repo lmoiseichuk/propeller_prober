@@ -254,7 +254,10 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 ## The firmware and the tools
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
-with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
+with a self-test that the console's `probe` lists, every device started in one ordered list,
+`setup` in firmware/src/drivers/mod.rs, and every GPIO it uses named once, in
+firmware/src/pinmap.rs, where each driver takes its pins and which crates/firmware_host holds to
+[pinmap.md's table](doc/pinmap.md#the-p4s-pins). What every screen shows is crates/screen, which
 draws the same on the board and in a desktop preview. Eight of the firmware's files that need no
 ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs,
 parameters.rs, captive.rs, boot_button.rs, report.rs, drivers/crc8.rs, drivers/aht20_frame.rs and
@@ -273,7 +276,7 @@ telnet 192.168.71.1                      # the USB console's lines over the stan
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
-cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors
+cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors, the pins
 cd crates/firmware_host && MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test --test channels   # the channels' memory orderings, under Miri
 ```
 

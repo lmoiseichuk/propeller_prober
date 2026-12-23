@@ -51,8 +51,9 @@ CONFIG_FREERTOS_HZ=1000
 #
 # The main task on core 1: Rust's `main`, the main loop, carries the limits and the experiment.
 # ESP-IDF allocates a driver's interrupt on the core that installs the driver, so the drivers
-# main.rs installs, the DShot line's RMT, the microphones' I2S and the ESC telemetry's UART, take
-# their interrupts on core 1 with it; the system's drivers are installed on core 0 (main.rs).
+# src/drivers/mod.rs starts on it, the DShot line's RMT, the microphones' I2S and the ESC
+# telemetry's UART, take their interrupts on core 1 with it; the system's drivers are installed on
+# core 0 (main.rs).
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y
 # A thread started with no core named goes to core 0, the system's. Every thread the firmware
 # starts names its own all the same; this catches one that does not.
@@ -151,7 +152,8 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 # FireBeetle wires the C6 as Espressif's P4 Function EV board does (SDIO D0-D3
 # on GPIO14-17, CLK on GPIO18, CMD on GPIO19, the C6's EN on GPIO54), so that
 # board's preset fits: SDIO slot 1, 4 bits, 40 MHz. The card has slot 0 of the
-# same host (drivers/card.rs, "The shared host").
+# same host (drivers/card.rs, "The shared host"). src/pinmap.rs lists these pins
+# as C6_*, and the build stops when the generated sdkconfig moves one.
 CONFIG_ESP_HOSTED_ENABLED=y
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y

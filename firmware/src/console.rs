@@ -42,13 +42,14 @@
 //! client sends, with every line the board sends, goes into the experiment's
 //! events.csv too (lines.rs, the tap).
 //!
-//! **The BOOT button** (pinmap.md: GPIO35, read with its own pull-up on) is
-//! looked at on every pass: held for 5 s it is `wifi defaults`, run as the
-//! USB console's own would run, refused where that is and answered in its
-//! words on the USB console ([`Stand::boot_defaults`]; boot_button.rs has
-//! the hold's rule). The screen counts the hold's seconds down and then
-//! shows what came of it, over every page but the recording page, and never
-//! while a recording, a zero, an average or a listen keeps it quiet.
+//! **The BOOT button** (pinmap.md: GPIO35, pinmap.rs's `BOOT_BUTTON`, read
+//! with its own pull-up on; [`Stand::start_boot_button`]) is looked at on
+//! every pass: held for 5 s it is `wifi defaults`, run as the USB console's
+//! own would run, refused where that is and answered in its words on the USB
+//! console ([`Stand::boot_defaults`]; boot_button.rs has the hold's rule).
+//! The screen counts the hold's seconds down and then shows what came of it,
+//! over every page but the recording page, and never while a recording, a
+//! zero, an average or a listen keeps it quiet.
 
 use core::sync::atomic::Ordering;
 use std::time::Instant;
@@ -62,7 +63,7 @@ use experiment::axes::FIXED_AXES;
 use experiment::members;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
-use esp_idf_svc::hal::gpio::{Input, PinDriver};
+use esp_idf_svc::hal::gpio::{Input, PinDriver, Pull};
 use screen::{BootHeld, Refusal};
 use terminal::Command;
 
@@ -75,14 +76,16 @@ use crate::files;
 use crate::health::Health;
 use crate::journal;
 use crate::drivers::card::{self, Card};
+use crate::drivers::Devices;
 use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
-use crate::drivers::microphone::{self, Microphone, Verdict};
+use crate::drivers::microphone::{self, Verdict};
 use crate::drivers::{aht20, hx711, ina226, qmi8658};
 use crate::lines::{self, Fixed, Maybe};
 use crate::memory;
 use crate::motor::{self, Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
+use crate::pinmap;
 use crate::readings::{self, Aht20Reading, BusParts, CellSample, EscPacket, Ina226Result, PartHealth, Room, TemperatureOffsets};
 use crate::recorder::{self, Recorder};
 use crate::report;
@@ -500,7 +503,7 @@ pub struct Stand {
     /// Whether a client has made contact since boot: a line on the USB
     /// console, or a page's `hello`. Until then the screen shows the codes.
     contacted: bool,
-    /// The Wi-Fi's thread (wifi.rs), once main has started it.
+    /// The Wi-Fi's thread (wifi.rs), once [`Stand::new`] has started it.
     wifi: Option<Wifi>,
     /// An experiment's clients, judged for its heartbeat ([`Stand::heartbeat`]).
     clients: Clients,
@@ -551,8 +554,9 @@ pub struct Stand {
     /// When the next picture is due, and until when the test bars stay.
     next_screen_us: i64,
     screen_test_until_us: Option<i64>,
-    /// **The BOOT button**, GPIO35 as an input with its own pull-up on,
-    /// once main has made it; `None` when it could not be had.
+    /// **The BOOT button**, pinmap.rs's `BOOT_BUTTON` as an input with its
+    /// own pull-up on, once [`Stand::start_boot_button`] has made it; `None`
+    /// when it could not be had.
     boot_button: Option<PinDriver<'static, Input>>,
     /// Its hold, as the looks at it have found it (boot_button.rs); what the
     /// screen last showed of it, which draws again at once when that
@@ -613,17 +617,25 @@ pub struct Stand {
 }
 
 impl Stand {
-    /// The Stand, with the internal bus's owner, the card's thread, the
-    /// microphones and the vibration sensor's handle, each as main started
-    /// it: `None` for one that did not start; and the boot line, with the
-    /// moment it was printed, for an interrupted experiment's events.csv.
-    pub fn new(
-        probes: Sender<Request>,
-        card_jobs: Option<card::Jobs>,
-        microphones: [Option<Microphone>; 3],
-        vibration: Option<tower::Vibration>,
-        boot_line: (i64, String),
-    ) -> Stand {
+    /// **The Stand, with every device** as drivers::setup started it -- the
+    /// internal bus's owner, the card's thread, the microphones, the vibration
+    /// sensor's handle, `None` for one that did not start, and the modem --
+    /// and the boot line, with the moment it was printed, for an interrupted
+    /// experiment's events.csv.
+    ///
+    /// **Then the two devices that come after it**, in this order: the BOOT
+    /// button, which the Stand reads on every pass, and the Wi-Fi, after the
+    /// card's boot job below, so that the C6's start is the card thread's next
+    /// job and cannot fall inside a card transfer (wifi.rs). main.rs hands
+    /// `devices` over whole and names none of its fields, so a device added or
+    /// dropped changes drivers/mod.rs and this function, never main.rs.
+    pub fn new(devices: Devices, boot_line: (i64, String)) -> Stand {
+        // `let Devices { ... } = devices;` takes the struct apart, each field
+        // moved into a variable of its own name.
+        let Devices { probes, card_jobs, microphones, vibration, modem } = devices;
+        // A second way into the card's thread, for the Wi-Fi: `Jobs` is a
+        // channel's sender, and a clone is a second sender to the same thread.
+        let wifi_card_jobs = card_jobs.clone();
         // The boot job: the card's thread runs it as soon as its mount has
         // ended, and the answer is taken in a pass (Stand::take_config). It
         // reads config.json, then recovers the one experiment a reset
@@ -648,7 +660,7 @@ impl Stand {
             }
             None => None,
         };
-        Stand {
+        let mut stand = Stand {
             parameters: Parameters::new(),
             recorder: Recorder::new(microphones, vibration),
             recording_holds_card: false,
@@ -729,19 +741,38 @@ impl Stand {
             health: Health::start(),
             memory_least_since_us: 0,
             sequencer: Box::new(Sequencer::new()),
+        };
+        stand.start_boot_button();
+        // The Wi-Fi's thread: `wifi on` and `wifi off` go to it; `None` when
+        // it did not start, which wifi.rs has said: USB only then.
+        stand.wifi = wifi::spawn(modem, wifi_card_jobs);
+        stand
+    }
+
+    /// **The BOOT button** (pinmap.md): pinmap.rs's `BOOT_BUTTON`, looked at
+    /// from the next pass on for its 5 s hold, which is `wifi defaults`. An
+    /// input with its own pull-up on and nothing else, as the board's R24 is
+    /// not fitted: no output and no pull-down, which could set its strapping,
+    /// read at a reset, to the download mode. With no pin, or a pin refused,
+    /// a `boot` warning says so, and `wifi defaults` over USB alone brings the
+    /// defaults back.
+    fn start_boot_button(&mut self) {
+        // SAFETY: BOOT_BUTTON is the console's alone, made once, here, which
+        // only Stand::new calls (pinmap.rs, "Pins made from their numbers").
+        let pin = match unsafe { pinmap::take(pinmap::BOOT_BUTTON, "BOOT_BUTTON") } {
+            Ok(pin) => pin,
+            Err(unwired) => {
+                lines::warning("boot", &format!("{unwired}: wifi defaults over USB alone brings the defaults back"));
+                return;
+            }
+        };
+        match PinDriver::input(pin, Pull::Up) {
+            Ok(button) => self.boot_button = Some(button),
+            Err(error) => {
+                let button = pinmap::gpio_words(pinmap::BOOT_BUTTON);
+                lines::warning("boot", &format!("{button}, the BOOT button, not read ({error}): wifi defaults over USB alone brings the defaults back"));
+            }
         }
-    }
-
-    /// The Wi-Fi's thread, once main has started it, after this Stand's boot
-    /// job (wifi.rs): `wifi on` and `wifi off` go to it.
-    pub fn attach_wifi(&mut self, wifi: Wifi) {
-        self.wifi = Some(wifi);
-    }
-
-    /// The BOOT button, once main has made GPIO35 an input with its own
-    /// pull-up on: looked at from the next pass on.
-    pub fn attach_boot_button(&mut self, button: PinDriver<'static, Input>) {
-        self.boot_button = Some(button);
     }
 
     /// A line from the USB console.
@@ -1282,7 +1313,7 @@ impl Stand {
         }));
     }
 
-    /// **The BOOT button, at every pass** (boot_button.rs): GPIO35 read, low
+    /// **The BOOT button, at every pass** (boot_button.rs): its pin read, low
     /// while BOOT is pressed; its hold's 5 s are `wifi defaults`
     /// ([`Stand::boot_defaults`]); and the screen drawn at once whenever what
     /// it shows of the hold changes: the press, each second, the outcome, the
@@ -1572,9 +1603,11 @@ impl Stand {
             Some(since) if sending => now - self.esc_last_packet_us.unwrap_or(since).max(since) > 1_000_000,
             _ => false,
         };
-        if silent && !self.telemetry_silent_warned {
+        // Never for a pad with no pin in pinmap.rs, which the boot's warning said is not read.
+        if silent && !self.telemetry_silent_warned && pinmap::ESC_TELEMETRY.is_some() {
             self.telemetry_silent_warned = true;
-            lines::warning("esc_telemetry_silent", "no telemetry packet for 1 s: the lead on row 34, or its return");
+            let row = pinmap::row_words(pinmap::ESC_TELEMETRY);
+            lines::warning("esc_telemetry_silent", &format!("no telemetry packet for 1 s: the lead on {row}, or its return"));
         }
         if !sending {
             self.telemetry_silent_warned = false;

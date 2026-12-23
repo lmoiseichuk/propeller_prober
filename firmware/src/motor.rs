@@ -116,15 +116,49 @@ const STEADY_REPLIES: u32 = 200;
 /// How much longer than `arm_ms` arming may wait for them.
 const ARMING_GRACE_US: i64 = 3_000_000;
 
-/// No reply at all this long into arming's frames, and the line is held low
-/// for [`ARMING_PAUSE_US`] before the frames start again: AM32 answers within
-/// about 0.11 s, and an ESC that does not may sit in AM32's bootloader, which
-/// it enters when it starts with its signal line high and leaves when the
-/// line stays low for 20 ms (its bootloader's checkForSignal and
-/// serialreadChar).
-const ARMING_DEAF_US: i64 = 500_000;
-const ARMING_PAUSE_US: i64 = 100_000;
-const ARMING_TRIES: u32 = 3;
+/// **No reply at all this long into arming's frames**, and the line is held
+/// low for [`ARMING_PAUSE_US`] before the frames start again, up to
+/// [`ARMING_TRIES`] times.
+///
+/// **When AM32 answers.** It answers a bidirectional frame only once it has
+/// told the inverted signal from plain DShot, which it does only while
+/// unarmed, from 101 frames that find its pin high after their last edge
+/// (AM32's dshot.c, `high_pin_count`); and it arms itself a second after it
+/// first hears frames at zero throttle, whether any passed its checksum or
+/// not (its main.c, `armed_timeout_count`). Measured on the stand, frames at
+/// 1,000 a second from the line going high: the first reply came after 416
+/// to 434 frames in ten armings out of ten, about 0.42 s. An ESC with no
+/// reply by its own arming, a second in, has armed without telling the
+/// signals apart; from then on it checks every bidirectional frame against
+/// the plain checksum, never passes one and answers nothing, while each
+/// frame still clears its signal timeout, so it stays so as long as frames
+/// come. Hence 1 s: more than twice the usual first reply, and the moment
+/// after which no first reply comes.
+///
+/// **Why it happens is not known.** Firmware 0.7.1 met it in four armings of
+/// fourteen, and 0.7.2 in three of its first; earlier images never did, in
+/// two weeks of runs. A traced image showed the board's side whole in the
+/// failures as in the passes -- frames at 1,000 a second, the pacing exact,
+/// the line released and the receiver armed after every frame -- and the ESC
+/// deaf even through 2 s of frames with no pause in them. So the board ends
+/// the state rather than avoiding it.
+///
+/// **The pause, 3 s, ends it.** Only 0.5 s without a frame restarts an armed
+/// AM32, followed by its 0.6 s start-up tune (its main.c, `signaltimeout`;
+/// the tune is heard in the status lines' sound during the pause); a Retry
+/// 2.8 s after such a stop armed at once. 3 s is past that (1.1 s), past an
+/// unarmed AM32's restart, 2 s without a frame and the tune (2.6 s;
+/// doc/bringup.md, "The ESC's settings"), and past the 20 ms of a low line
+/// that AM32's bootloader needs to let go, the other state frames alone
+/// never end, which it enters when it starts with its signal line high (its
+/// bootloader's checkForSignal and serialreadChar).
+const ARMING_DEAF_US: i64 = 1_000_000;
+const ARMING_PAUSE_US: i64 = 3_000_000;
+/// Five tries: on firmware 0.7.2's stand, eighteen armings out of eighteen
+/// armed, three of them after a deaf first try, one of those deaf on its
+/// second try too and arming on its third; a try costs 4 s only when the ESC
+/// is deaf, so two more leave room at no cost to an ESC that answers.
+const ARMING_TRIES: u32 = 5;
 
 /// The main loop renews the line's lease by this much on each pass.
 const LEASE_MS: u32 = 250;
@@ -723,8 +757,9 @@ impl Motor {
         // Arming ends after arm_ms of zero throttle, once the ESC answers
         // steadily: AM32 arms about a second into the frames and is silent
         // while it plays its tune, so a steady run after arm_ms means it has.
-        // An ESC deaf to the first half second of frames: the line low a moment,
-        // then the frames again, arm_ms counted afresh.
+        // An ESC deaf to the first second of frames (ARMING_DEAF_US): the line
+        // low 3 s, long enough for AM32 to restart, then the frames again,
+        // arm_ms counted afresh.
         if let State::Arming { since_us } = self.state {
             match self.arming_pause_until_us {
                 Some(until) if now >= until => {
@@ -740,7 +775,12 @@ impl Motor {
                         self.arming_pause_until_us = Some(now + ARMING_PAUSE_US);
                         lines::warning(
                             "esc_silent",
-                            &format!("no reply half a second into arming: the line held low 0.1 s, then try {} of {ARMING_TRIES}", self.arming_tries),
+                            &format!(
+                                "no reply {} s into arming: the line held low {} s, then try {} of {ARMING_TRIES}",
+                                ARMING_DEAF_US / 1_000_000,
+                                ARMING_PAUSE_US / 1_000_000,
+                                self.arming_tries
+                            ),
                         );
                     }
                 }
@@ -772,7 +812,12 @@ impl Motor {
                         arm_reply(|| lines::ok("arm", &format!("direction={direction}")));
                     }
                 }
-            } else if waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
+            } else if self.arming_pause_until_us.is_none() && waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
+                // Never while the line is held low between tries: `since_us`
+                // is still the last try's start then, and the pause, 3 s,
+                // outlasts the grace, so the arming would be given up
+                // before the try that the pause is there for. Each try's
+                // own count starts when its frames do.
                 self.state = State::Idle;
                 self.armed_by = ArmedBy::Nobody;
                 let text = match LINE.good_replies.load(Ordering::Relaxed) {

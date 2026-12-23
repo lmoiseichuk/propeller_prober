@@ -818,7 +818,7 @@ with the values it started with; those marked *disarmed* change only while the E
 | State | Frames to the ESC | Motor | Leaves by |
 |---|---|---|---|
 | `idle` | none | still; the ESC disarmed | `arm`: to `arming`; the state after every reset: the motor never turns without `arm`, then `speed` or `throttle` |
-| `arming` | zero throttle | still | after `arm_ms`: to `armed` if the ESC answered, else to `idle` with `esc_silent` |
+| `arming` | zero throttle | still | after `arm_ms`: to `armed` if the ESC answered, else to `idle` with `esc_silent`; no reply at all 1 s in, the line held low 3 s, which restarts AM32, then the frames again, five tries in all, each said by an `esc_silent` warning |
 | `armed` | zero throttle | still or coasting | a target or throttle above zero: to `run`; `disarm`: to `idle`; a stop: to `stopped` |
 | `run` | the speed loop's throttle; from rest the spin-up's, zero in its pauses | turning, or being started | `speed rpm=0`: to `armed`; a stop: to `stopped` |
 | `stopped` | zero throttle, so that the coast shows in the telemetry; none, the line held low, after `esc_runaway` | coasting, then still | `arm`: to `arming`, answered `inspection_needed` as [After a stop](#after-a-stop-or-a-reset) says; `disarm`: to `idle` |

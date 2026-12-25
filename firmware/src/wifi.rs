@@ -10,11 +10,13 @@
 //!
 //! The P4 has no radio. The board's ESP32-C6 runs Espressif's esp_hosted slave
 //! image and answers over SDIO, on the SDMMC host's slot 1 (GPIO14 to GPIO17
-//! data, GPIO18 clock, GPIO19 command); GPIO54 is the C6's EN. On the P4,
-//! esp_hosted carries the frames, and esp_wifi_remote turns every `esp_wifi_*`
-//! call into a request to the C6 and waits for its answer (a remote procedure
-//! call, RPC), so esp-idf-svc's `EspWifi` works as on a chip with a radio of
-//! its own. Five things follow from that, and they shape this file:
+//! data, GPIO18 clock, GPIO19 command); GPIO54 is the C6's EN. The sdkconfig
+//! sets them, and pinmap.rs lists them as `C6_*`, checked against it while
+//! compiling. On the P4, esp_hosted carries the frames, and esp_wifi_remote
+//! turns every `esp_wifi_*` call into a request to the C6 and waits for its
+//! answer (a remote procedure call, RPC), so esp-idf-svc's `EspWifi` works as
+//! on a chip with a radio of its own. Five things follow from that, and they
+//! shape this file:
 //!
 //! - **Every `esp_wifi_*` call can wait for the C6**: up to 5 s for an answer,
 //!   and the first, `esp_wifi_init`, resets the C6 and waits 1.5 s for it, or
@@ -37,11 +39,13 @@
 //!   [`std::mem::forget`] rather than drop it.
 //! - **One bring-up a boot.** The C6's start consumes the modem peripheral;
 //!   once it has failed, the Wi-Fi stays down until the next restart.
-//! - **esp_hosted's SDIO tasks would start above the DShot line's thread**,
-//!   at 22, and once the link runs it answers a failed SDIO transfer by
-//!   restarting the board. The first is mended here: sdkconfig.defaults
-//!   starts them at 18, and the bring-up checks them by name
-//!   ([`HOSTED_PRIORITY`]); its two RPC tasks start at 5 and are left
+//! - **esp_hosted's SDIO tasks would start at 22 on either core**, and once
+//!   the link runs it answers a failed SDIO transfer by restarting the
+//!   board. The first is mended: components/unpinned_tasks makes all of
+//!   esp_hosted's tasks for core 0, the system's (crate::cores), away from
+//!   the DShot line and the tower on core 1, and sdkconfig.defaults starts
+//!   its SDIO tasks at 18, level with lwIP's, which the bring-up checks by
+//!   name ([`HOSTED_PRIORITY`]); its two RPC tasks start at 5 and are left
 //!   there. The second is why a card mount is refused while armed with the
 //!   Wi-Fi on (console.rs).
 //!
@@ -98,7 +102,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::{Gpio54, Output, PinDriver};
+use esp_idf_svc::hal::gpio::{AnyIOPin, Output, PinDriver};
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::ipv4::{self, Mask, RouterConfiguration, Subnet};
 use esp_idf_svc::netif::{EspNetif, NetifConfiguration, NetifStack};
@@ -107,10 +111,15 @@ use esp_idf_svc::wifi::{BlockingWifi, EspWifi, WifiDeviceId, WifiDriver};
 use screen::QrGrid;
 
 use crate::channels::{self, Receiver, Sender};
+use crate::cores;
 use crate::dns;
 use crate::drivers::card;
 use crate::drivers::dshot::LINE;
+use crate::journal;
 use crate::lines;
+use crate::pinmap;
+use crate::placement::{self, Stack};
+use crate::report;
 use crate::telnet;
 use crate::web;
 
@@ -167,6 +176,20 @@ const KEY_OFF: &CStr = c"off";
 /// The access point's MAC's last two bytes, as learned at the last start.
 const KEY_DEVID: &CStr = c"devid";
 
+/// **Why NVS is refused to the calling thread**, if it is: `what`, refused on a thread whose stack
+/// is in PSRAM (crate::placement, "Threads on PSRAM stacks"). Every NVS read and write is a flash
+/// operation, which turns the cache off, and PSRAM with it; ESP-IDF stops the board at an
+/// assertion when the task making one has its stack in PSRAM. None reaches NVS today -- the main
+/// loop, the Wi-Fi's thread and the card's thread do, all on internal stacks -- so this stops a
+/// call added later, from a web page's handler, say, with a refusal in place of a restart. One
+/// register read; the reason's text is made only for a refusal.
+fn nvs_refusal(what: &str) -> Option<String> {
+    match placement::stack_in_psram() {
+        true => Some(format!("{what} refused: NVS is never reached from a thread whose stack is in PSRAM, as it turns the cache off")),
+        false => None,
+    }
+}
+
 // --- the thread and its waits ----------------------------------------------------------
 
 /// The Wi-Fi thread's stack: it waits, stops and starts the access point,
@@ -189,10 +212,11 @@ const LARGEST_CODE_VERSION: u8 = 10;
 /// they carry its requests and events, not the frames.
 const HOSTED_TASKS: [&CStr; 4] = [c"sdio_rx_buf", c"sdio_read", c"sdio_process_rx", c"sdio_write"];
 
-/// The priority they are set to: below the DShot line's thread (20) and the
-/// tower's (19), so that a burst of Wi-Fi traffic can never delay a frame to
-/// the ESC or the tower's stream; level with lwIP's (18); above the
-/// microphones' readers (10) and everything else.
+/// The priority they are set to: level with lwIP's (18), under esp_timer's
+/// (22), above the card's thread, the web server's and the display's, on
+/// core 0, where every one of them runs (crate::cores). The DShot line, the
+/// tower and the microphones are on core 1, which a burst of Wi-Fi traffic
+/// never reaches; every test of the Wi-Fi ran at this priority.
 const HOSTED_PRIORITY: u32 = 18;
 
 // --- the settings ----------------------------------------------------------------------
@@ -235,6 +259,11 @@ impl Settings {
     /// taken at its default. Reads only: safe while armed.
     pub fn load() -> Settings {
         let mut settings = Settings::defaults();
+        // A guard clause: the defaults, said in a warning, on a thread that may not reach NVS.
+        if let Some(why) = nvs_refusal("reading the Wi-Fi's settings") {
+            lines::warning("wifi", &why);
+            return settings;
+        }
         // A namespace never written cannot be opened read-only (NVS answers
         // ESP_ERR_NVS_NOT_FOUND): every setting is then its default.
         let stored = match nvs::Namespace::open_readonly(NAMESPACE) {
@@ -287,9 +316,12 @@ impl Settings {
     /// could leave some settings new and some old: `wifi status` and the
     /// screen's codes then show what the board took.
     ///
-    /// **A flash write stalls the core's cache for a moment**: the console
-    /// refuses it while the ESC is armed.
+    /// **A flash write stalls both cores for a moment**, their caches off:
+    /// the console refuses it while the ESC is armed.
     pub fn store(&self) -> Result<(), String> {
+        if let Some(why) = nvs_refusal("keeping the Wi-Fi's settings") {
+            return Err(why);
+        }
         let stored = match nvs::Namespace::open(NAMESPACE) {
             Ok(stored) => stored,
             Err(error) => return Err(format!("NVS did not open: {error}")),
@@ -375,6 +407,9 @@ impl Settings {
 /// `wifi defaults`: every setting but `off` back to its default for the next
 /// restart, by erasing its key.
 pub fn store_defaults() -> Result<(), String> {
+    if let Some(why) = nvs_refusal("erasing the Wi-Fi's settings") {
+        return Err(why);
+    }
     let stored = match nvs::Namespace::open(NAMESPACE) {
         Ok(stored) => stored,
         Err(error) => return Err(format!("NVS did not open: {error}")),
@@ -396,6 +431,9 @@ fn erase_settings(stored: &nvs::Namespace) -> Result<(), EspError> {
 
 /// `wifi on` and `wifi off`: the `off` setting alone, kept at once.
 pub fn store_off(off: bool) -> Result<(), String> {
+    if let Some(why) = nvs_refusal("keeping `wifi on` or `wifi off`") {
+        return Err(why);
+    }
     match nvs::set_u32(NAMESPACE, KEY_OFF, off as u32) {
         true => Ok(()),
         false => Err("NVS did not take the setting".to_string()),
@@ -485,6 +523,10 @@ fn devid_of(mac: &[u8; 6]) -> String {
 /// The DEVID as learned at the last start, from NVS: `None` until the
 /// Wi-Fi has run once.
 fn known_devid() -> Option<String> {
+    if let Some(why) = nvs_refusal("reading the DEVID") {
+        lines::warning("wifi", &why);
+        return None;
+    }
     let kept = nvs::get_u32(NAMESPACE, KEY_DEVID)?;
     let bytes = kept.to_be_bytes();
     Some(format!("{:02X}{:02X}", bytes[2], bytes[3]))
@@ -493,10 +535,14 @@ fn known_devid() -> Option<String> {
 /// Keep the DEVID in NVS, written only when it changed: once per board.
 fn keep_devid(mac: &[u8; 6]) {
     let devid = u32::from_be_bytes([0, 0, mac[4], mac[5]]);
+    if let Some(why) = nvs_refusal("keeping the DEVID") {
+        lines::warning("wifi", &why);
+        return;
+    }
     if nvs::get_u32(NAMESPACE, KEY_DEVID) == Some(devid) {
         return;
     }
-    // A flash write stops the core's code in flash for a while: never while
+    // A flash write stops both cores' code in flash for a while: never while
     // frames go to the ESC. The next bring-up writes it.
     if LINE.sending.load(Ordering::Relaxed) {
         return;
@@ -703,13 +749,43 @@ impl Wifi {
 /// **Start the Wi-Fi's thread**, which reads the settings and, unless the
 /// Wi-Fi is off, brings the access point up as the card's thread's next job.
 ///
-/// **Call it after [`crate::console::Stand::new`]**, whose boot job then
-/// runs first on the card's thread: config.json is read before the C6 is
-/// started, and the start's 2-3 s do not delay it. Without a card thread the
-/// bring-up runs on the Wi-Fi's own: no card work can then collide with it.
-pub fn spawn(
+/// **Called by [`crate::console::Stand::new`] after its boot job**, which
+/// then runs first on the card's thread: config.json is read before the C6
+/// is started, and the start's 2-3 s do not delay it. Without a card thread
+/// the bring-up runs on the Wi-Fi's own: no card work can then collide with
+/// it.
+///
+/// The system event loop, which carries the Wi-Fi's events, is taken here,
+/// once; the C6's EN, pinmap.rs's `C6_ENABLE`, is made here too. `None`, with
+/// the `wifi` warning saying why, when the Wi-Fi cannot start: USB only.
+pub fn spawn(modem: Modem<'static>, card_jobs: Option<card::Jobs>) -> Option<Wifi> {
+    let sysloop = match EspSystemEventLoop::take() {
+        Ok(sysloop) => sysloop,
+        Err(error) => {
+            lines::warning("wifi", &format!("the system event loop is not available ({error}): USB only"));
+            return None;
+        }
+    };
+    // SAFETY: C6_ENABLE is the Wi-Fi's alone, made once, here, which only
+    // Stand::new calls (pinmap.rs, "Pins made from their numbers"). Never None:
+    // pinmap.rs holds it to the sdkconfig's, which ESP-Hosted drives.
+    let c6_enable = match unsafe { pinmap::take(pinmap::C6_ENABLE, "C6_ENABLE") } {
+        Ok(pin) => Some(pin),
+        Err(_) => None,
+    };
+    match spawn_thread(modem, c6_enable, sysloop, card_jobs) {
+        Ok(wifi) => Some(wifi),
+        Err(error) => {
+            lines::warning("wifi", &format!("{error}: USB only"));
+            None
+        }
+    }
+}
+
+/// The thread itself, for [`spawn`]: why it did not start, in words.
+fn spawn_thread(
     modem: Modem<'static>,
-    c6_enable: Gpio54<'static>,
+    c6_enable: Option<AnyIOPin<'static>>,
     sysloop: EspSystemEventLoop,
     card_jobs: Option<card::Jobs>,
 ) -> Result<Wifi, String> {
@@ -731,7 +807,7 @@ pub fn spawn(
     let (requests, incoming) = channels::channel();
     let radio = Radio {
         modem: Some(modem),
-        c6_enable: Some(c6_enable),
+        c6_enable,
         c6_held: None,
         sysloop,
         card_jobs,
@@ -739,10 +815,11 @@ pub fn spawn(
         running: None,
         on: false,
     };
-    let spawned = std::thread::Builder::new()
-        .name("wifi".into())
-        .stack_size(STACK_BYTES)
-        .spawn(move || run(radio, incoming));
+    // On core 0, the system's (crate::cores), at pthread's default priority,
+    // on an internal stack, as it reads and writes NVS (crate::placement).
+    let spawned = placement::spawn("wifi", c"wifi", STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
+        run(radio, incoming)
+    });
     match spawned {
         Ok(_) => Ok(Wifi { requests }),
         Err(error) => Err(format!("the Wi-Fi's thread did not start: {error}")),
@@ -755,9 +832,9 @@ pub fn spawn(
 struct Radio {
     /// The modem peripheral, until the one bring-up of this boot takes it.
     modem: Option<Modem<'static>>,
-    /// GPIO54, the C6's EN, until it is held low or the bring-up lets
-    /// esp_hosted drive it.
-    c6_enable: Option<Gpio54<'static>>,
+    /// The C6's EN, pinmap.rs's `C6_ENABLE`, until it is held low or the
+    /// bring-up lets esp_hosted drive it.
+    c6_enable: Option<AnyIOPin<'static>>,
     /// GPIO54 driven low: the C6 kept in reset while the Wi-Fi is off from
     /// boot. Dropping the driver lets the pin go, and the board's pull-up
     /// then lets the C6 start.
@@ -812,15 +889,16 @@ impl Radio {
         let Some(pin) = self.c6_enable.take() else {
             return;
         };
+        let enable = pinmap::gpio_words(pinmap::C6_ENABLE);
         match PinDriver::output(pin) {
             Ok(mut driver) => {
                 match driver.set_low() {
                     Ok(()) => {}
-                    Err(error) => lines::warning("wifi", &format!("GPIO54 not set low ({error}): the C6 may run on")),
+                    Err(error) => lines::warning("wifi", &format!("{enable} not set low ({error}): the C6 may run on")),
                 }
                 self.c6_held = Some(driver);
             }
-            Err(error) => lines::warning("wifi", &format!("GPIO54 not taken ({error}): the C6 may run on")),
+            Err(error) => lines::warning("wifi", &format!("{enable} not taken ({error}): the C6 may run on")),
         }
         event("the Wi-Fi is off: the stand is on USB alone until wifi on");
     }
@@ -978,10 +1056,12 @@ impl Radio {
             status.codes = codes;
         });
         let took_ms = started_at.elapsed().as_millis();
-        // The internal RAM left with the Wi-Fi up, in KB: the Wi-Fi's
-        // buffers, lwIP's and the server's all come from it.
-        // SAFETY: a plain query of ESP-IDF's heap.
-        let internal_free_kb = unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) } / 1024;
+        // The internal RAM left with the Wi-Fi up: the Wi-Fi's buffers,
+        // lwIP's and the server's all come from it; and the part of it the
+        // DMA reaches, with its largest piece, which esp_hosted's buffers and
+        // the card's need, and the report's (crate::report, `Memory`), said as
+        // the report's event says it, to compare the two.
+        let memory = report::memory_words(journal::memory_now());
         let power_text = match power {
             Some(quarters) => format!("{:.2} dBm ({} asked)", quarters as f32 / 4.0, self.settings.power_dbm),
             None => format!("an unknown power ({} dBm asked)", self.settings.power_dbm),
@@ -989,7 +1069,7 @@ impl Radio {
         event(&format!(
             "access point {name} on channel {} at {power_text}, http://{}/, up in {took_ms} ms; \
              {placed} of esp_hosted's tasks below the DShot line; the card's thread kept {margin} bytes of its stack; \
-             {internal_free_kb} KB of internal RAM free",
+             {memory}",
             self.settings.channel, self.settings.address
         ));
         self.running = Some(running);
@@ -1390,8 +1470,8 @@ fn report(heard: &[Heard], from: u8, to: u8, current: u8, took: Duration) {
     );
 }
 
-/// **Set esp_hosted's tasks to [`HOSTED_PRIORITY`]**, below the DShot
-/// line's thread; answers how many were found. They are found by name, as
+/// **Set esp_hosted's tasks to [`HOSTED_PRIORITY`]**, level with lwIP's on
+/// core 0; answers how many were found. They are found by name, as
 /// esp_hosted keeps their handles to itself.
 fn set_hosted_priorities() -> usize {
     let mut placed = 0;

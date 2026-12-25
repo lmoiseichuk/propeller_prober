@@ -18,9 +18,10 @@
 //! the host takes nothing of for 500 ms stops the file with `stalled`, where
 //! the console's usual path would have dropped bytes from its middle and
 //! said nothing. After each piece the card's thread sleeps one tick: the
-//! board runs on one core, and a file of a few hundred pieces sent back to
-//! back kept the idle task from running for the task watchdog's 3 s, which
-//! restarted the board in the middle of a 10 s recording's file.
+//! task watchdog watches the idle task of each core, the card's thread's
+//! core 0 among them, and a file of a few hundred pieces sent back to back
+//! kept the idle task from running for the watchdog's 3 s, which restarted
+//! the board in the middle of a 10 s recording's file.
 
 use std::fs;
 use std::io::Read;
@@ -28,7 +29,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::drivers::card::MOUNT_POINT;
+use crate::journal;
 use crate::lines;
+use crate::placement::DmaBlock;
+use crate::report;
 
 /// Bytes a `file_data` line carries.
 const PIECE: usize = 3072;
@@ -93,18 +97,43 @@ pub fn list(folder: &str) -> Result<usize, Refusal> {
 }
 
 /// `file get path=<path>`: the file in `file_data` lines, then `file_end`.
-/// Answers its size and CRC-32, or `stalled` when the host stopped taking
-/// the lines.
+/// Answers its size and CRC-32, `stalled` when the host stopped taking the
+/// lines, or `busy` when the heap has no buffer for a piece.
 pub fn get(path: &str) -> Result<(u64, u32), Refusal> {
     let full = resolve(path)?;
     let mut file = match fs::File::open(&full) {
         Ok(file) => file,
         Err(error) => return Err(("not_found", format!("{path}: {error}"))),
     };
-    // Starting on a cache line, so that the card's DMA reads straight into
-    // it (drivers/card.rs, DmaPiece).
-    let mut storage = crate::drivers::card::DmaPiece::new(PIECE);
-    let piece = storage.bytes();
+    // **The piece's buffer, asked of the heap**: internal RAM that the DMA
+    // reaches, on a cache line, so that the card's DMA reads straight into it
+    // (crate::placement, `DmaBlock`). Without a free piece of that, a plain
+    // block of internal RAM of any kind, as this command had before: perhaps
+    // the LP RAM's or the TCM's, which drivers/card.rs's buffer check sends
+    // through the SD driver's own buffer, a sector at a time, slower but whole.
+    // It is asked with `try_reserve_exact`, which answers an error where `vec!`
+    // would have ended the program; with neither, `busy`, which the Python
+    // tool asks again.
+    let mut block = DmaBlock::allocate(PIECE);
+    let mut plain: Vec<u8> = Vec::new();
+    // Two owners, one lent: `block.as_mut()` lends the DMA block inside the
+    // `Option` when there is one, and otherwise `plain` lends its own bytes;
+    // both outlive `piece`, so the borrow checker lets either be its source.
+    let piece: &mut [u8] = match block.as_mut() {
+        Some(block) => block.bytes_mut(),
+        None => match plain.try_reserve_exact(PIECE) {
+            Ok(()) => {
+                // Within the room just reserved: `resize` allocates nothing more.
+                plain.resize(PIECE, 0);
+                plain.as_mut_slice()
+            }
+            Err(_) => {
+                let words = format!("no {} KB of internal RAM in one piece for the file's buffer", PIECE / 1024);
+                let memory = report::memory_words(journal::memory_now());
+                return Err(("busy", format!("{words}: {memory}; try again later")));
+            }
+        },
+    };
     let mut crc = Crc32::new();
     let mut total: u64 = 0;
     let mut index = 0u32;

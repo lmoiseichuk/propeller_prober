@@ -7,8 +7,9 @@
 //! ## The wiring (DFRobot's schematic, sheets 1 and 4)
 //!
 //! The slot is the P4's SDMMC slot 0 on its own IO-MUX pins, four data lines
-//! wide: CLK on GPIO43, CMD on GPIO44, D0 to D3 on GPIO39 to GPIO42. Two things
-//! about it are not in ESP-IDF's example, and they decide the code below:
+//! wide: CLK on GPIO43, CMD on GPIO44, D0 to D3 on GPIO39 to GPIO42, the
+//! numbers pinmap.rs's `CARD_*` constants give. Two things about it are not in
+//! ESP-IDF's example, and they decide the code below:
 //!
 //! - **GPIO45, slot 0's fifth data pin, is the card's power switch here**: the
 //!   gate of a P-channel MOSFET (Q1, an AO3401) between the board's 3.3 V and
@@ -60,6 +61,30 @@
 //! thread (crate::wifi), and `card mount` while the Wi-Fi runs is refused
 //! while the ESC is armed (console.rs).
 //!
+//! ## Buffers the DMA cannot take
+//!
+//! **ESP-IDF 5.5.5 sends any buffer whose address and length fall on 64-byte
+//! lines straight to the DMA**, wherever it lies, and syncs its cache lines
+//! first with `esp_cache_msync`, which refuses every memory but L2MEM and the
+//! window of flash and PSRAM (drivers/dma_memory.rs). On the P4, malloc()
+//! also hands out the LP RAM and the TCM once L2MEM is short, so a Rust
+//! `String` or `Vec` that FatFs writes from, at a run's end, can lie there:
+//! one such write of an experiment's config.json was refused, "invalid addr or
+//! null pointer", and ended its run. FatFs's own scratch buffer for a folder's
+//! new cluster can lie there too, malloc()'s. The firmware's own buffers for
+//! the card's bulk reads and writes are asked of the RAM the DMA reaches
+//! first (crate::placement, `DmaBlock`), and a command that cannot have one is
+//! refused `busy`, never ended by std's allocator, which aborts the program
+//! when `malloc` has no piece to give -- but for `file get`'s 3 KB, which then
+//! takes any internal RAM the heap gives, asked without an abort
+//! (crate::files), and may lie there too. So
+//! the host's buffer check is [`card_check_buffer`]: ESP-IDF's alignment
+//! rule, then the memory, as ESP-IDF 5.5.6 checks it; a buffer outside goes
+//! through the driver's own DMA buffer, a sector at a time. The first
+//! transfer that fails in a job of this thread's is kept, buffer and all
+//! ([`take_failed_transfer`]), for the `warning card` that the job's failure
+//! says.
+//!
 //! ## One thread owns the card
 //!
 //! [`spawn`] starts it: it powers the slot, mounts the card, then runs each
@@ -74,14 +99,19 @@ use core::ffi::{c_void, CStr};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::ldo::{Adjustable, LdoChannel, LdoChannelConfig, LDO4};
 use esp_idf_svc::sys::{self, EspError};
 
+use super::dma_memory;
 use crate::channels::{self, Sender};
+use crate::cores;
+use crate::lines;
+use crate::pinmap;
+use crate::placement::{self, DmaBlock, Stack};
 
 // --- what the build must have --------------------------------------------------
 
@@ -112,6 +142,25 @@ const _: () = assert!(
      sdkconfig.defaults, then remove target/riscv32imafc-esp-espidf/release/build/esp-idf-sys"
 );
 
+// drivers/dma_memory.rs's address map, which [`card_check_buffer`] decides
+// by, is ESP-IDF's own (soc/esp32p4/include/soc/soc.h): the internal RAM the
+// DMA reaches, PSRAM's window and the LP RAM. dma_memory.rs is plain
+// arithmetic, tested on the desktop, so it cannot read these itself; here a
+// later ESP-IDF that moved one would stop the build. `as usize` widens the
+// bindings' u32, a no-op on the P4.
+const _: () = assert!(
+    dma_memory::INTERNAL_DMA.low == sys::SOC_DMA_LOW as usize && dma_memory::INTERNAL_DMA.high == sys::SOC_DMA_HIGH as usize,
+    "dma_memory.rs's INTERNAL_DMA is not ESP-IDF's SOC_DMA_LOW..SOC_DMA_HIGH"
+);
+const _: () = assert!(
+    dma_memory::PSRAM.low == sys::SOC_EXTRAM_LOW as usize && dma_memory::PSRAM.high == sys::SOC_EXTRAM_HIGH as usize,
+    "dma_memory.rs's PSRAM is not ESP-IDF's SOC_EXTRAM_LOW..SOC_EXTRAM_HIGH"
+);
+const _: () = assert!(
+    dma_memory::LP_RAM.low == sys::SOC_RTC_DRAM_LOW as usize && dma_memory::LP_RAM.high == sys::SOC_RTC_DRAM_HIGH as usize,
+    "dma_memory.rs's LP_RAM is not ESP-IDF's SOC_RTC_DRAM_LOW..SOC_RTC_DRAM_HIGH"
+);
+
 // --- the slot ------------------------------------------------------------------
 
 /// Where the card's volume appears: every path on the card starts here.
@@ -134,20 +183,36 @@ const NO_DRIVE: u8 = u8::MAX;
 /// SDMMC slot 0, the one with the card's IO-MUX pins.
 const SLOT: i32 = sys::SDMMC_HOST_SLOT_0 as i32;
 
-/// Slot 0's own pins (ESP-IDF's soc/esp32p4/include/soc/sdmmc_pins.h). The
-/// driver takes the IO-MUX path, the only one slot 0 has, when the six match.
-const CLK: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_43;
-const CMD: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_44;
-const D0: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_39;
-const D1: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_40;
-const D2: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_41;
-const D3: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_42;
+/// Slot 0's own pins (ESP-IDF's soc/esp32p4/include/soc/sdmmc_pins.h), from
+/// pinmap.rs, as ESP-IDF numbers them: each made by a `const fn` while
+/// compiling, -1 for a `None`, which [`Card::new`] refuses before the slot is
+/// ever used ([`SLOT_PINS`]). The driver takes the IO-MUX path, the only one
+/// slot 0 has, when the six match.
+const CLK: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_CLOCK);
+const CMD: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_COMMAND);
+const D0: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_0);
+const D1: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_1);
+const D2: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_2);
+const D3: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_DATA_3);
+
+/// **The slot's six lines, which it cannot run without**, each with its
+/// constant's name in pinmap.rs, for the problem that names one that is None.
+const SLOT_PINS: [(Option<u8>, &str); 6] = [
+    (pinmap::CARD_CLOCK, "CARD_CLOCK"),
+    (pinmap::CARD_COMMAND, "CARD_COMMAND"),
+    (pinmap::CARD_DATA_0, "CARD_DATA_0"),
+    (pinmap::CARD_DATA_1, "CARD_DATA_1"),
+    (pinmap::CARD_DATA_2, "CARD_DATA_2"),
+    (pinmap::CARD_DATA_3, "CARD_DATA_3"),
+];
 
 /// ESP-IDF's "no pin": D4 to D7, card detect and write protect.
 const NO_PIN: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_NC;
 
-/// The card's power switch: low (or not driven) powers the card.
-const POWER_SWITCH: sys::gpio_num_t = sys::gpio_num_t_GPIO_NUM_45;
+/// The card's power switch: low (or not driven) powers the card. From
+/// pinmap.rs, -1 for a `None`: then nothing drives it, and R4 alone holds the
+/// card's power on ([`Card::new`], [`power_cycle`]).
+const POWER_SWITCH: sys::gpio_num_t = pinmap::gpio_number(pinmap::CARD_POWER_SWITCH);
 
 /// VO4 at 3.3 V: ESP-IDF passes the rail straight through at exactly this
 /// value (LDO_LL_RAIL_VOLTAGE_MV); any other is regulated, 0.5 to 2.7 V.
@@ -167,10 +232,20 @@ const FREQUENCY_KHZ: i32 = sys::SDMMC_FREQ_DEFAULT as i32;
 const WIDTH: u8 = 4;
 
 /// Files open at once. ESP-IDF reserves room for each at the mount, a sector
-/// buffer apiece, 4 KB in this build: an experiment needs about eight (three
-/// microphones, the vibration, telemetry.csv, points.csv, events.csv and one
-/// more).
+/// buffer apiece, 512 bytes in this build, the card's sector (552 bytes a
+/// file in all): an experiment needs about eight (three microphones, the
+/// vibration, telemetry.csv, points.csv, events.csv and one more).
 const MAX_OPEN_FILES: i32 = 8;
+
+// **FatFs's buffers sized for the card's 512-byte sectors, in the sdkconfig
+// this build was made with** (sdkconfig.defaults, `CONFIG_WL_SECTOR_SIZE_512`):
+// with 4,096 there, the mount's block for its context and these files would be
+// 41,920 bytes of internal RAM, not 9,660. bindgen copies the option's value
+// into `sys` as a constant; a `const _` is an unnamed constant, and its
+// `assert!` is checked while compiling, never at run time. A build kept on an
+// older sdkconfig fails here: remove the target's esp-idf-sys build folder,
+// target/riscv32imafc-esp-espidf/release/build/esp-idf-sys, and build again.
+const _: () = assert!(sys::CONFIG_WL_SECTOR_SIZE == 512, "FatFs's buffers are sized for 4 KB sectors: rebuild esp-idf-sys");
 
 /// The allocation unit bringup.md formats with (`mkfs.fat -F 32 -s 128`).
 /// ESP-IDF uses it only to format, which this firmware never does.
@@ -190,9 +265,7 @@ const HOST_FLAG_DEINIT_ARG: u32 = 1 << 5;
 /// and frees it at once. FatFs reads and writes its FAT and folders through
 /// its one-sector window, one such transfer each, thousands in the boot's
 /// free-space scan alone: one buffer for all of them spares a malloc and a
-/// free each. It went in when the first board's crashes under downloads
-/// were blamed on those freed blocks, which turned out to be that board's
-/// silicon (README). The buffer lives as long as the card.
+/// free each. The buffer lives as long as the card.
 const HOST_FLAG_ALLOC_ALIGNED_BUF: u32 = 1 << 6;
 /// The P4's own pull-ups on CMD and D0 to D3, beside the board's 51 kΩ ones.
 const SLOT_FLAG_INTERNAL_PULLUP: u32 = 1 << 0;
@@ -212,45 +285,37 @@ pub const SLOW_WRITE: Duration = Duration::from_millis(500);
 /// A card's sector.
 const SECTOR_BYTES: usize = 512;
 
-/// The test's piece: 32 KB, as protocol.md's `card test` says; 64 sectors,
-/// within one cluster, so each is one multi-block write to the card.
+/// **The test's piece: 32 KB**, as protocol.md's `card test` says; 64
+/// sectors, within one cluster, so each is one multi-block write to the card.
+/// The size asked for is counted in whole pieces of it, whatever piece the
+/// test then runs with ([`LEAST_PIECE_BYTES`]).
 const PIECE_BYTES: usize = 32 * 1024;
+
+/// **The shortest piece the test runs with: 4 KB**, eight sectors, as the
+/// report's buffers are (crate::report). The piece is internal RAM that the
+/// DMA reaches, on a cache line (crate::placement, `DmaBlock`), and that RAM
+/// is the Wi-Fi's too, free in pieces between its blocks: right after a boot
+/// it once had no 32 KB in one piece, and std's allocator, asked for a `Vec`
+/// of it, ended the program. So the test takes the longest piece the heap
+/// gives, 32 KB, else 16, 8 or 4, says which in its `ok` line (`piece_kb`),
+/// and is refused `busy` with no 4 KB in one piece. A shorter piece means
+/// more, shorter writes for the same bytes, so a lower rate: a card that
+/// passes bring-up's 2 MB/s with one passes it with 32 KB.
+const LEAST_PIECE_BYTES: usize = 4 * 1024;
+
+// Halving 32 KB reaches 4 KB, and every length on the way divides 32 KB: the
+// test's bytes are then a whole number of pieces of whichever it runs with.
+// Checked when the firmware is compiled; `is_power_of_two` is a `const fn`,
+// which a constant's check may call.
+const _: () = assert!(
+    PIECE_BYTES.is_power_of_two() && LEAST_PIECE_BYTES.is_power_of_two() && LEAST_PIECE_BYTES <= PIECE_BYTES,
+    "the test's pieces are no longer powers of two from 4 KB to 32 KB"
+);
 
 /// The P4's cache line. A buffer whose address and length are multiples of it
 /// goes to the card by DMA as it is; any other is copied through a buffer of
 /// the driver's first.
 const CACHE_LINE_BYTES: usize = 64;
-
-/// **A piece of memory whose bytes start on a cache line**, for bulk reads
-/// and writes of the card: its DMA then takes the piece as it is, at full
-/// speed and with no buffer of ESP-IDF's between (HOST_FLAG_ALLOC_ALIGNED_BUF
-/// is the slow way round, a sector at a time). Kept for as long as the reads
-/// and writes go on, so that the DMA's last writes always land in it.
-pub struct DmaPiece {
-    storage: Vec<u8>,
-    start: usize,
-    length: usize,
-}
-
-impl DmaPiece {
-    /// `length` bytes, in a heap block a cache line longer: the piece starts
-    /// at the first cache-line boundary in it. `align_offset` says how far
-    /// that is; it may answer usize::MAX ("cannot tell"), which here only
-    /// costs speed, so the piece then starts at 0.
-    pub fn new(length: usize) -> DmaPiece {
-        let storage = vec![0u8; length + CACHE_LINE_BYTES];
-        let start = match storage.as_ptr().align_offset(CACHE_LINE_BYTES) {
-            offset if offset < CACHE_LINE_BYTES => offset,
-            _ => 0,
-        };
-        DmaPiece { storage, start, length }
-    }
-
-    /// The piece's bytes.
-    pub fn bytes(&mut self) -> &mut [u8] {
-        &mut self.storage[self.start..self.start + self.length]
-    }
-}
 
 /// The largest test: under FAT32's 4 GB for one file.
 pub const LARGEST_TEST_MB: u32 = 4_000;
@@ -323,12 +388,20 @@ pub struct Timing {
 /// for rounded up to whole 32 KB pieces.
 #[derive(Clone, Copy, Debug)]
 pub struct TestResult {
+    /// The piece the file was written and read in: 32 KB, or 16, 8 or 4 when
+    /// the heap had no longer one to give ([`LEAST_PIECE_BYTES`]).
+    pub piece_bytes: usize,
     /// Megabytes a second, the file's sync included.
     pub write_mb_per_s: f64,
-    /// The longest single 32 KB write, or the sync if that took longer.
+    /// The longest single piece's write, or the sync if that took longer.
     pub longest_write_ms: u32,
     pub read_mb_per_s: f64,
 }
+
+/// **Why `card test` gave no result**: the error's code and its words, as
+/// files.rs's commands answer them -- `busy` for a buffer the heap could not
+/// give, `card_error` for everything else.
+pub type TestRefusal = (&'static str, String);
 
 /// The card, as its thread holds it.
 ///
@@ -340,10 +413,11 @@ pub struct Card {
     /// `LdoChannel` releases the channel, so it is kept here, unused, on
     /// purpose; `None` when it could not be had.
     _io_supply: Option<LdoChannel<'static, Adjustable>>,
-    /// Why VO4 could not be had: nothing is tried on the slot without it.
-    supply_problem: Option<String>,
-    /// Why GPIO45 could not be driven low: the card is still powered through
-    /// R4, so this is only said, by [`Card::probe`].
+    /// Why the slot cannot be used: one of its lines None in pinmap.rs, or
+    /// VO4 not had. Nothing is tried on the slot then.
+    slot_problem: Option<String>,
+    /// Why the power switch could not be driven low: the card is still
+    /// powered through R4, so this is only said, by [`Card::probe`].
     switch_problem: Option<String>,
     /// ESP-IDF's structure for the mounted card, which ESP-IDF allocated and
     /// frees at the unmount; null while nothing is mounted.
@@ -363,7 +437,7 @@ impl Card {
     pub fn new(io_supply: LDO4<'static, Adjustable>) -> Card {
         let mut card = Card {
             _io_supply: None,
-            supply_problem: None,
+            slot_problem: None,
             switch_problem: None,
             handle: core::ptr::null_mut(),
             state: State::Absent,
@@ -372,19 +446,34 @@ impl Card {
             attempts: 0,
             timing: None,
         };
+        // The slot's six lines first, a guard clause each: without any one of
+        // them nothing is tried on the slot, and VO4 is not taken.
+        for (pin, name) in SLOT_PINS {
+            if let Err(unwired) = pinmap::required(pin, name) {
+                card.slot_problem = Some(format!("{unwired}: the card's slot cannot be used"));
+                return card;
+            }
+        }
         // The channel as adjustable, since the hal's LDO4 type is: then
         // nothing else can take it, or change its voltage, while it is held.
         match LdoChannel::new(io_supply, &LdoChannelConfig::new(IO_SUPPLY_MV)) {
             Ok(channel) => card._io_supply = Some(channel),
             Err(error) => {
-                card.supply_problem = Some(format!("the slot's IO supply, the P4's LDO channel 4, did not start: {error}"));
+                card.slot_problem = Some(format!("the slot's IO supply, the P4's LDO channel 4, did not start: {error}"));
                 return card;
             }
         }
         std::thread::sleep(IO_SUPPLY_SETTLE);
-        // GPIO45 is on that same supply, so only now can it be driven.
-        if let Err(error) = hold_power_on() {
-            card.switch_problem = Some(format!("GPIO45, the card's power switch, was not set low ({error}): R4 holds it on"));
+        // The power switch is on that same supply, so only now can it be
+        // driven. With no pin for it, R4 alone holds the card on: said once.
+        match pinmap::CARD_POWER_SWITCH {
+            None => lines::warning("card", "CARD_POWER_SWITCH is None in pinmap.rs: R4 holds the card's power on, and it is never cycled"),
+            Some(_) => {
+                if let Err(error) = hold_power_on() {
+                    let switch = pinmap::gpio_words(pinmap::CARD_POWER_SWITCH);
+                    card.switch_problem = Some(format!("{switch}, the card's power switch, was not set low ({error}): R4 holds it on"));
+                }
+            }
         }
         card
     }
@@ -399,7 +488,7 @@ impl Card {
         self.attempts = self.attempts.saturating_add(1);
         self.space = None;
         self.timing = None;
-        if let Some(problem) = &self.supply_problem {
+        if let Some(problem) = &self.slot_problem {
             self.state = State::Failed;
             self.problem = Some(problem.clone());
             return self.state;
@@ -544,43 +633,62 @@ impl Card {
         }
     }
 
-    /// `card test`: write a file of `size_mb` megabytes in 32 KB pieces, read
-    /// it back and check every byte, then remove it. `stop_when` is asked
-    /// before each piece: an answer stops the test, with that answer as the
-    /// reason.
-    pub fn test(&mut self, size_mb: u32, stop_when: &dyn Fn() -> Option<String>) -> Result<TestResult, String> {
+    /// `card test`: write a file of `size_mb` megabytes, rounded up to whole
+    /// 32 KB pieces, in pieces of 32 KB or the longest the heap gives down to
+    /// 4 KB ([`LEAST_PIECE_BYTES`]), read it back and check every byte, then
+    /// remove it. `stop_when` is asked before each piece: an answer stops the
+    /// test, with that answer as the reason. Refused `busy` when the RAM the
+    /// DMA reaches has no 4 KB in one piece, before the card is touched:
+    /// never an end of the program.
+    pub fn test(&mut self, size_mb: u32, stop_when: &dyn Fn() -> Option<String>) -> Result<TestResult, TestRefusal> {
         if self.handle.is_null() || self.state != State::Mounted {
-            return Err("no card mounted".to_string());
+            return Err(("card_error", "no card mounted".to_string()));
         }
         if size_mb == 0 || size_mb > LARGEST_TEST_MB {
-            return Err(format!("size_mb takes 1 to {LARGEST_TEST_MB}"));
+            return Err(("card_error", format!("size_mb takes 1 to {LARGEST_TEST_MB}")));
         }
-        let pieces = (size_mb as u64 * MEGABYTE).div_ceil(PIECE_BYTES as u64);
-        let bytes = pieces * PIECE_BYTES as u64;
+        let bytes = (size_mb as u64 * MEGABYTE).div_ceil(PIECE_BYTES as u64) * PIECE_BYTES as u64;
+        // **The piece, asked of the heap first** (crate::placement,
+        // `DmaBlock`): the longest of 32, 16, 8 and 4 KB of the RAM the DMA
+        // reaches that is free in one piece, or `busy`, the caller adding what
+        // the heap holds -- before the card is asked anything, not even its
+        // free space, which FatFs may count by reading the FAT.
+        let mut storage = match DmaBlock::longest(PIECE_BYTES, LEAST_PIECE_BYTES) {
+            Some(block) => block,
+            None => {
+                return Err(("busy", dma_memory::no_piece_words(LEAST_PIECE_BYTES, "the test's buffer")));
+            }
+        };
+        // The block is freed on these early returns as on every other: it is
+        // dropped when `storage` goes out of scope, as the function returns.
         match read_space() {
             Ok(space) if space.free_bytes >= bytes + MEGABYTE => {}
             Ok(space) => {
-                return Err(format!("{} MB free, the test needs {}", space.free_bytes / MEGABYTE, bytes / MEGABYTE + 1));
+                return Err(("card_error", format!("{} MB free, the test needs {}", space.free_bytes / MEGABYTE, bytes / MEGABYTE + 1)));
             }
-            Err(error) => return Err(format!("the free space was not read: {error}")),
+            Err(error) => return Err(("card_error", format!("the free space was not read: {error}"))),
         }
+        let piece_bytes = storage.length();
+        // Every length the heap may give divides 32 KB, so the bytes are a
+        // whole number of pieces of it.
+        let pieces = bytes / piece_bytes as u64;
+        let piece = storage.bytes_mut();
+
         let test_path = path(TEST_FILE);
         // A test cut short by a reset may have left its file.
         let _ = fs::remove_file(&test_path);
 
-        let mut storage = DmaPiece::new(PIECE_BYTES);
-        let piece = storage.bytes();
-
         let outcome = match write_pieces(&test_path, piece, pieces, stop_when) {
             Ok(writing) => match read_pieces(&test_path, piece, pieces, stop_when) {
                 Ok(reading) => Ok(TestResult {
+                    piece_bytes,
                     write_mb_per_s: rate(bytes, writing.seconds),
                     longest_write_ms: writing.longest_ms,
                     read_mb_per_s: rate(bytes, reading.seconds),
                 }),
-                Err(error) => Err(format!("reading back: {error}")),
+                Err(error) => Err(("card_error", format!("reading back: {error}"))),
             },
-            Err(error) => Err(format!("writing: {error}")),
+            Err(error) => Err(("card_error", format!("writing: {error}"))),
         };
         // The file goes, whatever happened: left behind, it would be space
         // the experiments do not have.
@@ -592,7 +700,7 @@ impl Card {
     /// command and takes a 512-byte file that reads back the same; otherwise
     /// a sentence saying what is wrong, as every driver's probe answers.
     pub fn probe(&mut self) -> Option<String> {
-        if let Some(problem) = &self.supply_problem {
+        if let Some(problem) = &self.slot_problem {
             return Some(problem.clone());
         }
         if self.handle.is_null() {
@@ -614,6 +722,28 @@ impl Card {
         if let Err(problem) = write_check() {
             return Some(format!("mounted and answering, but a 512-byte file {problem}"));
         }
+        // The same from the two memories malloc() reaches that the card's
+        // DMA does not ("Buffers the DMA cannot take", above). Their buffers
+        // are counted as any job's are, and the count is how the probe sees
+        // that the buffer check copied them; but they are the probe's own
+        // test buffers, not memory the heap gave a job, so the job's counts
+        // go back to what they were and the job says no `event kind=card` of
+        // them.
+        let rerouted_before = REROUTED.load(Ordering::Acquire);
+        let first_before = REROUTED_FIRST.load(Ordering::Acquire);
+        let outside = [(sys::MALLOC_CAP_RTCRAM, "LP RAM"), (sys::MALLOC_CAP_SPM, "TCM")];
+        let mut found = None;
+        for (caps, memory) in outside {
+            if let Err(problem) = write_check_from(caps, memory) {
+                found = Some(format!("mounted and answering, but a 512-byte file {problem}"));
+                break;
+            }
+        }
+        REROUTED.store(rerouted_before, Ordering::Release);
+        REROUTED_FIRST.store(first_before, Ordering::Release);
+        if let Some(problem) = found {
+            return Some(problem);
+        }
         // Last: the card works, but through R4 alone.
         if let Some(problem) = &self.switch_problem {
             return Some(problem.clone());
@@ -634,6 +764,12 @@ impl Drop for Card {
         let _ = self.unmount();
     }
 }
+
+/// **A file of the card**: std's own, as every file under [`MOUNT_POINT`] is.
+/// report.rs opens its files by this name, so that crates/firmware_host's
+/// stand-in, which notes where each read and write lands, takes its place on
+/// the desktop; a type alias, `type`, is only another name, and costs nothing.
+pub type CardFile = File;
 
 /// A path on the card: `path("config.json")` is "/card/config.json".
 pub fn path(relative: &str) -> String {
@@ -771,7 +907,10 @@ fn host() -> sys::sdmmc_host_t {
         // No power control: VO4 is held by Card::new, at 3.3 V for good.
         pwr_ctrl_handle: core::ptr::null_mut(),
         get_dma_info: None,
-        check_buffer_alignment: Some(sys::sdmmc_host_check_buffer_alignment),
+        // ESP-IDF's alignment rule and the memory too: a buffer outside
+        // what the DMA reaches goes through the driver's buffer ("Buffers the
+        // DMA cannot take", above).
+        check_buffer_alignment: Some(card_check_buffer),
         is_slot_set_to_uhs1: Some(sys::sdmmc_host_is_slot_set_to_uhs1),
     }
 }
@@ -789,8 +928,12 @@ const POWER_ON_SETTLE: Duration = Duration::from_millis(20);
 /// boot before answers the next boot's first commands and then never finishes its
 /// initialisation (measured: a card put in SPI mode failed every mount after, until this). The
 /// slot's six lines are driven low meanwhile, so that their pull-ups to VO4 do not keep the
-/// card half powered.
+/// card half powered. Nothing, with no power switch in pinmap.rs: the card's power cannot be cut.
 fn power_cycle() -> Result<(), EspError> {
+    // A guard clause: no switch, no cycle.
+    if pinmap::CARD_POWER_SWITCH.is_none() {
+        return Ok(());
+    }
     let lines = [CLK, CMD, D0, D1, D2, D3];
     let mut mask = 0u64;
     for line in lines {
@@ -847,7 +990,10 @@ pub fn host_stalled() -> bool {
 
 /// **The host's `do_transaction`**: ESP-IDF's own, after noting that slot 0
 /// started, and with a stall made an error. ESP-IDF calls it for every
-/// command to the card, from the card's thread.
+/// command to the card, from the thread that reads or writes it: the card's
+/// own, or web.rs's download thread, which reads the card while no job holds
+/// it. A failed transfer with data is kept for the card's own thread alone
+/// ([`remember_failed_transfer`]).
 ///
 /// **A stall is otherwise reported as success.** ESP-IDF 5.5.5 waits for
 /// each of the controller's events at most the command's `timeout_ms`, and
@@ -876,9 +1022,159 @@ unsafe extern "C" fn card_do_transaction(slot: i32, command: *mut sys::sdmmc_com
     if result == sys::ESP_OK && has_data && command.timeout_ms > 0 && started.elapsed() + STALL_MARGIN >= timeout {
         HOST_STALLED.store(true, Ordering::Release);
         command.error = sys::ESP_ERR_TIMEOUT;
+        remember_failed_transfer(command, sys::ESP_ERR_TIMEOUT);
         return sys::ESP_ERR_TIMEOUT;
     }
+    if result != sys::ESP_OK && has_data {
+        remember_failed_transfer(command, result);
+    }
     result
+}
+
+/// **The host's buffer check**: whether ESP-IDF's SD driver may give the
+/// buffer to the DMA as it is. `false` sends it through the driver's own DMA
+/// buffer instead (HOST_FLAG_ALLOC_ALIGNED_BUF), a sector at a time, copied
+/// before a write and after a read: sdmmc_read_sectors and
+/// sdmmc_write_sectors (sdmmc/sdmmc_cmd.c) ask this for every transfer
+/// FatFs makes, its window's, its file buffers' and a caller's whole sectors
+/// alike.
+///
+/// **ESP-IDF's own check first**, which asks the 64-byte cache line of the
+/// address and of the length; **then the memory, which ESP-IDF 5.5.5 never
+/// asks**: both ends of the buffer in the internal RAM the DMA reaches, or
+/// both in PSRAM ([`dma_memory::dma_takes`]), so that `esp_cache_msync`,
+/// which the driver calls before the transfer, always takes it ("Buffers the
+/// DMA cannot take", above). ESP-IDF 5.5.6's check asks the same.
+///
+/// A buffer ESP-IDF would have sent as it is, and this does not, is counted
+/// for the `event kind=card` that [`spawn`] says after the job, when it is
+/// the card's own thread that gave it ([`on_card_thread`]): a download's
+/// buffers are copied the same way, but not counted in a job's line.
+///
+/// `unsafe extern "C"`: C's calling convention, for ESP-IDF's function
+/// pointer; `unsafe` because it hands a raw pointer on. It only reads the
+/// pointer's value, never the memory behind it, and runs on the thread that
+/// reads or writes the card, the card's own or web.rs's download thread,
+/// before the driver's lock is taken.
+unsafe extern "C" fn card_check_buffer(slot: i32, buffer: *const c_void, size: usize) -> bool {
+    // A guard clause: not on cache lines, the driver copies it whatever
+    // memory it lies in.
+    if !sys::sdmmc_host_check_buffer_alignment(slot, buffer, size) {
+        return false;
+    }
+    let start = buffer as usize;
+    match dma_memory::dma_takes(start, size) {
+        true => true,
+        false => {
+            // Counted for the card's own jobs alone, whose line it is.
+            if on_card_thread() {
+                // `compare_exchange` stores the address only while none is
+                // kept: the job's first such buffer is the one named.
+                let _ = REROUTED_FIRST.compare_exchange(0, start, Ordering::AcqRel, Ordering::Acquire);
+                REROUTED.fetch_add(1, Ordering::AcqRel);
+            }
+            false
+        }
+    }
+}
+
+/// **Buffers of the running job that [`card_check_buffer`] sent through the
+/// driver's buffer** although ESP-IDF's own check passed them, and the first
+/// one's address; both set back to 0 as each job begins ([`spawn`]), and
+/// counted on the card's own thread alone. Atomics, as a `static` may only
+/// change through them or a lock.
+static REROUTED: AtomicU32 = AtomicU32::new(0);
+static REROUTED_FIRST: AtomicUsize = AtomicUsize::new(0);
+
+/// **The card thread's FreeRTOS task**, as a number, kept as the thread
+/// starts ([`spawn`]); 0 before. Each ESP-IDF thread, std's too, is a
+/// FreeRTOS task, and its handle is the one cheap name that asks no lock
+/// and no allocation inside the SD driver's calls.
+static CARD_TASK: AtomicUsize = AtomicUsize::new(0);
+
+/// **Whether the caller is the card's own thread**, whose jobs the counts and
+/// the failed transfer are for; `false` for web.rs's download thread, which
+/// reads the card through the same host while no job holds it.
+fn on_card_thread() -> bool {
+    // SAFETY: FreeRTOS's question about the task that asks it, with no
+    // argument and nothing changed; `as usize` keeps the pointer's value as
+    // a number, which is all that is compared.
+    let current = unsafe { sys::xTaskGetCurrentTaskHandle() } as usize;
+    current != 0 && current == CARD_TASK.load(Ordering::Acquire)
+}
+
+/// **A transfer with data that failed**: its command, its buffer, ESP-IDF's
+/// error. Plain values, so `Copy`.
+#[derive(Clone, Copy, Debug)]
+struct FailedTransfer {
+    opcode: u32,
+    address: usize,
+    /// The bytes the card was to send or take, and the length of the buffer
+    /// the cache sync was asked for: the same but for the driver's own buffer.
+    length: usize,
+    buffer_length: usize,
+    reading: bool,
+    error: sys::esp_err_t,
+}
+
+/// **The running job's first failed transfer**, kept until the next job
+/// begins ([`spawn`]) or [`take_failed_transfer`] takes it: the first, as a
+/// failed write is followed by the driver's own status and count commands,
+/// whose failures would only hide its cause. The card's own thread's alone:
+/// a download's failed read is the download's to answer, and is never a
+/// job's.
+static FAILED_TRANSFER: Mutex<Option<FailedTransfer>> = Mutex::new(None);
+
+/// The failed transfer's lock, taken when poisoned too: plain values a panic
+/// cannot leave half-built, as [`lock`]'s.
+fn failed_transfer() -> MutexGuard<'static, Option<FailedTransfer>> {
+    match FAILED_TRANSFER.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Keep a failed transfer, unless the job has one already or the transfer is
+/// not the card's own thread's ([`on_card_thread`]). `datalen` is what the
+/// card was to send or take, `buflen` what the driver syncs; `SCF_CMD_READ`
+/// in its flags marks a read (sd_protocol_types.h).
+fn remember_failed_transfer(command: &sys::sdmmc_command_t, error: sys::esp_err_t) {
+    // A guard clause: a download's transfer is never a job's.
+    if !on_card_thread() {
+        return;
+    }
+    let mut kept = failed_transfer();
+    if kept.is_some() {
+        return;
+    }
+    *kept = Some(FailedTransfer {
+        opcode: command.opcode,
+        address: command.data as usize,
+        length: command.datalen,
+        buffer_length: command.buflen,
+        reading: command.flags & sys::SCF_CMD_READ as i32 != 0,
+        error,
+    });
+}
+
+/// **The running job's first failed transfer, in words**, taken: its
+/// command, its length, its buffer's address and the memory there, and
+/// ESP-IDF's error, for the `warning card` that says why a job's write
+/// failed (crate::journal); `None` when no transfer failed. Any thread may
+/// take it, the main loop too when a save never came back.
+pub fn take_failed_transfer() -> Option<String> {
+    let taken = failed_transfer().take();
+    match taken {
+        Some(transfer) => Some(dma_memory::failed_transfer_words(
+            transfer.opcode,
+            transfer.address,
+            transfer.length,
+            transfer.buffer_length,
+            transfer.reading,
+            &error_name(transfer.error),
+        )),
+        None => None,
+    }
 }
 
 /// **The host's `deinit_p`**: slot 0 stopped only when it started ("The
@@ -972,10 +1268,17 @@ fn read_space() -> Result<Space, EspError> {
 /// **Never `gpio_reset_pin(45)`**: it turns the pin's pull-up on, about
 /// 45 kΩ against R4's 51 kΩ, which leaves the switch's gate near 1.75 V and the
 /// card half powered.
+///
+/// Nothing, with no power switch in pinmap.rs; [`Card::new`] says so.
 fn hold_power_on() -> Result<(), EspError> {
+    // A guard clause, which also gives the mask below a number that is never
+    // -1: a shift by a constant -1 would not compile.
+    let Some(switch) = pinmap::CARD_POWER_SWITCH else {
+        return Ok(());
+    };
     let config = sys::gpio_config_t {
         // A mask of pins, one bit each: GPIO45 alone.
-        pin_bit_mask: 1u64 << POWER_SWITCH,
+        pin_bit_mask: 1u64 << switch,
         mode: sys::gpio_mode_t_GPIO_MODE_OUTPUT,
         pull_up_en: sys::gpio_pullup_t_GPIO_PULLUP_DISABLE,
         pull_down_en: sys::gpio_pulldown_t_GPIO_PULLDOWN_DISABLE,
@@ -1048,7 +1351,7 @@ fn read_pieces(test_path: &str, piece: &mut [u8], pieces: u64, stop_when: &dyn F
             longest = took;
         }
         if let Some(offset) = first_difference(piece, index) {
-            let at = index * PIECE_BYTES as u64 + offset as u64;
+            let at = index * piece.len() as u64 + offset as u64;
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("byte {at} differs from what was written")));
         }
     }
@@ -1103,6 +1406,111 @@ fn write_check() -> Result<(), String> {
         Ok(true) => Ok(()),
         Ok(false) => Err("read back differently".to_string()),
         Err(error) => Err(format!("could not be written and read back: {error}")),
+    }
+}
+
+/// **The probe's write again, from memory the card's DMA cannot take**: a
+/// 512-byte buffer on a cache line in the memory `caps` names, the LP RAM or
+/// the TCM, as malloc() hands them out once internal RAM is short. FatFs
+/// writes its one whole sector straight from it and reads it back straight
+/// into it, so each way the SD driver gets this very buffer, and must copy it
+/// through its own ([`card_check_buffer`]): without that check, ESP-IDF 5.5.5
+/// sends it to the DMA as it is, and the write fails, "invalid addr or null
+/// pointer". **A file that reads back is not enough**: the buffer must also
+/// have been counted as copied ([`REROUTED`]), or the probe no longer tests
+/// the check -- FatFs copying the bytes into a buffer of its own first, say.
+/// A piece the heap gave from memory the DMA does take would need no copy,
+/// and is not asked for one. Runs on the card's thread, as the probe does,
+/// so its buffers are counted; [`Card::probe`] puts the job's counts back
+/// afterwards. Nothing is checked when that memory has no 512 bytes free
+/// just now. The error, if any, reads after "a 512-byte file".
+fn write_check_from(caps: u32, memory: &str) -> Result<(), String> {
+    let mut piece = match HeapPiece::allocate(SECTOR_BYTES, caps) {
+        Some(piece) => piece,
+        None => return Ok(()),
+    };
+    let bytes = piece.bytes();
+    let address = bytes.as_ptr() as usize;
+    // Whether the buffer check must copy this piece: `false` only were the
+    // heap to give these capabilities from memory the DMA takes.
+    let outside = !dma_memory::dma_takes(address, SECTOR_BYTES);
+    // Piece 1's pattern, not the stack's piece 0, so that a read that
+    // missed this buffer cannot pass on the other file's bytes.
+    fill(bytes, 1);
+    let probe_path = path(PROBE_FILE);
+    let rerouted_before = REROUTED.load(Ordering::Acquire);
+    let outcome = write_and_read_in_place(&probe_path, bytes);
+    let rerouted = REROUTED.load(Ordering::Acquire).wrapping_sub(rerouted_before);
+    let _ = fs::remove_file(&probe_path);
+    match outcome {
+        // A guard on the match arm: read back, but never copied.
+        Ok(true) if outside && rerouted == 0 => Err(format!(
+            "written from {memory} at 0x{address:08X} read back, but never went through the card's buffer check, \
+             which the probe is there to test"
+        )),
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!("written from {memory} read back differently")),
+        // The failed transfer's words after the error: the buffer's address and its memory, and
+        // ESP-IDF's error, the facts that name a buffer the card could not be given.
+        Err(error) => match take_failed_transfer() {
+            Some(transfer) => Err(format!("written from {memory} could not be written and read back: {error}; {transfer}")),
+            None => Err(format!("written from {memory} could not be written and read back: {error}")),
+        },
+    }
+}
+
+/// Write a file from `buffer`, sync it and close it; then clear the buffer,
+/// read the file back into it, and say whether it holds piece 1's pattern
+/// again ([`fill`]).
+fn write_and_read_in_place(file_path: &str, buffer: &mut [u8]) -> io::Result<bool> {
+    // The braces end the file's life, and so close it, before the read.
+    {
+        let mut file = File::create(file_path)?;
+        file.write_all(buffer)?;
+        file.sync_all()?;
+    }
+    buffer.fill(0);
+    let mut file = File::open(file_path)?;
+    file.read_exact(buffer)?;
+    Ok(first_difference(buffer, 1).is_none())
+}
+
+/// **A piece of heap memory of the capabilities asked for**, on a 64-byte
+/// cache line, zeroed, freed when the value is dropped: the probe's buffer in
+/// the LP RAM or the TCM, which a `Vec` cannot ask for, as std's allocator is
+/// malloc() (crate::psram's `Block` is the same for PSRAM).
+struct HeapPiece {
+    start: core::ptr::NonNull<u8>,
+    length: usize,
+}
+
+impl HeapPiece {
+    /// `length` bytes from the heap's regions that have `caps`; `None` when
+    /// none has that much free.
+    fn allocate(length: usize, caps: u32) -> Option<HeapPiece> {
+        // SAFETY: a plain allocation, its result checked below; zeroed,
+        // as a slice over memory never written is not allowed in Rust.
+        let pointer = unsafe { sys::heap_caps_aligned_calloc(CACHE_LINE_BYTES, 1, length, caps) };
+        // `NonNull::new` is `None` for a null pointer: nothing free there.
+        match core::ptr::NonNull::new(pointer as *mut u8) {
+            Some(start) => Some(HeapPiece { start, length }),
+            None => None,
+        }
+    }
+
+    /// The bytes.
+    fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: `start` points at `length` zeroed bytes this value owns,
+        // and `&mut self` makes this the only borrow while the slice lives.
+        unsafe { core::slice::from_raw_parts_mut(self.start.as_ptr(), self.length) }
+    }
+}
+
+impl Drop for HeapPiece {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from heap_caps_aligned_calloc, and this
+        // is its only owner; `heap_caps_free` frees aligned blocks too.
+        unsafe { sys::heap_caps_free(self.start.as_ptr() as *mut c_void) }
     }
 }
 
@@ -1229,26 +1637,80 @@ fn publish(card: &Card) {
     CHANGES.fetch_add(1, Ordering::Release);
 }
 
+/// **An `event kind=card` line when the job just run gave the card buffers
+/// its DMA cannot take** ([`card_check_buffer`]): how many, and where the
+/// first lay. Rare, and the proof on the board that a run's end hands the
+/// card memory from the LP RAM or the TCM; nothing when there were none.
+/// The job's own, with the `refresh_space` after it, or the boot's mount:
+/// never a download's, and never the probe's test buffers ([`Card::probe`]).
+fn say_rerouted() {
+    let count = REROUTED.load(Ordering::Acquire);
+    // A guard clause: the usual job, every buffer the DMA's.
+    if count == 0 {
+        return;
+    }
+    let first = REROUTED_FIRST.load(Ordering::Acquire);
+    lines::say!("event time_us={} kind=card text={}", lines::now_us(), dma_memory::rerouted_words(count, first));
+}
+
 /// Start the card's thread: it powers the slot, mounts the card, publishes
 /// what it found, then runs the jobs it is sent, one at a time, for as long
 /// as the firmware runs. VO4's peripheral is moved into the thread, which
 /// makes the [`Card`] there.
-pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> io::Result<Jobs> {
+///
+/// **On core 0, the system's** (crate::cores), at pthread's default priority,
+/// on an internal stack, as it reads the card (crate::placement, "Threads on
+/// PSRAM stacks"): the mount installs the SDMMC host's driver there, and with
+/// it the host's interrupt, which the C6's SDIO link shares (the module's
+/// notes, "The shared host"). `None` when it did not start, with the `card`
+/// warning saying why. The card's pins are pinmap.rs's: [`Card::new`] checks
+/// them on the thread, and a card that cannot be mounted says why in its state.
+///
+/// The `card` line comes when the mount has ended (console::Stand::pass).
+pub fn spawn(io_supply: LDO4<'static, Adjustable>) -> Option<Jobs> {
+    match spawn_thread(io_supply) {
+        Ok(jobs) => Some(jobs),
+        Err(error) => {
+            lines::warning("card", &format!("the card's thread did not start: {error}"));
+            None
+        }
+    }
+}
+
+/// The thread itself, for [`spawn`]: why it did not start, in words.
+fn spawn_thread(io_supply: LDO4<'static, Adjustable>) -> Result<Jobs, String> {
     let (sender, incoming) = channels::channel::<Job>();
-    std::thread::Builder::new()
-        .name("card".into())
-        .stack_size(STACK_BYTES)
-        .spawn(move || {
-            let mut card = Card::new(io_supply);
-            card.mount();
+    placement::spawn("card", c"card", STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
+        // This thread's task, first, so that the mount's transfers are
+        // already its own ([`on_card_thread`]).
+        // SAFETY: FreeRTOS's question about the task that asks it.
+        let task = unsafe { sys::xTaskGetCurrentTaskHandle() } as usize;
+        CARD_TASK.store(task, Ordering::Release);
+        let mut card = Card::new(io_supply);
+        card.mount();
+        // The mount and its free-space scan are counted as a job is.
+        say_rerouted();
+        publish(&card);
+        // A `for` over a Receiver waits for each job in turn, and ends
+        // only when every `Jobs` has been dropped.
+        for job in incoming {
+            // Each job's own record: a failed transfer, and the buffers
+            // sent round, are said for the job that made them. A failed
+            // transfer of the boot's mount, or of `refresh_space`'s, is
+            // cleared here unsaid: the mount says its failure as the
+            // card's state, which [`publish`] carries, and
+            // `refresh_space` reads nothing from the card once the
+            // mount's scan is done, a failure leaving the last count.
+            *failed_transfer() = None;
+            REROUTED.store(0, Ordering::Release);
+            REROUTED_FIRST.store(0, Ordering::Release);
+            job(&mut card);
+            card.refresh_space();
+            // After `refresh_space`, so that its transfers, too, are said
+            // with the job's.
+            say_rerouted();
             publish(&card);
-            // A `for` over a Receiver waits for each job in turn, and ends
-            // only when every `Jobs` has been dropped.
-            for job in incoming {
-                job(&mut card);
-                card.refresh_space();
-                publish(&card);
-            }
-        })?;
+        }
+    })?;
     Ok(Jobs { sender })
 }

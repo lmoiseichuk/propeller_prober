@@ -4,7 +4,8 @@ This page holds every P4 pin the stand uses and every wire between the parts, se
 the parts are listed in [assembly.md](assembly.md#parts). Dupont jumpers join the perfboard and the
 display to the IO board's pins, one for each P4 end below; the tower's leads, from the cage and the
 base, end in [plugs](assembly.md#the-plugs-between-the-tower-and-the-perfboard). The drawings follow
-the tables: change one, then run [tools/wiring.py](../tools/wiring.py).
+the tables: change one, then run [tools/wiring.py](../tools/wiring.py). The firmware takes its pins
+from [firmware/src/pinmap.rs](../firmware/src/pinmap.rs), which a test holds to the table below.
 
 ![Every part and wire](wiring.svg)
 
@@ -179,8 +180,10 @@ An AHT20 and BMP280 module, under the display's stand, and an SHT45 in its own s
 perfboard, out of the electronics' box ([stand.md](stand.md#overview)), share the internal bus, each
 on its own column of the I2C block, 1 and 2. The module's BMP280 reads the room's pressure at 0x76
 or 0x77, as the module's strap on its SDO pin sets: the firmware looks at both for its chip id,
-0x58, and `scan` shows which answers. Its AHT20, at 0x38, is only probed: under the stand it reads
-the electronics' warm air, so the room's temperature and humidity are the SHT45's, at 0x44
+0x58, and `scan` shows which answers. Its AHT20, at 0x38, is read by `probe` and `sensor` and every
+2 s in a run, for points.csv's own columns, never for the room: under the stand it reads the
+electronics' warm air, so the room's temperature and humidity are the SHT45's, at 0x44, and while
+the SHT45 does not answer the room's temperature is the BMP280's, each with its offset
 ([protocol.md](protocol.md#analysis)). Both take 3.3 V: the module at its VCC, where a regulator,
 if it has one, passes a little less, within both chips' ranges; the SHT45 breakout with its pull-ups
 cut. Each line's pull-ups are the board's 2.2 kΩ (its R18 and R19) and the modules' own, usually

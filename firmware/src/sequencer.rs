@@ -114,7 +114,7 @@ use experiment::points;
 use experiment::sequence::{self, Begin, Sequence};
 use experiment::supply::{self, Second};
 use experiment::{
-    draft, files, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, Kind, Leg, Listened, Microphone, MotorSeen,
+    draft, files, Aht20Read, Clock, ConfigState, Direction, DwellLine, EventKind, EventsRow, ExperimentState, Flags, HealthRow, Kind, Leg, Listened, Microphone, MotorSeen,
     MotorState, Observed, Order, Page, PointNumbers, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord, RoomRead, RunParameters, RunStatus, Save, Setup,
     SpeedSample, Telemetry, WaitReason, WatchRule, Window,
 };
@@ -130,7 +130,7 @@ use crate::lines::{self, Maybe};
 use crate::motor::{self, RunControl};
 use crate::parameters::Parameters;
 use crate::psram::Block;
-use crate::readings::{self, Room};
+use crate::readings::{self, Aht20Reading, Room};
 use crate::recorder::{self, Recorder, Recordings};
 use crate::report;
 use crate::tower;
@@ -206,8 +206,8 @@ const POINTS_PER_ANSWER: usize = 40;
 
 /// **The `dwell` lines kept for `experiment points`**: a slot of this many bytes each, its first
 /// two the line's length, in one PSRAM block of [`DWELL_SLOTS`] slots -- 655,360 bytes, room for
-/// 2,048 dwells, ten sweeps of 60 points a leg with their retries, which internal RAM, about
-/// 220 KB free beside the Wi-Fi, could not spare.
+/// 2,048 dwells, ten sweeps of 60 points a leg with their retries, which internal RAM, some 70 KB
+/// free beside the Wi-Fi, could not spare.
 const DWELL_SLOT_BYTES: usize = 320;
 const DWELL_SLOTS: usize = 2048;
 
@@ -280,6 +280,11 @@ pub struct Live<'a> {
     pub supply_second: Option<Second>,
     /// The room's air as last read, with its count of reads.
     pub room: Room,
+    /// **The AHT20's last reading, and how many there have been since boot**: while an
+    /// experiment runs, the bus's owner measures it every 2 s for the run (sensors.rs,
+    /// `aht20_for_run`), and the run tells a new reading by the count.
+    pub aht20: Option<Aht20Reading>,
+    pub aht20_reads: u32,
     /// The supply's voltage held at rest, in mV (motor.rs's `rest_mv`), for the band above 9 V on
     /// the run's pages and the charger's current at an arming.
     pub rest_mv: Option<f32>,
@@ -434,6 +439,10 @@ struct Run {
     redraw: bool,
     /// The room's reads seen, to tell a new one.
     room_reads: u32,
+    /// The AHT20's readings seen, to tell a new one, as the room's.
+    aht20_reads: u32,
+    /// The vibration's 50 ms blocks seen, by the tower's count: only later ones go to the watch.
+    vibration_blocks_seen: u64,
     /// **Orders a command gave** -- Retry's, End's, `trip`'s -- carried out at the next pass's
     /// start, where the motor and the recorder are lent: a pass later, about a millisecond.
     deferred: Vec<Order>,
@@ -641,6 +650,12 @@ impl Sequencer {
         self.record = Some(record);
     }
 
+    /// **The board's health, once a second** (health.rs): health.csv's row while a folder is open,
+    /// a dry run's too, from Start to the run's last rows. The step machine never reads it.
+    pub fn health(&mut self, row: &HealthRow) {
+        self.journal.health(row);
+    }
+
     /// **An experiment the boot's recovery found interrupted**: the last experiment from now on.
     pub fn recovered(&mut self, recovered: journal::Recovered) {
         self.last = Some(Last {
@@ -666,8 +681,9 @@ impl Sequencer {
     /// experiment, the last live client lost): while it runs, not while it waits after a stop or
     /// once it is over, when nothing turns that a stop would stop (console.rs, `heartbeat`), and
     /// not in the silence after, where the ESC is disarmed and nothing is left to arm: a browser
-    /// closed after the last dwell stops nothing. The step machine says which (its own
-    /// `heartbeat_judged`).
+    /// closed after the last dwell stops nothing. One end is judged all the same: a card that
+    /// failed at speed, whose run has ended but still drives its motor down to the start, which a
+    /// lost client then stops at once. The step machine says which (its own `heartbeat_judged`).
     pub fn heartbeat_judged(&self) -> bool {
         match &self.run {
             Some(run) => run.ended.is_none() && run.sequence.heartbeat_judged(),
@@ -1033,7 +1049,7 @@ impl Sequencer {
             resumptions,
         };
         let kv_source = device.kv_source();
-        let device = Device { config: device, parameters, kv_source };
+        let device = Arc::new(Device { config: device, parameters, kv_source });
         // The folder's rows from now on, appended to its files: the command first, which came
         // before the folder was open.
         self.journal.open(&members.id, device, now_us);
@@ -1054,8 +1070,8 @@ impl Sequencer {
     }
 
     /// **`experiment new kind=propeller|baseline`**: a new draft, every field at its default (the
-    /// crate's `draft::new`), the dwell from the parameter `dwell_s`. It replaces any draft there
-    /// was.
+    /// crate's `draft::new`), the dwell from the parameter `dwell_s` and the vibration's watch and
+    /// ceiling from the kept parameters of their names. It replaces any draft there was.
     fn new_draft(&mut self, arguments: &str, context: &Context) {
         if self.base_read.is_some() {
             refuse("new", "busy", "a set waits for its base's numbers from the card");
@@ -1089,7 +1105,7 @@ impl Sequencer {
         // protocol.md takes a new draft from the last setup too, the newest experiment's
         // config.json; reading it back is the base's milestone's, so every field starts at its
         // default here (`None`).
-        self.draft = Some(draft::new(kind, context.parameters.dwell_s, None));
+        self.draft = Some(draft::new(kind, context.parameters.dwell_s, context.parameters.vibration_limits(), None));
         // Such a draft names no base, so the conditions kept for the last one's go: a read still
         // under way answers no one, its channel dropped with them.
         self.base = None;
@@ -1347,20 +1363,24 @@ impl Sequencer {
             supply_voltage_mv: supply::steady_voltage(context.supply_rest_mv, supply_second, newest_mv),
         };
         let sequence = Box::new(Sequence::new(begin));
-        let device = Device {
+        // The one copy of the device's part, shared by the journal and the folder's job
+        // (journal.rs, `Device`).
+        let device = Arc::new(Device {
             config: context.config.clone(),
             parameters: context.parameters.clone(),
             kv_source: context.config.kv_source(),
-        };
+        });
         // The folder's rows from now on: this command first, then the check's lines, which the
         // operator accepted, then every line until its end.
-        self.journal.open(&id, device.clone(), now);
+        self.journal.open(&id, Arc::clone(&device), now);
         self.journal.command(now, &context.asker, context.line);
         for line in &check_lines {
             self.journal.kept_reply(now, &context.asker, line);
         }
         let members = members_of(&sequence, &facts, ConfigState::Running, None, false);
-        let folder = Folder { id, readme: readme(sequence.id(), setup.dry_run), device, members };
+        // README.txt's text is made by the job, once the folder is on the card: `readme` is
+        // handed over as the function itself, not its 14 KB of text (journal.rs, `Folder`).
+        let folder = Folder { id, readme, device, members };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
         match self.journal.make_folder(folder, gate.clone(), Some(jobs)) {
             Some(answer) => {
@@ -1580,20 +1600,31 @@ impl Sequencer {
         // The voltage the supply holds steadily now: the job refuses a run kept at one more than
         // 10 % from it, or with none held steadily (the crate's `supply::resume_refusal`), which
         // would not go on there.
-        let supply_now_mv = {
+        let (supply_now_mv, offsets) = {
             let shared = readings::lock();
-            supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv())
+            let supply_now_mv =
+                supply::steady_voltage(context.supply_rest_mv, shared.supply_second(lines::now_us()), shared.newest_supply_mv());
+            (supply_now_mv, shared.room.offsets)
         };
         // **The members the board records with now**: each position's bus and offset
-        // (recorder.rs) and the vibration sensor's axes (tower.rs), as config.json's copy put them
-        // in use. The job refuses an experiment that ran with others (the crate's
-        // `members::resume_refusal`), whose later recordings would be made on other sockets or in
-        // other axes than its earlier ones and its config.json, and whose live levels would take
-        // other offsets off than its points.csv, which keeps the experiment's own.
+        // (recorder.rs), the vibration sensor's axes (tower.rs) and the three room sensors'
+        // temperature offsets (readings.rs), as config.json's copy put them in use. The job refuses
+        // an experiment that ran with others (the crate's `members::resume_refusal`), whose later
+        // recordings would be made on other sockets or in other axes than its earlier ones and its
+        // config.json, whose live levels would take other offsets off than its points.csv, which
+        // keeps the experiment's own, and whose later rows' room, and each part's reading made the
+        // room's, would be a part's plus another offset.
         // Nothing changes them meanwhile: `config set`, `save` and `card mount` wait for the
         // retry's answer, as for a run, and none was under way, as `config_settled` says above.
         let (buses, offsets_db) = recorder::microphones_in_use();
-        let in_use = InUse { buses, offsets_db, axes: tower::vibration_axes().text() };
+        let in_use = InUse {
+            buses,
+            offsets_db,
+            axes: tower::vibration_axes().text(),
+            room_temperature_offset_c: offsets.sht45_c,
+            bmp280_temperature_offset_c: offsets.bmp280_c,
+            aht20_temperature_offset_c: offsets.aht20_c,
+        };
         let gate = Arc::new(AtomicU8::new(journal::GATE_WAITING));
         match self.journal.resume(id, inspected, supply_now_mv, in_use, gate.clone(), Some(jobs)) {
             Some(answer) => {
@@ -1618,7 +1649,9 @@ impl Sequencer {
 
     /// **`experiment end`**: ends the experiment at once (protocol.md), from waiting after a
     /// stop or while it runs -- then a client's stop first, the motor coasting before its
-    /// disarming (the crate's `end`). Its orders are carried out at the next pass.
+    /// disarming (the crate's `end`). Ended by a card that failed, with the motor still coming
+    /// down to the start, it is that client's stop alone; otherwise over, refused. Its orders are
+    /// carried out at the next pass.
     fn end(&mut self, arguments: &str, context: &Context) {
         if !arguments.is_empty() {
             refuse("end", "syntax", "experiment end");
@@ -1787,6 +1820,8 @@ impl Run {
             page: None,
             redraw: false,
             room_reads: live.room.reads,
+            aht20_reads: live.aht20_reads,
+            vibration_blocks_seen: tower::blocks_count(),
             deferred: Vec::new(),
             confirm_inspection,
             stops_seen: live.motor.stops(),
@@ -1855,11 +1890,37 @@ impl Run {
             true => {
                 self.room_reads = live.room.reads;
                 match live.room.read_us {
+                    // The room's, each part's own beside it, before any offset, and each made the
+                    // room's with its own offset.
                     Some(time_us) => Some(RoomRead {
                         time_us,
                         pressure_pa: live.room.pressure_pa,
                         temperature_c: live.room.temperature_c,
                         humidity_percent: live.room.humidity_percent,
+                        sht45_temperature_c: live.room.sht45_temperature_c,
+                        sht45_humidity_percent: live.room.sht45_humidity_percent,
+                        bmp280_temperature_c: live.room.bmp280_temperature_c,
+                        sht45_room_temperature_c: live.room.sht45_room_temperature_c,
+                        sht45_room_humidity_percent: live.room.sht45_room_humidity_percent,
+                        bmp280_room_temperature_c: live.room.bmp280_room_temperature_c,
+                    }),
+                    None => None,
+                }
+            }
+            false => None,
+        };
+        // A new AHT20 reading, by its count, at the moment it was read: the windows count it by
+        // that moment, as they count a read of the room's air.
+        let aht20 = match live.aht20_reads != self.aht20_reads {
+            true => {
+                self.aht20_reads = live.aht20_reads;
+                match live.aht20 {
+                    Some(reading) => Some(Aht20Read {
+                        time_us: reading.time_us,
+                        temperature_c: reading.temperature_c,
+                        humidity_percent: reading.humidity_percent,
+                        room_temperature_c: reading.room_temperature_c,
+                        room_humidity_percent: reading.room_humidity_percent,
                     }),
                     None => None,
                 }
@@ -1935,7 +1996,12 @@ impl Run {
             // milestone: its sound rule hears nothing yet. Its power rule reads the records'
             // INA226 results, its speed rule the speed above.
             sound_blocks: Vec::new(),
+            // The vibration sensor's 50 ms blocks closed since the last pass, each axis's level
+            // in the stand's axes, summed by the tower's thread and levelled here as they are
+            // taken, no lock held that the tower's thread takes: the watch's vibration rule.
+            vibration_blocks: tower::take_blocks(&mut self.vibration_blocks_seen),
             room,
+            aht20,
             // The supply's last second: the guard on the experiment's voltage reads it.
             supply: live.supply_second,
         }
@@ -2017,9 +2083,12 @@ impl Run {
             Some(rest_mv) => live.config.charger_current_ma_at_rest(rest_mv),
             None => None,
         };
+        // The experiment's own vibration ceiling, its setup's, in force from this arming on: the
+        // motor's limits judge it in every phase, ramps included (motor.rs).
+        let vibration_limit_g = self.sequence.setup().vibration.limit_g;
         let armed = match self.dry_run {
-            true => live.motor.arm_zero_only(speed_cap_rpm, charger_current_ma, direction),
-            false => live.motor.arm_turning(speed_cap_rpm, charger_current_ma, direction),
+            true => live.motor.arm_zero_only(speed_cap_rpm, charger_current_ma, direction, vibration_limit_g),
+            false => live.motor.arm_turning(speed_cap_rpm, charger_current_ma, direction, vibration_limit_g),
         };
         if let Err((code, text)) = armed {
             self.arm_failed = Some(Refusal { code, text });
@@ -2033,8 +2102,9 @@ impl Run {
             Some(plant) => plant.speed(target_rpm),
             None => {
                 // From rest the motor spins up first, toward the lower of the target and
-                // config.json's lowest steady speed: each leg's first point, after its zero, and
-                // the first after a Retry.
+                // config.json's lowest steady speed: each leg's first point after a zero, and the
+                // first after a Retry. A down leg run on into with no zero at the turn finds the
+                // loop running, and only its target changes.
                 if let Err((code, text)) = live.motor.speed(target_rpm, live.config.lowest_steady_rpm()) {
                     self.speed_failed = Some(Refusal { code, text });
                 }
@@ -2294,7 +2364,8 @@ impl Run {
     /// **Whether the run is over**: the step machine done or ended, its last writes ordered --
     /// config.json, the rows, the marker, the report after it in [`Run::close`] -- and the motor
     /// disarmed, which after End, a card's failure or the supply's end waits for a turning motor
-    /// to coast to 0. Then its files are closed.
+    /// to coast to 0 -- after a card's failure at speed, to come down to the run's start under the
+    /// loop first. Then its files are closed.
     fn over(&mut self, now_us: i64, live: &Live, journal: &mut Journal) {
         if self.ended.is_some() {
             return;
@@ -2335,8 +2406,9 @@ impl Run {
     /// interrupted; no download reads a half-written file, the card still the run's; and the
     /// folder is still open, so that the report's `event kind=report`, said on the card's thread
     /// into the tap's channel, is events.csv's last row. It is begun only with
-    /// `report::LEAST_FREE_HEAP_BYTES` of internal RAM free; with less, its event says so, and
-    /// `report id=<id>` writes it later.
+    /// `report::LEAST_FREE_HEAP_BYTES` of internal RAM free and room for its buffers in the RAM
+    /// the DMA reaches (`report::short_of_memory`); with less, its event says so, and `report
+    /// id=<id>` writes it later.
     ///
     /// **The tap is drained before the rows are asked about**: the report's event comes on the
     /// tap's channel, and [`Journal::pass`], which takes it in every pass, runs after this; a close
@@ -2374,11 +2446,10 @@ impl Run {
             ended.reported = true;
             if !journal.card_failed() {
                 let id = self.sequence.id().to_string();
-                let free_bytes = journal::internal_free_bytes();
-                if free_bytes < report::LEAST_FREE_HEAP_BYTES {
+                if let Some(short) = report::short_of_memory(journal::memory_now()) {
                     // Said here, on the main loop, into the tap's channel: one pass more takes it
                     // in, and the next writes its row before the folder closes.
-                    lines::say!("event time_us={now_us} kind=report text={}", report::short_of_memory_text(&id, free_bytes));
+                    lines::say!("event time_us={now_us} kind=report text={}", report::short_of_memory_text(&id, short));
                     return None;
                 }
                 let made = files::iso_8601(&self.facts.boot_clock, now_us);
@@ -2442,7 +2513,7 @@ fn members_of(sequence: &Sequence, facts: &Facts, state: ConfigState, ended: Opt
         id: sequence.id().to_string(),
         setup: sequence.setup().clone(),
         state,
-        firmware: env!("FIRMWARE_VERSION").to_string(),
+        firmware: crate::FIRMWARE_VERSION.to_string(),
         room_temperature_c: facts.room_temperature_c,
         started: facts.started.clone(),
         finished,
@@ -2599,8 +2670,8 @@ fn is_inspected_event(order: &Order) -> bool {
 
 /// **The sensors found at Start**, as config.json keeps them (protocol.md, "config.json"): the
 /// SDP810 by its product's name and the counts per pascal it streams; the vibration sensor by its
-/// WHO_AM_I and REVISION_ID, raw, and its counts per g; the room's that answer. Each empty without
-/// its sensor streaming.
+/// WHO_AM_I and REVISION_ID, raw, and its counts per g; the room's that answer, and the one the
+/// room's temperature came from. Each empty without its sensor streaming.
 fn sensors_at_start(room: &Room) -> Sensors {
     let status = tower::status();
     let wake_sensor = match (status.sdp.streaming, status.sdp.product) {
@@ -2628,12 +2699,18 @@ fn sensors_at_start(room: &Room) -> Sensors {
     if room.pressure_pa.is_some() {
         room_sensors.push("BMP280".to_string());
     }
-    // The room's temperature is the SHT45's alone, never the AHT20's in its
-    // place (sensors.rs), so a temperature present names the SHT45.
-    if room.temperature_c.is_some() {
+    // The SHT45 by its own reading: the room's temperature may be the BMP280's
+    // while the SHT45 is silent (readings.rs).
+    if room.sht45_temperature_c.is_some() {
         room_sensors.push("SHT45".to_string());
     }
-    Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors }
+    // The part the room's temperature at Start came from, by name, as
+    // `room_sensors` names it: config.json's `room_temperature_from`.
+    let room_temperature_from = match room.temperature_from {
+        Some(part) => Some(part.name().to_string()),
+        None => None,
+    };
+    Sensors { wake_sensor, wake_scale, vibration_sensor, vibration_scale, room_sensors, room_temperature_from }
 }
 
 /// **README.txt**: the crate's; for a run that is not a dry run while real runs are off, with the
@@ -2789,11 +2866,17 @@ fn run_parameters(parameters: &Parameters, config: &Config) -> RunParameters {
         kv: parameters.kv,
         microphones,
         watch_thrust_percent: parameters.watch_thrust_percent,
+        watch_thrust_floor_g: parameters.watch_thrust_floor_g,
         watch_power_percent: parameters.watch_power_percent,
+        watch_power_floor_w: parameters.watch_power_floor_w,
         watch_sound_db: parameters.watch_sound_db,
         watch_sound_ms: parameters.watch_sound_ms,
         watch_speed_percent: parameters.watch_speed_percent,
         watch_speed_ms: parameters.watch_speed_ms,
+        // The kept defaults: the run's step machine puts its setup's own over them. The ceiling
+        // goes to the motor at the arming instead, the setup's (`arm`).
+        watch_vibration_percent: parameters.watch_vibration_percent,
+        watch_vibration_floor_g: parameters.watch_vibration_floor_g,
     }
 }
 
@@ -2829,7 +2912,9 @@ fn board(context: &Context, base: Option<BaseConditions>) -> Board {
     if room.pressure_pa.is_none() {
         room_sensors_missing.push("BMP280".to_string());
     }
-    if room.temperature_c.is_none() {
+    // The SHT45 by its own reading, as the room's temperature may be the
+    // BMP280's without it.
+    if room.sht45_temperature_c.is_none() {
         room_sensors_missing.push("SHT45".to_string());
     }
     // The wall clock now, in Unix milliseconds, once a `time` line has set it.
@@ -2862,10 +2947,12 @@ fn board(context: &Context, base: Option<BaseConditions>) -> Board {
         // `esc.settings`, as bring-up wrote them; its RPM range no member holds yet.
         today: Conditions {
             date_unix_ms,
+            // The room's: the SHT45's made the room's, else the BMP280's; the draft's typed one
+            // stands in only without either (the crate's check.rs, `today_room_c`).
             room_temperature_c: room.temperature_c,
             // The voltage motor.rs holds at rest, compared with the base's within 10 %.
             supply_rest_mv: context.supply_rest_mv,
-            firmware: Some(env!("FIRMWARE_VERSION").to_string()),
+            firmware: Some(crate::FIRMWARE_VERSION.to_string()),
             pole_pairs: context.parameters.pole_pairs,
             kv,
             esc_settings: context.config.esc_settings(),

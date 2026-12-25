@@ -8,11 +8,13 @@
 //! buffers, its page is drawn first and shows the window that opens, a page never drawn holds it
 //! back half a second and no more, a zero waits 3 s still, a ramp ends on the set point, a settle
 //! waits for the last save, an unsettled point is sent its target again, the watch takes each
-//! sample by its own time, a stop waits, a refused speed stops the frames, a coast ends without
-//! speed readings too, Retry, End and `trip` answer as protocol.md says, and the supply held at
-//! rest more than 10 % from the experiment's voltage ends the run, in the silence, at the arming,
-//! while it waits and in the silence after, near a setting or not, never for its sag while the
-//! motor is driven.
+//! sample by its own time, a stop waits, a refused speed stops the frames, a leg's end comes down
+//! to the run's start before its zero throttle and no stop that is not planned does, a card's end
+//! coming down is judged and stopped as a running step, a coast ends
+//! without speed readings too, Retry, End and `trip` answer as protocol.md says, and the supply
+//! held at rest more than 10 % from the experiment's voltage ends the run, in the silence, at the
+//! arming, while it waits and in the silence after, near a setting or not, never for its sag while
+//! the motor is driven.
 //!
 //! **The driver's motor reaches a target at once**, set point and speed alike, unless a test
 //! holds it; it arms in the pass after the order, or fails as the test says; a window's
@@ -314,7 +316,9 @@ impl Driver {
             card_failed: self.card_failed,
             screen_drawn: self.screen_drawn,
             sound_blocks: Vec::new(),
+            vibration_blocks: Vec::new(),
             room: None,
+            aht20: None,
             supply: steady(self.supply_mv),
         }
     }
@@ -1329,6 +1333,611 @@ fn a_coast_waits_for_zero_then_three_seconds() {
         WindowKind::ZeroAfter { sweep, attempt } => assert_eq!((sweep, attempt), (1, 1)),
         kind => panic!("{kind:?}"),
     }
+}
+
+// --- a planned stop comes down to the start first; a stop that is not planned does not -----------
+
+/// **A short run**: the example from 3,000 to 5,000 RPM, so 3,000, 4,000 and 5,000 up, and
+/// 4,500 and 3,500 down -- both legs end above the start.
+fn short_run() -> Driver {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.points.top_rpm = 5000.0;
+    Driver::with(setup, None)
+}
+
+/// The speeds ordered after `after_us`, in order.
+fn speeds_after(driver: &Driver, after_us: i64) -> Vec<f32> {
+    let mut speeds = Vec::new();
+    for (time_us, order) in &driver.orders {
+        if let Order::Speed(target_rpm) = order {
+            if *time_us > after_us {
+                speeds.push(*target_rpm);
+            }
+        }
+    }
+    speeds
+}
+
+/// **The turn comes down to the start before its zero throttle** (protocol.md, "Steps", 4): at
+/// the up leg's end the run's start, 3,000 RPM, is sent, not 0; while the loop's set point is above
+/// it nothing more is ordered -- no zero throttle, no window, no row, no recording, the card and
+/// the screen free -- the phase `turn` and no target on the status line; the pass that sees the
+/// set point at the start gives zero throttle, and the coast and the zero follow as ever.
+#[test]
+fn the_turn_comes_down_to_the_start_before_its_zero_throttle() {
+    let mut driver = short_run();
+    let top = driver.run_into_dwell(3);
+    driver.follow = false;
+    let (slowing_us, _) = driver.until(20 * SECOND_US, |order| match order {
+        Order::Speed(_) => true,
+        _ => false,
+    });
+    assert_eq!(speeds_after(&driver, top.end_us), [3000.0]);
+    assert!(has_event(&driver.all_orders(), EventKind::Turn));
+    assert_eq!(driver.sequence.phase(), Some(Phase::Turn));
+    // The set point on its way down: 2 s of passes order nothing.
+    let orders_before = driver.orders.len();
+    driver.motor.set_point_rpm = 4200.0;
+    driver.run_for(2 * SECOND_US);
+    assert_eq!(
+        driver.orders.len(),
+        orders_before,
+        "{:?}",
+        &driver.orders[orders_before..]
+    );
+    assert_eq!(driver.sequence.phase(), Some(Phase::Turn));
+    assert!(!driver.sequence.quiet());
+    assert_eq!(driver.sequence.recording(), None);
+    let status = driver.sequence.status(driver.now_us);
+    assert_eq!(status.target_rpm, None);
+    assert_eq!(status.experiment_state, ExperimentState::Running);
+    assert!(driver.sequence.heartbeat_judged());
+    // The slow-down ends as a ramp does, on the target and the set point both: a set point at the
+    // start with the motor's target elsewhere is a ramp passing through it, not its end.
+    driver.motor.target_rpm = 4000.0;
+    driver.motor.set_point_rpm = 3000.0;
+    assert_eq!(driver.pass(), []);
+    driver.motor.target_rpm = 3000.0;
+    // Half an RPM above the start is the start, as a ramp's end is.
+    driver.motor.set_point_rpm = 3000.4;
+    assert_eq!(driver.pass(), [Order::Speed(0.0)]);
+    let cut_us = driver.now_us;
+    assert!(cut_us - slowing_us >= 2 * SECOND_US);
+    // The coast and the zero at the turn, as ever.
+    driver.speed_rpm = 0.0;
+    let (opened_us, open) = driver.until(10 * SECOND_US, is_open_window);
+    assert!(opened_us - cut_us >= AFTER_COAST_US);
+    match window_of(&open).kind {
+        WindowKind::ZeroTurn { sweep, attempt } => assert_eq!((sweep, attempt), (1, 1)),
+        kind => panic!("{kind:?}"),
+    }
+}
+
+/// **Both legs' ends come down to the start, and only from above it**: through a whole run, the
+/// turn from 5,000 RPM and the zero after from the down leg's last point, 3,500, each send 3,000
+/// first and zero throttle in a later pass; every other speed is a point's target.
+#[test]
+fn both_legs_ends_come_down_to_the_start_first() {
+    let mut driver = short_run();
+    driver.until(10 * 60 * SECOND_US, |order| *order == Order::Disarm);
+    assert_eq!(
+        speeds_after(&driver, 0),
+        [3000.0, 4000.0, 5000.0, 3000.0, 0.0, 4500.0, 3500.0, 3000.0, 0.0]
+    );
+    // Each zero throttle in a pass after its slow-down's order.
+    let mut last_start_us = None;
+    for (time_us, order) in &driver.orders {
+        match order {
+            Order::Speed(target_rpm) if *target_rpm == 3000.0 => last_start_us = Some(*time_us),
+            Order::Speed(target_rpm) if *target_rpm == 0.0 => match last_start_us {
+                Some(start_us) => assert!(*time_us > start_us),
+                None => panic!("zero throttle with no slow-down before it"),
+            },
+            _ => {}
+        }
+    }
+}
+
+/// **A leg that ends at the start cuts at once**: a top at the start makes a one-point leg, and
+/// its turn gives zero throttle in the pass the dwell is analysed, nothing to come down from.
+#[test]
+fn a_leg_ending_at_the_start_gives_zero_throttle_at_once() {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.points.top_rpm = 3000.0;
+    let mut driver = Driver::with(setup, None);
+    let dwell = driver.run_into_dwell(1);
+    driver.follow = false;
+    driver.until(20 * SECOND_US, |order| *order == Order::Speed(0.0));
+    assert_eq!(speeds_after(&driver, dwell.end_us), [0.0]);
+}
+
+/// **A stop that is not planned never comes down first**: a limit and the heartbeat in a dwell
+/// above the start, the watch's power rule firing there, a client's End there and in a leg's
+/// slow-down, and a limit in that slow-down are each zero throttle at once -- motor.rs's stop,
+/// or the sequence's own `stop` order -- and no speed is ordered after them, the start least of
+/// all: the run waits, or ends with the motor coasting.
+#[test]
+fn a_stop_that_is_not_planned_never_comes_down_first() {
+    // A limit, and the heartbeat, in the top's dwell: the run waits, nothing more ordered.
+    for reason in [StopReason::CurrentHigh, StopReason::Heartbeat] {
+        let mut driver = short_run();
+        driver.run_into_dwell(3);
+        let stopped_us = driver.now_us;
+        driver.motor_stop(reason, "1");
+        driver.run_for(5 * SECOND_US);
+        assert_eq!(
+            driver.sequence.state(),
+            ExperimentState::Waiting,
+            "{reason:?}"
+        );
+        assert_eq!(
+            speeds_after(&driver, stopped_us),
+            [] as [f32; 0],
+            "{reason:?}"
+        );
+    }
+
+    // The watch's power rule: the INA226's current five times the dwell's for two results.
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    let watched_us = driver.now_us;
+    let mut fired = None;
+    for _ in 0..100 {
+        let orders = driver.pass_with(|observed| {
+            if let Some(record) = &mut observed.record {
+                record.ina226_shunt_raw = Some(2000);
+            }
+        });
+        for order in orders {
+            if let Order::Stop { reason, .. } = order {
+                fired = Some(reason);
+            }
+        }
+        if fired.is_some() {
+            break;
+        }
+    }
+    assert_eq!(fired, Some(StopReason::Watch(WatchRule::Power)));
+    driver.run_for(5 * SECOND_US);
+    assert_eq!(driver.sequence.state(), ExperimentState::Waiting);
+    assert_eq!(speeds_after(&driver, watched_us), [] as [f32; 0]);
+
+    // A client's End in the top's dwell: its stop at once, then ended, the motor coasting.
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    let ended_us = driver.now_us;
+    let orders = driver.sequence.end("usb", ended_us);
+    assert_eq!(
+        orders[0],
+        Order::Stop {
+            reason: StopReason::Client,
+            value: "usb".to_string(),
+        }
+    );
+    for order in &orders {
+        driver.carry_out(order);
+    }
+    let (disarmed_us, _) = driver.until(10 * SECOND_US, |order| *order == Order::Disarm);
+    assert!(disarmed_us - ended_us >= AFTER_COAST_US);
+    assert_eq!(speeds_after(&driver, ended_us - 1), [] as [f32; 0]);
+
+    // In the turn's slow-down: a client's End, and a limit, each at once.
+    for client_ends in [true, false] {
+        let mut driver = short_run();
+        driver.run_into_dwell(3);
+        driver.follow = false;
+        driver.until(20 * SECOND_US, |order| *order == Order::Speed(3000.0));
+        driver.run_for(SECOND_US);
+        let stopped_us = driver.now_us;
+        match client_ends {
+            true => {
+                let orders = driver.sequence.end("usb", stopped_us);
+                for order in &orders {
+                    driver.carry_out(order);
+                }
+                driver.until(10 * SECOND_US, |order| *order == Order::Disarm);
+                assert_eq!(driver.sequence.state(), ExperimentState::Ended);
+            }
+            false => {
+                driver.motor_stop(StopReason::SupplyLow, "6800");
+                driver.run_for(5 * SECOND_US);
+                assert_eq!(driver.sequence.state(), ExperimentState::Waiting);
+            }
+        }
+        assert_eq!(speeds_after(&driver, stopped_us - 1), [] as [f32; 0]);
+    }
+}
+
+// --- no zero at the turn -----------------------------------------------------------------------
+
+/// **The short run without a zero at the turn** (`top_turn_zero=no`): 3,000, 4,000 and 5,000 RPM
+/// up, then straight on to 4,500 and 3,500 down.
+fn short_run_without_a_turn_zero() -> Driver {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.points.top_rpm = 5000.0;
+    setup.top_turn_zero = false;
+    Driver::with(setup, None)
+}
+
+/// **The text of the last event of `kind`** among the driver's orders.
+fn last_event_text(driver: &Driver, kind: EventKind) -> Option<String> {
+    // `rev` walks the orders from the last: the newest event of the kind is the one returned.
+    for (_, order) in driver.orders.iter().rev() {
+        if let Order::Event { kind: seen, text } = order {
+            if *seen == kind {
+                return Some(text.clone());
+            }
+        }
+    }
+    None
+}
+
+/// **The zeros' windows ordered after `after_us`**, by kind, in order.
+fn zeros_after(driver: &Driver, after_us: i64) -> Vec<WindowKind> {
+    let mut zeros = Vec::new();
+    for (time_us, order) in &driver.orders {
+        if *time_us <= after_us {
+            continue;
+        }
+        if let Order::OpenWindow { window, .. } = order {
+            match window.kind {
+                WindowKind::ZeroBefore { .. }
+                | WindowKind::ZeroTurn { .. }
+                | WindowKind::ZeroAfter { .. } => zeros.push(window.kind),
+                WindowKind::Silence | WindowKind::Dwell(_) | WindowKind::SilenceAfter => {}
+            }
+        }
+    }
+    zeros
+}
+
+/// **With no zero at the turn the top ramps straight into the down leg**: in the pass that
+/// analyses the top's dwell, `event kind=turn` says the up leg ended and the motor runs on, and
+/// the down leg's first target, 4,500 RPM, goes to the loop -- not the start, not zero; the phase
+/// is `ramp`, the status line's leg `down`, its point 1 and its target 4,500. While the loop's set
+/// point comes down from 5,000 nothing more is ordered and no window opens; there, the settle, as
+/// at any point. The whole run's speeds are the points' and the zero after's slow-down to the
+/// start, and its only zeros are the zero before and the zero after, as are its rows.
+#[test]
+fn with_no_zero_at_the_turn_the_top_ramps_straight_into_the_down_leg() {
+    let mut driver = short_run_without_a_turn_zero();
+    let top = driver.run_into_dwell(3);
+    driver.follow = false;
+    let (turned_us, _) = driver.until(20 * SECOND_US, |order| match order {
+        Order::Speed(_) => true,
+        _ => false,
+    });
+    assert_eq!(speeds_after(&driver, top.end_us), [4500.0]);
+    match last_event_text(&driver, EventKind::Turn) {
+        Some(text) => assert_eq!(
+            text,
+            "sweep 1 of 1: the up leg ends at 5000 RPM; no zero at the turn: the motor runs on \
+             into the down leg without stopping"
+        ),
+        None => panic!("no turn event"),
+    }
+    assert_eq!(driver.sequence.phase(), Some(Phase::Ramp));
+    let status = driver.sequence.status(driver.now_us);
+    assert_eq!(status.leg, Some(Leg::Down));
+    assert_eq!(status.point, Some(1));
+    assert_eq!(status.target_rpm, Some(4500.0));
+    // The set point on its way down from the top: 2 s of passes order nothing.
+    let orders_before = driver.orders.len();
+    driver.motor.set_point_rpm = 4800.0;
+    driver.speed_rpm = 4800.0;
+    driver.run_for(2 * SECOND_US);
+    assert_eq!(
+        driver.orders.len(),
+        orders_before,
+        "{:?}",
+        &driver.orders[orders_before..]
+    );
+    assert_eq!(driver.sequence.phase(), Some(Phase::Ramp));
+    // At the down leg's first target, the settle, as at any point.
+    driver.motor.set_point_rpm = 4500.0;
+    driver.speed_rpm = 4500.0;
+    driver.pass();
+    assert_eq!(driver.sequence.phase(), Some(Phase::Settle));
+    // The rest of the run as ever.
+    driver.follow = true;
+    driver.until(10 * 60 * SECOND_US, |order| *order == Order::Disarm);
+    assert!(turned_us > top.end_us);
+    assert_eq!(
+        speeds_after(&driver, 0),
+        [3000.0, 4000.0, 5000.0, 4500.0, 3500.0, 3000.0, 0.0]
+    );
+    let zeros = zeros_after(&driver, 0);
+    assert_eq!(
+        zeros,
+        [
+            WindowKind::ZeroBefore {
+                sweep: 1,
+                attempt: 1
+            },
+            WindowKind::ZeroAfter {
+                sweep: 1,
+                attempt: 1
+            },
+        ]
+    );
+    let mut zero_rows = Vec::new();
+    for row in driver.rows() {
+        if row.window.kind.row_kind().is_zero() {
+            zero_rows.push(row.window.kind);
+        }
+    }
+    assert_eq!(zero_rows, zeros);
+}
+
+/// **A stop in the down leg's ramp from the top, then Retry**, with no zero at the turn: a limit
+/// there makes the run wait, nothing more ordered, the stop kept in the down leg's point 1; Retry
+/// runs the sweep again from its arming and its zero before as attempt 2, as after any stop, and
+/// that attempt too runs on from its top with no zero at the turn.
+#[test]
+fn with_no_zero_at_the_turn_a_stop_in_the_down_leg_retries_the_sweep_from_its_zero_before() {
+    let mut driver = short_run_without_a_turn_zero();
+    driver.run_into_dwell(3);
+    driver.follow = false;
+    driver.until(20 * SECOND_US, |order| *order == Order::Speed(4500.0));
+    driver.motor.set_point_rpm = 4700.0;
+    driver.run_for(SECOND_US);
+    let stopped_us = driver.now_us;
+    driver.motor_stop(StopReason::CurrentHigh, "2900");
+    driver.run_for(2 * SECOND_US);
+    assert_eq!(driver.sequence.state(), ExperimentState::Waiting);
+    assert_eq!(speeds_after(&driver, stopped_us), [] as [f32; 0]);
+    let stops = driver.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(
+        (
+            stops[0].sweep,
+            stops[0].attempt,
+            stops[0].leg,
+            stops[0].point
+        ),
+        (Some(1), Some(1), Some(Leg::Down), Some(1))
+    );
+    let retry_us = driver.now_us;
+    let orders = match driver.sequence.retry(true, retry_us) {
+        Ok(orders) => orders,
+        Err(refusal) => panic!("{refusal:?}"),
+    };
+    for order in &orders {
+        driver.carry_out(order);
+    }
+    driver.follow = true;
+    driver.until(10 * 60 * SECOND_US, |order| *order == Order::Disarm);
+    assert_eq!(
+        zeros_after(&driver, retry_us),
+        [
+            WindowKind::ZeroBefore {
+                sweep: 1,
+                attempt: 2
+            },
+            WindowKind::ZeroAfter {
+                sweep: 1,
+                attempt: 2
+            },
+        ]
+    );
+    assert_eq!(
+        speeds_after(&driver, retry_us),
+        [3000.0, 4000.0, 5000.0, 4500.0, 3500.0, 3000.0, 0.0]
+    );
+    assert_eq!(driver.sequence.progress().attempt, 2);
+}
+
+/// **A card that fails at speed ends the run coming down to the start**, a stop the run plans:
+/// after the dwell in progress, `event kind=ended` and the start as the target, not zero; no zero
+/// throttle and no disarming while the set point is above the start; then zero throttle, and the
+/// disarming once the motor has read 0 for 3 s. A limit's stop in that slow-down gives the zero
+/// throttle itself: none is ordered, and the disarming follows 3 s at 0. A card that fails in the
+/// coast gives zero throttle again, nothing to come down from.
+#[test]
+fn a_card_failure_at_speed_comes_down_to_the_start_before_its_disarming() {
+    for stopped_on_the_way in [false, true] {
+        let mut driver = short_run();
+        let dwell = driver.run_into_dwell(3);
+        driver.card_failed = true;
+        driver.follow = false;
+        let (ended_us, orders) = until_ended(&mut driver, 20 * SECOND_US);
+        assert!(ended_us >= dwell.end_us);
+        assert!(orders.contains(&ended_by("the card failed")));
+        assert_eq!(speeds_after(&driver, dwell.end_us), [3000.0]);
+        driver.run_for(2 * SECOND_US);
+        assert!(!driver.all_orders().contains(&Order::Disarm));
+        assert_eq!(speeds_after(&driver, dwell.end_us), [3000.0]);
+        match stopped_on_the_way {
+            false => {
+                driver.motor.set_point_rpm = 3000.0;
+                assert_eq!(driver.pass(), [Order::Speed(0.0)]);
+            }
+            true => driver.motor_stop(StopReason::CurrentHigh, "2900"),
+        }
+        let coast_us = driver.now_us;
+        driver.speed_rpm = 0.0;
+        let (disarmed_us, _) = driver.until(10 * SECOND_US, |order| *order == Order::Disarm);
+        assert!(
+            disarmed_us - coast_us >= AFTER_COAST_US,
+            "{stopped_on_the_way}"
+        );
+        let expected: &[f32] = match stopped_on_the_way {
+            false => &[3000.0, 0.0],
+            true => &[3000.0],
+        };
+        assert_eq!(speeds_after(&driver, dwell.end_us), expected);
+        assert_eq!(driver.sequence.state(), ExperimentState::Ended);
+    }
+
+    // In the coast after the turn: zero throttle again, no slow-down.
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    driver.until(20 * SECOND_US, |order| *order == Order::Speed(0.0));
+    let coasting_us = driver.now_us;
+    driver.card_failed = true;
+    until_ended(&mut driver, SECOND_US);
+    assert_eq!(speeds_after(&driver, coasting_us), [0.0]);
+}
+
+/// **A speed refused while an ended run comes down** has its disarming brought forward, as a
+/// refused zero throttle's is: motor.rs keeps the target it had, so the slow-down would wait for
+/// ever; the frames stop, and AM32's signal-loss failsafe stops the motor.
+#[test]
+fn a_speed_refused_while_an_ended_run_comes_down_disarms_at_once() {
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    driver.card_failed = true;
+    driver.follow = false;
+    until_ended(&mut driver, 20 * SECOND_US);
+    driver.run_for(SECOND_US);
+    assert!(!driver.all_orders().contains(&Order::Disarm));
+    driver.motor.speed_failed = Some(Refusal {
+        code: "stopped",
+        text: "stopped: arm again first".to_string(),
+    });
+    assert_eq!(driver.pass(), [Order::Disarm]);
+    driver.run_for(5 * SECOND_US);
+    let mut disarms = 0;
+    for order in driver.all_orders() {
+        if order == Order::Disarm {
+            disarms += 1;
+        }
+    }
+    assert_eq!(disarms, 1);
+}
+
+/// **A speed refused in a leg's slow-down stops the frames and the run waits**, as a refused
+/// speed does in any running step: motor.rs keeps the target it had, so the set point would never
+/// come down to the start, and the motor would turn on at the leg's last point, unwatched. No speed
+/// is ordered after it, zero throttle least of all: without frames, AM32's signal-loss failsafe
+/// stops the motor.
+#[test]
+fn a_speed_refused_in_a_legs_slow_down_disarms_and_waits() {
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    driver.follow = false;
+    driver.until(20 * SECOND_US, |order| *order == Order::Speed(3000.0));
+    driver.motor.set_point_rpm = 4200.0;
+    driver.run_for(SECOND_US);
+    assert_eq!(driver.sequence.phase(), Some(Phase::Turn));
+    let refused_us = driver.now_us;
+    let orders = driver.pass_with(|observed| {
+        observed.motor.speed_failed = Some(Refusal {
+            code: "stopped",
+            text: "stopped: arm again first".to_string(),
+        });
+    });
+    assert!(orders.contains(&Order::Disarm), "{orders:?}");
+    assert_eq!(driver.sequence.state(), ExperimentState::Waiting);
+    driver.run_for(5 * SECOND_US);
+    assert_eq!(driver.sequence.state(), ExperimentState::Waiting);
+    assert_eq!(speeds_after(&driver, refused_us), [] as [f32; 0]);
+}
+
+/// **A card that fails in a leg's slow-down keeps the motor coming down**: ended at once, as no
+/// window is under way, the start sent again rather than zero throttle, nothing disarmed while the
+/// set point is above the start; then zero throttle once it is there, and the disarming after 3 s
+/// at 0.
+#[test]
+fn a_card_failure_in_a_legs_slow_down_keeps_coming_down() {
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    driver.follow = false;
+    let (slowing_us, _) = driver.until(20 * SECOND_US, |order| *order == Order::Speed(3000.0));
+    driver.motor.set_point_rpm = 4200.0;
+    driver.run_for(SECOND_US);
+    driver.card_failed = true;
+    let (_, orders) = until_ended(&mut driver, SECOND_US);
+    assert!(orders.contains(&ended_by("the card failed")), "{orders:?}");
+    assert!(!orders.contains(&Order::Disarm), "{orders:?}");
+    driver.run_for(2 * SECOND_US);
+    assert!(!driver.all_orders().contains(&Order::Disarm));
+    assert!(!speeds_after(&driver, slowing_us).contains(&0.0));
+    driver.motor.set_point_rpm = 3000.0;
+    assert_eq!(driver.pass(), [Order::Speed(0.0)]);
+    let coast_us = driver.now_us;
+    driver.speed_rpm = 0.0;
+    let (disarmed_us, _) = driver.until(10 * SECOND_US, |order| *order == Order::Disarm);
+    assert!(disarmed_us - coast_us >= AFTER_COAST_US);
+}
+
+/// **Into a card's end coming down**: the card failed in the top's dwell, 5,000 RPM, the run ended
+/// after it and the start sent, the set point held above the start.
+fn into_a_cards_end_coming_down() -> Driver {
+    let mut driver = short_run();
+    driver.run_into_dwell(3);
+    driver.card_failed = true;
+    driver.follow = false;
+    until_ended(&mut driver, 20 * SECOND_US);
+    driver.run_for(SECOND_US);
+    assert_eq!(driver.motor.state, MotorState::Run);
+    assert_eq!(driver.motor.target_rpm, 3000.0);
+    assert!(driver.motor.set_point_rpm > 3000.0);
+    driver
+}
+
+/// **A card's end coming down is still driven, and kept as a running step is**: ended, but its
+/// phase `turn` and its heartbeat judged, so that a lost client stops the motor at once; End
+/// there is a client's stop at once -- zero throttle, no start sent again -- kept in the run's
+/// stops, and the disarming follows 3 s at 0. Once the zero throttle is given, the heartbeat is
+/// not judged, as after End's own coast.
+#[test]
+fn a_cards_end_coming_down_is_judged_and_ended_as_a_running_step() {
+    let mut driver = into_a_cards_end_coming_down();
+    assert_eq!(driver.sequence.state(), ExperimentState::Ended);
+    assert_eq!(driver.sequence.phase(), Some(Phase::Turn));
+    assert!(driver.sequence.heartbeat_judged());
+    assert_eq!(driver.sequence.status(driver.now_us).target_rpm, None);
+    let stops_before = driver.sequence.stops().len();
+
+    let ended_us = driver.now_us;
+    let orders = driver.sequence.end("usb", ended_us);
+    assert_eq!(
+        orders,
+        [Order::Stop {
+            reason: StopReason::Client,
+            value: "usb".to_string(),
+        }]
+    );
+    for order in &orders {
+        driver.carry_out(order);
+    }
+    assert!(!driver.sequence.heartbeat_judged());
+    assert_eq!(driver.sequence.phase(), None);
+    let stops = driver.sequence.stops();
+    assert_eq!(stops.len(), stops_before + 1);
+    match &stops[stops.len() - 1].why {
+        WaitReason::Stopped(stop) => assert_eq!(stop.reason, StopReason::Client),
+        other => panic!("{other:?}"),
+    }
+    let (disarmed_us, _) = driver.until(10 * SECOND_US, |order| *order == Order::Disarm);
+    assert!(disarmed_us - ended_us >= AFTER_COAST_US);
+    assert_eq!(speeds_after(&driver, ended_us - 1), [] as [f32; 0]);
+    // The stop counted once: motor.rs's count is the run's own.
+    assert_eq!(driver.sequence.stops().len(), stops_before + 1);
+    // Over now: End has nothing more to do.
+    assert_eq!(driver.sequence.end("usb", driver.now_us), []);
+}
+
+/// **A limit in a card's end coming down is kept** in the run's stops, as while waiting: it gave
+/// the zero throttle, no speed is ordered after it, and the disarming follows 3 s at 0.
+#[test]
+fn a_limit_in_a_cards_end_coming_down_is_kept() {
+    let mut driver = into_a_cards_end_coming_down();
+    let stops_before = driver.sequence.stops().len();
+    let stopped_us = driver.now_us;
+    driver.motor_stop(StopReason::ForceLimit, "900");
+    let (disarmed_us, _) = driver.until(10 * SECOND_US, |order| *order == Order::Disarm);
+    assert!(disarmed_us - stopped_us >= AFTER_COAST_US);
+    assert_eq!(speeds_after(&driver, stopped_us - 1), [] as [f32; 0]);
+    let stops = driver.sequence.stops();
+    assert_eq!(stops.len(), stops_before + 1);
+    match &stops[stops.len() - 1].why {
+        WaitReason::Stopped(stop) => assert_eq!(stop.reason, StopReason::ForceLimit),
+        other => panic!("{other:?}"),
+    }
+    assert!(inspection_needed(stops));
+    assert_eq!(driver.sequence.state(), ExperimentState::Ended);
 }
 
 /// **Retry by id with every sweep done records the silence after**, none having been kept: the

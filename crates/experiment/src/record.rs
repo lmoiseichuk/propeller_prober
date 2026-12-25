@@ -1,8 +1,10 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **The lines and the rows, printed**: the telemetry line and its telemetry.csv row, the
-//! points.csv, index.csv and events.csv rows, the `dwell` line, and the status line's experiment
-//! fields (protocol.md, "Telemetry and status lines", "The CSV files", "Other lines").
+//! points.csv, index.csv and events.csv rows, the `dwell` line, the status line's experiment
+//! fields, and the board's health, the status line's last fields and its health.csv row
+//! (protocol.md, "Telemetry and status lines", "The CSV files", "The board's health", "Other
+//! lines").
 //!
 //! **One record, two prints.** A [`Telemetry`] record prints as the line, `key=value` fields with
 //! `-` for no value, and as a CSV row whose header is the same keys in the same order, `-` an
@@ -33,8 +35,8 @@
 
 use crate::files::{csv_field, redact};
 use crate::types::{
-    DwellLine, EventsRow, EventsRowKind, Flags, IndexRow, PointsRow, RunStatus, Telemetry,
-    WindowKind,
+    DwellLine, EventsRow, EventsRowKind, Flags, HealthRow, IndexRow, PointsRow, RunStatus,
+    Telemetry, WindowKind,
 };
 use crate::window::six_significant_digits;
 
@@ -175,6 +177,19 @@ fn csv_header(names: &[&str]) -> String {
     names.join(",")
 }
 
+/// **A CSV file's header with its line end, in one block of its exact length**, as the board writes
+/// it at Start and in a folder that has none (the firmware's journal.rs). `format!("{header}\n")`
+/// would build its copy from nothing, growing it to the header's length and then, for the line
+/// end, to twice that, both blocks held for a moment beside the header itself: some 2 KB of
+/// internal RAM at the peak for points.csv's 47 columns. `with_capacity` asks for the header's
+/// length and one byte more, once, and the two pushes fit in it.
+pub fn header_line(header: &str) -> String {
+    let mut line = String::with_capacity(header.len() + 1);
+    line.push_str(header);
+    line.push('\n');
+    line
+}
+
 // --- the telemetry line and telemetry.csv -------------------------------------------------------
 
 impl Telemetry {
@@ -252,11 +267,73 @@ impl Telemetry {
     }
 }
 
+// --- the board's health: the status line's end and health.csv -----------------------------------
+
+impl HealthRow {
+    /// **health.csv's columns, in its order**: the time the values were read, then the seven
+    /// values, whose names the status line's last seven fields carry too (protocol.md, "The
+    /// board's health"). **Each core's load comes last**, `cpu0_percent` and `cpu1_percent`, from
+    /// firmware 0.7 on: appended, so that every column before keeps its place for a reader that
+    /// counts them, and a file of an earlier firmware has the first six alone.
+    pub const COLUMNS: [&'static str; 8] = [
+        "time_us",
+        "cpu_percent",
+        "internal_free_kb",
+        "internal_min_kb",
+        "psram_free_kb",
+        "chip_c",
+        "cpu0_percent",
+        "cpu1_percent",
+    ];
+
+    /// **The record's values in [`HealthRow::COLUMNS`]' order**, each worked out once for both
+    /// prints: the loads and the temperature to 0.1, the memory in whole KB.
+    fn values(&self) -> [Option<String>; 8] {
+        [
+            Some(self.time_us.to_string()),
+            decimals(widen(self.cpu_percent), TENTHS),
+            integer(self.internal_free_kb),
+            integer(self.internal_min_kb),
+            integer(self.psram_free_kb),
+            decimals(widen(self.chip_c), TENTHS),
+            decimals(widen(self.cpu0_percent), TENTHS),
+            decimals(widen(self.cpu1_percent), TENTHS),
+        ]
+    }
+
+    /// **The status line's last fields**: `cpu_percent=37.4 internal_free_kb=70
+    /// internal_min_kb=61 psram_free_kb=18214 chip_c=45.3 cpu0_percent=21.0 cpu1_percent=37.4`,
+    /// `-` for no value; the line has its own `time_us`, so the record's is left out. They come
+    /// last, after `flags`, so that a reader of the line before them, which takes fields by their
+    /// names, reads it as before.
+    pub fn status_fields(&self) -> String {
+        let values = self.values();
+        // `[1..]` is the slice from the second element to the end: the seven values without the
+        // time, beside the seven names without `time_us`.
+        fields(&HealthRow::COLUMNS[1..], &values[1..])
+    }
+
+    /// **health.csv's header**: the columns, separated by commas.
+    pub fn csv_header() -> String {
+        csv_header(&HealthRow::COLUMNS)
+    }
+
+    /// **The record's health.csv row**: the values in the columns' order, no value an empty cell.
+    pub fn csv_row(&self) -> String {
+        csv_row(&self.values())
+    }
+}
+
 // --- points.csv ---------------------------------------------------------------------------------
 
 impl PointsRow {
-    /// **points.csv's columns**, protocol.md's, `attempt` after `sweep`.
-    pub const COLUMNS: [&'static str; 36] = [
+    /// **points.csv's columns**, protocol.md's, `attempt` after `sweep`. **Each room sensor's own
+    /// reading comes after the watch's columns, then each made the room's with its own offset, and
+    /// the vibration rule's, `watch_vibration`, last**, each appended in its turn so that every
+    /// column before keeps its place for a reader that counts them: a folder begun on a firmware
+    /// before them has none, and a reader that takes columns by name, as every one here does,
+    /// reads both.
+    pub const COLUMNS: [&'static str; 47] = [
         "sweep",
         "attempt",
         "leg",
@@ -293,6 +370,17 @@ impl PointsRow {
         "watch_power",
         "watch_sound",
         "watch_speed",
+        "sht45_temperature_c",
+        "sht45_humidity_percent",
+        "bmp280_temperature_c",
+        "aht20_temperature_c",
+        "aht20_humidity_percent",
+        "sht45_room_temperature_c",
+        "sht45_room_humidity_percent",
+        "bmp280_room_temperature_c",
+        "aht20_room_temperature_c",
+        "aht20_room_humidity_percent",
+        "watch_vibration",
     ];
 
     /// points.csv's header.
@@ -307,7 +395,7 @@ impl PointsRow {
         let (leg, index, target_rpm) = point_cells(kind);
         let means = &self.means;
         let watch = &self.watch;
-        let cells: [Option<String>; 36] = [
+        let cells: [Option<String>; 47] = [
             integer(kind.sweep()),
             integer(kind.attempt()),
             leg,
@@ -348,6 +436,19 @@ impl PointsRow {
             decimals(widen(watch.power), THOUSANDTHS),
             decimals(widen(watch.sound), THOUSANDTHS),
             decimals(widen(watch.speed), THOUSANDTHS),
+            // Each part's own reading, to the room's columns' places: °C and % to 0.01.
+            decimals(means.sht45_temperature_c, HUNDREDTHS),
+            decimals(means.sht45_humidity_percent, HUNDREDTHS),
+            decimals(means.bmp280_temperature_c, HUNDREDTHS),
+            decimals(means.aht20_temperature_c, HUNDREDTHS),
+            decimals(means.aht20_humidity_percent, HUNDREDTHS),
+            // Each part's reading made the room's with its own offset, to the same places.
+            decimals(means.sht45_room_temperature_c, HUNDREDTHS),
+            decimals(means.sht45_room_humidity_percent, HUNDREDTHS),
+            decimals(means.bmp280_room_temperature_c, HUNDREDTHS),
+            decimals(means.aht20_room_temperature_c, HUNDREDTHS),
+            decimals(means.aht20_room_humidity_percent, HUNDREDTHS),
+            decimals(widen(watch.vibration), THOUSANDTHS),
         ];
         csv_row(&cells)
     }

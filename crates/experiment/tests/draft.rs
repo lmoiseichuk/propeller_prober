@@ -9,7 +9,7 @@ mod fixtures;
 
 use experiment::draft::{self, SetOutcome, DWELL_S, LINE_LONGEST, NAME_LONGEST, SETTABLE, SWEEPS};
 use experiment::strength::{Material, PLA};
-use experiment::{Direction, Kind, PointNumbers, Refusal, Setup};
+use experiment::{Direction, Kind, PointNumbers, Refusal, Setup, VibrationLimits};
 
 /// `experiment set <field>=<value>` alone on the example.
 fn set_one(field: &str, value: &str) -> Result<Setup, Refusal> {
@@ -27,31 +27,148 @@ fn takes(field: &str, value: &str) -> bool {
 
 /// A baseline's draft, made as `experiment new kind=baseline` makes it.
 fn a_baseline() -> Setup {
-    draft::new(Kind::Baseline, 10, None)
+    draft::new(Kind::Baseline, 10, VibrationLimits::default(), None)
 }
 
-/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order, then `dry_run`, `kind`
-/// and `direction`.
+/// **`SETTABLE`**: protocol.md's fields for `experiment set`, in its order -- the sweep's,
+/// `top_turn_zero` last among them, the vibration's three after the propeller's -- then
+/// `dry_run`, `kind` and `direction`.
 #[test]
 fn settable_is_protocols_fields_then_dry_run_kind_and_direction() {
-    assert_eq!(SETTABLE.len(), 22);
+    assert_eq!(SETTABLE.len(), 26);
     assert_eq!(SETTABLE[0], "start_rpm");
-    assert_eq!(SETTABLE[8], "copy_points");
-    assert_eq!(SETTABLE[19], "dry_run");
-    assert_eq!(SETTABLE[20], "kind");
-    assert_eq!(SETTABLE[21], "direction");
+    assert_eq!(SETTABLE[6], "sweeps");
+    assert_eq!(SETTABLE[7], "top_turn_zero");
+    assert_eq!(SETTABLE[9], "copy_points");
+    assert_eq!(SETTABLE[19], "density_g_cm3");
+    assert_eq!(SETTABLE[20], "watch_vibration_percent");
+    assert_eq!(SETTABLE[21], "watch_vibration_floor_g");
+    assert_eq!(SETTABLE[22], "vibration_limit_g");
+    assert_eq!(SETTABLE[23], "dry_run");
+    assert_eq!(SETTABLE[24], "kind");
+    assert_eq!(SETTABLE[25], "direction");
+}
+
+/// **The vibration's three start from the kept parameters**, as the dwell does from `dwell_s`,
+/// with or without a last setup, whatever the last setup ran with: they are the operator's
+/// defaults, which a draft changes for its own experiment alone.
+#[test]
+fn a_new_draft_takes_the_vibration_s_three_from_the_kept_parameters() {
+    let kept = VibrationLimits {
+        watch_percent: 150.0,
+        watch_floor_g: 2.5,
+        limit_g: 14.0,
+    };
+    assert_eq!(draft::new(Kind::Propeller, 10, kept, None).vibration, kept);
+    let mut last = fixtures::the_100_mm_example();
+    last.vibration = VibrationLimits {
+        watch_percent: 0.0,
+        watch_floor_g: 0.5,
+        limit_g: 16.0,
+    };
+    assert_eq!(
+        draft::new(Kind::Propeller, 10, kept, Some(&last)).vibration,
+        kept
+    );
+    assert_eq!(
+        draft::new(Kind::Baseline, 10, kept, Some(&last)).vibration,
+        kept
+    );
+}
+
+/// **The vibration's three are set for one experiment**: each a number in its range, 0 turning
+/// its rule off, shown back as the shortest text of its value; one out of range, empty or not a
+/// number refused with its range, and nothing set.
+#[test]
+fn the_vibration_s_three_are_set_within_their_ranges() {
+    let setup = match set_one("vibration_limit_g", "15.5") {
+        Ok(setup) => setup,
+        Err(refusal) => panic!("{refusal:?}"),
+    };
+    assert_eq!(setup.vibration.limit_g, 15.5);
+    assert_eq!(
+        draft::value(&setup, "vibration_limit_g"),
+        Some("15.5".to_string())
+    );
+    let mut setup = fixtures::the_100_mm_example();
+    let outcome = draft::set(
+        &mut setup,
+        &[
+            ("watch_vibration_percent", "0"),
+            ("watch_vibration_floor_g", "0.25"),
+            ("vibration_limit_g", "0"),
+        ],
+    );
+    assert_eq!(outcome, Ok(SetOutcome { copy_points: false }));
+    assert_eq!(
+        setup.vibration,
+        VibrationLimits {
+            watch_percent: 0.0,
+            watch_floor_g: 0.25,
+            limit_g: 0.0,
+        }
+    );
+    assert_eq!(
+        draft::value(&setup, "watch_vibration_percent"),
+        Some("0".to_string())
+    );
+    assert_eq!(
+        draft::value(&setup, "watch_vibration_floor_g"),
+        Some("0.25".to_string())
+    );
+    // The ends are in, a step past them out.
+    assert!(set_one("watch_vibration_percent", "1000").is_ok());
+    assert!(set_one("watch_vibration_floor_g", "16").is_ok());
+    assert!(set_one("vibration_limit_g", "16").is_ok());
+    for (field, text) in [
+        ("watch_vibration_percent", "1000.5"),
+        ("watch_vibration_percent", "-1"),
+        ("watch_vibration_floor_g", "16.5"),
+        ("vibration_limit_g", "17"),
+        ("vibration_limit_g", "-"),
+        ("vibration_limit_g", "inf"),
+        ("vibration_limit_g", "eleven"),
+    ] {
+        match set_one(field, text) {
+            Err(refusal) => {
+                assert_eq!(refusal.code, "bad_argument");
+                assert!(refusal.text.contains(field), "{}", refusal.text);
+            }
+            Ok(_) => panic!("{field}={text} taken"),
+        }
+    }
+    match set_one("vibration_limit_g", "17") {
+        Err(refusal) => assert_eq!(
+            refusal.text,
+            "vibration_limit_g takes a number from 0 to 16, not 17"
+        ),
+        Ok(_) => panic!("17 g taken"),
+    }
+    // All or none: a good field before a bad one is not kept.
+    let mut setup = fixtures::the_100_mm_example();
+    let refused = draft::set(
+        &mut setup,
+        &[
+            ("vibration_limit_g", "15"),
+            ("watch_vibration_percent", "2000"),
+        ],
+    );
+    assert!(refused.is_err());
+    assert_eq!(setup.vibration, VibrationLimits::default());
 }
 
 /// **A new draft without a last setup**: the dwell from the parameter, protocol.md's example's
-/// points with the offset left to the step, one sweep, PLA, no base, not a dry run.
+/// points with the offset left to the step, one sweep with a zero at its turn, PLA, no base, not a
+/// dry run.
 #[test]
 fn a_new_draft_without_a_last_setup_starts_from_the_defaults() {
-    let propeller = draft::new(Kind::Propeller, 12, None);
+    let propeller = draft::new(Kind::Propeller, 12, VibrationLimits::default(), None);
     assert_eq!(propeller.kind, Kind::Propeller);
     assert_eq!(propeller.name, "propeller");
     assert!(draft::is_name(&propeller.name));
     assert_eq!(propeller.dwell_s, 12);
     assert_eq!(propeller.sweeps, 1);
+    assert!(propeller.top_turn_zero);
     assert_eq!(
         propeller.points,
         PointNumbers {
@@ -72,14 +189,16 @@ fn a_new_draft_without_a_last_setup_starts_from_the_defaults() {
 
     let baseline = a_baseline();
     assert_eq!(baseline.kind, Kind::Baseline);
+    assert!(baseline.top_turn_zero);
     assert_eq!(baseline.name, "baseline");
     assert_eq!(baseline.propeller.material, "");
     assert_eq!(baseline.propeller.id, "");
 }
 
-/// **A new draft from the last setup**: its points, sweeps, base, name, propeller and dry run
-/// carried; the dwell from the parameter; its description and typed room temperature, its own,
-/// left behind.
+/// **A new draft from the last setup**: its points, sweeps, zero at the turn, base, name,
+/// propeller and dry run carried; the dwell from the parameter; its description and typed room
+/// temperature, its own, left behind. The zero at the turn goes with the sweep to a draft of the
+/// other kind too, where the check then speaks of it.
 #[test]
 fn a_new_draft_takes_the_last_setup_but_its_own_words() {
     let last = Setup {
@@ -87,29 +206,37 @@ fn a_new_draft_takes_the_last_setup_but_its_own_words() {
         room_temperature_c: Some(21.5),
         dwell_s: 20,
         sweeps: 3,
+        top_turn_zero: false,
         base: Some("2026-12-06_1510_motor".to_string()),
         points_from: Some("2026-12-06_1510_motor".to_string()),
         dry_run: true,
         ..fixtures::the_100_mm_example()
     };
-    let next = draft::new(Kind::Propeller, 15, Some(&last));
+    let next = draft::new(Kind::Propeller, 15, VibrationLimits::default(), Some(&last));
     assert_eq!(next.dwell_s, 15);
     assert_eq!(next.description, "");
     assert_eq!(next.room_temperature_c, None);
     assert_eq!(next.points, last.points);
     assert_eq!(next.sweeps, 3);
+    assert!(!next.top_turn_zero);
     assert_eq!(next.base, last.base);
     assert_eq!(next.points_from, last.points_from);
     assert!(next.dry_run);
     assert_eq!(next.name, "p08a");
     assert_eq!(next.propeller, last.propeller);
+    assert!(!draft::new(Kind::Baseline, 15, VibrationLimits::default(), Some(&last)).top_turn_zero);
 }
 
 /// **A baseline has no propeller**: a baseline drafted after a propeller keeps the points but
 /// not the propeller nor its name; a propeller after a baseline starts from PLA.
 #[test]
 fn a_draft_of_the_other_kind_starts_its_name_and_propeller_afresh() {
-    let after_a_propeller = draft::new(Kind::Baseline, 10, Some(&fixtures::the_100_mm_example()));
+    let after_a_propeller = draft::new(
+        Kind::Baseline,
+        10,
+        VibrationLimits::default(),
+        Some(&fixtures::the_100_mm_example()),
+    );
     assert_eq!(after_a_propeller.kind, Kind::Baseline);
     assert_eq!(after_a_propeller.name, "baseline");
     assert_eq!(after_a_propeller.propeller, a_baseline().propeller);
@@ -118,7 +245,12 @@ fn a_draft_of_the_other_kind_starts_its_name_and_propeller_afresh() {
         fixtures::the_100_mm_example().points
     );
 
-    let after_a_baseline = draft::new(Kind::Propeller, 10, Some(&a_baseline()));
+    let after_a_baseline = draft::new(
+        Kind::Propeller,
+        10,
+        VibrationLimits::default(),
+        Some(&a_baseline()),
+    );
     assert_eq!(after_a_baseline.kind, Kind::Propeller);
     assert_eq!(after_a_baseline.name, "propeller");
     assert_eq!(after_a_baseline.propeller.material, "PLA");
@@ -130,7 +262,7 @@ fn a_draft_of_the_other_kind_starts_its_name_and_propeller_afresh() {
 /// again changes nothing; and only the two words are taken.
 #[test]
 fn kind_switches_the_draft_between_a_propeller_and_the_motor_alone() {
-    let mut draft = draft::new(Kind::Propeller, 10, None);
+    let mut draft = draft::new(Kind::Propeller, 10, VibrationLimits::default(), None);
     assert_eq!(draft.name, "propeller");
     draft::set(&mut draft, &[("diameter_mm", "100"), ("blades", "3")]).unwrap();
     draft::set(&mut draft, &[("kind", "baseline")]).unwrap();
@@ -173,7 +305,7 @@ fn kind_switches_the_draft_between_a_propeller_and_the_motor_alone() {
 #[test]
 fn direction_is_normal_or_reversed() {
     assert_eq!(
-        draft::new(Kind::Propeller, 10, None).direction,
+        draft::new(Kind::Propeller, 10, VibrationLimits::default(), None).direction,
         Direction::Normal
     );
     let reversed = set_one("direction", "reversed").unwrap();
@@ -182,7 +314,13 @@ fn direction_is_normal_or_reversed() {
     draft::set(&mut baseline, &[("direction", "reversed")]).unwrap();
     assert_eq!(baseline.direction, Direction::Reversed);
     assert_eq!(
-        draft::new(Kind::Propeller, 10, Some(&reversed)).direction,
+        draft::new(
+            Kind::Propeller,
+            10,
+            VibrationLimits::default(),
+            Some(&reversed)
+        )
+        .direction,
         Direction::Reversed
     );
     for word in ["", "Reversed", "clockwise", "-"] {
@@ -395,6 +533,39 @@ fn a_propeller_field_is_refused_in_a_baseline_but_may_be_cleared() {
     assert!(draft::set(&mut baseline, &[("top_rpm", "20000")]).is_ok());
 }
 
+/// **`top_turn_zero` is yes or no**, shown as it is set: a zero at the top's turn, or the motor
+/// running on into the down leg. A baseline takes either, as its motor turns all the same.
+#[test]
+fn top_turn_zero_is_yes_or_no() {
+    let without = set_one("top_turn_zero", "no").unwrap();
+    assert!(!without.top_turn_zero);
+    assert_eq!(
+        draft::value(&without, "top_turn_zero"),
+        Some("no".to_string())
+    );
+    let with = set_one("top_turn_zero", "yes").unwrap();
+    assert!(with.top_turn_zero);
+    assert_eq!(
+        draft::value(&with, "top_turn_zero"),
+        Some("yes".to_string())
+    );
+    for typed in ["true", "1", "off", "", "-"] {
+        match set_one("top_turn_zero", typed) {
+            Err(refusal) => {
+                assert_eq!(refusal.code, "bad_argument");
+                assert_eq!(
+                    refusal.text,
+                    format!("top_turn_zero takes yes or no, not {typed}")
+                );
+            }
+            Ok(_) => panic!("{typed} taken"),
+        }
+    }
+    let mut baseline = a_baseline();
+    assert!(draft::set(&mut baseline, &[("top_turn_zero", "no")]).is_ok());
+    assert!(!baseline.top_turn_zero);
+}
+
 /// **`dry_run` is yes or no**: a rehearsal in which the motor never turns, or a real run.
 #[test]
 fn dry_run_is_yes_or_no() {
@@ -517,6 +688,7 @@ fn show_lists_kind_every_field_and_points_from() {
         "item draft down_offset_rpm=500",
         "item draft dwell_s=10",
         "item draft sweeps=1",
+        "item draft top_turn_zero=yes",
         "item draft base=-",
         "item draft name=p08a",
         "item draft room_temperature_c=-",
@@ -528,6 +700,9 @@ fn show_lists_kind_every_field_and_points_from() {
         "item draft material=PLA",
         "item draft layer_strength_mpa=-",
         "item draft density_g_cm3=-",
+        "item draft watch_vibration_percent=100",
+        "item draft watch_vibration_floor_g=1",
+        "item draft vibration_limit_g=11",
         "item draft dry_run=no",
         "item draft direction=normal",
         "item draft points_from=-",
@@ -550,7 +725,11 @@ fn every_value_shown_is_taken_back_unchanged() {
             ("layer_strength_mpa", "20"),
             ("density_g_cm3", "1.27"),
             ("dry_run", "yes"),
+            ("top_turn_zero", "no"),
             ("description", "a description with spaces, and commas"),
+            ("watch_vibration_percent", "137.5"),
+            ("watch_vibration_floor_g", "0.3"),
+            ("vibration_limit_g", "15.25"),
         ],
     )
     .unwrap();
@@ -615,13 +794,16 @@ fn draft_keeps_its_signatures() {
     use experiment::draft::{self, SetOutcome};
     use experiment::strength::Material;
     use experiment::{Kind, PointNumbers, Propeller, Refusal, Setup};
-    let _: [&str; 22] = draft::SETTABLE;
+    let _: [&str; 26] = draft::SETTABLE;
     let _: std::ops::RangeInclusive<u32> = draft::DWELL_S;
     let _: std::ops::RangeInclusive<u32> = draft::SWEEPS;
     let _: usize = draft::NAME_LONGEST;
     let _: usize = draft::LINE_LONGEST;
     let _: &str = draft::DRY_RUN_MARK;
-    let _: for<'a> fn(Kind, u32, Option<&'a Setup>) -> Setup = draft::new;
+    let _: std::ops::RangeInclusive<f32> = draft::VIBRATION_PERCENT;
+    let _: std::ops::RangeInclusive<f32> = draft::VIBRATION_FLOOR_G;
+    let _: std::ops::RangeInclusive<f32> = draft::VIBRATION_LIMIT_G;
+    let _: for<'a> fn(Kind, u32, VibrationLimits, Option<&'a Setup>) -> Setup = draft::new;
     let _: for<'a, 'b, 'c, 'd> fn(
         &'a mut Setup,
         &'b [(&'c str, &'d str)],

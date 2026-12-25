@@ -61,26 +61,28 @@ pub fn fetch(bus: &mut Bus) -> Result<Fetched, EspError> {
 }
 
 /// The self-test: its serial number reads with good checksums, then a
-/// measurement does. `None` when all is well.
-pub fn probe(bus: &mut Bus) -> Option<String> {
+/// measurement does. The problem, `None` when all is well, and the
+/// measurement, its temperature in °C and its relative humidity in %, when it
+/// read one: the SHT45's own, before any offset.
+pub fn probe(bus: &mut Bus) -> (Option<String>, Option<(f32, f32)>) {
     if let Err(error) = bus.write(ADDRESS, &[READ_SERIAL]) {
-        return Some(format!("not answering at 0x44: {error}"));
+        return (Some(format!("not answering at 0x44: {error}")), None);
     }
     std::thread::sleep(Duration::from_millis(2));
     let mut serial = [0u8; 6];
     if let Err(error) = bus.read(ADDRESS, &mut serial) {
-        return Some(format!("serial number unread: {error}"));
+        return (Some(format!("serial number unread: {error}")), None);
     }
     if crc8(&serial[0..2]) != serial[2] || crc8(&serial[3..5]) != serial[5] {
-        return Some("serial number fails its checksum".to_string());
+        return (Some("serial number fails its checksum".to_string()), None);
     }
     if let Err(error) = start(bus) {
-        return Some(format!("measurement not started: {error}"));
+        return (Some(format!("measurement not started: {error}")), None);
     }
     std::thread::sleep(MEASURE_TIME);
     match fetch(bus) {
-        Ok(Fetched::Air { .. }) => None,
-        Ok(Fetched::BadChecksum) => Some("measurement fails its checksum".to_string()),
-        Err(error) => Some(format!("measurement unread: {error}")),
+        Ok(Fetched::Air { temperature_c, humidity_percent }) => (None, Some((temperature_c, humidity_percent))),
+        Ok(Fetched::BadChecksum) => (Some("measurement fails its checksum".to_string()), None),
+        Err(error) => (Some(format!("measurement unread: {error}")), None),
     }
 }

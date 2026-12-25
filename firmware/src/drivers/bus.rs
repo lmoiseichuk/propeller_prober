@@ -1,13 +1,21 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
-//! **The board's I2C buses**, on ESP-IDF's I2C master driver. One [`Bus`]
-//! type serves both, each with its own [`Wiring`]:
+//! **The board's I2C buses.** Each has its own [`Wiring`]:
 //!
 //! - **the internal bus** ([`INTERNAL`]): the P4's controller 0 on GPIO7
-//!   (SDA) and GPIO8 (SCL) at 100 kHz, with the INA226, the AHT20 and
+//!   (SDA) and GPIO8 (SCL), pinmap.rs's `INTERNAL_I2C_DATA` and
+//!   `INTERNAL_I2C_CLOCK`, at 100 kHz, with the INA226, the AHT20 and
 //!   BMP280 module and the SHT45 (doc/pinmap.md, "The AHT20, the BMP280 and
-//!   the SHT45"); the board's own 2.2 kΩ pull the lines up;
-//! - **the tower's bus**, whose wiring is in tower_bus.rs.
+//!   the SHT45"); the board's own 2.2 kΩ pull the lines up. It is this file's
+//!   [`Bus`], on ESP-IDF's I2C master driver;
+//! - **the tower's bus**, whose wiring is in tower_bus.rs: its own transfers
+//!   at the controller's registers, one interrupt and one task notification
+//!   each, as the master driver's time between two transfers is the likely
+//!   cause of the vibration samples firmware 0.7.0 lost (tower_bus.rs says
+//!   why).
+//!
+//! Both are made the same way, on their owner's thread ([`spawn_owner`],
+//! [`MadeOnItsThread`]), and clocked free the same way at their start.
 //!
 //! ## The master driver, not the legacy one
 //!
@@ -16,10 +24,14 @@
 //! driver (driver/i2c_master.h) is not linked as well, and stops the board
 //! if it is ("CONFLICT! driver_ng is not allowed to be used with this old
 //! driver"). Only an option that ESP-IDF calls unsupported skips that check.
-//! The tower's bus needs the master driver (tower_bus.rs says why), so both
-//! buses are on it, and the legacy driver is not linked at all: Cargo.toml
-//! compiles esp-idf-hal so that its unused i2c module, the legacy driver's
-//! wrapper, stays out of the link too.
+//! The internal bus is on the master driver, and the legacy driver is not
+//! linked at all: Cargo.toml compiles esp-idf-hal so that its unused i2c
+//! module, the legacy driver's wrapper, stays out of the link too. The
+//! tower's bus, components/tower_i2c, uses neither driver, only ESP-IDF's
+//! HAL: the master driver's time between two transfers is likely more than
+//! the vibration sensor's polls can spare on two cores, and the legacy
+//! driver's, a segment at a time with an interrupt between two, was longer
+//! still (tower_bus.rs).
 //!
 //! esp-idf-hal 0.47's `I2cDriver` wraps only the legacy driver, so this file
 //! calls the master driver through esp-idf-sys's raw bindings, the
@@ -28,7 +40,7 @@
 //! SAFETY note saying why it is sound. The driver hands out a handle for the
 //! bus and one for each part's address; [`Bus`] keeps them.
 //!
-//! ## Made on its owner's thread, pinned to one core
+//! ## Made on its owner's thread, pinned to its core
 //!
 //! The driver's interrupt is allocated on the core that makes the bus, and
 //! its handler announces the end of a read *before* it copies the bytes from
@@ -36,45 +48,62 @@
 //! run until the handler has returned, so it always finds its bytes in
 //! place; a thread on the other core could look too early, at a buffer the
 //! bytes have not reached yet. So each bus is made on the thread that uses
-//! it, pinned to one core ([`spawn_owner`]). Rust then keeps it
-//! there: its handles are raw pointers, which may not cross threads, so a
-//! `Bus` is not `Send` and the compiler refuses to move it to another thread.
+//! it, pinned to its core ([`spawn_owner`]): both buses' owners are on core
+//! 1, the measurement's (crate::cores). Rust then keeps the bus there: its
+//! handles are raw pointers, which may not cross threads, so a `Bus` is not
+//! `Send` and the compiler refuses to move it to another thread. The tower's
+//! bus is made the same way, for its own reason: its interrupt wakes the
+//! thread that waits for the transfer, best on that thread's own core, with
+//! no call across the cores (tower_bus.rs).
 //!
 //! ## What a failure answers
 //!
-//! Every transfer answers an [`EspError`] when it fails, on both buses. The
-//! master driver gives `ESP_ERR_INVALID_STATE` for every failed transfer,
-//! whatever its cause: no acknowledge from the part (to its address or to a
-//! byte), a clock held low past the stretch limit, a line held low (a lost
-//! arbitration), or no end within the transfer's time. After a failure it
-//! resets the controller's state machine itself, and before the next
-//! transfer it also clocks the bus free when the last one timed out or the
-//! bus is still busy. It prints its own line on the console when the
-//! controller reports a timeout (`E (...) i2c.master: I2C transaction
-//! timeout detected`), never for a missing acknowledge, so a part that is
-//! not wired yet stays quiet.
+//! Every transfer answers an [`EspError`] when it fails, the same errors on
+//! both buses. The master driver gives `ESP_ERR_INVALID_STATE` for every
+//! failed transfer, whatever its cause: no acknowledge from the part (to its
+//! address or to a byte), a clock held low past the stretch limit, a line
+//! held low (a lost arbitration), or no end within the transfer's time; the
+//! tower's own transfers answer as it does (components/tower_i2c). After a
+//! failure each resets the controller's state machine itself, and before the
+//! next transfer it also clocks the bus free when the last one timed out or
+//! the bus is still busy. Only the master driver prints a line of its own on
+//! the console -- the internal bus's, and the tower's in the comparison image
+//! (tower_bus.rs) -- when the controller reports a timeout (`E (...)
+//! i2c.master: I2C transaction timeout detected`), never for a missing
+//! acknowledge, so a part that is not wired yet stays quiet; the tower's own
+//! transfers print nothing, and its thread's `i2c` warning says what failed.
 
 use core::ffi::CStr;
 use core::ptr;
 use std::time::Duration;
 
 use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, esp, EspError};
 
 use crate::channels;
+use crate::pinmap;
+use crate::placement::{self, Stack};
 
 /// **Where a bus is wired, and how fast and how patiently it runs**:
 /// everything that differs between the board's two buses.
 pub struct Wiring {
-    /// The P4's I2C controller, 0 or 1.
+    /// The P4's I2C controller, 0 or 1. **Every bus on the master driver
+    /// names its own**, never -1, ESP-IDF's "any free controller": controller
+    /// 1 is the tower's, which components/tower_i2c takes at its registers
+    /// without telling ESP-IDF's driver, so that driver would take it too.
     pub port: sys::i2c_port_num_t,
-    /// The data line's pin, by number.
+    /// The data line's pin, by number: pinmap.rs's, as ESP-IDF numbers it,
+    /// -1 for a `None`, which the bus's owner refuses before the bus is
+    /// made ([`Wiring::claim`]).
     pub sda_gpio: i32,
-    /// The clock line's pin, by number.
+    /// The clock line's pin, by number, as the data line's.
     pub scl_gpio: i32,
+    /// The two pins as pinmap.rs has them, each with its constant's name, for
+    /// [`Wiring::claim`]'s refusal of a `None`.
+    pub sda: (Option<u8>, &'static str),
+    pub scl: (Option<u8>, &'static str),
     /// The clock's frequency.
     pub frequency_hz: u32,
     /// How long a part may hold SCL low, stretching the clock, before the
@@ -86,14 +115,17 @@ pub struct Wiring {
     pub transfer_ms: i32,
 }
 
-/// **The internal bus**: controller 0, SDA on GPIO7, SCL on GPIO8
-/// (pinmap.md, "The P4's pins"). A `static`, which lives for the whole
-/// program, so that a reference to it is a `&'static Wiring`, as [`Bus`]
-/// keeps one.
+/// **The internal bus**: controller 0, SDA and SCL on pinmap.rs's
+/// `INTERNAL_I2C_DATA` and `INTERNAL_I2C_CLOCK`, GPIO7 and GPIO8 (pinmap.md,
+/// "The P4's pins"). A `static`, which lives for the whole program, so that
+/// a reference to it is a `&'static Wiring`, as [`Bus`] keeps one; its
+/// pins' numbers are worked out while compiling, by a `const fn`.
 pub static INTERNAL: Wiring = Wiring {
     port: 0,
-    sda_gpio: 7,
-    scl_gpio: 8,
+    sda_gpio: pinmap::gpio_number(pinmap::INTERNAL_I2C_DATA),
+    scl_gpio: pinmap::gpio_number(pinmap::INTERNAL_I2C_CLOCK),
+    sda: (pinmap::INTERNAL_I2C_DATA, "INTERNAL_I2C_DATA"),
+    scl: (pinmap::INTERNAL_I2C_CLOCK, "INTERNAL_I2C_CLOCK"),
     // This bus stays at 100 kHz, for its capacitance (pinmap.md, "The
     // AHT20, the BMP280 and the SHT45").
     frequency_hz: 100_000,
@@ -117,35 +149,34 @@ const PROBE_MS: i32 = 10;
 /// shorter than 175 ns on SDA or SCL are ignored. ESP-IDF's usual value, the
 /// legacy driver's too; on the tower's bus it ignores the shortest of the
 /// steps the phase leads' switching puts on the lines (pinmap.md, "The
-/// QMI8658C").
-const GLITCH_FILTER_CYCLES: u8 = 7;
+/// QMI8658C"). `pub(super)`: tower_bus.rs sets the same on its bus.
+pub(super) const GLITCH_FILTER_CYCLES: u8 = 7;
 
 impl Wiring {
-    /// **Take esp-idf-hal's controller and pins for this bus.** Owning them
-    /// is the proof that nothing else in the firmware drives them, since
-    /// `Peripherals::take` hands each out once; the master driver then takes
-    /// the pins by number, so the objects are let go of here, and no one can
-    /// take them again. An error when they are not the ones this wiring
-    /// names: the numbers here and the pins main.rs names must agree.
-    pub fn claim<Controller: I2c>(
-        &self,
-        controller: Controller,
-        sda: impl InputPin + OutputPin,
-        scl: impl InputPin + OutputPin,
-    ) -> Result<(), EspError> {
+    /// **Take esp-idf-hal's controller for this bus, and check its pins.**
+    /// Owning the controller is the proof that nothing else in the firmware
+    /// drives it, since `Peripherals::take` hands each out once; the master
+    /// driver then takes it by number, so the object is let go of here, and
+    /// no one can take it again. The pins are pinmap.rs's, this bus's alone
+    /// (pinmap.rs, "Pins made from their numbers"). Why not, in words: a pin
+    /// None in pinmap.rs, or a controller that is not the one this wiring
+    /// names.
+    pub fn claim<Controller: I2c>(&self, controller: Controller) -> Result<(), String> {
         // esp-idf-hal names the controller in the legacy driver's type, an
         // unsigned number; the master driver's is signed (-1 there means
         // "any"). Both are 0 or 1 here, so `as` converts it unchanged.
         let port = Controller::port() as sys::i2c_port_num_t;
-        // `i32::from` widens the pin's u8 without any loss.
-        let sda_gpio = i32::from(sda.pin());
-        let scl_gpio = i32::from(scl.pin());
-        // `drop` consumes the three: owning them was the point, not using them.
-        drop((controller, sda, scl));
-        let matching = port == self.port && sda_gpio == self.sda_gpio && scl_gpio == self.scl_gpio;
-        match matching {
+        // `drop` consumes it: owning it was the point, not using it.
+        drop(controller);
+        // A guard clause for each pin: the bus cannot run without either.
+        for (pin, name) in [self.sda, self.scl] {
+            if let Err(unwired) = pinmap::required(pin, name) {
+                return Err(unwired.to_string());
+            }
+        }
+        match port == self.port {
             true => Ok(()),
-            false => Err(EspError::from_infallible::<{ sys::ESP_ERR_INVALID_ARG }>()),
+            false => Err(EspError::from_infallible::<{ sys::ESP_ERR_INVALID_ARG }>().to_string()),
         }
     }
 }
@@ -348,6 +379,12 @@ pub struct Owner {
     pub priority: u8,
     /// Its stack, in bytes.
     pub stack_bytes: usize,
+    /// Its stack's memory (crate::placement, "Threads on PSRAM stacks"):
+    /// PSRAM only off the real-time path. The driver's interrupt copies a
+    /// read's bytes into the reader's buffer, on its stack, with the CPU,
+    /// never a DMA, and that interrupt is not an IRAM one: it never runs
+    /// while the cache is off.
+    pub stack: Stack,
 }
 
 /// How long the starting thread waits for the owner's word on its bus:
@@ -355,30 +392,45 @@ pub struct Owner {
 /// millisecond.
 const START_WAIT: Duration = Duration::from_secs(1);
 
+/// **A bus its owner thread makes** ([`spawn_owner`]): the internal bus's
+/// [`Bus`], or the tower's (tower_bus.rs). A trait names what several types
+/// can each do in their own way: here, be made on a wiring, which
+/// [`spawn_owner`] calls on the new thread for whichever type its `run`
+/// takes. `Sized`, which every plain struct is, lets `make` answer the type
+/// itself.
+pub trait MadeOnItsThread: Sized {
+    /// Clock the bus free and start its controller, on the calling thread's
+    /// core: the bus's error when it did not start.
+    fn make(wiring: &'static Wiring) -> Result<Self, EspError>;
+}
+
+impl MadeOnItsThread for Bus {
+    fn make(wiring: &'static Wiring) -> Result<Bus, EspError> {
+        Bus::new(wiring)
+    }
+}
+
 /// **Start a bus's owner thread**: pinned to its core, it makes the bus
-/// there (see "Made on its owner's thread, pinned to one core" above), says
+/// there (see "Made on its owner's thread, pinned to its core" above), says
 /// whether that worked, then hands the bus to `run`, which keeps it for
 /// good. Answers once the thread has said: the bus's error when it did not
 /// start.
 ///
 /// `run` is a closure, a function together with the values it captured.
-/// The bounds say what it must be: `FnOnce(Bus)`, called once, with the bus;
+/// The bounds say what it must be: `FnOnce(Made)`, called once, with the bus;
 /// `Send`, so that what it captured may move to the new thread; `'static`,
-/// borrowing nothing that could end before the thread does.
-pub fn spawn_owner<Run>(wiring: &'static Wiring, owner: &Owner, run: Run) -> Result<(), EspError>
+/// borrowing nothing that could end before the thread does. `Made` is the
+/// bus's type, [`Bus`] or the tower's, which the compiler reads from what
+/// `run` takes; it is made on the new thread, so it need not be `Send`.
+pub fn spawn_owner<Made, Run>(wiring: &'static Wiring, owner: &Owner, run: Run) -> Result<(), EspError>
 where
-    Run: FnOnce(Bus) + Send + 'static,
+    Made: MadeOnItsThread,
+    Run: FnOnce(Made) + Send + 'static,
 {
     // The thread's word on its bus: a channel with room for that one
     // message, so that the thread never waits to send it.
     let (started, answer) = channels::sync_channel::<Result<(), EspError>>(1);
-    let configuration = ThreadSpawnConfiguration {
-        name: Some(owner.name),
-        stack_size: owner.stack_bytes,
-        priority: owner.priority,
-        pin_to_core: Some(owner.core),
-        ..Default::default()
-    };
+    let configuration = placement::thread_configuration(owner.name, owner.stack_bytes, owner.priority, owner.core, owner.stack);
     configuration.set()?;
     // The stack size given to std as well: std passes its own to pthread,
     // which would override the configuration's.
@@ -386,7 +438,7 @@ where
         .name(owner.name.to_string_lossy().into_owned())
         .stack_size(owner.stack_bytes)
         .spawn(move || {
-            let bus = match Bus::new(wiring) {
+            let bus = match Made::make(wiring) {
                 Ok(bus) => bus,
                 Err(error) => {
                     // Nobody but the starting thread listens, and it may
@@ -418,7 +470,7 @@ where
 /// finish any byte it was sending, and the STOP ends its transaction
 /// (protocol.md, the `i2c` warning). Done with the pins as plain open-drain
 /// GPIO, before the controller takes them.
-fn clear(wiring: &Wiring) {
+pub(super) fn clear(wiring: &Wiring) {
     let (sda, scl) = (wiring.sda_gpio, wiring.scl_gpio);
     // SAFETY: plain GPIO register calls on two pins nothing else uses yet.
     unsafe {

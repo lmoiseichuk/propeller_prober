@@ -2,8 +2,9 @@
 //!
 //! The BMP280 of the AHT20 and BMP280 module, under the display's stand: the
 //! room's pressure (doc/pinmap.md, "The AHT20, the BMP280 and the SHT45").
-//! Its own temperature serves only its compensation; the room's temperature
-//! is the SHT45's.
+//! Its own temperature, its die's among the electronics, serves its
+//! compensation and is shown by `sensor` beside the others; the room's
+//! temperature is the SHT45's.
 //!
 //! **It answers at 0x76 or 0x77**, as the module's strap on its SDO pin
 //! sets: to ground 0x76, to its supply 0x77 (the BMP280 datasheet, 5.2). The
@@ -48,6 +49,14 @@ pub struct Bmp280 {
     t2: f64,
     t3: f64,
     p: [f64; 9],
+}
+
+/// **One measurement**: the pressure, and the BMP280's own temperature, which
+/// its compensation works out first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measured {
+    pub pressure_pa: f32,
+    pub temperature_c: f32,
 }
 
 /// What starting it found.
@@ -108,9 +117,8 @@ impl Bmp280 {
         self.address
     }
 
-    /// The latest measurement: the pressure in Pa, or `None` while it has none
-    /// yet.
-    pub fn read(&self, bus: &mut Bus) -> Result<Option<f32>, EspError> {
+    /// The latest measurement, or `None` while it has none yet.
+    pub fn read(&self, bus: &mut Bus) -> Result<Option<Measured>, EspError> {
         let mut data = [0u8; 6];
         bus.write_read(self.address, &[DATA], &mut data)?;
         // Each value is 20 bits: a most significant byte, a byte, and four
@@ -124,36 +132,45 @@ impl Bmp280 {
     }
 
     /// The self-test: what answers at its address is a BMP280, it still
-    /// measures as set, and its pressure is one a room can have. `None` when
-    /// all is well; each problem names the address.
-    pub fn probe(&self, bus: &mut Bus) -> Option<String> {
+    /// measures as set, and its pressure is one a room can have. The problem,
+    /// `None` when all is well, each naming the address; and the measurement
+    /// it read, when it read one.
+    pub fn probe(&self, bus: &mut Bus) -> (Option<String>, Option<Measured>) {
         let address = self.address;
         match bus.register8(address, CHIP_ID) {
             Ok(BMP280_CHIP) => {}
-            Ok(other) => return Some(format!("chip id 0x{other:02X} at 0x{address:02X}, not a BMP280's 0x58")),
-            Err(error) => return Some(format!("not answering at 0x{address:02X}: {error}")),
+            Ok(other) => return (Some(format!("chip id 0x{other:02X} at 0x{address:02X}, not a BMP280's 0x58")), None),
+            Err(error) => return (Some(format!("not answering at 0x{address:02X}: {error}")), None),
         }
         match bus.register8(address, CONTROL_MEASUREMENT) {
             Ok(MEASUREMENT) => {}
             Ok(other) => {
-                return Some(format!("control 0x{other:02X} at 0x{address:02X}, not the board's 0x{MEASUREMENT:02X}: it was reset"))
+                return (
+                    Some(format!("control 0x{other:02X} at 0x{address:02X}, not the board's 0x{MEASUREMENT:02X}: it was reset")),
+                    None,
+                )
             }
-            Err(error) => return Some(format!("control unread at 0x{address:02X}: {error}")),
+            Err(error) => return (Some(format!("control unread at 0x{address:02X}: {error}")), None),
         }
         match self.read(bus) {
-            Ok(Some(pressure)) if (30_000.0..=110_000.0).contains(&pressure) => None,
-            Ok(Some(pressure)) => Some(format!("pressure {pressure:.0} Pa at 0x{address:02X}, outside 30-110 kPa")),
-            Ok(None) => Some(format!("no measurement yet at 0x{address:02X}")),
-            Err(error) => Some(format!("data unread at 0x{address:02X}: {error}")),
+            Ok(Some(measured)) if (30_000.0..=110_000.0).contains(&measured.pressure_pa) => (None, Some(measured)),
+            Ok(Some(measured)) => (
+                Some(format!("pressure {:.0} Pa at 0x{address:02X}, outside 30-110 kPa", measured.pressure_pa)),
+                Some(measured),
+            ),
+            Ok(None) => (Some(format!("no measurement yet at 0x{address:02X}")), None),
+            Err(error) => (Some(format!("data unread at 0x{address:02X}: {error}")), None),
         }
     }
 
     /// The datasheet's compensation in floating point (its section 8.1), the
-    /// temperature first, as the pressure's needs its `t_fine`.
-    fn compensate(&self, pressure_raw: f64, temperature_raw: f64) -> Option<f32> {
+    /// temperature first, as the pressure's needs its `t_fine`: the
+    /// temperature is `t_fine` ÷ 5120 °C.
+    fn compensate(&self, pressure_raw: f64, temperature_raw: f64) -> Option<Measured> {
         let first = (temperature_raw / 16384.0 - self.t1 / 1024.0) * self.t2;
         let second = (temperature_raw / 131072.0 - self.t1 / 8192.0).powi(2) * self.t3;
         let t_fine = first + second;
+        let temperature_c = (t_fine / 5120.0) as f32;
 
         let p = &self.p;
         let mut var1 = t_fine / 2.0 - 64000.0;
@@ -171,6 +188,6 @@ impl Bmp280 {
         var1 = p[8] * pressure * pressure / 2147483648.0;
         var2 = pressure * p[7] / 32768.0;
         pressure += (var1 + var2 + p[6]) / 16.0;
-        Some(pressure as f32)
+        Some(Measured { pressure_pa: pressure as f32, temperature_c })
     }
 }

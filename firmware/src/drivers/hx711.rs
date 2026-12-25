@@ -1,8 +1,9 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! The HX711 reading the TAL221 load cell on channel A at a gain of 128, its
-//! RATE pin low for 10 samples a second: DT on GPIO20, SCK on GPIO21
-//! (doc/pinmap.md, "The HX711 and the load cell").
+//! RATE pin low for 10 samples a second: DT on GPIO20, SCK on GPIO21,
+//! pinmap.rs's `HX711_DATA` and `HX711_CLOCK` (doc/pinmap.md, "The HX711 and
+//! the load cell"), which the cell's thread makes ([`crate::cell`]).
 //!
 //! ## Its two wires (the Avia datasheet)
 //!
@@ -13,11 +14,13 @@
 //!   0.1 µs after a rising edge; **a 25th** selects channel A at a gain of 128
 //!   for the next conversion and sends DT high again. (26 or 27 would select
 //!   the others: never more than 25 here.)
-//! - **SCK high for more than 60 µs powers it down**, and low again resets it
-//!   to channel A at 128. [`Hx711::reset`] does it on purpose; a clock's high
-//!   phase must never come near it, so each runs with this core's interrupts
-//!   off, about 1.5 µs ([`Hx711::read`]). The low phases have no limit, and
-//!   run with interrupts on.
+//! - **SCK high for more than 60 µs powers it down** (the datasheet asks for
+//!   the high phase to stay under 50 µs), and low again resets it to channel
+//!   A at 128. [`Hx711::reset`] does it on purpose; a clock's high phase must
+//!   never come near it, so each runs in a critical section, this core's
+//!   interrupts off, about 1.5 µs once its code is in the cache
+//!   ([`CLOCK_HIGH`] says what a read's first pulse may take). The low
+//!   phases have no limit, and run with interrupts on.
 //! - After power-up or a reset its results settle in 400 ms (RATE low).
 //!
 //! A result is 24 bits of two's complement, saturating at 0x800000 and
@@ -29,6 +32,8 @@ use std::time::Duration;
 use esp_idf_svc::hal::gpio::{Input, InputPin, Output, OutputPin, PinDriver, Pull};
 use esp_idf_svc::hal::interrupt::IsrCriticalSection;
 use esp_idf_svc::sys::{self, EspError};
+
+use crate::pinmap;
 
 /// The lowest and highest results: a reading at either is a bound.
 pub const RAIL_LOW: i32 = -0x80_0000;
@@ -46,8 +51,27 @@ pub const NOMINAL_INTERVAL_US: i64 = 100_000;
 const RATE_LOWEST_HZ: f32 = 8.0;
 const RATE_HIGHEST_HZ: f32 = 12.5;
 
-/// **The critical section around each clock's high phase.** On the P4, run
-/// on one core, it turns the interrupts off (components/single_core). esp-idf-hal's
+/// **The critical section around each clock's high phase**, esp-idf-hal's
+/// `IsrCriticalSection`: on the P4's two cores, FreeRTOS's dual-core one
+/// (`xPortEnterCriticalTimeout` and `vPortExitCriticalMultiCore`), which
+/// turns this core's interrupts off and takes a spinlock, a `portMUX_TYPE`,
+/// of its own. Nothing else takes this one, so the other core never waits on
+/// it and entering it never waits either. Nor can the other core stall this
+/// one inside it: a flash write there holds this core through ESP-IDF's IPC
+/// task, which an interrupt starts, and this core's interrupts wait for the
+/// section's end.
+///
+/// **The high phase is about 1.5 µs once its code is in the cache.** That
+/// code runs from flash: [`Hx711::clock_pulse`], and the pins' writes and
+/// read, which esp-idf-hal makes through ESP-IDF's `gpio_set_level` and
+/// `gpio_get_level` (`CONFIG_GPIO_CTRL_FUNC_IN_IRAM` is off). A read comes
+/// every 100 ms, so its first pulse may find a line of that code gone from
+/// the cache and wait inside the section for it to be fetched from flash, a
+/// few microseconds each, and longer while core 0's work shares the same
+/// cache and flash. A few such fetches still stay far inside the
+/// datasheet's 50 µs, but how long that first pulse takes is not measured on
+/// the board: the cell's lost results and `hx711_late` in the Wi-Fi soak and
+/// the dry run are what would show a pulse that came near it. esp-idf-hal's
 /// `task::CriticalSection` would not do: that is a mutex, which an interrupt
 /// ignores.
 static CLOCK_HIGH: IsrCriticalSection = IsrCriticalSection::new();
@@ -165,11 +189,13 @@ pub fn probe(health: &Health, now_us: i64) -> Option<String> {
             None => Some("its thread is not running".to_string()),
         };
     };
+    // The pins' rows from pinmap.rs, `row 20` and `row 21`.
+    let rows = format!("DT on {}, SCK on {}", pinmap::row_words(pinmap::HX711_DATA), pinmap::row_words(pinmap::HX711_CLOCK));
     match health.last_ready_us {
         Some(last) if now_us - last <= 300_000 => {}
-        Some(last) => return Some(format!("no result for {} ms: DT on row 20, SCK on row 21, or the module's 3V3", (now_us - last) / 1000)),
+        Some(last) => return Some(format!("no result for {} ms: {rows}, or the module's 3V3", (now_us - last) / 1000)),
         None if now_us - started <= SETTLING_US + 300_000 => return Some("settling after its reset: probe again in a second".to_string()),
-        None => return Some("no result since boot: DT on row 20, SCK on row 21, or the module's 3V3".to_string()),
+        None => return Some(format!("no result since boot: {rows}, or the module's 3V3")),
     }
     if let Some(raw) = health.raw {
         if raw == RAIL_LOW || raw == RAIL_HIGH {

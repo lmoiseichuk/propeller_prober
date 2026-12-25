@@ -22,6 +22,11 @@
 //! **The supply reads 9 V throughout**, the run's voltage, unless a test turns the switches: a dry
 //! run's ESC is never given a throttle, so the guard on the voltage judges it all through.
 //!
+//! **No cell, no microphone's blocks and no vibration's**, unless a test asks for the stand's
+//! noise ([`Board::noisy`]): then a calibrated cell reads a still propeller with the noise of the
+//! stand's own dry run, the microphones' 50 ms levels and the vibration's blocks wobble about a
+//! quiet room's and a still stand's, so that every rule of the watch judges every dwell.
+//!
 //! **It prints the run's lines** as the firmware prints them -- `event`, `stop`, `dwell`, `saved`,
 //! `warning`, and every 5 s the status line's run of experiment fields -- which `cargo test --test
 //! dry_run -- --nocapture` shows.
@@ -44,8 +49,9 @@ use experiment::sequence::{Begin, Sequence};
 use experiment::supply::{self, Second};
 use experiment::{
     ExperimentState, Flag, MotorSeen, MotorState, Observed, Order, Phase, Position, RecordingsBack,
-    Refusal, RoomNoiseRecord, RunParameters, RunStatus, Save, Setup, SoundLevel, SpeedSample, Stop,
-    StopReason, Telemetry, WaitReason, WatchRule, Window, WindowKind,
+    Refusal, RoomNoiseRecord, RunParameters, RunStatus, Save, Setup, SoundBlock, SoundLevel,
+    SpeedSample, Stop, StopReason, Telemetry, VibrationBlock, WaitReason, WatchRule, Window,
+    WindowKind,
 };
 
 /// One second, in µs.
@@ -90,6 +96,11 @@ const STATUS_EVERY_US: i64 = 5 * SECOND_US;
 
 /// The id, as Start makes it for a dry run: `<date>_<HHMM>_dry_<name>`.
 const ID: &str = "2026-12-14_1510_dry_p08a";
+
+/// **The noisy bench's cell**: 10,000 counts a gram, so that the stand's noise keeps its 0.1 mg,
+/// and a still cell with the 3 g propeller on reads 80,000 + 10,000 × (45 + 3) counts.
+const NOISY_COUNTS_PER_GRAM: f32 = 10_000.0;
+const NOISY_STILL_COUNTS: i32 = 560_000;
 
 /// **The ESC as motor.rs holds it for a dry run**: its state, the dry run's mark, the throttle,
 /// the arming's end, its voltage at rest and its `supply_max_mv`, and every stop counted with the
@@ -298,6 +309,9 @@ struct Board {
     /// **The newest INA226 reading**, in mV, when a test sets it apart from the second's mean,
     /// a charger just plugged in; `None` reads as the mean itself, a supply settled.
     newest_mv: Option<f32>,
+    /// **The stand's noise**: a calibrated cell, the microphones' blocks and the vibration's,
+    /// each with its own noise ([`Board::noisy`]).
+    noisy: bool,
 }
 
 impl Board {
@@ -310,7 +324,28 @@ impl Board {
     /// **A dry run of `setup` begun with the supply at `supply_mv`**, the experiment's voltage:
     /// Start found it held steadily.
     fn at(setup: Setup, loud: bool, supply_mv: f32) -> Board {
-        let parameters = RunParameters::default();
+        Board::with(setup, loud, supply_mv, RunParameters::default(), false)
+    }
+
+    /// **A dry run of `setup` on the stand's noise**, quiet: the cell calibrated and read as the
+    /// stand's own dry run read it, its noise replayed sample by sample from the fixtures', the
+    /// microphones about 60 dB and the vibration about a still stand's, each wobbling a little.
+    fn noisy(setup: Setup) -> Board {
+        let parameters = RunParameters {
+            counts_per_gram: Some(NOISY_COUNTS_PER_GRAM),
+            ..fixtures::calibrated()
+        };
+        Board::with(setup, false, BUS_RAW_AT_9_V as f32 * 1.25, parameters, true)
+    }
+
+    /// The board, with `parameters` and the stand's noise or none.
+    fn with(
+        setup: Setup,
+        loud: bool,
+        supply_mv: f32,
+        parameters: RunParameters,
+        noisy: bool,
+    ) -> Board {
         let sequence = Sequence::new(Begin {
             id: ID.to_string(),
             supply_voltage_mv: Some(supply_mv),
@@ -345,6 +380,7 @@ impl Board {
             loud,
             supply_mv: Some(supply_mv),
             newest_mv: None,
+            noisy,
         }
     }
 
@@ -465,6 +501,26 @@ impl Board {
             Some(back_us) => now_us >= back_us,
             None => self.recording.is_none(),
         };
+        // The noisy bench's blocks, one a line: each microphone about 60 dB and each axis about
+        // a still stand's few mg, each wobbling by a pattern of its own.
+        let mut sound_blocks = Vec::new();
+        let mut vibration_blocks = Vec::new();
+        if self.noisy && record.is_some() {
+            let line = now_us / TELEMETRY_PERIOD_US;
+            for position in Position::ALL {
+                let wobble = ((line * 31 + position.index() as i64 * 7) % 11 - 5) as f32;
+                sound_blocks.push(SoundBlock {
+                    position,
+                    time_us: now_us,
+                    level_db: 60.0 + wobble * 0.1,
+                });
+            }
+            let wobble = ((line * 17) % 9 - 4) as f32;
+            vibration_blocks.push(VibrationBlock {
+                time_us: now_us,
+                levels_mg: [8.0 + wobble, 11.0 - wobble, 25.0 + wobble * 0.5],
+            });
+        }
         Observed {
             now_us,
             record,
@@ -484,8 +540,10 @@ impl Board {
             card_idle: now_us >= self.card_busy_until_us,
             card_failed: false,
             screen_drawn: now_us >= self.drawn_at_us,
-            sound_blocks: Vec::new(),
+            sound_blocks,
+            vibration_blocks,
             room: None,
+            aht20: None,
             // Steady through the second: the bench's supply steps at once.
             supply: match self.supply_mv {
                 Some(millivolts) => Some(Second::steady(millivolts)),
@@ -495,10 +553,21 @@ impl Board {
     }
 
     /// **The telemetry record closing now**, wholly real: the ESC's own zero speed while frames go,
-    /// its idle draw at every INA226 result, no cell.
+    /// its idle draw at every INA226 result; no cell, but on the noisy bench, whose cell's sample
+    /// ready in the period reads the still propeller with the stand's noise, the fixtures' samples
+    /// one after another, round and round.
     fn record(&mut self) -> Telemetry {
         let now_us = self.now_us;
         self.telemetry_sequence += 1;
+        let cell_sample = now_us / fixtures::DRY_PERIOD_US;
+        let cell_ready_us = cell_sample * fixtures::DRY_PERIOD_US;
+        let cell_fresh = self.noisy && cell_ready_us > now_us - TELEMETRY_PERIOD_US;
+        let noise = [
+            fixtures::DRY_SEED.as_slice(),
+            fixtures::DRY_DWELL.as_slice(),
+        ]
+        .concat();
+        let cell_raw = NOISY_STILL_COUNTS + noise[cell_sample as usize % noise.len()];
         let frames = self.esc.frames();
         let ina226_ready_us = now_us / INA226_PERIOD_US * INA226_PERIOD_US;
         let fresh = ina226_ready_us > now_us - TELEMETRY_PERIOD_US;
@@ -522,8 +591,14 @@ impl Board {
                 true => Some(0),
                 false => None,
             },
-            cell_time_us: None,
-            cell_raw: None,
+            cell_time_us: match cell_fresh {
+                true => Some(cell_ready_us),
+                false => None,
+            },
+            cell_raw: match cell_fresh {
+                true => Some(cell_raw),
+                false => None,
+            },
             ina226_time_us: match fresh {
                 true => Some(ina226_ready_us),
                 false => None,
@@ -860,6 +935,109 @@ fn a_whole_dry_run_prints_its_lines() {
             assert!(line.contains("dry_run"), "{line}");
             assert!(line.contains("throttle=0"), "{line}");
         }
+    }
+}
+
+/// **A propeller's dry run runs to its end on the stand's noise, every rule of the watch judging**:
+/// the cell read as the stand's own dry run read it, about 0 g from its zero with the noise and
+/// the drift of its noisiest dwell, the microphones' and the vibration's blocks wobbling, the ESC's
+/// idle draw and the simulated speed. No rule fires -- not thrust, whose median near 0 g once made
+/// a dry run of a propeller stop at "thrust fell 8,757 %" -- and every dwell's row has each of the
+/// five rules' excursions, under its band's edge, thrust's under a tenth of its 0.1 g floor.
+#[test]
+fn a_propeller_s_dry_run_runs_to_its_end_on_the_stand_s_noise() {
+    let mut board = Board::noisy(short_dry_run());
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    assert!(
+        board.sequence.stops().is_empty(),
+        "{:?}",
+        board.sequence.stops()
+    );
+    let mut dwells = 0;
+    for order in &board.orders {
+        let row = match order {
+            Order::PointsRow(row) => row,
+            _ => continue,
+        };
+        if let WindowKind::Dwell(_) = row.window.kind {
+            dwells += 1;
+            let watch = row.watch;
+            let shares = [
+                ("thrust", watch.thrust),
+                ("power", watch.power),
+                ("sound", watch.sound),
+                ("speed", watch.speed),
+                ("vibration", watch.vibration),
+            ];
+            for (rule, share) in shares {
+                match share {
+                    Some(share) => assert!(share.abs() < 1.0, "{rule}: {share}"),
+                    None => panic!("{rule} judged nothing in {:?}", row.window),
+                }
+            }
+            match watch.thrust {
+                Some(share) => assert!(share.abs() < 0.1, "thrust: {share}"),
+                None => panic!("no thrust"),
+            }
+        }
+    }
+    assert_eq!(dwells, 5);
+}
+
+/// **A dry run with no zero at the turn** (`top_turn_zero=no`): the simulated motor runs from the
+/// top straight into the down leg, the ESC still at zero throttle at every pass. The same events,
+/// `event kind=turn` saying the motor runs on; the speeds the points' and the zero after's
+/// slow-down to the start, the only zero throttle the zero after's; the zero before and the zero
+/// after the only zeros; and each down dwell's speed the plant's, within ±0.5 % of its target,
+/// the plant having followed the loop down from the top.
+#[test]
+fn a_dry_run_with_no_zero_at_the_turn_runs_on_into_the_down_leg() {
+    let mut setup = short_dry_run();
+    setup.top_turn_zero = false;
+    let mut board = Board::new(setup, false);
+    board.run_to_the_end();
+    assert_eq!(board.sequence.state(), ExperimentState::Done);
+    assert_eq!(board.ordered(is_disarm), 1);
+
+    let mut speeds = Vec::new();
+    let mut zeros = Vec::new();
+    for order in &board.orders {
+        match order {
+            Order::Speed(target_rpm) => speeds.push(*target_rpm),
+            Order::OpenWindow { window, .. } => match window.kind {
+                WindowKind::ZeroBefore { .. } => zeros.push("before"),
+                WindowKind::ZeroTurn { .. } => zeros.push("turn"),
+                WindowKind::ZeroAfter { .. } => zeros.push("after"),
+                WindowKind::Silence | WindowKind::Dwell(_) | WindowKind::SilenceAfter => {}
+            },
+            _ => {}
+        }
+    }
+    assert_eq!(
+        speeds,
+        [3000.0, 4000.0, 5000.0, 4500.0, 3500.0, 3000.0, 0.0]
+    );
+    assert_eq!(zeros, ["before", "after"]);
+
+    let turns = board.lines_with("kind=turn");
+    assert_eq!(turns.len(), 1);
+    assert!(
+        turns[0].ends_with(
+            "text=sweep 1 of 1: the up leg ends at 5000 RPM; no zero at the turn: the motor runs \
+             on into the down leg without stopping"
+        ),
+        "{}",
+        turns[0]
+    );
+    let dwells = board.dwell_lines();
+    assert_eq!(dwells.len(), 5);
+    for (line, target) in dwells.iter().zip([3000.0, 4000.0, 5000.0, 4500.0, 3500.0]) {
+        let rpm: f64 = match line.split(' ').find(|word| word.starts_with("rpm=")) {
+            Some(word) => word["rpm=".len()..].parse().expect("a number"),
+            None => panic!("no rpm in {line}"),
+        };
+        assert!((rpm - target).abs() <= target * 0.005, "{line}");
     }
 }
 
@@ -1366,6 +1544,45 @@ fn a_dry_run_ends_in_a_dwell_when_the_switches_turn_down() {
         }
     }
     assert!(saved);
+    assert!(board.sequence.stops().is_empty());
+}
+
+/// **The switches turned down in a dry run's turn, while it comes down, end it with speed 0 at
+/// once**: the end the supply makes is no stop the run plans, so the simulated motor is not
+/// brought down to the start first. Up from 3,000 to 9,000 RPM, the turn's slow-down takes 6 s at
+/// the default 1,000 RPM/s; the supply moved early in it ends the run within two seconds, the set
+/// point still well above the start, with the one speed 0 of the run in the pass that ends it;
+/// the ESC disarmed once the motor has read 0 for 3 s, no stop.
+#[test]
+fn a_dry_run_ended_by_the_supply_in_a_turns_slow_down_gives_speed_0_at_once() {
+    let mut setup = short_dry_run();
+    setup.points.top_rpm = 9000.0;
+    setup.points.step_up_rpm = 6000.0;
+    let mut board = Board::new(setup, false);
+    // In the turn's slow-down: the phase `turn` with the set point still above the start.
+    let coming_down =
+        |board: &Board| board.phase() == Some(Phase::Turn) && board.plant.set_point_rpm() > 8000.0;
+    assert!(board.run_until(10 * 60 * SECOND_US, coming_down));
+    assert_eq!(board.ordered(is_speed_zero), 0);
+    let switched_us = board.now_us;
+    board.supply_mv = Some(5_020.0);
+    let ended = |board: &Board| board.sequence.state() == ExperimentState::Ended;
+    assert!(board.run_until(3 * SECOND_US, ended));
+    assert!(
+        board.now_us - switched_us <= 2 * SECOND_US + PASS_US,
+        "{}",
+        board.now_us
+    );
+    // Speed 0 in the pass the run ended, the simulated motor cut from well above the start.
+    assert_eq!(board.ordered(is_speed_zero), 1);
+    assert!(
+        board.plant.speed_rpm() > 5000.0,
+        "{}",
+        board.plant.speed_rpm()
+    );
+    board.run_to_the_end();
+    assert_eq!(board.ordered(is_speed_zero), 1);
+    assert_eq!(board.ordered(is_disarm), 1);
     assert!(board.sequence.stops().is_empty());
 }
 

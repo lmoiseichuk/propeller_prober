@@ -18,7 +18,8 @@ import { shown, numberOf, buildCommand, withDecimalPoint, sameValue, groupDigits
 
 /** The fields that take a number: a decimal comma goes as a point, for the board's C locale. */
 const NUMBERS = ["diameter_mm", "blades", "mass_g", "layer_strength_mpa", "density_g_cm3", "start_rpm", "top_rpm",
-  "step_up_rpm", "step_down_rpm", "down_offset_rpm", "dwell_s", "sweeps", "room_temperature_c"];
+  "step_up_rpm", "step_down_rpm", "down_offset_rpm", "dwell_s", "sweeps", "room_temperature_c",
+  "watch_vibration_percent", "watch_vibration_floor_g", "vibration_limit_g"];
 /** The longest description: what a line leaves after its command. */
 export const DESCRIPTION_LONGEST = LONGEST_COMMAND_BYTES - "experiment set description=".length;
 const CHECK_AFTER_MS = 300;  // one check for a burst of changes, this long after the last
@@ -43,7 +44,11 @@ const FIELD_HELP = {
   down_offset_rpm: "Where the down leg begins below the top: empty for one down step, 0 to measure the top again; half a step puts the down points between the up ones. Optional.",
   dwell_s: "How long each point records once the speed has settled, in seconds: 5 to 30.",
   sweeps: "How many times the whole sweep, up and down, runs: more sweeps show how repeatable each point is.",
-  room_temperature_c: "Typed only while the room's sensor, the SHT45, does not answer: otherwise the board takes its reading at Start.",
+  top_turn_zero: "Ticked, the default: at the top the motor comes down to the start, stops, and the load cell is zeroed before the down leg, so a mount that moved in the up leg is caught. Cleared: the motor runs straight on from the top into the down leg, quicker and with no stop from speed, but the down leg's thrust then rests on the zero before the up leg, and the check warns of it, or notes it in a baseline.",
+  watch_vibration_percent: "The watch on vibration, for this experiment: in a dwell, an axis's level over 50 ms this far above its running median, in percent of it, for 0.5 s, stops the run and asks for the propeller's inspection; 100, the default, is twice the median: a loosening or a crack shakes the stand harder. A resonance that builds within a dwell fires it too, as the standard propeller's at 6,700 RPM does. 0 turns it off. A new experiment starts from the device's default, on Settings.",
+  watch_vibration_floor_g: "And the rise must be at least this many g, 1 by default, so that the motor alone's low speeds, 0.03 to 0.4 g RMS, do not stop on a doubling of nothing. A new experiment starts from the device's default, on Settings.",
+  vibration_limit_g: "The vibration ceiling, for this experiment: any axis above it, in g RMS over 0.5 s, stops the motor wherever it turns, the ramps between points included. 11 g by default: the motor alone reached 5.6 g at 19,000 RPM. The standard three-blade 100 mm propeller reached 12 g over 0.5 s at its resonance going up, at 6,700 RPM, and 14.5 g over a whole dwell at 9,700 RPM with its samples clipped, so 11 g stops it: for such a propeller turn the ceiling off, 0, and the watch with it. The sensor clips at 16 g, where a pure vibration reads 11.3 g RMS, so 16 g is never reached: the same as 0. A first guess, to be refined.",
+  room_temperature_c: "Typed only while neither the SHT45 nor the BMP280 answers: otherwise the board takes the SHT45's reading plus config.json's calibration.room_temperature_offset_c at Start, or while the SHT45 does not answer the BMP280's plus calibration.bmp280_temperature_offset_c.",
 };
 const KINDS = {
   propeller: "An experiment with a propeller.",
@@ -124,25 +129,50 @@ export function bothWays(lifting, pushing) {
   return `${lift}, or ${push}`;
 }
 
-/** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer: the
- *  temperature and humidity are the SHT45's, the pressure the BMP280's, in hPa. */
-export function roomWords(temperature, pressurePa, humidity) {
-  const parts = [];
-  if (temperature !== "-") {
-    parts.push(`${temperature} \u00b0C`);
+/** **A field's help**, as its "?" opens it: FIELD_HELP's words, "" for a field without any.
+ *  `hasOwnProperty` rather than `FIELD_HELP[field]` alone, so that a name an object has from its
+ *  prototype, `toString` say, is never taken for a field's. */
+export function fieldHelp(field) {
+  if (!Object.prototype.hasOwnProperty.call(FIELD_HELP, field)) {
+    return "";
+  }
+  return FIELD_HELP[field];
+}
+
+/** The room's air in words, from `get`'s readings, `-` for a sensor that does not answer, each
+ *  group said with the sensor it comes from: the temperature and humidity the room's, the SHT45's
+ *  with config.json's calibration.room_temperature_offset_c -- or, `from` `bmp280`, the temperature
+ *  the BMP280's with its calibration.bmp280_temperature_offset_c, as the SHT45 does not answer and
+ *  so gives no humidity; the pressure the BMP280's, in hPa. `from` is `get room_temperature_from`'s
+ *  answer, `-` from a firmware before it, whose room's temperature was the SHT45's alone, and from
+ *  one with it while neither part gives a temperature. With no temperature, the words ask for one
+ *  typed, naming both parts, as neither gives the room's: true of a firmware before the BMP280
+ *  stood in too, whose BMP280 never gave it. */
+export function roomWords(temperature, pressurePa, humidity, from = "-") {
+  const groups = [];
+  if (from === "bmp280" && temperature !== "-") {
+    const humidityWords = humidity === "-" ? " and so gives no humidity" : "";
+    groups.push(`${temperature} \u00b0C, the BMP280's with config.json's calibration.bmp280_temperature_offset_c, as the SHT45 does not answer${humidityWords}`);
+  }
+  const fromSht45 = [];
+  if (temperature !== "-" && from !== "bmp280") {
+    fromSht45.push(`${temperature} \u00b0C`);
+  }
+  if (humidity !== "-") {
+    fromSht45.push(`${humidity} % humidity`);
+  }
+  if (fromSht45.length > 0) {
+    groups.push(`${fromSht45.join(" and ")}, the SHT45's with config.json's calibration.room_temperature_offset_c`);
   }
   const hectopascals = Number(pressurePa) / 100;
   if (pressurePa !== "-" && Number.isFinite(hectopascals)) {
-    parts.push(`${hectopascals.toFixed(1)} hPa`);
+    groups.push(`${hectopascals.toFixed(1)} hPa, the BMP280's`);
   }
-  if (humidity !== "-") {
-    parts.push(`${humidity} % humidity`);
-  }
-  if (parts.length === 0) {
+  if (groups.length === 0) {
     return "The room's sensors do not answer: type the room's temperature below.";
   }
-  const typed = temperature === "-" ? " The SHT45 does not answer: type the room's temperature below." : "";
-  return `The room now: ${parts.join(", ")}, as its sensors read it; the board records them with every point.${typed}`;
+  const typed = temperature === "-" ? " Neither the SHT45 nor the BMP280 gives the room's temperature: type it below." : "";
+  return `The room now: ${groups.join(", and ")}; the board records them with every point.${typed}`;
 }
 
 /** A `listen`'s answer in words: each position's level in dB(A), as the reply gives it, `-` for
@@ -268,11 +298,26 @@ export function startHeldBecause(state) {
   return null;
 }
 
+/** What the sweep does at its top, in words, when it has no zero there (`top_turn_zero=no`);
+ *  nothing with one, the default, from a board whose draft has no such field, or when the check
+ *  counts no down point: with no down leg to run on into, the up leg comes down to the zero
+ *  after as it would with the zero. */
+export function turnWords(draftLine, checkLine) {
+  if (shown(draftLine, "top_turn_zero") !== "no" || shown(checkLine, "down_points") === "0") {
+    return "";
+  }
+  return "At the top the motor runs straight on into the down leg: no zero at the turn.";
+}
+
 /** The confirmation's words: what starts, its plan, and what to do first. */
 export function startSummary(draftLine, checkLine, warnings) {
   const rehearsal = shown(draftLine, "dry_run") === "yes";
   const kind = shown(draftLine, "kind") === "baseline" ? "a baseline" : "an experiment";
   const parts = [`Start ${kind}, ${shown(draftLine, "name")}?`, planWords(checkLine, shown(draftLine, "sweeps"), rehearsal)];
+  const turn = turnWords(draftLine, checkLine);
+  if (turn !== "") {
+    parts.push(turn);
+  }
   if (!rehearsal) {
     parts.push(`The motor turns up to ${groupDigits(shown(draftLine, "top_rpm"))} RPM: the cage closed, eye protection on, nobody in the rotor's plane.`);
   }
@@ -345,8 +390,9 @@ function wire() {
     const box = make("div", "field", "");
     label.before(box);
     box.append(label);
-    if (Object.prototype.hasOwnProperty.call(FIELD_HELP, row.field)) {
-      const help = make("p", "help-text", FIELD_HELP[row.field]);
+    const helpText = fieldHelp(row.field);
+    if (helpText !== "") {
+      const help = make("p", "help-text", helpText);
       help.id = `help-${row.field}`;
       help.hidden = true;
       // A span with the button role, not a form control: a fieldset disabled while a run holds
@@ -730,8 +776,15 @@ function showBaseAbout() {
 
 /** **The load cell's and the room's readings**, asked with `get` on entering and every few seconds
  *  while the page is shown and no experiment holds the stand: the weighed propeller under what is
- *  on the shaft, the room's air in its panel, and the typed temperature only while the SHT45 does
- *  not answer. */
+ *  on the shaft, the room's air in its panel with the part its temperature comes from, and the typed
+ *  temperature only while neither the SHT45 nor the BMP280 answers. A firmware before
+ *  `room_temperature_from` refuses it, read as `-`.
+ *
+ *  **The part is asked before the room's readings and again after them**, as each `get` is its own
+ *  question and the part may change between two -- the SHT45 lost or back: where the two answers
+ *  differ, the room's line keeps what it said last, rather than name one part beside another's
+ *  reading, and the next round, 5 s on, says it anew. The typed field rests on the temperature
+ *  alone, and follows it every round. */
 async function readReadings() {
   // A guard clause: one round at a time, as a slow link could make a round outlast the timer's 5 s.
   if (reading || !visible || held || !connection.isReady()) {
@@ -739,11 +792,14 @@ async function readReadings() {
   }
   reading = true;
   const values = {};
+  let fromAfter = "-";
   try {
-    for (const name of ["weighed_mass_g", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
+    for (const name of ["weighed_mass_g", "room_temperature_from", "room_temperature_c", "room_pressure_pa", "room_humidity_percent"]) {
       const reply = await connection.askCommand(["get", name]);
       values[name] = reply.ok ? shown(reply.line, name) : "-";
     }
+    const reply = await connection.askCommand(["get", "room_temperature_from"]);
+    fromAfter = reply.ok ? shown(reply.line, "room_temperature_from") : "-";
   } finally {
     reading = false;
   }
@@ -751,7 +807,12 @@ async function readReadings() {
     return;
   }
   element("setup-weighed-now").textContent = weighedWords(values.weighed_mass_g);
-  element("setup-room-now").textContent = roomWords(values.room_temperature_c, values.room_pressure_pa, values.room_humidity_percent);
+  // A guard on the line alone: the part changed between the two asks, so this round's readings may
+  // be two parts'.
+  if (values.room_temperature_from === fromAfter) {
+    element("setup-room-now").textContent = roomWords(values.room_temperature_c, values.room_pressure_pa, values.room_humidity_percent,
+      values.room_temperature_from);
+  }
   element("setup-room-typed").hidden = values.room_temperature_c !== "-";
 }
 

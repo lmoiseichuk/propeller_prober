@@ -21,6 +21,12 @@ above and below, beside the perfboard on the I2C block's side, 95 mm from the ca
 column 2 is cut to 200 mm ([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)). There it
 reads the air the propeller draws within a few tenths of a degree, 0.1 % of its density, while it
 stands beside or below the ESC, the shunt and the Mini360, never above their warm air (estimates).
+The first evening's comparison found it warmer than the room: 28.1 °C beside a reference
+thermometer's 23.6 to 24.0 °C, which `calibration.room_temperature_offset_c` takes off until the
+SHT45 moves out of the electronics' air ([bring-up](bringup.md#the-rooms-air)). The AHT20 and BMP280
+module under the screen reads warm too, the BMP280's die 2.65 °C and the AHT20 2.40 °C over the room
+on the bench, beside the SHT45's 3.00 °C, and each has an offset of its own, the BMP280's the room's
+temperature while the SHT45 does not answer.
 
 ## The holder, the cell and the support
 

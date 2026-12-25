@@ -13,7 +13,7 @@ use experiment::json::{self, ExperimentMembers, Json, Place, Resumption, Sensors
 use experiment::supply;
 use experiment::{
     Clock, ConfigState, Direction, Kind, Leg, Listened, Position, Progress, RoomNoiseRecord, Stop,
-    StopReason, StopRecord, WaitReason, WatchRule,
+    StopReason, StopRecord, VibrationLimits, WaitReason, WatchRule,
 };
 
 /// A text the test knows to be JSON: parsed, or the test fails with the reader's sentence.
@@ -622,6 +622,7 @@ fn the_examples_members(dry_run: bool) -> ExperimentMembers {
             vibration_sensor: None,
             vibration_scale: None,
             room_sensors: vec!["BMP280".to_string(), "SHT45".to_string()],
+            room_temperature_from: Some("SHT45".to_string()),
         },
         microphones: vec![Position::Top, Position::Bottom],
         // A listen 41 s before Start that heard the bottom microphone alone, and the silence's
@@ -665,8 +666,8 @@ fn the_experiments_file(members: &ExperimentMembers) -> String {
 }
 
 /// **protocol.md's members, and those proposed beside them**, in the order written:
-/// `dry_run` after `state`, `resumptions` after `clock`, `progress` after `base`, `microphones`
-/// and `room_noise` last.
+/// `dry_run` after `state`, `room_temperature_from` after `room_temperature_c`, `resumptions` after
+/// `clock`, `vibration` after `sweep`, `progress` after `base`, `microphones` and `room_noise` last.
 #[test]
 fn the_experiments_members_are_protocols_and_those_proposed() {
     let members = json::experiment_members(&the_examples_members(false));
@@ -682,6 +683,7 @@ fn the_experiments_members_are_protocols_and_those_proposed() {
             "firmware",
             "description",
             "room_temperature_c",
+            "room_temperature_from",
             "started",
             "finished",
             "clock",
@@ -689,6 +691,7 @@ fn the_experiments_members_are_protocols_and_those_proposed() {
             "supply",
             "propeller",
             "sweep",
+            "vibration",
             "base",
             "progress",
             "stops",
@@ -958,6 +961,109 @@ fn the_direction_is_read_back_and_a_file_without_one_is_normal() {
     assert!(refused.contains("direction"), "{refused}");
 }
 
+/// **The zero at the top's turn is written in the sweep and read back**, `"top_turn_zero":
+/// "yes"` or `"no"`; a config.json from before it was a choice, which zeroed at every turn, has
+/// none and reads as yes; a word that is neither is refused, naming the member.
+#[test]
+fn the_zero_at_the_turn_is_read_back_and_a_file_without_one_has_it() {
+    for (zero, word) in [(true, "yes"), (false, "no")] {
+        let mut members = the_examples_members(false);
+        members.setup.top_turn_zero = zero;
+        let text = the_experiments_file(&members);
+        assert!(
+            text.contains(&format!("\"top_turn_zero\": \"{word}\"")),
+            "{text}"
+        );
+        assert_eq!(json::read_experiment(&object(&text)), Ok(members.clone()));
+    }
+
+    let older = changed(|top| {
+        let sweep = inside(top, "sweep");
+        let index = match json::position(sweep, "top_turn_zero") {
+            Some(index) => index,
+            None => panic!("no top_turn_zero"),
+        };
+        sweep.remove(index);
+    });
+    match older {
+        Ok(read) => assert!(read.setup.top_turn_zero),
+        Err(why) => panic!("{why}"),
+    }
+
+    for odd in [
+        Json::Text("maybe".to_string()),
+        Json::Bool(false),
+        Json::Null,
+    ] {
+        let refused = changed(|top| {
+            json::upsert(inside(top, "sweep"), "top_turn_zero", odd, None);
+        });
+        match refused {
+            Err(why) => assert!(why.contains("sweep.top_turn_zero"), "{why}"),
+            Ok(_) => panic!("an odd top_turn_zero was read"),
+        }
+    }
+}
+
+/// **The vibration's watch and ceiling are the experiment's own, written and read back**, in
+/// their member `vibration` under the draft's names; a config.json from before them, whose run
+/// had neither, reads as both off, its floor the default; a number out of the draft's range, or
+/// not a number, is refused, naming the member.
+#[test]
+fn the_vibration_s_three_are_read_back_and_a_file_without_them_has_them_off() {
+    let mut members = the_examples_members(false);
+    members.setup.vibration = VibrationLimits {
+        watch_percent: 137.5,
+        watch_floor_g: 0.25,
+        limit_g: 15.5,
+    };
+    let written = json::experiment_members(&members);
+    match json::member(&written, "vibration") {
+        Some(value) => assert_eq!(
+            json::compact(value),
+            "{\"watch_vibration_percent\": 137.5, \"watch_vibration_floor_g\": 0.25, \
+             \"vibration_limit_g\": 15.5}"
+        ),
+        None => panic!("no vibration"),
+    }
+    let text = the_experiments_file(&members);
+    assert_eq!(json::read_experiment(&object(&text)), Ok(members.clone()));
+
+    let older = changed(|top| {
+        let index = match json::position(top, "vibration") {
+            Some(index) => index,
+            None => panic!("no vibration"),
+        };
+        top.remove(index);
+    });
+    match older {
+        Ok(read) => assert_eq!(
+            read.setup.vibration,
+            VibrationLimits {
+                watch_percent: 0.0,
+                watch_floor_g: 1.0,
+                limit_g: 0.0,
+            }
+        ),
+        Err(why) => panic!("{why}"),
+    }
+
+    for (key, odd) in [
+        ("vibration_limit_g", json::number("17")),
+        ("watch_vibration_percent", json::number("-5")),
+        ("watch_vibration_floor_g", Json::Text("1".to_string())),
+        ("vibration_limit_g", Json::Null),
+    ] {
+        let refused = changed(|top| {
+            json::upsert(inside(top, "vibration"), key, odd, None);
+        });
+        match refused {
+            Err(why) => assert!(why.contains(&format!("vibration.{key}")), "{why}"),
+            Ok(_) => panic!("an odd {key} was read"),
+        }
+    }
+}
+
 /// **A dry run's config.json says so**, `"dry_run": "yes"`, so that its folder is never taken
 /// for data.
 #[test]
@@ -983,8 +1089,8 @@ fn the_numbers_are_written_as_they_were_set() {
     assert_eq!(
         json::compact(&Json::Object(sweep)),
         "{\"start_rpm\": 3000, \"top_rpm\": 14000, \"step_up_rpm\": 1000, \"step_down_rpm\": \
-         1000, \"down_offset_rpm\": 500, \"dwell_s\": 10, \"sweeps\": 1, \"speed_cap_rpm\": \
-         14420, \"points_from\": null}"
+         1000, \"down_offset_rpm\": 500, \"dwell_s\": 10, \"sweeps\": 1, \"top_turn_zero\": \
+         \"yes\", \"speed_cap_rpm\": 14420, \"points_from\": null}"
     );
     let propeller = match json::member(&members, "propeller") {
         Some(value) => json::compact(value),
@@ -1073,6 +1179,58 @@ fn the_room_temperature_is_the_measured_one_or_the_typed_one() {
         json::member(&written, "room_temperature_c"),
         Some(&json::number("22"))
     );
+}
+
+/// **The part the room's temperature came from**, beside it: the SHT45 or, while it was silent at
+/// Start, the BMP280, as Start found it; `typed` for the setup's typed one, which stands in only
+/// without either; `null` with no temperature at all. Each is read back as written, so that Retry
+/// by id writes the folder's own again, a typed one too; a file from a firmware before the member
+/// reads as none.
+#[test]
+fn the_room_temperatures_part_is_written_beside_it() {
+    let from = |written: &[(String, Json)]| json::member(written, "room_temperature_from").cloned();
+    let mut members = the_examples_members(false);
+    members.room_temperature_c = Some(21.25);
+    for part in ["SHT45", "BMP280"] {
+        members.sensors.room_temperature_from = Some(part.to_string());
+        let written = json::experiment_members(&members);
+        assert_eq!(from(&written), Some(Json::Text(part.to_string())));
+        let text = the_experiments_file(&members);
+        let read = json::read_experiment(&object(&text)).expect("read back");
+        assert_eq!(read.sensors, members.sensors);
+        assert_eq!(read.room_temperature_c, Some(21.25));
+    }
+    // Typed: none measured, so the setup's stands in, and the part is the word `typed`.
+    members.room_temperature_c = None;
+    members.sensors.room_temperature_from = None;
+    members.setup.room_temperature_c = Some(22.0);
+    let written = json::experiment_members(&members);
+    assert_eq!(from(&written), Some(Json::Text(json::TYPED.to_string())));
+    assert_eq!(json::TYPED, "typed");
+    // Read back, the one member is both the setup's and the measured one, and the part the word
+    // read, so that the file is written again as it was.
+    let text = the_experiments_file(&members);
+    let read = json::read_experiment(&object(&text)).expect("read back");
+    assert_eq!(read.room_temperature_c, Some(22.0));
+    assert_eq!(
+        read.sensors.room_temperature_from,
+        Some("typed".to_string())
+    );
+    assert_eq!(
+        json::render(&json::experiment_members(&read)),
+        json::render(&json::experiment_members(&members))
+    );
+    // Neither measured nor typed: null.
+    members.setup.room_temperature_c = None;
+    let written = json::experiment_members(&members);
+    assert_eq!(from(&written), Some(Json::Null));
+    // A file without the member, as every firmware before it wrote: none, and the rest as it was.
+    let without = changed(|top| {
+        top.retain(|(name, _)| name != "room_temperature_from");
+    })
+    .expect("read without the member");
+    assert_eq!(without.sensors.room_temperature_from, None);
+    assert_eq!(without.room_temperature_c, Some(21.5));
 }
 
 /// The example's file with one change: `change` gets the experiment's members' tree to edit.
@@ -1384,6 +1542,7 @@ fn json_keeps_its_signatures() {
             vibration_sensor: None,
             vibration_scale: None,
             room_sensors: vec!["BMP280".to_string()],
+            room_temperature_from: Some("BMP280".to_string()),
         },
         microphones: Position::ALL.to_vec(),
         room_noise: RoomNoiseRecord {

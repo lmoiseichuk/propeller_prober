@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use esp_idf_svc::sys;
 
+use crate::cores;
+use crate::placement::{self, Stack};
 use crate::web::{self, ClientId, Recipients};
 
 /// Telnet's own port: `telnet <address>` needs no other.
@@ -27,7 +29,9 @@ const PORT: u16 = 23;
 /// The longest line a client may send (protocol.md: 200 bytes).
 const LONGEST_LINE: usize = 200;
 
-/// The listener's stack, and each reader's: they read bytes into a small buffer.
+/// The listener's stack, and each reader's: they read bytes into a small buffer. Both in PSRAM
+/// (crate::placement, "Threads on PSRAM stacks"): lwIP copies a socket's bytes with the CPU, and
+/// a line goes to the main loop to run, so neither thread reaches a flash operation or the card.
 const LISTENER_STACK_BYTES: usize = 4 * 1024;
 const READER_STACK_BYTES: usize = 4 * 1024;
 
@@ -56,19 +60,18 @@ pub fn start() -> Result<(), String> {
         Ok(listener) => listener,
         Err(error) => return Err(format!("port {PORT} not opened: {error}")),
     };
-    let spawned = std::thread::Builder::new()
-        .name("telnet".into())
-        .stack_size(LISTENER_STACK_BYTES)
-        .spawn(move || {
-            // `incoming` waits for each connection in turn, for ever.
-            for connection in listener.incoming() {
-                match connection {
-                    Ok(stream) => accept(stream),
-                    // A connection that failed as it came: the next one.
-                    Err(_) => continue,
-                }
+    // The listener and each reader on the system's core, on PSRAM stacks (crate::placement,
+    // "Threads on PSRAM stacks").
+    let spawned = placement::spawn("wifi", c"telnet", LISTENER_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
+        // `incoming` waits for each connection in turn, for ever.
+        for connection in listener.incoming() {
+            match connection {
+                Ok(stream) => accept(stream),
+                // A connection that failed as it came: the next one.
+                Err(_) => continue,
             }
-        });
+        }
+    });
     match spawned {
         Ok(_) => Ok(()),
         Err(error) => Err(format!("the telnet listener did not start: {error}")),
@@ -88,10 +91,9 @@ fn accept(stream: TcpStream) {
         refuse(stream);
         return;
     };
-    let spawned = std::thread::Builder::new()
-        .name("telnet_in".into())
-        .stack_size(READER_STACK_BYTES)
-        .spawn(move || read_lines(stream, client));
+    let spawned = placement::spawn("wifi", c"telnet_in", READER_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
+        read_lines(stream, client)
+    });
     if spawned.is_err() {
         // No reader: the slot goes back at once, and the stream was moved into the closure
         // that never ran, which dropped it and closed the connection.

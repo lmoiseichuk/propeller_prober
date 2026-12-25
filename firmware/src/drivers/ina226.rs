@@ -15,6 +15,10 @@ use super::bus::Bus;
 
 pub const ADDRESS: u8 = 0x40;
 
+/// **A result every 67.712 ms**, in µs, at the board's configuration (below):
+/// `sensor` gives its rate from it.
+pub const RESULT_PERIOD_US: f32 = 67_712.0;
+
 const CONFIGURATION: u8 = 0x00;
 const SHUNT_VOLTAGE: u8 = 0x01;
 const BUS_VOLTAGE: u8 = 0x02;

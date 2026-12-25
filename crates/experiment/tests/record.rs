@@ -4,7 +4,8 @@
 //! "The CSV files", "Other lines"): protocol.md's telemetry line word for word, the line and its
 //! telemetry.csv row carrying the same values, the header the line's keys, `-` an empty cell;
 //! points.csv's header in protocol.md's column order and its rows; index.csv; the `dwell` line;
-//! which line becomes which events.csv row; the status line's experiment fields.
+//! which line becomes which events.csv row; the status line's experiment fields; the board's
+//! health, the status line's last fields and its health.csv row, one record printed twice.
 //!
 //! **Means printed by window.rs's rule**: a mean prints to six significant digits by
 //! `window::six_significant_digits`, so the tests of a row or a line holding such a mean call it
@@ -13,9 +14,9 @@
 
 use experiment::window::six_significant_digits;
 use experiment::{
-    DwellLine, EventsRow, EventsRowKind, Excursions, ExperimentState, Flag, Flags, IndexRow, Leg,
-    Means, MotorState, Phase, Point, PointsRow, Position, RunStatus, Source, Telemetry, Window,
-    WindowKind,
+    DwellLine, EventsRow, EventsRowKind, Excursions, ExperimentState, Flag, Flags, HealthRow,
+    IndexRow, Leg, Means, MotorState, Phase, Point, PointsRow, Position, RunStatus, Source,
+    Telemetry, Window, WindowKind,
 };
 
 /// **One CSV row read back as a tool reads it** (RFC 4180): cells between commas, a quoted
@@ -226,13 +227,33 @@ fn targets_print_whole_and_a_value_that_is_not_a_number_as_none() {
     }
 }
 
+/// **A header's line, as the board writes it at Start**: the header and its line end, in one block
+/// of exactly that length, never the double a growing `format!` leaves -- the firmware's internal
+/// RAM at Start is counted on it (crates/firmware_host's start_memory.rs). Every file's header.
+#[test]
+fn a_header_line_is_its_header_and_line_end_in_one_exact_block() {
+    for header in [
+        Telemetry::csv_header(),
+        PointsRow::csv_header(),
+        IndexRow::csv_header(),
+        EventsRow::csv_header(),
+        HealthRow::csv_header(),
+    ] {
+        let line = experiment::record::header_line(&header);
+        assert_eq!(line, format!("{header}\n"));
+        assert_eq!(line.capacity(), header.len() + 1, "{header}");
+    }
+}
+
 // --- points.csv ---------------------------------------------------------------------------------
 
 /// **points.csv's header in protocol.md's column order** ("The CSV files"), its table's rows one
-/// after another, with the `attempt` proposed beside them after `sweep`.
+/// after another, with the `attempt` proposed beside them after `sweep`, the room sensors' own
+/// readings after the watch's, each made the room's after those, and the vibration rule's last,
+/// each appended so that no column before them moved.
 #[test]
 fn the_points_header_is_in_protocols_column_order() {
-    let protocols_rows: [&[&str]; 10] = [
+    let protocols_rows: [&[&str]; 13] = [
         &["sweep", "leg", "index", "kind"],
         &["target_rpm", "start_us", "end_us", "samples"],
         &["flags"],
@@ -262,6 +283,22 @@ fn the_points_header_is_in_protocols_column_order() {
         ],
         &["esc_temperature_c"],
         &["watch_thrust", "watch_power", "watch_sound", "watch_speed"],
+        &[
+            "sht45_temperature_c",
+            "sht45_humidity_percent",
+            "bmp280_temperature_c",
+            "aht20_temperature_c",
+            "aht20_humidity_percent",
+        ],
+        &[
+            "sht45_room_temperature_c",
+            "sht45_room_humidity_percent",
+            "bmp280_room_temperature_c",
+            "aht20_room_temperature_c",
+            "aht20_room_humidity_percent",
+        ],
+        // The vibration rule's, appended last as it came last.
+        &["watch_vibration"],
     ];
     let mut expected = Vec::new();
     for row in protocols_rows {
@@ -309,6 +346,12 @@ fn the_silences_row() {
             room_pressure_pa: Some(101_325.04),
             room_temperature_c: Some(21.456),
             room_humidity_percent: Some(45.0),
+            sht45_temperature_c: Some(24.456),
+            sht45_humidity_percent: Some(37.004),
+            bmp280_temperature_c: Some(24.9951),
+            sht45_room_temperature_c: Some(21.456),
+            sht45_room_humidity_percent: Some(45.0),
+            bmp280_room_temperature_c: Some(21.9951),
             ..Means::default()
         },
         watch: Excursions::default(),
@@ -340,6 +383,19 @@ fn the_silences_row() {
         ("esc_temperature_c", ""),
         ("watch_thrust", ""),
         ("watch_speed", ""),
+        // Each part's own to 0.01, the AHT20's empty with no measurement in the window.
+        ("sht45_temperature_c", "24.46"),
+        ("sht45_humidity_percent", "37.00"),
+        ("bmp280_temperature_c", "25.00"),
+        ("aht20_temperature_c", ""),
+        ("aht20_humidity_percent", ""),
+        // Each made the room's to 0.01, the AHT20's empty as its own are.
+        ("sht45_room_temperature_c", "21.46"),
+        ("sht45_room_humidity_percent", "45.00"),
+        ("bmp280_room_temperature_c", "22.00"),
+        ("aht20_room_temperature_c", ""),
+        ("aht20_room_humidity_percent", ""),
+        ("watch_vibration", ""),
     ];
     for (column, value) in expected {
         assert_eq!(cell(&printed, column), value, "{column} in {printed}");
@@ -486,12 +542,23 @@ fn a_dwells_row() -> PointsRow {
             room_temperature_c: Some(21.5),
             room_humidity_percent: Some(45.25),
             esc_temperature_c: Some(27.0),
+            sht45_temperature_c: Some(24.5),
+            sht45_humidity_percent: Some(37.701),
+            bmp280_temperature_c: Some(24.6251),
+            aht20_temperature_c: Some(24.1849),
+            aht20_humidity_percent: Some(39.0),
+            sht45_room_temperature_c: Some(21.5),
+            sht45_room_humidity_percent: Some(45.25),
+            bmp280_room_temperature_c: Some(21.6251),
+            aht20_room_temperature_c: Some(24.1849),
+            aht20_room_humidity_percent: Some(39.004),
         },
         watch: Excursions {
             thrust: Some(-0.32),
             power: Some(0.18),
             sound: Some(0.05),
             speed: Some(-0.5),
+            vibration: Some(0.25),
         },
     }
 }
@@ -548,6 +615,17 @@ fn a_dwells_row_every_column() {
         ("watch_power", "0.180"),
         ("watch_sound", "0.050"),
         ("watch_speed", "-0.500"),
+        ("sht45_temperature_c", "24.50"),
+        ("sht45_humidity_percent", "37.70"),
+        ("bmp280_temperature_c", "24.63"),
+        ("aht20_temperature_c", "24.18"),
+        ("aht20_humidity_percent", "39.00"),
+        ("sht45_room_temperature_c", "21.50"),
+        ("sht45_room_humidity_percent", "45.25"),
+        ("bmp280_room_temperature_c", "21.63"),
+        ("aht20_room_temperature_c", "24.18"),
+        ("aht20_room_humidity_percent", "39.00"),
+        ("watch_vibration", "0.250"),
     ] {
         assert_eq!(cell(&printed, column), value, "{column} in {printed}");
     }
@@ -984,12 +1062,121 @@ fn the_status_lines_experiment_fields() {
     );
 }
 
+// --- the board's health ------------------------------------------------------------------------
+
+/// **protocol.md's health record**: the status line's example ends with these seven fields, the
+/// busier core core 1.
+fn protocols_health() -> HealthRow {
+    HealthRow {
+        time_us: 296_750_112,
+        cpu_percent: Some(37.44),
+        internal_free_kb: Some(70),
+        internal_min_kb: Some(61),
+        psram_free_kb: Some(18_214),
+        chip_c: Some(45.26),
+        cpu0_percent: Some(20.96),
+        cpu1_percent: Some(37.44),
+    }
+}
+
+/// **health.csv's header and the status line's last fields name the same values**, in the same
+/// order, the line without the time it has of its own.
+#[test]
+fn the_health_header_and_the_status_lines_last_fields() {
+    assert_eq!(
+        HealthRow::csv_header(),
+        "time_us,cpu_percent,internal_free_kb,internal_min_kb,psram_free_kb,chip_c,cpu0_percent,\
+         cpu1_percent"
+    );
+    // Each core's load after the six columns of the firmware before it, which keep their places.
+    assert_eq!(
+        HealthRow::COLUMNS[..6],
+        [
+            "time_us",
+            "cpu_percent",
+            "internal_free_kb",
+            "internal_min_kb",
+            "psram_free_kb",
+            "chip_c"
+        ]
+    );
+    let line = format!("status {}", protocols_health().status_fields());
+    let (name, fields) = line_fields(&line);
+    assert_eq!(name, "status");
+    let mut keys = Vec::new();
+    for (key, _) in &fields {
+        keys.push(key.as_str());
+    }
+    assert_eq!(keys, HealthRow::COLUMNS[1..].to_vec());
+}
+
+/// **protocol.md's health values, word for word**: the load and the temperature to 0.1, the
+/// memory whole; the row the same values with the time first.
+#[test]
+fn the_health_fields_and_row_of_protocols_record() {
+    let health = protocols_health();
+    assert_eq!(
+        health.status_fields(),
+        "cpu_percent=37.4 internal_free_kb=70 internal_min_kb=61 psram_free_kb=18214 chip_c=45.3 \
+         cpu0_percent=21.0 cpu1_percent=37.4"
+    );
+    assert_eq!(
+        health.csv_row(),
+        "296750112,37.4,70,61,18214,45.3,21.0,37.4"
+    );
+    // The two prints carry the same values, cell by cell.
+    let cells = csv_cells(&health.csv_row());
+    let (_, fields) = line_fields(&format!("status {}", health.status_fields()));
+    for (index, (_, value)) in fields.iter().enumerate() {
+        assert_eq!(&cells[index + 1], value);
+    }
+}
+
+/// **Nothing read prints `-` in the line and an empty cell in the row**, never a zero; a value
+/// that is not a number, a defect upstream, prints as none.
+#[test]
+fn a_health_record_without_values_prints_dashes_and_empty_cells() {
+    let empty = HealthRow {
+        time_us: 1_000_000,
+        ..HealthRow::default()
+    };
+    assert_eq!(
+        empty.status_fields(),
+        "cpu_percent=- internal_free_kb=- internal_min_kb=- psram_free_kb=- chip_c=- \
+         cpu0_percent=- cpu1_percent=-"
+    );
+    assert_eq!(empty.csv_row(), "1000000,,,,,,,");
+    let broken = HealthRow {
+        cpu_percent: Some(f32::NAN),
+        chip_c: Some(f32::INFINITY),
+        cpu0_percent: Some(f32::NEG_INFINITY),
+        ..protocols_health()
+    };
+    assert_eq!(broken.csv_row(), "296750112,,70,61,18214,,,37.4");
+    // A load of 0 and of 100 print as numbers: 0 is a value here, not a missing one.
+    let ends = HealthRow {
+        cpu_percent: Some(0.0),
+        ..protocols_health()
+    };
+    assert_eq!(csv_cells(&ends.csv_row())[1], "0.0");
+    let full = HealthRow {
+        cpu_percent: Some(100.0),
+        ..protocols_health()
+    };
+    assert_eq!(csv_cells(&full.csv_row())[1], "100.0");
+}
+
 /// **record.rs's interface, held still** (tests/types.rs says how): the rows and lines, printed.
 /// A signature whose answer borrows from an argument is written with `for<'a>`.
 #[test]
 fn record_keeps_its_signatures() {
     use experiment::{DwellLine, EventsRow, IndexRow, PointsRow, RunStatus};
-    let _: [&str; 36] = PointsRow::COLUMNS;
+    let _: [&str; 8] = HealthRow::COLUMNS;
+    let _: fn() -> String = HealthRow::csv_header;
+    let _: fn(&HealthRow) -> String = HealthRow::csv_row;
+    let _: fn(&HealthRow) -> String = HealthRow::status_fields;
+    let _: [&str; 47] = PointsRow::COLUMNS;
+    let _: fn(&str) -> String = experiment::record::header_line;
     let _: fn() -> String = PointsRow::csv_header;
     let _: fn(&PointsRow) -> String = PointsRow::csv_row;
     let _: [&str; 10] = IndexRow::COLUMNS;

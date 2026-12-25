@@ -8,6 +8,7 @@
     tools/analyze.py pack_of_2_experiments.zip --open              # a pack: pack_of_2_experiments_analysis/, opened
     tools/analyze.py card/ --base 2026-12-06_1420_base01           # every experiment under a folder
     tools/analyze.py manual/31_bottom.wav manual.zip               # loose recordings: levels, spectra
+    tools/analyze.py manual.zip --electrical-rpm 21=8400,22=11200,23=14000   # bring-up's checks, the pole count too
     tools/analyze.py experiments/ --zero-rule line                 # points.csv held to the zero line
     tools/analyze.py pack.zip --png --out analysis                 # the charts as PNG, into analysis/
     uv run tools/analyze.py pack.zip                               # any system: uv brings the libraries
@@ -77,7 +78,20 @@ experiments.csv is its output, and is left out. For each experiment it:
    not at all; a level within 3 dB of its room's floor, the energy mean of the two silences' levels,
    only a bound, so that a delta against a base there is at least what it reads, one at this
    experiment's floor at most, and with both there nothing; and, with two experiments or more that
-   turned, all of them drawn together.
+   turned, all of them drawn together;
+8. **reads the room's air and the wake's loading** (analysis.md, "Thrust and efficiency"): each
+   window's air, the BMP280's pressure with its offset from a weather station and the SHT45's
+   temperature and humidity, each one missing replaced alone, and the air's density from them by
+   CIPM-2007 (tools/analyzer/air.py); each dwell's wake from the zero line × 966 ÷ p, only a bound
+   where a read passed the SDP810's ±500 Pa; for a propeller with a diameter that lifts, the
+   average loading, thrust over the disc's area, and the wake's ratio to it, the local loading of
+   the ring of the disc the mouth samples, its r/R through tools/stand.py's own contraction, given
+   only where the average loading is four times both zeros' uncertainty, the wake's and the
+   cell's; each settled point's, each sweep's and the run's, a ratio of sums, bounds left out,
+   with the spread across the sweeps; a wake reading zero throughout said to be a probe lifted out,
+   a propeller that pushes said to leave the mouth in its inflow; the wake set against the base, at
+   equal thrust where both are propellers, and every experiment's drawn together. None of it
+   changes the check.
 
 It writes one folder (--out; by default the first input's name less its .zip or .wav, each run of
 characters a shell would need quoted one `_`, `_and_<n>_more` for the other inputs, and
@@ -92,15 +106,18 @@ script, which --open opens and whose absolute path the last lines give, with the
 that opens it when no browser starts from the terminal; points.csv, one row per
 window of every experiment, the board's numbers beside the analyzer's; experiments.csv, one row per
 experiment; check.csv, one row per comparison and per file problem, results.json's among them, and
-the zero each number of points.csv was held to; recordings.csv, each WAV file's levels; deltas.csv,
+the zero each number of points.csv was held to; recordings.csv, each WAV file's levels, a loose
+one's record id and the seconds of its start left out; deltas.csv,
 each settled point against its base, a dry run's points with a note and no number, against a
 baseline the thrust in grams alone, as comparisons.csv gives the thrust and g/W there; tones.csv,
 the loudest point's tones at each microphone against the base's; loudest_spectra.csv, the loudest
 point's spectra and the base's beside them; bands.csv, each recorded window's levels and bands at
 each microphone; point_bands.csv, each settled point's; point_spectra.csv, each settled point's
 spectrum and its base's nearest point's; comparisons.csv, each point against its base along each
-axis; verdicts.csv, each verdict; analysis.json, every number with the analyzer's version and
-settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
+axis; verdicts.csv, each verdict; loose_peaks.csv, each loose microphone file's ten strongest peaks;
+bringup.csv, bring-up's checks on the loose recordings; wake.csv, each settled point's wake, air,
+average loading and loading ratio; wake_sweeps.csv, each sweep's loading ratio and their spread;
+analysis.json, every number with the analyzer's version and settings. Each is UTF-8 with LF line ends on every system, a PNG's bytes aside, and what it
 prints is UTF-8 too, whatever the system's own code page. A file there that it does not write is
 left as it is: an earlier run's chart in charts/, which report.md does not link. The paths in them
 are as the system joins them, a
@@ -152,7 +169,17 @@ may hold `dry_` (`dry_air` gives an id shaped like a dry run's), so the id alone
 Marks that disagree with config.json are a file problem. **Parts that were missing** -- no cell, no
 SDP810, no vibration sensor, no ESC telemetry, a microphone left out -- leave their columns empty
 and their charts out, never an error. **A loose WAV file** gets its levels at the nominal
-sensitivity and its spectrum; a vibration file its axes' RMS and spectra.
+sensitivity, its spectrum and its bands, a microphone's unweighted level and peak above 10 Hz and
+its start left out where its sound above 10 Hz has not settled; a vibration file its axes' RMS,
+means and spectra, in the axes the board wrote it, the stand's.
+
+**Bring-up's checks** (doc/bringup.md; tools/analyzer/bringup.py, which holds their numbers and
+verdicts): the loose files grouped by the record id of their names, each microphone's fine spectrum
+and its peaks, read between the bins, the access point's beacons' comb and the display's lines, the
+vibration files against bring-up's ranges, the pole count from `--electrical-rpm`, the swap test, the
+tap test, record 33's levels and records overlaid; each a row of bringup.csv with what bring-up
+expects and its verdict, and what bring-up leaves in config.json as the command that sets it, in
+the board's own sign. None of it changes the exit status.
 
 **The filter's history.** The board's A-weighting runs from boot, so its state when a window opens
 comes from sound no file holds. The analyzer gives the filter the file's first half second turned
@@ -187,6 +214,7 @@ import decimal
 import functools
 import html
 import io
+import itertools
 import json
 import math
 import os
@@ -198,6 +226,7 @@ import struct
 import sys
 import traceback
 import unicodedata
+import urllib.parse
 import webbrowser
 import zipfile
 
@@ -241,17 +270,20 @@ from matplotlib.font_manager import FontProperties  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 from matplotlib.textpath import TextToPath  # noqa: E402
-from matplotlib.ticker import MaxNLocator  # noqa: E402
+from matplotlib.ticker import FuncFormatter, MaxNLocator, NullFormatter  # noqa: E402
 
 # The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
 # folder first on its path, so that they load wherever the analyzer is run from.
-from analyzer import report_html  # noqa: E402
+from analyzer import air, bringup, health, report_html, vibration  # noqa: E402
 # The setup's rule for the command that opens a file with the system's own program, which the last
 # lines give when no browser starts from here: one rule, the setup's, for both.
 from setup_host import is_wsl, open_command  # noqa: E402
+# The stand's own sizes, tools/stand.py's, for the report's words on the ring the wake probe samples:
+# the share of R past which its mouth reads the tip vortices, never typed here again.
+import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.10.0"
+VERSION = "0.19.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -283,8 +315,9 @@ ZERO_RULE_CHOICES = (AUTO_ZERO_RULE,) + ZERO_RULES
 ZERO_QUANTITIES = ("thrust_g", "power_less_idle_w", "wake_pa")
 
 #: The SDP810 is calibrated at 966 hPa: in a room at p hPa it reads p ÷ 966 of the true pressure,
-#: so the analyzer multiplies by 966 ÷ p (protocol.md, "Analysis", the wake's pressure).
-SDP810_CALIBRATION_HPA = 966.0
+#: so the analyzer multiplies by 966 ÷ p (protocol.md, "Analysis", the wake's pressure). The number
+#: is the air module's, named here too, as the analyzer has always named it.
+SDP810_CALIBRATION_HPA = air.SDP810_CALIBRATION_HPA
 
 #: A sweep's zeros further apart than this, in g, flag its zero after `zero_drift`.
 ZERO_DRIFT_G = 0.1
@@ -453,6 +486,14 @@ FLOOR_MARGIN_DB = 3.0
 BASE_AT_FLOOR = "base_at_floor"
 EXPERIMENT_AT_FLOOR = "experiment_at_floor"
 BOTH_AT_FLOOR = "both_at_floor"
+#: **comparisons.csv's notes for a wake at the SDP810's full scale** (protocol.md, `wake_full_scale`),
+#: the delta still given, as for a level at its floor: `experiment_at_full_scale`, the experiment's
+#: wake, or its ratio, at least what it reads, so the delta is a lower bound ("at least");
+#: `base_at_full_scale`, the base's at a point its value is interpolated from, an upper bound ("at
+#: most"); both, `both_at_full_scale`, no bound at all.
+EXPERIMENT_AT_FULL_SCALE = "experiment_at_full_scale"
+BASE_AT_FULL_SCALE = "base_at_full_scale"
+BOTH_AT_FULL_SCALE = "both_at_full_scale"
 #: **The levels the comparisons and the verdicts take**, each at every microphone and at their mean.
 COMPARED_LEVELS = ("a_weighted_db", "unweighted_db", "above_18khz_db")
 #: Each level's words in a sentence, a table and a legend.
@@ -461,6 +502,10 @@ LEVEL_WORDS = {"a_weighted_db": "A-weighted", "unweighted_db": "unweighted", "ab
 #: idle; at equal thrust the power, g/W and the speed; at equal power the thrust, g/W and the speed.
 COMPARED_LOADS = {"rpm": ("thrust_g", "power_w", "grams_per_watt"), "thrust_g": ("power_w", "grams_per_watt", "rpm"),
                   "power_w": ("thrust_g", "grams_per_watt", "rpm")}
+#: **The wake's quantities each axis sets beside the loads** (doc/analysis.md, "Local loading"): the
+#: wake's pressure from the zero line × 966 ÷ p, and its ratio to the average loading; compared in
+#: comparisons.csv and the wake's section, judged by no verdict.
+WAKE_COMPARED = ("wake_corrected_pa", "local_loading_ratio")
 #: **The loads given in their own units alone against a baseline**, either side, with no percentage
 #: in comparisons.csv, analysis.json or deltas.csv: a baseline makes no thrust, so a share of its
 #: thrust, or of its g/W, is a share of the cell's noise, and would say nothing.
@@ -532,9 +577,16 @@ TELEMETRY_SOURCES = {
     ("esc_temperature_c",): ("esc_time_us", "esc_temperature_c"),
 }
 
-#: points.csv's columns no file but points.csv holds: kept and shown, never checked.
+#: points.csv's columns no file but points.csv holds: kept and shown, never checked. The room's
+#: temperature and humidity arrive as the board made them the room's, the SHT45's with config.json's
+#: calibration.room_temperature_offset_c ([`room_temperature_offset`]): nothing here adds it again.
 UNCHECKED_COLUMNS = ("room_pressure_pa", "room_temperature_c", "room_humidity_percent",
                      "watch_thrust", "watch_power", "watch_sound", "watch_speed")
+#: **points.csv's unchecked columns a later firmware appended after the room sensors' readings made
+#: the room's**: the watch's vibration rule's, from firmware 0.6 ([`vibration.WATCH_COLUMN`]). Read
+#: as the others are, and appended last in the analyzer's own points.csv in turn, so that every
+#: column before keeps its place there too.
+APPENDED_UNCHECKED_COLUMNS = (vibration.WATCH_COLUMN,)
 
 #: **Each CSV file's columns** (protocol.md, "The CSV files"), as the experiment engine's crate prints
 #: them (record.rs): telemetry.csv's header is the telemetry line's keys, points.csv's protocol.md's
@@ -553,10 +605,16 @@ POINTS_COLUMNS = ("sweep", "leg", "index", "kind", "target_rpm", "start_us", "en
 INDEX_COLUMNS = ("file", "sweep", "leg", "point", "microphone", "target_rpm", "rpm", "start_us", "end_us")
 EVENTS_COLUMNS = ("time_us", "client", "kind", "text")
 #: Each file's columns, required and allowed beside them: the crate's `attempt` after `sweep`
-#: (decision D3), which tells a retried sweep's rows from the stopped attempt's.
+#: (decision D3), which tells a retried sweep's rows from the stopped attempt's; points.csv's room
+#: sensors' own readings, which firmware 0.4 appended and a folder from before it lacks
+#: ([`air.ROOM_SENSOR_COLUMNS`]); each made the room's, which firmware 0.5 appended after them
+#: ([`air.ROOM_CORRECTED_COLUMNS`]); and the watch's vibration rule's, which firmware 0.6 appended
+#: after those ([`APPENDED_UNCHECKED_COLUMNS`]): an analyzer before 0.16 reports the five made the
+#: room's as unknown, and one before 0.17 the vibration rule's.
 CSV_COLUMNS = {
     "telemetry.csv": (TELEMETRY_KEYS, ()),
-    "points.csv": (POINTS_COLUMNS, ("attempt",)),
+    "points.csv": (POINTS_COLUMNS, ("attempt",) + air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS
+                   + APPENDED_UNCHECKED_COLUMNS),
     "index.csv": (INDEX_COLUMNS, ("attempt",)),
     "events.csv": (EVENTS_COLUMNS, ()),
 }
@@ -670,11 +728,13 @@ TABLE_ROWS_SHOWN_MOST = 40
 #: **The report's headings that are not an experiment's**, the same words in every report: the
 #: title, the summary's parts and the loose recordings' (`##`), an experiment's parts (`###`). An
 #: experiment's own heading is told apart from each of them ([`experiment_headings`]).
-REPORT_HEADINGS = ("Propeller analysis", "Inputs", "Experiments", "The experiments together", "Loose recordings",
-                   "The board's numbers", "The board's report", "Files", "Against speed", "Against the base",
-                   "Which is louder", "Loudness against thrust and power", "Sound per frequency", "Spectra per point",
-                   "The loudest point", "The noise across the run", "The dwells and the silences", "The room",
-                   "The zeros", "Events")
+REPORT_HEADINGS = ("Propeller analysis", "Inputs", "The runs", "Experiments", "The experiments together",
+                   "Every run against the base", "Loose recordings",
+                   "The board's numbers", "The board's report", "Files", health.HEADING, "Against speed", "Against the base",
+                   "The wake's loading", "The wake", "Which is louder", "Loudness against thrust and power", "Sound per frequency",
+                   "Spectra per point", "The loudest point", "The noise across the run", "The dwells and the silences",
+                   vibration.HEADING, "The room", "The room's air", "The zeros", "Events", "Bring-up's checks", "The pole count", "The swap test", "The tap test",
+                   "Recordings overlaid", "The strongest peaks", "Each file's spectrum")
 #: **An experiment's id that is its section's heading as it is** ([`experiment_headings`]): ASCII
 #: letters, digits and `_`, in parts joined by single hyphens -- no `-` at either end, which VS
 #: Code's preview takes off its anchor and GitHub keeps, and no `--`, which GitLab makes one.
@@ -728,7 +788,7 @@ CONFIG_DEEPEST = 16
 #: **config.json's members the board's report keeps** (the crate's `results::FACT_MEMBERS`), and the
 #: most values it keeps of them (`results::FACTS_MOST_VALUES`), each counted as
 #: [`CONFIG_MOST_VALUES`] counts them, a name given twice each time: past it, the file is unreadable
-#: to the report. Its own config.json keeps 31.
+#: to the report. Its own config.json keeps 32.
 RESULTS_FACT_MEMBERS = ("id", "kind", "name", "description", "dry_run", "state", "direction", "firmware", "started",
                         "finished", "propeller", "sweep", "base")
 RESULTS_FACTS_MOST_VALUES = 128
@@ -1344,7 +1404,15 @@ class PointsRow:
             if quantity in header:
                 self.board[quantity] = read_whole(row.get(quantity)) if how == "count" else read_number(row.get(quantity))
         self.columns = [quantity for quantity in QUANTITIES if quantity in header]
-        self.unchecked_columns = {name: read_number(row.get(name)) for name in UNCHECKED_COLUMNS if name in header}
+        unchecked = UNCHECKED_COLUMNS + APPENDED_UNCHECKED_COLUMNS
+        self.unchecked_columns = {name: read_number(row.get(name)) for name in unchecked if name in header}
+        #: **Each room sensor's own reading over the window** as points.csv printed it, by column, those
+        #: the file has: none from a firmware before 0.4 ([`air.ROOM_SENSOR_COLUMNS`]), and each made
+        #: the room's by the board, none from a firmware before 0.5 ([`air.ROOM_CORRECTED_COLUMNS`]).
+        #: Kept, shown and summed over the run, never checked, as no other file holds them.
+        self.room_sensor_columns = {name: read_number(row.get(name))
+                                    for name in air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS
+                                    if name in header}
         self.recomputed = {}
         self.derived = {}
         #: **The window's acoustics at each microphone** ([`window_acoustics`]): its levels, its
@@ -1819,6 +1887,10 @@ def recompute_window(row, experiment, lines, last_zero):
         read_pa = float(numpy.mean(values))
         found["wake_deviation_pa"] = float(numpy.std(values))
         found["wake_read_pa"] = read_pa
+        # The line furthest from zero, either way, as read: at the SDP810's full scale the window's
+        # mean is only a bound ([`wake_bounds`]). points.csv has no such column, so it is compared
+        # with nothing.
+        found["wake_largest_pa"] = float(numpy.max(numpy.abs(values)))
         zero_pa = zero_value(last_zero, "wake_read_pa")
         if row.kind == "dwell" and isinstance(zero_pa, NotChecked):
             found["wake_pa"] = zero_pa
@@ -1828,7 +1900,7 @@ def recompute_window(row, experiment, lines, last_zero):
             # A zero's and the silence's wake is the mean as read (protocol.md, points.csv).
             found["wake_pa"] = read_pa
     else:
-        found["wake_pa"] = found["wake_deviation_pa"] = found["wake_read_pa"] = None
+        found["wake_pa"] = found["wake_deviation_pa"] = found["wake_read_pa"] = found["wake_largest_pa"] = None
     found["throttle_limited"] = any("throttle_limited" in experiment.telemetry.flags[position]
                                     for position in numpy.nonzero(in_lines)[0] + lines["offset"])
 
@@ -1955,11 +2027,14 @@ def flag_entry(experiment, row, flag, board_has, files_say, reason):
 
 
 class Analysis:
-    """**Everything the analyzer found**: each experiment's result, each loose recording's."""
+    """**Everything the analyzer found**: each experiment's result, each loose recording's, and
+    bring-up's checks on the loose recordings, None without one."""
 
     def __init__(self):
         self.experiments = []
         self.recordings = []
+        self.bringup = None
+        self.bringup_settings = None
         self.problems = []
         self.notes = []
         self.settings = {}
@@ -2185,7 +2260,24 @@ def analyze_vibration(experiment, name):
     summary = vibration_summary(wav, scale)
     if summary["repeated_samples"]:
         experiment.notes.append(f"{name}: the counter repeats {summary['repeated_samples']} time(s)")
+    # Each axis's samples at the sensor's rail, its full scale either way (doc/analysis.md,
+    # "Vibration"): there the chip cut the peaks, so the window's RMS reads low, a lower bound.
+    summary.update(rail_counts(wav))
     return summary, None
+
+
+def rail_counts(wav):
+    """**Each axis's samples at the vibration sensor's rail** (doc/analysis.md, "Vibration"): how
+    many of a file's x, y and z samples sit at 16-bit PCM's ends, ±16 g at the board's 2,048 counts
+    per g, where the chip clipped them; {"vibration_x_rail": n, ...}. A file's own numbers, beside
+    the board's summary, which counts none. The ends as the file holds them, in the stand's axes:
+    −32,768 or 32,767 counts, and −32,767 too, the chip's 32,767 on an axis turned round
+    ([`bringup.at_rail`])."""
+    counts = {}
+    for axis, name in enumerate(("x", "y", "z")):
+        # The axis's samples at either end, True each, summed: how many.
+        counts[f"vibration_{name}_rail"] = int(numpy.sum(bringup.at_rail(wav.samples[:, axis])))
+    return counts
 
 
 def boots_from_events(events):
@@ -2634,6 +2726,9 @@ def analyze_experiment(experiment, zero_rule="last"):
                 experiment, row, "zero_drift", "zero_drift" in row.flags, spread > ZERO_DRIFT_G,
                 f"the sweep's zeros are {spread:.4f} g apart, the limit {ZERO_DRIFT_G} g"))
 
+    # The zero at the top's turn, and with none, each sweep whose zeros either side drifted apart.
+    result["turn_zero"] = turn_zero_outcome(experiment)
+
     # Levels and vibration from their files.
     vibration_quantities = ("vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_rate_hz", "vibration_lost")
     for row in experiment.rows:
@@ -2669,10 +2764,22 @@ def analyze_experiment(experiment, zero_rule="last"):
                 row.recomputed[quantity] = float(summary["header_rate_hz"])
             else:
                 row.recomputed[quantity] = summary[quantity]
+        # The samples the file holds and each axis's at the rail, which no file of the board's
+        # counts: kept with the analyzer's own values, for the vibration's section.
+        if summary is not None:
+            row.derived["vibration_samples"] = summary["frames"]
+            for axis in ("x", "y", "z"):
+                row.derived[f"vibration_{axis}_rail"] = summary[f"vibration_{axis}_rail"]
+    # The board's own word of a sample at the rail, each dwell's, for one whose file is not read.
+    vibration_warnings(experiment)
     # The room: points.csv's flag against its own levels, then the floor from the analyzer's.
     judge_room_flag(experiment, result)
     result["room"] = room_floor(experiment)
+    # The room's air in each window, which the wake's correction below takes its pressure from;
+    # then the zero line; then the wake's loading, from the zero line's thrust and wake.
+    window_air(experiment)
     zero_line(experiment)
+    result["wake"] = wake_outcome(experiment)
     if zero_rule == "line":
         for row in experiment.rows:
             if row.kind != "dwell" or not row.has_window():
@@ -2782,6 +2889,52 @@ def zero_spreads(experiment):
     return spreads
 
 
+def top_turn_zero(config):
+    """**Whether each sweep stopped for a zero at its top's turn**, config.json's
+    `sweep.top_turn_zero` (protocol.md, Steps): True for "yes", and for a file from before the
+    choice, which has no such member and zeroed at every turn; False for "no", the motor having run
+    straight on from the up leg into the down leg; None for anything else, which the board never
+    writes."""
+    sweep = member_object(config, "sweep")
+    if "top_turn_zero" not in sweep:
+        return True
+    value = sweep.get("top_turn_zero")
+    if value == "yes":
+        return True
+    if value == "no":
+        return False
+    return None
+
+
+def turn_zero_outcome(experiment):
+    """**The zero at the top's turn, and the drift a sweep without one spreads** (protocol.md, Steps
+    and points.csv): {"top_turn_zero": True, False or None ([`top_turn_zero`]), "spread": the sweeps
+    whose zeros either side are more than [`ZERO_DRIFT_G`] apart by the analyzer's own cell means
+    ([`zero_spreads`]), each {"sweep", "attempt", "apart_g"}, in points.csv's order}. A sweep is
+    listed only with no zero at the turn, and only when it ran on into a down leg, a down dwell of
+    its sweep and attempt in points.csv: then nothing between its zero before and its zero after
+    caught where the drift came, the last zero before the down leg is the zero before the up leg,
+    and the zero line spreads the drift straight across both legs. A sweep with no down leg -- its
+    offset past the top, or the range rule's turn before its first dwell -- came down to its zero
+    after as it would with a zero at the turn, and is not listed; nor is a zero after that could
+    not be worked out, or a sweep with no cell mean. An option neither yes nor no lists none."""
+    option = top_turn_zero(experiment.config)
+    spread = []
+    if option is not False:
+        return {"top_turn_zero": option, "spread": spread}
+    # The (sweep, attempt) pairs that ran on into a down leg: a set, as only membership is asked.
+    ran_on = set()
+    for row in experiment.rows:
+        if row.kind == "dwell" and row.leg == "down":
+            ran_on.add((row.sweep, row.attempt))
+    for row, apart in zero_spreads(experiment):
+        if (row.sweep, row.attempt) not in ran_on:
+            continue
+        if isinstance(apart, float) and apart > ZERO_DRIFT_G:
+            spread.append({"sweep": row.sweep, "attempt": row.attempt, "apart_g": apart})
+    return {"top_turn_zero": option, "spread": spread}
+
+
 def zero_line(experiment):
     """**The zero line** (protocol.md, "Steps"): straight from each zero to the next, so a dwell's
     thrust, idle draw and wake are reckoned from the zeros on either side, interpolated at the
@@ -2789,7 +2942,9 @@ def zero_line(experiment):
     check compares; this is the analyzer's own, and what the charts draw. The zeros are chosen by
     their windows' times within the dwell's boot, not by the file's order, as a board holding a
     leg's rows may write its closing zero first; the zero after must be of the dwell's own sweep and
-    attempt, so that no line runs across a stop and its inspection. A dwell after the last zero, as
+    attempt, so that no line runs across a stop and its inspection. A sweep with no zero at its turn
+    (`top_turn_zero` no) has its zero before and its zero after alone, and the line runs straight
+    between them under both its legs. A dwell after the last zero, as
     a cut experiment has, keeps the last zero's; a dwell that could not be placed in a boot, or a
     zero it would be reckoned from that could not be placed or worked out, leaves the line unknown.
 
@@ -2810,7 +2965,7 @@ def zero_line(experiment):
             has_power = row.recomputed.get("power_w") is not None
             row.derived.update({"zero_line": "not placed", "thrust_zero_line_g": unknown if has_cell else None,
                                 "power_less_idle_zero_line_w": unknown if has_power else None,
-                                "wake_zero_line_pa": unknown, "wake_corrected_pa": None})
+                                "wake_zero_line_pa": unknown, "wake_corrected_pa": None, "thrust_zero_step_g": None})
             row.derived["grams_per_watt"] = grams_per_watt(row.derived["thrust_zero_line_g"],
                                                            row.derived["power_less_idle_zero_line_w"])
             continue
@@ -2858,6 +3013,16 @@ def zero_line(experiment):
             row.derived["thrust_zero_line_g"] = (zero_cell - cell_mean) / counts_per_gram
         else:
             row.derived["thrust_zero_line_g"] = None
+        # How far the cell's zero moved between the two zeros the line runs between: the most the
+        # thrust's zero can be off at this dwell, had the drift come as a step ([`air.ratio_least_pa`]).
+        row.derived["thrust_zero_step_g"] = zero_step_g(before, after, counts_per_gram)
+        # The thrust against each of the two zeros alone, the ends of what they allow: the zero may
+        # have moved at any moment between its readings, so the true zero under the dwell lies
+        # between them, and the line's own thrust between these two (doc/analysis.md, "Every run
+        # against one base"). Kept where the line's thrust is a number.
+        row.derived["thrust_zero_ends_g"] = None
+        if isinstance(row.derived["thrust_zero_line_g"], float):
+            row.derived["thrust_zero_ends_g"] = zero_ends_g(before, after, cell_mean, counts_per_gram)
         power_w = row.recomputed.get("power_w")
         supply_v = row.recomputed.get("supply_v")
         idle_a = at_middle("current_a")
@@ -2875,14 +3040,14 @@ def zero_line(experiment):
             row.derived["wake_zero_line_pa"] = read_pa - zero_pa
         else:
             row.derived["wake_zero_line_pa"] = None
-        # The wake's pressure as the room's air makes it: × 966 ÷ p, p the BMP280's pressure in hPa
-        # with its offset from a weather station (config.json's calibration.room_pressure_offset_pa).
-        room_pa = row.unchecked_columns.get("room_pressure_pa")
+        # The wake's pressure as the room's air makes it: × 966 ÷ p, p the window's pressure in hPa
+        # ([`window_air`]): the BMP280's with its offset from a weather station (config.json's
+        # calibration.room_pressure_offset_pa), else standard pressure, which `density_from` names.
         wake_pa = row.derived["wake_zero_line_pa"]
-        if isinstance(wake_pa, float) and room_pa:
-            calibration = experiment.config.get("calibration") if isinstance(experiment.config.get("calibration"), dict) else {}
-            offset_pa = number(calibration.get("room_pressure_offset_pa")) or 0.0
-            row.derived["wake_corrected_pa"] = wake_pa * SDP810_CALIBRATION_HPA / ((room_pa + offset_pa) / 100.0)
+        pressure_pa = row.derived.get("air_pressure_pa")
+        if isinstance(wake_pa, float) and isinstance(pressure_pa, float):
+            # Multiplied first, then divided, as before the air module: the same double to the last digit.
+            row.derived["wake_corrected_pa"] = wake_pa * SDP810_CALIBRATION_HPA / (pressure_pa / 100.0)
         else:
             row.derived["wake_corrected_pa"] = None
         # Thrust per watt: the drive's g/W, read against thrust (analysis.md), over the power less
@@ -2890,6 +3055,165 @@ def zero_line(experiment):
         # either unknown, the other there, leaves g/W unknown too.
         row.derived["grams_per_watt"] = grams_per_watt(row.derived["thrust_zero_line_g"],
                                                        row.derived["power_less_idle_zero_line_w"])
+
+
+def room_temperature_offset(experiment):
+    """**The room's temperature less the SHT45's that the board added**, in °C: config.json's
+    calibration.room_temperature_offset_c, as the experiment ran with it; 0 for a file from before
+    the offset, or one whose offset is none (null, which is what the board records for one it
+    refused). The board applied it before writing points.csv's room_temperature_c, its humidity
+    moved to that temperature (crates/experiment's air.rs), so the analyzer only names it, and never
+    adds it to those columns again."""
+    calibration = experiment.config.get("calibration")
+    if not isinstance(calibration, dict):
+        return 0.0
+    offset_c = number(calibration.get("room_temperature_offset_c"))
+    return 0.0 if offset_c is None else offset_c
+
+
+def room_temperature_words(experiment):
+    """**The report's fact on the room's temperature**, said only when the board corrected it:
+    "the SHT45's plus -3 °C (config.json's calibration.room_temperature_offset_c): points.csv's
+    room_temperature_c and room_humidity_percent are the room's, as the board corrected them"; None
+    for an offset of 0, or none. **From firmware 0.5 on, the part that gave it** is read from the
+    windows ([`room_temperature_sources`]): the SHT45's as before where it gave every window's, the
+    BMP280's with its own offset where the SHT45 was silent throughout, both where it was silent in
+    some windows, and None where neither gave any; a folder without the parts made the room's reads
+    exactly as analyzer 0.15 read it."""
+    offset_c = room_temperature_offset(experiment)
+    sources = room_temperature_sources(experiment)
+    sht45 = f"the SHT45's plus {offset_c:g} °C ({literal('calibration.room_temperature_offset_c')} in config.json)"
+    said = "points.csv's room temperature and humidity are the room's, as the board corrected them"
+    if sources is None:
+        # Before firmware 0.5: the SHT45's alone, said only with an offset, as before.
+        if offset_c == 0:
+            return None
+        return f"{sht45}: {said}"
+    sht45_windows = sources["SHT45"]
+    bmp280_windows = sources["BMP280"]
+    if bmp280_windows == 0:
+        # The SHT45's in every window that had one, or no window with one: as before, said only
+        # with an offset, and nothing where no part gave the room's temperature.
+        if offset_c == 0 or sht45_windows == 0:
+            return None
+        return f"{sht45}: {said}"
+    offset = temperature_offsets(experiment)["BMP280"]
+    bmp280 = "the BMP280's own, no offset set"
+    if offset:
+        bmp280 = f"the BMP280's plus {offset:g} °C ({literal('calibration.bmp280_temperature_offset_c')} in config.json)"
+    if sht45_windows == 0:
+        # The SHT45 silent in every window: the BMP280's throughout, and no humidity to name.
+        return (f"{bmp280}, the SHT45 silent throughout: points.csv's room temperature is the room's, as the board "
+                "corrected it")
+    if offset_c == 0:
+        sht45 = "the SHT45's own, no offset set"
+    windows = room_sensors_summary(experiment)["corrected"]["windows"]
+    return f"{sht45}, or in {bmp280_windows} of the {windows} windows, the SHT45 silent, {bmp280}: {said}"
+
+
+def temperature_offsets(experiment):
+    """**Each room sensor's temperature offset as config.json says the board used it**, by the
+    part's name, "SHT45", "BMP280" and "AHT20" ([`air.CORRECTED_SENSORS`]), each in °C, None for one
+    none set -- missing, `null`, which the board records for one it refused, or not a number. Read
+    by the board's rule, as [`room_temperature_offset`] reads the SHT45's: a number, or a text that
+    holds one, as a hand may write it and the board takes it (its config.rs). Named, never added:
+    the board added each before writing points.csv's columns made the room's."""
+    calibration = member_object(experiment.config, "calibration")
+    return {name: number(calibration.get(member)) for name, member, *_ in air.CORRECTED_SENSORS}
+
+
+def corrected_recorded(experiment):
+    """**Whether points.csv has each part made the room's**, as from firmware 0.5 on
+    ([`air.ROOM_CORRECTED_COLUMNS`]): a folder without them is read exactly as analyzer 0.15 read it."""
+    header = experiment.points_header or []
+    for name in air.ROOM_CORRECTED_COLUMNS:
+        if name in header:
+            return True
+    return False
+
+
+def room_sensors_summary(experiment):
+    """**Each room sensor's own reading over the run, beside the room's** ([`air.room_sensors`]): every
+    window points.csv gives one, its room's temperature and humidity and each part's own, with the
+    offset the board applied ([`room_temperature_offset`]); `recorded` only when points.csv has the
+    parts' own columns, which a folder from a firmware before 0.4 lacks. **`corrected`**, each part
+    made the room's by the board beside the offset config.json names ([`air.corrected_sensors`]), only
+    when points.csv has those columns, from firmware 0.5 on; None otherwise, the rest as before."""
+    header = experiment.points_header or []
+    recorded = False
+    for name in air.ROOM_SENSOR_COLUMNS:
+        if name in header:
+            recorded = True
+    windows = []
+    for row in experiment.rows:
+        if not row.has_window():
+            continue
+        window = {name: row.unchecked_columns.get(name) for name in air.ROOM_COLUMNS}
+        window.update(row.room_sensor_columns)
+        windows.append(window)
+    found = air.room_sensors(windows, room_temperature_offset(experiment), recorded)
+    found["corrected"] = None
+    if corrected_recorded(experiment):
+        found["corrected"] = air.corrected_sensors(windows, temperature_offsets(experiment))
+    return found
+
+
+def room_temperature_sources(experiment):
+    """**How many windows had the room's temperature from each part**, from firmware 0.5 on, by the
+    windows' own columns ([`air.room_temperature_from`]): {"SHT45": n, "BMP280": m}, a window with
+    neither in no count. None for a folder without the parts made the room's, from a firmware before
+    0.5, whose room's temperature was the SHT45's alone and is read as analyzer 0.15 read it."""
+    corrected = room_sensors_summary(experiment)["corrected"]
+    if corrected is None:
+        return None
+    return corrected["room_from"]
+
+
+def bmp280_room_windows(experiment):
+    """**How many windows had the room's temperature from the BMP280**, the SHT45 silent in them
+    ([`room_temperature_sources`]): 0 for a folder without the parts made the room's, from a
+    firmware before 0.5, whose room's temperature was the SHT45's alone."""
+    sources = room_temperature_sources(experiment)
+    if sources is None:
+        return 0
+    return sources["BMP280"]
+
+
+def typed_temperature_from(experiment):
+    """**config.json's `room_temperature_from`**, the part its `room_temperature_c` came from at
+    Start, as firmware 0.5 writes it: "SHT45", "BMP280" or "typed"; None for a file without it, or
+    with anything but a text there."""
+    value = experiment.config.get("room_temperature_from")
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def zero_step_g(before, after, counts_per_gram):
+    """**How far the cell's zero moved from one zero to the next**, in g: |the later zero's cell
+    mean − the earlier's| ÷ |counts_per_gram| ([`zero_line`]); None without both zeros, either's
+    cell mean as a number, or a calibration."""
+    if before is None or after is None or not counts_per_gram:
+        return None
+    first = before.recomputed.get("cell_mean")
+    second = after.recomputed.get("cell_mean")
+    if not isinstance(first, float) or not isinstance(second, float):
+        return None
+    return abs(second - first) / abs(counts_per_gram)
+
+
+def zero_ends_g(before, after, cell_mean, counts_per_gram):
+    """**A dwell's thrust against each of its two zeros alone**, in g: (against the zero before,
+    against the zero after), each (the zero's cell mean − the dwell's) ÷ counts_per_gram as the zero
+    line reckons its own ([`zero_line`]); None without both zeros, a cell mean of each and the
+    dwell's, or a calibration."""
+    if before is None or after is None or not counts_per_gram or not isinstance(cell_mean, float):
+        return None
+    first = before.recomputed.get("cell_mean")
+    second = after.recomputed.get("cell_mean")
+    if not isinstance(first, float) or not isinstance(second, float):
+        return None
+    return (first - cell_mean) / counts_per_gram, (second - cell_mean) / counts_per_gram
 
 
 def grams_per_watt(thrust_g, less_idle_w):
@@ -2907,16 +3231,498 @@ def grams_per_watt(thrust_g, less_idle_w):
     return None
 
 
+# --- the room's air and the wake's loading (doc/analysis.md, "Thrust and efficiency") ----------------
+
+
+def pressure_offset_pa(experiment):
+    """**The BMP280's offset from a weather station**, config.json's
+    `calibration.room_pressure_offset_pa`, in Pa: 0 until bring-up has checked it, and 0 for a
+    member missing or not a number."""
+    offset = json_number(member_object(experiment.config, "calibration").get("room_pressure_offset_pa"))
+    return offset if offset is not None else 0.0
+
+
+def window_air(experiment):
+    """**Each window's air** (doc/analysis.md, "Thrust and efficiency"; [`air.room_air`]): from
+    points.csv's room columns, the means of the BMP280's and the SHT45's reads inside the window,
+    the pressure with the BMP280's offset ([`pressure_offset_pa`]); each one missing replaced alone,
+    the temperature by config.json's `room_temperature_c`, typed at setup or read at Start. Each
+    row's `derived` gains `air_pressure_pa`, `air_temperature_c` and `air_humidity_percent`, each as
+    used, `density_kg_m3` and `density_from`, "measured" or the replacements' words; a window with
+    none of the three is given the replacements alone, as a file without the room's columns has."""
+    offset_pa = pressure_offset_pa(experiment)
+    typed_c = json_number(experiment.config.get("room_temperature_c"))
+    for row in experiment.rows:
+        columns = row.unchecked_columns
+        found = air.room_air(columns.get("room_pressure_pa"), columns.get("room_temperature_c"),
+                             columns.get("room_humidity_percent"), offset_pa, typed_c)
+        row.derived.update({"air_pressure_pa": found["pressure_pa"], "air_temperature_c": found["temperature_c"],
+                            "air_humidity_percent": found["humidity_percent"],
+                            "density_kg_m3": found["density_kg_m3"], "density_from": found["from"]})
+
+
+def warning_moments(experiment, code):
+    """**Each warning of `code` in events.csv, placed in its run of telemetry.csv's lines**: a list
+    of (the run, counted from 0, and its time_us by that boot's clock). events.csv splits into boots
+    at each `boot` row, and the boots that wrote lines are the first and each later one with a
+    retry ([`boots_from_events`]), in order, as telemetry.csv's runs are; where the two counts
+    disagree, a later boot's warning is placed in no run, as no window could be told for it."""
+    groups = [[]]
+    for event in experiment.events:
+        if event.get("kind", "").strip() == "boot":
+            groups.append([])
+        else:
+            groups[-1].append(event)
+    wrote = []
+    for number_of_boot, group in enumerate(groups):
+        retried = False
+        for event in group:
+            if event.get("kind", "").strip() == "event" and re.search(r"\bkind=retry\b", event.get("text", "")):
+                retried = True
+        # The first boot always wrote; a later one only with its retry.
+        wrote.append(number_of_boot == 0 or retried)
+    sure = sum(1 for each in wrote if each) == len(experiment.telemetry.segments)
+    moments = []
+    run = -1
+    for boot_wrote, group in zip(wrote, groups):
+        if boot_wrote:
+            run += 1
+        for event in group:
+            if event.get("kind", "").strip() != "warning":
+                continue
+            # `\b` on either side: the code as a whole word, never the start of a longer one.
+            if not re.search(rf"\bcode={re.escape(code)}\b", event.get("text", "")):
+                continue
+            time_us = number(event.get("time_us"))
+            if time_us is None or not boot_wrote:
+                continue
+            if run == 0 or sure:
+                moments.append((run, time_us))
+    return moments
+
+
+def wake_bounds(experiment):
+    """**The windows whose wake is only a bound** (protocol.md, `wake_full_scale`): a read beyond the
+    SDP810's ±500 Pa rails its output near ±546 Pa, so the window's mean is then a bound, at least
+    what it reads. A window is one when a line of telemetry.csv in it reads beyond ±500 Pa, or a
+    `wake_full_scale` warning came inside it in its own boot: the warning catches a single read past
+    the range that its line's mean of three reads hides. Each row's `derived` gains `wake_bound`,
+    True or False where it has a wake, None where it has none."""
+    moments = warning_moments(experiment, "wake_full_scale")
+    for row in experiment.rows:
+        largest = row.recomputed.get("wake_largest_pa")
+        if not isinstance(largest, float):
+            row.derived["wake_bound"] = None
+            continue
+        bound = largest > air.WAKE_FULL_SCALE_PA
+        if row.has_window() and row.segment is not None:
+            for run, time_us in moments:
+                if run == row.segment and row.start_us <= time_us <= row.end_us:
+                    bound = True
+        row.derived["wake_bound"] = bound
+
+
+def vibration_warnings(experiment):
+    """**The dwells with the board's `vibration_full_scale` warning inside them** (protocol.md, a
+    sample at ±16 g: the window's RMS is a bound), in their own boot, as [`wake_bounds`] places the
+    wake's: each dwell's `derived` gains `vibration_warned`, True or False where it has a window.
+    The warning names no axis and comes at most once a second; [`clipped_axes`] takes it only for a
+    dwell whose file the analyzer did not read, as the file counts every such sample by axis."""
+    moments = warning_moments(experiment, "vibration_full_scale")
+    for row in experiment.rows:
+        if row.kind != "dwell" or not row.has_window():
+            continue
+        warned = False
+        if row.segment is not None:
+            for run, time_us in moments:
+                if run == row.segment and row.start_us <= time_us <= row.end_us:
+                    warned = True
+        row.derived["vibration_warned"] = warned
+
+
+def propeller_diameter(experiment):
+    """**The propeller's diameter**, config.json's `propeller.diameter_mm`, in mm, or None: a
+    baseline has none, and a member missing, not a number or not above zero is none."""
+    diameter = json_number(member_object(experiment.config, "propeller").get("diameter_mm"))
+    if diameter is None or diameter <= 0:
+        return None
+    return diameter
+
+
+def mouth_place(experiment):
+    """**The mouth's place**, (its distance from the motor's axis, its height above the base, the
+    words for where they came from), in mm: config.json's `stand.wake_radius_mm` and
+    `stand.wake_height_mm`, as measured at bring-up or written by `save`; a member missing or not a
+    number replaced by stand.md's place, from tools/stand.py itself ([`air.stand_mouth`]), as the
+    board takes it."""
+    stand_member = member_object(experiment.config, "stand")
+    radius = json_number(stand_member.get("wake_radius_mm"))
+    height = json_number(stand_member.get("wake_height_mm"))
+    if radius is not None and height is not None:
+        return radius, height, "config.json's `stand.wake_radius_mm` and `stand.wake_height_mm`"
+    stand_radius, stand_height = air.stand_mouth()
+    if radius is None and height is None:
+        return stand_radius, stand_height, "stand.md's place, as config.json gives none"
+    if radius is None:
+        return (stand_radius, height, "stand.md's distance from the axis, as config.json gives none, and its "
+                                      "`stand.wake_height_mm`")
+    return radius, stand_height, "config.json's `stand.wake_radius_mm`, and stand.md's height, as it gives none"
+
+
+def pushes(experiment):
+    """**Whether the propeller pushes** (protocol.md, Steps: turned the wrong way for its blades, its
+    thrust below zero, `pushing`): the thrust from the zero line of its settled point at the greatest
+    measured speed is below zero ([`settled_along`]), as the plan's net lift takes the sign. False
+    without a settled point with both."""
+    points = settled_along(experiment, "rpm", load_of(experiment, "thrust_g"))
+    if not points:
+        return False
+    # sorted by the speed, so the last is the top's.
+    return points[-1][2] < 0
+
+
+#: **The wake's states** ([`wake_outcome`]), as wake.csv's `wake_state` gives them.
+WAKE_STATES = ("reads", "zero", "pushing", "dry", "none")
+
+
+def wake_outcome(experiment):
+    """**The wake's pressure and the local loading** (doc/analysis.md, "Thrust and efficiency",
+    "Local loading"): the SDP810's reading less its zero line, × 966 ÷ p ([`zero_line`],
+    [`window_air`]), is the total-pressure rise at the mouth, the local loading of the ring of the
+    disc that air came through ([`air.sampled_ring`]); its **ratio** to the average loading, thrust
+    over the disc's area, is that ring's share.
+
+    Each dwell's `derived` gains `wake_bound` ([`wake_bounds`]), `average_loading_pa` (a propeller's
+    that turned, with a diameter and a thrust; below zero where it pushed) and
+    `local_loading_ratio`, each None where it has none. A ratio is given only where the average
+    loading is at least [`air.ratio_least_pa`] for its sweep: four times the larger of the wake's
+    zero, ±0.5 Pa, and the cell's, the largest step between one of the sweep's zeros and the next,
+    so that neither zero alone moves it by more than a quarter. Returns a dict:
+
+    - `state` ([`WAKE_STATES`]): "dry" for a dry run, which turns nothing; "none" without a wake's
+      reading at any dwell; "pushing" for a propeller whose top settled point's thrust is below zero
+      ([`pushes`]), its slipstream leaving upward, away from the mouth, which then sits in its
+      inflow; "zero" when every dwell's wake lies within ±0.5 Pa of its zero line, bring-up's
+      tolerance at the zeros ([`air.WAKE_ZERO_PA`]) -- for a propeller only where its greatest
+      average loading is at least 2 Pa, so that a ring loaded at a quarter of the average would read
+      -- as a probe lifted out of the wake reads, as for the quietest acoustic runs; "reads"
+      otherwise;
+    - `sensor`, config.json's `wake_sensor`; `diameter_mm`; the mouth's place (`radius_mm`,
+      `height_mm`, `place_from`, [`mouth_place`]) and the `ring` it samples, only for a propeller
+      whose wake reads, with a diameter: a lifted probe, a pushing propeller and a baseline sample
+      no ring of a disc;
+    - `loading`: whether the ratio is worked out, and `why_not` in words where it is not: a dry run
+      turns nothing, a baseline makes no thrust, no wake's reading, no diameter, a propeller that
+      pushes, a wake reading zero throughout, or no thrust, the cell not read;
+    - `zeros`: each sweep's largest step between its zeros, {"sweep", "attempt", "step_g", "step_pa",
+      the step as an average loading on this disc, "least_pa", the least average loading its ratios
+      are given at, "drift", whether its zero after is flagged `zero_drift`}, with a ratio worked
+      out; and `light`, how many dwells had no ratio for being under it;
+    - `bounds`, how many dwells' wakes are bounds; `points`, each settled point's ([`wake_points`]);
+      `sweeps`, each sweep's ratio, the run's and their spread ([`wake_sweeps`])."""
+    wake_bounds(experiment)
+    diameter = propeller_diameter(experiment)
+    radius, height, place_from = mouth_place(experiment)
+    dwells = [row for row in experiment.rows if row.kind == "dwell" and row.has_window()]
+    propeller = experiment.kind != "baseline" and not experiment.dry_run
+    # Each dwell's average loading first: a propeller's that turned, with a diameter, signed, so that
+    # a push is below zero and never read as a load.
+    for row in dwells:
+        thrust = chart_value(row, "thrust_g", experiment)
+        if propeller and diameter is not None and thrust is not None:
+            row.derived["average_loading_pa"] = air.average_loading(thrust, diameter)
+        else:
+            row.derived["average_loading_pa"] = None
+    wakes = []
+    loadings = []
+    for row in dwells:
+        if isinstance(row.derived.get("wake_zero_line_pa"), float):
+            wakes.append(row.derived["wake_zero_line_pa"])
+        if isinstance(row.derived.get("average_loading_pa"), float):
+            loadings.append(row.derived["average_loading_pa"])
+    zero_throughout = bool(wakes) and all(abs(value) <= air.WAKE_ZERO_PA for value in wakes)
+    # The state, each guard in turn: the first that holds names it.
+    if experiment.dry_run:
+        state = "dry"
+    elif not wakes:
+        state = "none"
+    elif propeller and pushes(experiment):
+        state = "pushing"
+    elif zero_throughout and (not loadings or max(loadings) >= air.RATIO_LOADING_LEAST_PA):
+        state = "zero"
+    else:
+        state = "reads"
+    ring = None
+    if propeller and state == "reads" and diameter is not None:
+        ring = air.sampled_ring(radius, height, diameter)
+    # Why no ratio is worked out: the first reason that holds, in the report's words.
+    why_not = None
+    if experiment.dry_run:
+        why_not = "a dry run turns nothing"
+    elif experiment.kind == "baseline":
+        why_not = "a baseline makes no thrust, and its wake is the motor's own"
+    elif state == "none":
+        why_not = "no dwell has the wake's pressure"
+    elif diameter is None:
+        why_not = "config.json gives the propeller no diameter, so the disc has no area"
+    elif state == "pushing":
+        why_not = ("the propeller pushes: its slipstream leaves upward, away from the mouth, which sits in its inflow "
+                   "below the disc")
+    elif state == "zero":
+        why_not = "the wake reads zero throughout"
+    elif not loadings:
+        why_not = "the cell was not read, so the disc's loading is unknown"
+    # Each sweep's largest step between its zeros, from the steps under its dwells ([`zero_line`]),
+    # keyed by (sweep, attempt), as an attempt after a stop has zeros of its own.
+    steps = {}
+    for row in dwells:
+        step = row.derived.get("thrust_zero_step_g")
+        if isinstance(step, float):
+            key = (row.sweep, row.attempt)
+            steps[key] = max(step, steps.get(key, 0.0))
+    # Whether each sweep's zero after carries `zero_drift`, as points.csv flags it.
+    drifted = set()
+    for row in experiment.rows:
+        if row.kind == "zero_after" and "zero_drift" in row.flags:
+            drifted.add((row.sweep, row.attempt))
+    zeros = []
+    if diameter is not None and why_not is None:
+        for (sweep, attempt), step in steps.items():
+            zeros.append({"sweep": sweep, "attempt": attempt, "step_g": step,
+                          "step_pa": air.average_loading(step, diameter),
+                          "least_pa": air.ratio_least_pa(step, diameter), "drift": (sweep, attempt) in drifted})
+    least_by_sweep = {(entry["sweep"], entry["attempt"]): entry["least_pa"] for entry in zeros}
+    light = 0
+    for row in dwells:
+        row.derived["local_loading_ratio"] = None
+        wake = row.derived.get("wake_corrected_pa")
+        loading = row.derived.get("average_loading_pa")
+        if why_not is not None or not isinstance(wake, float) or not isinstance(loading, float):
+            continue
+        # A sweep with no step known, its zeros not both read, is held to the wake's zero alone.
+        least = least_by_sweep.get((row.sweep, row.attempt), air.RATIO_LOADING_LEAST_PA)
+        if loading < least:
+            light += 1
+            continue
+        row.derived["local_loading_ratio"] = wake / loading
+    points = wake_points(experiment)
+    return {"sensor": experiment.config.get("wake_sensor") or None, "state": state, "diameter_mm": diameter,
+            "radius_mm": radius, "height_mm": height, "place_from": place_from, "ring": ring,
+            "loading": why_not is None, "why_not": why_not, "zeros": zeros, "light": light,
+            "bounds": sum(1 for row in dwells if row.derived.get("wake_bound")),
+            "points": points, "sweeps": wake_sweeps(experiment, points)}
+
+
+#: **A settled point's wake and air**, each the mean of its settled dwells' values that have one:
+#: the name in [`wake_points`]' dict, wake.csv's and analysis.json's, and the dwell's own, a derived
+#: value or one worked out from telemetry.csv, None for the thrust as the charts take it. The ratio
+#: is not among them: a point's is its wakes summed over its average loadings summed
+#: ([`ratio_of_sums`]).
+WAKE_POINT_MEANS = (("thrust_g", None), ("wake_zero_line_pa", "wake_zero_line_pa"),
+                    ("wake_corrected_pa", "wake_corrected_pa"), ("wake_deviation_pa", "wake_deviation_pa"),
+                    ("air_pressure_pa", "air_pressure_pa"), ("air_temperature_c", "air_temperature_c"),
+                    ("air_humidity_percent", "air_humidity_percent"), ("density_kg_m3", "density_kg_m3"),
+                    ("average_loading_pa", "average_loading_pa"))
+
+
+def dwell_wake_value(experiment, row, name):
+    """**A dwell's value of `name`** for the wake's tables ([`WAKE_POINT_MEANS`]): with `name` None,
+    its thrust as the charts take it; else its derived value, or the one worked out from
+    telemetry.csv; None where it has none."""
+    if name is None:
+        return chart_value(row, "thrust_g", experiment)
+    value = row.derived.get(name, row.recomputed.get(name))
+    return value if isinstance(value, float) else None
+
+
+def spread_percent(low, high, mean):
+    """**A spread across sweeps in %**: (the greatest − the least) ÷ the mean's size × 100; None
+    without both ends, or with a mean of 0."""
+    if low is None or high is None or mean is None or mean == 0:
+        return None
+    return 100.0 * (high - low) / abs(mean)
+
+
+def ratio_of_sums(rows):
+    """**The local loading's ratio over several dwells** (doc/analysis.md, "Local loading"): their
+    wakes summed over their average loadings summed, Σ wake ÷ Σ (T ÷ A), over those that have a
+    ratio ([`wake_outcome`]), so that each dwell counts by its load: a light dwell, whose thrust's
+    zero moves its own ratio most, moves the sum least. None when none has one."""
+    wake_sum = 0.0
+    loading_sum = 0.0
+    for row in rows:
+        if not isinstance(row.derived.get("local_loading_ratio"), float):
+            continue
+        wake_sum += row.derived["wake_corrected_pa"]
+        loading_sum += row.derived["average_loading_pa"]
+    if loading_sum <= 0:
+        return None
+    return wake_sum / loading_sum
+
+
+def wake_points(experiment):
+    """**Each settled point's wake, loading and air** (doc/analysis.md, "Local loading"): its settled
+    dwells -- each target's over its legs and sweeps, as [`settled_points`] pools them -- in the
+    order of their mean speed; for each, the mean of the dwells' [`WAKE_POINT_MEANS`], its ratio
+    ([`ratio_of_sums`]), the SDP810's correction at its mean pressure where it has a wake, whether
+    any dwell's wake is a bound, the air's sources (`density_from`), and across the sweeps, with two
+    or more, the least and the greatest of each sweep's wake and ratio (`wake_corrected_pa_low`,
+    `wake_corrected_pa_high`, `local_loading_ratio_low`, `local_loading_ratio_high`) and the
+    ratio's spread in % (`local_loading_ratio_spread_percent`)."""
+    by_target = {}
+    for row in experiment.rows:
+        if not is_settled(row):
+            continue
+        speed = chart_value(row, "rpm", experiment)
+        if speed is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((row, speed))
+    points = []
+    for target, found in by_target.items():
+        rows = [row for row, _ in found]
+        point = {"target_rpm": target, "rpm": sum(speed for _, speed in found) / len(found), "dwells": len(rows),
+                 "sweeps": len({row.sweep for row in rows})}
+        for name, source in WAKE_POINT_MEANS:
+            point[name] = mean_of([dwell_wake_value(experiment, row, source) for row in rows])
+        point["local_loading_ratio"] = ratio_of_sums(rows)
+        # The correction only where there is a wake to correct: without the SDP810 it would be a
+        # factor applied to nothing.
+        point["correction"] = None
+        if point["air_pressure_pa"] is not None and point["wake_corrected_pa"] is not None:
+            point["correction"] = air.wake_factor(point["air_pressure_pa"])
+        point["bound"] = any(row.derived.get("wake_bound") for row in rows)
+        # The air's sources, each named once, in the order the dwells give them: a dict keeps the
+        # order its keys were added in, and a key added again stays where it was.
+        sources = {}
+        for row in rows:
+            sources[row.derived.get("density_from") or air.MEASURED] = True
+        point["density_from"] = "; ".join(sources)
+        # Each sweep's rows, legs and attempts pooled: its mean wake, and its ratio of sums.
+        by_sweep = {}
+        for row in rows:
+            by_sweep.setdefault(row.sweep, []).append(row)
+        wakes = []
+        ratios = []
+        for sweep_rows in by_sweep.values():
+            wake = mean_of([dwell_wake_value(experiment, row, "wake_corrected_pa") for row in sweep_rows])
+            if wake is not None:
+                wakes.append(wake)
+            ratio = ratio_of_sums(sweep_rows)
+            if ratio is not None:
+                ratios.append(ratio)
+        for name, values in (("wake_corrected_pa", wakes), ("local_loading_ratio", ratios)):
+            point[f"{name}_low"] = min(values) if len(values) >= 2 else None
+            point[f"{name}_high"] = max(values) if len(values) >= 2 else None
+        point["local_loading_ratio_spread_percent"] = spread_percent(
+            point["local_loading_ratio_low"], point["local_loading_ratio_high"], point["local_loading_ratio"])
+        points.append(point)
+    return sorted(points, key=lambda point: point["rpm"])
+
+
+def wake_sweeps(experiment, points):
+    """**Each sweep's loading ratio, the run's, and their spread** (bringup.md, "The cage's effect":
+    the ratio "the same from sweep to sweep within a few percent"): each a ratio of sums
+    ([`ratio_of_sums`]) over the settled dwells that have a ratio and whose wake is no bound -- a
+    bound is only at least what it reads -- at the targets at which every sweep has one, legs and
+    attempts pooled, so that the sweeps are set against each other at the same speeds; with one
+    sweep, or no target shared, over each sweep's own. The run's ratio is the same sum over every
+    sweep's dwells so chosen. Returns {"sweeps": [{"sweep", "points", "dwells",
+    "local_loading_ratio"}] in the sweeps' order, "shared": whether the sweeps were set at shared
+    targets, "ratio": the run's, "spread_percent": (the greatest − the least of the sweeps') ÷ the
+    run's × 100 with two sweeps or more, else None, "bounds_left_out": how many dwells with a ratio
+    were left out as bounds}. `points` gives the targets' order, their speeds' ([`wake_points`])."""
+    by_sweep = {}
+    bounds_left_out = 0
+    for row in experiment.rows:
+        if not is_settled(row) or not isinstance(row.derived.get("local_loading_ratio"), float):
+            continue
+        if row.derived.get("wake_bound"):
+            bounds_left_out += 1
+            continue
+        # setdefault twice: the sweep's dict of targets, then the target's list of dwells.
+        by_sweep.setdefault(row.sweep, {}).setdefault(row.target_rpm, []).append(row)
+    found = {"sweeps": [], "shared": False, "ratio": None, "spread_percent": None, "bounds_left_out": bounds_left_out}
+    if not by_sweep:
+        return found
+    # The targets every sweep has: the intersection of each sweep's set of targets, `*` handing the
+    # sets to set.intersection one by one; kept in the points' order of speed.
+    common = set.intersection(*(set(targets) for targets in by_sweep.values()))
+    order = [point["target_rpm"] for point in points]
+    shared = [target for target in order if target in common]
+    found["shared"] = len(by_sweep) >= 2 and bool(shared)
+    chosen_rows = []
+    # The sweeps in their own order, a row without a sweep's number last.
+    for sweep in sorted(by_sweep, key=lambda value: (value is None, value or 0)):
+        targets = by_sweep[sweep]
+        chosen = shared if found["shared"] else [target for target in order if target in targets]
+        rows = [row for target in chosen for row in targets[target]]
+        chosen_rows += rows
+        found["sweeps"].append({"sweep": sweep, "points": len(chosen), "dwells": len(rows),
+                                "local_loading_ratio": ratio_of_sums(rows)})
+    found["ratio"] = ratio_of_sums(chosen_rows)
+    ratios = [entry["local_loading_ratio"] for entry in found["sweeps"] if entry["local_loading_ratio"] is not None]
+    if len(ratios) >= 2:
+        found["spread_percent"] = spread_percent(min(ratios), max(ratios), found["ratio"])
+    return found
+
+
+def ratio_along(experiment, axis, leg=None):
+    """**The local loading's ratio at each settled point along an axis**, as [`settled_along`] gives
+    a quantity's, for the comparisons and the experiments together: each target's settled dwells
+    that have a ratio and the axis's value, their mean x, their ratio of sums ([`ratio_of_sums`]),
+    the scatter across the sweeps, the greatest less the least of each sweep's own ratio of sums,
+    with two sweeps or more, and how many sweeps. A list of (target, x, value, scatter, sweeps),
+    sorted by x. With `leg`, that leg's dwells alone, as [`settled_along`] takes them."""
+    by_target = {}
+    for row in experiment.rows:
+        if not is_settled(row) or not isinstance(row.derived.get("local_loading_ratio"), float):
+            continue
+        if leg is not None and row.leg != leg:
+            continue
+        x = dwell_load(experiment, row, axis)
+        if x is None:
+            continue
+        by_target.setdefault(row.target_rpm, []).append((x, row))
+    points = []
+    for target, found in by_target.items():
+        rows = [row for _, row in found]
+        by_sweep = {}
+        for row in rows:
+            by_sweep.setdefault(row.sweep, []).append(row)
+        sweep_values = [ratio_of_sums(each) for each in by_sweep.values()]
+        scatter = None
+        if len(sweep_values) >= 2:
+            scatter = max(sweep_values) - min(sweep_values)
+        points.append((target, sum(x for x, _ in found) / len(found), ratio_of_sums(rows), scatter, len(sweep_values)))
+    return sorted(points, key=lambda point: point[1])
+
+
+def local_ratio_value(row):
+    """**A dwell's own local loading's ratio** ([`wake_outcome`]), as the experiments together draw
+    a dwell that did not settle; None where it has none."""
+    value = row.derived.get("local_loading_ratio")
+    return value if isinstance(value, float) else None
+
+
 #: **The quantities a chart takes from the zero line first**, each with its derived value's name:
 #: thrust and the power less the ESC's idle draw, which points.csv reckons from the last zero alone.
 ZERO_LINE_VALUES = {"thrust_g": "thrust_zero_line_g", "power_less_idle_w": "power_less_idle_zero_line_w"}
+#: **The quantities the analyzer alone derives**, which no file holds, so that a chart takes each
+#: from its derived value alone: the wake from the zero line × 966 ÷ p, the average loading and the
+#: loading ratio ([`wake_outcome`]), and the room's air ([`window_air`]).
+DERIVED_VALUES = ("wake_corrected_pa", "average_loading_pa", "local_loading_ratio", "air_pressure_pa",
+                  "density_kg_m3")
 
 
 def chart_value(row, quantity, experiment):
     """**The value a chart and the tables draw**: the analyzer's own from the files when it has
     one, else points.csv's; thrust and the power less idle from the zero line first, then the
-    analyzer's own reckoned from the last zero, then points.csv's; a dry run's speed is points.csv's,
-    simulated."""
+    analyzer's own reckoned from the last zero, then points.csv's; the wake's corrected pressure,
+    the loading and the air the analyzer's alone ([`DERIVED_VALUES`]); a dry run's speed is
+    points.csv's, simulated."""
+    if quantity in DERIVED_VALUES:
+        value = row.derived.get(quantity)
+        return value if isinstance(value, float) else None
     if quantity in ZERO_LINE_VALUES:
         candidates = (row.derived.get(ZERO_LINE_VALUES[quantity]), row.recomputed.get(quantity), row.board.get(quantity))
         for value in candidates:
@@ -3275,10 +4081,7 @@ def sound_reading(experiment, name, wav=None):
             return found
     counts = wav.counts(0)
     found = {"levels": sound_levels(counts, wav.rate_hz), "spectrum": None, "why": None}
-    # At another rate, as many samples as span 16,384 at 48 kHz, so that the bands are as wide;
-    # read_wav refuses a rate of 0 or less.
-    segment = max(16, round(DWELL_SPECTRUM_SEGMENT * wav.rate_hz / SAMPLE_RATE_HZ))
-    frequencies, power = welch_power(counts, wav.rate_hz, segment)
+    frequencies, power = dwell_power(counts, wav.rate_hz)
     if len(frequencies) < 2:
         found["why"] = "short"
     else:
@@ -3294,6 +4097,15 @@ def sound_reading(experiment, name, wav=None):
                              "band_hz": float(frequencies[1] - frequencies[0]), "rate_hz": wav.rate_hz}
     experiment.sound_readings[name] = found
     return found
+
+
+def dwell_power(counts, rate_hz):
+    """**A recording's Welch power as the acoustics take it** ([`DWELL_SPECTRUM_SEGMENT`]): at another
+    rate, as many samples as span 16,384 at 48 kHz, so that the bands are as wide; read_wav refuses a
+    rate of 0 or less. An experiment's window and a loose file both, so that a loose file's bands are
+    a window's for the same file ([`loose_bands`])."""
+    segment = max(16, round(DWELL_SPECTRUM_SEGMENT * rate_hz / SAMPLE_RATE_HZ))
+    return welch_power(counts, rate_hz, segment)
 
 
 def file_spectrum(experiment, name, position):
@@ -4149,7 +4961,7 @@ def nearest_base_points(points, base_points):
     return matched
 
 
-def settled_along(experiment, axis, value_of):
+def settled_along(experiment, axis, value_of, leg=None):
     """**An experiment's settled points along an axis, for one quantity** (doc/analysis.md,
     "Comparisons and verdicts"): [`settled_points`]'s rule with any axis and any quantity -- each
     target's settled dwells that have both the axis's value ([`dwell_load`]) and the quantity's,
@@ -4157,10 +4969,13 @@ def settled_along(experiment, axis, value_of):
     scatter there, the greatest less the least of each sweep's mean, legs and attempts pooled, given
     with two sweeps or more as [`settled_ranges`] takes it. A list of (target, x, value, scatter,
     sweeps), sorted by x, a tie in the order the targets first appear: along the speed and for a
-    level as the charts take it, [`settled_points`]' very numbers."""
+    level as the charts take it, [`settled_points`]' very numbers. With `leg`, "up" or "down", that
+    leg's dwells alone, as the charts against one base draw each leg apart ([`leg_series`])."""
     by_target = {}
     for row in experiment.rows:
         if not is_settled(row):
+            continue
+        if leg is not None and row.leg != leg:
             continue
         x = dwell_load(experiment, row, axis)
         value = value_of(row)
@@ -4419,7 +5234,8 @@ def compare_points(points, base_points, percent, axis="rpm"):
     for target, x, value, scatter, sweeps in points:
         turned = False
         if rising:
-            base_value, below, above = interpolation(walked, x)
+            # Along the speed, a point a few RPM past the base's end is that end measured again.
+            base_value, below, above = interpolation(walked, x, near=axis == "rpm")
         else:
             base_value, below, above, turned = interpolation_along(walked, x)
         row = {"target_rpm": target, "x": x, "value": value, "base_value": base_value, "delta": None,
@@ -4429,6 +5245,9 @@ def compare_points(points, base_points, percent, axis="rpm"):
             rows.append(row)
             continue
         row["delta"] = value - base_value
+        # The base's two points the value lies between, by their targets, for a note on them (the
+        # wake at full scale, [`mark_full_scale`]); comparisons.csv does not write it.
+        row["neighbours"] = (below[0], above[0])
         if percent and base_value != 0:
             row["delta_percent"] = 100.0 * (value - base_value) / abs(base_value)
         rows.append(row)
@@ -4438,6 +5257,10 @@ def compare_points(points, base_points, percent, axis="rpm"):
             known = max(scatters)
         entries.append((x, row["delta"], known))
         most_sweeps = max(most_sweeps, min(sweeps, below[4], above[4]))
+        # Kept on the row, which comparisons.csv does not write, so that a verdict can be judged again
+        # over a narrower range with the same scatter and sweeps ([`restricted_comparison`]).
+        row["scatter"] = known
+        row["sweeps"] = min(sweeps, below[4], above[4])
     return rows, entries, most_sweeps
 
 
@@ -4560,11 +5383,51 @@ def compare_with_base(experiment, base_experiment, points):
             comparison["loads"].append({"axis": axis, "quantity": quantity,
                                         "verdict": comparison_verdict(entries, sweeps),
                                         "percent": comparison_verdict(percent_entries, sweeps)})
+        # The wake's pressure and the local loading's ratio (doc/analysis.md, "Local loading"), beside
+        # the loads and judged by no verdict: against a baseline, the wake in pascals alone, as a
+        # share of the motor's own wake, about 0 Pa, would say nothing, and no ratio, which a
+        # baseline has not. A point at the SDP810's full scale, either side, is noted.
+        for quantity in WAKE_COMPARED:
+            if baseline and quantity == "local_loading_ratio":
+                continue
+            if quantity == "local_loading_ratio":
+                own_points = ratio_along(experiment, axis)
+                base_points = ratio_along(base_experiment, axis)
+            else:
+                own_points = settled_along(experiment, axis, load_of(experiment, quantity))
+                base_points = settled_along(base_experiment, axis, load_of(base_experiment, quantity))
+            compared, _, _ = compare_points(own_points, base_points, not baseline, axis)
+            mark_full_scale(compared, full_scale_targets(experiment), full_scale_targets(base_experiment))
+            keep(axis, quantity, None, compared)
     rows.sort(key=comparison_order(points, axes, orders))
     comparison["rows"] = rows
     for axis in axes:
         comparison["headlines"][axis] = headline_words(comparison, axis)
     return comparison
+
+
+def full_scale_targets(experiment):
+    """**The targets of an experiment's settled points whose wake is a bound** ([`wake_bounds`]): a
+    set, as only membership is asked."""
+    return {row.target_rpm for row in experiment.rows if is_settled(row) and row.derived.get("wake_bound")}
+
+
+def mark_full_scale(rows, own_targets, base_targets):
+    """**Each compared point whose wake is at the SDP810's full scale**, either side
+    ([`EXPERIMENT_AT_FULL_SCALE`]): its own point's target among `own_targets`, or either of the
+    base's two points its value lies between among `base_targets`; the delta still given, as
+    [`mark_floors`] gives a level at its floor."""
+    for row in rows:
+        if row["base_value"] is None:
+            continue
+        own_at = row["target_rpm"] in own_targets
+        base_at = any(target in base_targets for target in row["neighbours"])
+        if own_at and base_at:
+            row["note"] = BOTH_AT_FULL_SCALE
+        elif own_at:
+            row["note"] = EXPERIMENT_AT_FULL_SCALE
+        elif base_at:
+            row["note"] = BASE_AT_FULL_SCALE
 
 
 def load_of(experiment, quantity):
@@ -4680,6 +5543,7 @@ def comparison_order(points, axes, orders):
     quantities += [f"a_{nominal}" for nominal in THIRD_OCTAVE_NOMINAL]
     quantities += [f"tone_{name}_db" for name, _ in orders]
     quantities += ["thrust_g", "power_w", "grams_per_watt", "rpm"]
+    quantities += list(WAKE_COMPARED)
     quantity_place = {quantity: number for number, quantity in enumerate(quantities)}
     position_place = {position: number for number, position in enumerate(POSITIONS + (MEAN_POSITION, ""))}
 
@@ -4972,10 +5836,35 @@ def headline_words(comparison, axis):
     return headline
 
 
-def analyze_loose(recording):
-    """**A loose WAV file**: its levels at the nominal sensitivity, no offset (no position's
-    calibration applies), and its spectrum; a vibration file its axes' RMS and spectra."""
+def loose_bands(counts, rate_hz):
+    """**A loose microphone file's one-third-octave bands and its level above 18 kHz** (doc/analysis.md,
+    "Acoustics"), at the nominal sensitivity, no offset taken off: from the same Welch power an
+    experiment's window takes ([`dwell_power`], [`window_bands`]), so that a file's bands are the same
+    loose or in an experiment. (None, None, None) for a file too short for a spectrum."""
+    frequencies, power = dwell_power(counts, rate_hz)
+    if len(frequencies) < 2:
+        return None, None, None
+    spectrum = {"power": power, "band_hz": float(frequencies[1] - frequencies[0]), "offset_db": 0.0,
+                "rate_hz": rate_hz}
+    return window_bands(spectrum)
+
+
+def analyze_loose(recording, settings=None):
+    """**A loose WAV file** (doc/analysis.md, "The analyzer"; doc/bringup.md): its record id and
+    position from its name ([`bringup.record_of`]); for a microphone's file, its start left out
+    until its sound above 10 Hz settles ([`bringup.unsettled_start`]), then its levels at the nominal
+    sensitivity, its unweighted level and its peak above 10 Hz ([`bringup.above_slow_return`]), no
+    offset (no position's calibration applies), its spectrum, its one-third-octave bands and level
+    above 18 kHz ([`loose_bands`]), and its fine spectrum with its peaks, the beacons' comb and the
+    display's lines ([`bringup.sound_file`]); for a vibration file, its axes' RMS, means and spectra,
+    in the axes the board wrote, the stand's. A file of the tap test's records gets the spectra after
+    its taps too ([`bringup.tap_analysis`])."""
+    if settings is None:
+        settings = bringup.Settings()
     record = {"experiment": "", "file": recording.where, "name": recording.name, "notes": []}
+    identifier, where = bringup.record_of(recording.name)
+    record["record_id"] = identifier
+    record["record_position"] = where
     try:
         wav = read_wav(recording.read())
     except (ValueError, OSError, struct.error) as error:
@@ -4985,19 +5874,52 @@ def analyze_loose(recording):
     record.update({"frames": wav.frames, "rate_hz": wav.rate_hz, "bits": wav.bits, "channels": wav.channels,
                    "seconds": wav.frames / wav.rate_hz if wav.rate_hz else None})
     record["notes"] += wav.notes
+    tap_axis = settings.tap_axis(identifier) if identifier is not None else None
     if wav.channels == 1:
-        counts = wav.counts(0)
+        if where in POSITIONS:
+            record["position"] = where
+        whole = wav.counts(0)
+        # The file above 10 Hz, filtered whole and then cut, so that no cut makes an edge of its own
+        # for the filter: the offset's slow return after the start lies below it.
+        above = bringup.above_slow_return(whole, wav.rate_hz)
+        # The microphone's start, left out until its level above 10 Hz settles: the board starts its
+        # bus for each recording.
+        left_out = bringup.unsettled_start(whole, wav.rate_hz, above)
+        record["start_left_out_s"] = left_out / wav.rate_hz
+        counts = whole
+        steady = above
+        if left_out:
+            record["notes"].append(f"its first {left_out / wav.rate_hz:.2f} s left out: the microphone settling after "
+                                   "its bus started")
+            counts = whole[left_out:]
+            steady = above[left_out:] if above is not None else None
         record.update(sound_levels(counts, wav.rate_hz))
+        # Its unweighted level and its peak above 10 Hz, as the offset's slow return after the start
+        # lies below it: its A-weighted level and its bands as they were.
+        if steady is not None and record["unweighted_db"] is not None:
+            record["unweighted_db"] = level_db(float(numpy.mean(steady * steady)))
+            peak = float(numpy.max(numpy.abs(steady)))
+            record["peak_dbfs"] = 20.0 * math.log10(peak / 2.0 ** 23) if peak > 0 else None
         if wav.rate_hz != SAMPLE_RATE_HZ:
             record["notes"].append(f"at {wav.rate_hz} a second: A-weighted by IEC 61672-1's poles through the bilinear "
                                    "transform, not the board's filter, which is for 48,000")
         frequencies, levels = welch_spectrum(counts, wav.rate_hz)
         record["spectrum"] = {"frequencies_hz": frequencies, "levels_db": levels, "unit": "dB SPL per band"}
+        record["z_bands_db"], record["a_bands_db"], record["above_18khz_db"] = loose_bands(counts, wav.rate_hz)
+        record["fine"] = bringup.sound_file(counts, wav.rate_hz, NOMINAL_DB)
+        if tap_axis is not None:
+            highest_hz = min(bringup.TAP_SOUND_HIGHEST_HZ, wav.rate_hz / 2.0)
+            # Filtered whole and then cut, as the levels are.
+            sound = bringup.without_offset(whole, wav.rate_hz)[left_out:]
+            record["tap"] = bringup.tap_analysis({"sound": sound}, wav.rate_hz, "sound", highest_hz, damped=False)
     else:
         if wav.channels == 4 and wav.bits == 16:
             record["kind"] = "vibration"
             summary = vibration_summary(wav, DEFAULT_VIBRATION_COUNTS_PER_G)
             record.update(summary)
+            # Its samples at full scale, ±16 g, on any axis: a tap too hard (bring-up's tap test).
+            # The rail as a dwell's file counts it, the file in the stand's axes ([`bringup.at_rail`]).
+            record["vibration_full_scale"] = int(numpy.sum(bringup.at_rail(wav.samples[:, :3])))
             spectra = {}
             for axis, name in enumerate(("x", "y", "z")):
                 values = wav.samples[:, axis] - numpy.mean(wav.samples[:, axis])
@@ -5008,6 +5930,12 @@ def analyze_loose(recording):
                                                       noverlap=segment // 2, scaling="spectrum")
                     spectra[name] = (frequencies, numpy.sqrt(power))
             record["vibration_spectra"] = spectra
+            if tap_axis is not None:
+                # Each axis in mg as the file holds it, the stand's: the taps found in the record's own.
+                channels = {}
+                for axis, name in enumerate(bringup.AXES):
+                    channels[name] = wav.samples[:, axis] / DEFAULT_VIBRATION_COUNTS_PER_G * 1000.0
+                record["tap"] = bringup.tap_analysis(channels, wav.rate_hz, tap_axis, wav.rate_hz / 2.0)
         else:
             record["notes"].append(f"{wav.channels} channels: neither a microphone's file nor the vibration sensor's")
     return record
@@ -5043,6 +5971,13 @@ def check_experiment(experiment, zero_rule):
         outcome["results"] = {"verdict": "not run", "compared": 0, "disagreements": [], "comparisons": [],
                               "refused": "the analyzer failed on results.json", "refused_part": None}
         experiment.problems.append("the analyzer failed on results.json: " + traceback.format_exc(limit=3))
+    # The board's own health over the run, from health.csv alone (tools/analyzer/health.py).
+    try:
+        outcome["health"] = health.examine(experiment)
+    except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+        outcome["health"] = {"recorded": False, "words": "the analyzer failed on health.csv, as the folder's problems "
+                                                         "say"}
+        experiment.problems.append("the analyzer failed on health.csv: " + traceback.format_exc(limit=3))
     return outcome
 
 
@@ -5118,10 +6053,13 @@ def release_readings(experiments, read, waiting):
         experiment.sound_readings = kept
 
 
-def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
-    """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings. The
-    zero rule "auto", the command line's default too, finds each experiment's ([`zero_rule_trial`]);
-    "last" or "line" holds every experiment to that one."""
+def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE, settings=None):
+    """**Analyze everything in `paths`**: the experiments, their bases, the loose recordings, and
+    bring-up's checks on those, as `settings` asks ([`bringup.Settings`], its defaults bring-up's
+    record ids). The zero rule "auto", the command line's default too, finds each experiment's
+    ([`zero_rule_trial`]); "last" or "line" holds every experiment to that one."""
+    if settings is None:
+        settings = bringup.Settings()
     if zero_rule not in ZERO_RULE_CHOICES:
         raise ValueError(f"the zero rule is {', '.join(ZERO_RULE_CHOICES[:-1])} or {ZERO_RULE_CHOICES[-1]}, not "
                          f"{zero_rule}")
@@ -5136,6 +6074,13 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
         "results_format": RESULTS_FORMAT,
         "results_tolerance": "a number worked out within half a unit in the sixth significant digit results.json "
                              "printed, × (1 + 1e-9), + 1e-12; whole numbers, words and copied numbers equal",
+        # The room's air and the wake's rules (tools/analyzer/air.py), each the module's own number.
+        "sdp810_calibration_hpa": air.SDP810_CALIBRATION_HPA, "wake_full_scale_pa": air.WAKE_FULL_SCALE_PA,
+        "wake_zero_pa": air.WAKE_ZERO_PA, "ratio_zero_times": air.RATIO_ZERO_TIMES,
+        "ratio_loading_least_pa": air.RATIO_LOADING_LEAST_PA, "standard_gravity_m_s2": air.STANDARD_GRAVITY,
+        "standard_pressure_pa": air.STANDARD_PRESSURE_PA, "assumed_temperature_c": air.ASSUMED_TEMPERATURE_C,
+        "assumed_humidity_percent": air.ASSUMED_HUMIDITY_PERCENT,
+        "carbon_dioxide_fraction": air.CARBON_DIOXIDE_FRACTION,
     }
     inputs = find_inputs(paths)
     analysis.problems += inputs.problems
@@ -5156,8 +6101,23 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
         seen[experiment.id] = experiment
         experiments.append(experiment)
     # Each experiment's base: --base for all but itself, else the pack's index.json, else config.json.
+    # The motor alone is never set against a propeller given with --base: it makes no thrust to set
+    # beside the propeller's, and its g/W, the cell's noise, would read -100 % (doc/analysis.md,
+    # "Every run against one base"); it keeps its own base, or none, and is said so.
+    named_base = seen.get(base) if base else None
     for experiment in experiments:
-        if base and base != experiment.id:
+        if base and base != experiment.id and experiment.kind == "baseline" and named_base is not None \
+                and named_base.kind != "baseline":
+            analysis.notes.append(f"{experiment.id}, the motor alone, is not set against the propeller given with "
+                                  f"--base, {base}: it makes no thrust to compare; it is drawn with the rest in the "
+                                  "experiments together")
+            # Kept for its section's facts, which say so where a reader looks for its base.
+            experiment.base_left_out = base
+            if experiment.id in inputs.pack_bases:
+                experiment.base, experiment.base_source = inputs.pack_bases[experiment.id], "the pack's index.json"
+            elif experiment.base_named:
+                experiment.base, experiment.base_source = str(experiment.base_named), "config.json"
+        elif base and base != experiment.id:
             experiment.base, experiment.base_source = base, "--base"
         elif experiment.id in inputs.pack_bases:
             experiment.base, experiment.base_source = inputs.pack_bases[experiment.id], "the pack's index.json"
@@ -5227,6 +6187,13 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
         except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
             experiment.problems.append("the analyzer failed on the comparison with the base: "
                                        + traceback.format_exc(limit=3))
+    # Where two runs or more are set against one base, each one's headlines judged again over the
+    # range they all share (doc/analysis.md, "Every run against one base").
+    try:
+        share_headlines(analysis)
+    except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+        analysis.problems.append("the analyzer failed on the headlines over the range the runs share: "
+                                 + traceback.format_exc(limit=3))
     # Every reading let go already, but the frequencies they shared: what the report and the tables
     # need is in the outcomes and the rows' acoustics.
     for experiment, _ in analysis.experiments:
@@ -5234,7 +6201,7 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
         experiment.sound_frequencies = {}
     for recording in inputs.recordings:
         try:
-            record = analyze_loose(recording)
+            record = analyze_loose(recording, settings)
         except Exception:  # noqa: BLE001  (one unreadable file must not stop the rest, nor the report)
             record = {"experiment": "", "file": recording.where, "name": recording.name, "notes": [],
                       "error": "the analyzer failed on this file: " + traceback.format_exc(limit=3)}
@@ -5242,6 +6209,14 @@ def analyze(paths, base=None, zero_rule=AUTO_ZERO_RULE):
             analysis.problems.append(f"{recording.where}: {record['error']}")
         analysis.recordings.append(record)
     inputs.close()
+    # Bring-up's checks (doc/bringup.md), the loose files grouped by record id: none without a loose
+    # recording, and a defect in them said among the problems, never a crash.
+    analysis.bringup_settings = settings
+    if analysis.recordings:
+        try:
+            analysis.bringup = bringup.checks(analysis.recordings, settings, THIRD_OCTAVE_NOMINAL)
+        except Exception:  # noqa: BLE001  (a defect in the analyzer, said in the report, not a crash)
+            analysis.problems.append("the analyzer failed on bring-up's checks: " + traceback.format_exc(limit=3))
     return analysis
 
 
@@ -5389,24 +6364,30 @@ def group_style(group):
     return style
 
 
-def chart_against_speed(groups, y_label, speeds_simulated, chart_format, reference=None, note=None):
+def chart_against_speed(groups, y_label, speeds_simulated, chart_format, reference=None, note=None, x_label=None):
     """**One chart against the speed**: each group a sweep's leg (up filled, down open and dashed),
     a base's legs as a thin grey line, and a horizontal reference such as the silence's level; its
-    file's content in `chart_format` ([`chart_content`])."""
+    file's content in `chart_format` ([`chart_content`]). `x_label` names another x axis, as the
+    wake's against thrust ([`chart_groups`]'s `x_quantity`). **A dwell that did not settle**,
+    unsettled or aborted, is a × of its group's colour of its own, never a point of the leg's line,
+    which joins the settled dwells alone, and the legend names the mark wherever one is drawn
+    (doc/analysis.md, "Every run against one base")."""
     with matplotlib.rc_context(chart_style()):
         figure, axes = pyplot.subplots(figsize=(7.2, 3.6))
         legend_handles = []
         seen_labels = set()
+        crossed = False
         for group in groups:
             points = sorted(group["points"], key=lambda point: point[2])
-            speeds = [point[0] for point in points]
-            values = [point[1] for point in points]
+            settled = [point for point in points if not point[3]]
             style = group_style(group)
-            axes.plot(speeds, values, **style)
-            aborted = [point for point in points if point[3]]
-            if aborted:
-                axes.plot([point[0] for point in aborted], [point[1] for point in aborted], linestyle="none",
-                          marker="x", markersize=9, color=INK, zorder=4)
+            axes.plot([point[0] for point in settled], [point[1] for point in settled], **style)
+            unsettled = [point for point in points if point[3]]
+            if unsettled:
+                crossed = True
+                axes.plot([point[0] for point in unsettled], [point[1] for point in unsettled], linestyle="none",
+                          marker="x", markersize=9 if not group.get("base") else 6, markeredgewidth=2,
+                          color=group["colour"], zorder=4)
             if group["legend"] not in seen_labels:
                 seen_labels.add(group["legend"])
                 # The legend's swatch is the group's own mark, filled as an up leg is.
@@ -5421,10 +6402,14 @@ def chart_against_speed(groups, y_label, speeds_simulated, chart_format, referen
         legend_handles.append(Line2D([], [], color=SECONDARY_INK, linewidth=2, linestyle=(0, (4, 3)), marker="o",
                                     markersize=7, markerfacecolor=SURFACE, markeredgecolor=SECONDARY_INK,
                                     markeredgewidth=2, label="down leg"))
+        if crossed:
+            legend_handles.append(unsettled_swatch())
         if reference is not None:
             axes.axhline(reference[0], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), zorder=1)
             legend_handles.append(Line2D([], [], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), label=reference[1]))
-        axes.set_xlabel("Speed, simulated (RPM)" if speeds_simulated else "Speed (RPM)")
+        if x_label is None:
+            x_label = "Speed, simulated (RPM)" if speeds_simulated else "Speed (RPM)"
+        axes.set_xlabel(x_label)
         axes.set_ylabel(y_label)
         for side in ("top", "right"):
             axes.spines[side].set_visible(False)
@@ -5462,6 +6447,15 @@ def spectrum_chart(frequencies, levels, chart_format, y_label, series_label=None
         return chart_content(figure, chart_format)
 
 
+def crosses_words(groups):
+    """**A caption's words for the dwells that did not settle**, where a chart draws one
+    ([`chart_against_speed`]); nothing where it draws none."""
+    for group in groups:
+        if any(point[3] for point in group["points"]):
+            return " A dwell that did not settle, unsettled or aborted, is a × of its own, off its leg's line."
+    return ""
+
+
 def sweep_colour(sweep):
     """A sweep's colour: the palette's slots in order, the muted ink past the eighth."""
     if sweep is not None and 1 <= sweep <= len(SERIES):
@@ -5469,8 +6463,12 @@ def sweep_colour(sweep):
     return MUTED_INK
 
 
-def chart_groups(experiment, quantity, base_experiment=None):
-    """**The groups one chart draws**: each sweep's up and down legs, and the base's in grey."""
+def chart_groups(experiment, quantity, base_experiment=None, x_quantity="rpm"):
+    """**The groups one chart draws**: each sweep's up and down legs, and the base's in grey; each
+    dwell at its speed, or at its `x_quantity` as [`chart_value`] gives it, the wake's charts' thrust;
+    (x, value, its index, whether it did not settle) each. The base's legend names it by its id,
+    then its propeller or "the motor alone"; the caption beside the chart gives its label
+    ([`base_name_words`])."""
     groups = []
 
     def add(source, colour, legend_for, is_base):
@@ -5478,12 +6476,15 @@ def chart_groups(experiment, quantity, base_experiment=None):
         for row in source.rows:
             if row.kind != "dwell" or row.leg not in ("up", "down"):
                 continue
-            speed = chart_value(row, "rpm", source)
+            speed = chart_value(row, x_quantity, source)
             value = chart_value(row, quantity, source)
             if speed is None or value is None:
                 continue
             key = (row.sweep, row.attempt, row.leg)
-            legs.setdefault(key, []).append((speed, value, row.index or 0, "aborted" in row.flags))
+            # The fourth member: whether the dwell did not settle, unsettled or aborted, which the
+            # chart marks with a × of its own, off its leg's line.
+            legs.setdefault(key, []).append((speed, value, row.index or 0,
+                                             "aborted" in row.flags or "unsettled" in row.flags))
         for (sweep, attempt, leg), points in sorted(legs.items(), key=lambda item: tuple(str(part) for part in item[0])):
             groups.append({"points": points, "leg": leg, "colour": colour(sweep), "legend": legend_for(sweep),
                            "base": is_base})
@@ -5493,6 +6494,11 @@ def chart_groups(experiment, quantity, base_experiment=None):
         # a text from an input, shown as a legend can show it.
         simulated = ", a dry run: speeds simulated" if base_experiment.dry_run else ""
         legend = f"base {legend_text(base_experiment.id)}{simulated}"
+        if base_experiment.kind == "baseline":
+            # The motor alone, said so: a reader sees what the grey line is without the table.
+            legend = f"base {legend_text(base_experiment.id)}, the motor alone{simulated}"
+        elif base_experiment.propeller:
+            legend = f"base {legend_text(base_experiment.id)}, {legend_text(base_experiment.propeller)}{simulated}"
         add(base_experiment, lambda sweep: MUTED_INK, lambda sweep: legend, True)
 
     def sweep_legend(sweep):
@@ -5587,20 +6593,42 @@ def settled_table(experiment, quantity):
     return rows
 
 
+#: **How near an end point a speed must lie to be that point measured again**, as a share of the
+#: speed (doc/analysis.md, "Comparisons and verdicts"): a base and the runs set against it share
+#: their targets, and one target measured by two runs lands a few RPM apart, so a run's point within
+#: 1 % past the base's last, or first, is that same point and takes its value, as no other target
+#: lies within 1 % of it; past that, nothing is extrapolated. The same rule tells a value in the
+#: tables at the base's speeds that is a run's own point measured again ([`near_points`]).
+NEAR_SHARE = 0.01
+
+
 def interpolated(points, speed):
     """**The base's value at a speed**: linear between its two nearest settled points either side, or
-    its own at one of them; None outside its range, as nothing is extrapolated (protocol.md, "The base")."""
-    return interpolation(points, speed)[0]
+    its own at one of them, or at an end point within 1 % of the speed ([`NEAR_SHARE`]); None outside
+    its range, as nothing is extrapolated (protocol.md, "The base")."""
+    return interpolation(points, speed, near=True)[0]
 
 
-def interpolation(points, x):
+def interpolation(points, x, near=False):
     """**The base's value at an x along any axis** ([`interpolated`], generalised to the comparisons'
     axes): `points` (target, x, value, ...) sorted by x, as [`settled_points`] and [`settled_along`]
     give them; linear between the first two neighbours that hold x between them, or its own at one
-    of them; outside the range none, as nothing is extrapolated. Returns (the value, the point below,
-    the point above), the two the value is taken between, which the sweeps' scatter there is read
-    from ([`comparison_verdict`]); (None, None, None) outside the range."""
-    if not points or x < points[0][1] or x > points[-1][1]:
+    of them; outside the range none, as nothing is extrapolated. With `near`, along the speed, an x
+    past an end point by at most 1 % of it ([`NEAR_SHARE`]) is that point measured again, its value
+    taken as it is: the same target, a few RPM apart. Returns (the value, the point below, the point
+    above), the two the value is taken between, which the sweeps' scatter there is read from
+    ([`comparison_verdict`]), the end point twice for one taken as it is; (None, None, None) outside
+    the range."""
+    if not points:
+        return None, None, None
+    if near:
+        # Past an end by at most 1 % of the speed: the end point itself, its own value, below and
+        # above alike, as a base of one point gives its own.
+        for end in (points[0], points[-1]):
+            if x != end[1] and abs(x - end[1]) <= NEAR_SHARE * abs(end[1]) \
+                    and not points[0][1] <= x <= points[-1][1]:
+                return end[2], end, end
+    if x < points[0][1] or x > points[-1][1]:
         return None, None, None
     for below, above in zip(points, points[1:]):
         below_x, below_value = below[1], below[2]
@@ -5896,11 +6924,13 @@ def supply_words(head):
     return words
 
 
-def limits_words(head):
+def limits_words(head, baseline=False, declared_g=None):
     """**The report's "Limits at the experiment's voltage" fact**: the throttle ceiling, said to be
     at that voltage, as the board while armed works it again from the loaded one; the soft limit;
     the thrusts at which the range rule and the force stop act, lifting and pushing; the cell's
-    rating and the weighed mass. None when none of them is known."""
+    rating and the weighed mass -- for a `baseline` what the cell read with nothing mounted, for a
+    propeller beside its declared mass, `declared_g`, config.json's `propeller.mass_g`, and how far
+    apart the two are where that is more than 1 g and 20 % of it. None when none of them is known."""
     parts = []
     if head["throttle_max"] is not None:
         parts.append(f"the throttle ceiling {head['throttle_max']} of {THROTTLE_FULL_SCALE} (while armed, the board "
@@ -5914,8 +6944,17 @@ def limits_words(head):
             parts.append(f"{rule} at {head[lifting]:.2f} g lifting, {head[pushing]:.2f} g pushing")
     if head["cell_rating_g"] is not None:
         parts.append(f"the cell rated {head['cell_rating_g']:g} g")
-    if head["weighed_mass_g"] is not None:
-        parts.append(f"the propeller weighed {head['weighed_mass_g']:g} g")
+    weighed = head["weighed_mass_g"]
+    if weighed is not None and baseline:
+        parts.append(f"nothing mounted: the cell read {weighed:g} g")
+    elif weighed is not None:
+        words = f"the propeller weighed {weighed:g} g"
+        if declared_g is not None:
+            words += f", declared {declared_g:g} g"
+            if abs(weighed - declared_g) > max(1.0, 0.2 * abs(declared_g)):
+                words += (f", {abs(weighed - declared_g):.1f} g apart: a lead caught, a stale tare, or a part weighed "
+                          "with it")
+        parts.append(words)
     return "; ".join(parts) if parts else None
 
 
@@ -5974,11 +7013,15 @@ def dry_run_words(experiment, base_experiment):
     return None
 
 
-def deltas_markdown(experiment, base_experiment):
+def deltas_markdown(experiment, base_experiment, labels=None):
     """**The table of deltas** under an experiment's charts, in Markdown: one row per settled point,
-    thrust and the electrical power with their base values, deltas and percentages, the power less
-    the ESC's idle draw as its delta in W and %, and each microphone's delta in dB; empty without a
-    base or a point."""
+    its leg, thrust and the electrical power with their base values, deltas and percentages, the
+    power less the ESC's idle draw as its delta in W and %, against the motor alone the propeller's
+    own thrust per watt ([`propeller_shares`]), and each microphone's delta in dB; a thrust whose zero
+    moved by more than 0.1 g, the run's or the base's, with the range its zeros allow
+    ([`zero_ranges`], [`ranged_cell`]), and each value made from it so; a base whose supply differs
+    by more than 10 % said in a sentence ([`base_conditions_words`]); the base named as `labels`, the
+    report's, name it ([`base_name_words`]). Empty without a base or a point."""
     deltas = base_deltas(experiment, base_experiment)
     if not deltas:
         return ""
@@ -5988,21 +7031,42 @@ def deltas_markdown(experiment, base_experiment):
         return "\n\n".join(["### Against the base", f"**Not compared:** {dry}, so no point is set against the base."])
     # Against a baseline, the thrust in grams alone: no column of its percentage.
     baseline = experiment.kind == "baseline" or base_experiment.kind == "baseline"
+    # Against the motor alone, the propeller's own thrust per watt beside the deltas.
+    shares = base_experiment.kind == "baseline" and experiment.kind != "baseline"
+    # Each point's thrust range by its zeros, and the base's at the point's speed.
+    ranges = zero_ranges(experiment)
+    legs = target_legs(experiment)
+    share_of = {target: (delta, share) for target, _, _, delta, share in propeller_shares(experiment, base_experiment)}
     by_target = {}
     for entry in deltas:
         by_target.setdefault((entry["rpm"], entry["target_rpm"]), {})[entry["quantity"]] = entry
     rows = []
     for (speed, target), entries in sorted(by_target.items(), key=lambda item: item[0][0]):
-        row = [shown(target), shown(speed, 0)]
+        own_range = ranges.get(target)
+        row = [shown(target), shown(speed, 0), legs.get(target, "")]
         for quantity, places in (("thrust_g", 2), ("power_w", 2)):
             entry = entries.get(quantity)
             if entry is None:
                 row += ["", "", "", ""]
+            elif quantity != "thrust_g":
+                if entry["note"] == "no_base":
+                    row += [shown(entry["value"], places), "no base", "", ""]
+                else:
+                    row += [shown(entry["value"], places), shown(entry["base_value"], places),
+                            shown(entry["delta"], places), shown(entry["delta_percent"], 1)]
             elif entry["note"] == "no_base":
-                row += [shown(entry["value"], places), "no base", "", ""]
+                row += [ranged_cell(entry["value"], *(own_range or (None, None)), places), "no base", "", ""]
             else:
-                row += [shown(entry["value"], places), shown(entry["base_value"], places),
-                        shown(entry["delta"], places), shown(entry["delta_percent"], 1)]
+                # The thrust, the base's, the delta and its percentage, each with the range the two
+                # runs' zeros allow it, where either moved.
+                base_range = zero_range_at(base_experiment, "thrust_g", speed)
+                delta = delta_range(entry["value"], own_range, entry["base_value"], base_range)
+                percent = percent_range(entry["value"], own_range, entry["base_value"], base_range)
+                row += [ranged_cell(entry["value"], *(own_range or (None, None)), places),
+                        ranged_cell(entry["base_value"], *(base_range or (None, None)), places),
+                        ranged_cell(entry["delta"], *(delta or (None, None)), places),
+                        shown(None) if entry["delta_percent"] is None
+                        else ranged_cell(entry["delta_percent"], *(percent or (None, None)), 1)]
             if baseline and quantity == "thrust_g":
                 # The thrust's percentage, the last of its four cells, has no column against a baseline.
                 row.pop()
@@ -6014,6 +7078,19 @@ def deltas_markdown(experiment, base_experiment):
             row += ["no base", ""]
         else:
             row += [shown(entry["delta"], 2), shown(entry["delta_percent"], 1)]
+        if shares:
+            delta, share = share_of.get(target, (None, None))
+            if target not in share_of:
+                row.append("")
+            elif delta is None:
+                row.append("no base")
+            elif share is None:
+                row.append(shown(None))
+            elif own_range is None:
+                row.append(number_text(share, 2))
+            else:
+                # The share moves with the thrust, its power less idle untouched by the zero.
+                row.append(ranged_cell(share, own_range[0] / delta, own_range[1] / delta, 2))
         for position in POSITIONS:
             entry = entries.get(f"sound_{position}_dba")
             if entry is None:
@@ -6023,20 +7100,39 @@ def deltas_markdown(experiment, base_experiment):
             else:
                 row.append(shown(entry["delta"], 2))
         rows.append(row)
-    header = ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Base (g)", "Δ thrust (g)", "Δ thrust (%)", "Power (W)",
-              "Base (W)", "Δ power (W)", "Δ power (%)", "Δ less idle (W)", "Δ less idle (%)"]
+    header = ["Target (RPM)", "Speed (RPM)", "Leg", "Thrust (g)", "Base (g)", "Δ thrust (g)", "Δ thrust (%)",
+              "Power (W)", "Base (W)", "Δ power (W)", "Δ power (%)", "Δ less idle (W)", "Δ less idle (%)"]
     if baseline:
         header.remove("Δ thrust (%)")
+    if shares:
+        header.append("Thrust ÷ Δ less idle (g/W)")
     header += [f"Δ {position} (dB)" for position in POSITIONS]
-    words = (f"The base, {literal(base_experiment.id)}, at each settled point's mean speed, interpolated between its "
-             "own two nearest settled points; \"no base\" outside its range, as nothing is extrapolated. Each point "
-             "is the mean of its legs and sweeps; \"less idle\" is the electrical power less the ESC's idle draw, "
+    named = base_name_words(base_experiment, labels)
+    words = (f"The base, {named}, at each settled point's mean speed, interpolated between "
+             "its own two nearest settled points, or its end point's own where the point's speed lies within "
+             f"{NEAR_SHARE * 100:.0f} % past it, the same target measured again; \"no base\" outside its range, as "
+             "nothing is extrapolated. Each point is the mean of its legs and sweeps, its leg the one its dwells were "
+             "on, \"both\" where they were on each; \"less idle\" is the electrical power less the ESC's idle draw, "
              "from the zero line.")
     if baseline:
         words += (" Against a baseline, the thrust in grams alone: a baseline makes no thrust, and a share of its "
                   "thrust, the cell's noise, would say nothing.")
-    return "\n\n".join(["### Against the base", words,
-                        table_markdown("Against the base", header, rows, numeric=tuple(range(0, len(header))))])
+    if shares:
+        words += (" Against the motor alone, Δ power is the power the propeller adds to the unloaded motor's, and it "
+                  "also carries the load's own losses in the motor's windings and the ESC, which grow with the "
+                  "current: so the propeller's own thrust per watt, its thrust over Δ less idle, is the propeller's "
+                  "and the drive's together, not the propeller's at its shaft; the run's own g/W less idle, less the "
+                  "base's, would set its thrust against the cell's noise.")
+    if ranges or zero_ranges(base_experiment):
+        words += " " + ZERO_RANGE_WORDS
+    parts = ["### Against the base", words]
+    conditions = base_conditions_words(experiment, base_experiment)
+    if conditions is not None:
+        parts.append(conditions)
+    # Every column numeric but the leg's, the third.
+    numeric = tuple(column for column in range(len(header)) if column != 2)
+    parts.append(table_markdown("Against the base", header, rows, numeric=numeric))
+    return "\n\n".join(parts)
 
 
 def room_reference(room, position, caption):
@@ -6059,11 +7155,12 @@ def room_reference(room, position, caption):
     return (levels["after_db"], "the silence after"), caption + "; the dotted line is the silence after's level."
 
 
-def experiment_charts(experiment, base_experiment, charts):
+def experiment_charts(experiment, base_experiment, charts, labels=None):
     """**An experiment's charts**: thrust, electrical power and each microphone's level against the
     speed, each only when there is something to draw; a microphone's chart with the room's floor
-    as its dotted line ([`room_reference`]). Each drawn into `charts` ([`Charts`]), named by a word
-    of its own; returns (title, caption, link) triples, each caption Markdown."""
+    as its dotted line ([`room_reference`]); the base named in a caption as `labels`, the report's,
+    name it ([`base_name_words`]). Each drawn into `charts` ([`Charts`]), named by a word of its own;
+    returns (title, caption, link) triples, each caption Markdown."""
     drawn = []
     simulated = experiment.dry_run
     note = "Dry run: speeds simulated" if simulated else None
@@ -6096,8 +7193,9 @@ def experiment_charts(experiment, base_experiment, charts):
         if simulated:
             title = "Dry run: " + title[0].lower() + title[1:]
         if base_experiment is not None:
-            caption += f" The base, {literal(base_experiment.id)}, as a thin grey line without markers"
+            caption += f" The base, {base_name_words(base_experiment, labels)}, as a thin grey line without markers"
             caption += (": a dry run, its speeds simulated." if base_experiment.dry_run else ".")
+        caption += crosses_words(groups)
         link = charts.add(experiment.id, what,
                           chart_against_speed(groups, y_label, simulated, charts.format, reference, note))
         drawn.append((title, caption, link))
@@ -6751,32 +7849,198 @@ def point_spectrum_chart(point, base_point, base_label, tones, chart_format):
         return chart_content(figure, chart_format, tight=False)
 
 
-def together_chart(series, x_label, y_label, chart_format):
+def together_chart(series, x_label, y_label, chart_format, reference=None):
     """**The experiments together on one chart** (doc/analysis.md, "Comparisons and verdicts"): each
-    experiment's settled points along the x axis, (label, colour, baseline, [(x, y)]) each, a line
-    with markers in its series colour, joined in the order given, their target speeds'
-    ([`target_ordered`]), in the experiments table's order; a baseline dashed in grey; its legend
-    beside the chart. Its file's content in `chart_format`."""
+    experiment's points along the x axis, (label, colour, baseline, its [`leg_series`]) each, in its
+    series colour in the experiments table's order, its legs apart -- up a solid line with filled
+    marks, down dashed with open ones -- and a dwell that did not settle a × of its own; a baseline a
+    thin grey line, its down leg dashed ([`against_base_chart`]); a horizontal `reference`, (its
+    value, its label), dotted; its legend beside the chart. Its file's content in `chart_format`."""
+    runs = [(label, colour, legs) for label, colour, baseline, legs in series if not baseline]
+    bases = [(label, legs) for label, _, baseline, legs in series if baseline]
+    # Against speed, the x axis the propellers' span: a baseline may run on far past them.
+    return against_base_chart([(None, runs, bases)], x_label, y_label, chart_format, reference=reference,
+                              fit_runs=x_label == "Speed (RPM)")
+
+
+# --- bring-up's charts (doc/bringup.md; tools/analyzer/bringup.py) ---------------------------------------
+
+#: **The pole count's chart's frequencies**: from 20 Hz to 2 kHz, where a blade-passing tone and the
+#: motor's electrical one lie at bring-up's throttles.
+POLE_CHART_HZ = (20.0, 2_000.0)
+POLE_CHART_TICKS_HZ = (20.0, 50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0)
+
+
+def overlay_chart(found, chart_format):
+    """**Two recordings overlaid** ([`bringup.overlay`]): a row of two panels for each microphone both
+    have; on the left both spectra (Welch's method, 4,096-sample Hann windows, as each file's own
+    chart), the first record in the first series colour, the second in the second; on the right each
+    one-third-octave band's difference, the second's less the first's, unweighted, the largest by its
+    size in the second's colour. Its file's content in `chart_format`."""
+    first, second = found["records"]
+    rows = found["positions"]
+    mids, _ = third_octave_bands()
     with matplotlib.rc_context(chart_style()):
-        figure, axes = pyplot.subplots(figsize=(7.2, 3.6))
+        figure, grid = pyplot.subplots(len(rows), 2, figsize=(9.0, 2.6 * len(rows)), squeeze=False,
+                                       gridspec_kw={"width_ratios": (3, 2)})
+        for (spectra, differences), entry in zip(grid, rows):
+            for record, colour, label in ((entry["first"], SERIES[0], f"record {first}"),
+                                          (entry["second"], SERIES[1], f"record {second}")):
+                spectrum = record.get("spectrum")
+                if spectrum is None:
+                    continue
+                xs = numpy.asarray(spectrum["frequencies_hz"])
+                ys = numpy.asarray(spectrum["levels_db"])
+                keep = (xs >= LOWEST_DRAWN_HZ) & numpy.isfinite(ys)
+                spectra.plot(xs[keep], ys[keep], color=colour, linewidth=1.2, label=label)
+            spectra.set_xscale("log")
+            spectra.set_title(entry["position"], fontsize=10, color=SECONDARY_INK, loc="left")
+            spectra.set_ylabel("Level per band (dB SPL)")
+            bare_axes(spectra)
+            values = numpy.asarray(entry["differences_db"], dtype=float)
+            colours = [MUTED_INK] * len(values)
+            if entry["largest"] is not None and entry["largest"][0] in THIRD_OCTAVE_NOMINAL:
+                colours[THIRD_OCTAVE_NOMINAL.index(entry["largest"][0])] = SERIES[1]
+            finite = numpy.isfinite(values)
+            places = numpy.arange(len(values))
+            differences.bar(places[finite], values[finite], color=[colours[place] for place in places[finite]],
+                            width=0.8)
+            differences.axhline(0.0, color=AXIS, linewidth=1.0)
+            labelled = [THIRD_OCTAVE_NOMINAL.index(nominal) for nominal in LABELLED_BANDS]
+            differences.set_xticks(labelled)
+            differences.set_xticklabels([nominal_label(THIRD_OCTAVE_NOMINAL[place]) for place in labelled], fontsize=8)
+            differences.set_ylabel(f"{second} less {first} (dB)")
+            bare_axes(differences)
+        grid[-1][0].set_xlabel("Frequency (Hz)")
+        grid[-1][1].set_xlabel("One-third-octave band (Hz)")
+        grid[0][0].legend(loc="upper right", fontsize=9, labelcolor=SECONDARY_INK)
+        figure.tight_layout()
+        return chart_content(figure, chart_format)
+
+
+def pole_count_chart(found, groups, chart_format):
+    """**The pole count** ([`bringup.pole_count`]): a panel for each record with a line, its fine
+    spectrum at the microphone the line was found at, from 20 Hz to 2 kHz, the line marked with its
+    frequency and the pole pairs it gives. Its file's content in `chart_format`."""
+    entries = [entry for entry in found["records"] if entry["frequency_hz"] is not None]
+    with matplotlib.rc_context(chart_style()):
+        figure, grid = pyplot.subplots(len(entries), 1, figsize=(7.2, 1.9 * len(entries) + 0.6), squeeze=False,
+                                       sharex=True)
+        for (axes,), entry in zip(grid, entries):
+            record = groups[entry["record_id"]][entry["position"]]
+            spectrum = record["fine"]["spectrum"]
+            xs = spectrum["frequencies_hz"]
+            ys = spectrum["levels_db"]
+            keep = (xs >= POLE_CHART_HZ[0]) & (xs <= POLE_CHART_HZ[1]) & numpy.isfinite(ys)
+            axes.plot(xs[keep], ys[keep], color=SERIES[0], linewidth=1.0)
+            axes.axvline(entry["frequency_hz"], color=SERIES[1], linewidth=1.2, linestyle=(0, (4, 2)))
+            axes.text(entry["frequency_hz"] * 1.04, 0.92,
+                      f"{entry['frequency_hz']:.2f} Hz: {entry['pole_pairs']:.3f} pole pairs",
+                      transform=axes.get_xaxis_transform(), color=INK, fontsize=9, va="top")
+            axes.set_title(f"record {entry['record_id']}, {entry['electrical_rpm']:,.0f} electrical RPM, "
+                           f"{entry['position']}", fontsize=10, color=SECONDARY_INK, loc="left")
+            axes.set_xscale("log")
+            # Plain numbers on the frequency axis, as a student reads it, not powers of ten.
+            axes.set_xticks(POLE_CHART_TICKS_HZ)
+            axes.set_xticklabels([f"{tick:,.0f}" for tick in POLE_CHART_TICKS_HZ])
+            axes.xaxis.set_minor_formatter(NullFormatter())
+            axes.set_xlim(*POLE_CHART_HZ)
+            axes.set_ylabel("dB SPL")
+            bare_axes(axes)
+        grid[-1][0].set_xlabel("Frequency (Hz)")
+        figure.tight_layout()
+        return chart_content(figure, chart_format)
+
+
+def swap_test_chart(test, chart_format):
+    """**A swap test** ([`bringup.swap_test`]): each band's modules' difference, the other place's
+    module less the top's, from 100 Hz to 10 kHz, a line for each swap, a band it takes filled and one
+    it leaves out (under 20 dB above the silence) open; the mean of the bands taken dashed, and the
+    ±3 dB bring-up accepts shaded. Its file's content in `chart_format`."""
+    bands = None
+    with matplotlib.rc_context(chart_style()):
+        figure, axes = pyplot.subplots(figsize=(7.2, 3.4))
+        axes.axhspan(-bringup.OFFSET_REACH_DB, bringup.OFFSET_REACH_DB, color=GRID, alpha=0.6, linewidth=0, zorder=0)
         handles = []
-        for label, colour, baseline, points in series:
-            style = {"color": colour, "linewidth": 2, "marker": "o", "markersize": 5, "markerfacecolor": colour,
-                     "markeredgecolor": colour, "solid_capstyle": "round", "zorder": 3}
-            if baseline:
-                style.update({"color": MUTED_INK, "markerfacecolor": SURFACE, "markeredgecolor": MUTED_INK,
-                              "linestyle": (0, (4, 3)), "linewidth": 1.5, "zorder": 2})
-            axes.plot([x for x, _ in points], [y for _, y in points], **style)
-            swatch = dict(style)
-            swatch.pop("zorder", None)
-            swatch.pop("solid_capstyle", None)
-            handles.append(Line2D([], [], label=label, **swatch))
-        axes.set_xlabel(x_label)
-        axes.set_ylabel(y_label)
+        for number, pair in enumerate(test["pairs"]):
+            colour = SERIES[number]
+            entries = [entry for entry in pair["per_band"] if entry["module_db"] is not None]
+            if not entries:
+                continue
+            bands = [entry["band"] for entry in pair["per_band"]]
+            places = [bands.index(entry["band"]) for entry in entries]
+            values = [entry["module_db"] for entry in entries]
+            axes.plot(places, values, color=colour, linewidth=1.2, zorder=2)
+            used = [(place, value) for place, value, entry in zip(places, values, entries) if entry["used"]]
+            unused = [(place, value) for place, value, entry in zip(places, values, entries) if not entry["used"]]
+            if used:
+                axes.plot([place for place, _ in used], [value for _, value in used], linestyle="none", marker="o",
+                          markersize=5, color=colour, zorder=3)
+            if unused:
+                axes.plot([place for place, _ in unused], [value for _, value in unused], linestyle="none",
+                          marker="o", markersize=5, markerfacecolor=SURFACE, markeredgecolor=colour, zorder=3)
+            if pair["module_db"] is not None:
+                axes.axhline(pair["module_db"], color=colour, linewidth=1.0, linestyle=(0, (4, 3)), zorder=1)
+            handles.append(Line2D([], [], color=colour, linewidth=1.2, marker="o", markersize=5,
+                                  label=f"{pair['other']} less top"))
+        if bands:
+            # Every band a tick, the octaves' and the two ends' labelled, as 21 labels would crowd.
+            labelled = set(LABELLED_BANDS) | {bringup.SWAP_LOWEST_NOMINAL, bringup.SWAP_HIGHEST_NOMINAL}
+            axes.set_xticks(range(len(bands)))
+            axes.set_xticklabels([nominal_label(THIRD_OCTAVE_NOMINAL[band]) if THIRD_OCTAVE_NOMINAL[band] in labelled
+                                  else "" for band in bands], fontsize=8)
+        handles.append(Line2D([], [], color=SECONDARY_INK, linestyle="none", marker="o", markersize=5,
+                              markerfacecolor=SURFACE, markeredgecolor=SECONDARY_INK, label="band left out"))
+        handles.append(Line2D([], [], color=SECONDARY_INK, linewidth=1.0, linestyle=(0, (4, 3)), label="mean"))
+        axes.set_xlabel("One-third-octave band (Hz)")
+        axes.set_ylabel("Modules' difference (dB)")
+        # The shaded ±3 dB in full, with room about it, however small the differences.
+        low, high = axes.get_ylim()
+        reach = bringup.OFFSET_REACH_DB + 1.0
+        axes.set_ylim(min(low, -reach), max(high, reach))
         bare_axes(axes)
-        legend = axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9,
-                             labelcolor=SECONDARY_INK, handlelength=2.6)
-        legend_as_written(legend)
+        axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9, labelcolor=SECONDARY_INK)
+        return chart_content(figure, chart_format)
+
+
+def tap_chart(identifier, axis, channel, chart_format):
+    """**A tap-test record in its own axis** ([`bringup.tap_analysis`]): on the left the spectrum after
+    the taps, its strongest 0 dB, its modes marked; on the right each tap's ring-down at the strongest
+    mode, dB below its peak against the time since the tap, the fitted line dashed. Its file's content
+    in `chart_format`."""
+    spectrum = channel["spectrum"]
+    damping = channel["damping"][0] if channel["damping"] else None
+    with matplotlib.rc_context(chart_style()):
+        figure, (left, right) = pyplot.subplots(1, 2, figsize=(9.0, 3.2), gridspec_kw={"width_ratios": (3, 2)})
+        xs = spectrum["frequencies_hz"]
+        ys = spectrum["levels_db"]
+        finite = numpy.isfinite(ys)
+        top = float(numpy.max(ys[finite])) if numpy.any(finite) else 0.0
+        keep = finite & (xs >= bringup.PEAKS_LOWEST_HZ)
+        left.plot(xs[keep], ys[keep] - top, color=SERIES[0], linewidth=1.0)
+        for mode in channel["modes"]:
+            left.axvline(mode["frequency_hz"], color=SERIES[1], linewidth=1.0, linestyle=(0, (4, 2)))
+            left.text(mode["frequency_hz"], 1.0, f" {mode['frequency_hz']:.1f} Hz", transform=left.get_xaxis_transform(),
+                      color=INK, fontsize=8, va="top")
+        left.set_ylim(bottom=max(-80.0, float(numpy.min(ys[keep] - top)) if numpy.any(keep) else -80.0))
+        left.set_xlabel("Frequency (Hz)")
+        left.set_ylabel("After the taps (dB, strongest 0)")
+        left.set_title(f"record {identifier}, {axis}", fontsize=10, color=SECONDARY_INK, loc="left")
+        bare_axes(left)
+        if damping is not None:
+            for seconds, below, fitted, start, end in damping["envelopes"]:
+                shown = below > -60.0
+                right.plot(seconds[shown] * 1000.0, below[shown], color=SERIES[0], linewidth=0.8)
+                right.plot(seconds[start:end] * 1000.0, fitted[start:end], color=SERIES[1], linewidth=1.2,
+                           linestyle=(0, (4, 2)))
+            right.set_title(f"ring-down at {channel['modes'][0]['frequency_hz']:.1f} Hz, ζ {damping['zeta']:.4f}",
+                            fontsize=10, color=SECONDARY_INK, loc="left")
+        else:
+            right.text(0.5, 0.5, "no ring-down to fit", transform=right.transAxes, ha="center", color=SECONDARY_INK)
+        right.set_xlabel("Since the tap (ms)")
+        right.set_ylabel("Below the peak (dB)")
+        bare_axes(right)
+        figure.tight_layout()
         return chart_content(figure, chart_format)
 
 
@@ -7982,10 +9246,52 @@ def experiment_summary(experiment, outcome, present_ids):
     fit = kv_fit(experiment)
     summary["kv_rpm_per_v"] = fit["rpm_per_v"] if fit else None
     summary["kv_points"] = fit["points"] if fit and fit["rpm_per_v"] is not None else None
-    # The room's columns last: a dict keeps the order its keys were added in, which is
-    # experiments.csv's column order.
+    # The room's columns: a dict keeps the order its keys were added in, which is experiments.csv's
+    # column order.
     summary.update(room_columns)
+    # The room's air and the wake's loading last, appended, so that every column before keeps its
+    # place: the ranges over the run's windows, the air's sources, and the wake's state, the ring
+    # its mouth samples and the run's ratio and the sweeps' spread.
+    found = air_summary(experiment)
+    wake = outcome.get("wake") or {}
+    ring = wake.get("ring") or {}
+    sweeps = wake.get("sweeps") or {}
+    summary.update({"air_pressure_low_hpa": found["pressure_hpa_low"], "air_pressure_high_hpa": found["pressure_hpa_high"],
+                    "density_low_kg_m3": found["density_kg_m3_low"], "density_high_kg_m3": found["density_kg_m3_high"],
+                    "density_from": density_from_words(found), "room_pressure_offset_pa": found["offset_pa"],
+                    "diameter_mm": wake.get("diameter_mm"), "wake_state": wake.get("state"),
+                    "wake_ring_mm": ring.get("ring_mm"), "wake_ring_share": ring.get("share"),
+                    "wake_bounds": wake.get("bounds"), "local_loading_ratio": sweeps.get("ratio"),
+                    "local_loading_ratio_spread_percent": sweeps.get("spread_percent")})
+    # The board's health's columns after them, appended in turn.
+    summary.update(health.summary_columns(outcome.get("health")))
+    # Each room sensor's own reading beside the room's, after them, appended in turn: the mean and
+    # the range of its windows' means, and the offset in use.
+    sensors = room_sensors_summary(experiment)
+    summary.update(air.sensor_summary_columns(sensors))
+    # Each part made the room's by the board, appended in turn: empty for a folder from a firmware
+    # before 0.5.
+    summary.update(air.corrected_summary_columns(sensors["corrected"]))
+    # Each core's greatest load, last, appended in turn: empty for a folder from a firmware before
+    # 0.7, which ran one core.
+    summary.update(health.core_summary_columns(outcome.get("health")))
     return summary
+
+
+def density_from_words(summary):
+    """**experiments.csv's `density_from`** ([`air_summary`]): "measured" when no window replaced an
+    input, else each replacement's words once, joined by "; ", as points.csv's for a window; "" for
+    an experiment without a window."""
+    if not summary["windows"]:
+        return ""
+    replaced = [part for part in summary["sources"] if part != air.MEASURED]
+    return "; ".join(replaced) if replaced else air.MEASURED
+
+
+#: **The analyzer's points.csv's last columns**: each window's air ([`window_air`]) and a dwell's
+#: wake bound, average loading and local loading's ratio ([`wake_outcome`]), each its derived value.
+AIR_AND_WAKE_COLUMNS = ("air_pressure_pa", "air_temperature_c", "air_humidity_percent", "density_kg_m3", "density_from",
+                        "wake_bound", "average_loading_pa", "local_loading_ratio")
 
 
 def points_table(analysis):
@@ -7999,6 +9305,14 @@ def points_table(analysis):
                "grams_per_watt", "esc_voltage_v", "esc_current_a"]
     header += [f"sound_{position}_unweighted_db" for position in POSITIONS]
     header += list(UNCHECKED_COLUMNS) + ["zero_line", "boot", "placement", "disagreements"]
+    # The room's air and the wake's loading after them (doc/analysis.md, "Thrust and efficiency"),
+    # appended, so that every column before keeps its place.
+    header += list(AIR_AND_WAKE_COLUMNS)
+    # Each room sensor's own reading, as points.csv printed it, appended in turn: empty for a
+    # folder from a firmware before 0.4; then each made the room's: empty before 0.5.
+    header += list(air.ROOM_SENSOR_COLUMNS) + list(air.ROOM_CORRECTED_COLUMNS)
+    # The watch's vibration rule's last, appended after them: empty for a folder from before 0.6.
+    header += list(APPENDED_UNCHECKED_COLUMNS)
     rows = []
     for experiment, outcome in analysis.experiments:
         disagreeing = {}
@@ -8019,6 +9333,10 @@ def points_table(analysis):
             # The boot counted from 1: the run of telemetry.csv's lines the window was placed in.
             values += [row.derived.get("zero_line", ""), cell(row.segment + 1 if row.segment is not None else None),
                        row.placement, ";".join(disagreeing.get(row.number, []))]
+            values += [cell(row.derived.get(name)) for name in AIR_AND_WAKE_COLUMNS]
+            values += [cell(row.room_sensor_columns.get(name))
+                       for name in air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS]
+            values += [cell(row.unchecked_columns.get(name)) for name in APPENDED_UNCHECKED_COLUMNS]
             rows.append(values)
     return header, rows
 
@@ -8084,13 +9402,20 @@ def band_cells(levels):
     return [cell(level) for level in numpy.asarray(levels, dtype=float).tolist()]
 
 
+#: **bands.csv's kind for a loose recording's row**, its experiment empty (doc/analysis.md, "The analyzer").
+LOOSE_KIND = "loose"
+
+
 def bands_table(analysis):
     """**bands.csv** (doc/analysis.md, "Acoustics"): a row per experiment, recorded window and
     microphone with a file -- the silences and every dwell, an unsettled or aborted one too, its
     flags shown, a dry run's among them -- its speed as the charts take it, its levels and its
-    bands, unweighted and A-weighted ([`window_acoustics`])."""
+    bands, unweighted and A-weighted ([`window_acoustics`]); then a row per loose microphone's file,
+    its experiment empty and its kind `loose`, its levels and bands at the nominal sensitivity, its
+    start left out ([`loose_bands`]), with its record id and its file in the last two columns, which
+    are empty in an experiment's rows."""
     header = ["experiment", "sweep", "attempt", "leg", "index", "kind", "target_rpm", "rpm", "flags", "position",
-              "a_weighted_db", "unweighted_db", "above_18khz_db"] + band_columns()
+              "a_weighted_db", "unweighted_db", "above_18khz_db"] + band_columns() + ["record_id", "file"]
     rows = []
     for experiment, _ in analysis.experiments:
         for row in experiment.rows:
@@ -8102,8 +9427,45 @@ def bands_table(analysis):
                           cell(row.target_rpm), cell(chart_value(row, "rpm", experiment)), ";".join(row.flags), position,
                           cell(entry["a_weighted_db"]), cell(entry["unweighted_db"]), cell(entry["above_18khz_db"])]
                 values += band_cells(entry["z_bands_db"]) + band_cells(entry["a_bands_db"])
+                values += ["", ""]
                 rows.append(values)
+    for record in analysis.recordings:
+        if record.get("z_bands_db") is None:
+            continue
+        values = ["", "", "", "", "", LOOSE_KIND, "", "", "", record.get("position") or "", cell(record.get("a_weighted_db")),
+                  cell(record.get("unweighted_db")), cell(record.get("above_18khz_db"))]
+        values += band_cells(record["z_bands_db"]) + band_cells(record["a_bands_db"])
+        values += [cell(record.get("record_id")), record.get("file") or ""]
+        rows.append(values)
     return header, rows
+
+
+def loose_peaks_table(analysis):
+    """**loose_peaks.csv** (doc/analysis.md, "The analyzer"): each loose microphone file's ten strongest
+    peaks of its fine spectrum ([`bringup.strongest_peaks`]), loudest first, each its frequency and
+    level read between the bins, and how far it stands above the floor around it."""
+    header = ["record_id", "file", "position", "rank", "frequency_hz", "level_db", "above_floor_db"]
+    rows = []
+    for record in analysis.recordings:
+        found = record.get("fine")
+        if found is None:
+            continue
+        for rank, peak in enumerate(found["peaks"], start=1):
+            rows.append([cell(record.get("record_id")), record.get("file") or "", record.get("position") or "", rank,
+                         cell(peak["frequency_hz"]), cell(peak["level_db"]), cell(peak["above_floor_db"])])
+    return header, rows
+
+
+def bringup_table(analysis):
+    """**bringup.csv** (doc/analysis.md, "The analyzer"; doc/bringup.md): a row per check of bring-up's
+    on the loose recordings ([`bringup.checks`]), its records, what it measured, what bring-up
+    expects, the verdict, a note and, where bring-up leaves a number in config.json, the command that
+    sets it. Its header alone without a loose recording."""
+    rows = []
+    found = analysis.bringup or {"rows": []}
+    for entry in found["rows"]:
+        rows.append([cell(entry[name]) if name == "measured" else entry[name] for name in bringup.COLUMNS])
+    return list(bringup.COLUMNS), rows
 
 
 def point_bands_table(analysis):
@@ -8205,6 +9567,73 @@ def verdicts_table(analysis):
     return header, rows
 
 
+#: **wake.csv's columns** after the experiment's (doc/analysis.md, "The analyzer"): each settled
+#: point's ([`wake_points`]), under the names its dict has, but its pressure in hPa, as the report
+#: gives it, and its bound.
+WAKE_COLUMNS = ("target_rpm", "rpm", "dwells", "sweeps", "thrust_g", "wake_zero_line_pa", "correction",
+                "wake_corrected_pa", "wake_deviation_pa", "wake_corrected_pa_low", "wake_corrected_pa_high", "wake_bound",
+                "air_pressure_hpa", "air_temperature_c", "air_humidity_percent", "density_kg_m3", "density_from",
+                "average_loading_pa", "local_loading_ratio", "local_loading_ratio_low", "local_loading_ratio_high",
+                "local_loading_ratio_spread_percent")
+
+
+def wake_table(analysis):
+    """**wake.csv** (doc/analysis.md, "Local loading"): a row per experiment and settled point, its
+    wake, the SDP810's correction, the room's air, the average loading and the local loading's ratio,
+    the sweeps' range of each where two or more have one ([`wake_points`]); then the experiment's
+    diameter, the ring its mouth samples, r/R, and the wake's state, repeated on each of its rows so
+    that a row read alone says what it is; the note why no ratio is given, where it is not."""
+    header = ["experiment", "dry_run", "kind"] + list(WAKE_COLUMNS) + ["diameter_mm", "ring_mm", "ring_share",
+                                                                      "wake_state", "note"]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        wake = outcome.get("wake")
+        if wake is None:
+            continue
+        ring = wake["ring"] or {}
+        for point in wake["points"]:
+            # The point's own names, but for the two wake.csv gives otherwise.
+            values = {name: point.get(name) for name in WAKE_COLUMNS}
+            pressure_pa = point["air_pressure_pa"]
+            values["air_pressure_hpa"] = pressure_pa / 100.0 if pressure_pa is not None else None
+            values["wake_bound"] = point["bound"]
+            rows.append([experiment.id, cell(experiment.dry_run), experiment.kind]
+                        + [cell(values[name]) for name in WAKE_COLUMNS]
+                        + [cell(wake["diameter_mm"]), cell(ring.get("ring_mm")), cell(ring.get("share")), wake["state"],
+                           wake["why_not"] or ""])
+    return header, rows
+
+
+def against_run_percent(entry, sweeps):
+    """**A sweep's ratio against the run's**, in %: 100 × (the sweep's − the run's) ÷ the run's
+    ([`wake_sweeps`]); None without either."""
+    if entry["local_loading_ratio"] is None or not sweeps["ratio"]:
+        return None
+    return 100.0 * (entry["local_loading_ratio"] - sweeps["ratio"]) / abs(sweeps["ratio"])
+
+
+def wake_sweeps_table(analysis):
+    """**wake_sweeps.csv** (doc/analysis.md, "Local loading"): a row per experiment and sweep, its
+    local loading's ratio over the targets every sweep shares, or its own with one sweep or none
+    shared ([`wake_sweeps`]), how many points and dwells it took, its difference from the run's
+    ratio in %, and the run's ratio and the spread across the sweeps, (the greatest − the least) ÷
+    the run's, repeated on each of the experiment's rows; none for an experiment without a ratio."""
+    header = ["experiment", "sweep", "points", "dwells", "shared", "local_loading_ratio", "against_run_percent",
+              "run_local_loading_ratio", "spread_percent"]
+    rows = []
+    for experiment, outcome in analysis.experiments:
+        wake = outcome.get("wake")
+        if wake is None:
+            continue
+        sweeps = wake["sweeps"]
+        for entry in sweeps["sweeps"]:
+            rows.append([experiment.id, cell(entry["sweep"]), cell(entry["points"]), cell(entry["dwells"]),
+                         cell(sweeps["shared"]), cell(entry["local_loading_ratio"]),
+                         cell(against_run_percent(entry, sweeps)), cell(sweeps["ratio"]),
+                         cell(sweeps["spread_percent"])])
+    return header, rows
+
+
 def write_csv(path, header, rows):
     """**A CSV table of the analyzer's**, in UTF-8 on every system: without the encoding, Windows
     would write it in its ANSI code page, cp1252, which has no "Δ" and no Cyrillic or Greek letter
@@ -8298,7 +9727,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
     recording_header = ["experiment", "dry_run", "file", "position", "window", "frames", "seconds", "rate_hz", "bits",
                         "channels", "a_weighted_db", "unweighted_db", "peak_dbfs", "offset_db", "a_weighted_less_offset_db",
                         "points_csv_db", "vibration_x_mean_g", "vibration_y_mean_g", "vibration_z_mean_g",
-                        "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_lost", "notes"]
+                        "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_lost", "notes", "record_id",
+                        "start_left_out_s"]
     recording_rows = []
 
     def recording_row(record, dry_run):
@@ -8343,7 +9773,9 @@ def write_outputs(analysis, folder, chart_format=SVG):
     # verdicts"), each header written even when no experiment has a row, as the others are.
     for name, table in (("bands.csv", bands_table), ("point_bands.csv", point_bands_table),
                         ("point_spectra.csv", point_spectra_table), ("comparisons.csv", comparisons_table),
-                        ("verdicts.csv", verdicts_table)):
+                        ("verdicts.csv", verdicts_table), ("loose_peaks.csv", loose_peaks_table),
+                        ("bringup.csv", bringup_table), ("wake.csv", wake_table),
+                        ("wake_sweeps.csv", wake_sweeps_table)):
         header, rows = table(analysis)
         write_csv(os.path.join(folder, name), header, rows)
     # analysis.json, the report and an SVG chart in UTF-8, as the tables are, and with
@@ -8379,7 +9811,8 @@ def write_outputs(analysis, folder, chart_format=SVG):
         file.write(report_html.render(report, heading_anchor, chart_size))
     written = [REPORT_FILE, REPORT_HTML_FILE, "points.csv", "experiments.csv", "check.csv", "recordings.csv",
                "deltas.csv", "tones.csv", "loudest_spectra.csv", "bands.csv", "point_bands.csv", "point_spectra.csv",
-               "comparisons.csv", "verdicts.csv", "analysis.json"]
+               "comparisons.csv", "verdicts.csv", "loose_peaks.csv", "bringup.csv", "wake.csv", "wake_sweeps.csv",
+               "analysis.json"]
     return written, [name for name, _ in charts.files]
 
 
@@ -8465,6 +9898,14 @@ def comparison_document(comparison):
         headline = comparison["headlines"][axis]
         axes[axis] = {"headline": headline["words"], "above_18khz": headline["above_18khz"], "short": headline["short"],
                       "verdicts": verdicts, "loads": loads}
+        # Over the range every run against the base shares, where several are: its ends, and the
+        # headline judged again over it.
+        shared = (comparison.get("shared") or {}).get(axis)
+        if shared is not None:
+            judged = shared["headline"] or {}
+            axes[axis]["shared"] = {"low": shared["low"], "high": shared["high"], "runs": shared["runs"],
+                                    "headline": judged.get("words"), "above_18khz": judged.get("above_18khz"),
+                                    "short": judged.get("short")}
     return {"base": comparison["base"], "compared": comparison["compared"], "why": comparison["why"],
             "positions": comparison["positions"], "axes": axes, "notes": comparison["notes"]}
 
@@ -8491,6 +9932,7 @@ def analysis_document(analysis, summaries):
                 "end_us": row.end_us, "flags": row.flags, "boot": row.segment + 1 if row.segment is not None else None,
                 "placement": row.placement, "worked_out": row.worked_out, "points_csv": row.board,
                 "recomputed": row.recomputed, "derived": row.derived, "points_csv_unchecked": row.unchecked_columns,
+                "points_csv_room_sensors": row.room_sensor_columns,
             })
         experiments.append({
             "summary": summary, "dry_run": experiment.dry_run, "dry_run_marks": experiment.dry_run_marks,
@@ -8501,6 +9943,8 @@ def analysis_document(analysis, summaries):
                 "telemetry_period_ms": experiment.parameter("telemetry_period_ms", DEFAULT_TELEMETRY_PERIOD_MS),
                 "counts_per_gram": experiment.parameter("counts_per_gram"), "microphone_offsets_db": experiment.offsets_db,
                 "offsets_from": experiment.offsets_source,
+                # The board's, already in points.csv's room columns: named, never applied again.
+                "room_temperature_offset_c": room_temperature_offset(experiment),
             },
             "check": {"verdict": outcome.get("verdict"), "compared": outcome.get("compared"),
                       "both_empty": outcome.get("both_empty"), "not_checked_count": outcome.get("unchecked"),
@@ -8512,6 +9956,12 @@ def analysis_document(analysis, summaries):
                       "zero_rule": outcome.get("zero_rule")},
             "files": {"problems": experiment.problems, "notes": experiment.notes, "count": len(experiment.names)},
             "room": outcome.get("room"),
+            # The room's air across the run, and the wake's loading: its state, the ring its mouth
+            # samples, each settled point's and each sweep's (analysis.md, "Local loading").
+            "air": air_summary(experiment),
+            "wake": outcome.get("wake"),
+            # Whether each sweep stopped for a zero at its turn, and with none, the drifts it spread.
+            "turn_zero": outcome.get("turn_zero"),
             "deltas": base_deltas(experiment, base_of(experiment, by_id)),
             # Each quantity's settled points with their ranges across the sweeps, from the
             # analyzer's own values; and the check of the board's results.json, None without one.
@@ -8532,18 +9982,107 @@ def analysis_document(analysis, summaries):
             # "Acoustics"): the verdicts and the headlines; the matrices stay in the CSV files.
             "comparisons": comparison_document(outcome.get("comparison")),
             "bands": bands_document(),
+            # The board's own health over the run (tools/analyzer/health.py): its summary and flags;
+            # the rows stay in health.csv.
+            "health": health.document(outcome.get("health")),
+            # Each room sensor's own reading over the run, beside the room's and the offset in use,
+            # and from firmware 0.5 on each made the room's by the board, `corrected`, null before:
+            # named apart from config.json's `room_sensors`, the parts found at Start.
+            "room_sensor_readings": room_sensors_summary(experiment),
+            # The run in one place (doc/analysis.md, "Every run against one base"): its dwells, the
+            # ones that did not settle and why, its top and what ended its climb; the operator's
+            # notes, their escapes undone; and each settled point's thrust range by its zeros.
+            "run": run_summary(experiment),
+            "notes": run_notes(experiment),
+            "propeller_shares": share_document(experiment, base_of(experiment, by_id)),
+            "zero_ranges_g": [{"target_rpm": target, "low_g": low, "high_g": high}
+                              for target, (low, high) in sorted(zero_ranges(experiment).items())],
         })
-    loose = []
-    for record in analysis.recordings:
-        trimmed = {key: value for key, value in record.items() if key not in ("spectrum", "vibration_spectra")}
-        if "spectrum" in record:
-            trimmed["spectrum"] = {"frequencies_hz": record["spectrum"]["frequencies_hz"],
-                                   "levels_db": record["spectrum"]["levels_db"], "unit": record["spectrum"]["unit"]}
-        loose.append(trimmed)
+    loose = [loose_document(record) for record in analysis.recordings]
+    # The bases two runs or more are set against, each with its runs, as the report's section of
+    # every run against one base draws them; and each run's name in the legends and tables.
+    together = [{"base": base_experiment.id, "runs": [run.id for run in runs]}
+                for base_experiment, runs in against_base_groups(analysis)]
+    labels = run_labels([experiment for experiment, _ in analysis.experiments])
     return {
         "analyzer": {"name": "propeller_prober analyzer, first cut", "version": VERSION, "settings": analysis.settings},
         "made": analysis.made, "inputs": analysis.inputs, "problems": analysis.problems, "notes": analysis.notes,
-        "experiments": experiments, "loose_recordings": loose,
+        "experiments": experiments, "loose_recordings": loose, "bringup": bringup_document(analysis),
+        "labels": labels, "against_base": together,
+    }
+
+
+def loose_document(record):
+    """**A loose recording in analysis.json**: its numbers and its spectrum; of its fine spectrum, the
+    peaks, the comb and the display's lines, not its bins, which loose_peaks.csv lists the strongest
+    of; of a tap-test file, its taps and each channel's modes and damping, not the spectra; the
+    vibration files' spectra left out, as before."""
+    left_out = ("spectrum", "vibration_spectra", "fine", "tap", "record_position")
+    trimmed = {key: value for key, value in record.items() if key not in left_out}
+    if "spectrum" in record:
+        trimmed["spectrum"] = {"frequencies_hz": record["spectrum"]["frequencies_hz"],
+                               "levels_db": record["spectrum"]["levels_db"], "unit": record["spectrum"]["unit"]}
+    found = record.get("fine")
+    if found is not None:
+        trimmed["fine"] = {"band_hz": found["spectrum"]["band_hz"], "peaks": found["peaks"],
+                           "comb": {"comb": found["comb"]["comb"],
+                                    "lines": [{"order": order, "frequency_hz": frequency, "level_db": level}
+                                              for order, frequency, level in found["comb"]["lines"]]},
+                           "display": [{"frequency_hz": frequency, "level_db": level}
+                                       for frequency, level in found["display"]]}
+    tap = record.get("tap")
+    if tap is not None:
+        channels = {}
+        for name, channel in tap["channels"].items():
+            damping = []
+            for entry in channel["damping"]:
+                damping.append(None if entry is None else {"sigma_per_s": entry["sigma_per_s"], "zeta": entry["zeta"],
+                                                           "taps": entry["taps"]})
+            channels[name] = {"modes": channel["modes"], "damping": damping}
+        trimmed["tap"] = {"tap_seconds": tap["tap_seconds"], "channels": channels}
+    return trimmed
+
+
+def bringup_document(analysis):
+    """**analysis.json's `bringup`** (doc/bringup.md): the settings the checks ran with, bringup.csv's
+    rows, and the pole count, the swap tests, the tap test and the overlays in full but for their
+    spectra; None without a loose recording."""
+    found = analysis.bringup
+    if found is None:
+        return None
+    settings = analysis.bringup_settings or bringup.Settings()
+    rows = [{name: entry[name] for name in bringup.COLUMNS} for entry in found["rows"]]
+    pole = found["pole_count"]
+    swaps = []
+    for test in found["swap_tests"]:
+        pairs = []
+        for pair in test["pairs"]:
+            document = {name: pair[name] for name in ("records", "other", "why", "module_db", "field_db")}
+            # Each band by its nominal frequency, as bands.csv names its columns.
+            document["bands"] = [THIRD_OCTAVE_NOMINAL[band] for band in pair["bands"]]
+            document["per_band"] = [{"band": THIRD_OCTAVE_NOMINAL[entry["band"]], "module_db": entry["module_db"],
+                                     "field_db": entry["field_db"], "used": entry["used"]} for entry in pair["per_band"]]
+            pairs.append(document)
+        swaps.append({"records": test["records"], "pairs": pairs})
+    overlays = []
+    for entry in found["overlays"]:
+        positions = []
+        for place in entry["positions"]:
+            positions.append({"position": place["position"], "differences_db": place["differences_db"],
+                              "above_18khz_db": place["above_18khz_db"], "largest": place["largest"]})
+        overlays.append({"records": entry["records"], "positions": positions, "missing": entry["missing"]})
+    return {
+        "settings": {"overlays": settings.overlays, "display_test": settings.display_test,
+                     "electrical_rpm": {str(key): value for key, value in settings.electrical_rpm.items()},
+                     "blades": settings.blades, "swap_tests": settings.swap_tests, "tap_test": settings.tap_test,
+                     "moving_mass_g": settings.moving_mass_g, "room_test": settings.room_test,
+                     "listen": settings.listen, "vibration_test": settings.vibration_test,
+                     "settle_block_s": bringup.SETTLE_BLOCK_S, "level_highpass_hz": bringup.LEVEL_HIGHPASS_HZ,
+                     "settle_above_db": bringup.SETTLE_ABOVE_DB, "fine_segment": bringup.FINE_SEGMENT,
+                     "comb_spacing_hz": bringup.COMB_SPACING_HZ, "comb_reach_hz": bringup.COMB_REACH_HZ},
+        "records": found["groups"], "repeated": found["repeated"], "rows": rows,
+        "pole_count": None if pole is None else {name: pole[name] for name in pole},
+        "swap_tests": swaps, "tap_test": found["tap_test"], "overlays": overlays,
     }
 
 
@@ -8822,6 +10361,15 @@ def chart_name(owner, number, what, chart_format):
     return f"{part}_{number:02d}_{what}.{chart_format}"
 
 
+def health_writers():
+    """**The analyzer's writers for the board's health section** (tools/analyzer/health.py): its
+    tables, its figures and its charts' look, so that the section is the report's own."""
+    colours = {"line": SERIES[0], "up": SERIES[1], "down": SERIES[2], "silence": MUTED_INK, "muted": MUTED_INK,
+               "secondary": SECONDARY_INK}
+    return health.Writers(table=table_markdown, figure=figure_markdown, chart_style=chart_style,
+                          chart_content=chart_content, colours=colours)
+
+
 class Charts:
     """**The report's charts, as the report draws them** (doc/analysis.md, "The analyzer"): one
     format for the run, SVG or PNG ([`chart_content`]), and each chart drawn, numbered from 1 in the
@@ -8864,14 +10412,28 @@ def loudest_point_markdown(experiment, point, charts):
     if point["rpm"] is not None:
         dwell += f", {point['rpm']:,.0f} RPM {speed}"
     loads = []
+    # The dwell's thrust range by its two zeros, where they moved ([`dwell_zero_range`]): its thrust
+    # and g/W given with it, as the tables give them.
+    found = None
+    for row in experiment.rows:
+        if row.kind == "dwell" and row.label == point["label"]:
+            found = dwell_zero_range(row)
     if point["thrust_g"] is not None:
-        loads.append(f"thrust {point['thrust_g']:.1f} g")
+        if found is not None:
+            loads.append(f"thrust {ranged_cell(point['thrust_g'], found[0], found[1], 1)} g by the zeros either side")
+        else:
+            loads.append(f"thrust {point['thrust_g']:.1f} g")
     if point["power_w"] is not None:
         loads.append(f"electrical power {point['power_w']:.1f} W")
     if point["power_less_idle_w"] is not None:
         loads.append(f"{point['power_less_idle_w']:.1f} W less the ESC's idle draw")
     if point["grams_per_watt"] is not None:
-        loads.append(f"{point['grams_per_watt']:.2f} g/W less idle")
+        if found is not None and point["thrust_g"] and experiment.kind != "baseline":
+            moved = sorted((point["grams_per_watt"] * found[0] / point["thrust_g"],
+                            point["grams_per_watt"] * found[1] / point["thrust_g"]))
+            loads.append(f"{ranged_cell(point['grams_per_watt'], moved[0], moved[1], 2)} g/W less idle")
+        else:
+            loads.append(f"{point['grams_per_watt']:.2f} g/W less idle")
     levels = []
     for position in POSITIONS:
         entry = point["levels"].get(position)
@@ -8890,6 +10452,10 @@ def loudest_point_markdown(experiment, point, charts):
     if not experiment.offsets_known:
         loudest_words += " by points.csv's levels, which have the board's offsets off"
     facts = [("Dwell", dwell), ("Loads", "; ".join(loads)), ("Levels", "; ".join(levels) + "; " + loudest_words)]
+    # A dwell that did not settle and is louder still, which a settled point's section passes over.
+    louder = louder_unsettled_words(experiment)
+    if louder is not None:
+        facts.append(("Louder, not settled", louder))
     base = point["base"]
     if base is not None:
         difference = (base["rpm"] - point["rpm"]) / point["rpm"] * 100.0
@@ -9070,9 +10636,19 @@ def comparison_markdown(experiment, outcome, base_experiment):
     parts.append(words)
     headlines = []
     for axis in COMPARISON_AXES:
-        if axis in axes:
-            headline = comparison["headlines"][axis]
-            headlines.append(f"- {headline['words']} {headline['above_18khz']}")
+        if axis not in axes:
+            continue
+        headline = comparison["headlines"][axis]
+        # Where several runs are set against this base, the headline over the range they all share,
+        # so that theirs read alike (doc/analysis.md, "Every run against one base").
+        shared = (comparison.get("shared") or {}).get(axis)
+        if shared is not None:
+            # Over the shared range where there is one; else the run's own, said so.
+            if shared["headline"] is not None:
+                headline = shared["headline"]
+            headlines.append(f"- {shared_range_words(shared, axis)} {headline['words']} {headline['above_18khz']}")
+            continue
+        headlines.append(f"- {headline['words']} {headline['above_18khz']}")
     parts.append("\n".join(headlines))
     if comparison["notes"]:
         parts.append("**Notes:**")
@@ -9097,8 +10673,13 @@ def comparison_markdown(experiment, outcome, base_experiment):
                             shown_delta(verdict["greatest_delta"], 2)]
                 row.append(level_verdict_words(verdict, why=entry.get("why")))
                 rows.append(row)
-    parts.append("Every verdict: each level along each axis, at each microphone and at their mean, over the points "
-                 "the base covers.")
+    verdict_words = ("Every verdict: each level along each axis, at each microphone and at their mean, over the points "
+                     "the base covers")
+    if comparison.get("shared"):
+        # The headlines above take the range the runs share; the table, the run's own.
+        verdict_words += (", along this run's own range, not the range the runs against the base share, so a mean "
+                          "here may differ from its headline's")
+    parts.append(verdict_words + ".")
     parts.append(table_markdown("The verdicts", ["Axis", "Level", "Microphone", "Points", "Range", "Mean Δ (dB)",
                                                  "Least Δ (dB)", "Greatest Δ (dB)", "Verdict"], rows,
                                 numeric=(3, 5, 6, 7)))
@@ -9110,6 +10691,15 @@ def comparison_markdown(experiment, outcome, base_experiment):
     # Against a baseline, whose thrust is the cell's noise, the loads in their own units: a share of
     # its near nothing would say nothing.
     in_units = comparison.get("baseline", False)
+    # Against the motor alone, a delta of g/W sets the run's thrust against the cell's noise: the
+    # propeller's own thrust per watt takes its column ([`propeller_shares`]).
+    shares = {}
+    if base_experiment is not None and base_experiment.kind == "baseline" and experiment.kind != "baseline":
+        for target, _, _, delta, share in propeller_shares(experiment, base_experiment):
+            shares[target] = (share, delta)
+    # Each point's thrust and g/W range by its zeros, as the tables above give them ([`zero_ranges`]).
+    ranges = zero_ranges(experiment)
+    grams_ranges = zero_ranges(experiment, "grams_per_watt")
     header = ["Target (RPM)", "Speed (RPM)", "Thrust (g)", "Power (W)", "dB(A), mean"]
     for axis in COMPARISON_AXES:
         if axis in axes:
@@ -9118,6 +10708,10 @@ def comparison_markdown(experiment, outcome, base_experiment):
         if axis not in axes:
             continue
         for load in COMPARED_LOADS[axis]:
+            if load == "grams_per_watt" and axis == "rpm" and in_units and base_experiment is not None \
+                    and base_experiment.kind == "baseline" and experiment.kind != "baseline":
+                header.append("Thrust ÷ Δ less idle at equal speed, the propeller's own (g/W)")
+                continue
             unit = "%"
             if load == "rpm" or in_units:
                 unit = LOAD_WORDS[load][1]
@@ -9130,8 +10724,10 @@ def comparison_markdown(experiment, outcome, base_experiment):
             entry = found.get((target, axis, "a_weighted_db", MEAN_POSITION))
             if entry is not None and own is None:
                 own = entry["value"]
-        row = [shown(target), shown(point["rpm"], 0), shown(point["thrust_g"], 2), shown(point["power_w"], 2),
-               shown(own, 2)]
+        thrust_text = shown(None)
+        if point["thrust_g"] is not None:
+            thrust_text = ranged_cell(point["thrust_g"], *ranges.get(target, (None, None)), 2)
+        row = [shown(target), shown(point["rpm"], 0), thrust_text, shown(point["power_w"], 2), shown(own, 2)]
         for axis in COMPARISON_AXES:
             if axis not in axes:
                 continue
@@ -9154,10 +10750,32 @@ def comparison_markdown(experiment, outcome, base_experiment):
                 continue
             for load in COMPARED_LOADS[axis]:
                 entry = found.get((target, axis, load, ""))
-                if entry is None or entry["note"] in (NO_BASE, BASE_TURNS_BACK):
+                if load == "grams_per_watt" and axis == "rpm" and in_units and base_experiment is not None \
+                        and base_experiment.kind == "baseline" and experiment.kind != "baseline":
+                    share, delta = shares.get(target, (None, None))
+                    if share is None:
+                        row.append(shown(None))
+                    elif target in ranges:
+                        # The share moves with the thrust; its delta of power, untouched by the zero.
+                        row.append(ranged_cell(share, ranges[target][0] / delta, ranges[target][1] / delta, 2))
+                    else:
+                        row.append(number_text(share, 2))
+                elif entry is None or entry["note"] in (NO_BASE, BASE_TURNS_BACK):
                     row.append(shown(None))
                 elif load == "rpm":
                     row.append(shown_delta(entry["delta"], 0))
+                elif axis == "rpm" and load in ("thrust_g", "grams_per_watt"):
+                    # At equal speed, a thrust's delta, or a g/W's, with the range both runs' zeros allow.
+                    own_range = (ranges if load == "thrust_g" else grams_ranges).get(target)
+                    base_range = zero_range_at(base_experiment, load, entry["x"]) if base_experiment else None
+                    if in_units:
+                        span = delta_range(entry["value"], own_range, entry["base_value"], base_range)
+                        row.append(ranged_cell(entry["delta"], *(span or (None, None)), 2))
+                    elif entry["delta_percent"] is None:
+                        row.append(shown(None))
+                    else:
+                        span = percent_range(entry["value"], own_range, entry["base_value"], base_range)
+                        row.append(ranged_cell(entry["delta_percent"], *(span or (None, None)), 1))
                 elif in_units:
                     row.append(shown_delta(entry["delta"], 2))
                 else:
@@ -9177,8 +10795,15 @@ def comparison_markdown(experiment, outcome, base_experiment):
         loads_words = "in % but the speed's, in RPM"
         if in_units:
             loads_words = "in their own units, as a share of a baseline's thrust, the cell's noise, would say nothing"
-        parts.append("Every point's comparison: its speed, thrust and power, the microphones' mean dB(A), the base's at "
-                     f"each axis and the delta, {missing_words}, and the loads' deltas, {loads_words}.")
+            if shares:
+                loads_words += (", and in place of a delta of g/W, which would set the thrust against that noise, the "
+                                "propeller's own thrust per watt, its thrust over its power less idle less the motor "
+                                "alone's, which also carries the drive's extra losses under its load")
+        comparison_words = ("Every point's comparison: its speed, thrust and power, the microphones' mean dB(A), the "
+                            f"base's at each axis and the delta, {missing_words}, and the loads' deltas, {loads_words}.")
+        if ranges or (base_experiment is not None and zero_ranges(base_experiment)):
+            comparison_words += " " + ZERO_RANGE_SHORT
+        parts.append(comparison_words)
         parts.append(folded_table_markdown("Each point against the base", header, point_rows,
                                            numeric=tuple(range(len(header)))))
     return "\n\n".join(parts)
@@ -9226,13 +10851,22 @@ def point_lines(experiment, axis, value_of, base_experiment, base_value_of):
     axis, (x, value) each, joined in the order of their target speeds ([`target_ordered`]), as a
     line in the first series colour, and the base's beneath, a thin grey line, where it is drawn;
     (label, colour, is the base, points) each, the experiment's first, its points none when it has
-    none."""
+    none. Last, where any has a value, its dwells that did not settle, unsettled or aborted, each on
+    its own, their third member None: a × each, never a point of the line."""
     own = target_ordered(settled_along(experiment, axis, value_of))
     lines = [(legend_text(experiment.id), SERIES[0], False, own)]
     if base_experiment is not None:
         theirs = target_ordered(settled_along(base_experiment, axis, base_value_of))
         if theirs:
             lines.append((f"base {legend_text(base_experiment.id)}", MUTED_INK, True, theirs))
+    crosses = []
+    for row in not_settled_dwells(experiment):
+        x = dwell_load(experiment, row, axis)
+        value = value_of(row)
+        if x is not None and value is not None:
+            crosses.append((x, value))
+    if crosses:
+        lines.append(("did not settle: unsettled or aborted", SERIES[0], None, crosses))
     return lines
 
 
@@ -9251,7 +10885,11 @@ def points_panels_chart(panels, x_label, y_label, simulated_note, chart_format):
         seen = set()
         for axes, (name, lines) in zip(grid[0], panels):
             for label, colour, is_base, points in lines:
-                if is_base:
+                if is_base is None:
+                    # The dwells that did not settle: a × each, off the line ([`point_lines`]).
+                    style = {"color": colour, "linestyle": "none", "marker": "x", "markersize": 8,
+                             "markeredgewidth": 2, "zorder": 4}
+                elif is_base:
                     style = {"color": colour, "linewidth": BASE_LINE_WIDTH, "zorder": 2}
                 else:
                     style = {"color": colour, "linewidth": 2, "marker": "o", "markersize": 5, "markerfacecolor": colour,
@@ -9293,7 +10931,7 @@ def base_not_drawn_words(outcome, axis, base_experiment, quantity_words):
             "is not drawn.")
 
 
-def loudness_markdown(experiment, outcome, base_experiment, charts):
+def loudness_markdown(experiment, outcome, base_experiment, charts, labels=None):
     """**Loudness against thrust and power** (doc/analysis.md, "Comparisons and verdicts"), in
     Markdown, with a base or without: the A-weighted level against thrust and against the electrical
     power, g/W less idle against thrust, the level above 18 kHz against the speed and, for a
@@ -9302,7 +10940,8 @@ def loudness_markdown(experiment, outcome, base_experiment, charts):
     ([`points_panels_chart`]), the base a thin grey line where the two are compared along that axis
     ([`drawn_base`]), its caption saying why where it is not ([`base_not_drawn_words`]); a chart
     with nothing to draw left out. A baseline makes no thrust and a dry run turns nothing: neither is
-    drawn against its cell's noise, and the section says so."""
+    drawn against its cell's noise, and the section says so. The base named as `labels`, the
+    report's, name it ([`base_name_words`])."""
     simulated = experiment.dry_run
     note = "Dry run: speeds simulated" if simulated else None
     speed_label = "Speed, simulated (RPM)" if simulated else "Speed (RPM)"
@@ -9367,12 +11006,17 @@ def loudness_markdown(experiment, outcome, base_experiment, charts):
             title = "Dry run: " + title[0].lower() + title[1:]
         # The base's words from what the chart draws: a line where any panel has one.
         drawn = False
+        crossed = False
         for _, lines in panels:
             for _, _, is_base, _ in lines:
                 if is_base:
                     drawn = True
+                if is_base is None:
+                    crossed = True
+        if crossed:
+            caption += " A dwell that did not settle, unsettled or aborted, is a × of its own, never a point of the line."
         if drawn:
-            caption += f" The base, {literal(base.id)}, as a thin grey line without markers"
+            caption += f" The base, {base_name_words(base, labels)}, as a thin grey line without markers"
             caption += ", its tone at the same order of its own speed." if isinstance(quantity, tuple) else "."
         elif base_experiment is not None:
             caption += base_not_drawn_words(outcome, axis, base_experiment,
@@ -9615,12 +11259,172 @@ def together_offsets_words(experiments):
 
 
 def together_markdown(analysis, charts):
-    """**The experiments together** (doc/analysis.md, "Comparisons and verdicts"), in Markdown, when two
+    """**The experiments together** (doc/analysis.md, "Comparisons and verdicts" and "Local
+    loading"), in Markdown: the levels and g/W ([`together_levels_markdown`]), then the wake
+    ([`together_wake_markdown`]); the section's heading once, with whichever has two experiments or
+    more to draw; nothing when neither has."""
+    levels = together_levels_markdown(analysis, charts)
+    wake = together_wake_markdown(analysis, charts)
+    shaking = together_vibration_markdown(analysis, charts)
+    others = [part for part in (wake, shaking) if part]
+    if not others:
+        return levels
+    if not levels:
+        return "\n\n".join(["## The experiments together"] + others)
+    return "\n\n".join([levels] + others)
+
+
+def together_vibration_markdown(analysis, charts):
+    """**The vibration of every propeller together, against thrust** (doc/analysis.md, "Vibration"),
+    the stand's safety view at equal thrust: a panel per axis, each propeller's settled points
+    ([`leg_series`]) in its series colour in the experiments table's order, its legs apart, a dwell
+    that did not settle a ×, a value at the sensor's rail marked with an open triangle, a lower bound;
+    the y axis logarithmic, so that one run ten times another's both read. A baseline left out, as it
+    makes no thrust, and a dry run, as nothing turned; nothing with fewer than two propellers that
+    recorded vibration and thrust."""
+    labels = run_labels([experiment for experiment, _ in analysis.experiments])
+    series_colours = {}
+    number = 0
+    for experiment, _ in analysis.experiments:
+        if experiment.kind == "baseline" or experiment.dry_run:
+            continue
+        series_colours[experiment.id] = SERIES[number] if number < len(SERIES) else MUTED_INK
+        number += 1
+    drawn = [experiment for experiment, _ in analysis.experiments
+             if experiment.id in series_colours and has_vibration(experiment)]
+    panels = []
+    for axis in ("x", "y", "z"):
+        runs = []
+        for experiment in drawn:
+            series = leg_series(experiment, "thrust_g", vibration_value(experiment, axis), None, vibration_bound(axis))
+            if any(series[part] for part in ("up", "down", "unsettled")):
+                runs.append((legend_text(labels[experiment.id]), series_colours[experiment.id], series))
+        panels.append((axis, runs, None))
+    if max(len(runs) for _, runs, _ in panels) < 2:
+        return ""
+    caption = (f"{len(drawn)} propellers, each axis's RMS in mg against the thrust from the zero line, a panel each, on "
+               "a logarithmic scale, so that runs a factor of ten apart both read; the legs apart, a dwell that did not "
+               f"settle a ×, a value whose dwell reached the sensor's rail, {RAIL_WORDS}, marked with an open triangle, "
+               "a lower bound. At equal thrust, the shaking each propeller costs the stand for the same work.")
+    link = charts.add(TOGETHER, "vibration_against_thrust",
+                      against_base_chart(panels, "Thrust (g)", "Vibration RMS (mg)", charts.format, log=True))
+    return figure_markdown("The vibration against thrust", caption, link)
+
+
+def together_wake_markdown(analysis, charts):
+    """**The wake of every experiment together** (doc/analysis.md, "Local loading"): the wake against
+    speed and against thrust, and the local loading's ratio against thrust, each experiment's settled
+    points ([`settled_along`], [`ratio_along`]), each leg's joined in the order of their target speeds
+    ([`leg_series`]), a dwell that did not settle a × of its own, in its series colour in the
+    experiments table's order, a baseline a thin grey line, each named as the table of the runs names
+    it ([`run_labels`]), as the levels' charts draw them; a chart with fewer than two experiments
+    left out. A dry
+    run is left out, as nothing turned, and so are a propeller whose wake reads zero throughout, its
+    probe lifted out, and one that pushes, its mouth in its inflow; the captions name each. The
+    paragraph before the charts names those drawn, and the diameters once where they differ. ""
+    when no chart has two."""
+    drawn = []
+    left_out = []
+    for experiment, outcome in analysis.experiments:
+        wake = outcome.get("wake")
+        if wake is None or wake["state"] == "none":
+            continue
+        if experiment.dry_run:
+            left_out.append((experiment.id, "a dry run turns nothing"))
+            continue
+        if wake["state"] == "zero" and experiment.kind != "baseline":
+            left_out.append((experiment.id, "its wake reads zero throughout, the probe lifted out"))
+            continue
+        if wake["state"] == "pushing":
+            left_out.append((experiment.id, "it pushes, its mouth in its inflow"))
+            continue
+        drawn.append((experiment, wake))
+    if len(drawn) < 2:
+        return ""
+    # The series colours as the levels' charts give them: each experiment that is not a baseline
+    # takes the palette's next, in the experiments table's order.
+    series_colours = {}
+    number = 0
+    for experiment, _ in analysis.experiments:
+        if experiment.kind == "baseline" or experiment.dry_run:
+            continue
+        series_colours[experiment.id] = SERIES[number] if number < len(SERIES) else MUTED_INK
+        number += 1
+    # The propellers' diameters, the drawn ones': when they differ, each legend names its own.
+    diameters = sorted({wake["diameter_mm"] for experiment, wake in drawn
+                        if experiment.kind != "baseline" and wake["diameter_mm"] is not None})
+    differ = len(diameters) > 1
+    # The experiments left out, by their reason, in the words the levels' charts use for a dry run:
+    # a dict keeps its reasons in the order first met.
+    by_reason = {}
+    for identifier, why in left_out:
+        by_reason.setdefault(why, []).append(literal(identifier))
+    left_out_words = "".join(f" Left out, as {why}: {', '.join(identifiers)}." for why, identifiers in by_reason.items())
+    wake_words = "each settled point's wake, the mean of its dwells'"
+    # Each chart's x axis and quantity, its labels, title, file word, caption, what the caption adds
+    # where a baseline is drawn, its reference line, and how the paragraph names it.
+    specifications = [("rpm", "wake_corrected_pa", "Speed (RPM)", "Wake (Pa)", "The wake against speed",
+                       "wake_against_speed", f"{wake_words}, against its measured speed",
+                       "; a baseline's the motor's own, drawn over the propellers' speeds alone", None,
+                       "against speed"),
+                      ("thrust_g", "wake_corrected_pa", "Thrust (g)", "Wake (Pa)", "The wake against thrust",
+                       "wake_against_thrust",
+                       f"{wake_words}, against its thrust from the zero line: at equal thrust, a higher wake is a "
+                       "ring more loaded", "; a baseline's column near 0 g, the cell's noise, as it makes no thrust",
+                       None, "against thrust"),
+                      ("thrust_g", "local_loading_ratio", "Thrust (g)", "Local loading ÷ average loading",
+                       "The local loading against thrust", "local_loading_against_thrust",
+                       "each settled point's ratio, its wakes summed over its average loadings T ÷ (π D² ÷ 4) summed, "
+                       "against its thrust from the zero line; the dotted line is the average, 1", "",
+                       (1.0, "the average loading"), "each propeller's local loading's ratio against thrust")]
+    parts = []
+    named = []
+    # Each run named as the table of the runs names it, its diameter in its label.
+    labels = run_labels([experiment for experiment, _ in analysis.experiments])
+    for axis, quantity, x_label, y_label, title, what, values, baseline_words, reference, name in specifications:
+        series = []
+        for experiment, wake in drawn:
+            if quantity == "local_loading_ratio":
+                if not wake["loading"]:
+                    continue
+                legs = leg_series(experiment, axis, local_ratio_value,
+                                  points_of=functools.partial(ratio_along, experiment, axis))
+            else:
+                legs = leg_series(experiment, axis, load_of(experiment, quantity))
+            if not any(legs[part] for part in ("up", "down", "unsettled")):
+                continue
+            baseline = experiment.kind == "baseline"
+            label = legend_text(labels[experiment.id]) + (", baseline" if baseline else "")
+            series.append((label, series_colours.get(experiment.id, MUTED_INK), baseline, legs))
+        if len(series) < 2:
+            continue
+        # The baseline's words only where one is drawn: the third member of each series says so.
+        caption = f"{len(series)} experiments, {values}"
+        if any(entry[2] for entry in series):
+            caption += baseline_words
+        caption += "." + left_out_words
+        link = charts.add(TOGETHER, what, together_chart(series, x_label, y_label, charts.format, reference))
+        parts.append(figure_markdown(title, caption, link))
+        named.append(name)
+    if not parts:
+        return ""
+    words = ("**The wake.** The wake probe's reading at its mouth, less its zero line and × 966 ÷ p, of every "
+             f"experiment that turned with the probe in place: {joined_words(named)}.")
+    if differ:
+        words += (f" **Their diameters differ**, {joined_words([f'{diameter:g}' for diameter in diameters])} mm, each "
+                  "named in the legends: the mouth samples another ring of each, so they are not like for like.")
+    return "\n\n".join([words] + parts)
+
+
+def together_levels_markdown(analysis, charts):
+    """**The experiments' levels together** (doc/analysis.md, "Comparisons and verdicts"), in Markdown, when two
     or more experiments with levels that turned are analysed: the A-weighted level, the microphones'
     energy mean, against thrust and against the electrical power, g/W less idle against thrust, and
     the level above 18 kHz, the microphones' energy mean, against thrust; each experiment's settled
-    points ([`settled_along`]) joined in the order of their target speeds ([`target_ordered`]), in
-    its series colour, in the experiments table's order, a baseline dashed in grey; the mean over the
+    points ([`settled_along`]), each leg's joined in the order of their target speeds ([`leg_series`]),
+    a dwell that did not settle a × of its own, in its series colour, in the experiments table's
+    order, a baseline a thin grey line, each named as the table of the runs names it
+    ([`run_labels`]); the mean over the
     microphones every experiment drawn has; each caption saying what its values are, and the level
     above 18 kHz's carrying its caution. A dry run is left out, which the caption says; nothing when
     fewer than two are left."""
@@ -9655,9 +11459,12 @@ def together_markdown(analysis, charts):
     if any(experiment.kind == "baseline" for experiment in drawn):
         baseline_words = ", its points against thrust a column near 0 g, the cell's noise, as a baseline makes no thrust"
     parts = ["## The experiments together",
-             "Every experiment with levels that turned, its settled points, each the mean of its dwells, joined in the "
-             "order of their target speeds, as a line in its series colour in the order of the experiments table, a "
-             "baseline dashed in grey" + baseline_words
+             "Every experiment with levels that turned, named as the table of the runs names it, its settled points, "
+             "each the mean of its dwells, joined in the order of their target speeds, in its series colour in the "
+             "order of the experiments table, its up leg a solid line with filled marks and its down leg dashed with "
+             "open ones, so that a leg's offset is not read as the speed's; a dwell that did not settle, unsettled or "
+             "aborted, a × of its colour off both lines; a baseline a thin grey line, its down leg dashed"
+             + baseline_words
              + (f"; the levels the microphones' energy mean over {microphones}, which every one has" if shared else "")
              + "."]
     # Each chart's caption names a dry run it leaves out, as nothing turned in it.
@@ -9688,6 +11495,7 @@ def together_markdown(analysis, charts):
                        "microphones are specified to 15 kHz, their −3 dB point, so a level above 18 kHz reads low, by "
                        "an amount the part does not specify: set propeller against propeller at one microphone, both "
                        "meet the same response.")]
+    labels = run_labels([experiment for experiment, _ in analysis.experiments])
     for axis, quantity, x_label, y_label, title, what, values in specifications:
         if quantity != "grams_per_watt" and not shared:
             continue
@@ -9697,12 +11505,12 @@ def together_markdown(analysis, charts):
                 value_of = load_of(experiment, "grams_per_watt")
             else:
                 value_of = level_of(quantity, MEAN_POSITION, shared)
-            points = target_ordered(settled_along(experiment, axis, value_of))
-            if not points:
+            legs = leg_series(experiment, axis, value_of)
+            if not any(legs[part] for part in ("up", "down", "unsettled")):
                 continue
             baseline = experiment.kind == "baseline"
-            label = legend_text(experiment.id) + (", baseline" if baseline else "")
-            series.append((label, series_colours.get(experiment.id, MUTED_INK), baseline, points))
+            label = legend_text(labels[experiment.id]) + (", baseline" if baseline else "")
+            series.append((label, series_colours.get(experiment.id, MUTED_INK), baseline, legs))
         if len(series) < 2:
             continue
         caption = f"{len(series)} experiments, {values}{left_out_words}"
@@ -9719,13 +11527,2894 @@ def short_headline(outcome):
     comparison = outcome.get("comparison")
     if comparison is None or "thrust_g" not in comparison["headlines"]:
         return "—"
+    # Over the range every run against the base shares, where several are and share one, as the
+    # section says it; else over the run's own.
+    shared = (comparison.get("shared") or {}).get("thrust_g")
+    if shared is not None and shared["headline"] is not None:
+        return shared["headline"]["short"] or "—"
     return comparison["headlines"]["thrust_g"]["short"] or "—"
 
 
-def experiment_markdown(experiment, outcome, summary, base_experiment, charts, heading=None):
+# --- who is who, and every run against one base (doc/analysis.md, "Every run against one base") ---------
+
+#: **How far apart two supplies may be** before a run is flagged against its base, as a share of the
+#: base's: the board's own setup check warns `base_supply` past it (protocol.md, "The base").
+BASE_SUPPLY_SHARE = 0.10
+#: **The vibration sensor's rail**, ±16 g, in the words a caption gives it: a sample there was cut by
+#: the chip's full scale, so a window that holds one reads low ([`rail_counts`]).
+RAIL_WORDS = "±16 g, its full scale"
+#: **The marks a leg's points carry in the tables at the base's speeds**: up, down, or one of each
+#: between the two points a value is interpolated, or a point measured on both legs.
+LEG_MARKS = {"up": "↑", "down": "↓", "both": "↕"}
+
+
+def check_warning(event):
+    """**Whether an events.csv row is a setup check's warning or refusal** (protocol.md, `experiment
+    check`, `experiment start`): a `reply` to the client that started the run, `check
+    level=warning ...` or `check level=refusal ...`, which the report's Events show; the check's
+    notes, and every other reply, are left out."""
+    if event.get("kind") != "reply":
+        return False
+    found = re.match(r"check level=(\S+)", event.get("text") or "")
+    return found is not None and found.group(1) in ("warning", "refusal")
+
+
+def decoded_text(text):
+    """**A text as its writer typed it** (protocol.md: in a line's text each space is written `%20`
+    and each `%` `%25`): every `%` and two hexadecimal digits the character they name, as
+    urllib.parse.unquote reads them, a `%` without two such digits after it left as it is; a byte
+    sequence that is no UTF-8 a replacement character."""
+    return urllib.parse.unquote(text, errors="replace")
+
+
+def run_notes(experiment):
+    """**The operator's notes on a run**, events.csv's `note` rows: each the text after `experiment
+    note text=`, its escapes undone ([`decoded_text`]), in the file's order; a note in another form
+    whole."""
+    notes = []
+    for event in experiment.events:
+        if event.get("kind") != "note":
+            continue
+        text = event.get("text") or ""
+        # `re.S` lets `.` take a line break too, which a note's text never holds but may.
+        found = re.match(r"experiment note text=(.*)$", text, re.S)
+        notes.append(decoded_text(found.group(1) if found else text))
+    return notes
+
+
+def supply_volts(experiment):
+    """**The run's supply in V**, config.json's kept voltage ([`head_numbers`]); None without one."""
+    millivolts = head_numbers(experiment)["supply_voltage_mv"]
+    if millivolts is None:
+        return None
+    return millivolts / 1000.0
+
+
+def supplies_differ(experiments):
+    """**Whether the runs' supplies differ**, to the tenth of a volt the labels give them
+    ([`run_labels`]): a run without one is passed over."""
+    shown_volts = set()
+    for experiment in experiments:
+        volts = supply_volts(experiment)
+        if volts is not None:
+            shown_volts.add(f"{volts:.1f}")
+    return len(shown_volts) > 1
+
+
+def run_label(experiment, with_supply=False):
+    """**A run's name in a legend and a table** (doc/analysis.md, "Every run against one base"): the
+    propeller and its diameter, config.json's `propeller.id` and `propeller.diameter_mm`, or "the
+    motor alone" for a baseline; with `with_supply`, its supply to a tenth of a volt; and the run's
+    own name in parentheses where the propeller's id is not already it. Plain text from the inputs:
+    a table takes it [`literal`], a chart's legend [`legend_text`]."""
+    if experiment.kind == "baseline":
+        words = "the motor alone"
+    else:
+        words = str(experiment.propeller or experiment.name or experiment.id)
+        diameter = propeller_diameter(experiment)
+        if diameter is not None:
+            words += f", {diameter:g} mm"
+    if with_supply:
+        volts = supply_volts(experiment)
+        if volts is not None:
+            words += f", {volts:.1f} V"
+    name = str(experiment.name or "")
+    if name and name != str(experiment.propeller or ""):
+        words += f" ({name})"
+    return words
+
+
+def run_labels(experiments):
+    """**Each run's label, by its id** ([`run_label`]), its supply named where the runs' differ
+    ([`supplies_differ`]); two runs that would share a label, the same propeller run twice, each
+    get their id after it, so that a legend never names two runs alike."""
+    with_supply = supplies_differ(experiments)
+    labels = {}
+    for experiment in experiments:
+        labels[experiment.id] = run_label(experiment, with_supply)
+    counts = {}
+    for label in labels.values():
+        counts[label] = counts.get(label, 0) + 1
+    for identifier, label in labels.items():
+        if counts[label] > 1:
+            labels[identifier] = f"{label}, {identifier}"
+    return labels
+
+
+def base_name_words(base_experiment, labels=None):
+    """**The base named in a caption or a sentence** (doc/analysis.md, "Every run against one base"):
+    its run's label and its id beside it, each a text from the inputs, literal. The label as the
+    table of the runs gives it, from `labels`, each run's by its id over all the report's runs
+    ([`run_labels`]): its supply where the runs' differ, and its id already after it where two
+    would read alike, which is then not given again; without `labels`, its own ([`run_label`])."""
+    label = run_label(base_experiment)
+    if labels is not None and base_experiment.id in labels:
+        label = labels[base_experiment.id]
+    if label.endswith(f", {base_experiment.id}"):
+        return literal(label)
+    return f"{literal(label)} ({literal(base_experiment.id)})"
+
+
+def window_throttle(experiment, row):
+    """**The throttle over a window**, from telemetry.csv's lines inside it in the window's own boot
+    ([`place_rows`]): (the mean, the greatest), each of 1999; (None, None) without a line or a
+    throttle, or a window not placed in a boot."""
+    if row.segment is None or not row.has_window():
+        return None, None
+    first, last = experiment.telemetry.segments[row.segment]
+    times = experiment.telemetry.columns["time_us"][first:last]
+    throttles = experiment.telemetry.columns["throttle"][first:last]
+    # Element-wise conditions joined with `&`, numpy's and of two boolean arrays; NaN, an empty
+    # cell, fails every comparison and drops out with `~numpy.isnan`.
+    inside_window = (times >= row.start_us) & (times <= row.end_us) & ~numpy.isnan(throttles)
+    found = throttles[inside_window]
+    if len(found) == 0:
+        return None, None
+    return float(numpy.mean(found)), float(numpy.max(found))
+
+
+#: **The rules that turn an up leg, in the analyzer's words**, by their event's kind (protocol.md,
+#: "The range rule" and "Limits"), as the crate's own event says each.
+CLIMB_RULE_WORDS = {"range": "the cell's range reached", "power": "the soft power limit reached"}
+
+
+def climb_ends(experiment, markdown=False):
+    """**What ended each up leg's climb** (protocol.md, "The range rule" and "A stop"): for each
+    sweep and attempt with an up leg, in points.csv's order, (sweep, attempt, words). The rule that
+    turned it from events.csv, its `range` or `power` event's own words; else two points in a row
+    unsettled, the leg's last two dwells, which the board turns at and gives no event of its own;
+    else a stop, its reason; else its planned top, config.json's `sweep.top_rpm`, reached; else the
+    turn as it came, at its last target. With `markdown`, a stop's reason, a word from events.csv,
+    literal ([`literal`]); the rest are the analyzer's own words."""
+    legs = {}
+    for row in experiment.rows:
+        if row.kind == "dwell" and row.leg == "up" and row.target_rpm is not None:
+            legs.setdefault((row.sweep, row.attempt), []).append(row)
+    rules = {}
+    stops = []
+    for event in experiment.events:
+        text = event.get("text") or ""
+        if event.get("kind") == "stop":
+            reason = line_field(text, "reason")
+            if reason and markdown:
+                reason = literal(reason)
+            stops.append(f"reason {reason}" if reason else "no reason given")
+            continue
+        kind = re.search(r"\bkind=(range|power)\b", text)
+        if event.get("kind") != "event" or kind is None:
+            continue
+        words = re.search(r"\btext=(.*)$", text)
+        sweep = re.search(r"text=sweep ([0-9]+)", text)
+        attempt = re.search(r"attempt ([0-9]+)", text)
+        key = (int(sweep.group(1)) if sweep else None, int(attempt.group(1)) if attempt else 1)
+        at = re.search(r" at ([0-9]+(?:\.[0-9]+)?) RPM: the up leg turns$", text)
+        if at is not None:
+            # The rule in the analyzer's own words, its speed with a thousands separator, as every
+            # other end is said: "the soft power limit reached at 11,200 RPM".
+            rules[key] = f"{CLIMB_RULE_WORDS[kind.group(1)]} at {float(at.group(1)):,.0f} RPM"
+        elif words is not None:
+            # A text in another form: the rule's own words after the sweep's, from the input.
+            rule = re.sub(r"^sweep [0-9]+ of [0-9]+(, attempt [0-9]+)?: ", "", words.group(1))
+            rule = re.sub(r": the up leg turns$", "", rule)
+            rules[key] = literal(rule) if markdown else rule
+    top = json_number(member_object(experiment.config, "sweep").get("top_rpm"))
+    ends = []
+    for (sweep, attempt), rows in legs.items():
+        last = rows[-1]
+        at = f"{last.target_rpm:,.0f} RPM"
+        unsettled_last = [row for row in rows[-2:] if "unsettled" in row.flags]
+        aborted = [row for row in rows if "aborted" in row.flags]
+        if (sweep, attempt) in rules:
+            words = rules[(sweep, attempt)]
+        elif len(rows) >= 2 and len(unsettled_last) == 2:
+            words = f"two points in a row unsettled, the last at {at}"
+        elif aborted:
+            reason = f", {stops[0]}" if stops else ""
+            words = f"a stop at {aborted[0].target_rpm:,.0f} RPM{reason}"
+        elif top is not None and last.target_rpm >= top:
+            words = f"its planned top, {at}"
+        else:
+            words = f"the turn at {at}"
+        ends.append((sweep, attempt, words))
+    return ends
+
+
+def climb_end_words(experiment, markdown=False):
+    """**What ended the climb**, in a few words for the table of the runs: each sweep's
+    ([`climb_ends`]), "sweep 2, attempt 2: ..." where there are several; a run's stop that ended it
+    with no up leg, its reason; "no up leg" without either. With `markdown`, each word from an input
+    literal."""
+    ends = climb_ends(experiment, markdown)
+    if not ends:
+        stops = []
+        for event in experiment.events:
+            if event.get("kind") != "stop":
+                continue
+            reason = line_field(event.get("text") or "", "reason")
+            if reason and markdown:
+                reason = literal(reason)
+            stops.append(reason or "no reason given")
+        return "a stop, " + stops[0] if stops else "no up leg"
+    if len(ends) == 1:
+        return ends[0][2]
+    parts = []
+    for sweep, attempt, words in ends:
+        where = f"sweep {sweep}" + (f", attempt {attempt}" if attempt and attempt > 1 else "")
+        parts.append(f"{where}: {words}")
+    return "; ".join(parts)
+
+
+def target_legs(experiment):
+    """**The legs of each target's settled dwells**: {target: "up", "down" or "both"}, a target
+    measured on both legs pooled in a settled point ([`settled_along`])."""
+    found = {}
+    for row in experiment.rows:
+        if is_settled(row):
+            found.setdefault(row.target_rpm, set()).add(row.leg)
+    legs = {}
+    for target, seen in found.items():
+        legs[target] = "both" if len(seen) > 1 else next(iter(seen))
+    return legs
+
+
+def both_legs_measured(experiment):
+    """**Whether any target speed was measured on both legs**, settled each way: without one, a
+    leg's offset cannot be told from the speed's own effect (doc/analysis.md, "Thrust and
+    efficiency", hysteresis)."""
+    return "both" in target_legs(experiment).values()
+
+
+def not_settled_dwells(experiment):
+    """**The dwells that did not settle**, unsettled or aborted, on the up or the down leg, in
+    points.csv's order."""
+    found = []
+    for row in experiment.rows:
+        if row.kind == "dwell" and row.leg in ("up", "down") and row.target_rpm is not None and not is_settled(row):
+            found.append(row)
+    return found
+
+
+def counted_words(count, one, many):
+    """**A count in words**: "1 dwell", "3 dwells"."""
+    return f"{count} {one if count == 1 else many}"
+
+
+def run_summary(experiment):
+    """**A run in one place** (doc/analysis.md, "Every run against one base"): how many dwells it
+    recorded and how many settled; each that did not, its target, the speed it reached, its flags,
+    the throttle over it and the volts that gave the motor ([`window_throttle`]); the throttle
+    ceiling at the run's voltage ([`head_numbers`]); its top, the dwell of the highest speed, with
+    its thrust and power; what ended each climb ([`climb_ends`]); and whether a speed was measured
+    on both legs. A dict, for the table of the runs, the run's own line and analysis.json."""
+    dwells = [row for row in experiment.rows if row.kind == "dwell" and row.leg in ("up", "down")]
+    settled = [row for row in dwells if is_settled(row)]
+    limited = []
+    for row in not_settled_dwells(experiment):
+        throttle, greatest = window_throttle(experiment, row)
+        supply = chart_value(row, "supply_v", experiment)
+        motor_volts = throttle / THROTTLE_FULL_SCALE * supply if throttle is not None and supply is not None else None
+        limited.append({"label": row.label, "leg": row.leg, "target_rpm": row.target_rpm,
+                        "rpm": chart_value(row, "rpm", experiment), "flags": list(row.flags),
+                        "throttle": throttle, "throttle_greatest": greatest, "motor_v": motor_volts,
+                        "thrust_g": chart_value(row, "thrust_g", experiment),
+                        "power_w": chart_value(row, "power_w", experiment)})
+    top = None
+    for row in dwells:
+        speed = chart_value(row, "rpm", experiment)
+        if speed is None:
+            continue
+        if top is None or speed > top["rpm"]:
+            top = {"label": row.label, "rpm": speed, "thrust_g": chart_value(row, "thrust_g", experiment),
+                   "power_w": chart_value(row, "power_w", experiment), "settled": is_settled(row)}
+    return {"dwells": len(dwells), "settled": len(settled), "planned": planned_dwells(experiment.config),
+            "not_settled": limited, "throttle_ceiling": head_numbers(experiment)["throttle_max"], "top": top,
+            "climb_ends": [{"sweep": sweep, "attempt": attempt, "words": words}
+                           for sweep, attempt, words in climb_ends(experiment)],
+            "both_legs": both_legs_measured(experiment), "dry_run": experiment.dry_run}
+
+
+def span_of(values, places):
+    """**A few values' span in words**: "727 to 737", or the one value where they are all one at
+    `places` decimals."""
+    low = f"{min(values):,.{places}f}"
+    high = f"{max(values):,.{places}f}"
+    return low if low == high else f"{low} to {high}"
+
+
+def speeds_words(values):
+    """**Speeds in a sentence**: "6,700, 8,200 and 7,450 RPM"."""
+    return joined_words([f"{value:,.0f}" for value in values]) + " RPM"
+
+
+def top_words(top):
+    """**A run's top in words**: "6,187 RPM, 20.2 g, 29.1 W", a value it lacks left out."""
+    parts = [f"{top['rpm']:,.0f} RPM"]
+    if top["thrust_g"] is not None:
+        parts.append(f"{top['thrust_g']:.1f} g")
+    if top["power_w"] is not None:
+        parts.append(f"{top['power_w']:.1f} W")
+    return ", ".join(parts)
+
+
+def run_summary_words(experiment, summary):
+    """**The run's line**, under its facts: its dwells settled of those recorded, and of those the
+    sweep planned ([`planned_dwells`]); the ones that did not settle, their targets and the speeds
+    they reached, and, where the throttle held them, its ceiling at the run's voltage, the throttle's
+    mean and greatest over each and the volts its mean gave the motor; the top reached; what ended
+    the climb; and, with no speed measured on both legs, that a leg's offset reads as the speed's
+    effect. Markdown, its words the analyzer's own."""
+    words = f"{summary['settled']} of the {counted_words(summary['dwells'], 'dwell', 'dwells')} recorded settled"
+    if summary["planned"] is not None:
+        words += f", of {summary['planned']} planned"
+    if summary["dry_run"]:
+        words += ", a dry run: its speeds simulated"
+    limited = summary["not_settled"]
+    if limited:
+        flagged = [entry for entry in limited if "throttle_limited" in entry["flags"]]
+        aimed = speeds_words([entry["target_rpm"] for entry in limited])
+        reached = [entry["rpm"] for entry in limited if entry["rpm"] is not None]
+        words += (f"; {len(limited)} did not, aimed at {aimed}" +
+                  (f" and reaching {speeds_words(reached)}" if len(reached) == len(limited) else ""))
+        if flagged:
+            throttles = [entry["throttle"] for entry in flagged if entry["throttle"] is not None]
+            greatest = [entry["throttle_greatest"] for entry in flagged if entry["throttle_greatest"] is not None]
+            volts = [entry["motor_v"] for entry in flagged if entry["motor_v"] is not None]
+            # "throttle-limited" of one, "all throttle-limited" of several, or how many of them.
+            if len(limited) == 1:
+                held = "; throttle-limited, the throttle ceiling"
+            elif len(flagged) == len(limited):
+                held = "; all throttle-limited, the throttle ceiling"
+            else:
+                held = f"; {len(flagged)} throttle-limited, the throttle ceiling"
+            if summary["throttle_ceiling"] is not None:
+                held += f" {summary['throttle_ceiling']} of {THROTTLE_FULL_SCALE} at the run's voltage"
+            ceiling = summary["throttle_ceiling"]
+            if throttles and greatest:
+                over = "it" if len(flagged) == 1 else "each"
+                held += f", the throttle over {over} {span_of(throttles, 0)} on average and {span_of(greatest, 0)} at most"
+                # The two ways a throttle reads beside its ceiling, each said where it happens: a
+                # mean below it, the ceiling reached for part of the window; a greatest above it, the
+                # ceiling risen as the loaded supply sagged.
+                # Each dwell's mean and greatest together, as the dwell gave them.
+                pairs = [(entry["throttle"], entry["throttle_greatest"]) for entry in flagged
+                         if entry["throttle"] is not None and entry["throttle_greatest"] is not None]
+                notes = []
+                if ceiling is not None and any(mean < ceiling <= most for mean, most in pairs):
+                    notes.append("a mean below the ceiling where the throttle reached it for part of the window")
+                if ceiling is not None and any(most > ceiling for _, most in pairs):
+                    notes.append("a greatest above it where the ceiling rose as the loaded supply sagged")
+                if ceiling is not None and any(most < ceiling for _, most in pairs):
+                    notes.append("a greatest below it where the throttle never reached the ceiling config.json gives "
+                                 "at the run's voltage")
+                if notes:
+                    held += " (" + "; ".join(notes) + ")"
+            if volts:
+                held += f", about {span_of(volts, 1)} V to the motor on average"
+            words += held
+    if summary["top"] is not None:
+        kind = "" if summary["top"]["settled"] else ", a dwell that did not settle"
+        words += f"; the top reached {top_words(summary['top'])}{kind}"
+    ends = climb_end_words(experiment, markdown=True)
+    words += f"; the climb ended: {ends}."
+    if summary["dwells"] and not summary["both_legs"] and not summary["dry_run"]:
+        words += (" No speed was measured settled on both legs, so a leg's offset cannot be told from the speed's "
+                  "own effect: each point is one leg's.")
+    return "**The run:** " + words
+
+
+def mass_cell(experiment):
+    """**A propeller's declared mass**, config.json's `propeller.mass_g`, for the table of the runs;
+    a dash without one."""
+    mass = json_number(member_object(experiment.config, "propeller").get("mass_g"))
+    return shown(mass, None) if mass is not None else shown(None)
+
+
+def weighed_cell(experiment):
+    """**The stand's weighing**, config.json's `propeller.weighed_mass_g`, for the table of the
+    runs: for a baseline "nothing mounted: the cell read <x> g", as nothing was on the shaft; for a
+    propeller its value, and how far it is from the declared mass where they differ by more than 1 g
+    and 20 % of it, as a lead caught or a stale calibration would make them."""
+    propeller = member_object(experiment.config, "propeller")
+    weighed = json_number(propeller.get("weighed_mass_g"))
+    if weighed is None:
+        return shown(None)
+    if experiment.kind == "baseline":
+        return f"nothing mounted: the cell read {weighed:g} g"
+    words = f"{weighed:g}"
+    declared = json_number(propeller.get("mass_g"))
+    if declared is not None and abs(weighed - declared) > max(1.0, 0.2 * abs(declared)):
+        words += f", {abs(weighed - declared):.1f} g {'over' if weighed > declared else 'under'} the declared"
+    return words
+
+
+def runs_markdown(analysis, labels, headings):
+    """**The table of the runs**, first in the report (doc/analysis.md, "Every run against one
+    base"): who is who before any check -- each run's label ([`run_labels`]), its id linked to its
+    section, the propeller, its diameter, declared mass and the stand's weighing, blades, material,
+    the supply, the firmware, its dwells settled of those recorded, its top, what ended the climb
+    ([`climb_end_words`]) and the operator's notes, their escapes undone ([`run_notes`]). Every text
+    from an input literal."""
+    rows = []
+    for (experiment, _), (_, anchor, _) in zip(analysis.experiments, headings):
+        summary = run_summary(experiment)
+        propeller = member_object(experiment.config, "propeller")
+        volts = supply_volts(experiment)
+        top = shown(None)
+        if summary["top"] is not None:
+            top = top_words(summary["top"])
+            # A top that did not settle, or one simulated, said in its cell: beside a settled top it
+            # would read alike.
+            if not summary["top"]["settled"]:
+                top += ", not settled"
+            if summary["dry_run"]:
+                top += ", simulated"
+        settled = f"{summary['settled']} of {summary['dwells']}"
+        if summary["planned"] is not None:
+            settled += f" ({summary['planned']} planned)"
+        if summary["dry_run"]:
+            settled += ", a dry run"
+        notes = run_notes(experiment)
+        rows.append([literal(labels[experiment.id], in_table=True),
+                     f"[{literal(experiment.id, in_table=True)}](#{anchor})",
+                     literal(experiment.propeller, in_table=True) if experiment.kind != "baseline" else "none",
+                     shown(propeller_diameter(experiment), None) if experiment.kind != "baseline" else shown(None),
+                     mass_cell(experiment), weighed_cell(experiment),
+                     shown(json_number(propeller.get("blades")), None) if experiment.kind != "baseline" else shown(None),
+                     literal(propeller.get("material"), in_table=True) or shown(None),
+                     f"{volts:.2f}" if volts is not None else shown(None),
+                     literal(experiment.firmware, in_table=True) or shown(None),
+                     settled, top,
+                     climb_end_words(experiment, markdown=True).replace("|", "\\|"),
+                     "; ".join(literal(note, in_table=True) for note in notes) or shown(None)])
+    header = ["Run", "Experiment", "Propeller", "Diameter (mm)", "Mass (g)", "Weighed (g)", "Blades", "Material",
+              "Supply (V)", "Firmware", "Settled", "Top reached", "What ended the climb", "Notes"]
+    words = ("Each run as the legends and tables below name it: its propeller and diameter, from config.json, its "
+             "supply where the runs' differ, and its name; the mass the propeller was declared with and the stand's "
+             "weighing of it; the supply's voltage kept at Start; its dwells settled of those recorded, and the "
+             "dwells its sweep planned; the highest speed a dwell reached, with its thrust and power, \"not settled\" "
+             "where that dwell did not; what ended each up leg's climb; and the operator's notes, as typed.")
+    return "\n\n".join(["## The runs", words,
+                        table_markdown("The runs", header, rows, numeric=(3, 4, 6, 8))])
+
+
+def base_supply_apart(experiment, base_experiment):
+    """**The run's and its base's supplies, and whether they are more than 10 % apart** of the
+    base's, as the board's setup check warns `base_supply` ([`BASE_SUPPLY_SHARE`]): (the run's V,
+    the base's V, apart); (None, None, False) where either has none."""
+    if base_experiment is None:
+        return None, None, False
+    own = supply_volts(experiment)
+    theirs = supply_volts(base_experiment)
+    if own is None or theirs is None or theirs <= 0:
+        return own, theirs, False
+    return own, theirs, abs(own - theirs) > BASE_SUPPLY_SHARE * theirs
+
+
+def idle_draw_w(experiment):
+    """**The armed ESC's idle draw**, in W: the mean over the run's zeros of the idle current times
+    the supply's voltage there, as each zero measured them; None without a zero that has both."""
+    draws = []
+    for row in experiment.rows:
+        if not row.kind.startswith("zero"):
+            continue
+        current = chart_value(row, "current_a", experiment)
+        volts = chart_value(row, "supply_v", experiment)
+        if current is not None and volts is not None:
+            draws.append(current * volts)
+    return mean_of(draws)
+
+
+def base_conditions_words(experiment, base_experiment):
+    """**The one sentence on a base whose supply differs** by more than 10 % ([`base_supply_apart`]),
+    under "Against the base" and in the section of every run against one base: both voltages and
+    both idle draws, and what follows -- the base's power and sound are a drive's at its own voltage.
+    None where the two are within it, or either voltage is unknown."""
+    own, theirs, apart = base_supply_apart(experiment, base_experiment)
+    if not apart:
+        return None
+    words = (f"The base ran at {theirs:.2f} V and this run at {own:.2f} V, more than {BASE_SUPPLY_SHARE * 100:.0f} % "
+             "apart, past what the board's setup check warns of")
+    base_idle = idle_draw_w(base_experiment)
+    own_idle = idle_draw_w(experiment)
+    if base_idle is not None and own_idle is not None:
+        words += f": the ESC's idle draw was {base_idle:.3f} W at the base's voltage and {own_idle:.3f} W at this run's"
+    return (words + f", so the base's power and sound are a drive's at {theirs:.1f} V, and each delta sets this run "
+            f"against them: the drive's own losses and noise at {own:.1f} V were not measured.")
+
+
+# --- the zero's uncertainty, the propeller's own share, and the headlines over a shared range --------------
+
+
+#: **The words for a value given with the range its zeros allow** ([`ranged_cell`]), wherever a
+#: table gives one (doc/analysis.md, "Every run against one base").
+ZERO_RANGE_WORDS = (f"Where the cell's zero moved by more than {ZERO_DRIFT_G:g} g between the two zeros either side of a "
+                    "dwell, a thrust is given with, in brackets, the least and the greatest its zeros allow: its thrust "
+                    "against the zero before alone and against the zero after alone, between which the true one lies, "
+                    "as the zero may have moved at any moment between its readings; the zero line's thrust lies between "
+                    "them, but in their middle only for a dwell midway between the zeros. A point's range is the mean "
+                    "of its dwells', a value made from the thrust -- g/W, a delta, a percentage -- has its range moved "
+                    "with it, a delta taking both runs' ranges, and each is given to the decimals half the range's "
+                    "width is worth.")
+
+
+#: **The same, in short**, where a section above already says it in full.
+ZERO_RANGE_SHORT = ("A thrust, and a value made from it, has in brackets the range its zeros allow where the cell's zero "
+                    f"moved by more than {ZERO_DRIFT_G:g} g, as \"Against the base\" says.")
+
+
+def dwell_zero_range(row):
+    """**What a dwell's two zeros allow its thrust to be** (doc/analysis.md, "Every run against one
+    base"): (the least, the greatest) of its thrusts against the zero before and against the zero
+    after alone ([`zero_ends_g`]), where the zero moved by more than 0.1 g between them, the board's
+    `zero_drift` ([`ZERO_DRIFT_G`]). The zero may have moved at any moment between its two readings,
+    so the true zero under the dwell lies between them and the true thrust between these two; the
+    zero line's thrust lies between them too, but not in their middle unless the dwell does. None
+    where the zero held within 0.1 g, or either thrust is unknown."""
+    ends = row.derived.get("thrust_zero_ends_g")
+    step = row.derived.get("thrust_zero_step_g")
+    if ends is None or not isinstance(step, float) or step <= ZERO_DRIFT_G:
+        return None
+    return min(ends), max(ends)
+
+
+def zero_end_of(experiment, quantity, end):
+    """**A function giving a dwell's `quantity` at one end of what its zeros allow** ([`dwell_zero_range`]),
+    `end` "low" or "high", for [`settled_along`]: the thrust itself at that end; g/W less idle, the
+    thrust over the power, moved by the same share as the thrust, its least or greatest; any other
+    quantity, which the cell's zero does not touch, as it is. A dwell whose zero held gives its own
+    value at either end."""
+
+    def value(row):
+        own = dwell_load(experiment, row, quantity)
+        found = dwell_zero_range(row)
+        if own is None or found is None:
+            return own
+        if quantity == "thrust_g":
+            return found[0] if end == "low" else found[1]
+        if quantity == "grams_per_watt":
+            thrust = chart_value(row, "thrust_g", experiment)
+            if not thrust:
+                return own
+            moved = (own * found[0] / thrust, own * found[1] / thrust)
+            return min(moved) if end == "low" else max(moved)
+        return own
+
+    return value
+
+
+def zero_ranges(experiment, quantity="thrust_g", leg=None):
+    """**Each settled point's range by its zeros** (doc/analysis.md, "Every run against one base"):
+    the mean over the point's settled dwells of each one's least and of each one's greatest
+    ([`zero_end_of`]), as the point's value is their mean ([`settled_along`]); `leg` that leg's dwells
+    alone. {target: (low, high)}, for the points where any dwell's zero moved by more than 0.1 g;
+    empty where none did."""
+    drifted = set()
+    for row in experiment.rows:
+        if is_settled(row) and (leg is None or row.leg == leg) and dwell_zero_range(row) is not None:
+            drifted.add(row.target_rpm)
+    if not drifted:
+        return {}
+    lows = {target: value for target, _, value, _, _ in
+            settled_along(experiment, "rpm", zero_end_of(experiment, quantity, "low"), leg)}
+    highs = {target: value for target, _, value, _, _ in
+             settled_along(experiment, "rpm", zero_end_of(experiment, quantity, "high"), leg)}
+    ranges = {}
+    for target in drifted:
+        if target in lows and target in highs:
+            ranges[target] = (lows[target], highs[target])
+    return ranges
+
+
+def zero_range_at(experiment, quantity, speed):
+    """**A run's range by its zeros at a speed** ([`zero_ranges`]): its least and its greatest each
+    interpolated as its value is, between its own two settled points nearest in speed, or a point
+    within 1 % taken as it is ([`interpolation`]); a linear blend of values that each lie between
+    their ends lies between the blended ends. (low, high), or None where no zero of its moved by
+    more than 0.1 g, or the speed is outside its range."""
+    if not zero_ranges(experiment, quantity):
+        return None
+    low = interpolation(settled_along(experiment, "rpm", zero_end_of(experiment, quantity, "low")), speed, near=True)[0]
+    high = interpolation(settled_along(experiment, "rpm", zero_end_of(experiment, quantity, "high")), speed,
+                         near=True)[0]
+    if low is None or high is None:
+        return None
+    return low, high
+
+
+def corner_range(function, *ranges):
+    """**The least and the greatest a function takes over ranges**, each (low, high), at every
+    corner -- every choice of one end of each -- as a function that only rises or only falls in each
+    argument takes its least and greatest at corners: a delta, a ratio. `itertools.product` gives
+    the corners. (low, high), the ends a corner gives None left out, each None where every corner's
+    is."""
+    values = []
+    for corner in itertools.product(*ranges):
+        found = function(*corner)
+        if found is not None:
+            values.append(found)
+    if not values:
+        return None, None
+    return min(values), max(values)
+
+
+def uncertain_places(half_width, places):
+    """**The decimals a value with this uncertainty is worth**: as many as show the uncertainty's
+    first significant digit once it is rounded to that one digit, never more than `places`: 0.78 g
+    gives one, 0.06 g two, 1.5 g none, and 0.0977 one, as it rounds to 0.1. `places` without one."""
+    if half_width is None or half_width <= 0:
+        return places
+    # log10 of 0.78 is -0.11, whose floor is -1: one decimal shows its first digit. Rounded first to
+    # that one digit, `round(x, 1)` for -1, as 0.0977 becomes 0.1, a digit further left.
+    exponent = math.floor(math.log10(half_width))
+    rounded = round(half_width, -exponent)
+    exponent = math.floor(math.log10(rounded))
+    return max(0, min(places, -exponent))
+
+
+def number_text(value, places, signed=False):
+    """**A number to `places` decimals**, with its sign before it when `signed`; one that rounds to
+    nothing there 0 unsigned, never -0.0 or +0.0."""
+    text = f"{value:+.{places}f}" if signed else f"{value:.{places}f}"
+    if float(text) == 0.0:
+        return f"{0.0:.{places}f}"
+    return text
+
+
+def ranged_cell(value, low=None, high=None, places=2, signed=False):
+    """**A value with the range the zeros allow it**, "7.4 (6.1 to 7.7)" (doc/analysis.md, "Every
+    run against one base"): the value and, in brackets, its least and greatest, all to the decimals
+    half the range's width is worth ([`uncertain_places`]), never more than `places`; an end that
+    could not be found "…". Without a range, or one that rounds to nothing, the value alone to
+    `places` ([`number_text`]); a dash for none. `signed` for a delta."""
+    if value is None:
+        return shown(None)
+    if low is None and high is None:
+        return number_text(value, places, signed)
+    known = [end for end in (low, high) if end is not None]
+    # Half the width, or the distance to the one end found where the other is not.
+    half = (max(known) - min(known)) / 2.0 if len(known) == 2 else abs(known[0] - value)
+    kept = uncertain_places(half, places)
+    if round(half, kept) == 0:
+        return number_text(value, places, signed)
+    ends = [number_text(end, kept, signed) if end is not None else "…" for end in (low, high)]
+    return f"{number_text(value, kept, signed)} ({ends[0]} to {ends[1]})"
+
+
+def delta_range(value, own, base_value, base):
+    """**A delta's range** from the run's value and range and the base's, each range (low, high) or
+    None for a value without one: (the run's least − the base's greatest, the run's greatest − the
+    base's least); None where neither has a range."""
+    if own is None and base is None:
+        return None
+    own = own if own is not None else (value, value)
+    base = base if base is not None else (base_value, base_value)
+    return own[0] - base[1], own[1] - base[0]
+
+
+def percent_range(value, own, base_value, base):
+    """**A percentage's range**, 100 × (the run's − the base's) ÷ the base's size, at each corner of
+    the run's range and the base's ([`corner_range`]), as [`delta_range`] takes them; None where
+    neither has a range, or every base end is 0."""
+    if own is None and base is None:
+        return None
+    own = own if own is not None else (value, value)
+    base = base if base is not None else (base_value, base_value)
+
+    def percent(run_value, at_base):
+        if at_base == 0:
+            return None
+        return 100.0 * (run_value - at_base) / abs(at_base)
+
+    found = corner_range(percent, own, base)
+    return None if found[0] is None else found
+
+
+def propeller_shares(experiment, base_experiment, leg=None):
+    """**The propeller's own thrust per watt against the motor alone** (doc/analysis.md, "Every run
+    against one base"): at each settled point, the thrust from the zero line over the power less the
+    ESC's idle draw less the base's at the point's speed, interpolated between the base's two
+    settled points nearest in speed and never extrapolated -- the power the propeller adds to the
+    unloaded motor's. That delta also carries the load's own losses in the motor's windings and the
+    ESC, which grow with the current, so the share is the drive's and the propeller's together, not
+    the propeller's at its shaft. Each point (target, speed, thrust, delta less idle, share), with
+    `leg` that leg's dwells alone ([`settled_along`]); the share None where the delta is none or not
+    above 0. Empty unless the base is a baseline and this run a propeller's: against a propeller,
+    whose own thrust the base shares, the two g/W are set side by side instead."""
+    if base_experiment is None or base_experiment.kind != "baseline" or experiment.kind == "baseline":
+        return []
+    if experiment.dry_run or base_experiment.dry_run:
+        return []
+    base_points = settled_along(base_experiment, "rpm", load_of(base_experiment, "power_less_idle_w"))
+    thrusts = {target: value for target, _, value, _, _ in
+               settled_along(experiment, "rpm", load_of(experiment, "thrust_g"), leg)}
+    shares = []
+    for target, speed, less_idle, _, _ in settled_along(experiment, "rpm", load_of(experiment, "power_less_idle_w"),
+                                                         leg):
+        thrust = thrusts.get(target)
+        base_value = interpolation(base_points, speed, near=True)[0]
+        delta = less_idle - base_value if base_value is not None else None
+        share = None
+        if thrust is not None and delta is not None and delta > 0:
+            share = thrust / delta
+        shares.append((target, speed, thrust, delta, share))
+    return shares
+
+
+#: **The note a propeller's share carries where it has none**: outside the base's range,
+#: [`NO_BASE`]; where the power less idle is not above the base's, this.
+SHARE_NOT_ABOVE_ZERO = "delta_not_above_zero"
+
+
+def share_document(experiment, base_experiment):
+    """**analysis.json's `propeller_shares`** ([`propeller_shares`]): each settled point's target,
+    speed, thrust, delta of the power less idle and share, and why there is none -- `no_base`
+    outside the base's range, [`SHARE_NOT_ABOVE_ZERO`] where the delta is not above 0; empty but
+    against the motor alone."""
+    rows = []
+    for target, speed, thrust, delta, share in propeller_shares(experiment, base_experiment):
+        note = ""
+        if delta is None:
+            note = NO_BASE
+        elif share is None:
+            note = SHARE_NOT_ABOVE_ZERO
+        rows.append({"target_rpm": target, "rpm": speed, "thrust_g": thrust, "delta_less_idle_w": delta,
+                     "grams_per_watt": share, "note": note})
+    return rows
+
+
+def restricted_comparison(comparison, axis, low, high):
+    """**A comparison's verdicts along one axis over [low, high] alone** (doc/analysis.md, "Every run
+    against one base"): each level's verdict and each load's judged again from its points within the
+    range, or within 1 % of its ends ([`NEAR_SHARE`]), as one target measured by two runs lands a few
+    RPM apart; ([`floor_verdict`], [`comparison_verdict`]), with the scatter and the sweeps each point
+    was judged with ([`compare_points`]), so that runs set against one base read over the speeds, or
+    thrusts, they all share. A copy: the comparison itself keeps its own."""
+    restricted = dict(comparison)
+    # The range widened by 1 % of each end, its own ends' sizes, as a speed or a thrust is above 0.
+    least = low - NEAR_SHARE * abs(low)
+    greatest = high + NEAR_SHARE * abs(high)
+
+    def kept(quantity, position):
+        found = []
+        for row in comparison["rows"]:
+            if (row["axis"], row["quantity"], row["position"]) != (axis, quantity, position or ""):
+                continue
+            if row["base_value"] is None or row["delta"] is None or not least <= row["x"] <= greatest:
+                continue
+            found.append(row)
+        return found
+
+    verdicts = []
+    for entry in comparison["verdicts"]:
+        if entry["axis"] != axis:
+            verdicts.append(entry)
+            continue
+        rows = kept(entry["quantity"], entry["position"])
+        entries = [(row["x"], row["delta"], row.get("scatter")) for row in rows]
+        notes = [row["note"] if row["note"] in (BASE_AT_FLOOR, EXPERIMENT_AT_FLOOR, BOTH_AT_FLOOR) else ""
+                 for row in rows]
+        sweeps = max([row.get("sweeps", 1) for row in rows], default=0)
+        verdict, why = floor_verdict(entries, notes, sweeps)
+        if verdict is None and why is None:
+            why = "no point lies within the range the runs share"
+        verdicts.append({"axis": axis, "quantity": entry["quantity"], "position": entry["position"],
+                         "verdict": verdict, "why": why})
+    loads = []
+    for entry in comparison["loads"]:
+        if entry["axis"] != axis:
+            loads.append(entry)
+            continue
+        rows = kept(entry["quantity"], None)
+        entries = [(row["x"], row["delta"], row.get("scatter")) for row in rows]
+        sweeps = max([row.get("sweeps", 1) for row in rows], default=0)
+        percent = [(row["x"], row["delta_percent"], None) for row in rows if row["delta_percent"] is not None]
+        loads.append({"axis": axis, "quantity": entry["quantity"], "verdict": comparison_verdict(entries, sweeps),
+                      "percent": comparison_verdict(percent, sweeps)})
+    restricted["verdicts"] = verdicts
+    restricted["loads"] = loads
+    return restricted
+
+
+def mean_level_range(comparison, axis):
+    """**The range of x a comparison covers along an axis**, on the microphones' mean A-weighted
+    level, the headline's: (the least, the greatest) of its points with a base value; None with
+    none."""
+    xs = [row["x"] for row in comparison["rows"] if row["axis"] == axis and row["quantity"] == "a_weighted_db"
+          and row["position"] == MEAN_POSITION and row["base_value"] is not None and row["delta"] is not None]
+    if not xs:
+        return None
+    return min(xs), max(xs)
+
+
+def share_headlines(analysis):
+    """**Each run's headlines over the range every run against its base shares** (doc/analysis.md,
+    "Every run against one base"): where two runs or more are compared with one base, along each
+    axis they are all compared on, the range is from the greatest of their least x to the least of
+    their greatest, on the microphones' mean A-weighted level ([`mean_level_range`]); each run's
+    headline judged again over it ([`restricted_comparison`]), kept in its comparison's `shared` by
+    axis -- {"low", "high", "runs", "headline"}, or the range None and the headline None where they
+    share none. Nothing for a base with one run."""
+    groups = {}
+    for experiment, outcome in analysis.experiments:
+        comparison = outcome.get("comparison")
+        if comparison is None or not comparison["compared"]:
+            continue
+        groups.setdefault(comparison["base"], []).append(comparison)
+    for comparisons in groups.values():
+        if len(comparisons) < 2:
+            continue
+        axes = [axis for axis in COMPARISON_AXES if all(axis in comparison["axes"] for comparison in comparisons)]
+        for axis in axes:
+            ranges = [mean_level_range(comparison, axis) for comparison in comparisons]
+            low = high = None
+            if all(found is not None for found in ranges):
+                low = max(found[0] for found in ranges)
+                high = min(found[1] for found in ranges)
+            for comparison in comparisons:
+                shared = {"low": low, "high": high, "runs": len(comparisons), "headline": None}
+                if low is not None and low <= high:
+                    shared["headline"] = headline_words(restricted_comparison(comparison, axis, low, high), axis)
+                else:
+                    shared["low"] = shared["high"] = None
+                comparison.setdefault("shared", {})[axis] = shared
+
+
+def shared_range_words(shared, axis):
+    """**The words before a headline over the shared range**: over which range, and why; the runs'
+    lack of one said so."""
+    name, _ = AXIS_WORDS[axis]
+    if shared["low"] is None:
+        return (f"The {shared['runs']} runs against this base share no range of {name}, so this run's headline at "
+                f"equal {name} is over its own range alone, not set beside theirs.")
+    return (f"Over the range of {name} the {shared['runs']} runs against this base share, each end widened by "
+            f"{NEAR_SHARE * 100:.0f} %, so that their headlines read alike.")
+
+
+# --- the charts and tables of every run against one base (doc/analysis.md, "Every run against one base") ---
+
+
+def unsettled_swatch():
+    """**The legend's mark for a dwell that did not settle**: a × in the secondary ink, made anew for
+    each legend, as one artist cannot belong to two figures."""
+    return Line2D([], [], color=SECONDARY_INK, linestyle="none", marker="x", markersize=8, markeredgewidth=2,
+                  label="did not settle: unsettled or aborted")
+
+
+
+def leg_series(experiment, axis, value_of, transform=None, bound_of=None, points_of=None):
+    """**A run's points along an axis, each leg apart** (doc/analysis.md, "Every run against one
+    base"): each leg's settled points ([`settled_along`] with `leg`), joined in the order of their
+    target speeds, as a sweep visits them; and each dwell that did not settle, unsettled or aborted,
+    on its own ([`not_settled_dwells`]). `transform(x, value)` turns a value into what is drawn, a
+    delta against the base, None where there is none; `bound_of(row)` says a dwell's value is a lower
+    bound, its vibration at the rail, and a settled point is one where any of its leg's dwells is.
+    `points_of(leg)` gives a leg's settled points where they are not one quantity's means, as the
+    local loading's ratio of sums ([`ratio_along`]). {"up": [(x, y)], "down": [...], "unsettled":
+    [...], "bounds": [...]}."""
+    series = {"up": [], "down": [], "unsettled": [], "bounds": []}
+    if points_of is None:
+        points_of = functools.partial(settled_along, experiment, axis, value_of)
+    for leg in ("up", "down"):
+        bounded = set()
+        if bound_of is not None:
+            for row in experiment.rows:
+                if is_settled(row) and row.leg == leg and bound_of(row):
+                    bounded.add(row.target_rpm)
+        # Sorted by target: the order a sweep visits its points in, as target_ordered joins them.
+        for target, x, value, _, _ in sorted(points_of(leg=leg), key=lambda point: point[0]):
+            y = transform(x, value) if transform is not None else value
+            if y is None:
+                continue
+            series[leg].append((x, y))
+            if target in bounded:
+                series["bounds"].append((x, y))
+    for row in not_settled_dwells(experiment):
+        x = dwell_load(experiment, row, axis)
+        value = value_of(row)
+        if x is None or value is None:
+            continue
+        y = transform(x, value) if transform is not None else value
+        if y is None:
+            continue
+        series["unsettled"].append((x, y))
+        if bound_of is not None and bound_of(row):
+            series["bounds"].append((x, y))
+    return series
+
+
+def base_transform(base_experiment, axis, base_value_of, how):
+    """**How a run's value becomes its delta against the base** at its x: the base's value there,
+    along the speed interpolated between its two settled points nearest in speed ([`interpolation`]),
+    along thrust or power walked in the order of its targets ([`interpolation_along`]), never
+    extrapolated; `how` "delta" the difference, "percent" 100 × it ÷ the base value's size. A
+    function of (x, value), None where the base has no value, or, for a percentage, a value of 0."""
+    base_points = settled_along(base_experiment, axis, base_value_of)
+    walked = sorted(base_points, key=lambda point: point[0])
+
+    def transform(x, value):
+        if axis == "rpm":
+            base_value = interpolation(base_points, x, near=True)[0]
+        else:
+            base_value = interpolation_along(walked, x)[0]
+        if base_value is None:
+            return None
+        if how == "percent":
+            if base_value == 0:
+                return None
+            return 100.0 * (value - base_value) / abs(base_value)
+        return value - base_value
+
+    return transform
+
+
+def share_transform(experiment, base_experiment):
+    """**A dwell's or a point's thrust over its power less idle less the base's** at its speed: the
+    propeller's own thrust per watt against the motor alone ([`propeller_shares`]), a function of
+    (speed, thrust) for [`leg_series`] whose value is the thrust; the power less idle found from the
+    run's own points at that speed, its legs' as [`leg_series`] gives them, or a dwell's own."""
+    base_points = settled_along(base_experiment, "rpm", load_of(base_experiment, "power_less_idle_w"))
+    # Each point's and each unsettled dwell's power less idle, by its speed: the two quantities share
+    # their x when the dwells that have one have the other, as a turning dwell has both.
+    less_idle = {}
+    for leg in ("up", "down"):
+        for _, x, value, _, _ in settled_along(experiment, "rpm", load_of(experiment, "power_less_idle_w"), leg):
+            less_idle[x] = value
+    for row in not_settled_dwells(experiment):
+        x = dwell_load(experiment, row, "rpm")
+        value = dwell_load(experiment, row, "power_less_idle_w")
+        if x is not None and value is not None:
+            less_idle[x] = value
+
+    def transform(x, thrust):
+        own = less_idle.get(x)
+        base_value = interpolation(base_points, x, near=True)[0]
+        if own is None or base_value is None or own - base_value <= 0:
+            return None
+        return thrust / (own - base_value)
+
+    return transform
+
+
+def clipped_line(points, low, high):
+    """**A line's points within [low, high] along x**, in their order, and where a stretch crosses
+    either end the point on it there, interpolated, so that the line runs to the chart's edge and no
+    further: the base beside runs that stop far below its top ([`against_base_chart`])."""
+    kept = []
+    for index, point in enumerate(points):
+        if index > 0:
+            previous = points[index - 1]
+            crossings = []
+            for edge in (low, high):
+                # A stretch whose two ends lie either side of the edge crosses it once.
+                if (previous[0] - edge) * (point[0] - edge) < 0:
+                    share = (edge - previous[0]) / (point[0] - previous[0])
+                    crossings.append((share, (edge, previous[1] + share * (point[1] - previous[1]))))
+            kept += [found for _, found in sorted(crossings)]
+        if low <= point[0] <= high:
+            kept.append(point)
+    return kept
+
+
+def runs_extent(panels):
+    """**The x the runs of a chart span**, every panel's, both legs and the dwells that did not
+    settle: (the least, the greatest), None where no run has a point."""
+    xs = []
+    for _, runs, _ in panels:
+        for _, _, series in runs:
+            for part in ("up", "down", "unsettled"):
+                xs += [x for x, _ in series[part]]
+    if not xs:
+        return None
+    return min(xs), max(xs)
+
+
+def against_base_chart(panels, x_label, y_label, chart_format, zero=False, reference=None, fit_runs=False,
+                       log=False):
+    """**Every run against one base on one chart** (doc/analysis.md, "Every run against one base"):
+    `panels`, (a panel's name or None, its runs' series, the base's or None), side by side and
+    sharing the y axis; each run, (its label, its colour, its [`leg_series`]), in its colour, its up
+    leg a solid line with filled marks, its down leg dashed with open ones, a dwell that did not
+    settle a × of its colour off both lines, and a value at the vibration sensor's rail marked with
+    an open triangle pointing up, a lower bound; the base, (its label, its series), a thin grey line,
+    its down leg dashed; with `zero`, the base's own 0 dotted, as a delta's chart draws it, or a
+    horizontal `reference`, (its value, its label), dotted. With `fit_runs`, the x axis the runs'
+    span and a twentieth of it either side, the base drawn over that alone ([`clipped_line`]), as a
+    base that runs on far past them would squeeze them into a corner; with `log`, the y axis
+    logarithmic, so that runs a factor of ten apart both read. The legend once, beside the last
+    panel: the runs, the base, then the marks used. Its file's content in `chart_format`."""
+    width = min(7.2 + 1.7 * (len(panels) - 1), 12.0)
+    extent = runs_extent(panels) if fit_runs else None
+    if extent is not None:
+        # A twentieth of the span either side, or of the one x where the runs share one speed.
+        margin = (extent[1] - extent[0]) / 20.0 or abs(extent[0]) / 20.0 or 1.0
+        extent = (extent[0] - margin, extent[1] + margin)
+    with matplotlib.rc_context(chart_style()):
+        figure, grid = pyplot.subplots(1, len(panels), figsize=(width, 3.6), sharey=True, squeeze=False)
+        # The legend's runs first, in their order, then the bases, then the marks.
+        handles = []
+        base_handles = []
+        seen = set()
+        marks = set()
+        for axes, (name, runs, base) in zip(grid[0], panels):
+            if zero:
+                axes.axhline(0.0, color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), zorder=1)
+            if reference is not None:
+                axes.axhline(reference[0], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), zorder=1)
+            # A panel's base: none, one (its label, its series), or several, as the experiments together
+            # may hold two baselines.
+            bases = [] if base is None else ([base] if isinstance(base, tuple) else list(base))
+            for label, series in bases:
+                for leg in ("up", "down"):
+                    points = series[leg]
+                    if extent is not None:
+                        points = clipped_line(points, extent[0], extent[1])
+                    if points:
+                        axes.plot([x for x, _ in points], [y for _, y in points], color=MUTED_INK,
+                                  linewidth=BASE_LINE_WIDTH + 0.5, linestyle="-" if leg == "up" else (0, (4, 3)),
+                                  marker="o", markersize=3, markerfacecolor=SURFACE, markeredgecolor=MUTED_INK,
+                                  zorder=2)
+                if label not in seen:
+                    seen.add(label)
+                    base_handles.append(Line2D([], [], color=MUTED_INK, linewidth=BASE_LINE_WIDTH + 0.5, marker="o",
+                                               markersize=3, markerfacecolor=SURFACE, markeredgecolor=MUTED_INK,
+                                               label=label))
+            for label, colour, series in runs:
+                for leg in ("up", "down"):
+                    points = series[leg]
+                    if not points:
+                        continue
+                    marks.add(leg)
+                    axes.plot([x for x, _ in points], [y for _, y in points], color=colour, linewidth=2,
+                              linestyle="-" if leg == "up" else (0, (4, 3)), marker="o", markersize=5,
+                              markerfacecolor=colour if leg == "up" else SURFACE, markeredgecolor=colour,
+                              markeredgewidth=1.5, solid_capstyle="round", zorder=3)
+                if series["unsettled"]:
+                    marks.add("unsettled")
+                    axes.plot([x for x, _ in series["unsettled"]], [y for _, y in series["unsettled"]],
+                              linestyle="none", marker="x", markersize=8, markeredgewidth=2, color=colour, zorder=4)
+                if series["bounds"]:
+                    marks.add("bounds")
+                    axes.plot([x for x, _ in series["bounds"]], [y for _, y in series["bounds"]], linestyle="none",
+                              marker="^", markersize=11, markerfacecolor="none", markeredgecolor=colour,
+                              markeredgewidth=1.25, zorder=4)
+                if label not in seen:
+                    seen.add(label)
+                    handles.append(Line2D([], [], color=colour, linewidth=2, marker="o", markersize=5,
+                                          markerfacecolor=colour, markeredgecolor=colour, label=label))
+            if name:
+                axes.set_title(name, fontsize=10, color=SECONDARY_INK)
+            axes.set_xlabel(x_label)
+            if extent is not None:
+                axes.set_xlim(extent[0], extent[1])
+            if log:
+                axes.set_yscale("log")
+                # Each decade's tick as a plain number, 100, 1,000, 10,000, rather than a power of
+                # ten in TeX's notation; the ticks between decades unlabelled.
+                axes.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}" if value >= 1
+                                                             else f"{value:g}"))
+                axes.yaxis.set_minor_formatter(NullFormatter())
+            bare_axes(axes)
+        grid[0][0].set_ylabel(y_label)
+        handles += base_handles
+        # The marks in a fixed order, each only where one is drawn.
+        if "up" in marks:
+            handles.append(Line2D([], [], color=SECONDARY_INK, linewidth=2, marker="o", markersize=5,
+                                  markerfacecolor=SECONDARY_INK, markeredgecolor=SECONDARY_INK, label="up leg"))
+        if "down" in marks:
+            handles.append(Line2D([], [], color=SECONDARY_INK, linewidth=2, linestyle=(0, (4, 3)), marker="o",
+                                  markersize=5, markerfacecolor=SURFACE, markeredgecolor=SECONDARY_INK,
+                                  markeredgewidth=1.5, label="down leg"))
+        if "unsettled" in marks:
+            handles.append(unsettled_swatch())
+        if "bounds" in marks:
+            handles.append(Line2D([], [], color=SECONDARY_INK, linestyle="none", marker="^", markersize=10,
+                                  markerfacecolor="none", markeredgecolor=SECONDARY_INK,
+                                  label="at the rail: a lower bound"))
+        if zero:
+            handles.append(Line2D([], [], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), label="0, the base"))
+        if reference is not None:
+            handles.append(Line2D([], [], color=MUTED_INK, linewidth=1.5, linestyle=(0, (1, 2)), label=reference[1]))
+        legend = grid[0][-1].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.03, 1.0), fontsize=9,
+                                    labelcolor=SECONDARY_INK, handlelength=2.6)
+        legend_as_written(legend)
+        return chart_content(figure, chart_format)
+
+
+def vibration_value(experiment, axis):
+    """**A function giving a dwell's vibration RMS on one axis**, in mg ([`chart_value`]):
+    points.csv's `vibration_<axis>_mg`, the analyzer's own from the file where it read it."""
+    return lambda row: chart_value(row, f"vibration_{axis}_mg", experiment)
+
+
+def clipped_axes(row):
+    """**The axes on which a dwell's vibration is a lower bound**, at the sensor's rail (doc/
+    analysis.md, "Vibration"), in x, y and z's order, empty where none is. Where the analyzer read
+    the dwell's file, the axes with samples at the rail there ([`rail_counts`]): the file holds every
+    sample the board's warning is raised on, and says which axis and how many. Where it read none,
+    all three when the board's `vibration_full_scale` warning came inside the window
+    ([`vibration_warnings`]), as the warning names no axis; one way for each dwell, never both."""
+    if row.derived.get("vibration_samples"):
+        return tuple(axis for axis in ("x", "y", "z") if (row.derived.get(f"vibration_{axis}_rail") or 0) > 0)
+    if row.derived.get("vibration_warned"):
+        return ("x", "y", "z")
+    return ()
+
+
+def vibration_bound(axis):
+    """**A function saying whether a dwell's vibration on one axis is a lower bound**, at the
+    sensor's rail ([`clipped_axes`])."""
+    return lambda row: axis in clipped_axes(row)
+
+
+def largest_vibration(experiment):
+    """**A function giving a dwell's largest vibration RMS**, of its three axes', in mg; None where
+    it has none."""
+
+    def value(row):
+        found = [chart_value(row, f"vibration_{axis}_mg", experiment) for axis in ("x", "y", "z")]
+        found = [each for each in found if each is not None]
+        return max(found) if found else None
+
+    return value
+
+
+def any_rail(row):
+    """**Whether any of a dwell's three axes is at the rail** ([`clipped_axes`])."""
+    return bool(clipped_axes(row))
+
+
+def target_at_rail(experiment, target, leg=None):
+    """**Whether a settled point's largest vibration is a lower bound**: any settled dwell of the
+    experiment at that target speed, of one leg with `leg`, at the sensor's rail ([`any_rail`]).
+    One test for every value read from the settled points: the common tables' cells, the down leg's
+    ratio and the base's largest in a run's words."""
+    return any(any_rail(row) for row in experiment.rows
+               if is_settled(row) and row.target_rpm == target and (leg is None or row.leg == leg))
+
+
+def has_vibration(experiment):
+    """**Whether any dwell has a vibration RMS**."""
+    value = largest_vibration(experiment)
+    return any(row.kind == "dwell" and value(row) is not None for row in experiment.rows)
+
+
+def near_points(below, above, x):
+    """**The run's points a value interpolated at `x` belongs to** ([`NEAR_SHARE`]): the nearer of
+    the two where it lies within 1 % of x, else both."""
+    nearer = below if abs(below[1] - x) <= abs(above[1] - x) else above
+    if abs(nearer[1] - x) <= NEAR_SHARE * abs(x):
+        return [nearer]
+    return [below, above]
+
+
+def leg_mark(legs, below, above, x):
+    """**The mark of a value interpolated between two of a run's points** ([`LEG_MARKS`]): up or down
+    where both are on that leg, ↕ where they are one of each or a point lies on both legs; a value
+    within 1 % of one of the points, `x` its own, that point's leg alone ([`near_points`])."""
+    found = {legs.get(point[0]) for point in near_points(below, above, x)}
+    if len(found) == 1:
+        return LEG_MARKS.get(found.pop(), "")
+    return LEG_MARKS["both"]
+
+
+def at_base_grid(base_experiment, axis):
+    """**The base's settled points as the common tables' rows**: along the speed, each with its
+    speed; along thrust, each with its thrust, walked in the order of its targets. (target, x) each."""
+    if axis == "rpm":
+        points = settled_along(base_experiment, "rpm", load_of(base_experiment, "rpm"))
+        return [(target, x) for target, x, _, _, _ in points]
+    points = settled_along(base_experiment, axis, load_of(base_experiment, "rpm"))
+    return [(target, x) for target, x, _, _, _ in sorted(points, key=lambda point: point[0])]
+
+
+def run_at(experiment, axis, value_of, x):
+    """**A run's value at the base's x** (doc/analysis.md, "Every run against one base"): along the
+    speed between its own two settled points nearest in speed, or its end point's own where x lies
+    within 1 % past it, the same target measured again ([`interpolation`]); along thrust along the
+    one stretch of its points, walked by target, that holds x ([`interpolation_along`]); never
+    extrapolated. (the value, the point below, the point above), Nones outside its range."""
+    points = settled_along(experiment, axis, value_of)
+    if axis == "rpm":
+        return interpolation(points, x, near=True)
+    value, below, above, _ = interpolation_along(sorted(points, key=lambda point: point[0]), x)
+    return value, below, above
+
+
+def thrust_curves(experiment, value_of):
+    """**A run's points along thrust, and the same moved to each end of what its zeros allow**
+    ([`zero_ranges`]): three lists of (target, thrust, value, ...) walked in the order of the
+    targets, as [`interpolation_along`] takes them -- as measured, each point at its least thrust,
+    and each at its greatest; a point whose zero held where it is in all three."""
+    points = sorted(settled_along(experiment, "thrust_g", value_of), key=lambda point: point[0])
+    ranges = zero_ranges(experiment)
+    moved = []
+    for end in (0, 1):
+        curve = []
+        for point in points:
+            found = ranges.get(point[0])
+            curve.append(point if found is None else (point[0], found[end]) + tuple(point[2:]))
+        moved.append(curve)
+    return points, moved[0], moved[1]
+
+
+def along_thrust_range(experiment, value_of, x_range):
+    """**The range of a run's value at a thrust that is itself uncertain**: the run's value along
+    its own points moved to each end of what its zeros allow ([`thrust_curves`]), at each end of
+    `x_range`, the thrust's own (low, high); (the least, the greatest) of the corners inside the
+    run's thrusts, never extrapolated, None where none is or where nothing moved."""
+    _, low_curve, high_curve = thrust_curves(experiment, value_of)
+    if low_curve == high_curve and x_range[0] == x_range[1]:
+        return None
+    found = []
+    for curve in (low_curve, high_curve):
+        for x in x_range:
+            value = interpolation_along(curve, x)[0]
+            if value is not None:
+                found.append(value)
+    if not found:
+        return None
+    return min(found), max(found)
+
+
+def leg_marked(cell_text, mark):
+    """A cell and its leg's mark after it."""
+    return f"{cell_text} {mark}" if mark else cell_text
+
+
+def common_table(base_experiment, runs, labels, axis, base_cell, run_cell):
+    """**One common table** (doc/analysis.md, "Every run against one base"): a row per settled point
+    of the base, along the speed or its thrust ([`at_base_grid`]), its leg, its x and its own value,
+    `base_cell(target)` giving its cell, then a column per run, `run_cell(run, target, x)` giving its
+    cell, or a dash; a row no run reaches left out. (header, rows)."""
+    base_legs = target_legs(base_experiment)
+    rows = []
+    for target, x in at_base_grid(base_experiment, axis):
+        cells = [run_cell(run, target, x) for run in runs]
+        if all(found == shown(None) for found in cells):
+            continue
+        rows.append([shown(target), base_legs.get(target, ""), axis_value_words(x, axis), base_cell(target)] + cells)
+    x_header = "Speed (RPM)" if axis == "rpm" else "Thrust (g)"
+    header = ["Base's point (RPM)", "Its leg", x_header, "Base"] + [literal(labels[run.id], in_table=True)
+                                                                     for run in runs]
+    return header, rows
+
+
+def vibration_text(value, bound):
+    """**A vibration RMS in a table**: in mg with its thousands separator, "≥ " before one whose dwell
+    reached the sensor's rail, a lower bound ([`rail_counts`])."""
+    return ("≥ " if bound else "") + f"{value:,.0f}"
+
+
+def common_tables_markdown(base_experiment, runs, labels, shared_positions):
+    """**The common tables at the base's speeds** (doc/analysis.md, "Every run against one base"):
+    each run's value at each of the base's settled speeds, between its own two settled points nearest
+    in speed, or its end point's own within 1 % past it, never extrapolated, its leg's mark after it
+    ([`leg_mark`]): the thrust, with the range its zeros allow where one moved ([`zero_range_at`]),
+    the base's own beside it so; the electrical power's delta; the power less idle's delta; the
+    propeller's own thrust per watt against a baseline ([`propeller_shares`]) or the delta of g/W
+    less idle in % against a propeller; the microphones' mean A-weighted level's delta; and the
+    largest vibration, ≥ where a dwell beside it reached the rail. Against a propeller, which makes
+    thrust, the power and the level at the base's thrusts too, each with the range both runs' zeros
+    allow; against the motor alone, each run's own values at a ladder of thrusts every run reaches
+    ([`equal_thrust_markdown`]). Markdown."""
+    baseline = base_experiment.kind == "baseline"
+    parts = []
+    tables = []
+    base_ranges = zero_ranges(base_experiment)
+    base_grams_ranges = zero_ranges(base_experiment, "grams_per_watt")
+
+    def base_values(axis, value_of):
+        return {target: value for target, _, value, _, _ in settled_along(base_experiment, axis, value_of)}
+
+    def plain_base(axis, value_of, places=2):
+        values = base_values(axis, value_of)
+        return lambda target: shown(values.get(target), places)
+
+    def interpolated_cell(run, axis, value_of, x, format_value, bound_of=None):
+        value, below, above = run_at(run, axis, value_of, x)
+        if value is None:
+            return shown(None)
+        text = format_value(value)
+        if bound_of is not None and any(bound_of(run, point[0]) for point in near_points(below, above, x)):
+            text = "≥ " + text
+        return leg_marked(text, leg_mark(target_legs(run), below, above, x))
+
+    base_thrusts = base_values("rpm", load_of(base_experiment, "thrust_g"))
+
+    def base_thrust_cell(target):
+        found = base_ranges.get(target, (None, None))
+        return ranged_cell(base_thrusts.get(target), *found, 2) if target in base_thrusts else shown(None)
+
+    def thrust_cell(run, target, x):
+        found = zero_range_at(run, "thrust_g", x) or (None, None)
+        return interpolated_cell(run, "rpm", load_of(run, "thrust_g"), x,
+                                 lambda value: ranged_cell(value, *found, 2))
+
+    def delta_cell(quantity):
+        values = base_values("rpm", load_of(base_experiment, quantity))
+
+        def run_cell(run, target, x):
+            base_value = values.get(target)
+            if base_value is None:
+                return shown(None)
+            return interpolated_cell(run, "rpm", load_of(run, quantity), x,
+                                     lambda value: number_text(value - base_value, 2, signed=True))
+        return run_cell
+
+    base_less_idle = base_values("rpm", load_of(base_experiment, "power_less_idle_w"))
+
+    def share_cell(run, target, x):
+        # The run's thrust and power less idle at the base's speed, the base's own power less idle
+        # there: thrust over the difference, moved with the thrust's range by its zeros.
+        base_value = base_less_idle.get(target)
+        thrust, below, above = run_at(run, "rpm", load_of(run, "thrust_g"), x)
+        less_idle, _, _ = run_at(run, "rpm", load_of(run, "power_less_idle_w"), x)
+        if thrust is None or less_idle is None or base_value is None or less_idle - base_value <= 0:
+            return shown(None)
+        delta = less_idle - base_value
+        found = zero_range_at(run, "thrust_g", x)
+        text = number_text(thrust / delta, 2) if found is None else ranged_cell(thrust / delta, found[0] / delta,
+                                                                                 found[1] / delta, 2)
+        return leg_marked(text, leg_mark(target_legs(run), below, above, x))
+
+    base_grams = base_values("rpm", load_of(base_experiment, "grams_per_watt"))
+
+    def base_grams_cell(target):
+        found = base_grams_ranges.get(target, (None, None))
+        return ranged_cell(base_grams.get(target), *found, 2) if target in base_grams else shown(None)
+
+    def grams_percent_cell(run, target, x):
+        # A baseline's g/W, its thrust the cell's noise, is set against nothing.
+        base_value = base_grams.get(target)
+        if run.kind == "baseline" or base_value is None or base_value == 0:
+            return shown(None)
+        own_range = zero_range_at(run, "grams_per_watt", x)
+
+        def written(value):
+            percent = 100.0 * (value - base_value) / abs(base_value)
+            # The corners of the run's range at x and the base's at its point ([`percent_range`]).
+            found = percent_range(value, own_range, base_value, base_grams_ranges.get(target))
+            if found is None:
+                return number_text(percent, 1, signed=True)
+            return ranged_cell(percent, found[0], found[1], 1, signed=True)
+
+        return interpolated_cell(run, "rpm", load_of(run, "grams_per_watt"), x, written)
+
+    def level_cell(value_of_run, base_levels):
+        def run_cell(run, target, x):
+            base_value = base_levels.get(target)
+            if base_value is None:
+                return shown(None)
+            return interpolated_cell(run, "rpm", value_of_run, x,
+                                     lambda value: number_text(value - base_value, 2, signed=True))
+        return run_cell
+
+    base_vibration = base_values("rpm", largest_vibration(base_experiment))
+
+    def base_vibration_cell(target):
+        value = base_vibration.get(target)
+        if value is None:
+            return shown(None)
+        return vibration_text(value, target_at_rail(base_experiment, target))
+
+    def vibration_cell(run, target, x):
+        return interpolated_cell(run, "rpm", largest_vibration(run), x, lambda value: vibration_text(value, False),
+                                 bound_of=target_at_rail)
+
+    def at_thrust_cell(quantity_of, base_at_thrust, how):
+        # The run at the base's thrust, the run's own points moved by its zeros and the base's thrust
+        # by its own: the corners inside the run's thrusts give the range.
+        def run_cell(run, target, x):
+            base_value = base_at_thrust.get(target)
+            if base_value is None or (how == "percent" and base_value == 0):
+                return shown(None)
+            value_of = quantity_of(run)
+            x_range = base_ranges.get(target, (x, x))
+            found = along_thrust_range(run, value_of, x_range)
+
+            def change(value):
+                return 100.0 * (value - base_value) / abs(base_value) if how == "percent" else value - base_value
+
+            def written(value):
+                places = 1 if how == "percent" else 2
+                if found is None:
+                    return number_text(change(value), places, signed=True)
+                ends = sorted((change(found[0]), change(found[1])))
+                return ranged_cell(change(value), min(ends[0], change(value)), max(ends[1], change(value)), places,
+                                   signed=True)
+
+            return interpolated_cell(run, "thrust_g", value_of, x, written)
+        return run_cell
+
+    # Each table: its title, its words, the base's cell, each run's cell, and the axis.
+    tables.append(("Thrust at the base's speeds (g)", "Each run's thrust from the zero line, with the range its zeros "
+                   "allow where the zero moved by more than 0.1 g; the base's own beside it so.",
+                   base_thrust_cell, thrust_cell, "rpm"))
+    tables.append(("Δ electrical power at the base's speeds (W)", "Each run's electrical power less the base's, the "
+                   "base's own beside it.", plain_base("rpm", load_of(base_experiment, "power_w")),
+                   delta_cell("power_w"), "rpm"))
+    tables.append(("Δ power less idle at the base's speeds (W)", "Each run's power less the ESC's idle draw, less the "
+                   "base's, the base's own beside it.", plain_base("rpm", load_of(base_experiment, "power_less_idle_w")),
+                   delta_cell("power_less_idle_w"), "rpm"))
+    if baseline:
+        tables.append(("The propeller's own thrust per watt at the base's speeds (g/W)", "Each run's thrust over its "
+                       "power less idle less the base's, with the thrust's range by its zeros: the propeller's share of "
+                       "the power, with the drive's extra losses under its load; the base's column its power less idle, "
+                       "in W.", plain_base("rpm", load_of(base_experiment, "power_less_idle_w")), share_cell, "rpm"))
+    else:
+        tables.append(("Δ g/W less idle at the base's speeds (%)", "Each run's thrust per watt less idle against the "
+                       "base's, in %, with the range both runs' zeros allow; the base's column its own, in g/W.",
+                       base_grams_cell, grams_percent_cell, "rpm"))
+    if shared_positions:
+        mean_level = level_of("a_weighted_db", MEAN_POSITION, shared_positions)
+        tables.append(("Δ A-weighted level at the base's speeds (dB)", "Each run's A-weighted level, the microphones' "
+                       f"energy mean over the {joined_words(list(shared_positions))} "
+                       f"microphone{'s' if len(shared_positions) > 1 else ''}, less the base's; the base's column its "
+                       "own, in dB.", plain_base("rpm", mean_level),
+                       level_cell(mean_level, base_values("rpm", mean_level)), "rpm"))
+    if any(has_vibration(run) for run in runs):
+        tables.append(("The largest vibration at the base's speeds (mg)", "Each run's largest RMS of its three axes, ≥ "
+                       "where a dwell beside it reached the sensor's rail, a lower bound; the base's beside it so"
+                       + ("" if has_vibration(base_experiment) else ", none, as it recorded no vibration") + ".",
+                       base_vibration_cell, vibration_cell, "rpm"))
+    if not baseline:
+        base_power = base_values("thrust_g", load_of(base_experiment, "power_w"))
+        tables.append(("Δ electrical power at the base's thrusts (%)", "Each run's electrical power at equal thrust "
+                       "against the base's, in %, with the range both runs' zeros allow, the base's thrust and the "
+                       "run's own each moved to the ends of theirs; the base's column its own, in W.",
+                       plain_base("thrust_g", load_of(base_experiment, "power_w")),
+                       at_thrust_cell(lambda run: load_of(run, "power_w"), base_power, "percent"), "thrust_g"))
+        if shared_positions:
+            mean_level = level_of("a_weighted_db", MEAN_POSITION, shared_positions)
+            base_levels = base_values("thrust_g", mean_level)
+            tables.append(("Δ A-weighted level at the base's thrusts (dB)", "Each run's A-weighted level, the "
+                           "microphones' mean, at equal thrust less the base's, with the range both runs' zeros allow; "
+                           "the base's column its own, in dB.", plain_base("thrust_g", mean_level),
+                           at_thrust_cell(lambda run: mean_level, base_levels, "delta"), "thrust_g"))
+    for title, what, base_cell, run_cell, axis in tables:
+        header, rows = common_table(base_experiment, runs, labels, axis, base_cell, run_cell)
+        if not rows:
+            continue
+        parts.append(f"**{title}.** {what}")
+        parts.append(table_markdown(title, header, rows, numeric=tuple(range(2, len(header)))))
+    if not parts:
+        return ""
+    words = ("**The common tables.** A row per settled point of the base, its leg and its speed"
+             + ("" if baseline else ", or its thrust,")
+             + " and the base's own value there; then each run's at that speed, between its own two settled points "
+             f"nearest in speed, or its end point's own where that lies within {NEAR_SHARE * 100:.0f} % past it, never "
+             "extrapolated, so a dash outside its range. After it, the leg it is from: a value within "
+             f"{NEAR_SHARE * 100:.0f} % of one of the run's points is that point measured again, ↑ on its up leg and ↓ "
+             "on its down leg; else ↑ or ↓ where both points it lies between are on that leg, and ↕ where one is on "
+             "each, or a point holds both, as a leg's offset may then sit in the value. Settled points alone; the "
+             "dwells that did not settle are in each run's line.")
+    if base_ranges or any(zero_ranges(run) for run in runs):
+        words += " " + ZERO_RANGE_WORDS
+    return "\n\n".join([words] + parts)
+
+
+def thrust_ladder(low, high, most=8):
+    """**Round thrusts to set runs side by side at**, from `low` to `high`: the multiples of the
+    smallest of 0.5, 1, 2, 2.5 and 5 g times a power of ten that gives at most `most` of them in
+    the range, so that a reader compares at thrusts that read plainly. A list, empty where the range
+    holds none."""
+    if high < low:
+        return []
+    for exponent in range(-1, 4):
+        for mantissa in (1.0, 2.0, 2.5, 5.0):
+            step = mantissa * 10.0 ** exponent
+            first = math.ceil(low / step - 1e-9)
+            last = math.floor(high / step + 1e-9)
+            if last - first + 1 <= most:
+                return [round(number * step, 6) for number in range(first, last + 1)]
+    return []
+
+
+def equal_thrust_markdown(runs, labels, shared_positions):
+    """**Each run at equal thrust**, against the motor alone (doc/analysis.md, "Every run against one
+    base"): the motor alone makes no thrust, so nothing is set against it at a thrust; instead each
+    propeller's own electrical power, power less idle, g/W less idle -- the thrust over the power less
+    idle there -- and the microphones' mean A-weighted level, at round thrusts every propeller reaches
+    ([`thrust_ladder`]), along its own points walked by target, never extrapolated, its leg's mark
+    after it, with the range its zeros allow, its points moved to each end of theirs
+    ([`along_thrust_range`]). Its own values side by side, no run set against another. Markdown;
+    nothing with fewer than two propellers that reach a common thrust."""
+    propellers = [run for run in runs if run.kind != "baseline"
+                  and len(settled_along(run, "thrust_g", load_of(run, "power_w"))) >= 2]
+    if len(propellers) < 2:
+        return ""
+    lows = []
+    highs = []
+    for run in propellers:
+        thrusts = [x for _, x, _, _, _ in settled_along(run, "thrust_g", load_of(run, "power_w"))]
+        lows.append(min(thrusts))
+        highs.append(max(thrusts))
+    ladder = thrust_ladder(max(lows), min(highs))
+    if not ladder:
+        return ""
+    specifications = [("Electrical power at equal thrust (W)", lambda run: load_of(run, "power_w"), None),
+                      ("Power less idle at equal thrust (W)", lambda run: load_of(run, "power_less_idle_w"), None),
+                      ("g/W less idle at equal thrust", lambda run: load_of(run, "power_less_idle_w"), "grams")]
+    if shared_positions:
+        mean_level = level_of("a_weighted_db", MEAN_POSITION, shared_positions)
+        specifications.append(("A-weighted level at equal thrust (dB)", lambda run: mean_level, None))
+    parts = [f"**Each run at equal thrust.** Against the motor alone nothing is at equal thrust, as it makes none: so "
+             f"each propeller's own values at round thrusts every one reaches, {ladder[0]:g} to {ladder[-1]:g} g, along "
+             "its own settled points walked in the order of their targets, never extrapolated, its leg's mark after "
+             "each; g/W less idle is the thrust over the power less idle there. Each run's own, side by side: to set "
+             "one against another, make that one the base. Where a run's zero moved, each value has in brackets the "
+             "range its points give when each is moved to either end of what its zeros allow."]
+    for title, quantity_of, how in specifications:
+        rows = []
+        for thrust in ladder:
+            cells = []
+            for run in propellers:
+                value_of = quantity_of(run)
+                value, below, above = run_at(run, "thrust_g", value_of, thrust)
+                if value is None:
+                    cells.append(shown(None))
+                    continue
+                found = along_thrust_range(run, value_of, (thrust, thrust))
+                if found is not None:
+                    # The value as measured lies within what its zeros allow: the range holds it.
+                    found = (min(found[0], value), max(found[1], value))
+                if how == "grams":
+                    # The thrust over the power less idle it took; a range of that power, the
+                    # thrust's own moved, makes the g/W's.
+                    if value <= 0:
+                        cells.append(shown(None))
+                        continue
+                    shown_value = thrust / value
+                    ends = None if found is None or min(found) <= 0 else (thrust / max(found), thrust / min(found))
+                    text = ranged_cell(shown_value, *(ends or (None, None)), 2)
+                else:
+                    text = ranged_cell(value, *(found or (None, None)), 2)
+                cells.append(leg_marked(text, leg_mark(target_legs(run), below, above, thrust)))
+            rows.append([f"{thrust:g}"] + cells)
+        header = ["Thrust (g)"] + [literal(labels[run.id], in_table=True) for run in propellers]
+        parts.append(f"**{title}.**")
+        parts.append(table_markdown(title, header, rows, numeric=tuple(range(len(header)))))
+    return "\n\n".join(parts)
+
+
+def against_base_groups(analysis):
+    """**The bases with two runs or more set against them**, each (the base, its runs in the
+    experiments table's order): a run that names the base present among the inputs, neither of them
+    a dry run, as nothing turned in one; and never the motor alone against a propeller, as it makes
+    no thrust to set beside the propeller's (doc/analysis.md, "Every run against one base")."""
+    by_id = {experiment.id: experiment for experiment, _ in analysis.experiments}
+    groups = {}
+    for experiment, _ in analysis.experiments:
+        base_experiment = base_of(experiment, by_id)
+        if base_experiment is None or experiment.dry_run or base_experiment.dry_run:
+            continue
+        if experiment.kind == "baseline" and base_experiment.kind != "baseline":
+            continue
+        groups.setdefault(base_experiment.id, (base_experiment, []))[1].append(experiment)
+    return [(base_experiment, runs) for base_experiment, runs in groups.values() if len(runs) >= 2]
+
+
+def against_base_markdown(analysis, charts, labels):
+    """**Every run against one base** (doc/analysis.md, "Every run against one base"), in Markdown,
+    for each base two runs or more are set against ([`against_base_groups`]): no run set against
+    another, the base alone the reference -- to set C against A, make A the base. Its words, then the
+    charts of the plain quantities with the base beside them, then each run's delta against it at
+    equal speed, and, against a propeller, at equal thrust, then the common tables at the base's
+    speeds ([`common_tables_markdown`]), and against the motor alone each run at equal thrust
+    ([`equal_thrust_markdown`]). Nothing without such a base."""
+    groups = against_base_groups(analysis)
+    parts = []
+    for base_experiment, runs in groups:
+        heading = "## Every run against the base"
+        if len(groups) > 1:
+            heading += ", " + literal(base_experiment.id)
+        parts.append(heading)
+        # The motor alone among the inputs, never set against a propeller base: said where it is left out.
+        motors = []
+        if base_experiment.kind != "baseline":
+            motors = [experiment for experiment, _ in analysis.experiments
+                      if experiment.kind == "baseline" and not experiment.dry_run]
+        parts.append(against_base_group_markdown(base_experiment, runs, labels, charts, motors))
+    return "\n\n".join(parts)
+
+
+def against_base_group_markdown(base_experiment, runs, labels, charts, motors=()):
+    """**One base and its runs**: the words, the charts and the common tables
+    ([`against_base_markdown`]); `motors`, the motor alone among the inputs, left out of a propeller
+    base's runs and said so."""
+    baseline = base_experiment.kind == "baseline"
+    colours = {}
+    for number, run in enumerate(runs):
+        colours[run.id] = SERIES[number] if number < len(SERIES) else MUTED_INK
+    base_label = labels[base_experiment.id]
+    names = joined_words([literal(labels[run.id]) for run in runs])
+    words = (f"The base, {literal(base_label)} ({literal(base_experiment.id)}), "
+             + ("the motor alone with nothing on its shaft" if baseline else "a propeller")
+             + f", and the {len(runs)} runs set against it, each named as the table of the runs names it: {names}. "
+             "No run is set against another: the base alone is the reference, and to set one run against another, "
+             "make that one the base (`--base`) and analyse the two. Each run's settled points are drawn against the "
+             "base's at equal speed"
+             + ("" if baseline else " and, as a propeller makes thrust, at equal thrust")
+             + ": the base's value at a point's speed interpolated between its two settled points nearest in speed, "
+             f"or its end point's own where the speed lies within {NEAR_SHARE * 100:.0f} % past it, the same target "
+             "measured again, "
+             + ("" if baseline else "at its thrust along the one stretch of its points that holds it, ")
+             + "never extrapolated, so a point outside the base's range has no delta. Each run in its colour, its up "
+             "leg a solid line with filled marks and its down leg dashed with open ones, so that a leg's offset is not "
+             "read as the speed's; a dwell that did not settle, unsettled or aborted, a × of its colour off both "
+             "lines, its delta taken the same way; the base a thin grey line, its down leg dashed, drawn over the "
+             "speeds the runs span alone.")
+    parts = [words]
+    if motors:
+        parts.append(f"The motor alone, {joined_words([literal(labels[motor.id]) for motor in motors])}, is not set "
+                     "against this propeller: it makes no thrust to compare, so its g/W against a propeller's would "
+                     "read -100 %; it keeps its own base, or none, and is drawn with the rest in the experiments "
+                     "together.")
+    if baseline:
+        parts.append("**Nothing here is at equal thrust:** the motor alone makes none, so every delta is at equal "
+                     "speed. The tables of each run at equal thrust, last, give each propeller's own power, g/W and "
+                     "level at the thrusts all reach, side by side; for one propeller's power and sound at another's "
+                     "thrusts, as deltas, make that one the base.")
+    conditions = []
+    for run in runs:
+        own, theirs, apart = base_supply_apart(run, base_experiment)
+        if apart:
+            conditions.append(f"{literal(labels[run.id])} ran at {own:.2f} V, the base at {theirs:.2f} V")
+    if conditions:
+        parts.append(f"**The supplies differ**, by more than {BASE_SUPPLY_SHARE * 100:.0f} %: {'; '.join(conditions)}. "
+                     "Each such run's deltas set its drive against the base's at another voltage, whose own losses "
+                     "and noise at the run's voltage were not measured.")
+    one_leg = [literal(labels[run.id]) for run in runs if not both_legs_measured(run)]
+    if one_leg:
+        parts.append(f"No speed was measured settled on both legs by {joined_words(one_leg)}: there a leg's offset "
+                     "cannot be told from the speed's own effect, and each point is one leg's.")
+    # Every run whose zero moved, the base too, named: their thrusts carry a range in the tables.
+    drifted = [literal(labels[run.id]) for run in runs if zero_ranges(run)]
+    if zero_ranges(base_experiment):
+        drifted.append(f"the base, {literal(base_label)}")
+    if drifted:
+        parts.append(f"The zero moved by more than {ZERO_DRIFT_G:g} g between its readings in {joined_words(drifted)}: "
+                     "the tables give each such thrust, and each value made from it, with the range its zeros allow, "
+                     "a delta with both runs' ranges.")
+    if baseline:
+        parts.append("Against the motor alone, a delta of power is the power the propeller adds to the unloaded "
+                     "motor's, and it also carries the load's own losses in the motor's windings and the ESC, which "
+                     "grow with the current: so the propeller's own thrust per watt here, its thrust over that delta, "
+                     "is the propeller's and the drive's together, not the propeller's at its shaft.")
+    # The microphones every run and the base have a level at, for the mean and the panels.
+    shared = [position for position in positions_with_levels(base_experiment)]
+    for run in runs:
+        own = positions_with_levels(run)
+        shared = [position for position in shared if position in own]
+
+    def base_series(value_of, axis="rpm"):
+        return (labels[base_experiment.id] + ", the base", leg_series(base_experiment, axis, value_of))
+
+    def run_series(value_of_for, transform_for=None, axis="rpm", bound_for=None):
+        found = []
+        for run in runs:
+            transform = transform_for(run) if transform_for is not None else None
+            bound = bound_for(run) if bound_for is not None else None
+            series = leg_series(run, axis, value_of_for(run), transform, bound)
+            if any(series[part] for part in ("up", "down", "unsettled")):
+                found.append((labels[run.id], colours[run.id], series))
+        return found
+
+    def delta_for(quantity, how="delta", axis="rpm"):
+        return lambda run: base_transform(base_experiment, axis, load_of(base_experiment, quantity), how)
+
+    figures = []
+    # Each chart: its title, the file's word, the caption's words, its panels, its labels, whether it
+    # draws the base's 0, and whether its y axis is logarithmic.
+    specifications = []
+    specifications.append(("Thrust against speed", "thrust_against_speed",
+                           "Each run's thrust from the zero line against its speed, the base's beside it"
+                           + (", the cell's noise, as the motor alone makes none." if baseline else "."),
+                           [(None, run_series(lambda run: load_of(run, "thrust_g")),
+                             base_series(load_of(base_experiment, "thrust_g")))], "Speed (RPM)", "Thrust (g)", False,
+                           False))
+    specifications.append(("Electrical power against speed", "power_against_speed",
+                           "Each run's electrical power, V × I at the ESC, against its speed, the base's beside it.",
+                           [(None, run_series(lambda run: load_of(run, "power_w")),
+                             base_series(load_of(base_experiment, "power_w")))], "Speed (RPM)", "Electrical power (W)",
+                           False, False))
+    if shared:
+        mean_level = level_of("a_weighted_db", MEAN_POSITION, shared)
+        specifications.append(("The A-weighted level against speed", "level_against_speed",
+                               "Each run's A-weighted level, the microphones' energy mean over the "
+                               f"{joined_words(shared)} microphone{'s' if len(shared) > 1 else ''}, against its speed, "
+                               "the base's beside it.",
+                               [(None, run_series(lambda run: mean_level), base_series(mean_level))], "Speed (RPM)",
+                               "A-weighted level (dB)", False, False))
+    # The vibration wherever a run recorded it; the base beside it where it did too, else said.
+    with_vibration = any(has_vibration(run) for run in runs)
+    base_vibration = has_vibration(base_experiment)
+    if with_vibration:
+        base_words = (", the base's beside it" if base_vibration
+                      else ", without the base, as it recorded no vibration")
+        specifications.append(("The vibration against speed", "vibration_against_speed",
+                               f"Each axis's RMS in mg against the speed, a panel each{base_words}, on a logarithmic "
+                               "scale, so that runs a factor of ten apart both read; a value whose dwell reached the "
+                               f"sensor's rail, {RAIL_WORDS}, marked with an open triangle, a lower bound.",
+                               [(axis, run_series(lambda run, axis=axis: vibration_value(run, axis),
+                                                  bound_for=lambda run, axis=axis: vibration_bound(axis)),
+                                 base_series(vibration_value(base_experiment, axis)) if base_vibration else None)
+                                for axis in ("x", "y", "z")],
+                               "Speed (RPM)", "Vibration RMS (mg)", False, True))
+    specifications.append(("Δ thrust against speed", "delta_thrust_against_speed",
+                           "Each run's thrust less the base's at its speed.",
+                           [(None, run_series(lambda run: load_of(run, "thrust_g"), delta_for("thrust_g")), None)],
+                           "Speed (RPM)", "Δ thrust (g)", True, False))
+    specifications.append(("Δ electrical power against speed", "delta_power_against_speed",
+                           "Each run's electrical power less the base's at its speed.",
+                           [(None, run_series(lambda run: load_of(run, "power_w"), delta_for("power_w")), None)],
+                           "Speed (RPM)", "Δ electrical power (W)", True, False))
+    specifications.append(("Δ power less idle against speed", "delta_less_idle_against_speed",
+                           "Each run's power less the ESC's idle draw, less the base's at its speed.",
+                           [(None, run_series(lambda run: load_of(run, "power_less_idle_w"),
+                                              delta_for("power_less_idle_w")), None)],
+                           "Speed (RPM)", "Δ power less idle (W)", True, False))
+    if baseline:
+        specifications.append(("The propeller's own thrust per watt against speed", "propeller_grams_per_watt",
+                               "Each run's thrust over its power less idle less the base's at its speed: the "
+                               "propeller's share of the power, with the drive's extra losses under its load.",
+                               [(None, run_series(lambda run: load_of(run, "thrust_g"),
+                                                  lambda run: share_transform(run, base_experiment)), None)],
+                               "Speed (RPM)", "Thrust ÷ Δ power less idle (g/W)", False, False))
+    else:
+        specifications.append(("Δ g/W less idle against speed", "delta_grams_per_watt_against_speed",
+                               "Each run's thrust per watt less idle against the base's at its speed, in %.",
+                               [(None, run_series(lambda run: load_of(run, "grams_per_watt"),
+                                                  delta_for("grams_per_watt", "percent")), None)],
+                               "Speed (RPM)", "Δ g/W less idle (%)", True, False))
+    if shared:
+        panels = []
+        for position in list(shared) + [MEAN_POSITION]:
+            value_of = level_of("a_weighted_db", position, shared)
+            transform = (lambda run, value_of=value_of:
+                         base_transform(base_experiment, "rpm", value_of, "delta"))
+            panels.append((position if position != MEAN_POSITION else "the microphones' mean",
+                           run_series(lambda run, value_of=value_of: value_of, transform), None))
+        specifications.append(("Δ A-weighted level against speed", "delta_level_against_speed",
+                               "Each run's A-weighted level less the base's at its speed, a panel per microphone and "
+                               "one for their energy mean.", panels, "Speed (RPM)", "Δ A-weighted level (dB)", True,
+                               False))
+    if with_vibration and base_vibration:
+        panels = []
+        for axis in ("x", "y", "z"):
+            panels.append((axis, run_series(lambda run, axis=axis: vibration_value(run, axis),
+                                            lambda run, axis=axis: base_transform(base_experiment, "rpm",
+                                                                                  vibration_value(base_experiment,
+                                                                                                  axis), "delta"),
+                                            bound_for=lambda run, axis=axis: vibration_bound(axis)), None))
+        specifications.append(("Δ vibration against speed", "delta_vibration_against_speed",
+                               "Each axis's RMS less the base's at the run's speed, a panel each; a value whose dwell "
+                               "reached the sensor's rail marked with an open triangle, a lower bound.", panels,
+                               "Speed (RPM)", "Δ vibration RMS (mg)", True, False))
+    if not baseline:
+        specifications.append(("Δ electrical power at equal thrust", "delta_power_at_equal_thrust",
+                               "Each run's electrical power against the base's at its thrust, in %: below 0 less power "
+                               "for the same thrust.",
+                               [(None, run_series(lambda run: load_of(run, "power_w"),
+                                                  delta_for("power_w", "percent", "thrust_g"), "thrust_g"), None)],
+                               "Thrust (g)", "Δ electrical power (%)", True, False))
+        if shared:
+            mean_level = level_of("a_weighted_db", MEAN_POSITION, shared)
+            specifications.append(("Δ A-weighted level at equal thrust", "delta_level_at_equal_thrust",
+                                   "Each run's A-weighted level, the microphones' mean, less the base's at its thrust.",
+                                   [(None, run_series(lambda run: mean_level,
+                                                      lambda run: base_transform(base_experiment, "thrust_g",
+                                                                                 mean_level, "delta"), "thrust_g"),
+                                     None)], "Thrust (g)", "Δ A-weighted level (dB)", True, False))
+    for title, what, caption, panels, x_label, y_label, zero, log in specifications:
+        if not any(runs_drawn for _, runs_drawn, _ in panels):
+            continue
+        # Against speed, the x axis the runs' span: the base may run on far past them.
+        fit = x_label == "Speed (RPM)"
+        link = charts.add(TOGETHER, what, against_base_chart(panels, x_label, y_label, charts.format, zero,
+                                                             fit_runs=fit, log=log))
+        figures.append(figure_markdown(title, caption, link))
+    parts += figures
+    parts.append(common_tables_markdown(base_experiment, runs, labels, shared))
+    if baseline:
+        parts.append(equal_thrust_markdown(runs, labels, shared))
+    return "\n\n".join(part for part in parts if part)
+
+
+# --- the vibration of one run (doc/analysis.md, "Vibration") ------------------------------------------
+
+#: **How many times its up leg's a down leg's vibration may be** at the same speed before the report
+#: says so: past it, the print or its seat may have changed at the top (doc/analysis.md, "Vibration").
+DOWN_LEG_SHAKE_TIMES = 2.0
+
+
+def rail_shares(experiment, row):
+    """**Each axis's share of a dwell's samples at the rail**, in %, for the axes that have one
+    there ([`rail_counts`]): {axis: share}; empty where none is, or the file was not read."""
+    samples = row.derived.get("vibration_samples")
+    if not samples:
+        return {}
+    shares = {}
+    for axis in ("x", "y", "z"):
+        count = row.derived.get(f"vibration_{axis}_rail") or 0
+        if count:
+            shares[axis] = 100.0 * count / samples
+    return shares
+
+
+def share_words(share):
+    """**A share of samples at the rail in words**, in %: to a tenth, to a hundredth below a tenth,
+    and "< 0.01" below that, so that a few samples never read 0.0."""
+    if share >= 0.1:
+        return f"{share:.1f}"
+    if share >= 0.01:
+        return f"{share:.2f}"
+    return "< 0.01"
+
+
+def down_leg_shakes(experiment):
+    """**Where a down leg shakes more than twice its up leg** at the same speed
+    ([`DOWN_LEG_SHAKE_TIMES`]): each settled down-leg point's largest vibration against the up leg's
+    settled points' interpolated at its speed, never extrapolated. (speed, down, up, decided) each:
+    `decided` False where either side rests on a dwell at the sensor's rail, the down point's own or
+    either up point the value is taken between, as a ratio of two lower bounds bounds nothing."""
+    value_of = largest_vibration(experiment)
+    up = settled_along(experiment, "rpm", value_of, "up")
+    found = []
+    for target, speed, down, _, _ in settled_along(experiment, "rpm", value_of, "down"):
+        up_value, below, above = interpolation(up, speed, near=True)
+        if up_value is not None and up_value > 0 and down > DOWN_LEG_SHAKE_TIMES * up_value:
+            decided = not (target_at_rail(experiment, target, "down") or target_at_rail(experiment, below[0], "up")
+                           or target_at_rail(experiment, above[0], "up"))
+            found.append((speed, down, up_value, decided))
+    return found
+
+
+def rail_cell(experiment, row):
+    """**A dwell's cell of the table's column "At the rail (%)"**: each axis's share of its samples
+    there, from its file ([`rail_shares`]); "warned" where the analyzer read no file for it and the
+    board's warning alone says so ([`clipped_axes`]), which counts no sample; a dash where none is."""
+    shares = rail_shares(experiment, row)
+    if shares:
+        return ", ".join(f"{axis} {share_words(share)}" for axis, share in shares.items())
+    if clipped_axes(row):
+        return "warned"
+    return shown(None)
+
+
+def vibration_markdown(experiment, base_experiment, charts, labels):
+    """**A run's vibration** (doc/analysis.md, "Vibration"), the stand's safety view, in Markdown, one
+    section beside the run's limits (tools/analyzer/vibration.py): what the watch and the ceiling
+    were; each axis's RMS against speed, the base's beside it, and against thrust where the cell
+    read; the largest, and the base's at its speed, how many dwells reached the sensor's rail and
+    the share of their samples there, each such value a lower bound ([`clipped_axes`]), the base's
+    where a point it is taken from is ([`target_at_rail`]); a down leg that shakes more than twice
+    its up leg, where neither side is a lower bound; and each dwell's table, the ones that did not
+    settle too: its three axes, its share at the rail, its highest axis as a % of the ceiling and
+    the watch's excursion as a share of its band. With dwells and no level in any, one sentence;
+    nothing without a dwell."""
+    dwells = [row for row in experiment.rows if row.kind == "dwell"]
+    if not dwells:
+        return ""
+    parts = [f"### {vibration.HEADING}"]
+    if not has_vibration(experiment):
+        parts.append(vibration.NO_LEVEL_WORDS)
+        return "\n\n".join(parts)
+    found = vibration.settings(experiment.config)
+    limit_g = found["vibration_limit_g"] if found is not None else None
+    words = ("Each dwell's vibration, each axis's RMS less its mean in mg, in the stand's axes as the board wrote them: "
+             "points.csv's, the analyzer's own from the dwell's file under vibration/ where it read one. It is the "
+             "stand's safety view: a print that cracks or a seat that loosens shakes here first. A dwell some of whose "
+             f"samples sit at the sensor's rail, {RAIL_WORDS}, was clipped there, so its RMS reads low: a lower bound, "
+             "marked with an open triangle in the charts and ≥ in the table, with the share of its samples at the "
+             "rail, counted on each axis in its file; where the analyzer read no file for it, the board's "
+             "`vibration_full_scale` warning inside its window marks all three of its axes so, as the warning names "
+             "no axis and counts no sample, its share then \"warned\".")
+    top = None
+    for row in dwells:
+        for axis in ("x", "y", "z"):
+            value = chart_value(row, f"vibration_{axis}_mg", experiment)
+            if value is not None and (top is None or value > top[2]):
+                top = (row, axis, value)
+    railed = [row for row in dwells if clipped_axes(row)]
+    if top is not None:
+        row, axis, value = top
+        speed = chart_value(row, "rpm", experiment)
+        words += f" The largest: {axis} {value:,.0f} mg"
+        if speed is not None:
+            words += f" at {speed:,.0f} RPM"
+        words += f", {literal(row.label)}"
+        shares = rail_shares(experiment, row)
+        if axis in shares:
+            words += f", {share_words(shares[axis])} % of its samples at the rail, so at least that"
+        elif axis in clipped_axes(row):
+            words += ", at the rail by the board's warning, so at least that"
+        if base_experiment is not None and has_vibration(base_experiment) and speed is not None:
+            base_value, below, above = interpolation(
+                settled_along(base_experiment, "rpm", largest_vibration(base_experiment)), speed, near=True)
+            if base_value is not None:
+                # A lower bound, ≥, where either of the base's points it is taken between rests on a
+                # dwell at the rail: the point's value reads low there, and so does one taken from it.
+                bound = target_at_rail(base_experiment, below[0]) or target_at_rail(base_experiment, above[0])
+                words += f"; the base's largest at that speed {vibration_text(base_value, bound)} mg"
+        words += "."
+    if railed:
+        words += (f" {counted_words(len(railed), 'dwell', 'dwells')} of {len(dwells)} reached the rail: "
+                  + ", ".join(literal(row.label) for row in railed) + ".")
+    else:
+        words += " No dwell reached the rail."
+    parts.append(words)
+    # The run's watch and ceiling, as config.json's `vibration` gave them, which the table's two
+    # columns after the rail's are read against.
+    parts.append(vibration.limits_words(found))
+    shakes = down_leg_shakes(experiment)
+    decided = [shake for shake in shakes if shake[3]]
+    undecided = [shake for shake in shakes if not shake[3]]
+    if decided:
+        # One banner for every speed where the down leg shakes past twice its up leg, neither a bound.
+        speeds = joined_words([f"{speed:,.0f}" for speed, _, _, _ in decided])
+        downs = joined_words([f"{down:,.0f}" for _, down, _, _ in decided])
+        times = joined_words([f"{down / up:.1f}" for _, down, up, _ in decided])
+        ups = joined_words([f"{up:,.0f}" for _, _, up, _ in decided])
+        banner = (f"> **The down leg shakes harder:** at {speeds} RPM its largest RMS, {downs} mg, is {times} times "
+                  f"the up leg's interpolated at that speed, {ups} mg, past {DOWN_LEG_SHAKE_TIMES:g} times: the print "
+                  "or its seat may have changed at the top. Inspect it before it runs again.")
+        if undecided:
+            banner += (f" At {joined_words([f'{speed:,.0f}' for speed, _, _, _ in undecided])} RPM the down leg reads "
+                       "past twice the up leg's too, but a dwell there or beside it reached the rail, so the ratio of "
+                       "two lower bounds is not decided.")
+        parts.append(banner)
+    elif undecided:
+        parts.append(f"At {joined_words([f'{speed:,.0f}' for speed, _, _, _ in undecided])} RPM the down leg reads past "
+                     f"{DOWN_LEG_SHAKE_TIMES:g} times the up leg's, interpolated at that speed, but a dwell there or "
+                     "beside it reached the rail, so the ratio of two lower bounds is not decided.")
+    label = labels.get(experiment.id, run_label(experiment))
+    base_label = None
+    if base_experiment is not None and has_vibration(base_experiment):
+        base_label = labels.get(base_experiment.id, run_label(base_experiment)) + ", the base"
+    for axis_name, x_label, what, title in (("rpm", "Speed (RPM)", "vibration_against_speed",
+                                             "The vibration against speed"),
+                                            ("thrust_g", "Thrust (g)", "vibration_against_thrust",
+                                             "The vibration against thrust")):
+        if axis_name == "thrust_g" and (experiment.kind == "baseline"
+                                       or not any(chart_value(row, "thrust_g", experiment) is not None for row in dwells)):
+            continue
+        panels = []
+        for axis in ("x", "y", "z"):
+            series = leg_series(experiment, axis_name, vibration_value(experiment, axis), None, vibration_bound(axis))
+            base = None
+            # The base beside it against speed, and against thrust only where it makes thrust.
+            if base_label is not None and (axis_name == "rpm" or base_experiment.kind != "baseline"):
+                base = (base_label, leg_series(base_experiment, axis_name, vibration_value(base_experiment, axis)))
+            panels.append((axis, [(label, SERIES[0], series)], base))
+        if not any(series[part] for _, runs, _ in panels for _, _, series in runs for part in ("up", "down",
+                                                                                                   "unsettled")):
+            continue
+        caption = (f"Each axis's RMS in mg against the {'speed' if axis_name == 'rpm' else 'thrust from the zero line'}, "
+                   "a panel each, on a logarithmic scale, the legs apart, a dwell that did not settle a ×; a value "
+                   "whose dwell reached the rail marked with an open triangle, a lower bound.")
+        if any(base is not None for _, _, base in panels):
+            caption += (f" The base, {base_name_words(base_experiment, labels)}, as a thin grey line"
+                        + (", over the run's speeds alone." if axis_name == "rpm" else "."))
+        link = charts.add(experiment.id, what, against_base_chart(panels, x_label, "Vibration RMS (mg)", charts.format,
+                                                                  fit_runs=axis_name == "rpm", log=True))
+        parts.append(figure_markdown(title, caption, link))
+    rows = []
+    for row in dwells:
+        clipped = clipped_axes(row)
+        # The thrust with the range its zeros allow, where they moved ([`dwell_zero_range`]).
+        zero_found = dwell_zero_range(row) or (None, None)
+        line = [literal(row.label, in_table=True), shown(chart_value(row, "rpm", experiment), 0),
+                ranged_cell(chart_value(row, "thrust_g", experiment), *zero_found, 2)]
+        levels = tuple(chart_value(row, column, experiment) for column in vibration.LEVEL_COLUMNS)
+        for axis, value in zip(("x", "y", "z"), levels):
+            if value is None:
+                line.append(shown(None))
+            elif axis in clipped:
+                line.append(f"≥ {value:,.0f}")
+            else:
+                line.append(f"{value:,.0f}")
+        line.append(rail_cell(experiment, row))
+        # The highest axis against the ceiling, a bound where any axis is one: the true highest may
+        # then be the clipped axis's, above the one shown.
+        line.append(vibration.ceiling_cell(levels, limit_g, bound=bool(clipped)) or shown(None))
+        # The watch's excursion as points.csv printed it, a share of its band; none without the
+        # column, as an earlier firmware's folder, or without a level.
+        share = row.unchecked_columns.get(vibration.WATCH_COLUMN)
+        line.append(shown(share if isinstance(share, float) else None, 3))
+        line.append(literal(", ".join(row.flags), in_table=True))
+        rows.append(line)
+    parts.append("Each dwell's vibration, the ones that did not settle too: each axis's RMS in mg, ≥ where it is a "
+                 "lower bound, and each such axis's share of its samples at the rail, in %; the highest axis against "
+                 "the ceiling, and the watch's largest excursion as a share of its band.")
+    parts.append(folded_table_markdown("The vibration of each dwell", ["Point", "Speed (RPM)", "Thrust (g)", "x (mg)",
+                                                                       "y (mg)", "z (mg)", "At the rail (%)",
+                                                                       "Highest, % of the ceiling", "Watch (share)",
+                                                                       "Flags"],
+                                       rows, numeric=(1, 2, 3, 4, 5, 8)))
+    return "\n\n".join(parts)
+
+
+def louder_unsettled_words(experiment):
+    """**A dwell that did not settle and is louder than the loudest point**, which the loudest point,
+    a settled dwell, passes over ([`loudest_dwell`]): its name, speed, microphone and level, and by
+    how much; None where none is louder."""
+    found = loudest_dwell(experiment)
+    if found is None:
+        return None
+    louder = None
+    for row in not_settled_dwells(experiment):
+        if not row.has_window():
+            continue
+        for position in POSITIONS:
+            level = chart_value(row, f"sound_{position}_dba", experiment)
+            if level is not None and level > found[2] and (louder is None or level > louder[2]):
+                louder = (row, position, level)
+    if louder is None:
+        return None
+    row, position, level = louder
+    speed = chart_value(row, "rpm", experiment)
+    words = literal(row.label)
+    if speed is not None:
+        words += f", {speed:,.0f} RPM measured"
+    flags = ", ".join(row.flags)
+    return (words + f", {literal(flags)}: {position} {level:.1f} dB(A), {level - found[2]:.1f} dB above the loudest "
+            "point's; it did not settle, so it is no point of the comparisons")
+
+
+# --- the room's air and the wake's loading in the report (doc/analysis.md, "Thrust and efficiency") ---
+
+
+def air_summary(experiment):
+    """**The room's air across the run** ([`window_air`]): over every window points.csv gives one,
+    the least and the greatest pressure in hPa, temperature, humidity and density; the BMP280's
+    offset; and how many windows took each input as read and each replacement, by its words. A dict
+    with `windows` 0 and every range None for an experiment without a window."""
+    rows = [row for row in experiment.rows if row.has_window()]
+    found = {"windows": len(rows), "offset_pa": pressure_offset_pa(experiment), "sources": {}}
+    for name, derived, scale in (("pressure_hpa", "air_pressure_pa", 0.01), ("temperature_c", "air_temperature_c", 1.0),
+                                 ("humidity_percent", "air_humidity_percent", 1.0),
+                                 ("density_kg_m3", "density_kg_m3", 1.0)):
+        values = [row.derived[derived] * scale for row in rows if isinstance(row.derived.get(derived), float)]
+        found[f"{name}_low"] = min(values) if values else None
+        found[f"{name}_high"] = max(values) if values else None
+    for row in rows:
+        words = row.derived.get("density_from")
+        if not words:
+            # A window whose air was never worked out, as in an analysis that failed before it.
+            continue
+        # Each replacement counted on its own: "standard pressure; assumed humidity" is two.
+        for part in words.split("; "):
+            found["sources"][part] = found["sources"].get(part, 0) + 1
+    return found
+
+
+def span_words(low, high, places, unit):
+    """**A range for the report's words**: "1016.57 to 1016.69 hPa", or one number where both ends
+    agree at the places given."""
+    first = f"{low:.{places}f}"
+    second = f"{high:.{places}f}"
+    if first == second:
+        return f"{first} {unit}"
+    return f"{first} to {second} {unit}"
+
+
+#: **Each replacement of the room's air in the report's words** ([`air.room_air`]): what took the
+#: input's place, and whose place it took.
+AIR_REPLACEMENT_WORDS = {
+    air.STANDARD_PRESSURE_WORDS: (f"standard pressure ({air.STANDARD_PRESSURE_PA / 100.0:.2f} hPa)", "the BMP280's"),
+    air.TYPED_TEMPERATURE_WORDS: ("config.json's temperature (typed at setup or read at Start)", "the SHT45's"),
+    air.ASSUMED_TEMPERATURE_WORDS: (f"{air.ASSUMED_TEMPERATURE_C:g} °C (assumed)", "the SHT45's"),
+    air.ASSUMED_HUMIDITY_WORDS: (f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity (assumed)", "the SHT45's")}
+
+#: **config.json's temperature in the report's words, by the part its `room_temperature_from`
+#: names** ([`typed_temperature_from`]), from firmware 0.5 on: where the temperature typed or read at
+#: Start came from. A file without it keeps [`AIR_REPLACEMENT_WORDS`]' own.
+TYPED_FROM_WORDS = {"typed": "typed at setup", "SHT45": "the SHT45's at Start", "BMP280": "the BMP280's at Start"}
+
+
+def replacement_words(part, room_from=None, typed_from=None):
+    """**One replacement of the room's air in the report's words**, what took the input's place and
+    whose place it took ([`AIR_REPLACEMENT_WORDS`]), None for a part it does not know. From firmware
+    0.5 on, `room_from` given ([`room_temperature_sources`]), a temperature replaced took the place of
+    the SHT45's and the BMP280's, either of which could have given it, and config.json's temperature
+    names the part `typed_from` says it came from ([`TYPED_FROM_WORDS`]); a folder from before, its
+    `room_from` None, keeps the words as they were."""
+    words = AIR_REPLACEMENT_WORDS.get(part)
+    if words is None or room_from is None:
+        return words
+    what, instead = words
+    if part in (air.TYPED_TEMPERATURE_WORDS, air.ASSUMED_TEMPERATURE_WORDS):
+        instead = "the SHT45's and the BMP280's"
+    if part == air.TYPED_TEMPERATURE_WORDS and typed_from in TYPED_FROM_WORDS:
+        what = f"config.json's temperature ({TYPED_FROM_WORDS[typed_from]})"
+    return what, instead
+
+
+def air_words(summary, offset_c=0.0, room_from=None, typed_from=None):
+    """**The room's air as the report's facts give it** ([`air_summary`]): the density by CIPM-2007
+    over the run, the ranges it came from over the run's windows, and where each input came from;
+    the BMP280's offset only where some window had its pressure; the room's temperature and
+    humidity named as the SHT45's plus `offset_c`, config.json's
+    `calibration.room_temperature_offset_c`, where it is not 0 ([`room_temperature_offset`]). **From
+    firmware 0.5 on**, `room_from`, the windows by the part that gave the room's temperature
+    ([`room_temperature_sources`]): the BMP280's named in the windows it gave it, or throughout where
+    the SHT45 gave none; and `typed_from`, config.json's `room_temperature_from`, naming where its
+    temperature came from in a replacement ([`replacement_words`]). `room_from` None, a folder from
+    before, reads as analyzer 0.15 read it. None without a window."""
+    if not summary["windows"] or summary["density_kg_m3_low"] is None:
+        return None
+    windows = summary["windows"]
+    sources = summary["sources"]
+    words = (f"ρ {span_words(summary['density_kg_m3_low'], summary['density_kg_m3_high'], 4, 'kg/m³')} over the run "
+             f"(CIPM-2007), from {span_words(summary['pressure_hpa_low'], summary['pressure_hpa_high'], 2, 'hPa')}, "
+             f"{span_words(summary['temperature_c_low'], summary['temperature_c_high'], 2, '°C')} and "
+             f"{span_words(summary['humidity_percent_low'], summary['humidity_percent_high'], 1, '%')} over its "
+             f"{windows} windows")
+    # The replacements, each with its count, in the order first met: a dict keeps that order.
+    replaced = {part: count for part, count in sources.items() if part != air.MEASURED}
+    pressure_replaced = replaced.get(air.STANDARD_PRESSURE_WORDS, 0)
+    temperature_replaced = replaced.get(air.TYPED_TEMPERATURE_WORDS, 0) + replaced.get(air.ASSUMED_TEMPERATURE_WORDS, 0)
+    humidity_replaced = replaced.get(air.ASSUMED_HUMIDITY_WORDS, 0)
+    if pressure_replaced == windows and temperature_replaced == windows and humidity_replaced == windows:
+        # No sensor of the room answered in any window: the replacements alone, and no offset.
+        what = []
+        for part in replaced:
+            known = replacement_words(part, room_from, typed_from)
+            what.append(part if known is None else known[0])
+        return f"{words}: no room sensor read, so {joined_words(what)} in every window"
+    # The sensors read in some window at least, the BMP280's with its offset; then the replacements.
+    read = []
+    if pressure_replaced < windows:
+        offset = summary["offset_pa"]
+        if offset == 0:
+            read.append("the BMP280's pressure as read -- its offset, `calibration.room_pressure_offset_pa`, is 0 Pa, not "
+                        "yet set against a weather station (bring-up, \"The room's air\") --")
+        else:
+            read.append(f"the BMP280's pressure plus its offset from a weather station, "
+                        f"`calibration.room_pressure_offset_pa`, {offset:g} Pa,")
+    # From firmware 0.5 on, the windows each part gave the room's temperature in; before it, the
+    # SHT45's in every window that had one, its count unknown here and never needed.
+    sht45_windows = None
+    bmp280_windows = 0
+    if room_from is not None:
+        sht45_windows = room_from["SHT45"]
+        bmp280_windows = room_from["BMP280"]
+    if sht45_windows == 0 and bmp280_windows > 0:
+        # The SHT45 silent in every window: the room's temperature the BMP280's, and no humidity.
+        read.append("the room's temperature, the BMP280's made the room's, the SHT45 silent throughout")
+    elif (temperature_replaced < windows or humidity_replaced < windows) and offset_c == 0:
+        read.append("the SHT45's temperature and humidity")
+    elif temperature_replaced < windows or humidity_replaced < windows:
+        read.append(f"the room's temperature and humidity, the SHT45's plus {offset_c:g} °C")
+    if sht45_windows and bmp280_windows > 0:
+        # Both: the SHT45's words above, the BMP280's windows after them.
+        read[-1] += f", {bmp280_windows_words(bmp280_windows, windows)}"
+    text = f"{words}: from {' and '.join(read)}"
+    parts = []
+    for part, count in replaced.items():
+        known = replacement_words(part, room_from, typed_from)
+        what, instead = (part, "a sensor's") if known is None else known
+        where = "in every window" if count == windows else f"in {count} of the {windows} windows"
+        parts.append(f"{what} in place of {instead} {where}")
+    if parts:
+        text += f", but {'; '.join(parts)}"
+    # A pressure's clause ends in a dash or a comma, which nothing then follows.
+    return text.rstrip(" -,")
+
+
+def bmp280_windows_words(bmp280_windows, windows):
+    """**The windows whose room's temperature was the BMP280's**, in the report's words, where the
+    SHT45 gave the others': "the temperature the BMP280's made the room's in 3 of the 14 windows,
+    where the SHT45 was silent". Only the windows the BMP280 gave are counted: a window in which
+    neither part gave one is a replacement, and said as one."""
+    return (f"the temperature the BMP280's made the room's in {bmp280_windows} of the {windows} windows, where the "
+            "SHT45 was silent")
+
+
+def wake_cell(value, bound, places=2):
+    """**A wake's pressure in a table**: [`shown_delta`]'s number, never -0.000, with "≥" before one
+    at the SDP810's full scale, a bound, or "≤" before a negative one."""
+    text = shown_delta(value, places)
+    if not bound or value is None:
+        return text
+    return ("≥ " if value >= 0 else "≤ ") + text
+
+
+def bound_delta_cell(delta, own_bound, base_bound, places):
+    """**A delta whose sides may be bounds** ([`mark_full_scale`]): "≥" when the experiment's side
+    alone is at least what it reads, "≤" when the base's alone is, "–" when both are, as nothing
+    then bounds it."""
+    if own_bound and base_bound:
+        return "–"
+    text = shown_delta(delta, places)
+    if own_bound:
+        return "≥ " + text
+    if base_bound:
+        return "≤ " + text
+    return text
+
+
+def ring_words(wake):
+    """**Where the mouth samples the disc**, in the report's words ([`air.sampled_ring`]), for a
+    propeller whose wake reads, with a diameter; None for any other."""
+    diameter = wake["diameter_mm"]
+    if diameter is None or wake["state"] != "reads":
+        return None
+    ring = wake["ring"]
+    place = (f"The mouth, {wake['radius_mm']:g} mm from the motor's axis and {wake['height_mm']:g} mm above the base "
+             f"({wake['place_from']})")
+    if ring is None:
+        return place + ", is not below the propeller's plane: it samples no slipstream, so no ring is given."
+    words = (f"{place}, lies {ring['depth_mm']:.0f} mm below the propeller's plane, {ring['depth_share']:.2f} R for the "
+             f"{diameter:g} mm of config.json's `propeller.diameter_mm`; there the slipstream has narrowed to "
+             f"{ring['contraction']:.3f} of its radius at the disc (actuator-disc theory, tools/stand.py's contraction), "
+             f"so the air at the mouth came through the disc at r = {ring['ring_mm']:.1f} mm, **r/R = "
+             f"{ring['share']:.2f}**.")
+    if ring["outside"]:
+        words += (f" **The mouth is outside the slipstream**, whose edge is {ring['edge_mm']:.1f} mm from the axis "
+                  "there: it reads the air beside the wake, not the wake.")
+    elif ring["tip"]:
+        words += f" That ring is past {stand.WAKE_TIP:g} R, where the tip vortices pass: the mouth reads them too."
+    elif ring["core"]:
+        words += " That ring is within the motor's and the hub's radius, whose wake the motor and its seat shade."
+    return words
+
+
+#: **What the wake cannot tell** (doc/analysis.md, "Thrust and efficiency", "Local loading"), as the
+#: report says it once, under the first propeller's wake; a later one's links to it.
+WAKE_CAUTIONS = ("**What the wake cannot tell.** The mouth reads one ring of the disc, at one place round it, not the "
+                 "disc: the ratio says how that ring is loaded against the average, not how the rest of the disc is. "
+                 "Swirl meets the mouth at about 10-30° (an estimate), and its own dynamic pressure adds tan² of that "
+                 "angle to the reading, about 3 % at 10° and 33 % at 30°; the bare barb "
+                 "reads within 1 % only within about ±20° of the flow, a coned sleeve within ±28° (Gracey; stand.md "
+                 "recommends the sleeve); turbulence adds a few percent, which no dwell's mean removes; the motor and "
+                 "its seat bend the wake's core, so the ring is an estimate from actuator-disc theory, not a "
+                 "measurement; and the probe itself sounds in each wake. So the ratio's absolute value carries these "
+                 "errors: propellers are set against each other at equal diameter, where the mouth samples the same "
+                 "ring and meets them alike.")
+
+
+def lifted_out_banner(experiment, wake):
+    """**The banner for a propeller whose wake reads zero throughout** ([`wake_outcome`]'s "zero"),
+    among the experiment's own at the top of its section: its probe lifted out; None for any other
+    state, a baseline's or a dry run's."""
+    if wake is None or wake["state"] != "zero" or experiment.kind == "baseline" or experiment.dry_run:
+        return None
+    loadings = [point["average_loading_pa"] for point in wake["points"] if point["average_loading_pa"] is not None]
+    if loadings:
+        thrust = f"though its thrust loads the disc up to {max(loadings):.1f} Pa on average"
+    else:
+        thrust = "though the propeller turned"
+    return (f"> **The wake reads zero throughout:** within ±{air.WAKE_ZERO_PA:g} Pa of its zero line at every dwell, "
+            f"{thrust}. The probe was lifted out of the wake, as for the quietest acoustic runs, its mouth capped "
+            "(else its P- tube kinked or sealed, or its mouth out of the wake, as bring-up lists): there is no local "
+            "loading to read.")
+
+
+def none_words(wake):
+    """**Why there is no wake's pressure** ([`wake_outcome`]'s "none")."""
+    if not wake["sensor"]:
+        return "No wake's pressure: config.json names no SDP810 (`wake_sensor`), so the probe was not read."
+    return "No wake's pressure: no dwell has an SDP810 reading."
+
+
+def correction_words(experiment, points):
+    """**What the wake is and why the correction**, the wake's section's first paragraph: the
+    SDP810's mean at the mouth, less its zero line, × 966 ÷ p; standard pressure named where the
+    BMP280 gave none; the corrections the settled points took."""
+    replaced = air_summary(experiment)
+    windows = replaced["windows"]
+    standard = replaced["sources"].get(air.STANDARD_PRESSURE_WORDS, 0)
+    pressure = ""
+    if windows and standard == windows:
+        pressure = f", standard pressure, {air.STANDARD_PRESSURE_PA / 100.0:.2f} hPa, for want of the BMP280"
+    elif standard:
+        pressure = ", standard pressure where the BMP280 gave none"
+    corrections = [point["correction"] for point in points if point["correction"] is not None]
+    here = ""
+    if corrections:
+        here = f", here × {span_words(min(corrections), max(corrections), 4, '')}".rstrip()
+    return ("The wake is the SDP810's mean at the mouth -- the P+ barb's open end, facing up into the wake -- less "
+            "its zero line, straight between the zeros either side of each dwell, × 966 ÷ p for the window's "
+            f"pressure p in hPa{pressure}: Sensirion calibrates the part at 966 hPa, so in a room at p hPa it reads "
+            f"p ÷ 966 of the true pressure (protocol.md, \"Analysis\"){here}.")
+
+
+def ratio_words(experiment, wake):
+    """**The average loading and the ratio**, the wake's section's paragraph for a propeller with a
+    ratio ([`wake_outcome`]): what each is, how the diameter moves it, the least average loading a
+    ratio is given at and the zeros behind it, the range across the points, the run's ratio and the
+    sweeps' spread."""
+    diameter = wake["diameter_mm"]
+    words = ("The **average loading** is the thrust from the zero line over the disc's area, T ÷ (π D² ÷ 4); the "
+             "**ratio**, the wake over it, is that ring's share of the load: above 1 the ring carries more than the "
+             f"average, below 1 less. Both rest on config.json's diameter, {diameter:g} mm: the average loading goes "
+             "as 1 ÷ D², so a diameter 1 % off moves every ratio 2 %, and r/R about 1 %; the print's own diameter is "
+             "worth measuring.")
+    words += (f" A dwell is given a ratio only where its average loading is at least {air.RATIO_ZERO_TIMES:g} times "
+              "each zero's uncertainty under it, so that neither zero alone moves the ratio by more than a quarter: "
+              f"the wake's, ±{air.WAKE_ZERO_PA:g} Pa, so {air.RATIO_LOADING_LEAST_PA:g} Pa at least")
+    # The sweeps whose cell's zero moved more than the wake's zero allows, each named.
+    moved = [entry for entry in wake["zeros"] if entry["least_pa"] > air.RATIO_LOADING_LEAST_PA]
+    if moved:
+        named = []
+        for entry in moved:
+            where = f"sweep {entry['sweep']}"
+            if entry["attempt"] is not None and entry["attempt"] > 1:
+                where += f", attempt {entry['attempt']}"
+            flagged = ", its zero after flagged `zero_drift`" if entry["drift"] else ""
+            named.append(f"{where}'s {entry['step_g']:.3f} g{flagged}, {entry['step_pa']:.2f} Pa at this diameter, so "
+                         f"{entry['least_pa']:.2f} Pa")
+        words += ("; and the cell's, the largest step from one zero to the next in the dwell's sweep, which the zero "
+                  f"line, straight between them, may have put anywhere: {joined_words(named)} (*The zeros*)")
+    words += "."
+    if wake["light"]:
+        words += f" {wake['light']} dwell(s) lie under it and have no ratio."
+    shown_points = [point for point in wake["points"] if point["local_loading_ratio"] is not None]
+    measured = [point["local_loading_ratio"] for point in shown_points if not point["bound"]]
+    bounds = len(shown_points) - len(measured)
+    sweeps = wake["sweeps"]
+    if not shown_points:
+        return words + " No settled point reaches it: no ratio is given."
+    left_out = f" ({bounds} bound point(s) left out, marked ≥)" if bounds else ""
+    if measured:
+        span = span_words(min(measured), max(measured), 2, "").rstrip()
+        if " to " in span:
+            words += f" Across the settled points the ratio runs {span}{left_out}"
+        else:
+            words += f" The ratio is {span} at every settled point{left_out}"
+    else:
+        words += " Every settled point with a ratio is a bound, marked ≥"
+    if sweeps["ratio"] is not None:
+        words += ("; the run's, the wakes summed over the average loadings summed"
+                  + (" at the targets every sweep shares" if sweeps["shared"] else "")
+                  + f", so that each point counts by its load, is **{sweeps['ratio']:.3f}**")
+    if sweeps["spread_percent"] is not None:
+        words += (f"; the sweeps' ratios lie {sweeps['spread_percent']:.1f} % apart, which bring-up expects within a few "
+                  "percent")
+    elif len(sweeps["sweeps"]) == 1:
+        words += "; one sweep, so no spread to check: bring-up expects the sweeps to agree within a few percent"
+    return words + "."
+
+
+def wake_comparison_markdown(experiment, outcome, base_experiment):
+    """**The wake set against the base** ([`compare_with_base`]'s rows of `wake_corrected_pa` and
+    `local_loading_ratio`): at equal thrust where both are propellers that turned, else at equal
+    speed, as a baseline is compared, that table folded, as it is the wake again beside about 0 Pa;
+    a point at the SDP810's full scale marked, either side; a table a point, or the reason none is
+    given; "" without a base."""
+    comparison = outcome.get("comparison")
+    if base_experiment is None or comparison is None:
+        return ""
+    base = literal(base_experiment.id)
+    if not comparison["compared"]:
+        return f"**Against the base:** not compared, {literal(comparison['why'])}."
+    axis = "thrust_g" if "thrust_g" in comparison["axes"] else "rpm"
+    entries = {}
+    for row in comparison["rows"]:
+        if row["axis"] != axis or row["quantity"] not in WAKE_COMPARED:
+            continue
+        entries.setdefault(row["target_rpm"], {})[row["quantity"]] = row
+    if not entries:
+        return f"**Against the base:** no settled point with the wake's pressure to set against {base}'s."
+    with_ratio = not comparison["baseline"]
+    x_words = {"thrust_g": ("Thrust (g)", 2), "rpm": ("Speed (RPM)", 0)}[axis]
+    rows = []
+    any_bound = False
+    for target, found in sorted(entries.items(), key=lambda item: next(iter(item[1].values()))["x"]):
+        first = next(iter(found.values()))
+        line = [shown(target), shown(first["x"], x_words[1])]
+        for quantity, places in (("wake_corrected_pa", 2), ("local_loading_ratio", 3)):
+            if quantity == "local_loading_ratio" and not with_ratio:
+                continue
+            entry = found.get(quantity)
+            if entry is None:
+                line += ["", "", ""]
+            elif entry["note"] in (NO_BASE, BASE_TURNS_BACK):
+                line += [shown_delta(entry["value"], places), "no base" if entry["note"] == NO_BASE else "turns back",
+                         ""]
+            else:
+                own_bound = entry["note"] in (EXPERIMENT_AT_FULL_SCALE, BOTH_AT_FULL_SCALE)
+                base_bound = entry["note"] in (BASE_AT_FULL_SCALE, BOTH_AT_FULL_SCALE)
+                any_bound = any_bound or own_bound or base_bound
+                # Each to its places, never -0.00: a baseline's wake is about 0 Pa.
+                line += [wake_cell(entry["value"], own_bound, places), wake_cell(entry["base_value"], base_bound, places),
+                         bound_delta_cell(entry["delta"], own_bound, base_bound, places)]
+        rows.append(line)
+    header = ["Target (RPM)", x_words[0], "Wake (Pa)", "Base (Pa)", "Δ wake (Pa)"]
+    if with_ratio:
+        header += ["Ratio", "Base ratio", "Δ ratio"]
+    if axis == "thrust_g":
+        words = (f"**Against the base at equal thrust.** {base}'s wake and loading ratio at each settled point's "
+                 "thrust from the zero line, walked along its points in the order of their target speeds; \"no base\" "
+                 "outside its range, \"turns back\" where two of its stretches hold the thrust, as comparisons.csv "
+                 "notes them.")
+        own = (outcome.get("wake") or {}).get("diameter_mm")
+        theirs = propeller_diameter(base_experiment)
+        if own is not None and theirs is not None and own != theirs:
+            words += (f" **The two differ in diameter**, {own:g} and {theirs:g} mm: the mouth samples another ring "
+                      "of each, so the ratios are not like for like.")
+    else:
+        words = (f"**Against the base at equal speed.** {base}'s wake at each settled point's measured speed, "
+                 "interpolated; \"no base\" outside its range. A baseline is set against the speed alone: it makes "
+                 "no thrust, and its wake, the motor's own, is the background the propeller's stands on.")
+    if any_bound:
+        words += (" A side at the SDP810's full scale is marked ≥, and the delta with it: at least what it reads where "
+                  "the experiment's is the bound, at most where the base's is.")
+    numeric = tuple(range(len(header)))
+    if comparison["baseline"]:
+        return "\n\n".join([words, folded_table_markdown("The wake against the base", header, rows, numeric=numeric)])
+    return "\n\n".join([words, table_markdown("The wake against the base", header, rows, numeric=numeric)])
+
+
+def wake_points_table(experiment, wake, folded):
+    """**Each settled point's wake and air**, and with a ratio its average loading and ratio, in the
+    wake's section ([`wake_points`]): the words and the table, folded for a baseline's or a pushing
+    propeller's, where it is the background; a baseline's without the thrust, its cell's noise.
+    Empty without a point."""
+    points = wake["points"]
+    if not points:
+        return []
+    with_thrust = experiment.kind != "baseline"
+    across = any(point["sweeps"] >= 2 for point in points)
+    rows = []
+    for point in points:
+        line = [shown(point["target_rpm"]), shown(point["rpm"], 0)]
+        if with_thrust:
+            line.append(shown_delta(point["thrust_g"], 2))
+        line += [wake_cell(point["wake_zero_line_pa"], point["bound"], 3), shown(point["correction"], 4),
+                 wake_cell(point["wake_corrected_pa"], point["bound"], 3), shown(point["wake_deviation_pa"], 3)]
+        if across and point["wake_corrected_pa_low"] is not None:
+            line.append(f"{wake_cell(point['wake_corrected_pa_low'], point['bound'], 2)} to "
+                        f"{wake_cell(point['wake_corrected_pa_high'], point['bound'], 2)}")
+        elif across:
+            line.append("–")
+        line += [shown(point["air_pressure_pa"] / 100.0 if point["air_pressure_pa"] is not None else None, 2),
+                 shown(point["density_kg_m3"], 4)]
+        if wake["loading"]:
+            # A wake at full scale makes its ratio a bound too, marked as the wake is.
+            line += [shown(point["average_loading_pa"], 3), wake_cell(point["local_loading_ratio"], point["bound"], 3)]
+            if across and point["local_loading_ratio_low"] is not None:
+                line.append(f"{wake_cell(point['local_loading_ratio_low'], point['bound'], 3)} to "
+                            f"{wake_cell(point['local_loading_ratio_high'], point['bound'], 3)}")
+                # A spread between two bounds says nothing: none is given.
+                line.append("–" if point["bound"] else shown(point["local_loading_ratio_spread_percent"], 1))
+            elif across:
+                line += ["–", "–"]
+        rows.append(line)
+    header = ["Target (RPM)", "Speed (RPM)"] + (["Thrust (g)"] if with_thrust else [])
+    header += ["Less zero (Pa)", "× 966 ÷ p", "Wake (Pa)", "Deviation as read (Pa)"]
+    header += ["Across sweeps (Pa)"] if across else []
+    header += ["Pressure (hPa)", "Density (kg/m³)"]
+    if wake["loading"]:
+        header += ["Average loading (Pa)", "Ratio"]
+        header += ["Ratio across sweeps", "Spread (%)"] if across else []
+    words = ("**Each settled point**, the mean of its settled dwells over its legs and sweeps: the wake less its zero "
+             "line, the correction at the point's pressure, the wake corrected, and the standard deviation of "
+             "telemetry's 50 ms lines in each dwell, as read -- the wake's unsteadiness slower than about 10 Hz, the "
+             "blades' passing averaged out by the lines"
+             + ("; across the sweeps the least and the greatest of each sweep's mean" if across else "")
+             + "; the room's pressure and the air's density.")
+    if wake["loading"]:
+        words += (" Then the average loading and the ratio, the point's wakes summed over its average loadings summed"
+                  + (", and the ratio's spread across the sweeps in % of it." if across else "."))
+    sources = sorted({point["density_from"] for point in points if point["density_from"] != air.MEASURED})
+    if sources:
+        words += " The air's inputs replaced: " + ", ".join(literal(source) for source in sources) + "."
+    numeric = tuple(range(len(header)))
+    if folded:
+        return [words, folded_table_markdown("The wake at each settled point", header, rows, numeric=numeric)]
+    return [words, table_markdown("The wake at each settled point", header, rows, numeric=numeric)]
+
+
+def wake_charts(experiment, wake, base_experiment, compared, charts, labels=None):
+    """**The wake's charts in its section**, each a figure's Markdown: the wake against speed, for
+    every state that reads; against thrust, a propeller's whose wake is a ring's; the ratio against
+    thrust, with a ratio. Each dwell drawn, its legs and sweeps as the speed charts draw them; the
+    base in grey where it was compared and has the quantity: against thrust only a propeller, and
+    the ratio only at equal diameter, where its mouth samples the same ring. The base named as
+    `labels`, the report's, name it ([`base_name_words`])."""
+    propeller = experiment.kind != "baseline"
+    ring_wake = propeller and wake["state"] == "reads"
+    base = base_experiment if compared else None
+    base_propeller = base is not None and base.kind != "baseline"
+    theirs = propeller_diameter(base) if base_propeller else None
+    same_ring = base_propeller and theirs is not None and theirs == wake["diameter_mm"]
+    # Each chart's quantity along its x axis, its labels, title, caption and file word, whether the
+    # base is drawn, and its reference line.
+    specifications = [("rpm", "wake_corrected_pa", None, "Wake (Pa)", "The wake against speed",
+                       "Each dwell's wake, its legs and sweeps as the speed charts draw them, an unsettled dwell too.",
+                       "wake_against_speed", base is not None, None)]
+    if ring_wake:
+        specifications.append(("thrust_g", "wake_corrected_pa", "Thrust (g)", "Wake (Pa)", "The wake against thrust",
+                               "Each dwell's wake against its thrust from the zero line.", "wake_against_thrust",
+                               base_propeller, None))
+    if wake["loading"]:
+        specifications.append(("thrust_g", "local_loading_ratio", "Thrust (g)", "Local loading ÷ average loading",
+                               "The local loading against thrust",
+                               "Each dwell's ratio, its wake over its average loading, T ÷ (π D² ÷ 4), against its "
+                               "thrust; the dotted line is the average, 1.", "local_loading_against_thrust", same_ring,
+                               (1.0, "the average loading")))
+    figures = []
+    for axis, quantity, x_label, y_label, title, caption, what, with_base, reference in specifications:
+        groups = chart_groups(experiment, quantity, base_experiment if with_base else None, x_quantity=axis)
+        if not any(not group["base"] for group in groups):
+            continue
+        if any(group["base"] for group in groups):
+            caption += f" The base, {base_name_words(base_experiment, labels)}, as a thin grey line without markers"
+            caption += ", its wake the motor's own." if base_experiment.kind == "baseline" else "."
+        elif base is not None and axis == "thrust_g" and base.kind == "baseline":
+            caption += (" The base, a baseline, makes no thrust" + (" and has no ratio" if quantity != "wake_corrected_pa"
+                                                                   else "")
+                        + ", so it is not drawn here; it is in the chart against speed.")
+        elif base_propeller and quantity == "local_loading_ratio" and theirs != wake["diameter_mm"]:
+            size = f"{theirs:g} mm" if theirs is not None else "not given"
+            caption += (f" The base, {literal(base.id)}, is not drawn: its diameter, {size}, is not this one's, "
+                        f"{wake['diameter_mm']:g} mm, so its mouth samples another ring.")
+        caption += crosses_words(groups)
+        link = charts.add(experiment.id, what, chart_against_speed(groups, y_label, False, charts.format, reference,
+                                                                   None, x_label))
+        figures.append(figure_markdown(title, caption, link))
+    return figures
+
+
+def wake_markdown(experiment, outcome, base_experiment, charts, cautions_at=None, labels=None):
+    """**The wake's loading** (doc/analysis.md, "Thrust and efficiency", "Local loading"), in Markdown,
+    headed "The wake's loading" where a ratio is worked out, else "The wake": what the wake is and
+    why the correction; for a propeller whose wake reads, the ring the mouth samples and the average
+    loading and ratio, or why none; the charts ([`wake_charts`]); each settled point's table
+    ([`wake_points_table`]) and each sweep's ratio; the wake against the base; and what the wake
+    cannot tell, said in full where `cautions_at` is None, else a link to the section that says it,
+    (its id, its heading's anchor). A dry run, a baseline, a pushing propeller, a probe lifted out
+    and an experiment without the wake's pressure get what they have. The base named as `labels`,
+    the report's, name it ([`base_name_words`])."""
+    wake = outcome.get("wake")
+    if wake is None:
+        return ""
+    state = wake["state"]
+    parts = ["### The wake's loading" if wake["loading"] else "### The wake"]
+    if state == "dry":
+        parts.append("Not drawn: a dry run turns nothing, so the wake is still air's.")
+        return "\n\n".join(parts)
+    if state == "none":
+        parts.append(none_words(wake))
+        return "\n\n".join(parts)
+    baseline = experiment.kind == "baseline"
+    lifted = state == "zero" and not baseline
+    comparison = outcome.get("comparison") or {}
+    compared = bool(comparison.get("compared")) and base_experiment is not None
+    if lifted:
+        # The banner at the top of the section says why; here the chart that shows it, flat.
+        parts.append("The probe was lifted out of the wake, as the banner at the top of this experiment's section says: "
+                     "its wake reads zero throughout, so there is no local loading to read, and its wake against speed "
+                     "alone is drawn.")
+        parts += wake_charts(experiment, wake, base_experiment, compared, charts, labels)[:1]
+        return "\n\n".join(parts)
+    parts.append(correction_words(experiment, wake["points"]))
+    if baseline:
+        if state == "zero":
+            parts.append(f"A baseline's wake is the motor's own, no propeller turning: it reads zero throughout, within "
+                         f"±{air.WAKE_ZERO_PA:g} Pa of its zero line at every dwell, as it should -- the probe in place "
+                         "and the probe lifted out read alike.")
+        else:
+            parts.append("A baseline's wake is the motor's own, no propeller turning: the background a propeller's wake "
+                         "stands on.")
+    elif state == "pushing":
+        parts.append("**The propeller pushes**, its thrust below zero at its top speed, as one turned the wrong way for "
+                     "its blades does (protocol.md, `pushing`): its slipstream leaves upward, away from the mouth, which "
+                     "sits in its inflow below the disc, so the wake here is that inflow's, no ring's loading, and no "
+                     "ratio is given.")
+    else:
+        parts.append("By momentum theory the total-pressure rise at the mouth is the **local loading** of the ring of "
+                     "the disc its air came through.")
+        parts.append(ring_words(wake) or "")
+        if wake["loading"]:
+            parts.append(ratio_words(experiment, wake))
+        else:
+            parts.append(f"No local loading: {wake['why_not']}.")
+    if wake["bounds"]:
+        parts.append(f"**{wake['bounds']} dwell(s) reached the SDP810's full scale**, ±{air.WAKE_FULL_SCALE_PA:g} Pa: "
+                     "each such wake is a bound, at least what it reads, marked ≥ in the tables"
+                     + (" and left out of the ratio's range, the run's ratio and the sweeps'" if wake["loading"] else "")
+                     + ".")
+    parts += wake_charts(experiment, wake, base_experiment, compared, charts, labels)
+    parts += wake_points_table(experiment, wake, folded=baseline or state == "pushing")
+    sweeps = wake["sweeps"]
+    if wake["loading"] and len(sweeps["sweeps"]) >= 2:
+        sweep_rows = []
+        for entry in sweeps["sweeps"]:
+            sweep_rows.append([shown(entry["sweep"]), shown(entry["points"]), shown(entry["local_loading_ratio"], 3),
+                               shown_delta(against_run_percent(entry, sweeps), 1)])
+        parts.append("**Each sweep's ratio**, its wakes summed over its average loadings summed"
+                     + (" at the targets every sweep has" if sweeps["shared"] else ", each over its own points")
+                     + ", bounds left out, and its difference from the run's.")
+        parts.append(table_markdown("Each sweep's loading ratio", ["Sweep", "Points", "Ratio", "Against the run (%)"],
+                                    sweep_rows, numeric=(0, 1, 2, 3)))
+    if not baseline and state != "pushing":
+        parts.append(wake_comparison_markdown(experiment, outcome, base_experiment))
+        if cautions_at is None:
+            parts.append(WAKE_CAUTIONS)
+        else:
+            identifier, anchor = cautions_at
+            parts.append(f"**What the wake cannot tell:** as under [{literal(identifier)}](#{anchor})'s wake.")
+    return "\n\n".join(part for part in parts if part)
+
+
+def says_wake_cautions(experiment, outcome):
+    """**Whether an experiment's wake section says what the wake cannot tell** ([`wake_markdown`]):
+    a propeller that turned, whose wake reads and does not push."""
+    wake = outcome.get("wake")
+    if wake is None or experiment.kind == "baseline" or experiment.dry_run:
+        return False
+    return wake["state"] == "reads"
+
+
+#: **The room sensors' table's header** ([`room_sensors_markdown`]): each sensor's temperature, then
+#: its humidity, each with its range and its number against the room's.
+ROOM_SENSORS_HEADER = ("Sensor", "Temperature (°C)", "Its range (°C)", "Above the room's (°C)", "Humidity (%)",
+                       "Its range (%)", "At the room's temperature (%)", "Windows")
+
+#: **Where each room sensor stands, and its accuracy** (doc/pinmap.md, "The AHT20, the BMP280 and the
+#: SHT45"), each part's typical accuracy in its datasheet -- Sensirion's SHT4x, Aosong's AHT20, Bosch's
+#: BMP280 -- the words under both room sensors' tables begin with.
+SENSORS_WHERE = ("Each reads the air where it stands: the BMP280 and the AHT20 share one module under the "
+                 "display's stand, the SHT45 stands in its slot beside the perfboard, and the electronics warm "
+                 "each differently, so the three differ and none is the room's. Each part's own accuracy adds a "
+                 "little, typically ±0.1 °C and ±1 % for the SHT45, ±0.3 °C and ±2 % for the AHT20, and ±0.5 °C "
+                 "at 25 °C for the BMP280, whose temperature is its die's, kept to compensate its pressure (their "
+                 "datasheets).")
+#: **Why the room's sensors read apart, and how to read the table**, the words after it: where each
+#: stands and its accuracy, then a relative humidity's temperature, and the offset found again.
+ROOM_SENSORS_WHY = (f"{SENSORS_WHERE} A relative humidity belongs to its own part's temperature: the same air reads "
+                    "higher where it is cooler, so the SHT45's and the AHT20's agree only once both are moved to one "
+                    "temperature, as the last humidity column has them. A reference thermometer in the room set "
+                    "against the SHT45's own gives the offset again (bring-up, \"The room's air\").")
+#: **The same words under the table of each part made the room's** ([`corrected_sensors_markdown`]):
+#: where each stands and its accuracy, then a humidity's temperature as the board moves each, and
+#: how each offset is found again.
+CORRECTED_WHY = (f"{SENSORS_WHERE} A relative humidity belongs to its own part's temperature: the board moves each "
+                 "part's to its own temperature made the room's, so the AHT20's agrees with the room's, the SHT45's, "
+                 "only where its offset brings its temperature to the room's. A reference thermometer in the room set "
+                 "against each part's own gives each offset again, three subtractions from one reading (bring-up, "
+                 "\"The room's air\").")
+
+
+def room_sensors_markdown(found):
+    """**Each room sensor beside the room's over the run** (doc/analysis.md, "The room's sensors"), at
+    the head of the room's air ([`room_sensors_summary`]): a paragraph, the table and why the sensors
+    differ ([`ROOM_SENSORS_WHY`]). The table: the room's temperature and humidity the experiments
+    take, the SHT45's own, the BMP280's own temperature and the AHT20's, each the mean and the range
+    of its windows' means, how far each temperature stands above the room's, each humidity moved to
+    the room's temperature, and the windows with a reading; the words name the offset in use and
+    every row of dashes. "" for a folder whose points.csv has no part's own columns, a firmware's
+    before 0.4, or no window. **A folder with each part made the room's**, from firmware 0.5 on, has
+    their table instead ([`corrected_sensors_markdown`]); one without is read as before."""
+    if not found["recorded"] or not found["windows"]:
+        return ""
+    if found.get("corrected") is not None:
+        return corrected_sensors_markdown(found["corrected"])
+    offset_c = found["offset_c"]
+    # The humidity moved only where an offset moved the temperature: with none, the two are the same.
+    if offset_c == 0:
+        offset_words = ("0 °C, none set (`calibration.room_temperature_offset_c` in config.json), so the room's is the "
+                        "SHT45's own")
+    else:
+        offset_words = (f"{offset_c:g} °C (`calibration.room_temperature_offset_c` in config.json), its humidity "
+                        "moved to that temperature")
+    names = {"room": "Room (the SHT45's + offset)", "SHT45": "SHT45, its own", "BMP280": "BMP280, its own",
+             "AHT20": "AHT20"}
+    rows = []
+    silent = []
+    room_silent = False
+    for sensor in found["sensors"]:
+        temperature = sensor["temperature"]
+        humidity = sensor["humidity"]
+        # A part that gave nothing is named, each giving a temperature with every reading; the room's,
+        # the SHT45's made the room's, is said on its own below.
+        if temperature is None and sensor["sensor"] == "room":
+            room_silent = True
+        elif temperature is None:
+            silent.append(f"the {sensor['sensor']}")
+        row = [names.get(sensor["sensor"], sensor["sensor"])]
+        # A dash where the sensor gave nothing, and for the BMP280's humidity, which it does not
+        # measure; the range as the facts give one ([`span_words`]), with no unit, which the column
+        # names; the number against the room's after each quantity's.
+        for values, against, places in ((temperature, sensor["above_room_c"], 2),
+                                        (humidity, sensor["humidity_at_room_percent"], 2)):
+            if values is None:
+                row += [shown(None), shown(None)]
+            else:
+                row += [shown(values["mean"], places), span_words(values["low"], values["high"], places, "").strip()]
+            row.append(shown_delta(against, places) if against is not None else shown(None))
+        row.append(str(temperature["windows"]) if temperature is not None else "0")
+        rows.append(row)
+    words = ("Each room sensor's own reading over the run beside the room's, which the experiments take: the SHT45's "
+             f"plus the offset in use, {offset_words}. Each value is the mean, and the range, of its windows' means "
+             "in points.csv, the parts' before any offset; above the room's, the mean over the windows that have both "
+             "of the sensor's temperature less the room's; at the room's temperature, the mean over the same windows "
+             "of the part's humidity moved to the room's temperature, its vapour pressure kept, as the board moves the "
+             "SHT45's.")
+    # Every row of dashes said, the room's with the rest: a run without the SHT45 has the room's from
+    # elsewhere, which the window table's last column names.
+    dashed = len(silent) + (1 if room_silent else 0)
+    rows_words = "its row is" if dashed == 1 else "their rows are"
+    if silent and room_silent:
+        words += f" No reading at all from {joined_words(silent)}, and so none for the room's: {rows_words} dashes."
+    elif silent:
+        words += f" No reading at all from {joined_words(silent)}: {rows_words} dashes."
+    elif room_silent:
+        words += f" No room's temperature in any window: {rows_words} dashes."
+    if room_silent:
+        words += (" The air's density took config.json's temperature in its place, or an assumed one, and "
+                  f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity, as the window table's last column says.")
+    table = table_markdown("The room's sensors", list(ROOM_SENSORS_HEADER), rows, numeric=(1, 3, 4, 6, 7))
+    return "\n\n".join([words, table, ROOM_SENSORS_WHY])
+
+
+#: **The table of each part made the room's** ([`corrected_sensors_markdown`]): its own temperature,
+#: the offset config.json names, the two summed by the board and its range, that less the room's,
+#: then its humidity made the room's and that less the room's, and the windows with it.
+CORRECTED_HEADER = ("Sensor", "Its own (°C)", "Its offset (°C)", "Made the room's (°C)", "Its range (°C)",
+                    "Above the room's (°C)", "Humidity made the room's (%)", "Above the room's (%)", "Windows")
+
+
+def corrected_sensors_markdown(corrected):
+    """**Each room sensor made the room's by the board, beside the room's** (doc/analysis.md, "The
+    room's sensors"), for a folder from firmware 0.5 on ([`air.corrected_sensors`]): a paragraph, the
+    table and why the sensors differ ([`CORRECTED_WHY`]). Each number is a mean of points.csv's own
+    columns, as the board wrote them, beside the offset config.json names, "none set" for one it does
+    not: nothing is added here. The room's row says which part gave its temperature, window by
+    window, and how many; a part that gave nothing is named, its row dashes."""
+    windows = corrected["windows"]
+    room = corrected["room"]
+    room_from = corrected["room_from"]
+    rows = []
+    # The room's row first: its temperature and humidity, the experiments' own, with no offset or
+    # difference of its own.
+    room_row = ["Room, as the experiments take it", shown(None), shown(None)]
+    temperature = room["temperature"]
+    if temperature is None:
+        room_row += [shown(None), shown(None)]
+    else:
+        room_row += [shown(temperature["mean"], 2), span_words(temperature["low"], temperature["high"], 2, "").strip()]
+    room_row.append(shown(None))
+    room_row.append(shown(room["humidity"]["mean"], 2) if room["humidity"] is not None else shown(None))
+    room_row.append(shown(None))
+    room_row.append(str(room["temperature"]["windows"]) if room["temperature"] is not None else "0")
+    rows.append(room_row)
+    silent = []
+    for sensor in corrected["sensors"]:
+        made = sensor["room_temperature"]
+        if made is None:
+            silent.append(f"the {sensor['sensor']}")
+        offset = sensor["offset_c"]
+        row = [sensor["sensor"], shown(sensor["own_c"], 2), "none set" if offset is None else f"{offset:g}"]
+        if made is None:
+            row += [shown(None), shown(None)]
+        else:
+            row += [shown(made["mean"], 2), span_words(made["low"], made["high"], 2, "").strip()]
+        row.append(shown_delta(sensor["above_room_c"], 2) if sensor["above_room_c"] is not None else shown(None))
+        humidity = sensor["room_humidity"]
+        row.append(shown(humidity["mean"], 2) if humidity is not None else shown(None))
+        against = sensor["humidity_above_room_percent"]
+        row.append(shown_delta(against, 2) if against is not None else shown(None))
+        row.append(str(made["windows"]) if made is not None else "0")
+        rows.append(row)
+    words = ("Each room sensor's reading made the room's by the board over the run, beside the room's, which the "
+             "experiments take: its own plus the offset config.json says it used -- "
+             "`calibration.room_temperature_offset_c` the SHT45's, `calibration.bmp280_temperature_offset_c` the "
+             "BMP280's, `calibration.aht20_temperature_offset_c` the AHT20's -- each the mean, and the range, of its "
+             "windows' means in points.csv, as the board wrote them: nothing is added here. Above the room's, the "
+             "part's made the room's less the room's, the mean over the windows that have both and whose room's "
+             "temperature another part gave, the BMP280 never set against itself: near 0 where its offset agrees "
+             "with the room's part's, the SHT45's while it answers, and the part's own warmth where its offset is "
+             "still 0.")
+    # Which part gave the room's temperature, by the windows' own columns, each count said only
+    # where it is not 0.
+    sources = []
+    if room_from["SHT45"]:
+        sources.append(f"the SHT45's in {room_from['SHT45']}")
+    if room_from["BMP280"]:
+        sources.append(f"the BMP280's in {room_from['BMP280']}, where the SHT45 gave nothing")
+    window_words = "window" if windows == 1 else "windows"
+    if sources:
+        if corrected["room_none"]:
+            sources.append(f"none in {corrected['room_none']}, where neither gave one")
+        words += f" Of its {windows} {window_words}, the room's temperature was {joined_words(sources)}."
+    else:
+        # No part gave the room's temperature in any window: the table's Windows column counts them.
+        words += " Neither the SHT45 nor the BMP280 gave the room's temperature in any window."
+    if silent:
+        rows_words = "its row is" if len(silent) == 1 else "their rows are"
+        words += f" No reading at all from {joined_words(silent)}: {rows_words} dashes."
+    table = table_markdown("The room's sensors", list(CORRECTED_HEADER), rows, numeric=(1, 3, 5, 6, 7, 8))
+    return "\n\n".join([words, table, CORRECTED_WHY])
+
+
+def room_air_markdown(experiment):
+    """**The room's air in each window** ([`window_air`]), a table, under the room's noise: the
+    pressure with the BMP280's offset, the temperature, the humidity and the density by CIPM-2007,
+    and the inputs replaced where one was missing; "" without a window. At its head, each room
+    sensor's own reading over the run beside the room's ([`room_sensors_markdown`]), from a folder
+    whose points.csv has them."""
+    rows = []
+    for row in experiment.rows:
+        if not row.has_window():
+            continue
+        pressure = row.derived.get("air_pressure_pa")
+        rows.append([literal(row.label, in_table=True),
+                     shown(pressure / 100.0 if isinstance(pressure, float) else None, 2),
+                     shown(row.derived.get("air_temperature_c"), 2), shown(row.derived.get("air_humidity_percent"), 2),
+                     shown(row.derived.get("density_kg_m3"), 4), row.derived.get("density_from") or ""])
+    if not rows:
+        return ""
+    # The temperature and humidity are points.csv's room columns: the SHT45's, made the room's with
+    # the offset where one is set, which the words then say, as the room sensors' table above them
+    # shows the SHT45's own apart.
+    offset_c = room_temperature_offset(experiment)
+    # From firmware 0.5 on, the windows by the part that gave the room's temperature; None before.
+    sources = room_temperature_sources(experiment)
+    if sources is not None and sources["SHT45"] == 0 and sources["BMP280"] > 0:
+        # The SHT45 silent throughout: the BMP280's reads alone, its temperature the room's.
+        means_words = ("the means of the BMP280's reads inside it, its temperature made the room's as the SHT45 was "
+                       "silent throughout")
+    elif offset_c == 0:
+        means_words = "the means of the BMP280's and the SHT45's reads inside it"
+    else:
+        means_words = (f"the means of the BMP280's reads and of the room's temperature and humidity, the SHT45's plus "
+                       f"{offset_c:g} °C, inside it")
+    windows = len(rows)
+    if sources is not None and sources["SHT45"] > 0 and sources["BMP280"] > 0:
+        means_words += f", {bmp280_windows_words(sources['BMP280'], windows)}"
+    # The temperature's stand-in: the SHT45's, and from firmware 0.5 on the BMP280's too.
+    instead = "the SHT45's" if sources is None else "the SHT45's and the BMP280's"
+    words = (f"Each window's air, {means_words}, the pressure with the "
+             "BMP280's offset from a weather station (`calibration.room_pressure_offset_pa`), and the air's density "
+             "from them by CIPM-2007 (Picard and others); an input that is missing is replaced alone, standard "
+             f"pressure for the BMP280's, config.json's temperature for {instead}, and "
+             f"{air.ASSUMED_HUMIDITY_PERCENT:g} % humidity, as the last column says.")
+    parts = ["### The room's air"]
+    sensors = room_sensors_markdown(room_sensors_summary(experiment))
+    if sensors:
+        parts.append(sensors)
+    parts += [words, table_markdown("The room's air", ["Window", "Pressure (hPa)", "Temperature (°C)", "Humidity (%)",
+                                                       "Density (kg/m³)", "From"], rows, numeric=(1, 2, 3, 4))]
+    return "\n\n".join(parts)
+
+
+def experiment_markdown(experiment, outcome, summary, base_experiment, charts, heading=None, wake_cautions_at=None,
+                        labels=None):
     """**One experiment's section**, in Markdown: its heading, its banners and its facts, its
     checks, its charts, drawn into `charts`, and its tables. `heading` is the experiment's
-    ([`experiment_headings`]); without it, the experiment's as the report's only one."""
+    ([`experiment_headings`]); without it, the experiment's as the report's only one.
+    `wake_cautions_at`, (an id, its heading's anchor), names the section that says what the wake
+    cannot tell, which this one links to; None says it here ([`wake_markdown`]). `labels`, each
+    run's name in the report's legends and tables by its id, made once over all the report's runs
+    ([`run_labels`]): the run's first under the heading, which stays the id, the anchor the
+    experiments table links by, and the run's and its base's in the section's legends and captions,
+    as the table of the runs names them. Without `labels`, none under the heading, and the run and
+    its base named as a report of the two would name them."""
     if heading is None:
         heading = experiment_headings([experiment.id])[0]
     heading_text, _, named = heading
@@ -9734,6 +14423,11 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         # The heading is the experiment's place in the report: its id, which could not be the
         # heading, comes under it.
         parts.append(literal(experiment.id))
+    if labels is not None:
+        # The run as a reader scrolling by knows it: its propeller, diameter and supply.
+        parts.append(f"**Run:** {literal(labels[experiment.id])}, as the legends and tables name it.")
+    else:
+        labels = run_labels([experiment] + ([base_experiment] if base_experiment is not None else []))
     # The banners, each a quote that begins with its word in bold.
     if experiment.dry_run:
         marks = "; ".join(literal(mark) for mark in experiment.dry_run_marks)
@@ -9743,13 +14437,27 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     if room["changed"]:
         parts.append(f"> **The room changed:** between the silence and the silence after, {change_words(room)}. Its "
                      "floor, their energy mean, held at neither end: equipment started or stopped nearby?")
+    # With no zero at the top's turn, a sweep whose zeros either side drifted apart.
+    turn_zero = outcome.get("turn_zero") or {"top_turn_zero": top_turn_zero(experiment.config), "spread": []}
+    if turn_zero["spread"]:
+        parts.append(f"> **No zero at the turn:** {turn_drift_words(turn_zero['spread'])}. With no zero at the top's "
+                     "turn that drift is spread over the whole sweep: the last zero before the down leg is the zero "
+                     "before the up leg, and the zero line runs straight from one zero to the other under both legs. "
+                     "A zero at the turn (`top_turn_zero` `yes`) would show in which leg it came.")
+    # A propeller's probe lifted out of the wake, said with the other banners, not only in the wake's
+    # own section further down.
+    lifted = lifted_out_banner(experiment, outcome.get("wake"))
+    if lifted:
+        parts.append(lifted)
     sweep = experiment.config.get("sweep") if isinstance(experiment.config.get("sweep"), dict) else {}
     dwell = f"{sweep.get('dwell_s')} s" if sweep.get("dwell_s") is not None else None
-    # Each fact config.json or the folder gives, literal.
+    # Each fact config.json or the folder gives, literal; the zero at the turn in the analyzer's words.
     facts = [("Kind", literal(experiment.kind)), ("Name", literal(experiment.name)),
-             ("Propeller", literal(experiment.propeller)), ("State", literal(experiment.state)),
+             ("Propeller", literal(experiment.propeller)), ("Diameter", diameter_words(experiment)),
+             ("State", literal(experiment.state)),
              ("Firmware", literal(experiment.firmware)), ("Started", literal(experiment.config.get("started"))),
              ("Sweeps", literal(sweep.get("sweeps"))), ("Dwell", literal(dwell)),
+             ("Zero at the top's turn", turn_zero_fact(turn_zero["top_turn_zero"])),
              ("Description", literal(experiment.config.get("description"))), ("Where", literal(experiment.where))]
     sensors = []
     calibrated = experiment.parameter("counts_per_gram")
@@ -9768,10 +14476,21 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     # The head's numbers, the supply and the limits at the experiment's voltage, from config.json alone.
     head = head_numbers(experiment)
     facts.append(("Supply", supply_words(head)))
-    facts.append(("Limits at the experiment's voltage", limits_words(head)))
+    declared = json_number(member_object(experiment.config, "propeller").get("mass_g"))
+    facts.append(("Limits at the experiment's voltage", limits_words(head, experiment.kind == "baseline", declared)))
+    # The watch's floor on thrust and the vibration's watch and ceiling, as the run had them, and
+    # its stops in words, a reason the analyzer does not know as the board wrote it.
+    facts.append(("Thrust's floor", vibration.thrust_floor_words(experiment.parameters, experiment.kind)))
+    facts.append(("Vibration's watch and ceiling", vibration.settings_words(vibration.settings(experiment.config))))
+    facts.append(("Stops", vibration.stops_words(experiment.config, literal)))
+    # The room's temperature, said when the board added an offset to the SHT45's.
+    facts.append(("Room's temperature", room_temperature_words(experiment)))
     # The room's noise: the floor from points.csv's silences, the listen from config.json's
     # room_noise; with neither, nothing is said of the room.
     facts.append(("Room's floor", floor_words(room)))
+    # The air across the run: its density, and the pressure, temperature and humidity it came from.
+    facts.append(("Air", air_words(air_summary(experiment), room_temperature_offset(experiment),
+                                   room_temperature_sources(experiment), typed_temperature_from(experiment))))
     listened = listen_before_start(experiment)
     if listened is not None:
         facts.append(("Listen before Start", listen_words(listened)))
@@ -9779,6 +14498,10 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     if fit is not None:
         # Its words name the kv the baseline ran with, as config.json gives its source: literal.
         facts.append(("kv measured", literal(kv_words(fit))))
+    left_out = getattr(experiment, "base_left_out", None)
+    if left_out is not None and not experiment.base:
+        facts.append(("Base", f"none: the motor alone is not set against the propeller given with `--base`, "
+                              f"{literal(left_out)}, as it makes no thrust to compare"))
     if experiment.base:
         present = summary["base_present"]
         # The option in a code span, as the footer's are: a typographer would make its `--` a dash.
@@ -9788,7 +14511,15 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
             source = literal(source)
         facts.append(("Base", f"{literal(experiment.base)} (from {source}; "
                               + ("drawn in grey)" if present else "not among the inputs: not drawn)")))
+    # The operator's notes, as typed: each escape the client wrote undone.
+    notes = run_notes(experiment)
+    if notes:
+        facts.append(("Notes", "; ".join(literal(note) for note in notes)))
     parts.append(facts_markdown(facts))
+    # The run in one line: its dwells settled, the ones that did not and why, its top and what
+    # ended its climb (doc/analysis.md, "Every run against one base").
+    if any(row.kind == "dwell" for row in experiment.rows):
+        parts.append(run_summary_words(experiment, run_summary(experiment)))
 
     # The board's numbers.
     verdict = outcome.get("verdict")
@@ -9839,24 +14570,27 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
                      + (f" in {boots} runs, split where its clock went back at a boot" if boots > 1 else "")
                      + f", {telemetry.dropped_lines()} dropped. Microphone offsets: "
                      f"{literal(experiment.offsets_source)}.")
+    # The board's own health, after its files (tools/analyzer/health.py).
+    parts.append(health.markdown(experiment.id, outcome.get("health"), charts, health_writers()))
 
-    # The charts.
-    drawn = experiment_charts(experiment, base_experiment, charts)
+    # The charts, under their heading even when there are none: the sentence saying so, and the
+    # paragraphs after it, belong to them, not to the board's health above.
+    drawn = experiment_charts(experiment, base_experiment, charts, labels)
+    parts.append("### Against speed")
     if drawn:
-        parts.append("### Against speed")
         for title, caption, link in drawn:
             parts.append(figure_markdown(title, caption, link))
     else:
         parts.append("No dwell with a speed: nothing to draw.")
     # The deltas against the base, under the charts that draw it in grey.
-    parts.append(deltas_markdown(experiment, base_experiment))
+    parts.append(deltas_markdown(experiment, base_experiment, labels))
     # Which is louder, at equal thrust, power and speed, the loudness against the loads, the sound
     # per frequency and every point's spectra (analysis.md, "Comparisons and verdicts" and
     # "Acoustics"), as analyze() found them; an outcome without them, whose bands failed, among the
     # problems, draws none.
     parts.append(comparison_markdown(experiment, outcome, base_experiment))
     if "points" in outcome:
-        parts.append(loudness_markdown(experiment, outcome, base_experiment, charts))
+        parts.append(loudness_markdown(experiment, outcome, base_experiment, charts, labels))
         parts.append(sound_per_frequency_markdown(experiment, outcome, charts))
         parts.append(spectra_per_point_markdown(experiment, outcome, base_experiment, charts))
     # The acoustics, as analyze() found them; an outcome made without them, or one whose acoustics
@@ -9865,6 +14599,11 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(loudest_point_markdown(experiment, outcome["loudest_point"], charts))
     if "noise_map" in outcome:
         parts.append(noise_map_markdown(experiment, outcome["noise_map"], charts))
+    # The wake's loading, thrust's other face, after the acoustics, so that the deltas and the
+    # headlines that sum them up stay together; before the dwells' table, which gives each dwell's.
+    parts.append(wake_markdown(experiment, outcome, base_experiment, charts, wake_cautions_at, labels))
+    # The vibration, the stand's safety view, after the wake and before the dwells' table.
+    parts.append(vibration_markdown(experiment, base_experiment, charts, labels))
 
     # The dwells' table: the analyzer's values.
     positions = [position for position in POSITIONS
@@ -9873,23 +14612,44 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     header = ["Point", speed_header, "Thrust (g)", "Power (W)", "Less idle (W)", "Current (A)", "Supply (V)",
               "g/W less idle"]
     header += [f"{position} dB(A)" for position in positions]
-    header += ["ESC (°C)", "Flags", "Check"]
+    # The wake's column only where the wake was read and something turned ([`wake_outcome`]).
+    with_wake = (outcome.get("wake") or {}).get("state") not in (None, "none", "dry")
+    header += (["Wake (Pa)"] if with_wake else []) + ["ESC (°C)", "Flags", "Check"]
     disagreeing = {}
     for entry in disagreements:
         disagreeing.setdefault(entry["row"], []).append(entry["quantity"])
     rows = []
+    uncertain = False
     for row in experiment.rows:
         if row.kind == "zero_before" or row.kind == "zero_turn" or row.kind == "zero_after":
             continue
+        # A dwell whose zero moved by more than 0.1 g between the zeros either side: its thrust with
+        # the range they allow, and its g/W moved with it, to the decimals that is worth
+        # ([`dwell_zero_range`]); a baseline's g/W, its thrust the cell's noise, as it is.
+        found = dwell_zero_range(row) if row.kind == "dwell" else None
+        uncertain = uncertain or found is not None
+        thrust = chart_value(row, "thrust_g", experiment)
+        grams = row.derived.get("grams_per_watt")
+        grams = grams if isinstance(grams, float) else None
+        thrust_cell = shown(thrust, 3)
+        grams_cell = shown(grams, 3)
+        if found is not None and thrust is not None:
+            thrust_cell = ranged_cell(thrust, found[0], found[1], 3)
+            if grams is not None and thrust and experiment.kind != "baseline":
+                moved = sorted((grams * found[0] / thrust, grams * found[1] / thrust))
+                grams_cell = ranged_cell(grams, moved[0], moved[1], 3)
         # A window's name and its flags hold points.csv's words: literal.
         line = [literal(row.label, in_table=True), shown(chart_value(row, "rpm", experiment), 1),
-                shown(chart_value(row, "thrust_g", experiment), 3), shown(chart_value(row, "power_w", experiment), 3),
+                thrust_cell, shown(chart_value(row, "power_w", experiment), 3),
                 # The power less idle for a dwell alone: the caption takes it from the zero line,
                 # which runs through dwells only.
                 shown(chart_value(row, "power_less_idle_w", experiment) if row.kind == "dwell" else None, 3),
                 shown(chart_value(row, "current_a", experiment), 4),
-                shown(chart_value(row, "supply_v", experiment), 4), shown(row.derived.get("grams_per_watt"), 3)]
+                shown(chart_value(row, "supply_v", experiment), 4), grams_cell]
         line += [shown(chart_value(row, f"sound_{position}_dba", experiment), 2) for position in positions]
+        # The wake corrected, a dwell's from the zero line; a silence's has no zero line to stand on.
+        if with_wake:
+            line.append(wake_cell(chart_value(row, "wake_corrected_pa", experiment), row.derived.get("wake_bound"), 3))
         line += [shown(chart_value(row, "esc_temperature_c", experiment), 1),
                  literal(", ".join(row.flags), in_table=True), check_cell(disagreeing.get(row.number))]
         rows.append(line)
@@ -9897,9 +14657,11 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append("### The dwells and the silences")
         parts.append("The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed is points.csv's, "
                      "simulated. Thrust and the power less the ESC's idle draw from the zero line, and g/W the one over "
-                     "the other, where that power is above zero.")
+                     "the other, where that power is above zero"
+                     + ("; the wake from the zero line × 966 ÷ p, a dwell's alone." if with_wake else ".")
+                     + (" " + ZERO_RANGE_WORDS if uncertain else ""))
         parts.append(table_markdown("The dwells and the silences", header, rows,
-                                    numeric=tuple(range(1, 8 + len(positions) + 1))))
+                                    numeric=tuple(range(1, 8 + len(positions) + (2 if with_wake else 1)))))
     if room["positions"]:
         room_rows = []
         for position in POSITIONS:
@@ -9926,6 +14688,7 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(table_markdown("The room", ["Microphone", "The silence dB(A)", "The silence after dB(A)",
                                                  "Change (dB)", "Floor dB(A)", "Changed"], room_rows,
                                     numeric=(1, 2, 3, 4)))
+    parts.append(room_air_markdown(experiment))
     zero_rows = []
     counts_per_gram = experiment.parameter("counts_per_gram")
     for row in experiment.rows:
@@ -9943,7 +14706,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
                      + ", the armed ESC's idle current and the wake's pressure at rest.")
         zero_header = ["Zero", "Cell mean (counts)", "Drift (g)", "Idle current (A)", "Wake (Pa)", "Flags", "Check"]
         parts.append(table_markdown("The zeros", zero_header, zero_rows, numeric=(1, 2, 3, 4)))
-    # Events worth reading: stops, warnings, notes, boots and the run's own events. config.json's
+    # Events worth reading: stops, warnings, notes, boots, the run's own events and the setup
+    # check's warnings and refusals at Start, replies to the client that started it. config.json's
     # clock dates the first boot only: a later boot's times are its own uptime.
     shown_kinds = ("stop", "warning", "note", "boot")
     event_rows = []
@@ -9954,7 +14718,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         if kind == "boot":
             boot += 1
         event_kind = re.search(r"\bkind=(\S+)", text)
-        if kind in shown_kinds or (kind == "event" and event_kind and event_kind.group(1) not in ("point",)):
+        if kind in shown_kinds or (kind == "event" and event_kind and event_kind.group(1) not in ("point",)) \
+                or check_warning(event):
             time_us = number(event.get("time_us"))
             if boot == 1:
                 moment = wall_time(experiment.config, time_us)
@@ -9967,6 +14732,41 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
         parts.append(table_markdown("Events", ["Time", "Kind", "Client", "Text"], event_rows))
     # A part with nothing to say, a report's or the deltas' without one, is left out.
     return "\n\n".join(part for part in parts if part)
+
+
+def diameter_words(experiment):
+    """**The propeller's diameter as the facts give it**, config.json's, which the wake's average
+    loading, its ratio and r/R rest on ([`propeller_diameter`]); None for a baseline or without one."""
+    if experiment.kind == "baseline":
+        return None
+    diameter = propeller_diameter(experiment)
+    if diameter is None:
+        return None
+    return f"{diameter:g} mm (config.json's `propeller.diameter_mm`; the wake's average loading, ratio and r/R rest on it)"
+
+
+def turn_zero_fact(option):
+    """**The report's fact for the zero at the top's turn** ([`top_turn_zero`]): the setup's choice,
+    as config.json keeps it, not what the motor did -- a run ended in its silence, or a dry run,
+    never turned at a top."""
+    if option is True:
+        return "yes: each sweep set to stop for a zero between its legs"
+    if option is False:
+        return "no: each sweep set to run from its top straight into its down leg, zeroed only before and after"
+    return "unknown: config.json's sweep.top_turn_zero is neither yes nor no"
+
+
+def turn_drift_words(spread):
+    """**The sweeps whose zeros either side drifted apart**, with no zero at the turn
+    ([`turn_zero_outcome`]): "the zeros either side are more than 0.1 g apart: sweep 1 by 1.680 g,
+    sweep 2, attempt 2 by 0.150 g"."""
+    parts = []
+    for sweep in spread:
+        where = f"sweep {sweep['sweep']}"
+        if sweep["attempt"] is not None and sweep["attempt"] > 1:
+            where += f", attempt {sweep['attempt']}"
+        parts.append(f"{where} by {sweep['apart_g']:.3f} g")
+    return f"the zeros either side are more than {ZERO_DRIFT_G:g} g apart: {', '.join(parts)}"
 
 
 def zero_rule_words(chosen):
@@ -10033,23 +14833,335 @@ def results_markdown(results):
     return "\n\n".join(parts)
 
 
+#: **A verdict of bring-up's in the report's table**: ✓ as expected, ✗ not, a dash for a number listed
+#: and not judged.
+VERDICT_MARKS = {bringup.AS_EXPECTED: "✓", bringup.NOT_AS_EXPECTED: "✗", bringup.NOT_JUDGED: "–"}
+#: **The words bringup.csv's `position_or_axis` may hold of its own**: any other text is a file's
+#: name, an input's, shown literally.
+BRINGUP_PLACES = set(POSITIONS) | set(bringup.AXES) | {"", "x, y, z", "counter", "header", "the three"}
+#: **The places a record's comb row names**, its microphones separated by commas.
+BRINGUP_PLACE_LIST = re.compile(r"(top|plane|bottom)(, (top|plane|bottom))*")
+#: **Each file's spectrum is folded** inside <details> past this many charts, as bring-up records forty
+#: files and more.
+LOOSE_CHARTS_SHOWN_MOST = 4
+
+
+def measured_cell(entry, in_table=True):
+    """**bringup.csv's measured value in the report**: a number to its row's decimals and its unit, a
+    text as it is, literal, its `|` escaped in a table, a dash for none."""
+    value = entry["measured"]
+    if value is None:
+        return "–"
+    if isinstance(value, str):
+        return literal(value, in_table=in_table)
+    unit = entry["unit"]
+    if entry["places"] is not None:
+        shown_value = f"{value:,.{entry['places']}f}"
+        # A value that rounds to nothing is 0, never -0.000.
+        if shown_value.startswith("-") and float(shown_value.replace(",", "")) == 0.0:
+            shown_value = shown_value[1:]
+    else:
+        shown_value = format_number(value)
+    if value == 1 and unit in ("lines", "samples", "taps"):
+        unit = unit[:-1]
+    return f"{shown_value} {unit}" if unit else shown_value
+
+
+def place_cell(text, in_table=True):
+    """**bringup.csv's position or axis in the report**: its own words as they are, a file's name
+    literal, its `|` escaped in a table."""
+    if text in BRINGUP_PLACES or text.startswith("top less ") or BRINGUP_PLACE_LIST.fullmatch(text):
+        return text
+    return literal(text, in_table=in_table)
+
+
+def bringup_checks_markdown(found, settings):
+    """**Bring-up's checks** (doc/bringup.md), in Markdown: what the table holds, the table, a row a
+    check -- its records, what was measured, what bring-up expects, ✓, ✗ or a dash, and the command
+    that sets what bring-up leaves in config.json -- and the commands to type, once each."""
+    rows = []
+    commands = []
+    failed = []
+    for entry in found["rows"]:
+        words = bringup.CHECK_WORDS.get(entry["check"], entry["check"])
+        if entry["check"].startswith("room_"):
+            words = f"record {settings.room_test}: {words}"
+        expected = entry["expected"]
+        if entry["note"]:
+            expected += f" ({entry['note']})"
+        to_set = literal(entry["to_set"], in_table=True) if entry["to_set"] else ""
+        records = entry["record_ids"].replace(";", ", ")
+        place = place_cell(entry["position_or_axis"])
+        rows.append([words, records, place, measured_cell(entry), expected, VERDICT_MARKS[entry["verdict"]], to_set])
+        if entry["to_set"] and entry["to_set"] not in commands:
+            commands.append(entry["to_set"])
+        if entry["verdict"] == bringup.NOT_AS_EXPECTED:
+            # Outside a table, a file's name literal as a list item has it, its | as it is.
+            listed = place_cell(entry["position_or_axis"], in_table=False)
+            where = ", ".join(part for part in (f"record {records}" if records else "", listed) if part)
+            failed.append(f"- {where}: {words}, {measured_cell(entry, in_table=False)} where bring-up expects "
+                          f"{expected}.")
+    counted = {verdict: sum(1 for entry in found["rows"] if entry["verdict"] == verdict) for verdict in VERDICT_MARKS}
+    parts = ["### Bring-up's checks",
+             f"The loose recordings by their record ids ({', '.join(str(identifier) for identifier in found['groups'])}"
+             f"{'' if found['groups'] else 'none'}), each check of doc/bringup.md that reads them: what was measured, "
+             f"what bring-up expects, and ✓ as expected, ✗ not, a dash for a number listed and not judged: "
+             f"{counted[bringup.AS_EXPECTED]} ✓, {counted[bringup.NOT_AS_EXPECTED]} ✗ and "
+             f"{counted[bringup.NOT_JUDGED]} not judged. bringup.csv holds the same rows."]
+    if found["repeated"]:
+        parts.append("A file of the same name came twice, and only the first is read by these checks: "
+                     + ", ".join(literal(name) for name in found["repeated"]) + ".")
+    if failed:
+        parts.append("**Not as expected:**")
+        parts.append("\n".join(failed))
+    if commands:
+        parts.append("**What to set**, on the console or as the device page's config.json panel sets a member, each "
+                     "as bring-up leaves it, in the board's sign: the board takes a microphone's offset off its "
+                     "levels. A `set` keeps its parameter after `save`.")
+        parts.append("\n".join(f"- {literal(command)}" for command in commands))
+    parts.append(table_markdown("Bring-up's checks", ["Check", "Records", "Position or axis", "Measured", "Expected",
+                                                      "✓ or ✗", "What to set"], rows, numeric=(3,)))
+    return "\n\n".join(parts)
+
+
+def pole_count_markdown(found, groups, charts):
+    """**The pole count** (doc/bringup.md), in Markdown: how the line is found, a row per record, the
+    verdict ([`bringup.pole_count_verdict`]) and its chart ([`pole_count_chart`])."""
+    verdict, words, to_set = bringup.pole_count_verdict(found)
+    parts = ["### The pole count"]
+    if not found["asked"]:
+        parts.append(f"{VERDICT_MARKS[verdict]} Records {bringup.ids_words(found['present'])}, the pole count's, with "
+                     f"no electrical RPM: {words}.")
+        return "\n\n".join(parts)
+    parts.append(f"From the records given with `--electrical-rpm`, each with the electrical RPM noted from the telemetry: "
+                 f"the line f is the strongest of the fine spectra (Welch's method, 32,768-sample Hann windows, 1.46 Hz, "
+                 f"each peak read between its bins) whose frequency scales from record to record as the electrical RPM "
+                 f"does, within {bringup.POLE_AGREEMENT * 100:.0f} %, none of the motor's own electrical tones, whole "
+                 f"multiples of the electrical RPM ÷ 60, which scale too; pole pairs = {found['blades']} blades × "
+                 f"electrical RPM ÷ (60 f). Expect the same whole number at every throttle within 1 %, most likely 7, "
+                 f"and no other line that moves with the throttle, within "
+                 f"{bringup.POLE_ORDER_MARGIN_DB:.0f} dB of it, giving another: the shaft's once-a-turn tone gives "
+                 f"the blades times the count. A loose recording cannot show the thrust's sign, which bring-up reads on "
+                 f"the telemetry.")
+    rows = []
+    for entry in found["records"]:
+        rows.append([str(entry["record_id"]), f"{entry['electrical_rpm']:,.0f}", shown(entry["frequency_hz"], 3),
+                     shown(entry["level_db"], 1), entry["position"] or "–", shown(entry["pole_pairs"], 3),
+                     "yes" if entry["scales"] else "no"])
+    if rows:
+        parts.append(table_markdown("The pole count", ["Record", "Electrical RPM", "Line (Hz)", "Level (dB SPL)",
+                                                       "Microphone", "Pole pairs", "Scales with the others"], rows,
+                                    numeric=(1, 2, 3, 5)))
+    if found["missing"]:
+        parts.append("No microphone's file among the inputs for record(s) "
+                     + ", ".join(str(identifier) for identifier in found["missing"]) + ".")
+    if found["silent"]:
+        parts.append("No line in the files of record(s) " + ", ".join(str(identifier) for identifier in found["silent"])
+                     + ".")
+    if to_set:
+        parts.append(f"✓ The recordings agree: {found['mean']:.3f} pole pairs, within {found['spread'] * 100:.2f} % of "
+                     f"one another: {literal(to_set)}, then `save`; {words}.")
+    else:
+        parts.append(f"{VERDICT_MARKS[verdict]} Nothing to set: {words}.")
+    if any(entry["frequency_hz"] is not None for entry in found["records"]):
+        link = charts.add(None, "pole_count", pole_count_chart(found, groups, charts.format))
+        parts.append(figure_markdown("The pole count", "Each record's fine spectrum at the microphone its line was "
+                                     "found at, from 20 Hz to 2 kHz, the line dashed.", link))
+    return "\n\n".join(parts)
+
+
+def swap_test_markdown(tests, charts):
+    """**The swap tests** (doc/bringup.md), in Markdown: how the offsets come, a row per swap and its
+    chart ([`swap_test_chart`]); the commands are in Bring-up's checks, one a microphone."""
+    parts = ["### The swap test",
+             f"The silence, then the pink noise before and after top and plane are swapped, then before and after top "
+             f"and bottom are swapped, each place keeping its bus: in each one-third-octave band from 100 Hz to 10 kHz "
+             f"where all four levels stand {bringup.SWAP_ABOVE_SILENCE_DB:.0f} dB or more above the silence's, the "
+             "modules' difference is half the change in the two places' level difference, −(D before − D after) ÷ 2, "
+             "and the field's (D before + D after) ÷ 2, D the top's level less the other place's; each the mean over "
+             "those bands. The offset is the modules' difference, the top's module 0 dB: the board takes it off that "
+             f"microphone's levels. Bring-up accepts ±{bringup.OFFSET_REACH_DB:.0f} dB, and a repeat within "
+             f"{bringup.SWAP_REPEAT_DB:.1f} dB; an offset beyond it is not set, and repeats are set to their mean."]
+    for test in tests:
+        rows = []
+        for pair in test["pairs"]:
+            used = len(pair["bands"])
+            if pair["module_db"] is None:
+                mark = literal(pair["why"] or "", in_table=True)
+            else:
+                mark = VERDICT_MARKS[bringup.judged(abs(pair["module_db"]) <= bringup.OFFSET_REACH_DB)]
+            rows.append([pair["other"], ", ".join(str(identifier) for identifier in pair["records"]),
+                         f"{used} of {len(pair['per_band'])}", shown(pair["module_db"], 2), shown(pair["field_db"], 2),
+                         mark])
+        parts.append(table_markdown("The swap test", ["Place", "Records", "Bands taken", "Offset (dB)",
+                                                      "The field, top less it (dB)", "Within ±3 dB"], rows,
+                                    numeric=(3, 4)))
+        if any(pair["module_db"] is not None for pair in test["pairs"]):
+            identifiers = ", ".join(str(identifier) for identifier in test["records"])
+            link = charts.add(None, "swap_test", swap_test_chart(test, charts.format))
+            parts.append(figure_markdown(f"The swap test of records {identifiers}",
+                                         "Each band's modules' difference, the other place's module less the top's; a "
+                                         "band left out open, the mean dashed, ±3 dB shaded.", link))
+    return "\n\n".join(parts)
+
+
+def tap_test_markdown(found, groups, settings, charts):
+    """**The tap test** (doc/bringup.md), in Markdown: a row per record, its modes in its own axis and
+    in the sound, its damping, the holder's sway, the stiffness, and a chart per record ([`tap_chart`])."""
+    parts = ["### The tap test",
+             f"Each tap a sample further from the file's median than {bringup.TAP_THRESHOLD:g} times the median "
+             f"absolute deviation of its quietest {bringup.TAP_QUIET_BLOCK_S:g} s, at least {bringup.TAP_GAP_S:g} s "
+             f"after the last and twice as far as any sample of the {bringup.TAP_RISE_S * 1000:.0f} ms that end "
+             f"{bringup.TAP_RISE_GUARD_S * 1000:.0f} ms before it: in the vibration "
+             f"file's own axis of the record, z for {settings.tap_test[0]}, y for {settings.tap_test[1]} and x for "
+             f"{settings.tap_test[2]}, and in each microphone's file. After each tap, {bringup.TAP_WINDOW_S:g} s "
+             f"zero-padded, the taps' powers averaged; the three strongest modes, each standing "
+             f"{bringup.TAP_ABOVE_FLOOR_DB:g} dB above the median "
+             f"within an octave either side and {bringup.TAP_ABOVE_BEFORE_DB:g} dB above the stretches before the taps, "
+             f"where a steady line of the bench or the room stands as high. The damping ratio ζ from the ring-down of a "
+             f"band ±{bringup.TAP_BAND_SHARE * 100:.0f} % about the strongest mode, σ the slope of its envelope's "
+             f"logarithm from {bringup.TAP_FIT_FROM_DB:g} to {bringup.TAP_FIT_TO_DB:g} dB below its peak, "
+             f"ζ = σ ÷ (2π f), within 10 % up to about {bringup.TAP_DAMPING_TRUE_MOST:g}. The holder's sway, in the "
+             f"sound of the side's taps, is the strongest mode there from {bringup.ROCKING_LEAST_HZ:.0f} Hz that is none "
+             f"of the vibration files'. The cell's stiffness k = (M + {bringup.CELL_MOVING_G:g} g) × (2π f)², M the "
+             "moving mass given with `--moving-mass-g`, from the vertical mode."]
+    rows = []
+    for entry in found["records"]:
+        modes = entry["modes"].get(entry["axis"], [])
+        sound = []
+        for position, value in entry["sound"].items():
+            if value["modes"]:
+                sound.append(f"{position} " + bringup.modes_words(value["modes"]))
+        sway = f"{entry['sway'][0]:,.1f}" if entry.get("sway") else "–"
+        rows.append([str(entry["record_id"]), entry["axis"], shown(entry["taps"]),
+                     bringup.modes_words(modes) or "–", shown(entry["zeta"], 4), "; ".join(sound) or "–", sway])
+    parts.append(table_markdown("The tap test", ["Record", "Axis", "Taps", "Modes in its axis (Hz)", "ζ",
+                                                 "The sound's modes (Hz)", "The holder's sway (Hz)"], rows,
+                                numeric=(2, 4, 6)))
+    if found["stiffness_n_per_m"] is not None:
+        parts.append(f"The cell's stiffness, from the vertical mode {found['records'][0]['mode_hz']:,.1f} Hz and "
+                     f"{settings.moving_mass_g:g} g + {bringup.CELL_MOVING_G:g} g moving: "
+                     f"{found['stiffness_n_per_m']:,.0f} N/m, so {found['deflection_um_per_g']:.3f} µm per gram of "
+                     "thrust.")
+    if found["modes_hz"]:
+        command = "config set name=stand.modes_hz text=" + bringup.modes_text(found["modes_hz"])
+        modes_rows = bringup.tap_rows(found, settings)
+        if any(entry["to_set"] == command for entry in modes_rows):
+            parts.append(f"The stand's modes to set, each record's strongest in its own axis and the holder's sway: "
+                         f"{literal(command)}, and `stand.modes_date`, the day of the tap test.")
+        else:
+            parts.append(f"The stand's modes, each record's strongest in its own axis and the holder's sway, "
+                         f"{bringup.modes_text(found['modes_hz'])} Hz: not to set while a check of the tap test is not "
+                         "as expected.")
+    for entry in found["records"]:
+        record = groups.get(entry["record_id"], {}).get(bringup.VIBRATION)
+        tap = record.get("tap") if record is not None else None
+        channel = tap["channels"].get(entry["axis"]) if tap is not None else None
+        if channel is None or channel["spectrum"] is None:
+            continue
+        link = charts.add(None, f"tap_{entry['record_id']}_{entry['axis']}",
+                          tap_chart(entry["record_id"], entry["axis"], channel, charts.format))
+        parts.append(figure_markdown(f"Record {entry['record_id']}, {entry['axis']}",
+                                     "The spectrum after the taps, its modes dashed; each tap's ring-down at the "
+                                     "strongest mode and the line fitted to it, dashed.", link))
+    return "\n\n".join(parts)
+
+
+def overlays_markdown(overlays, charts):
+    """**Two recordings overlaid** (doc/bringup.md, records 34 and 35, and `--overlay`), in Markdown: a
+    chart each ([`overlay_chart`]) and each band's difference, folded."""
+    parts = ["### Recordings overlaid",
+             "Two records' spectra at each microphone both have, and each one-third-octave band's difference, the "
+             "second's less the first's, unweighted, as bands.csv gives the bands; the largest by its size in the "
+             "second's colour. Records 34 and 35, the display's jumpers off and on, always, and any pair given with "
+             "`--overlay`."]
+    for found in overlays:
+        first, second = found["records"]
+        if found["missing"]:
+            parts.append(f"Records {first} and {second}: record(s) "
+                         + ", ".join(str(identifier) for identifier in found["missing"]) + " not among the inputs.")
+        if not found["positions"]:
+            continue
+        link = charts.add(None, f"overlay_{first}_{second}", overlay_chart(found, charts.format))
+        largest = "; ".join(f"{entry['position']} {entry['largest'][1]:+.1f} dB at "
+                            f"{entry['largest'][0] if entry['largest'][0] == 'above 18 kHz' else entry['largest'][0] + ' Hz'}"
+                            for entry in found["positions"] if entry["largest"] is not None)
+        parts.append(figure_markdown(f"Records {first} and {second}", f"The largest difference: {largest}.", link))
+        rows = []
+        for band, nominal in enumerate(THIRD_OCTAVE_NOMINAL):
+            cells = [nominal]
+            for entry in found["positions"]:
+                cells.append(shown_delta(float(entry["differences_db"][band]), 2)
+                             if math.isfinite(entry["differences_db"][band]) else "–")
+            rows.append(cells)
+        rows.append(["above 18 kHz"] + [shown_delta(entry["above_18khz_db"], 2) if entry["above_18khz_db"] is not None
+                                        else "–" for entry in found["positions"]])
+        header = ["Band (Hz)"] + [f"{entry['position']} (dB)" for entry in found["positions"]]
+        table = table_markdown(f"Records {first} and {second}", header, rows,
+                               numeric=tuple(range(1, len(header))))
+        summary = html.escape(f"Records {second} less {first}, each band: {len(rows)} rows")
+        parts.append(f"<details>\n<summary>{summary}</summary>\n\n{table}\n\n</details>")
+    return "\n\n".join(parts)
+
+
+def peaks_markdown(analysis):
+    """**The strongest peaks of each loose microphone file** (loose_peaks.csv), in Markdown, folded."""
+    rows = []
+    for record in analysis.recordings:
+        found = record.get("fine")
+        if found is None:
+            continue
+        for rank, peak in enumerate(found["peaks"], start=1):
+            # The file as the table of loose recordings names it, its folder or ZIP too: two of one name
+            # told apart.
+            rows.append([literal(record.get("file"), in_table=True), shown(record.get("record_id")), str(rank),
+                         f"{peak['frequency_hz']:,.2f}", f"{peak['level_db']:.1f}", f"{peak['above_floor_db']:.1f}"])
+    if not rows:
+        return ""
+    table = table_markdown("The strongest peaks", ["File", "Record", "Rank", "Frequency (Hz)", "Level (dB SPL)",
+                                                   "Above its floor (dB)"], rows, numeric=(1, 2, 3, 4, 5))
+    parts = ["### The strongest peaks",
+             f"Each microphone's file's {bringup.PEAKS_LISTED} strongest peaks from 20 Hz to 20 kHz in its fine "
+             "spectrum (Welch's method, 32,768-sample Hann windows, 1.46 Hz), each standing 6 dB or more above the "
+             "median of the bins within a sixth of an octave either side, and at least ten bins either side, none "
+             "within 2 % of a louder one: its frequency and level read between the bins, by a parabola through the "
+             "three bins' levels in dB."]
+    if "<details>" in table or len(rows) <= bringup.PEAKS_LISTED:
+        parts.append(table)
+    else:
+        summary = html.escape(f"The strongest peaks: {len(rows)} rows")
+        parts.append(f"<details>\n<summary>{summary}</summary>\n\n{table}\n\n</details>")
+    return "\n\n".join(parts)
+
+
 def loose_markdown(analysis, charts):
-    """**The loose recordings**, in Markdown: their levels, and each one's spectrum, drawn into
-    `charts`; nothing without one."""
+    """**The loose recordings** (doc/analysis.md, "The analyzer"; doc/bringup.md), in Markdown: their
+    levels, the vibration files, bring-up's checks, the pole count, the swap test, the tap test, the
+    recordings overlaid, the strongest peaks and each file's spectrum, drawn into `charts`; nothing
+    without one."""
     if not analysis.recordings:
         return ""
     parts = ["## Loose recordings",
              "Levels at the INMP441's nominal sensitivity, no position's offset taken off: a loose file names no "
-             "calibration."]
+             "calibration. A microphone's file begins where the board started its microphone's bus, and its first "
+             "tenths of a second hold the microphone settling, not the room: its start is left out where it has not "
+             f"settled, the blocks of {bringup.SETTLE_BLOCK_S * 1000:.0f} ms before the first two in a row whose power "
+             f"above {bringup.LEVEL_HIGHPASS_HZ:g} Hz, about their own mean, "
+             f"lies within {bringup.SETTLE_ABOVE_DB:g} dB of the median of the second half's blocks, at most half the "
+             "file, the seconds left out in the table. Its levels, spectra and bands are of the rest; its unweighted "
+             f"level and its peak are taken above {bringup.LEVEL_HIGHPASS_HZ:g} Hz, as the offset's slow return after "
+             "the start lies below it, which no band and no A-weighted level counts either."]
     rows = []
     for record in analysis.recordings:
-        rows.append([literal(record.get("file"), in_table=True), shown(record.get("seconds"), 2),
+        rows.append([literal(record.get("file"), in_table=True), shown(record.get("record_id")),
+                     shown(record.get("seconds"), 2), shown(record.get("start_left_out_s"), 2),
                      shown(record.get("rate_hz")), shown(record.get("bits")), shown(record.get("channels")),
                      shown(record.get("a_weighted_db"), 2), shown(record.get("unweighted_db"), 2),
                      shown(record.get("peak_dbfs"), 1), literal("; ".join(record.get("notes", [])), in_table=True)])
-    parts.append(table_markdown("Loose recordings", ["File", "Seconds", "Rate (Hz)", "Bits", "Channels",
-                                                     "A-weighted (dB)", "Unweighted (dB)", "Peak (dBFS)", "Notes"],
-                                rows, numeric=(1, 2, 3, 4, 5, 6, 7)))
+    parts.append(table_markdown("Loose recordings", ["File", "Record", "Seconds", "Start left out (s)", "Rate (Hz)",
+                                                     "Bits", "Channels", "A-weighted (dB)", "Unweighted (dB)",
+                                                     "Peak (dBFS)", "Notes"],
+                                rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8, 9)))
     # The vibration files on their own: each axis's mean, gravity's share, says how the sensor lies
     # (z near +1 g, x and y near 0 as mounted), and its RMS less that mean how much the stand shook.
     vibration_rows = []
@@ -10061,11 +15173,14 @@ def loose_markdown(analysis, charts):
                                    shown(record.get("vibration_z_mean_g"), 3), shown(record.get("vibration_x_mg"), 2),
                                    shown(record.get("vibration_y_mg"), 2), shown(record.get("vibration_z_mg"), 2)])
     if vibration_rows:
-        parts.append("The vibration files: each axis's mean in g, gravity's share, which says how the sensor lies, and "
-                     "its RMS less that mean in mg.")
+        parts.append("The vibration files, in the axes the board wrote them, the stand's: each axis's mean in g, "
+                     "gravity's share, which says how the sensor lies, and its RMS less that mean in mg.")
         parts.append(table_markdown("The vibration files", ["File", "Rate (Hz)", "Lost", "Mean x (g)", "Mean y (g)",
                                                             "Mean z (g)", "RMS x (mg)", "RMS y (mg)", "RMS z (mg)"],
                                     vibration_rows, numeric=(1, 2, 3, 4, 5, 6, 7, 8)))
+    # Each file's own charts drawn first, so that they keep the numbers they had before bring-up's checks
+    # were drawn, and appear last.
+    figures = []
     for record in analysis.recordings:
         # Each chart's title the file's name, a text from the input.
         if "spectrum" in record and len(record["spectrum"]["frequencies_hz"]):
@@ -10075,7 +15190,7 @@ def loose_markdown(analysis, charts):
             link = charts.add(None, "spectrum", content)
             caption = (f"Welch's method, 4,096-sample Hann windows overlapping by half: the level in each band of "
                        f"{record['rate_hz'] / 4096.0:.1f} Hz.")
-            parts.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
+            figures.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
         if record.get("vibration_spectra"):
             spectra = record["vibration_spectra"]
             names = [name for name in ("x", "y", "z") if name in spectra]
@@ -10088,8 +15203,29 @@ def loose_markdown(analysis, charts):
                 link = charts.add(None, "vibration_spectra", content)
                 caption = (f"Each axis's spectrum, 2,048-sample Hann windows; {record.get('vibration_lost', 0)} "
                            "sample(s) lost.")
-                parts.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
-    return "\n\n".join(parts)
+                figures.append(figure_markdown(record.get("name"), caption, link, title_from_input=True))
+    found = analysis.bringup
+    settings = analysis.bringup_settings or bringup.Settings()
+    if found is not None:
+        groups, _ = bringup.grouped(analysis.recordings)
+        parts.append(bringup_checks_markdown(found, settings))
+        if found["pole_count"] is not None:
+            parts.append(pole_count_markdown(found["pole_count"], groups, charts))
+        if found["swap_tests"]:
+            parts.append(swap_test_markdown(found["swap_tests"], charts))
+        if found["tap_test"] is not None:
+            parts.append(tap_test_markdown(found["tap_test"], groups, settings, charts))
+        if found["overlays"]:
+            parts.append(overlays_markdown(found["overlays"], charts))
+    parts.append(peaks_markdown(analysis))
+    if figures:
+        parts.append("### Each file's spectrum")
+        if len(figures) > LOOSE_CHARTS_SHOWN_MOST:
+            summary = html.escape(f"Each file's spectrum: {len(figures)} charts")
+            parts.append(f"<details>\n<summary>{summary}</summary>\n\n" + "\n\n".join(figures) + "\n\n</details>")
+        else:
+            parts += figures
+    return "\n\n".join(part for part in parts if part)
 
 
 def report_markdown(analysis, summaries, charts):
@@ -10110,9 +15246,18 @@ def report_markdown(analysis, summaries, charts):
     if analysis.problems:
         parts.append("## Inputs")
         parts.append(list_markdown(analysis.problems))
+    # Each run's name in every legend and table: its propeller, its diameter, its supply where the
+    # runs' differ ([`run_labels`]).
+    labels = run_labels([experiment for experiment, _ in analysis.experiments])
     if summaries:
+        # Who is who, before any check: the table of the runs.
+        parts.append(runs_markdown(analysis, labels, headings))
+        # The column "At equal thrust" only where some run has a headline there, which only a run set
+        # against a propeller, which makes thrust, can: against the motor alone there is no thrust to
+        # be equal to. A run without one, a dash.
+        at_equal_thrust = any(short_headline(outcome) != "—" for _, outcome in analysis.experiments)
         rows = []
-        for summary, (_, anchor, _), (_, outcome) in zip(summaries, headings, analysis.experiments):
+        for summary, (_, anchor, _), (experiment, outcome) in zip(summaries, headings, analysis.experiments):
             words = {"passed": "✓ trusted",
                      "failed": f"✗ {summary['disagreements']} disagree",
                      "partly checked": f"◐ partly checked, {summary['windows_worked_out']} of {summary['windows']} "
@@ -10122,19 +15267,41 @@ def report_markdown(analysis, summaries, charts):
             report_words = {"passed": "✓ agrees", "failed": "✗ disagrees", "not run": "not compared"}
             report = report_words.get(summary["results_json"], "—")
             files = "✓" if not summary["file_problems"] else f"✗ {summary['file_problems']}"
+            # A base whose supply differs by more than 10 % flagged beside it, as the board's check warns.
+            base = base_words(summary)
+            base_experiment = base_of(experiment, by_id)
+            if base_experiment is not None:
+                # The base named as the table of the runs names it, its id beside.
+                base = f"{literal(labels[base_experiment.id], in_table=True)}, {base}"
+            own, theirs, apart = base_supply_apart(experiment, base_experiment)
+            if apart:
+                base += f"; ✗ its supply {theirs:.2f} V, this run's {own:.2f} V"
             # Each experiment linked to its section by its heading's anchor.
-            rows.append([f"[{literal(summary['experiment'], in_table=True)}](#{anchor})",
-                         literal(summary["kind"], in_table=True), "**dry run**" if summary["dry_run"] else "no",
-                         literal(summary["state"], in_table=True), check, report, files, room_column(summary),
-                         base_words(summary), short_headline(outcome)])
+            row = [f"[{literal(summary['experiment'], in_table=True)}](#{anchor})",
+                   literal(labels[experiment.id], in_table=True),
+                   literal(summary["kind"], in_table=True), "**dry run**" if summary["dry_run"] else "no",
+                   literal(summary["state"], in_table=True), check, report, files, room_column(summary), base]
+            if at_equal_thrust:
+                row.append(short_headline(outcome))
+            rows.append(row)
         parts.append("## Experiments")
-        parts.append(table_markdown("Experiments", ["Experiment", "Kind", "Dry run", "State", "The board's numbers",
-                                                    "Its results.json", "Files", "The room", "Base", "At equal thrust"],
-                                    rows))
-        # Every experiment with levels drawn together, after the table that lists them.
+        header = ["Experiment", "Run", "Kind", "Dry run", "State", "The board's numbers", "Its results.json", "Files",
+                  "The room", "Base"]
+        if at_equal_thrust:
+            header.append("At equal thrust")
+        parts.append(table_markdown("Experiments", header, rows))
+        # Every experiment with levels drawn together, after the table that lists them; then every
+        # run against its base, where two or more share one.
         parts.append(together_markdown(analysis, charts))
+        parts.append(against_base_markdown(analysis, charts, labels))
+    # What the wake cannot tell, said once, in the first section that says it; each later one links
+    # to it by its experiment's heading's anchor.
+    cautions_at = None
     for (experiment, outcome), summary, heading in zip(analysis.experiments, summaries, headings):
-        parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading))
+        parts.append(experiment_markdown(experiment, outcome, summary, base_of(experiment, by_id), charts, heading,
+                                         cautions_at, labels))
+        if cautions_at is None and says_wake_cautions(experiment, outcome):
+            cautions_at = (experiment.id, heading[1])
     parts.append(loose_markdown(analysis, charts))
     zero_words = {"last": "against the last zero before each window (the engine's decision D2)",
                   "line": "against the zero line, straight between the zeros either side (`protocol.md`, Steps)",
@@ -10159,6 +15326,16 @@ def report_markdown(analysis, summaries, charts):
                  "speed and the noise across the run in 1/24-octave bands; it leaves out the 95 % intervals, the "
                  "orders and the synchronous average, the cepstrum, the targets (`--thrust`, `--power`), the Pareto "
                  "view, the backgrounds' corrections and the psychoacoustics of `doc/analysis.md`.")
+    if analysis.recordings:
+        # Said only with loose recordings, which bring-up's checks read: an experiment's report is as it was.
+        parts.append("Loose recordings: grouped by the record id of their names, each microphone's unweighted level and "
+                     "peak taken above 10 Hz and its start left out until its sound there settles, and judged as "
+                     "`doc/bringup.md` asks -- the beacons' comb, the display's lines, the "
+                     "vibration files, the pole count (`--electrical-rpm`), the swap test, the tap test and record 33 "
+                     "-- each peak's frequency read between the fine spectrum's bins; what bring-up leaves in "
+                     "config.json given as the command that sets it. It leaves out what a loose recording cannot show: "
+                     "the thrust's sign at the pole count, the cell's deviation beside records 34 and 35, a file's "
+                     "date for `stand.modes_date`, and the C-weighted level.")
     # A part with nothing to say is left out, and the file ends with its last line's newline.
     return "\n\n".join(part for part in parts if part) + "\n"
 
@@ -10373,6 +15550,53 @@ def open_in_browser(path):
         return False
 
 
+def option_reader(reader):
+    """**An option's value read by one of bring-up's readers** ([`bringup.record_ids_words`] and the
+    others), its ValueError's words said as argparse says a mistake, exit status 2."""
+
+    def read(text):
+        try:
+            return reader(text)
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(str(error)) from None
+
+    return read
+
+
+def positive_number(text):
+    """**A number above 0**, as `--moving-mass-g` takes the moving mass in grams."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number above 0")
+    return value
+
+
+def blade_count(text):
+    """**The propeller's blades**, a whole number from 1 to 8, as `--blades` takes it."""
+    if not re.fullmatch(r"[0-9]+", text.strip()) or not 1 <= int(text) <= 8:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of blades, a whole number from 1 to 8")
+    return int(text)
+
+
+def bringup_words(found):
+    """**Bring-up's checks on the terminal**: how many as expected, not and not judged, then each command to
+    type, once each, a `set` with its `save`."""
+    counted = {verdict: 0 for verdict in VERDICT_MARKS}
+    commands = []
+    for entry in found["rows"]:
+        counted[entry["verdict"]] += 1
+        if entry["to_set"] and entry["to_set"] not in commands:
+            commands.append(entry["to_set"])
+    lines = [f"bring-up's checks: {counted[bringup.AS_EXPECTED]} as expected, {counted[bringup.NOT_AS_EXPECTED]} not as "
+             f"expected, {counted[bringup.NOT_JUDGED]} not judged, in the report and bringup.csv"]
+    for command in commands:
+        lines.append(f"  to set: {command}" + (", then save" if command.startswith("set ") else ""))
+    return lines
+
+
 class Parser(argparse.ArgumentParser):
     """**argparse's parser, its mistakes ending as every run does**: argparse's usage and message,
     then the exit status in words, the last line, and status 2."""
@@ -10409,6 +15633,45 @@ def main(arguments=None):
     parser.add_argument("--open", action="store_true",
                         help="open report.html in the system's browser once it is written")
     parser.add_argument("--quiet", action="store_true", help="print nothing but errors")
+    # Bring-up's loose recordings (doc/bringup.md): which records each check reads, bring-up's ids by
+    # default, and what no file holds.
+    loose = parser.add_argument_group("bring-up's loose recordings (doc/bringup.md), each record id from 1 to 65,535")
+    loose.add_argument("--electrical-rpm", type=option_reader(bringup.electrical_rpm_words), metavar="ID=RPM,...",
+                       action="append", default=[],
+                       help="the pole count: each record's electrical RPM, noted from the telemetry, as "
+                            "21=8400,22=11200,23=14000 (default records 21,22,23, which need it)")
+    loose.add_argument("--blades", type=blade_count, default=bringup.DEFAULT_BLADES,
+                       help=f"the pole count's propeller's blades (default {bringup.DEFAULT_BLADES})")
+    loose.add_argument("--swap-test", action="append", metavar="S,A,B,C,D",
+                       type=option_reader(lambda text: bringup.record_ids_words(text, 5)),
+                       help="the swap test's records: the silence, before and after top and plane are swapped, before "
+                            "and after top and bottom are swapped (default 36,37,38,39,40); given twice, the second "
+                            "a repeat")
+    loose.add_argument("--tap-test", type=option_reader(lambda text: bringup.record_ids_words(text, 3)),
+                       metavar="TOP,ACROSS,ALONG", default=bringup.DEFAULT_TAP_TEST,
+                       help="the tap test's records: the motor's top, its side across the cell, along it "
+                            "(default 41,42,43)")
+    loose.add_argument("--moving-mass-g", type=positive_number, metavar="GRAMS",
+                       help="the motor assembly's mass on the cell, the parameter moving_mass_g as get moving_mass_g "
+                            "gives it, for the cell's stiffness from the tap test")
+    loose.add_argument("--room-test", type=option_reader(bringup.record_id_words), metavar="ID",
+                       default=bringup.DEFAULT_ROOM_TEST,
+                       help="the record of the room's level, the motor still (default 33)")
+    loose.add_argument("--listen", type=option_reader(bringup.listen_words), metavar="top=DBA,plane=DBA,bottom=DBA",
+                       action="append", default=[],
+                       help="record 33 held to the room's level: listen's levels as ok listen gave them before the "
+                            "swap test set the offsets, or after it each plus its config.json offset")
+    loose.add_argument("--vibration-test", type=option_reader(bringup.record_ranges_words), metavar="IDS",
+                       default=bringup.DEFAULT_VIBRATION_TEST,
+                       help="the vibration sensor's records, held to the still stand's 3-5 mg RMS, ids or ranges "
+                            "separated by commas (default 51-60)")
+    loose.add_argument("--display-test", type=option_reader(lambda text: bringup.record_ids_words(text, 2)),
+                       metavar="OFF,ON", default=bringup.DEFAULT_DISPLAY_TEST,
+                       help="the display's records, its jumpers off then on, overlaid and held to no display line "
+                            "(default 34,35)")
+    loose.add_argument("--overlay", action="append", metavar="A,B", default=[],
+                       type=option_reader(lambda text: bringup.record_ids_words(text, 2)),
+                       help="two records' spectra overlaid and each band's difference; again for another pair")
     options = parser.parse_args(arguments)
     # A ~ the shell left as typed, inside quotes, is the home folder ([`home_expanded`]).
     options.inputs = [home_expanded(path) for path in options.inputs]
@@ -10423,7 +15686,18 @@ def main(arguments=None):
             refusal += ": name another folder with --out"
         # argparse's own way out: the message, and exit status 2.
         parser.error(refusal)
-    analysis = analyze(options.inputs, base=options.base, zero_rule=options.zero_rule)
+    # An option given twice is merged; a record's RPM or a position's level given twice is a mistake.
+    try:
+        electrical_rpm = bringup.merged(options.electrical_rpm, "--electrical-rpm: record")
+        listen = bringup.merged(options.listen, "--listen: position")
+    except ValueError as error:
+        parser.error(str(error))
+    settings = bringup.Settings(overlays=options.overlay, display_test=options.display_test,
+                                electrical_rpm=electrical_rpm, blades=options.blades,
+                                swap_tests=options.swap_test or [bringup.DEFAULT_SWAP_TEST], tap_test=options.tap_test,
+                                moving_mass_g=options.moving_mass_g, room_test=options.room_test, listen=listen,
+                                vibration_test=options.vibration_test)
+    analysis = analyze(options.inputs, base=options.base, zero_rule=options.zero_rule, settings=settings)
     if not analysis.experiments and not analysis.recordings:
         for problem in analysis.problems:
             print(problem, file=sys.stderr)
@@ -10512,7 +15786,13 @@ def main(arguments=None):
         for record in analysis.recordings:
             level = record.get("a_weighted_db")
             shown_level = f"{level:.2f} dB(A)" if level is not None else "no level"
+            left_out = record.get("start_left_out_s")
+            if left_out:
+                shown_level += f", its first {left_out:.2f} s left out"
             print(f"{record.get('file')}: {shown_level}")
+        if analysis.bringup is not None:
+            for line in bringup_words(analysis.bringup):
+                print(line)
         for problem in analysis.problems:
             print(problem)
         # Each experiment whose base is missing, with what to do: said where a student looks, as

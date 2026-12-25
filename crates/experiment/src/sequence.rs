@@ -15,9 +15,10 @@
 //! | Arming | `arm` | the motor answers armed (`speed_cap_rpm` = top × 1.03 first) | Still; or waiting when arming fails, no inspection asked, as nothing turned |
 //! | Still | `zero` | 3 s with the speed at 0 | Zero, once the card is idle |
 //! | Zero (before, turn, after) | `zero` | its 5 s window has ended | the up leg's first Ramp; the down leg's; the next sweep's; or, after the last sweep's zero after, the ESC disarmed, the silence after |
-//! | Ramp | `ramp` | the set point has reached the target | Settle; or Coast when the range rule turns the up leg |
+//! | Ramp | `ramp` | the set point has reached the target | Settle; or the leg's end when the range rule turns the up leg |
 //! | Settle | `settle`, `save` | settled, the last dwell's files written, the card idle, the recording page drawn | Dwell; at 15 s the target sent again, the point `unsettled`, then Dwell |
-//! | Dwell | `dwell` | the window has ended and every recording is back | the next Ramp; or Coast at the leg's end or when a rule turns it; a stop when the watch fires |
+//! | Dwell | `dwell` | the window has ended and every recording is back | the next Ramp; or the leg's end, at its last point or when a rule turns it; a stop when the watch fires |
+//! | The leg's end: Slowing | `turn` | the set point has come down to the run's start | Coast, zero throttle given; straight to Coast when the set point is at the start already; with no zero at the turn (`top_turn_zero=no`), never at an up leg's end that has a down leg to run on into, which goes straight to the down leg's first Ramp |
 //! | Coast | `turn` | the speed has read 0 for 3 s | Zero (turn after the up leg, after after the down leg), once the card is idle |
 //! | Silence after | `silence` | the ESC idle 3 s, then its window ended and every recording back | done; its files, row, comparison and warning meanwhile |
 //!
@@ -30,7 +31,8 @@
 //! point as its next attempt, whose files are named for it so that none of the stopped attempt's
 //! is written over; **End** ends it, from waiting or, after a client's stop, while running, the
 //! silence after included. A sweep turned early keeps its planned top for the next sweep; a turned
-//! leg still coasts and zeros, as the zero line needs its zero. Where protocol.md is silent --
+//! leg still coasts and zeros, as the zero line needs its zero, unless the setup asks for no zero
+//! at the turn (below). Where protocol.md is silent --
 //! an arming or a speed that motor.rs refuses inside a run, End while running, the `save` phase
 //! -- each rule here is a proposal, named where it is made.
 //!
@@ -41,6 +43,18 @@
 //! held a second at rest more than 10 % from the experiment's -- the trigger's switches turned --
 //! ends the run as End does, but with no stop of its own, `event kind=ended` saying what the
 //! supply did. An experiment runs at one voltage, so nothing waits for a Retry.
+//!
+//! **No zero at the turn** (`top_turn_zero=no`, the setup's; yes by default): at the up leg's end
+//! -- its last point, or a rule's turn, the range rule's outside a dwell too -- `event kind=turn`
+//! says the up leg ended and that the motor runs on, and the down leg's first point is ramped to
+//! at once, the loop bringing its set point down from wherever it is at `ramp_down_rpm_per_s`:
+//! no slow-down to the start, no zero throttle, no coast, no zero, no spin-up. The sweep keeps its
+//! zero before and its zero after, so the down leg's rows are reckoned from the zero before the
+//! up leg, and the first zero after a range turn outside a dwell, which says so, is the zero
+//! after -- a stop in the down leg, which never reaches it, leaves that turn to its `range` event
+//! alone. A turned leg with no point to go down to still comes down to the zero after, as every
+//! sweep ends in one. Nothing else changes: Retry runs the stopped sweep again from its zero
+//! before, a dry run's simulated motor follows the same targets.
 //!
 //! **Invariants the tests hold at every step**: no window opens unless the card is idle; no card
 //! order is given while a window is open; no dwell begins before the last save is home; a slow
@@ -87,7 +101,39 @@
 //! while running, a card that fails, the supply moved in a coast or in a dry run's
 //! ramp, settle or dwell -- gives zero throttle, lets the motor coast to 0 with its
 //! frames still going, and disarms after, so that the ESC has had its zero throttle before the
-//! line goes quiet.
+//! line goes quiet. A card that fails brings the motor down to the run's start first, as a leg's
+//! end does (below); End is a client's stop, and the supply ends a run only with its motor at rest.
+//!
+//! ## A planned stop comes down under the loop first
+//!
+//! **Zero throttle from speed brakes, and the charger cannot take it.** The bench's ESC runs AM32
+//! with complementary PWM, which brakes hard at zero throttle -- 1,750 RPM to 0 in about 0.2 s --
+//! and sends the motor's energy back into the supply; a USB charger shut itself off at every
+//! `speed rpm=0` from 22,000 RPM with the motor alone, and stayed off until it was unplugged. The
+//! energy goes as the speed squared: a turn's stop from 20,000 RPM, 83 % of it, did not trip it
+//! the once it was tried, nor did stops from 10,000 RPM and below, under a quarter, ever; another
+//! charger may trip lower. So **every stop the run plans** -- each leg's end, the turn's and the
+//! zero after's, of every sweep and attempt, and the end a failed card makes; with no zero at the
+//! turn the turn is no stop, and a sweep's one is its zero after's -- first sends the run's start
+//! as the target ([`Order::Speed`]): the speed loop brings its set point down at
+//! `ramp_down_rpm_per_s`, 1,000 RPM/s by default, about 18 s from 20,000 RPM to a 2,200 start,
+//! slower than the motor slows by itself, so that the loop never has to brake. Measured on the
+//! bench with the motor alone: every ramp down of a baseline's down leg, 1,500 RPM at a time from
+//! 19,250 to 2,750 at that rate, kept the ESC's current at 74 mA or more and its throttle at 214
+//! or more, the speed following the set point and the supply below its voltage at rest; a
+//! propeller's drag only slows the motor faster. Once the set point is there, zero throttle, and
+//! the coast is counted as ever. A set point at the start or below it already, as after a leg
+//! whose last point is the start, or with the motor at rest or still spinning up from it, goes
+//! straight to the zero throttle. **Nothing is recorded meanwhile**: no window, no row, no watch;
+//! the telemetry records go on as through any ramp, and the status line's `phase` is `turn`, as
+//! for the coast.
+//!
+//! **No stop that is not planned waits for it**: a limit, the heartbeat, a client's stop (End
+//! while running among them), a rule of the watch and `trip` are motor.rs's stops, zero throttle at
+//! once, and the run waits or ends with the motor coasting. **A card's end is still driven while
+//! it comes down**, after its `event kind=ended`, so it keeps what a running step has: the
+//! heartbeat judged ([`Sequence::heartbeat_judged`]), End taken as a client's stop
+//! ([`Sequence::end`]), a limit's stop kept in the run's stops, and the phase `turn`.
 //!
 //! **The firmware calls [`Sequence::pass`] for as long as it keeps the sequence**, waiting and
 //! finished too: the last files are written, the motor disarmed and the card released in those
@@ -145,7 +191,8 @@ pub const SPEED_CAP_SHARE: f32 = 1.03;
 pub const PUSHING_SHARE: f64 = 0.01;
 
 /// **A ramp has ended** when the motor's set point is this close to the target: motor.rs clamps
-/// it to the target exactly, and half an RPM allows for a value carried through a float.
+/// it to the target exactly, and half an RPM allows for a value carried through a float. A planned
+/// stop's slow-down ends the same way, at the run's start.
 const REACHED_RPM: f32 = 0.5;
 
 /// One second, in µs.
@@ -381,6 +428,9 @@ impl WindowRun {
         if let Some(read) = &observed.room {
             sums.add_room(read);
         }
+        if let Some(read) = &observed.aht20 {
+            sums.add_aht20(read);
+        }
         // The recordings come back once, in the pass the last of them does.
         match (&observed.recordings, &self.recordings) {
             (Some(back), None) if records => {
@@ -424,6 +474,9 @@ enum Step {
     },
     /// 3. A point's dwell: its window, ordered.
     Dwell { point: Point, run: WindowRun },
+    /// **4. A leg's end, slowing**: the run's start sent as the target, the loop bringing its set
+    /// point down to it; then zero throttle and the coast to the zero that follows, `then`.
+    Slowing { then: Zero },
     /// 4. The coast to the zero that follows: its 3 s at 0 counted from `still_since_us`.
     ///
     /// [`Sequence::still_since`] moves the count's start on; `None` until the coast's first
@@ -444,12 +497,22 @@ enum Step {
     Done,
     /// **After `experiment end`, a card failure or the supply moved**: `written` once
     /// config.json, the flush and the
-    /// marker are ordered; `coasting` while a motor given zero throttle as the run ended coasts to
-    /// a stop, its disarming waiting for 3 s at 0 counted from the moment held, as a turn's are.
-    Ended {
-        written: bool,
-        coasting: Option<i64>,
-    },
+    /// marker are ordered; `wind_down`, where the motor is on its way to rest, its disarming
+    /// waiting for it.
+    Ended { written: bool, wind_down: WindDown },
+}
+
+/// **A run's motor on its way to rest after the run ended**, before its disarming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindDown {
+    /// Nothing to wait for: the motor was still, and is disarmed already.
+    Still,
+    /// **Coming down to the run's start under the loop**, after a card that failed with the motor
+    /// above it: zero throttle once the set point is there, as at a leg's end.
+    Slowing,
+    /// **Zero throttle given**: disarmed once the motor has read 0 for 3 s, counted from
+    /// `still_since_us`, as a turn's coast counts them.
+    Coasting { still_since_us: i64 },
 }
 
 impl Step {
@@ -463,6 +526,7 @@ impl Step {
             Step::Arming { .. }
             | Step::Still { .. }
             | Step::Ramp { .. }
+            | Step::Slowing { .. }
             | Step::Coast { .. }
             | Step::Waiting { .. }
             | Step::Done
@@ -498,7 +562,9 @@ pub struct Sequence {
     /// The rule that turned this sweep's up leg, for the status line's flags.
     turned: Option<TurnReason>,
     /// The range rule turned the leg outside a dwell: the first zero after the turn carries
-    /// `in_range` on its row.
+    /// `in_range` on its row. Cleared at each arming, so a stop before that zero -- in the turn's
+    /// slow-down, or with no zero at the turn anywhere in the down leg -- leaves the turn to its
+    /// `range` event alone.
     range_outside_dwell: bool,
     /// Whether the silence's row and files were kept: until then, Retry and Retry by id record the
     /// silence first.
@@ -564,6 +630,10 @@ pub struct Sequence {
     /// The live speed and thrust, for the status line.
     rpm: Option<f32>,
     thrust_g: Option<f64>,
+    /// **The speed loop's set point as this pass saw it**, in RPM: 0 with the motor at rest, while
+    /// it spins up, coasts or is stopped. A planned stop comes down to the run's start first only
+    /// from above it.
+    set_point_rpm: f32,
 }
 
 impl Sequence {
@@ -573,6 +643,13 @@ impl Sequence {
         // run keeps the one copy, which it adds its own stops to. `mut begin` lets the function
         // change the value it was handed, which it owns.
         let stops = std::mem::take(&mut begin.stops);
+        // **The vibration's watch is the experiment's own**, its setup's, put over the kept
+        // parameters' values the firmware copied, so that the watch reads it as it reads every
+        // other threshold and Retry by id runs with what its config.json kept. Its ceiling the
+        // firmware hands the motor at the arming, from the same setup.
+        let vibration = begin.setup.vibration;
+        begin.parameters.watch_vibration_percent = vibration.watch_percent;
+        begin.parameters.watch_vibration_floor_g = vibration.watch_floor_g;
         // Start refuses a leg of over 60 points; should one get here all the same, the run has
         // no points rather than a panic.
         let legs = match points::legs(&begin.setup.points) {
@@ -685,6 +762,7 @@ impl Sequence {
             last_dwell: None,
             rpm: None,
             thrust_g: None,
+            set_point_rpm: 0.0,
         }
     }
 
@@ -706,11 +784,11 @@ impl Sequence {
         // A card that failed ends the run now, unless a window is under way: that one runs to
         // its end first, and the run ends when it is analysed.
         if self.card_failed && self.running() && !self.window_ordered() {
-            let coast_from_us = match self.motor_may_turn() {
+            let turning_since_us = match self.motor_may_turn() {
                 true => Some(observed.now_us),
                 false => None,
             };
-            self.step = self.end_for_the_card(coast_from_us, &mut orders);
+            self.step = self.end_for_the_card(turning_since_us, &mut orders);
         }
         self.close_window(observed, &mut orders);
         // The step is moved out of `self` (see `take_step`): each arm then owns the step's values
@@ -728,6 +806,7 @@ impl Sequence {
                 opening,
             } => self.settle(point, test, verdict, opening, observed, &mut orders),
             Step::Dwell { point, run } => self.dwell(point, run, observed, &mut orders),
+            Step::Slowing { then } => self.slowing(then, observed, &mut orders),
             Step::Coast {
                 then,
                 still_since_us,
@@ -738,8 +817,8 @@ impl Sequence {
                 written,
             } => self.waiting(banner, shown, written, &mut orders),
             Step::Done => Step::Done,
-            Step::Ended { written, coasting } => {
-                self.ended(written, coasting, observed, &mut orders)
+            Step::Ended { written, wind_down } => {
+                self.ended(written, wind_down, observed, &mut orders)
             }
         };
         self.release_card(observed, &mut orders);
@@ -812,7 +891,9 @@ impl Sequence {
     /// proposed beside protocol.md, which names End after a stop only; then ended, config.json
     /// `ended`, the marker removed, `event kind=ended`; disarmed at once, or, when the motor may be
     /// turning, once it has coasted to 0. The card, free while the run waited, is held again
-    /// before the last writes. In the silence after, the words say that every sweep ran.
+    /// before the last writes. In the silence after, the words say that every sweep ran. Ended
+    /// by a card that failed, with the motor still coming down to the start, the client's stop
+    /// alone; otherwise over, no orders.
     pub fn end(&mut self, client: &str, now_us: i64) -> Vec<Order> {
         let mut orders = Vec::new();
         let coast_first = self.motor_may_turn();
@@ -826,22 +907,31 @@ impl Sequence {
             _ => format!("ended by {client}"),
         };
         match &self.step {
+            // **A card's end still bringing its motor down** (the module's "A planned stop comes
+            // down under the loop first"): over, but driven, so End is a client's stop there as
+            // while running -- zero throttle at once -- and the coast to the disarming is counted
+            // from now. `event kind=ended` was said as the card's end began: nothing more to say.
+            Step::Ended {
+                written,
+                wind_down: WindDown::Slowing,
+            } => {
+                // `*written` copies the `bool` out of the borrowed step, so that `self` may be
+                // lent mutably below.
+                let written = *written;
+                self.client_stop(client, now_us, &mut orders);
+                self.step = Step::Ended {
+                    written,
+                    wind_down: WindDown::Coasting {
+                        still_since_us: now_us,
+                    },
+                };
+                return orders;
+            }
             Step::Done | Step::Ended { .. } => return orders,
             Step::Waiting { .. } => {}
             _ => {
                 // Running: the client's stop first, as the STOP button's.
-                let value = client.to_string();
-                orders.push(Order::Stop {
-                    reason: StopReason::Client,
-                    value: value.clone(),
-                });
-                self.own_stop = Some((StopReason::Client, value.clone()));
-                let record = self.stop_record(WaitReason::Stopped(Stop {
-                    time_us: now_us,
-                    reason: StopReason::Client,
-                    value,
-                }));
-                self.stops.push(record);
+                self.client_stop(client, now_us, &mut orders);
                 let old = self.take_step();
                 self.keep_window(old.into_window());
             }
@@ -852,13 +942,34 @@ impl Sequence {
             orders.push(Order::HoldCard);
             self.card_held = true;
         }
-        // The client's stop gave the zero throttle; a turning motor coasts before its disarming.
-        let coast_from_us = match coast_first {
-            true => Some(now_us),
-            false => None,
+        // The client's stop gave the zero throttle at once, as every client's stop does; a
+        // turning motor coasts before its disarming.
+        let wind_down = match coast_first {
+            true => WindDown::Coasting {
+                still_since_us: now_us,
+            },
+            false => WindDown::Still,
         };
-        self.step = self.end_now(words, coast_from_us, &mut orders);
+        self.step = self.end_now(words, wind_down, &mut orders);
         orders
+    }
+
+    /// **A client's stop for End**, as the STOP button's: motor.rs's stop ordered, zero throttle
+    /// at once; its count, when [`Sequence::motor_stops`] sees it, known as the run's own; and the
+    /// stop kept in the run's stops, where the run was.
+    fn client_stop(&mut self, client: &str, now_us: i64, orders: &mut Vec<Order>) {
+        let value = client.to_string();
+        orders.push(Order::Stop {
+            reason: StopReason::Client,
+            value: value.clone(),
+        });
+        self.own_stop = Some((StopReason::Client, value.clone()));
+        let record = self.stop_record(WaitReason::Stopped(Stop {
+            time_us: now_us,
+            reason: StopReason::Client,
+            value,
+        }));
+        self.stops.push(record);
     }
 
     /// **`trip rule=<rule>`**, in a dwell: the rule fires with every consequence, the stop
@@ -934,7 +1045,13 @@ impl Sequence {
                 (_, Some(_)) => Some(Phase::Settle),
             },
             Step::Dwell { .. } => Some(Phase::Dwell),
-            Step::Coast { .. } => Some(Phase::Turn),
+            // A leg's end, its slow-down and its coast alike: the motor on its way to a zero.
+            Step::Slowing { .. } | Step::Coast { .. } => Some(Phase::Turn),
+            // A card's end bringing its motor down, ended but still driven: shown as a leg's.
+            Step::Ended {
+                wind_down: WindDown::Slowing,
+                ..
+            } => Some(Phase::Turn),
             Step::Waiting { .. } | Step::Done | Step::Ended { .. } => None,
         }
     }
@@ -1052,13 +1169,18 @@ impl Sequence {
 
     /// **Whether the heartbeat is judged** (protocol.md, "Limits"): while the run goes, but not in
     /// the silence after, where the ESC is disarmed and nothing is left to arm, so that a browser
-    /// closed after the last dwell stops nothing.
+    /// closed after the last dwell stops nothing; and while a card's end still brings its motor
+    /// down to the start, over but driven, so that a client lost there stops it at once.
     pub fn heartbeat_judged(&self) -> bool {
         match &self.step {
             Step::Silence {
                 which: Silence::After,
                 ..
             } => false,
+            Step::Ended {
+                wind_down: WindDown::Slowing,
+                ..
+            } => true,
             _ => self.running(),
         }
     }
@@ -1169,7 +1291,8 @@ impl Sequence {
         }
     }
 
-    /// **The live speed and thrust**, for the status line.
+    /// **The live speed and thrust**, for the status line, and the speed loop's set point, which a
+    /// planned stop in this pass comes down from.
     fn read_live(&mut self, observed: &Observed) {
         if let Some(sample) = &observed.speed {
             self.rpm = Some(sample.rpm);
@@ -1177,6 +1300,7 @@ impl Sequence {
         if let Some((_, thrust_g)) = self.thrust_sample(observed) {
             self.thrust_g = Some(thrust_g);
         }
+        self.set_point_rpm = observed.motor.set_point_rpm;
     }
 
     /// **A stop the motor counted**: the sequence's own, ordered in an earlier pass, or one of the
@@ -1208,6 +1332,17 @@ impl Sequence {
             return;
         }
         match &self.step {
+            // **A card's end still bringing its motor down**: the stop gave the zero throttle, and
+            // [`Sequence::ended`] counts the coast from it. Kept in the run's stops, as a stop
+            // while waiting is, for `experiment state`; config.json was written as the run ended,
+            // and motor.rs's own latch asks for an inspection a limit needs.
+            Step::Ended {
+                wind_down: WindDown::Slowing,
+                ..
+            } => {
+                let record = self.stop_record(WaitReason::Stopped(stop));
+                self.stops.push(record);
+            }
             // Over: nothing more to tell.
             Step::Done | Step::Ended { .. } => {}
             // Already waiting: kept for config.json and for the inspection it may ask.
@@ -1261,15 +1396,16 @@ impl Sequence {
                 which: Silence::After,
                 ..
             } => {}
-            Step::Ended { written, coasting } => {
-                if coasting.is_some() {
+            Step::Ended { written, wind_down } => match wind_down {
+                WindDown::Still => {}
+                WindDown::Slowing | WindDown::Coasting { .. } => {
                     orders.push(Order::Disarm);
                     self.step = Step::Ended {
                         written: *written,
-                        coasting: None,
+                        wind_down: WindDown::Still,
                     };
                 }
-            }
+            },
             _ => {
                 orders.push(Order::Disarm);
                 let why = WaitReason::SpeedRefused {
@@ -1677,6 +1813,24 @@ impl Sequence {
         }
     }
 
+    /// **4. Slowing**, a leg's end: the run's start sent as the target; once the loop's set point
+    /// has come down to it, zero throttle and the coast.
+    fn slowing(&mut self, then: Zero, observed: &Observed, orders: &mut Vec<Order>) -> Step {
+        match self.came_down(observed) {
+            true => self.begin_coast(then, orders),
+            false => Step::Slowing { then },
+        }
+    }
+
+    /// **Whether the slow-down is over**: the motor's target and its set point both at the run's
+    /// start, as a ramp ends ([`Sequence::ramp`]).
+    fn came_down(&self, observed: &Observed) -> bool {
+        let start_rpm = self.start_rpm();
+        let motor = &observed.motor;
+        (motor.target_rpm - start_rpm).abs() <= REACHED_RPM
+            && (motor.set_point_rpm - start_rpm).abs() <= REACHED_RPM
+    }
+
     /// **4. Coast**: zero throttle given; once the speed has read 0 for 3 s, the zero.
     fn coast(&mut self, then: Zero, still_since_us: Option<i64>, observed: &Observed) -> Step {
         let counted_from_us = match still_since_us {
@@ -1746,33 +1900,49 @@ impl Sequence {
     }
 
     /// **Ended**: the last writes, once the window a stop left open is kept; the disarming, once a
-    /// motor that was turning has read 0 for 3 s, as a turn's coast counts them.
+    /// motor that was turning has come down to the run's start, if it was above it, then been
+    /// given zero throttle and read 0 for 3 s, as a turn's coast counts them.
     fn ended(
         &mut self,
         written: bool,
-        coasting: Option<i64>,
+        wind_down: WindDown,
         observed: &Observed,
         orders: &mut Vec<Order>,
     ) -> Step {
-        let coasting = match coasting {
-            Some(still_since_us) => {
+        let now_us = observed.now_us;
+        let wind_down = match wind_down {
+            WindDown::Still => WindDown::Still,
+            // A stop since -- a limit, a client's `stop` -- gave the zero throttle already, and
+            // the target with it: the coast is counted from now, with no order of its own.
+            WindDown::Slowing if observed.motor.target_rpm <= 0.0 => WindDown::Coasting {
+                still_since_us: now_us,
+            },
+            WindDown::Slowing => match self.came_down(observed) {
+                true => {
+                    orders.push(Order::Speed(0.0));
+                    WindDown::Coasting {
+                        still_since_us: now_us,
+                    }
+                }
+                false => WindDown::Slowing,
+            },
+            WindDown::Coasting { still_since_us } => {
                 let still_since_us = self.still_since(still_since_us, observed);
-                match observed.now_us - still_since_us >= AFTER_COAST_US {
+                match now_us - still_since_us >= AFTER_COAST_US {
                     true => {
                         orders.push(Order::Disarm);
-                        None
+                        WindDown::Still
                     }
-                    false => Some(still_since_us),
+                    false => WindDown::Coasting { still_since_us },
                 }
             }
-            None => None,
         };
         let mut written = written;
         if !written && self.closing.is_none() {
             finishing_writes(orders);
             written = true;
         }
-        Step::Ended { written, coasting }
+        Step::Ended { written, wind_down }
     }
 
     // --- the transitions ------------------------------------------------------------------------
@@ -1786,7 +1956,7 @@ impl Sequence {
             &mut self.step,
             Step::Ended {
                 written: true,
-                coasting: None,
+                wind_down: WindDown::Still,
             },
         )
     }
@@ -1870,7 +2040,9 @@ impl Sequence {
         }
         // A leg the range rule turned outside a dwell has no row of that point: the first zero
         // after the turn says so -- the zero at the turn, or the zero after when the leg turned
-        // before its first dwell and has no down leg -- and only that one.
+        // before its first dwell and has no down leg, or when the sweep has no zero at the turn
+        // -- and only that one. A stop before it, then Retry, which arms afresh, or End, writes
+        // no such row: the turn is then in events.csv's `range` event alone.
         if self.range_outside_dwell && which != Zero::Before {
             flags.insert(Flag::InRange);
             self.range_outside_dwell = false;
@@ -1946,7 +2118,8 @@ impl Sequence {
         }
     }
 
-    /// **The down leg begins**, from the top the up leg ended at.
+    /// **The down leg begins**, from the top the up leg ended at: after the zero at the turn, or
+    /// straight from the up leg's end with none.
     fn start_down_leg(&mut self, orders: &mut Vec<Order>) -> Step {
         self.leg = Some(Leg::Down);
         self.targets = self.down_targets.clone();
@@ -1961,7 +2134,7 @@ impl Sequence {
                 },
                 orders,
             ),
-            None => self.begin_coast(Zero::After, orders),
+            None => self.bring_to_rest(Zero::After, orders),
         }
     }
 
@@ -1992,16 +2165,19 @@ impl Sequence {
             ),
             None => match done.leg {
                 Leg::Up => self.end_up_leg(&[], orders),
-                Leg::Down => self.begin_coast(Zero::After, orders),
+                Leg::Down => self.bring_to_rest(Zero::After, orders),
             },
         }
     }
 
     /// **The up leg ends**, at its last point or turned by the rules in `reasons`: each rule's
     /// event, the down leg made from the top -- the planned one, or the last point dwelled when a
-    /// rule turned it (protocol.md, "The range rule") -- then the coast and its zero, a turned leg
-    /// too: protocol.md's turn is "speed 0, the motor coasts ... then a zero", and the zero line
-    /// needs that zero. A down leg with no point goes straight to the zero after.
+    /// rule turned it (protocol.md, "The range rule") -- then the slow-down, the coast and its
+    /// zero, a turned leg too: protocol.md's turn ends in "speed 0, the motor coasts ... then a
+    /// zero", and the zero line needs that zero. A down leg with no point goes straight to the
+    /// zero after. **With no zero at the turn** (`top_turn_zero=no`), a down leg with points is
+    /// ramped to at once from wherever the loop's set point is: no slow-down, no zero throttle,
+    /// no coast, no zero, the turn's event saying that the motor runs on.
     fn end_up_leg(&mut self, reasons: &[TurnReason], orders: &mut Vec<Order>) -> Step {
         let at_rpm = match self.point {
             Some(point) => point.target_rpm,
@@ -2039,20 +2215,56 @@ impl Sequence {
             Some(top_rpm) => format!("the up leg ends at {top_rpm:.0} RPM"),
             None => "the up leg ends before its first dwell".to_string(),
         };
+        // **Where the turn goes**, a tuple of the two answers matched at once: no down leg, down
+        // to the zero after, which every sweep ends in; a down leg and a zero at the turn, down to
+        // that zero; a down leg and no zero at the turn, straight on into it.
+        let run_on = match (self.down_targets.is_empty(), self.begin.setup.top_turn_zero) {
+            (true, _) => false,
+            (false, true) => false,
+            (false, false) => true,
+        };
+        let text = match run_on {
+            true => format!(
+                "{}: {}; no zero at the turn: the motor runs on into the down leg without \
+                 stopping",
+                self.sweep_words(),
+                top_words
+            ),
+            false => format!("{}: {}", self.sweep_words(), top_words),
+        };
         orders.push(Order::Event {
             kind: EventKind::Turn,
-            text: format!("{}: {}", self.sweep_words(), top_words),
+            text,
         });
+        if run_on {
+            // The down leg's first target goes to the loop in this very pass: the motor never
+            // stops, so no spin-up follows either.
+            return self.start_down_leg(orders);
+        }
         let then = match self.down_targets.is_empty() {
             true => Zero::After,
             false => Zero::Turn,
         };
-        self.begin_coast(then, orders)
+        self.bring_to_rest(then, orders)
+    }
+
+    /// **A leg's end, a stop the run plans** (the module's "A planned stop comes down under the
+    /// loop first"): the run's start sent as the target when the loop's set point is above it, the
+    /// slow-down to follow; else zero throttle and the coast at once -- the set point at the start
+    /// already, or 0 with the motor at rest or still spinning up.
+    fn bring_to_rest(&mut self, then: Zero, orders: &mut Vec<Order>) -> Step {
+        self.point = None;
+        match self.above_the_start() {
+            true => {
+                orders.push(Order::Speed(self.start_rpm()));
+                Step::Slowing { then }
+            }
+            false => self.begin_coast(then, orders),
+        }
     }
 
     /// **The coast begins**: zero throttle, the motor coasting, still armed.
     fn begin_coast(&mut self, then: Zero, orders: &mut Vec<Order>) -> Step {
-        self.point = None;
         orders.push(Order::Speed(0.0));
         Step::Coast {
             then,
@@ -2060,9 +2272,22 @@ impl Sequence {
         }
     }
 
+    /// **The speed a planned stop comes down to** before its zero throttle, in RPM: the run's
+    /// start, `start_rpm`, a speed its first point held under the loop. A braking stop from a
+    /// 2,200 RPM start gives back a hundredth of the energy of one from 22,000 RPM.
+    fn start_rpm(&self) -> f32 {
+        self.begin.setup.points.start_rpm
+    }
+
+    /// **Whether the loop's set point, as this pass saw it, is above the run's start**, by more
+    /// than a ramp's end allows: a planned stop then comes down to the start first.
+    fn above_the_start(&self) -> bool {
+        self.set_point_rpm > self.start_rpm() + REACHED_RPM
+    }
+
     /// **A dwell analysed**: the power rule and the two-unsettled rule judged on its means (up leg
     /// only), its row, its `dwell` line, its save; then the turn, the next point, or the end
-    /// after a card failure, the motor coasting from `now_us` before its disarming.
+    /// after a card failure, the motor brought to rest from `now_us` before its disarming.
     fn dwell_done(
         &mut self,
         point: Point,
@@ -2132,20 +2357,16 @@ impl Sequence {
 
     /// **Ended**, by a client, by the card or by the supply: `event kind=ended`; config.json, the
     /// flush and the
-    /// marker once no window is left open; disarmed at once, or -- when zero throttle was just
-    /// given to a motor that may be turning, `coast_from_us` its moment -- once the motor has
-    /// read 0 for 3 s ([`Sequence::ended`]). Disarming in the pass that gives the zero could stop
-    /// the frames before one carried it, and the ESC would then hold its last throttle until its
-    /// signal-loss failsafe acts.
-    fn end_now(
-        &mut self,
-        words: String,
-        coast_from_us: Option<i64>,
-        orders: &mut Vec<Order>,
-    ) -> Step {
+    /// marker once no window is left open; disarmed at once with the motor still, or -- with a
+    /// motor that may be turning, `wind_down` where it is on its way to rest -- once it has come
+    /// down, been given zero throttle and read 0 for 3 s ([`Sequence::ended`]). Disarming in the
+    /// pass that gives the zero could stop the frames before one carried it, and the ESC would
+    /// then hold its last throttle until its signal-loss failsafe acts.
+    fn end_now(&mut self, words: String, wind_down: WindDown, orders: &mut Vec<Order>) -> Step {
         let _excursions = self.watch.disarm();
-        if coast_from_us.is_none() {
-            orders.push(Order::Disarm);
+        match wind_down {
+            WindDown::Still => orders.push(Order::Disarm),
+            WindDown::Slowing | WindDown::Coasting { .. } => {}
         }
         orders.push(Order::Event {
             kind: EventKind::Ended,
@@ -2155,27 +2376,36 @@ impl Sequence {
         if written {
             finishing_writes(orders);
         }
-        Step::Ended {
-            written,
-            coasting: coast_from_us,
-        }
+        Step::Ended { written, wind_down }
     }
 
     /// **The run ended by a card that failed** (protocol.md, `warning card`: "the experiment ends
-    /// after the dwell"): speed 0 when the motor may be turning, `coast_from_us` the moment, then
-    /// the coast and the disarming, as [`Sequence::end_now`] says.
-    fn end_for_the_card(&mut self, coast_from_us: Option<i64>, orders: &mut Vec<Order>) -> Step {
-        if coast_from_us.is_some() {
-            orders.push(Order::Speed(0.0));
-        }
-        self.end_now("the card failed".to_string(), coast_from_us, orders)
+    /// after the dwell"), `turning_since_us` the moment when the motor may be turning: a stop the
+    /// run plans, so with the loop's set point above the run's start the start is sent and the
+    /// motor comes down to it first, as at a leg's end; else speed 0 at once. Then the coast and
+    /// the disarming, as [`Sequence::end_now`] says.
+    fn end_for_the_card(&mut self, turning_since_us: Option<i64>, orders: &mut Vec<Order>) -> Step {
+        let wind_down = match (turning_since_us, self.above_the_start()) {
+            (None, _) => WindDown::Still,
+            (Some(_), true) => {
+                orders.push(Order::Speed(self.start_rpm()));
+                WindDown::Slowing
+            }
+            (Some(since_us), false) => {
+                orders.push(Order::Speed(0.0));
+                WindDown::Coasting {
+                    still_since_us: since_us,
+                }
+            }
+        };
+        self.end_now("the card failed".to_string(), wind_down, orders)
     }
 
     /// **The run ended by the supply moving from its voltage** ([`Sequence::supply_moved`]), as End
     /// ends it but with no stop of its own, a real run's motor having had zero throttle two
     /// seconds and more: the window in progress kept to its end and flagged `aborted`, as a stop
-    /// keeps it; speed 0 when the motor may be turning -- a dry run's simulated one, or a coast --
-    /// `coast_from_us` then its moment, and the coast and the disarming as
+    /// keeps it; speed 0 when the motor may be turning -- a dry run's simulated one, or a coast,
+    /// neither driven, so nothing to slow down -- and the coast and the disarming as
     /// [`Sequence::end_now`] says. The card, free while the run waited, is held again before the
     /// last writes. In the silence after, the words say that every sweep ran.
     fn end_for_the_supply(&mut self, moved: Moved, now_us: i64, orders: &mut Vec<Order>) -> Step {
@@ -2199,14 +2429,16 @@ impl Sequence {
             orders.push(Order::HoldCard);
             self.card_held = true;
         }
-        let coast_from_us = match coast_first {
-            true => Some(now_us),
-            false => None,
+        let wind_down = match coast_first {
+            true => {
+                orders.push(Order::Speed(0.0));
+                WindDown::Coasting {
+                    still_since_us: now_us,
+                }
+            }
+            false => WindDown::Still,
         };
-        if coast_from_us.is_some() {
-            orders.push(Order::Speed(0.0));
-        }
-        self.end_now(words, coast_from_us, orders)
+        self.end_now(words, wind_down, orders)
     }
 
     /// **The run waits**, after a stop or an order motor.rs refused: the stop recorded where the
@@ -2775,9 +3007,9 @@ impl Sequence {
     }
 
     /// **This pass's samples timed in `[from_us, until_us)` to the watch** -- thrust, power, each
-    /// microphone's blocks, the speed, each by its own time: when its cell sample or its INA226
-    /// result was ready, when its block ended, its record's -- seeding through a settle, watched
-    /// through a dwell: the first rule that fires.
+    /// microphone's blocks, the speed, the vibration's blocks, each by its own time: when its cell
+    /// sample or its INA226 result was ready, when its block ended, its record's -- seeding
+    /// through a settle, watched through a dwell: the first rule that fires.
     fn watch_samples(&mut self, observed: &Observed, from_us: i64, until_us: i64) -> Option<Fired> {
         // `contains` on a range `from..until` is `from <= time && time < until`.
         let span = from_us..until_us;
@@ -2800,6 +3032,11 @@ impl Sequence {
         if let Some(sample) = &observed.speed {
             if span.contains(&sample.time_us) {
                 fired = first_fired(fired, self.watch.speed(sample));
+            }
+        }
+        for block in &observed.vibration_blocks {
+            if span.contains(&block.time_us) {
+                fired = first_fired(fired, self.watch.vibration(block));
             }
         }
         fired
@@ -2840,12 +3077,15 @@ impl Sequence {
         self.sweeps_done >= self.begin.setup.sweeps
     }
 
-    /// Whether the motor may be turning: from a point's ramp to the coast's end.
+    /// Whether the motor may be turning: from a point's ramp to the coast's end, a leg's
+    /// slow-down included.
     fn motor_may_turn(&self) -> bool {
         match &self.step {
-            Step::Ramp { .. } | Step::Settle { .. } | Step::Dwell { .. } | Step::Coast { .. } => {
-                true
-            }
+            Step::Ramp { .. }
+            | Step::Settle { .. }
+            | Step::Dwell { .. }
+            | Step::Slowing { .. }
+            | Step::Coast { .. } => true,
             _ => false,
         }
     }

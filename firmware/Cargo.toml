@@ -1,6 +1,6 @@
 [package]
 name = "firmware"
-version = "0.1.0"
+version = "0.8.0"
 authors = ["Leonid Moiseichuk"]
 edition = "2021"
 license = "MIT"
@@ -45,6 +45,14 @@ pack = { path = "../crates/pack" }
 # tested on the desktop; sequencer.rs runs the `experiment` commands on them.
 experiment = { path = "../crates/experiment" }
 
+[features]
+# The tower's bus on ESP-IDF's I2C master driver, as through firmware 0.7.0, in place of its own
+# transfers (src/drivers/tower_bus.rs): `cargo build --release --features tower_on_master_driver`,
+# for a dry run beside the default image's, which tests what the master driver's transfers cost, or
+# as the way back. Its firmware version ends in `+master_driver` (src/main.rs, FIRMWARE_VERSION), so
+# that its runs' files say which image made them. Off by default.
+tower_on_master_driver = []
+
 [build-dependencies]
 # Passes the link arguments esp-idf-sys computed on to this binary.
 embuild = "0.33"
@@ -64,8 +72,9 @@ debug = true
 opt-level = "z"
 
 # **esp-idf-hal compiled one module to an object file**, so that the linker
-# takes only the modules the firmware uses. Both I2C buses run on ESP-IDF's
-# master driver (src/drivers/bus.rs), and esp-idf-hal's own i2c module, which
+# takes only the modules the firmware uses. The internal I2C bus runs on
+# ESP-IDF's master driver (src/drivers/bus.rs), the tower's on its own
+# transfers (components/tower_i2c), and esp-idf-hal's own i2c module, which
 # wraps the legacy driver, is never called; but in a shared object file its
 # references would still pull ESP-IDF's legacy driver into the link, and that
 # driver's start-up check stops the board when the master driver is linked
@@ -89,26 +98,35 @@ codegen-units = 10000
 # CARGO_TARGET_DIR outside it makes that run fail with only a cargo:warning,
 # and the firmware then builds without Wi-Fi. Keep target/ here, or export
 # CARGO_WORKSPACE_DIR=<this folder>; the generated sdkconfig shows which it
-# was (CONFIG_ESP_HOSTED_SDIO_PIN_CLK=18 when esp_hosted is in).
+# was (CONFIG_ESP_HOSTED_HOST_SDIO_PIN_CLK=18 when esp_hosted is in), and
+# src/pinmap.rs's check of the C6's pins against it stops a build without it.
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/esp_wifi_remote", version = "1.6.5" }
 
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/esp_hosted", version = "3.1.0" }
 
-# The cache guard (src/cache_guard.rs): canaries for dirty cache lines lost, and invalidations
-# that write back first.
+# Every FreeRTOS task made for no core made for core 0, the system's: ESP-Hosted's among them,
+# which has no option for a core (components/unpinned_tasks; src/main.rs, "Two cores").
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["components/cache_guard"]
+component_dirs = ["components/unpinned_tasks"]
 
-# The P4 on one core (sdkconfig.defaults): the two dual-core FreeRTOS functions esp-idf-hal calls
-# on every ESP32-P4, declared for the bindings and defined on the single-core critical section.
+# The tower's I2C bus at the controller's registers, one interrupt and one task notification a
+# transfer, in place of ESP-IDF's master driver (components/tower_i2c; src/drivers/tower_bus.rs).
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["components/single_core"]
-bindings_header = "components/single_core/include/single_core.h"
+component_dirs = ["components/tower_i2c"]
 
 # esp_wifi_init given the Wi-Fi task's stack size that esp-idf-svc 0.53 leaves at 0: ESP-Hosted 3.x
 # forwards it to the C6 (components/wifi_init_fix).
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["components/wifi_init_fix"]
 
+# The heap's regions one by one, each its free, its largest block and its least, for the `memory`
+# command (src/memory.rs).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/heap_regions"]
+
+# FatFs's own allocations, while the card's thread makes a folder or writes a file, taken from
+# PSRAM: the 32 KB that clears a new folder's cluster (src/drivers/fatfs_scratch.rs).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/fatfs_scratch"]

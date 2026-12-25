@@ -1,9 +1,9 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **What the board's report holds in memory** (src/results.rs; protocol.md, "The report"): the
-//! report runs on the card's thread beside the Wi-Fi, with internal RAM only, so `results::write`
-//! must hold one line, one row and the summary's running counts, never a whole file: nothing grows
-//! with the rows. This binary's allocator counts every byte allocated and freed, and keeps the most
+//! report runs on the card's thread beside the Wi-Fi, its work in PSRAM, so `results::write` must
+//! hold one line, one row and the summary's running counts, never a whole file: nothing grows with
+//! the rows. This binary's allocator counts every byte allocated and freed, and keeps the most
 //! ever held at once, which std lets a program do by naming a `#[global_allocator]` of its own:
 //! each report is measured from after its inputs are built -- the points.csv and events.csv texts
 //! and config.json's facts -- to the most it held while it wrote into `std::io::sink()`, which
@@ -19,22 +19,26 @@
 //! first.
 //!
 //! **Also measured, the facts' reading, as report.rs's `read_facts` holds it**: before
-//! `results::write` begins, and with none of its memory held, the firmware reads config.json
-//! through config.rs's `read_limited` -- `take` and `read_to_end` into a `Vec` of its own -- and
-//! takes the facts by the crate's `results::read_facts`, which keeps the few members the report
-//! reads, at most `results::FACTS_MOST_VALUES` values of them, and reads every other through. All
-//! of that is measured here, from before the bytes are read, for a config.json of the board's,
-//! about 6 KB with every device member in it, for one padded to the 16 KB the board reads at most,
-//! for one of the board's after a run of many stops, its stop records filling those 16 KB, and for
-//! one a hand has given kept members of the most values read: the `Vec`, which `read_to_end` grows
-//! by doubling, is most of it, and some 330 bytes are kept through the write. Parsed whole, the
-//! 16 KB file would take some 118 KB. **Not covered**: a text kept whole that a hand has made
-//! kilobytes long, as a description of 12 KB, kept through the write (report.rs says so).
+//! `results::write` begins, and with none of its memory held, the firmware reads config.json, at
+//! most a byte more than a config.json may have, into a `Vec` of its own that grows as it goes --
+//! `take` and `read_to_end` here -- and takes the facts by the crate's `results::read_facts`,
+//! which keeps the few members the report reads, at most `results::FACTS_MOST_VALUES` values of
+//! them, and reads every other through. All of that is measured here, from before the bytes are
+//! read, for a config.json of the board's, about 6 KB with every device member in it, for one
+//! padded to the 16 KB the board reads at most, for one of the board's after a run of many stops,
+//! its stop records filling those 16 KB, and for one a hand has given kept members of the most
+//! values read: the `Vec`, which grows by doubling, is most of it, and some 330 bytes are kept
+//! through the write. Parsed whole, the 16 KB file would take some 118 KB. Also measured: a text
+//! kept whole that a hand has made kilobytes long, as a description of 12 KB, kept through the
+//! write.
 //!
-//! **The peaks set the firmware's guard on the free heap** (firmware/src/report.rs,
-//! `LEAST_FREE_HEAP_BYTES`): the greatest of the peaks and 32 KB -- report.rs's own three 4 KB
-//! buffers and the rest -- rounded up to 16 KB, never under 32 KB. The damaged file's write is the
-//! greatest, so the guard is 64 KB: the test holds each peak and 32 KB under it.
+//! **On the board these peaks are PSRAM's** (firmware/src/report.rs, "Memory"): the firmware makes
+//! every block of the report's inside its placement in PSRAM (firmware/src/placement.rs) but its
+//! three 4 KB buffers, which stay in internal RAM, and which crates/firmware_host's
+//! tests/report_memory.rs counts as all the internal RAM a report takes. So the guard on internal
+//! RAM, report.rs's `LEAST_FREE_HEAP_BYTES`, no longer rests on these peaks, as it did when they
+//! were internal RAM; they are held here still, a little above what each shape measures, so that a
+//! change that makes the report hold more, or grow with the rows, is seen here first.
 //!
 //! The counting is global, so the measurements run one after another in a single test.
 
@@ -136,17 +140,9 @@ const SECOND_US: i64 = 1_000_000;
 /// The experiment's id.
 const ID: &str = "2026-12-06_1510_p08a";
 
-/// **The guard the firmware's report.rs begins a report with**, `LEAST_FREE_HEAP_BYTES`: the
-/// greatest of the peaks below and 32 KB, rounded up to 16 KB, never under 32 KB.
-const GUARD_BYTES: usize = 64 * 1024;
-
 /// **The largest config.json the board reads**, the firmware's config.rs `LARGEST_FILE`: report.rs
 /// reads at most a byte more, and a larger file is unreadable there.
 const LARGEST_CONFIG_BYTES: usize = 16 * 1024;
-
-/// **What report.rs holds beside `results::write`**: its 4 KB buffers to read points.csv and
-/// events.csv and to write results.json, and room for the rest.
-const BESIDE_BYTES: usize = 32 * 1024;
 
 /// **A sweep's two legs**, as the board runs them, from its five numbers.
 fn legs(numbers: &PointNumbers) -> (Vec<f32>, Vec<f32>) {
@@ -191,12 +187,23 @@ fn row(kind: WindowKind, start_us: i64, rpm: Option<f64>, flags: Flags) -> Point
             room_temperature_c: Some(21.5),
             room_humidity_percent: Some(45.25),
             esc_temperature_c: Some(27.0),
+            sht45_temperature_c: Some(24.5),
+            sht45_humidity_percent: Some(37.7),
+            bmp280_temperature_c: Some(24.62),
+            aht20_temperature_c: Some(24.18),
+            aht20_humidity_percent: Some(39.04),
+            sht45_room_temperature_c: Some(21.5),
+            sht45_room_humidity_percent: Some(45.25),
+            bmp280_room_temperature_c: Some(21.62),
+            aht20_room_temperature_c: Some(24.18),
+            aht20_room_humidity_percent: Some(39.04),
         },
         watch: Excursions {
             thrust: Some(-0.32),
             power: Some(0.18),
             sound: Some(0.05),
             speed: Some(-0.5),
+            vibration: Some(0.25),
         },
     }
 }
@@ -365,8 +372,8 @@ fn facts_of(text: &str) -> results::Facts {
 
 /// **A config.json's facts read as report.rs's `read_facts` reads them**: the file's bytes through
 /// `take` and `read_to_end` into a `Vec` of their own, at most a byte more than
-/// [`LARGEST_CONFIG_BYTES`], as config.rs's `read_limited` reads them -- `read_to_end` grows its
-/// `Vec` as it goes, so the `Vec` may hold more room than the file has bytes -- then the crate's
+/// [`LARGEST_CONFIG_BYTES`], as report.rs reads them -- the `Vec` grows as it goes, so it may hold
+/// more room than the file has bytes -- then the crate's
 /// `results::read_facts`, which keeps the members the report reads and reads the rest through. A
 /// `Cursor` stands for the file on the card, whose bytes take none of the board's memory until
 /// they are read.
@@ -501,7 +508,6 @@ fn the_report_holds_little_in_memory() {
     eprintln!("the 100 mm example, one sweep: {peak} bytes");
     assert_eq!((written.dwells, written.notes), (23, 0));
     assert!(peak < 12 * 1024, "the example held {peak} bytes");
-    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
 
     // The largest the check allows: 60 points up, 59 down at half a step off them, ten sweeps.
     let largest = PointNumbers {
@@ -518,7 +524,6 @@ fn the_report_holds_little_in_memory() {
     eprintln!("the largest the check allows, ten sweeps: {peak} bytes");
     assert_eq!((written.dwells, written.notes), (1190, 0));
     assert!(peak < 12 * 1024, "the largest held {peak} bytes");
-    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
 
     // 10,000 dwell rows: as many as nothing plans, held no more than the example's.
     let many = points_csv(&up, &down, 100, 10_000);
@@ -526,7 +531,6 @@ fn the_report_holds_little_in_memory() {
     eprintln!("10,000 dwell rows: {peak} bytes");
     assert_eq!(written.dwells, 10_000);
     assert!(peak < 12 * 1024, "10,000 dwells held {peak} bytes");
-    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
 
     // The largest damaged, with events.csv damaged alike: the notes say what was left out.
     let (peak, written) = peak_of(&damaged(&largest_csv), &damaged_events());
@@ -536,7 +540,6 @@ fn the_report_holds_little_in_memory() {
     assert_eq!(written.notes, 4, "{written:?}");
     assert!(written.dwells < 1190, "{written:?}");
     assert!(peak < 32 * 1024, "the damaged held {peak} bytes");
-    assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
 
     // The facts' reading in report.rs, from before the bytes are read: a config.json of the
     // board's, about 6 KB, then one padded to the 16 KB the board reads at most. Each holds its
@@ -557,7 +560,6 @@ fn the_report_holds_little_in_memory() {
         );
         assert_eq!(taken, Some(facts_of(&config)));
         assert!(peak < most, "the facts' reading held {peak} bytes");
-        assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
     }
 
     // The board's own after a run of many stops, its stop records filling the 16 KB the board
@@ -589,15 +591,13 @@ fn the_report_holds_little_in_memory() {
         );
         assert_eq!(taken, Some(facts_of(&config)));
         assert!(peak < most, "{what}: the facts' reading held {peak} bytes");
-        assert!(peak + BESIDE_BYTES <= GUARD_BYTES);
         assert!(kept < 1024, "{what}: the facts kept {kept} bytes");
     }
 
-    // **What the guard does not cover**: a text kept whole, which only a hand makes long -- the
-    // board's own are a line or less. A description of 12 KB is read at some 47 KB, under the
-    // guard, as nothing else of the report is held yet; but its 12 KB stay through the write,
-    // beside the damaged file's peak and report.rs's three 4 KB buffers -- within the guard, yet
-    // past the 32 KB it keeps for the rest. report.rs says so beside the guard.
+    // **A text kept whole**, which only a hand makes long -- the board's own are a line or less. A
+    // description of 12 KB is read at some 47 KB, and its 12 KB stay through the write. On the
+    // board all of it is PSRAM's, with the rest of the report's work: the guard on internal RAM,
+    // which once left it uncovered, does not need to cover it.
     let config = config_with_description(12 * 1024);
     assert!(
         config.len() <= LARGEST_CONFIG_BYTES,
@@ -613,6 +613,9 @@ fn the_report_holds_little_in_memory() {
     assert_eq!(taken, Some(facts_of(&config)));
     assert!(peak < 52 * 1024, "the facts' reading held {peak} bytes");
     assert!(kept < 13 * 1024, "the facts kept {kept} bytes");
-    assert!(kept + damaged_peak + 3 * 4096 <= GUARD_BYTES);
-    assert!(kept + damaged_peak + BESIDE_BYTES > GUARD_BYTES);
+    // The most PSRAM a report then holds: the damaged file's write beside the long text.
+    assert!(
+        kept + damaged_peak < 48 * 1024,
+        "{kept} kept beside {damaged_peak}"
+    );
 }

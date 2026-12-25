@@ -7,9 +7,9 @@
 mod fixtures;
 
 use experiment::{
-    ConfigState, Direction, EventKind, EventsRowKind, ExperimentState, Flag, Flags, Kind, Leg,
-    Means, MotorState, Observed, Phase, Point, Position, RowKind, RunParameters, Source, Stop,
-    StopReason, Telemetry, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
+    Axis, ConfigState, Direction, EventKind, EventsRowKind, ExperimentState, Flag, Flags, Kind,
+    Leg, Means, MotorState, Observed, Phase, Point, Position, RowKind, RunParameters, Source, Stop,
+    StopReason, Telemetry, VibrationLimits, WaitReason, WatchRule, Window, WindowKind, ZeroReading,
 };
 
 /// **Each word is protocol.md's**, in its order, and reads back as the value it came from.
@@ -39,7 +39,13 @@ fn the_words_are_protocols_and_read_back() {
     );
     assert_eq!(
         WatchRule::ALL.map(WatchRule::word),
-        ["watch_thrust", "watch_power", "watch_sound", "watch_speed"]
+        [
+            "watch_thrust",
+            "watch_power",
+            "watch_sound",
+            "watch_speed",
+            "watch_vibration"
+        ]
     );
     assert_eq!(
         StopReason::ALL.map(StopReason::word),
@@ -53,11 +59,13 @@ fn the_words_are_protocols_and_read_back() {
             "supply_low",
             "current_high",
             "power_high",
+            "vibration_high",
             "heartbeat",
             "watch_thrust",
             "watch_power",
             "watch_sound",
             "watch_speed",
+            "watch_vibration",
             "trip",
             "client",
         ]
@@ -125,6 +133,11 @@ fn the_words_are_protocols_and_read_back() {
     for rule in WatchRule::ALL {
         assert_eq!(WatchRule::from_word(rule.word()), Some(rule));
     }
+    for axis in Axis::ALL {
+        assert_eq!(Axis::from_word(axis.word()), Some(axis));
+        assert_eq!(Axis::ALL[axis.index()], axis);
+    }
+    assert_eq!(Axis::ALL.map(Axis::word), ["x", "y", "z"]);
     for reason in StopReason::ALL {
         assert_eq!(StopReason::from_word(reason.word()), Some(reason));
     }
@@ -266,11 +279,21 @@ fn the_parameters_default_to_protocols_table() {
     assert_eq!(parameters.telemetry_period_ms, 50);
     assert_eq!(parameters.kv, 2900.0);
     assert_eq!(parameters.watch_thrust_percent, 15.0);
+    assert_eq!(parameters.watch_thrust_floor_g, 0.1);
     assert_eq!(parameters.watch_power_percent, 12.0);
+    assert_eq!(parameters.watch_power_floor_w, 1.0);
     assert_eq!(parameters.watch_sound_db, 10.0);
     assert_eq!(parameters.watch_sound_ms, 200);
     assert_eq!(parameters.watch_speed_percent, 5.0);
     assert_eq!(parameters.watch_speed_ms, 50);
+    assert_eq!(parameters.watch_vibration_percent, 100.0);
+    assert_eq!(parameters.watch_vibration_floor_g, 1.0);
+    // The setup's own three start as the kept parameters do.
+    let limits = VibrationLimits::default();
+    assert_eq!(
+        (limits.watch_percent, limits.watch_floor_g, limits.limit_g),
+        (100.0, 1.0, 11.0)
+    );
     assert!(!parameters.calibrated());
     assert_eq!(parameters.telemetry_period_us(), 50_000);
     assert_eq!(parameters.positions(), Position::ALL.to_vec());
@@ -640,8 +663,8 @@ fn the_orders_and_pages_keep_their_variants() {
 #[test]
 fn the_observation_keeps_its_fields() {
     use experiment::{
-        EventsRow, Listened, Progress, RecordingsBack, Refusal, RoomNoise, RoomNoiseRecord,
-        RoomRead, RunStatus, SoundBlock, SpeedSample,
+        Aht20Read, EventsRow, Listened, Progress, RecordingsBack, Refusal, RoomNoise,
+        RoomNoiseRecord, RoomRead, RunStatus, SoundBlock, SpeedSample, VibrationBlock,
     };
     let _ = Observed {
         now_us: 296_512_340i64,
@@ -680,11 +703,28 @@ fn the_observation_keeps_its_fields() {
             time_us: 296_500_000i64,
             level_db: 68.5f32,
         }],
+        vibration_blocks: vec![VibrationBlock {
+            time_us: 296_550_000i64,
+            levels_mg: [1_400.0f32, 5_600.0f32, 1_000.0f32],
+        }],
         room: Some(RoomRead {
             time_us: 296_000_000i64,
             pressure_pa: Some(101_325f32),
             temperature_c: None,
             humidity_percent: None,
+            sht45_temperature_c: None,
+            sht45_humidity_percent: None,
+            bmp280_temperature_c: Some(24.62f32),
+            sht45_room_temperature_c: None,
+            sht45_room_humidity_percent: None,
+            bmp280_room_temperature_c: Some(21.62f32),
+        }),
+        aht20: Some(Aht20Read {
+            time_us: 296_100_000i64,
+            temperature_c: 24.18f32,
+            humidity_percent: 43.05f32,
+            room_temperature_c: 24.18f32,
+            room_humidity_percent: 43.05f32,
         }),
         supply: Some(experiment::supply::Second {
             mean_mv: 9_012f32,

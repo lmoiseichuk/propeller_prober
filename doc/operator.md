@@ -107,10 +107,82 @@ for you to look at. It ends with exit status 0 when ready, 1 when something is t
 Typed as `python3 tools/setup_host.py` before uv is installed, it says how to install uv; a Python
 older than 3.10, such as Ubuntu 20.04's, gets the same advice, as uv brings its own.
 
+## Check a propeller before printing
+
+A propeller's STL file, drawn by anyone, is a claim until it is measured. Run the check on it
+before printing, and again on each change:
+
+```
+uv run --locked --python 3.13 tools/propeller_check.py propellers/standard_3fins_100mm.stl
+```
+
+It says whether the print can be spun as it is, or what to change first, and the fields to type at
+setup. Type the diameter it measures, not the one in the file's name. What it most often asks:
+
+- **The bore**, too small for the M5 thread once a print loses about 0.1 mm: draw it 5.1 mm across
+  its flats (the check names the circle to draw for the bore's own number of sides), or open the
+  print with a 5 mm drill. A nut sunk into the hub is fine: the narrowest hole on the axis is the
+  bore.
+- **The unit**: an STL file has none. A model far under 50 mm across is probably in inches; scale
+  it to millimetres.
+- **The direction** comes from the model alone: a model that pulls turning counter-clockwise seen
+  from above pulls on the stand either face up. If a print pushes, check the motor's direction
+  ([First turns and stops](bringup.md#first-turns-and-stops)) before mirroring the model.
+
+It ends with exit status 0 when the propeller can be spun as it is, 1 when something is to change,
+2 for a mistake in the command line.
+
+## Set the vibration's limits for a propeller
+
+The board stops a run on its own when the stand shakes too hard ([the watch and the
+limits](protocol.md#limits-the-watch-and-stops)), two ways, each a stop that asks for the
+propeller's inspection before Retry, its words on the run page and on the screen:
+
+- **The watch on vibration**, in each dwell: an axis's level over 50 ms more than twice its median
+  at that point, and at least 1 g above it, for half a second: a propeller loosening or cracking.
+  `watch_vibration_percent` is how far above the median, 100 % by default, and
+  `watch_vibration_floor_g` the least rise, 1 g, so that the motor alone's low speeds, 0.03 to
+  0.4 g, do not stop on a doubling of nothing.
+- **The vibration ceiling**, wherever the motor turns, between points too: any axis above
+  `vibration_limit_g`, 11 g RMS by default, over half a second.
+
+**What the stand has measured**, each axis's RMS: the motor alone, in the base of 2026-12-21, from
+0.03-0.18 g at 2,200 RPM to 5.3-5.6 g on y at 18,700-19,250 RPM (x 1.4 g, z 1.0 g); in the base
+kept now, of 2026-12-22, after the screws holding the motor were replaced, 1.1 g on y at 18,700 RPM
+and 2.4 g at most, at 14,200 RPM; the standard three-blade 100 mm propeller
+0.15 g at 2,200 RPM and 0.9 g at 5,200, then a resonance at 6,700 RPM going up, where y rose within
+the dwell from 3 g to 12 g over half a second, the dwell's whole window reading 9.9 g; 11.15 g over
+half a second coming down at 5,950 RPM; and, in an earlier run, 14.5 g over a whole dwell at
+9,700 RPM, its samples at the sensor's ±16 g, so the true levels were higher. It finished both runs
+without damage. **The defaults stop it** going up at 6,700 RPM, the ceiling and the watch both: the
+watch sees x rise fourfold within the dwell, as a loosening would. For a propeller that shakes like
+it, turn both off for its experiment, or raise them; a ceiling of 16 g is never reached, as no RMS
+the sensor reads can pass it, so it is the same as 0, and anything under about 15 g may stop this
+one. Every number here is a first guess from those runs, to be refined as more propellers are
+measured.
+
+**For one experiment**: the Set up page's step 4, *The vibration's watch and ceiling*, its three
+fields, each with its "?"; or on the console, after `experiment new`, as
+[the README](../README.md#from-the-command-line)'s standard propeller does:
+
+```
+experiment set vibration_limit_g=0 watch_vibration_percent=0
+```
+
+The experiment's config.json keeps what it ran with, in `vibration`, and Retry by id uses it.
+
+**As the defaults** every new experiment starts from: the Settings page, its parameters of the same
+names, then Save; or `set vibration_limit_g=12` and `save` on the console. A draft made before the
+change keeps its own; make a new one to take them.
+
+**The thrust's floor**, `watch_thrust_floor_g`, 0.1 g by default, is a default only: the watch on
+thrust needs a fall or a rise of 15 % and of 0.1 g at least, so that a dry run, whose thrust is the
+load cell's noise about 0 g, runs to its end.
+
 ## Get an experiment off the stand
 
 At the stand, with [the safety rules](readme.md#safety): run the experiment from the pages
-([protocol.md](protocol.md#using-the-stand)). Then either way:
+([protocol.md](protocol.md#using-the-stand)). Then one of three ways:
 
 **Download a pack** over the stand's Wi-Fi: on the Experiments page, tick the experiment, which
 ticks its base too, and press Download ([how packs are made](protocol.md#download)). The file lands
@@ -125,6 +197,28 @@ that folder as well.
 and put it in a card reader on the computer; copy the experiment's folder and its base's from the
 card's `experiments/` folder (each `experiments/<id>/`) into a folder of yours. Copy, never move:
 the card keeps the originals. Put the card back and press Mount on the Settings page.
+
+**Copy over USB**, from the stand's own Linux computer with the board on its USB: a clone of the
+repository with its `garden` submodule (`git submodule update --init`), a devices.list at its root
+that names the board ([the README](../README.md#the-firmware-and-the-tools)), and pyserial, the
+system's python3-serial; `<port>` is the board's `/dev/serial/by-id/` path. Only between
+experiments: each batch of files restarts the board. In the repository's folder:
+
+```
+tools/fetch.py <port> --list                          # the card's experiments, a row each; the report column says whether results.json is there
+tools/console.py <port> "sleep 15" "report id=<id>"   # where it says no: writes its results.json
+tools/fetch.py <port> <id> ~/Downloads                # its folder into ~/Downloads/<id>/
+tools/fetch.py <port> <base id> ~/Downloads           # and its base's
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/<id> ~/Downloads/<base id> --open   # into <id>_and_1_more_analysis/
+```
+
+It is slower than the Wi-Fi: 68 MB came in about 9 minutes. Stopped part way, it is run again, and
+fetches only the files not yet whole, as `<id>.fetched` beside the folder records them: leave that
+file there while a fetch of the experiment is still to come. When a file the experiment's
+index.csv lists is still missing at the end, it says so and ends with an exit status other than 0.
+A results.json the card does not have is said, and is no failure: the `report` line above writes
+it, its attach having restarted the board, and a fetch after it brings it. The analyzer takes the
+folders as ones copied off the card ([Analyse](#analyse)).
 
 ## Analyse
 
@@ -203,10 +297,73 @@ Markdown viewer. Both link the charts in charts/, so the folder stays together.
   the headline in short.
 - **Which is louder**, for an experiment with its base: the headlines at equal thrust and at equal
   power, which join loudness and efficiency, then the charts.
+- **The wake's loading**, after the acoustics: the pressure at the wake probe's mouth against speed
+  and thrust, and for a propeller its ratio to the average loading, the ring of the disc the mouth
+  samples, and what the wake cannot tell; the air, its density and the room's pressure, temperature
+  and humidity, and the diameter the ratio rests on are among the experiment's facts.
+- **Vibration**, after the wake: each axis against speed and thrust, the base's beside it, and each
+  dwell against the run's own ceiling and watch, with what reached the sensor's ±16 g. A banner
+  that the down leg shakes harder says to inspect the print and its seat before the next run.
+- **The room's sensors**, at the head of *The room's air*: from firmware 0.5 on, each of the three
+  room sensors made the room's by the board with its own offset from config.json, beside the room's,
+  and how many windows had the room's temperature from the BMP280 because the SHT45 gave nothing. A
+  part with an offset set whose "Above the room's" drifts from 0 run after run wants its offset
+  found again against a reference thermometer, three subtractions from one reading
+  ([bring-up](bringup.md#the-rooms-air)); the offsets are set on the device page's config.json
+  panel. A part whose offset is still 0, the template's, stands its own warmth above the room's
+  there, a few degrees, as expected. A run without the SHT45 still has the room's temperature, the
+  BMP280's, but no humidity: the air's density then takes 50 %, as the window table's last column
+  says, and the setup's check warns of it before Start.
 
-Distrust what the report flags: numbers not trusted, a room that changed, a base absent. A dry run's
-speeds are simulated, and it is never compared. What each table and chart holds is
+Distrust what the report flags: numbers not trusted, a room that changed, a base absent, a
+propeller's wake that reads zero throughout (the probe lifted out of the wake), a wake marked ≥
+(past the sensor's range), a vibration marked ≥ (at the sensor's rail) or near the ceiling.
+A dry run's speeds are simulated, and it is never compared. What each table and chart holds is
 [analysis.md](analysis.md#the-analyzer)'s.
+
+## Bring-up's recordings
+
+While the stand is [brought up](bringup.md), its checks record loose files with `record id=<n>`,
+each check its own record ids: 21 to 23 for the pole count, 31 to 35 for the microphones, 36 to 40
+for the swap test, 41 to 43 for the tap test, 44 and 45 for the Wi-Fi off and on, and 51 to 60 for
+the vibration sensor. They land in the
+card's `manual/` folder, as `<id>_top.wav`, `<id>_plane.wav`, `<id>_bottom.wav` and
+`<id>_vibration.wav`. To get them, on the stand's Wi-Fi, open `http://192.168.71.1/pack?folder=manual`
+in the browser, which downloads them as `manual.zip`; or copy the card's `manual/` folder as [Get an
+experiment off the stand](#get-an-experiment-off-the-stand) copies an experiment's.
+
+The analyzer groups the files by the record id in their names and holds each to what bring-up
+expects. In the report, under **Loose recordings**, **Bring-up's checks** lists first what is not as
+expected, then what to set on the stand, then every check, each with what was measured, what
+bring-up expects, and ✓ or ✗; bringup.csv holds the same rows. What no file holds is typed after the
+pack, as these three examples do, one option or several:
+
+```
+cd ~/propeller_prober                         # a downloaded copy: cd ~/propeller_prober-main
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/manual.zip --open
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/manual.zip --electrical-rpm 21=8400,22=11200,23=14000 --open
+uv run --locked --python 3.13 tools/analyze.py ~/Downloads/manual.zip --moving-mass-g 20.4 --listen top=45.1,plane=44.8,bottom=46.0 --open
+```
+
+| Option | What it gives the analyzer | What it gives back |
+|---|---|---|
+| `--electrical-rpm 21=<rpm>,22=<rpm>,23=<rpm>` | the pole count: each record's electrical RPM, as the telemetry showed it; without it, records 21 to 23 are only named | the pole pairs at each throttle, and `set pole_pairs=<n>` when they agree |
+| `--blades <n>` | the pole count's propeller, when it has other than two blades | |
+| `--moving-mass-g <grams>` | the tap test: the parameter `moving_mass_g`, as `get moving_mass_g` gives it | the cell's stiffness |
+| `--listen top=<dB(A)>,plane=<dB(A)>,bottom=<dB(A)>` | record 33: the levels `ok listen` gave before the swap test set the offsets; after it, each plus its `calibration.microphone_offsets_db` | record 33 held to the room's level too |
+| `--swap-test <silence>,<before>,<after>,<before>,<after>` | the swap test under other ids than 36 to 40; given twice, a repeat | the microphones' offsets |
+| `--tap-test 41,42,43`, `--room-test 33`, `--display-test 34,35`, `--vibration-test 51-60` | those checks under other ids | |
+| `--overlay <a>,<b>` | any two records, as `--overlay 44,45` for the Wi-Fi off and on; given again for another pair | their spectra drawn together, and each band's difference |
+
+What to set is given as the stand takes it, to type on its console or to enter on the device page's
+config.json panel, in the board's own sign: `set pole_pairs=7` then `save`, or
+`config set name=calibration.microphone_offsets_db.plane text=1.5`. The terminal lists the same
+commands after `to set:`; type the day in place of `<the tap test's day, YYYY-MM-DD>`. Nothing is
+given to set while its check is not as expected: see to what the check names, and record again. A
+microphone's file begins where the board started that microphone, whose output first falls from a
+large offset and returns slowly, below 10 Hz: the analyzer takes a loose file's unweighted level and
+peak above 10 Hz, and leaves out a start whose sound above it has not settled, as the report's table
+of loose recordings says.
 
 ## When something goes wrong
 
@@ -235,6 +392,7 @@ speeds are simulated, and it is never compared. What each table and chart holds 
 | `the report, not opened, as no browser starts from this terminal` | no browser this terminal can start, as over SSH or in WSL without a Linux browser | the `open it with:` command under it, or as [Open the report](#open-the-report) says |
 | `... held the analysis of ..., now replaced by this one` | the folder held an analysis of other experiments, as a pack of the same name leaves it | analyse that pack again to have its analysis back, renamed or with `--out` naming a folder of its own, as [Analyse](#analyse) says |
 | report.md shows as plain text without charts | the viewer does not draw Markdown | open report.html |
+| `argument --electrical-rpm: ... is not <record id>=<electrical RPM>`, or another of bring-up's options, then exit status 2 | the option's value is mistyped | type it as [Bring-up's recordings](#bring-ups-recordings) shows: ids and numbers separated by commas, no spaces |
 
 ## Keep and share
 

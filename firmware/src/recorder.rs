@@ -70,6 +70,7 @@ use experiment::{Position, RecordingsBack, SoundLevel, VibrationSummary};
 use crate::channels::{self, Receiver, TryRecvError};
 use crate::display::{self, Shown};
 use crate::drivers::card::{self, Card};
+use crate::drivers::fatfs_scratch;
 use crate::drivers::microphone::{self, Microphone, Recorded, Refusal, Verdict};
 use crate::drivers::qmi8658;
 use crate::lines::{self, Maybe};
@@ -425,7 +426,7 @@ impl Recorder {
         // as a microphone is while its last recording is not back. Not
         // streaming, or with the tower's bus not started, the microphones
         // record alone, and nothing more is said: the tower's thread, or
-        // main's `i2c` warning, said so once.
+        // the `i2c` warning at boot (tower::spawn), said so once.
         let streaming = tower::running().1;
         let vibration = match self.vibration.as_ref() {
             Some(handle) if streaming && !handle.idle() => {
@@ -1007,7 +1008,8 @@ fn save_files(card: &mut Card, id: u32, handed: Receiver<Recordings>, reply: cha
     };
     let mut saved = Saved { files: 0, bytes: 0, failure: None, recordings: Recordings { microphones: Vec::new(), vibration: None } };
     let folder = match card.mounted() {
-        true => std::fs::create_dir_all(card::path("manual")).map_err(|error| format!("manual/ not made: {error}")),
+        // manual/ at the first `record`, its cluster cleared from PSRAM (drivers/fatfs_scratch.rs).
+        true => fatfs_scratch::create_dir_all(card::path("manual")).map_err(|error| format!("manual/ not made: {error}")),
         false => Err("no card mounted".to_string()),
     };
     if let Err(failure) = folder {
@@ -1047,10 +1049,15 @@ fn save_files(card: &mut Card, id: u32, handed: Receiver<Recordings>, reply: cha
 }
 
 /// One file: made, written whole, synced, closed (when `file` is dropped at
-/// the end of the function).
+/// the end of the closure). FatFs's own blocks in PSRAM throughout
+/// (drivers/fatfs_scratch.rs, `writing`): manual/ gathers every `record`'s
+/// files, and the one whose name fills its cluster has FatFs clear the next
+/// from a 32 KB buffer of its own, only ever written to the card.
 fn write_file(path: &str, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
-    let mut file = std::fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    fatfs_scratch::writing(|| {
+        let mut file = std::fs::File::create(path)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
 }

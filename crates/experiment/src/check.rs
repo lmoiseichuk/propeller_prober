@@ -31,6 +31,12 @@
 //! and two notes: a down leg with no point (`no_down_points`), and a material named but its
 //! numbers not both typed, whose limit is then PLA's (`material_as_pla`).
 //!
+//! **No zero at the top's turn** (`top_turn_zero=no`), with a down leg to run on into, is warned
+//! (`no_turn_zero`): the down leg's thrust then rests on the zero before the up leg, and the zero
+//! line on two zeros a whole sweep apart, so a mount that settles or a cell that drifts in the
+//! sweep is spread over all of it. In a baseline, whose thrust is the motor's alone, it is a note
+//! under the same code.
+//!
 //! **Each field's range is draft.rs's**: the check shows every field as `item draft` would and
 //! hands it back to `draft::set` on a copy, so that a draft read back from a config.json is held
 //! to exactly the ranges a typed one is, written once.
@@ -540,6 +546,7 @@ pub fn check(setup: &Setup, parameters: &RunParameters, board: &Board) -> Checke
     if let Ok(legs) = points::legs(&setup.points) {
         mode_findings(setup, &legs, &board.modes_hz, &mut findings);
         down_leg_findings(setup, &legs, &mut findings);
+        turn_zero_findings(setup, &legs, &mut findings);
     }
     base_findings(setup, board, &mut findings);
     sensor_findings(board, &mut findings);
@@ -863,6 +870,37 @@ fn down_leg_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
     ));
 }
 
+/// **No zero at the top's turn** (`top_turn_zero=no`): the motor runs from the up leg straight
+/// into the down leg, whose thrust then rests on the zero before the up leg. A warning, as the
+/// turn's zero is what catches a mount that moved in the up leg -- the first baseline's caught one
+/// that had shifted 1.68 g; a note in a baseline, whose thrust is the motor's alone. Nothing with
+/// no down leg, where there is no turn to run on from: the leg comes down to the zero after.
+fn turn_zero_findings(setup: &Setup, legs: &Legs, findings: &mut Vec<Finding>) {
+    // Two guard clauses: a zero at the turn, or no down leg, and there is nothing to say.
+    if setup.top_turn_zero || legs.down.is_empty() {
+        return;
+    }
+    let words = "no zero at the top's turn: the motor runs from the up leg straight into the down \
+                 leg, so the down leg's thrust rests on the zero before the up leg, and the zero \
+                 line on two zeros a whole sweep apart";
+    match setup.kind {
+        Kind::Propeller => findings.push(warning(
+            "no_turn_zero",
+            format!(
+                "{words}: a mount that settles or a cell that drifts in the sweep is spread over \
+                 all of it; top_turn_zero=yes stops for a zero at the turn"
+            ),
+        )),
+        Kind::Baseline => findings.push(note(
+            "no_turn_zero",
+            format!(
+                "{words}, which in a baseline is the motor's alone; the analyzer warns where the \
+                 zeros either side are more than 0.1 g apart"
+            ),
+        )),
+    }
+}
+
 /// **A base whose conditions differ from today's**: each condition a warning of its own, so that
 /// the page marks it; compared only where both are known, by [`differing_conditions`]. While the
 /// board still reads them, a note says so; when it could not
@@ -1023,8 +1061,9 @@ fn differs<T: Display>(what_differs: &str, today: &Option<T>, base: &Option<T>) 
     )
 }
 
-/// **Today's room, as the base's is compared with it**: the SHT45's, else the draft's typed
-/// temperature, which is used only without it.
+/// **Today's room, as the base's is compared with it**: the board's, the SHT45's made the room's,
+/// or while the SHT45 is silent the BMP280's; else the draft's typed temperature, which is used
+/// only when neither answers.
 fn today_room_c(setup: &Setup, board: &Board) -> Option<f32> {
     match board.today.room_temperature_c {
         Some(measured) => Some(measured),
@@ -1312,13 +1351,31 @@ fn sensor_findings(board: &Board, findings: &mut Vec<Finding>) {
                 .to_string(),
         ));
     }
+    // The SHT45 silent names what stands in for it while the BMP280 answers: the BMP280's
+    // temperature plus its own offset, which an offset still at the template's 0 leaves a few
+    // degrees warm, and no humidity at all. With both silent, the typed temperature stands in,
+    // as the setup asks for it.
+    let mut bmp280_missing = false;
     for sensor in &board.room_sensors_missing {
-        findings.push(warning(
-            "room_silent",
-            format!("the {sensor} does not answer: the experiment runs without it"),
-        ));
+        if sensor == "BMP280" {
+            bmp280_missing = true;
+        }
+    }
+    for sensor in &board.room_sensors_missing {
+        // A `match` on the name as a `&str`, its first arm guarded: taken only for the SHT45 and
+        // only while the BMP280 answers; every other case falls to the plain words.
+        let text = match sensor.as_str() {
+            "SHT45" if !bmp280_missing => SHT45_SILENT_WORDS.to_string(),
+            _ => format!("the {sensor} does not answer: the experiment runs without it"),
+        };
+        findings.push(warning("room_silent", text));
     }
 }
+
+/// **The `room_silent` words for the SHT45 while the BMP280 answers.** A `\` at a line's end inside
+/// a string literal joins the next line to it, its leading spaces dropped.
+const SHT45_SILENT_WORDS: &str = "the SHT45 does not answer: the experiment runs without it, the \
+    room's temperature the BMP280's plus calibration.bmp280_temperature_offset_c, and no humidity";
 
 /// **The weighed mass**: under −0.5 g or over 20 g in any experiment -- a foreign object, a lead
 /// caught, a stale calibration -- over 0.5 g in a baseline, under 0.3 g with a propeller. One

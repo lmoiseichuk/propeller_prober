@@ -22,7 +22,7 @@ const WORDS = {
   settle: "settling on the point",
   dwell: "a dwell: recording",
   save: "saving the last dwell",
-  turn: "the turn between the legs",
+  turn: "a leg's end: down to a stop for a zero",
 };
 
 const element = (id) => document.getElementById(id);

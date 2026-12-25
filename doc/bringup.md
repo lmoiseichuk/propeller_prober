@@ -55,7 +55,8 @@ serves with clusters of 32 KB or more (`sudo fsck.fat -n -v`). It goes in with t
 
 | Do | Expect | If not |
 |---|---|---|
-| `card test size_mb=100`: 100 MB written and read back | `write_mb_per_s` 2 or more, so that a dwell's recordings reach the card while the next point settles; `longest_write_ms` under the 250 ms a card may take ([protocol.md](protocol.md#audio)) | erase it with the SD Association's formatter and its overwrite option, make it FAT32 again, then try another card |
+| `card test size_mb=100`: 100 MB written and read back | `piece_kb=32`, or 16, 8 or 4 when the internal RAM the DMA reaches had no longer piece free for the test's buffer, a lower rate then; `write_mb_per_s` 2 or more, so that a dwell's recordings reach the card while the next point settles; `longest_write_ms` under the 250 ms a card may take ([protocol.md](protocol.md#audio)) | erase it with the SD Association's formatter and its overwrite option, make it FAT32 again, then try another card; under 2 MB/s with a piece under 32 KB: the test again later, or after a restart with the Wi-Fi off, before the card is judged; `busy`, `no 4 KB of DMA-capable internal RAM in one piece for the test's buffer`, its words giving the heap: that RAM is short, never a card fault, and the board must still be up -- a restart instead, `reset_reason=PANIC` after `memory allocation of ... bytes failed`, is a buffer the heap was not asked for, the firmware to fix |
+| `probe card`: the 512-byte file written and read back from internal RAM, then from the LP RAM and the TCM, where malloc() puts a buffer once internal RAM is short, each of which the SD driver must copy through its own buffer | `ok probe problems=0`, with no `esp_cache_msync` line on the console | `written from LP RAM could not be written and read back`, with `esp_cache_msync(113): invalid addr or null pointer` on the console: the image lacks the card's buffer check (drivers/card.rs, "Buffers the DMA cannot take"), and a run's end can lose a write the same way; `never went through the card's buffer check`: the file read back, but the probe no longer tests the check, as FatFs no longer hands the driver the probe's own buffer |
 | Power cuts, since unplugging the charger is the hard stop: `record id=1 duration_ms=2000`, then ten times `record id=<2 to 11> duration_ms=30000`, the charger unplugged each time between its `recorded` and `saved` lines | the board boots and the card mounts each time; afterwards, in a card reader, `fsck.vfat -n` finds no errors and recording 1's files are whole, each microphone's 288,512 bytes | twice unmountable: retire the card; errors on a second card too: the firmware's order of writes |
 
 ## The ESC's settings
@@ -74,10 +75,14 @@ other brake off; sine start-up off, as AM32 reports no speed while it turns the 
 which the `no_rotation` stop ([protocol.md](protocol.md#limits)) would take for a motor that does
 not turn; the beacon off, to keep the silence recordings silent; telemetry on a timer off, where
 offered, as the board asks for each packet ([pinmap.md](pinmap.md#the-esc-and-the-motor)); a current
-limit near the charger's current at 9 V, if offered. Write them, read them back, then the charger
-out and the leads back on their pins. **Leaves in config.json**, on the device page's config.json
-panel, or `config set name=<name> text=<value>` ([above](#before-the-first-run)): the firmware and
-its version as `esc.firmware`, these settings as `esc.settings`.
+limit near the charger's current at 9 V, if offered. Stuck-rotor protection may stay on: AM32 then
+also cuts a motor it steps blindly too long, and the [spin-up](protocol.md#states)'s attempts, each
+from zero throttle, and the loop's hold after them keep within its count. Note its setting and the
+startup power with the rest, as both decide how a heavy propeller starts. Write them, read them
+back, then the charger out and the leads back on their pins. **Leaves in config.json**, on the
+device page's config.json panel, or `config set name=<name> text=<value>`
+([above](#before-the-first-run)): the firmware and its version as `esc.firmware`, these settings as
+`esc.settings`.
 
 An unarmed AM32 ESC that gets no frame for 2 s restarts and plays its 0.6 s start-up tune at every
 start, so in `idle`, when the board sends no frames, it may chirp about every 2.6 s (computed from
@@ -142,14 +147,32 @@ checks it ([First turns and stops](#first-turns-and-stops)). **Leaves in config.
 
 The BMP280 of the AHT20 and BMP280 module and the SHT45 give the air's density per dwell and the
 pressure that corrects the wake's reading ([protocol.md](protocol.md#analysis)) once the BMP280's
-offset is known; the module's AHT20, in the electronics' warm air, is only probed.
+offset is known; the module's AHT20, in the electronics' warm air, is read by `probe`, when
+`sensor command=get` asks and every 2 s in a run, never for the room: each run's points.csv keeps
+the three parts' own readings beside the room's, which the analyzer sets side by side
+([analysis.md](analysis.md#the-rooms-sensors)). **The SHT45's slot is among the electronics too**, in
+a perforated box whose air runs a few degrees warmer than the room's
+([stand.md](stand.md#overview)): so the room's temperature is the SHT45's plus
+`calibration.room_temperature_offset_c`, found below against a reference thermometer, and the room's
+humidity the SHT45's moved to that temperature ([protocol.md](protocol.md#configjson), the
+`calibration` row). **The BMP280 and the AHT20 have offsets of their own**, found from the same
+reference reading: `calibration.bmp280_temperature_offset_c`, whose sum with the BMP280's own is the
+room's temperature while the SHT45 does not answer -- a lead off, a failed part -- so that a run then
+still has the room's temperature rather than one typed, though no humidity; and
+`calibration.aht20_temperature_offset_c`, whose sum goes to the AHT20's columns made the room's alone, never the room's. Each run's
+points.csv keeps each part made the room's beside its own, and the analyzer sets them against the
+room's, so that a run shows whether the three still agree. An offset holds for the warmth it was
+found in; moving the SHT45 out of the electronics' air is the better cure, its offset then set back
+to 0.
 
 | Do | Expect | If not |
 |---|---|---|
 | `scan` | an `item device` line for each part on the internal bus: 0x38 `aht20`, 0x40 `ina226`, 0x44 `sht45`, and 0x76 or 0x77 `bmp280`, whichever the module's strap sets, which the board finds by itself; then `ok scan devices=4` | an address missing: that part's jumpers on its column ([pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)), 0x38 and the BMP280's both missing, the module's VCC or GND; an address with `part=-`: a chip the stand does not expect, a module with other chips than the parts list's; `bmp280` at both 0x76 and 0x77: another chip at one of them, the board reading the one that answers a BMP280's chip id, 0x76 first |
-| `probe aht20`, then `probe bmp280` | `ok probe problems=0` each, with no `item probe` line before it | an `item probe` line saying what is wrong, a BMP280's naming the address it uses: not answering, its jumpers; a failed checksum, with the byte sent and the one computed: a sent byte that changes from probe to probe, the bus's rise below, the same every time, an AHT20 whose last byte is no CRC; a temperature outside -10 to 60 °C, a broken part |
+| `probe aht20`, then `probe bmp280` | `ok probe problems=0` each, after one `item probe part=<part> problem=no ... text=well` line giving the reading the self-test took: the AHT20's temperature and humidity, the BMP280's pressure and its own temperature | an `item probe ... problem=yes` line saying what is wrong, a BMP280's naming the address it uses: not answering, its jumpers; a failed checksum, with the byte sent and the one computed: a sent byte that changes from probe to probe, the bus's rise below, the same every time, an AHT20 whose last byte is no CRC; a temperature outside -10 to 60 °C, a broken part |
 | `get room_pressure_pa`, beside a nearby weather station's pressure reduced to sea level, less about 12 Pa for each metre the bench stands above the sea; again yearly, and whenever the BMP280 changes, the offset found for another chip set to 0 until then (`config set name=calibration.room_pressure_offset_pa text=0`) | within about 4 hPa: the station's less the reading, in Pa, as `calibration.room_pressure_offset_pa`, on the device page's config.json panel, or `config set name=<name> text=<value>` ([above](#before-the-first-run)), which the analyzer adds to the BMP280's pressure | `-` with a `room_silent` warning: the module's jumpers on column 1, or, the warning naming another chip id, no BMP280 at that address, another module (0x60 is a BME280's); further off: a station's pressure not reduced to sea level, or the bench's height |
-| `get room_temperature_c`, the charger in for 15 minutes, a thermometer in still air beside the cage at the propeller's height, outside the wall | within a few tenths of a degree | `-` with a `room_silent` warning: the SHT45's lead on column 2; further off: the sun or a draught on one of them, or the electronics' warm air reaching the SHT45's slot ([stand.md](stand.md#overview)) |
+| `sensor command=get`, or the device page's Sensors panel opened, the charger in for 15 minutes, so that the electronics are as warm as in a run, a reference thermometer in still air beside the cage at the propeller's height, outside the wall: the `sht45` line's `temperature_c`, the SHT45's own, beside the `bmp280`'s and the `aht20`'s, each its own part's, and its `room_temperature_c`, the room's, which the experiments take | `room_temperature_c` within a few tenths of a degree of the reference; the BMP280's and the AHT20's warmer, among the electronics; the BMP280's the room's only while the SHT45 does not answer, the AHT20's never | `-` with a `room_silent` warning: the SHT45's lead on column 2; a steady difference: the electronics' warm air reaching the SHT45's slot ([stand.md](stand.md#overview)), so set the reference less the SHT45's `temperature_c`, to 0.1 °C, as `calibration.room_temperature_offset_c`, -10 to 10 °C, on the device page's config.json panel or `config set name=calibration.room_temperature_offset_c text=-3.0` ([above](#before-the-first-run)), the SHT45 reading 28.1 °C beside a reference's 25.1 °C; the same `sensor command=get` then shows `room_temperature_c` at the reference's and the room's humidity above the SHT45's own, and the SHT45's own reading beside them for the next check, yearly and whenever the SHT45 or the box changes; a difference that wanders: the sun or a draught on one of them |
+| The same reading, the reference beside the three: **each part's offset is the reference less its own `temperature_c`**, three subtractions from one reading, each to 0.1 °C or finer, as hundredths are kept: the SHT45's as above, the `bmp280` line's as `calibration.bmp280_temperature_offset_c` and the `aht20` line's as `calibration.aht20_temperature_offset_c`, each -10 to 10 °C, on the device page's config.json panel or `config set name=calibration.bmp280_temperature_offset_c text=-2.65`; for example, the reference 25.1 °C, the SHT45 28.1, the BMP280 27.75 and the AHT20 27.5 give -3.0, -2.65 and -2.4. An offset may stay at 0, the template's, until it is checked: its part's columns made the room's are then its own, and the report's "Above the room's" shows its warmth over the room's rather than a calibration's error. `sensor command=get` then | each line's `offset_c` the one set and, where it was found, its `room_temperature_c` within a few tenths of the reference: the SHT45's `room=yes`, the BMP280's `room=no`; `get room_temperature_from` `sht45` | an `error config set ... code=bad_argument` naming the member and its range: a typing mistake, or a part in the sun; a line's `room_temperature_c` still its own: the member's name mistyped, which `config` lists |
+| The SHT45's lead off its column, a few seconds, then back, the Sensors panel open | `room_silent` for the SHT45; the `sht45` line `room=no` and empty, the `bmp280` line `room=yes`, `get room_temperature_from` `bmp280` and `get room_temperature_c` the BMP280's own plus its offset, the room's humidity `-`, the setup page's room line naming the BMP280 and asking no typed temperature; the lead back, the SHT45 the room's again at its next read | the room's temperature `-` with the SHT45 off: the BMP280 silent too, its jumpers on column 1; never the BMP280's: a firmware before 0.5 |
 | The oscilloscope on SCL at the I2C block, the INA226, the AHT20 and BMP280 module and the SHT45 on it | each rise, from 30 to 70 % of 3.3 V, under 1,000 ns, near [pinmap.md](pinmap.md#the-aht20-the-bmp280-and-the-sht45)'s estimate | slower: more capacitance than estimated, the SHT45's lead the longest: a lower clock in the firmware |
 
 ## First turns and stops
@@ -203,6 +226,15 @@ page's config.json panel, or `config set name=<name> text=<value>` ([above](#bef
 its check as `motor.pole_pairs_check` and the lowest steady speed, now in RPM, as
 `motor.lowest_steady_rpm`.
 
+**In the analyzer** ([operator.md](operator.md#bring-ups-recordings)): the three records with the
+electrical RPM noted for each, `--electrical-rpm 21=<rpm>,22=<rpm>,23=<rpm>`, and `--blades <n>` for
+a propeller of other than two blades; it gives the pole pairs at each throttle and, when they agree
+on a whole number, `set pole_pairs=<n>` and the words for `motor.pole_pairs_check`. It leaves out
+the motor's own electrical tones, whole multiples of the electrical RPM ÷ 60, which move with the
+throttle too, and sets nothing when another line that moves with it, within 10 dB of the first,
+gives another whole number, as
+the shaft's once-a-turn tone does.
+
 ## The speed loop
 
 The loop's gains, `kp` and `ki`, are tuned once on the motor alone, and the [throttle
@@ -213,9 +245,12 @@ back down.
 
 | Check | Expect | If not |
 |---|---|---|
+| The start from rest, `show telemetry=on status=on` before the first `speed` | the [spin-up](protocol.md#states)'s throttle, 136 at 9 V, in every `telemetry` line until the set point leaves 0, within about 0.2 s, `electrical_rpm` above 0 from the first line; no `throttle_limited` among the `status` line's flags in the seconds after, the hold at 252 after a spin-up never reached | a `no_rotation` warning, a start attempt failed, the throttle 0 and then 204: the motor alone starts at once, so a phase lead or [the ESC's settings](#the-escs-settings); the flag just after the start: the hold reached, by a `ramp_up_rpm_per_s` above its default or a kv far from the motor's |
 | Each step | settled ([the settle test](protocol.md#steps)) in about 5 s with little overshoot | it swings: halve `kp`; it creeps: raise `ki`; it starts far off: kv is far from the motor's |
 | Every step up to the cap | no `throttle_limited` among the `status` line's flags; no restart | the flag: a low voltage, or kv far above the motor's; a restart: a lower `ramp_up_rpm_per_s` |
 | The ceiling: disarmed, `set throttle_margin=0.8`; `arm`, `speed rpm=<the cap>`; afterwards `speed rpm=0` and `disarm`, then `throttle_margin` back to its default | the throttle held at `throttle_max`, `throttle_limited` among the flags, the speed near 0.8 times the cap | the speed at the cap: there is no ceiling: go no further |
+| A spin-up that never turns: `disarm`, the charger out, MOTOR_PLUG parted, all three phases open; the charger in, `arm`, `show telemetry=on`, `speed rpm=3000` | in the `telemetry` lines, `electrical_rpm` 0 throughout and the throttle 136 to 0.5 s, 0 to 0.8 s, 204 to 1.3 s, 0 to 1.6 s, then 252, at 9 V, a `no_rotation` warning at each failed attempt; a `no_rotation` stop 2.1 s after the throttle first rose, `value=2100` or a few ms more as the passes fall, the last warning after it naming the throttles 136, 204 and 252; `arm` then answers `inspection_needed` until the charger is unplugged; the charger out, the plug joined again | no stop by 2.6 s, or a throttle above 252: go no further |
+| A spin-up against a held rotor: the charger out, the bell blocked against turning by something fixed in place, a strap or a wedge, never a hand; the cage home, the charger in, `arm`, `set current_max_ma=1000`, `show telemetry=on status=on`, `speed rpm=3000`; the charger out before the block comes off | the throttle 136, 204 and 252, 0.5 s each, 0 for 0.3 s between them; `current_ma` at most about 0.4 A (an estimate); a `no_rotation` stop 2.1 s after the throttle first rose, `value=2100` or a few ms more; the bell barely warm | a `current_high` stop: the stall draws far more than estimated, so look at the motor's resistance before a heavy propeller; no stop by 2.6 s: go no further |
 
 `save` keeps the gains. **Leaves in config.json:** `kp` and `ki`.
 
@@ -251,6 +286,19 @@ takes each off its microphone's levels from then on -- the status line's, `liste
 experiment's points.csv -- as the analyzer takes it off its own, so that the analyzer's check of
 points.csv's levels agrees.
 
+**In the analyzer** ([operator.md](operator.md#bring-ups-recordings)), the swap test's records are
+`record id=36 duration_ms=10000`, the silence with the loudspeaker off; 37 and 38, the pink noise
+before and after top and plane are swapped; 39 and 40, before and after top and bottom are swapped;
+`--swap-test <silence>,<before>,<after>,<before>,<after>` names other records, and given twice is a
+repeat. It gives each offset as the `config set` that sets it, in the board's sign, none beyond
+±3 dB, and a repeat's as the mean of the two. Record 33 is held to `listen`'s levels with
+`--listen top=<dB(A)>,plane=<dB(A)>,bottom=<dB(A)>`, each as `ok listen` gave it before the swap test
+set the offsets, or after it plus that microphone's offset, and `--room-test <id>` names another
+record; records 34 and 35 are overlaid and the second held to no display line the first lacks,
+`--display-test <off>,<on>` naming others and `--overlay <a>,<b>` any two. The Wi-Fi row's two
+recordings, `record id=44 duration_ms=10000` with `wifi off` and `id=45` with it on, are overlaid with
+`--overlay 44,45`; every microphone's file is held to no beacons' comb.
+
 ## The vibration sensor
 
 That the vibration sensor answers, reads every sample once and lies as mounted, and that the
@@ -263,6 +311,12 @@ analyzer and the oscilloscope at TOWER_I2C_SOCKET on the perfboard.
 | The logic analyzer on SDA and SCL, the SDP810 streaming | polls of the counter's low byte at address 0x6A or 0x6B, which ADO's level and the chip's version pick (the firmware tries both) and, at each step, one 6-byte burst from register 0x35; three SDP810 reads at 0x25 in each 50 ms, each straight after a burst, never between a poll and its burst; every gap between two transactions under about 46 µs at 1,880 samples/s, 62 µs at 1,793.6 and 38 µs at 1,974, with the SDP810's reads (computed; [protocol.md](protocol.md#analysis)), the rate as the vibration file's header gives it | no bursts: the ribbon's SDA or SCL; longer gaps: the firmware's I2C driver |
 | The oscilloscope on SDA and SCL, the SDP810 streaming | each rise, from 30 to 70 % of 3.3 V, under fast mode's 300 ns, near [pinmap.md](pinmap.md#the-qmi8658c)'s estimate; the real SCL frequency, noted | slower: the 2.2 kΩ pull-ups at TOWER_I2C_SOCKET |
 | A page open, `show telemetry=on`: `record id=<51 to 60> duration_ms=30000` ten times, the card writing between them | in the analyzer, no gap in any vibration file's counter channel and no `vibration_lost` flag in the telemetry; each file's rate within 1,700-1,975 Hz; 3-5 mg RMS on each axis, more in z, with a peak near the vertical mode, if the bench shakes; the means, z within ±0.2 g of +1 g, x and y within ±0.2 g of 0 | gaps: the gaps between transactions of the second row, which only the firmware can shorten; z off: the module not flat under the seat, or not mounted parts down with its pins towards the holder as [stand.md](stand.md#the-holder-the-cell-and-the-support) has it, or `stand.vibration_axes` not as it lies: the firmware writes the files in the axes that member gives, `-x,y,-z` until it is set and when it is not a right-handed set, with a `config` warning |
+
+**In the analyzer**, with no option ([operator.md](operator.md#bring-ups-recordings)), every loose
+vibration file is held to the last row's gaps, rate and means in the axes the board wrote it, the
+stand's; its RMS only in records 51 to 60, or those `--vibration-test` names, with the lines that
+hold it named and z's line near the vertical mode listed: any other record's stand moves or is not
+asked about.
 
 ## The tap test
 
@@ -280,6 +334,12 @@ pencil three or four times, a second apart, while recording; read the spectrum j
 `stand.modes_hz`, separated by commas, and the day as `stand.modes_date`; again after a change to
 the moving parts.
 
+**In the analyzer** ([operator.md](operator.md#bring-ups-recordings)): `--moving-mass-g <grams>`,
+the parameter `moving_mass_g` as `get moving_mass_g` gives it, for the cell's stiffness, and
+`--tap-test <top>,<across>,<along>` for other records; it reads the holder's sway in the side's
+sound, and gives the modes to set as `stand.modes_hz`, with `stand.modes_date` to type, when every
+check of the tap test is as expected.
+
 ## The first baseline
 
 The whole chain on the motor alone: its points give kv, which this firmware does not work out yet
@@ -288,10 +348,10 @@ setup page, a new experiment with nothing on the shaft, a baseline, at 9 V: star
 lowest steady speed, top as high as the page accepts ([protocol.md](protocol.md#points)), 1,500 RPM
 steps, down leg offset by half a step.
 
-**Real runs first.** This firmware runs every step in a dry run alone until real runs are switched on
-for the first runs with the motor and the cell (`REAL_RUNS` in firmware/src/sequencer.rs, then a
-flash; [protocol.md](protocol.md#steps)): until then a baseline that is not a dry run records its
-silence and ends. This section, [the watch](#the-watch) and the cage's effect need them on.
+**Real runs** are on (`REAL_RUNS` in firmware/src/sequencer.rs; [protocol.md](protocol.md#steps)),
+since the first runs with the motor and the cell; with it off, a baseline that is not a dry run
+records its silence and ends. This section, [the watch](#the-watch) and the cage's effect need it
+on.
 
 | Check | Expect | If not |
 |---|---|---|
@@ -300,8 +360,8 @@ silence and ends. This section, [the watch](#the-watch) and the cage's effect ne
 | points.csv's `cell_deviation` | near the motor-still value, about 35 counts | rising with speed: the phase leads near the cell's lead |
 | kv, which this firmware does not measure yet: the analyzer's for the baseline, the report's "kv measured" or experiments.csv's `kv_rpm_per_v` ([protocol.md](protocol.md#the-base)'s slope, [analysis.md](analysis.md#the-analyzer)), then `set kv=<value>` and `save` | within about 10 % of the motor's rating | 12-17 % off: the pole count |
 | The files | a WAV file for every dwell and position, a vibration file for every dwell, and both for each silence; no `card_error` | [the card](#before-the-first-run) |
-| The report the run ended with ([protocol.md](protocol.md#the-report)): `experiment list`, and the baseline's events.csv | `report=yes` beside the baseline; events.csv's last row its `event kind=report`, `results.json written`, every dwell counted, in under 3,000 ms | `results.json not written, <n> KB free`: the internal RAM short, `report id=<id>` writes it now; another reason: its words |
-| `report id=<id>` for the baseline on the console; the Wi-Fi start event's free internal RAM, noted with this image and with the one before it | `ok report id=<id> duration_ms=<n>`, n under 3,000, its results.json the same but for `made`, and for `card_bytes` and `warnings`, which take in the rows the run's end added to events.csv after its report, a warning said while it was written among them; about as much free as with the one before it: the card thread's stack is 16 KB, as before the report, which takes its RAM only while it writes, beside what the images between the two keep; and well above the 64 KB a report begins with | over 3,000 ms: a slow card, or more rows than planned; several KB less: what else this image keeps; near or under 64 KB: the run's end and `report` will say so or answer `busy`, the firmware's RAM to look at |
+| The report the run ended with ([protocol.md](protocol.md#the-report)): `experiment list`, and the baseline's events.csv | `report=yes` beside the baseline; events.csv's last row its `event kind=report`, `results.json written`, every dwell counted, in under 3,000 ms, `begun with <m> KB of internal RAM free, <d> KB of it DMA-capable, <k> KB in one piece`: m well above the 48 KB a report begins with, some 5 to 10 KB under what the Wi-Fi start event said at boot -- the run's sequence, the journal's copy of the device's settings and its channel of events.csv's rows, held until the run's files close -- d at least 15 and k at least 5, the report's three 4 KB buffers; d and k, never measured before this image, noted beside the Wi-Fi start event's, to set the 20 KB the guard keeps for the Wi-Fi on the RAM the DMA reaches. m counts the LP RAM and the TCM, which no DMA reaches and malloc() hands out last, 32,628 and 8,080 bytes in the boot's heap, at most about 40 KB free together (its log rounds them down to 31 and 7 KiB): the runs' ends that said 54 to 56 KB free, before the watch gave its last dwell's samples back, left the L2 memory, d, at least about 14 to 16 KB of it, and with those 12 KB back d should be some 27 to 29 KB, about m less 40 while the LP RAM and the TCM are still free | `results.json not written, <n> KB free`, or `..., <d> KB of it DMA-capable, <k> KB in one piece`, or `(busy)`: the internal RAM short, or the part of it the DMA reaches, `report id=<id>` writes it now; m, or n, 15 KB or more under the Wi-Fi start event's: something held through the run that is not given back, as the watch's samples of the last dwell once were, the firmware's RAM to look at; d well under the Wi-Fi start event's while m is not: the run's blocks went to the RAM the DMA reaches, which the card's and esp_hosted's buffers need; another reason: its words |
+| `report id=<id>` for the baseline on the console; the Wi-Fi start event's free internal RAM, `<m> KB of internal RAM free, <d> KB of it DMA-capable, <k> KB in one piece`, noted with this image and with the one before it | `ok report id=<id> duration_ms=<n>`, n under 3,000, its results.json the same but for `made`, and for `card_bytes` and `warnings`, which take in the rows the run's end added to events.csv after its report, a warning said while it was written among them; about as much free as with the one before it: the card thread's stack is 16 KB, as before the report, which takes its RAM only while it writes, beside what the images between the two keep; and well above the 48 KB a report begins with, d well above 15 and k above 5 | over 3,000 ms: a slow card, or more rows than planned; several KB less: what else this image keeps; near or under 48 KB, or d near 15: the run's end and `report` will say so or answer `busy`, the firmware's RAM to look at |
 | The card thread's stack, in the words of each report's event: `the card's thread kept <n> bytes of its stack`, the least it has had free since the boot, the report's path the deepest it runs | n about 7,000: the report's deepest path, summed from the image's stack frames, leaves about 7 KB of the 16 KB | under 6,000: the path deeper than its frames say, or another job's deeper, `STACK_BYTES` in firmware/src/drivers/card.rs to raise; about 4 KB or less, at once |
 | The ZIP from the experiments page, timed | about 940 KB/s ([protocol.md](protocol.md#download)) | well under it, about 500 KB/s or less: a weak signal, or take the card to a reader |
 | The analyzer on the ZIP | its check of the board's means passes, and its check of results.json, `results_json` passed in experiments.csv ([analysis.md](analysis.md#the-analyzer)) | the board's numbers are not trusted until they agree |
@@ -318,15 +378,16 @@ beside `kv`, the baseline's id as `parameters.kv_source`, on the device page's c
 The watch's rules, the inspection after its stops and the pages' link-loss stops, tried on the motor
 alone before a propeller turns in an experiment, in short baselines with dwells near 10,000 RPM. The
 console is attached before each that uses `trip` ([protocol.md](protocol.md#transport)). The rows
-below need real runs, which this firmware has off until the first runs with the motor and the cell
-([protocol.md](protocol.md#steps)): until then a baseline that is not a dry run ends after its
+below need real runs, on since the first runs with the motor and the cell
+([protocol.md](protocol.md#steps)): with them off, a baseline that is not a dry run ends after its
 silence, and `trip` answers `not_armed`.
 
 | Do | Expect | If not |
 |---|---|---|
 | `trip rule=watch_power` in a dwell ([protocol.md](protocol.md#commands)) | `stop` with `reason=trip value=watch_power`; zero throttle in the next frame; the speed falling with `supply_mv` flat; the recording written as it stands; the run page's red banner | the motor brakes: [the ESC's settings](#the-escs-settings) |
 | `experiment retry` | refused, `inspection_needed`; then `experiment retry inspected=yes` accepted, as is the page's Retry once its confirmation is given | accepted without: go no further |
-| `trip rule=watch_sound`, then `trip rule=watch_speed`, each after a retry | each a stop naming its rule | — |
+| `trip rule=watch_sound`, then `trip rule=watch_speed`, then `trip rule=watch_vibration`, each after a retry | each a stop naming its rule | — |
+| The vibration ceiling, the motor alone under manual control: `set vibration_limit_g=1`, `arm`, then `speed rpm=17000`; afterwards `set vibration_limit_g=11` | a `stop` with `reason=vibration_high value=y:1.<nn>:1:<rpm>` between about 9,700 and 12,700 RPM, where the motor alone's y passes 1 g in the base kept now, of 2026-12-22 (0.59 g at 9,700 RPM, 1.03 g at 11,200, only just over, and 1.46 g at 12,700; the ceiling judges the last half second, 1,000 RPM of the ramp, so the stop may come past 11,200; the base of 2026-12-21 passed 2 g between 14,750 and 15,700 RPM, before the screws holding the motor were replaced); zero throttle in the next frame | the motor reaches 17,000 RPM: go no further |
 | A trip, then the charger unplugged and plugged in again | the board boots with the experiment `interrupted`; Retry on the run page ("Retry the interrupted experiment ...") asks for the inspection, then continues it from that sweep | Retry without the confirmation: go no further |
 | The console detached and one page open: close it | a `heartbeat` stop at once | it runs on: go no further |
 | Lock the phone, or carry it out of range | a `heartbeat` stop within `heartbeat_wifi_ms` | it runs on: go no further |

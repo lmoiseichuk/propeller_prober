@@ -7,11 +7,15 @@
 //! or none**, as the parameters' `set` is: one field out of range and nothing changes.
 //!
 //! The fields and their ranges (protocol.md, "Commands" and "Steps"): the sweep's five numbers,
-//! `dwell_s` 5 to 30 s, `sweeps` 1 to 10; `name`, 1 to 40 letters, digits, `-` and `_`; a
+//! `dwell_s` 5 to 30 s, `sweeps` 1 to 10, `top_turn_zero=yes|no`, whether the motor stops for a
+//! zero at the top's turn, yes unless set; `name`, 1 to 40 letters, digits, `-` and `_`; a
 //! `description` in printable ASCII that fits a client's 200-byte line; `room_temperature_c`;
 //! the propeller's `propeller`, `diameter_mm`, `blades`, `mass_g`, `material`,
-//! `layer_strength_mpa` and `density_g_cm3`; `base`, and `copy_points=yes`, which puts the
-//! base's five numbers into the draft once the firmware has read its config.json
+//! `layer_strength_mpa` and `density_g_cm3`; the vibration's watch and ceiling for this
+//! experiment, `watch_vibration_percent` 0 to 1,000 %, `watch_vibration_floor_g` 0 to 16 g and
+//! `vibration_limit_g` 0 to 16 g, a new draft's from the kept parameters of the same names, as
+//! its dwell is from `dwell_s`, the same ranges as theirs; `base`, and `copy_points=yes`, which
+//! puts the base's five numbers into the draft once the firmware has read its config.json
 //! (protocol.md, "The base"); `dry_run=yes|no`, proposed beside them: a rehearsal in which
 //! the motor never turns; `kind`, what is on the shaft, a propeller or nothing in a baseline,
 //! so that one draft serves both and a page needs no second "new" for a baseline; and
@@ -39,11 +43,11 @@ use std::ops::RangeInclusive;
 
 use crate::files;
 use crate::strength::{Material, PLA};
-use crate::types::{Direction, Kind, PointNumbers, Propeller, Refusal, Setup};
+use crate::types::{Direction, Kind, PointNumbers, Propeller, Refusal, Setup, VibrationLimits};
 
 /// **Every field `experiment set` takes**, in protocol.md's order, then `dry_run`, `kind` and
 /// `direction`.
-pub const SETTABLE: [&str; 22] = [
+pub const SETTABLE: [&str; 26] = [
     "start_rpm",
     "top_rpm",
     "step_up_rpm",
@@ -51,6 +55,7 @@ pub const SETTABLE: [&str; 22] = [
     "down_offset_rpm",
     "dwell_s",
     "sweeps",
+    "top_turn_zero",
     "base",
     "copy_points",
     "name",
@@ -63,6 +68,9 @@ pub const SETTABLE: [&str; 22] = [
     "material",
     "layer_strength_mpa",
     "density_g_cm3",
+    "watch_vibration_percent",
+    "watch_vibration_floor_g",
+    "vibration_limit_g",
     "dry_run",
     "kind",
     "direction",
@@ -73,6 +81,17 @@ pub const DWELL_S: RangeInclusive<u32> = 5..=30;
 
 /// Sweeps in an experiment.
 pub const SWEEPS: RangeInclusive<u32> = 1..=10;
+
+/// **The vibration rule's band**, in % of an axis's running median above it: 100 doubles it; 0
+/// turns the rule off. The kept parameter `watch_vibration_percent` takes the same range.
+pub const VIBRATION_PERCENT: RangeInclusive<f32> = 0.0..=1000.0;
+
+/// **The vibration rule's floor**, in g above the median: the sensor's full scale at most.
+pub const VIBRATION_FLOOR_G: RangeInclusive<f32> = 0.0..=16.0;
+
+/// **The vibration ceiling**, in g RMS: 0 turns it off; the sensor clips at ±16 g, so no RMS it
+/// reads is above 16 g, and a ceiling there is never reached.
+pub const VIBRATION_LIMIT_G: RangeInclusive<f32> = 0.0..=16.0;
 
 /// The longest name.
 pub const NAME_LONGEST: usize = 40;
@@ -143,14 +162,17 @@ pub struct SetOutcome {
     pub copy_points: bool,
 }
 
-/// **A new draft** of `kind`: the dwell from the parameter `dwell_s`, the rest from the last
-/// setup when there is one (the newest folder's config.json), else the defaults.
+/// **A new draft** of `kind`: the dwell from the parameter `dwell_s` and the vibration's three from
+/// the kept parameters of their names, the rest from the last setup when there is one (the newest
+/// folder's config.json), else the defaults.
 ///
-/// From the last setup come the points, the sweeps, the base and the points copied, the dry run,
-/// and -- for the same kind -- the name and the propeller; its description and its typed room
-/// temperature are its own and stay with it. A baseline has no propeller, and a draft of the
-/// other kind starts from that kind's defaults for its name and its propeller.
-pub fn new(kind: Kind, dwell_s: u32, last: Option<&Setup>) -> Setup {
+/// From the last setup come the points, the sweeps, the zero at the top's turn, the base and the
+/// points copied, the dry run, and -- for the same kind -- the name and the propeller; its
+/// description and its typed room temperature are its own and stay with it. A baseline has no
+/// propeller, and a draft of the other kind starts from that kind's defaults for its name and its
+/// propeller. The zero at the turn goes with the sweep whatever the kind: a propeller's draft
+/// that carries a baseline's no is warned of by the check (`no_turn_zero`).
+pub fn new(kind: Kind, dwell_s: u32, vibration: VibrationLimits, last: Option<&Setup>) -> Setup {
     let mut setup = match last {
         // `clone` makes a copy the new draft owns, as `last` is only lent to this function.
         Some(last) => last.clone(),
@@ -164,9 +186,13 @@ pub fn new(kind: Kind, dwell_s: u32, last: Option<&Setup>) -> Setup {
             points: DEFAULT_POINTS,
             dwell_s,
             sweeps: *SWEEPS.start(),
+            // A zero at the turn unless the operator says otherwise: it catches a mount that
+            // moved in the up leg before the down leg is measured against it.
+            top_turn_zero: true,
             base: None,
             points_from: None,
             dry_run: false,
+            vibration,
         },
     };
     if setup.kind != kind {
@@ -179,6 +205,7 @@ pub fn new(kind: Kind, dwell_s: u32, last: Option<&Setup>) -> Setup {
         setup.propeller = fresh_propeller(kind);
     }
     setup.dwell_s = dwell_s;
+    setup.vibration = vibration;
     setup.description = String::new();
     setup.room_temperature_c = None;
     setup
@@ -236,6 +263,7 @@ pub fn value(setup: &Setup, field: &str) -> Option<String> {
         "down_offset_rpm" => optional_number(points.down_offset_rpm),
         "dwell_s" => setup.dwell_s.to_string(),
         "sweeps" => setup.sweeps.to_string(),
+        "top_turn_zero" => yes_no(setup.top_turn_zero),
         "base" => optional_text(&setup.base),
         "name" => text_or_none(&setup.name),
         "room_temperature_c" => optional_number(setup.room_temperature_c),
@@ -250,6 +278,9 @@ pub fn value(setup: &Setup, field: &str) -> Option<String> {
         "material" => text_or_none(&propeller.material),
         "layer_strength_mpa" => optional_number(propeller.layer_strength_mpa),
         "density_g_cm3" => optional_number(propeller.density_g_cm3),
+        "watch_vibration_percent" => number(setup.vibration.watch_percent),
+        "watch_vibration_floor_g" => number(setup.vibration.watch_floor_g),
+        "vibration_limit_g" => number(setup.vibration.limit_g),
         "dry_run" => yes_no(setup.dry_run),
         "points_from" => optional_text(&setup.points_from),
         // An action, not a field: nothing to show.
@@ -389,6 +420,10 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
             Ok(sweeps) => draft.sweeps = sweeps,
             Err(refusal) => return Err(refusal),
         },
+        "top_turn_zero" => match yes_or_no(field, text) {
+            Ok(zero) => draft.top_turn_zero = zero,
+            Err(refusal) => return Err(refusal),
+        },
         "base" => match experiment_id(field, text) {
             Ok(base) => draft.base = base,
             Err(refusal) => return Err(refusal),
@@ -440,6 +475,18 @@ fn set_field(draft: &mut Setup, field: &str, text: &str) -> Result<(), Refusal> 
         },
         "density_g_cm3" => match optional_real(field, text, &DENSITY_G_CM3) {
             Ok(density) => propeller.density_g_cm3 = density,
+            Err(refusal) => return Err(refusal),
+        },
+        "watch_vibration_percent" => match real(field, text, &VIBRATION_PERCENT) {
+            Ok(percent) => draft.vibration.watch_percent = percent,
+            Err(refusal) => return Err(refusal),
+        },
+        "watch_vibration_floor_g" => match real(field, text, &VIBRATION_FLOOR_G) {
+            Ok(floor_g) => draft.vibration.watch_floor_g = floor_g,
+            Err(refusal) => return Err(refusal),
+        },
+        "vibration_limit_g" => match real(field, text, &VIBRATION_LIMIT_G) {
+            Ok(limit_g) => draft.vibration.limit_g = limit_g,
             Err(refusal) => return Err(refusal),
         },
         "dry_run" => match yes_or_no(field, text) {
@@ -554,6 +601,19 @@ fn optional_real(
         Ok(value) if value.is_finite() && range.contains(&value) => Ok(Some(value)),
         _ => Err(bad_argument(format!(
             "{field} takes a number from {} to {}, or -, not {text}",
+            number(*range.start()),
+            number(*range.end())
+        ))),
+    }
+}
+
+/// **A number in a range**, never empty: the vibration's three, whose 0 is a value, turning the
+/// rule off, not "none".
+fn real(field: &str, text: &str, range: &RangeInclusive<f32>) -> Result<f32, Refusal> {
+    match text.parse::<f32>() {
+        Ok(value) if value.is_finite() && range.contains(&value) => Ok(value),
+        _ => Err(bad_argument(format!(
+            "{field} takes a number from {} to {}, not {text}",
             number(*range.start()),
             number(*range.end())
         ))),

@@ -12,7 +12,7 @@ mod fixtures;
 
 use experiment::check::{self, BaseConditions, Board, Checked, Conditions, Level, ThrustLimits};
 use experiment::json::{self, Json};
-use experiment::{draft, plan, Kind, Position, RunParameters, Setup};
+use experiment::{draft, plan, Kind, Position, RunParameters, Setup, VibrationLimits};
 
 /// A day, in milliseconds.
 const DAY_MS: i64 = 86_400_000;
@@ -60,7 +60,7 @@ fn a_good_bench() -> Board {
 /// **A baseline's draft**, as `experiment new kind=baseline` makes it, on a bench with nothing on
 /// the motor.
 fn a_baseline() -> Setup {
-    draft::new(Kind::Baseline, 10, None)
+    draft::new(Kind::Baseline, 10, VibrationLimits::default(), None)
 }
 
 /// A bench with nothing on the motor, for a baseline.
@@ -107,7 +107,7 @@ fn text_of(checked: &Checked, code: &str) -> String {
 // --- a clean check ------------------------------------------------------------------------------
 
 /// **The example on a good bench has no finding**, and its reply gives the plan's figures: 12 and
-/// 11 points, 7 minutes (7.0), 113 MB, the 3 g weighed.
+/// 11 points, 7 minutes (7.2), 113 MB, the 3 g weighed.
 #[test]
 fn the_example_on_a_good_bench_has_no_finding() {
     let checked = check_on(&fixtures::the_100_mm_example(), &a_good_bench());
@@ -1209,7 +1209,35 @@ fn a_sensor_not_answering_is_warned() {
     };
     let checked = check_on(&example, &no_room);
     assert_eq!(found(&checked), vec![(Level::Warning, "room_silent"); 2]);
-    assert!(checked.findings[1].text.contains("SHT45"));
+    // Both silent: the plain words for each, the typed temperature the setup's to ask for.
+    assert_eq!(
+        checked.findings[1].text,
+        "the SHT45 does not answer: the experiment runs without it"
+    );
+
+    // The SHT45 alone silent: the words name the BMP280's temperature and its offset standing in,
+    // and the humidity missing.
+    let no_sht45 = Board {
+        room_sensors_missing: vec!["SHT45".to_string()],
+        ..a_good_bench()
+    };
+    let checked = check_on(&example, &no_sht45);
+    assert_eq!(found(&checked), vec![(Level::Warning, "room_silent")]);
+    assert_eq!(
+        checked.findings[0].text,
+        "the SHT45 does not answer: the experiment runs without it, the room's temperature the \
+         BMP280's plus calibration.bmp280_temperature_offset_c, and no humidity"
+    );
+    // The BMP280 alone silent: its plain words.
+    let no_bmp280 = Board {
+        room_sensors_missing: vec!["BMP280".to_string()],
+        ..a_good_bench()
+    };
+    let checked = check_on(&example, &no_bmp280);
+    assert_eq!(
+        checked.findings[0].text,
+        "the BMP280 does not answer: the experiment runs without it"
+    );
 }
 
 /// **The weighed mass**: under −0.5 g or over 20 g in any experiment, over 0.5 g in a baseline,
@@ -1330,6 +1358,54 @@ fn a_down_leg_without_a_point_is_noted() {
     assert_eq!(found(&checked), vec![(Level::Note, "no_down_points")]);
     assert_eq!(checked.refusals(), 0);
     assert_eq!(checked.warnings(), 0);
+}
+
+/// **No zero at the top's turn** (`top_turn_zero=no`): a warning on a propeller's run, whose
+/// down leg's thrust then rests on the zero before the up leg; a note on a baseline, under the
+/// same code; nothing with a zero at the turn, nor with no down leg to run on into. A warning
+/// lets Start go: it is counted, never a refusal.
+#[test]
+fn no_zero_at_the_turn_is_warned_and_noted_in_a_baseline() {
+    let without = the_example_with(&[("top_turn_zero", "no")]);
+    let checked = check_on(&without, &a_good_bench());
+    assert_eq!(found(&checked), vec![(Level::Warning, "no_turn_zero")]);
+    assert_eq!(checked.warnings(), 1);
+    assert_eq!(checked.refusals(), 0);
+    assert_eq!(checked.start_refusal(), None);
+    assert_eq!(
+        text_of(&checked, "no_turn_zero"),
+        "no zero at the top's turn: the motor runs from the up leg straight into the down leg, so \
+         the down leg's thrust rests on the zero before the up leg, and the zero line on two zeros \
+         a whole sweep apart: a mount that settles or a cell that drifts in the sweep is spread \
+         over all of it; top_turn_zero=yes stops for a zero at the turn"
+    );
+    // A dry run of a propeller is warned the same: the cell it reads is real.
+    let dry = the_example_with(&[("top_turn_zero", "no"), ("dry_run", "yes")]);
+    assert!(found(&check_on(&dry, &a_good_bench())).contains(&(Level::Warning, "no_turn_zero")));
+
+    let mut baseline = a_baseline();
+    draft::set(&mut baseline, &[("top_turn_zero", "no")]).unwrap();
+    let checked = check_on(&baseline, &a_bare_bench());
+    assert_eq!(found(&checked), vec![(Level::Note, "no_turn_zero")]);
+    assert_eq!(checked.warnings(), 0);
+    assert_eq!(
+        text_of(&checked, "no_turn_zero"),
+        "no zero at the top's turn: the motor runs from the up leg straight into the down leg, so \
+         the down leg's thrust rests on the zero before the up leg, and the zero line on two zeros \
+         a whole sweep apart, which in a baseline is the motor's alone; the analyzer warns where \
+         the zeros either side are more than 0.1 g apart"
+    );
+
+    // No down leg: no turn to run on from, nothing said of it.
+    let one_speed = the_example_with(&[
+        ("start_rpm", "8000"),
+        ("top_rpm", "8000"),
+        ("top_turn_zero", "no"),
+    ]);
+    assert_eq!(
+        found(&check_on(&one_speed, &a_good_bench())),
+        vec![(Level::Note, "no_down_points")]
+    );
 }
 
 /// **A material named but its numbers not both typed**: the limit is PLA's, a note.

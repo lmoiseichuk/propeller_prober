@@ -59,9 +59,13 @@
 //!
 //! ## Threads
 //!
-//! - **the server's task**, ESP-IDF's, at priority 5, below the
-//!   main loop's 6: the handlers below, the WebSocket's frames, and every
-//!   write to a WebSocket's socket, which the sender queues to it;
+//! All of them on core 0, the system's (crate::cores), with the Wi-Fi's
+//! tasks and lwIP's; the main loop, which runs the browsers' lines, is on
+//! core 1.
+//!
+//! - **the server's task**, ESP-IDF's, at priority 5: the handlers below,
+//!   the WebSocket's frames, and every write to a WebSocket's socket, which
+//!   the sender queues to it;
 //! - **`ws_out`**: takes the queued lines, and every 500 ms a ping for each
 //!   browser, and hands each browser's batch to the server's task;
 //! - **`download`**: streams one file at a time from the card, on its own
@@ -90,10 +94,15 @@ use esp_idf_svc::sys::{self, esp};
 
 use crate::captive;
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
+use crate::cores;
+use crate::drivers::dma_memory;
 use crate::files;
+use crate::journal;
 use crate::lines;
 use crate::pack;
 use crate::pages;
+use crate::placement::{self, DmaBlock, Stack};
+use crate::report;
 
 // --- sizes and limits --------------------------------------------------------------
 
@@ -169,11 +178,16 @@ const SESSIONS: u16 = 12;
 const ROUTES: u16 = 8;
 
 /// The server task's stack: the handlers format text and hold a client's
-/// line on it.
+/// line on it. **In PSRAM**, with the pages thread's and the sender's
+/// (crate::placement, "Threads on PSRAM stacks"): lwIP copies their bytes
+/// with the CPU, the pages come from flash through the cache, a line goes to
+/// the main loop to run, and a file to the download thread to read, so none
+/// of the three reaches a flash operation or reads the card.
 const SERVER_STACK_BYTES: usize = 10 * 1024;
 
 /// The sender's stack, and the downloader's, which reads the card through
-/// FatFs and the SD driver as the card's thread does.
+/// FatFs and the SD driver as the card's thread does: the downloader's in
+/// internal RAM, as no card read lands in PSRAM.
 const SENDER_STACK_BYTES: usize = 6 * 1024;
 const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 
@@ -181,11 +195,43 @@ const DOWNLOAD_STACK_BYTES: usize = 8 * 1024;
 /// The card and the C6 share the P4's one SDMMC host, and its driver lets one transfer onto it at
 /// a time (`sdmmc_host_do_transaction` holds one lock for both slots), so a card read waits for
 /// the C6's transfer in flight and the other way round, with no pause of this firmware's between
-/// them. A pause of 60 ms before each card read, from when the first board's crashes were blamed
-/// on the shared host, cost half the rate: 470 KB/s against 940 without (its silicon was the
-/// cause, README). A chunk of 1 MB in PSRAM, read by the card's DMA in one transfer, brought that
-/// board down by its watchdog twice in a minute: internal RAM, then.
+/// them: with a pause of 60 ms before each card read, a download ran at half the rate, 470 KB/s
+/// against 940 without. Internal RAM, as no read of the card lands in PSRAM (crate::placement,
+/// the P4's erratum APM-560).
 const CHUNK_BYTES: usize = 64 * 1024;
+
+/// **The shortest chunk a download runs with: 4 KB**, as `card test`'s shortest piece. The chunk
+/// is internal RAM that the DMA reaches (crate::placement, `DmaBlock`), asked of the heap when the
+/// download thread starts, as the access point comes up: the longest of 64, 32, 16, 8 and 4 KB
+/// free in one piece, so that a heap with no 64 KB in one piece then gives slower downloads, never
+/// an end of the program, as a `Vec` std's allocator could not have would. A chunk shorter than
+/// 64 KB is asked again at each download for a longer one, kept until the heap gives it
+/// ([`longer_chunk`]). Without even 4 KB, each download asks again, and is answered `503` while
+/// there is none.
+const LEAST_CHUNK_BYTES: usize = 4 * 1024;
+
+/// **The download chunk's length**, in bytes, 0 while the download thread holds none: kept by that
+/// thread each time it takes its chunk or a longer one ([`serve_downloads`]), read by the `memory`
+/// command (crate::memory). The chunk is held for good and grows to the longest piece of the RAM
+/// the DMA reaches that the heap gives, up to [`CHUNK_BYTES`], so RAM freed in that memory can show
+/// here first, as a longer chunk, rather than as free bytes: `memory` lists the two together. An
+/// atomic, as a `static` may change only through one or a lock, and a lock is more than a length
+/// needs.
+static CHUNK_HELD_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// The download chunk's length now, in bytes; 0 while none is held.
+pub fn chunk_held_bytes() -> usize {
+    CHUNK_HELD_BYTES.load(Ordering::Acquire)
+}
+
+/// Keep the length of the chunk held, or 0 for none, for [`chunk_held_bytes`].
+fn note_chunk(chunk: &Option<DmaBlock>) {
+    let length = match chunk {
+        Some(block) => block.length(),
+        None => 0,
+    };
+    CHUNK_HELD_BYTES.store(length, Ordering::Release);
+}
 
 /// Fill `bytes` from a file, as far as it goes: a short read is not its end.
 pub(crate) fn read_full(file: &mut File, bytes: &mut [u8]) -> std::io::Result<usize> {
@@ -734,14 +780,19 @@ pub fn start(address: Ipv4Addr) -> Result<(), String> {
     // `..Default::default()`, so a field a later ESP-IDF adds stops the build
     // here rather than arriving as a zero.
     let config = sys::httpd_config_t {
-        // Below the main loop's 6.
+        // pthread's default, as the other threads of the system's core have.
         task_priority: 5,
         stack_size: SERVER_STACK_BYTES,
-        // Core 0, the one the firmware runs on.
-        core_id: 0,
+        // Core 0, the system's (crate::cores): ESP-IDF's server takes a core's number, which
+        // `cores::number` reads from esp-idf-hal's `Core`; `as i32` is the C field's type.
+        core_id: cores::number(cores::SYSTEM) as i32,
         // Zero would ask for a stack from memory with no capabilities, which
         // none has (garden's portal learned this as ESP_ERR_HTTPD_TASK).
-        task_caps: sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT,
+        // PSRAM (SERVER_STACK_BYTES): ESP-IDF's server makes its task with
+        // xTaskCreatePinnedToCoreWithCaps and deletes it with
+        // vTaskDeleteWithCaps whatever these are (its osal.h); only the
+        // stack's memory changes, its control block internal as before.
+        task_caps: sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT,
         max_req_hdr_len: sys::CONFIG_HTTPD_MAX_REQ_HDR_LEN as usize,
         max_uri_len: sys::CONFIG_HTTPD_MAX_URI_LEN as usize,
         server_port: 80,
@@ -815,19 +866,19 @@ static THREADS_STARTED: AtomicBool = AtomicBool::new(false);
 /// for as long as the firmware runs.
 fn start_threads() -> Result<(), String> {
     let (downloads, incoming_downloads) = channels::sync_channel::<Download>(1);
-    let spawned = std::thread::Builder::new()
-        .name("download".into())
-        .stack_size(DOWNLOAD_STACK_BYTES)
-        .spawn(move || serve_downloads(incoming_downloads));
+    // On internal RAM, as it reads the card (crate::placement, "Threads on PSRAM stacks"); the
+    // pages and the WebSocket's sender on PSRAM. All three on the system's core.
+    let spawned = placement::spawn("wifi", c"download", DOWNLOAD_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Internal, move || {
+        serve_downloads(incoming_downloads)
+    });
     if let Err(error) = spawned {
         return Err(format!("the download thread did not start: {error}"));
     }
     *lock_downloads() = Some(downloads);
     let (page_replies, incoming_pages) = channels::sync_channel::<PageReply>(PAGES_WAITING);
-    let spawned = std::thread::Builder::new()
-        .name("pages".into())
-        .stack_size(PAGES_STACK_BYTES)
-        .spawn(move || serve_pages(incoming_pages));
+    let spawned = placement::spawn("wifi", c"pages", PAGES_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, move || {
+        serve_pages(incoming_pages)
+    });
     if let Err(error) = spawned {
         return Err(format!("the pages thread did not start: {error}"));
     }
@@ -835,10 +886,7 @@ fn start_threads() -> Result<(), String> {
         Ok(mut guard) => *guard = Some(page_replies),
         Err(poisoned) => *poisoned.into_inner() = Some(page_replies),
     }
-    let spawned = std::thread::Builder::new()
-        .name("ws_out".into())
-        .stack_size(SENDER_STACK_BYTES)
-        .spawn(send_lines);
+    let spawned = placement::spawn("wifi", c"ws_out", SENDER_STACK_BYTES, placement::DEFAULT_PRIORITY, cores::SYSTEM, Stack::Psram, send_lines);
     match spawned {
         Ok(_) => Ok(()),
         Err(error) => Err(format!("the WebSocket's sender did not start: {error}")),
@@ -965,10 +1013,10 @@ const NOISE_LARGEST_KB: usize = 102_400;
 
 /// **`GET /noise?kb=<n>`**: n KB (1 MB without `kb`) of one byte repeated, sent from internal
 /// RAM at full speed by the download thread. The radio's sending alone, with no card and no
-/// file system: a board's load test for the memory corruption the first board showed under
-/// Wi-Fi traffic, which was its silicon's (cache_guard.rs, README). A download as any other: refused while a recording or an experiment
-/// holds the card (409) and while another download runs (503), and the server's own task
-/// stays free for the WebSockets meanwhile.
+/// file system: the board's Wi-Fi load test, as the soak of the two cores runs it beside card
+/// downloads and a WebSocket client (doc/readme.md, "Two cores"). A download as any other:
+/// refused while a recording or an experiment holds the card (409) and while another download
+/// runs (503), and the server's own task stays free for the WebSockets meanwhile.
 unsafe extern "C" fn serve_noise(request: *mut sys::httpd_req_t) -> sys::esp_err_t {
     let uri = CStr::from_ptr((*request).uri.as_ptr()).to_string_lossy().into_owned();
     let query = match uri.split_once('?') {
@@ -2035,18 +2083,47 @@ enum Streamed {
 }
 
 /// **The download thread**: one download at a time, each streamed in
-/// [`PIECE_BYTES`] pieces, the request then completed and the card given
-/// back.
+/// pieces of its chunk ([`CHUNK_BYTES`], or shorter, [`LEAST_CHUNK_BYTES`]),
+/// the request then completed and the card given back.
 fn serve_downloads(incoming: Receiver<Download>) {
-    // Kept for the thread's life and on a cache line, so that the card's
-    // DMA reads straight into it (drivers/card.rs, DmaPiece).
-    let mut storage = crate::drivers::card::DmaPiece::new(CHUNK_BYTES);
+    // Kept for the thread's life, internal RAM that the DMA reaches on a
+    // cache line, so that the card's DMA reads straight into it: the longest
+    // the heap gives, or none, which is `None` here rather than the end of
+    // the program (crate::placement, `DmaBlock`).
+    let mut storage = longer_chunk(None);
+    note_chunk(&storage);
     for download in incoming {
-        let piece = storage.bytes();
-        let streamed = match &download.job {
-            Job::File { path, attachment } => stream(download.request, path, *attachment, piece),
-            Job::Pack(query) => stream_pack(download.request, query, piece),
-            Job::Noise { kb } => stream_noise(download.request, *kb, piece),
+        // A chunk shorter than CHUNK_BYTES, or none: a longer one asked for,
+        // as the heap may have room now, the one held kept unless it gives it.
+        storage = longer_chunk(storage);
+        note_chunk(&storage);
+        // `as_mut` lends the block inside the `Option`, which keeps it for
+        // the next download.
+        let streamed = match storage.as_mut() {
+            None => {
+                let words = dma_memory::no_piece_words(LEAST_CHUNK_BYTES, "a download's buffer");
+                let memory = report::memory_words(journal::memory_now());
+                let text = format!("{words}: {memory}; try again later");
+                // SAFETY: the copy, not yet completed, and nothing sent on it.
+                unsafe { reply(download.request, c"503 Service Unavailable", &text) };
+                Streamed::Answered
+            }
+            Some(block) => {
+                let piece = block.bytes_mut();
+                match &download.job {
+                    Job::File { path, attachment } => stream(download.request, path, *attachment, piece),
+                    // **A pack's list of files in PSRAM** (crate::placement, `in_psram`): a name,
+                    // a path and an entry for every file of every experiment packed, some 200
+                    // bytes a file in all, 115 files for one baseline, with two lists of them, each
+                    // one block, would otherwise come from internal RAM: a few dozen KB for an
+                    // experiment and its base, more than the heap holds beside the Wi-Fi for a pack
+                    // of many, and a `Vec` the heap cannot give ends the program. No byte of it
+                    // reaches a DMA: the card is read into `piece` alone, made before, and every
+                    // send hands its bytes to lwIP, which copies them.
+                    Job::Pack(query) => placement::in_psram(|| stream_pack(download.request, query, piece)),
+                    Job::Noise { kb } => stream_noise(download.request, *kb, piece),
+                }
+            }
         };
         match streamed {
             Streamed::Whole | Streamed::Answered => {}
@@ -2064,6 +2141,31 @@ fn serve_downloads(incoming: Receiver<Download>) {
         // once: ESP-IDF frees it, and the server may use its session again.
         unsafe { sys::httpd_req_async_handler_complete(download.request) };
         end_download();
+    }
+}
+
+/// **The chunk for the next download**: the one held, `held`, or a longer one
+/// when the heap now has it. A chunk taken as the access point started, when
+/// the heap may have had no 64 KB in one piece, would otherwise keep every
+/// download of the boot slow after the RAM is free again. The longer one is
+/// asked for while the one held is kept (drivers/dma_memory.rs,
+/// `longer_worth_asking`): a heap that cannot give it leaves the download its
+/// chunk, and one that can has both for a moment, the old one freed as this
+/// returns -- `held`, moved into this function, is dropped at its end when the
+/// new block is answered in its place.
+fn longer_chunk(held: Option<DmaBlock>) -> Option<DmaBlock> {
+    let held_length = match &held {
+        Some(block) => Some(block.length()),
+        None => None,
+    };
+    let least = match dma_memory::longer_worth_asking(held_length, CHUNK_BYTES, LEAST_CHUNK_BYTES) {
+        Some(least) => least,
+        // A guard clause: the chunk is already CHUNK_BYTES long.
+        None => return held,
+    };
+    match DmaBlock::longest(CHUNK_BYTES, least) {
+        Some(longer) => Some(longer),
+        None => held,
     }
 }
 

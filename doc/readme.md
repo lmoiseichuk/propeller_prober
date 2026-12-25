@@ -161,7 +161,8 @@ layer strength over density, both typed at setup. What fails first:
   the push and the twist, not the cell ([the holder](stand.md#the-holder-the-cell-and-the-support)).
 - **The stops**: the big red STOP on every page and the Escape key, `stop` on the console, the
   board's [limits and watch](protocol.md#limits-the-watch-and-stops), and losing the last page or
-  console during a run; each zeroes the throttle and the motor coasts to a halt. After a stop by the
+  console during a run; each zeroes the throttle at once, and the motor coasts to a halt, or
+  brakes, with an ESC set as the bench's is ([a stop](protocol.md#a-stop)). After a stop by the
   watch or a limit, unplug the charger, inspect the propeller, and confirm the inspection at Retry.
 - **Speed.** A throttle ceiling set from the measured voltage holds the motor near the speed cap
   whatever the speed reading says, with an alarm above 9 V ([the supply](protocol.md#the-supply)).
@@ -170,8 +171,8 @@ layer strength over density, both typed at setup. What fails first:
 
 ## Risks
 
-1. **Cell drift and creep** at small forces: the cell is zeroed before, at the turn and after each
-   sweep, and the motor's seat keeps its warmth off the cell.
+1. **Cell drift and creep** at small forces: the cell is zeroed before, at the turn (unless
+   `top_turn_zero=no`) and after each sweep, and the motor's seat keeps its warmth off the cell.
 2. **The wires across the cell** carry a little force past it: held by the channel's pin and the
    ribbon's clip, they take the same route every run, and the cell is calibrated with them in place.
 3. **A stand resonance in a dwell**: the tap test finds the modes, and the setup warns near one.
@@ -185,8 +186,8 @@ layer strength over density, both typed at setup. What fails first:
 8. **The supply**: the ESC's capacitor may trip a charger at plug-in ([the fix](pinmap.md#power)); a
    wrong trigger setting shows on the voltmeter, and the limits follow the measured voltage.
 9. **The board's 5 V input** has no fuse or clamp: a failed converter could pass the supply to it.
-10. **The link**: the Wi-Fi access point is untried on this board, and attaching the USB console
-    can reset the board, so the console is attached between experiments.
+10. **The link**: attaching the USB console can reset the board, so the console is attached
+    between experiments, or held for a scripted experiment's whole run.
 11. **Runs out of reach of the charger's plug**: only the software stops act; a supply cut the
     board can open, a relay or a load switch, is the option, not built.
 12. **New firmware**: card writes are kept out of every measurement window, and the host's analyzer
@@ -202,9 +203,45 @@ layer strength over density, both typed at setup. What fails first:
 
 **Still to settle:** the seat's form on the cell ([stand.md](stand.md#the-motor-on-the-cell)) and
 the ESC's chirps in idle. **Still to measure:** the motor's length and screw pattern, the cell's
-real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the I2C
-driver's gap between transactions, everything the [first power-on](assembly.md#9-first-power-on) and
-[bring-up](bringup.md) measure, and, over the first experiments, the scatter from sweep to sweep.
+real deflection, the wall's drop test, the vibration sensor's rejection above 940 Hz, the tower
+bus's gap between transactions (`sensor`'s `poll_us` and `gap_us` give its means), everything the
+[first power-on](assembly.md#9-first-power-on) and [bring-up](bringup.md) measure, and, over the
+first experiments, the scatter from sweep to sweep; and, over more propellers, the vibration's
+watch and ceiling, whose defaults are a first guess from the motor alone and the standard propeller
+([limits](protocol.md#limits)), and the thrust watch's 0.1 g floor, from the dry runs' noise
+([the watch](protocol.md#the-watch)).
+
+**Two cores.** Answered: from firmware 0.7 the P4 runs both of its cores, the system's work on
+core 0 -- the Wi-Fi through ESP-Hosted and lwIP, the web server, the card, the USB console's
+driver, the telnet console and the display -- and the measurement's on core 1 -- the DShot line and
+the speed loop, the tower, the microphones, the load cell, the internal bus, the ESC's telemetry
+and the main loop with its limits, the experiment and every console command (firmware/src/main.rs,
+"Two cores"). Every experiment before it ran on one core, which [the board's
+health](protocol.md#the-boards-health) measured 46-84 % busy from second to second through the
+toroidal propeller's run of 2026-12-22 (propellers/toroidal_3fins_100mm_data, health.csv); a test
+image of the stand's board ran clean on both cores for 30 minutes of Wi-Fi downloads beside a
+WebSocket client. What was made for one core was looked at again: the HX711's critical section is
+now the dual-core one, a spinlock of its own that nothing else takes
+(firmware/src/drivers/hx711.rs); the channels between threads hold across the cores
+(firmware/src/channels.rs, tested on the desktop with both ends on threads of their own, and under
+Miri for their memory orderings); and the health reads each core's idle task on its own core,
+health.csv's `cpu0_percent` and `cpu1_percent` beside `cpu_percent`, now the busier core's. **The
+board's first evidence**: firmware 0.7.0 itself ran a 30-minute soak of Wi-Fi downloads clean; but
+its dry run on the stand, 15 dwells of 10 s, lost 2,322 vibration samples a dwell (median), 13 %,
+against 0.6.1's 44, and 507 in the silence before them, with no DShot frames, against 12; core 1 was
+busier, 69 % (median), than the one core had been, 59 %, and core 0 stayed at 2.1-2.3 % through
+every window. The likely cause, from the firmware's image, ESP-IDF's source and the tower's
+simulation, not yet from a measurement on the board: on two cores every FreeRTOS critical section
+also takes a spinlock, and ESP-IDF's I2C master driver takes about thirty-six of them a transfer,
+which lengthens every gap between the vibration sensor's transfers and leaves no margin for an
+SDP810 read or a DShot frame's work on core 1 (firmware/src/drivers/tower_bus.rs). From firmware
+0.7.1 the tower's bus makes its own transfers, one interrupt and one task notification each, and
+`sensor` gives their mean times and what a critical section costs on the tower's core. **Still to
+come from the board**: 0.7.1's dry run compared with 0.6.1's for samples lost, the silence's and the
+dwells', and with the same dry run of an image built with `--features tower_on_master_driver`, back
+on the master driver, for `sensor`'s times, which tests the cause; the threads' cores and the
+tower's stack (`memory command=tasks`), the cell's results, the ESC's replies, each core's load and
+no `lease_lapsed`.
 
 ## References
 

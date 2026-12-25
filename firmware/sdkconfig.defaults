@@ -31,19 +31,81 @@ CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 # done interrupt, which needs rmt_receive() in IRAM.
 CONFIG_RMT_RECV_FUNC_IN_IRAM=y
 
-# Both I2C buses, the internal one and the tower's, run on ESP-IDF's I2C
-# master driver (src/drivers/bus.rs), and its legacy driver is kept out of
-# the link (Cargo.toml). So CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK, which
-# ESP-IDF calls unsupported, has nothing to skip here: it is not set, and
-# must not be. tools/flash.sh refuses an image with the legacy driver in it.
+# The internal I2C bus runs on ESP-IDF's I2C master driver (src/drivers/bus.rs),
+# the tower's on its own transfers through ESP-IDF's HAL (components/tower_i2c),
+# and the legacy driver is kept out of the link (Cargo.toml). So
+# CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK, which ESP-IDF calls unsupported, has
+# nothing to skip here: it is not set, and must not be. tools/flash.sh refuses
+# an image with the legacy driver in it.
 
 # The tick at 1 kHz, so that a 1 ms sleep is 1 ms and not a 10 ms tick.
 CONFIG_FREERTOS_HZ=1000
 
-# One core, for now: on two, the stand's first board read wrong bytes under Wi-Fi traffic
-# (cache_guard.c), which turned out to be that board's silicon; a second board of the same
-# revision runs two cores clean. Kept until two cores have been soaked on the stand's board.
-CONFIG_FREERTOS_UNICORE=y
+# **Two cores** (src/main.rs, "Two cores"): ESP-IDF runs both unless CONFIG_FREERTOS_UNICORE is
+# set, which it is not. Core 0 is the system's: the Wi-Fi through ESP-Hosted, lwIP, the web server,
+# the card, the USB console's driver, the telnet console and the display. Core 1 is the
+# measurement's: the DShot line, the tower, the microphones, the load cell, the internal bus, the
+# ESC's telemetry and the main loop, which also runs every console command. On each core
+# the threads still take turns by priority alone. What has a Kconfig option is set here, each to
+# say so even where it is ESP-IDF's default; what has none is said where it is done.
+#
+# The main task on core 1: Rust's `main`, the main loop, carries the limits and the experiment.
+# ESP-IDF allocates a driver's interrupt on the core that installs the driver, so the drivers
+# src/drivers/mod.rs starts on it, the DShot line's RMT, the microphones' I2S and the ESC
+# telemetry's UART, take their interrupts on core 1 with it; the system's drivers are installed on
+# core 0 (main.rs).
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y
+# A thread started with no core named goes to core 0, the system's. Every thread the firmware
+# starts names its own all the same; this catches one that does not.
+CONFIG_PTHREAD_DEFAULT_CORE_0=y
+# lwIP's TCP/IP task on core 0: by default it may run on either.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# esp_timer's task and its interrupt on core 0, ESP-IDF's defaults. The task runs every timer's
+# callback at priority 22, above every thread of core 1's, which it would preempt there; the DShot
+# line's pacing timer only notifies that thread, from core 0 to core 1 (src/drivers/dshot.rs).
+CONFIG_ESP_TIMER_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_TIMER_ISR_AFFINITY_CPU0=y
+# A call one core makes on the other (esp_ipc) runs there at the highest priority, as before
+# ESP-IDF v4.0, not at its caller's. The board's health reads core 0's idle counter on core 0
+# through one, once a second, and the main loop waits for it (src/health.rs). At the caller's
+# priority, the main loop's 6, that read would queue on core 0 behind ESP-Hosted's and lwIP's
+# tasks (18) and esp_timer's (22), and hold the main loop for as long as a burst of the Wi-Fi's
+# work lasted; at the highest it preempts them for the microseconds it takes. ESP-IDF's other
+# waiting calls of this kind are made as drivers are installed, at boot, and a flash operation's
+# call runs at the highest priority either way. build.rs stops a build whose sdkconfig has it on.
+CONFIG_ESP_IPC_USES_CALLERS_PRIORITY=n
+# The task watchdog watches both idle tasks from boot, ESP-IDF's defaults; main.rs keeps both
+# watched when it arms the main loop's watch, which would watch core 0's alone.
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+# Each task's core in FreeRTOS's list of the tasks, for `memory command=tasks` (src/memory.rs): 4
+# bytes more in each entry of the list that command makes, nothing in the tasks themselves.
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+
+# FreeRTOS's run-time statistics, for the board's health (src/health.rs; protocol.md, "The
+# board's health"): each core's load is 100 % less its idle task's share of each second, read from
+# the idle tasks' counters alone (ulTaskGetIdleRunTimeCounter, each read on its own core), never a
+# walk of every task. **What it costs**, estimated, not yet measured on the board: at every switch
+# between tasks the scheduler reads esp_timer's clock once (esp_timer_impl_get_time, a snapshot of
+# the system timer it waits for) and adds the outgoing task's time to its counter. At some 25,000
+# switches a second while the tower's bus streams, nearly all of them on core 1, that is about 1 %
+# of that core at 0.4 µs a read, up to 2.5 % at a whole microsecond. The clock is esp_timer's, in
+# microseconds, the only one the RISC-V port offers; the counters are 32 bits, ESP-IDF's default,
+# and wrap every 71.6 minutes, which health_reading.rs's arithmetic takes in its stride. In
+# internal RAM: the image's own grew by 1,184 bytes (measured on the build, 2026-12-21: the
+# scheduler's code in IRAM and the temperature sensor's driver with it); each task's control block
+# gains about 12 bytes, some 400 for the firmware's tasks; and the trace facility the statistics select adds 8 bytes to every
+# FreeRTOS queue, semaphore and mutex, a Rust Mutex's among them, and 4 to every event group and
+# stream buffer. About 1.6 KB in all, and those 8 bytes apiece more, not yet measured on the board.
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+# **No FreeRTOS software timers**, which nothing in the firmware uses (esp_timer is another
+# thing): without the statistics the linker left them out, and the scheduler started no timer
+# task. The statistics select the trace facility, whose event-group functions name a timer call,
+# and that alone would link FreeRTOS's timers in and start their task, its 2 KB stack, queue and
+# code in internal RAM for nothing; ESP-IDF's help for this option names that very case. A timer
+# used one day fails the link, loudly, and this line goes then.
+CONFIG_FREERTOS_USE_TIMERS=n
 
 # The card (doc/bringup.md, "Before the first run"): long file names, since
 # protocol.md's names are not 8.3, with FatFs's working buffer on the heap.
@@ -53,12 +115,31 @@ CONFIG_FATFS_MAX_LFN=255
 # from the FSInfo sector, which a power cut can leave stale.
 CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT=1
 # FatFs's sector buffers in internal RAM, never PSRAM, so that the card's DMA
-# never reaches PSRAM. With them in PSRAM (ESP-IDF's default once PSRAM is on),
-# back-to-back card downloads at full speed crashed the board every time within
-# 10-30 s; with them here, two runs of three went 90 s clean (2026-12-14). The
-# SDMMC host is among the masters of the P4's erratum APM-560 (revisions below
-# v3.1). They cost about 5 KB of internal RAM.
+# never reaches PSRAM: ESP-IDF puts them in PSRAM by default once PSRAM is on,
+# and the SDMMC host is among the masters of the P4's erratum APM-560
+# (revisions below v3.1, this chip's v1.3 among them). They cost 9,660 bytes
+# of internal RAM, one block taken at the mount (the sizes below).
 CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
+# **FatFs's sector buffers sized for the card's 512-byte sectors**, not 4 KB
+# (sdkconfig changed: esp-idf-sys must build its sdkconfig afresh, see the
+# file's first lines; drivers/card.rs refuses to compile against one without
+# this). FatFs sizes its buffers for the largest sector it may meet,
+# FF_MAX_SS, and ESP-IDF's fatfs/src/ffconf.h makes that the larger of the
+# card's 512 and the wear-levelling library's sector, 4,096 by default, for
+# a FAT on the board's own flash, which this firmware has none of
+# (partitions.csv). Every SD card's sector is 512 bytes, which ESP-IDF's SD
+# driver makes of any card (sdmmc_sd.c, `sector_size`), and FatFs reads and
+# writes 512 bytes of each buffer, never more: the rest of each 4 KB lay
+# unused. **Measured on the builds**, from their debug information
+# (2026-12-21): a file's object, FIL, 4,136 -> 552 bytes; the mount's
+# context, vfs_fat_ctx_t with the volume's FATFS, 8,832 -> 5,244; so the
+# block the mount takes for it and its 8 files (drivers/card.rs,
+# `MAX_OPEN_FILES`), 41,920 -> 9,660 bytes: 32,260 bytes more of the
+# internal RAM the DMA reaches, for good, and nothing in PSRAM. A FAT on the
+# board's flash, should one come, would then use 512-byte sectors too.
+# CONFIG_FATFS_SECTOR_4096, left as it is, is the sector of FAT images built
+# on the desktop for flash, and has no part in this.
+CONFIG_WL_SECTOR_SIZE_512=y
 
 # PSRAM: the FireBeetle 2's 32 MB, for the recordings (protocol.md, "Audio":
 # 13.7 MB for a 30 s dwell). Only heap_caps_malloc(MALLOC_CAP_SPIRAM) takes
@@ -71,7 +152,8 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 # FireBeetle wires the C6 as Espressif's P4 Function EV board does (SDIO D0-D3
 # on GPIO14-17, CLK on GPIO18, CMD on GPIO19, the C6's EN on GPIO54), so that
 # board's preset fits: SDIO slot 1, 4 bits, 40 MHz. The card has slot 0 of the
-# same host (drivers/card.rs, "The shared host").
+# same host (drivers/card.rs, "The shared host"). src/pinmap.rs lists these pins
+# as C6_*, and the build stops when the generated sdkconfig moves one.
 CONFIG_ESP_HOSTED_ENABLED=y
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
@@ -83,15 +165,16 @@ CONFIG_ESP_HOSTED_CLI_ENABLED=n
 # off would wake it, and then take it from under the transport by holding
 # GPIO54 low (wifi.rs, "Wi-Fi off from boot"). Started by wifi.rs instead.
 CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN=n
-# ESP-Hosted's SDIO tasks start at this priority, 22 by default, above the DShot line's 20:
-# 18 instead, under it and the tower's 19, level with lwIP's (wifi.rs, HOSTED_PRIORITY).
+# ESP-Hosted's SDIO tasks start at this priority, 22 by default: 18 instead, level with lwIP's,
+# where every test of the Wi-Fi ran (wifi.rs, HOSTED_PRIORITY). ESP-Hosted has no option for their
+# core: components/unpinned_tasks puts them on core 0, with every other task made for no core.
 CONFIG_ESP_HOSTED_HOST_DEFLT_TASK_PRIORITY=18
 # The settings every clean load test of ESP-Hosted 3.1.0 ran with. With ESP-Hosted's and the
-# C6's defaults in their place, card downloads on one core stalled the link within seconds: the
-# C6 stopped raising its SDIO interrupt and the P4's read task waited for it for good. Which of
-# them mattered was not separated. One RX staging slot of 15.5 KB instead of two; ESP-Hosted's
-# task stacks in PSRAM; and fewer Wi-Fi buffers asked of the C6 (esp_wifi_remote sends these
-# numbers with esp_wifi_init).
+# C6's defaults in their place, card downloads stalled the link within seconds, on the single core
+# the firmware ran on then: the C6 stopped raising its SDIO interrupt and the P4's read task waited
+# for it for good. Which of them mattered was not separated. One RX staging slot of 15.5 KB
+# instead of two; ESP-Hosted's task stacks in PSRAM; and fewer Wi-Fi buffers asked of the C6
+# (esp_wifi_remote sends these numbers with esp_wifi_init).
 CONFIG_ESP_HOSTED_HOST_SDIO_RX_STAGING_SLOTS=1
 CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
 CONFIG_WIFI_RMT_STATIC_RX_BUFFER_NUM=6

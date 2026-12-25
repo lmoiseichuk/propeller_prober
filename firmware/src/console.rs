@@ -9,7 +9,13 @@
 //! `average` answer a little later, from [`Stand::pass`]: arming takes
 //! `arm_ms`, a probe of the bus's parts runs on the bus's own thread, a listen
 //! runs the microphones' buses for 2.5 s, as a probe of theirs does, and a
-//! zero or an average answers when its window ends.
+//! zero or an average answers when its window ends; so does a `sensor
+//! command=get` that reads the AHT20, 80 ms on the bus's thread.
+//!
+//! **`sensor`** (sensor_lines.rs has its words and lines): every part's
+//! readings side by side, from what the threads published, never asking a
+//! bus but for one AHT20 measurement, which is never taken while an
+//! experiment runs or a recording, a zero, an average or a listen does.
 //!
 //! **The clients** (protocol.md, "Transport"): the USB console, and up to 4
 //! browsers on the WebSocket (web.rs). Every command runs here, on the main
@@ -26,54 +32,67 @@
 //! `Telemetry`), then printed to the clients that asked, and handed to the
 //! sequencer, whose experiment writes every one into telemetry.csv.
 //!
+//! **The board's health, every second** (health.rs): read at the pass's
+//! second, whatever runs, printed at the status line's end, and handed to the
+//! sequencer, whose experiment writes it into health.csv.
+//!
 //! **In an experiment** (sequencer.rs) the run owns the card, the flash, the
 //! internal bus and the screen: every command that would touch them answers
 //! `experiment_running` ([`refused_in_an_experiment`]), and every command a
 //! client sends, with every line the board sends, goes into the experiment's
 //! events.csv too (lines.rs, the tap).
 //!
-//! **The BOOT button** (pinmap.md: GPIO35, read with its own pull-up on) is
-//! looked at on every pass: held for 5 s it is `wifi defaults`, run as the
-//! USB console's own would run, refused where that is and answered in its
-//! words on the USB console ([`Stand::boot_defaults`]; boot_button.rs has
-//! the hold's rule). The screen counts the hold's seconds down and then
-//! shows what came of it, over every page but the recording page, and never
-//! while a recording, a zero, an average or a listen keeps it quiet.
+//! **The BOOT button** (pinmap.md: GPIO35, pinmap.rs's `BOOT_BUTTON`, read
+//! with its own pull-up on; [`Stand::start_boot_button`]) is looked at on
+//! every pass: held for 5 s it is `wifi defaults`, run as the USB console's
+//! own would run, refused where that is and answered in its words on the USB
+//! console ([`Stand::boot_defaults`]; boot_button.rs has the hold's rule).
+//! The screen counts the hold's seconds down and then shows what came of it,
+//! over every page but the recording page, and never while a recording, a
+//! zero, an average or a listen keeps it quiet.
 
 use core::sync::atomic::Ordering;
 use std::time::Instant;
 
+// The part the room's temperature comes from, as the `sensor` lines and `get` name it
+// (crates/experiment's air.rs).
+use experiment::air::RoomSensor;
 // stand.md's axes, which the vibration files are written in while config.json's cannot be taken
 // (crates/experiment's axes.rs), named by the `config` warning that says so.
 use experiment::axes::FIXED_AXES;
 use experiment::members;
 use experiment::supply::{self, matching_setting, SwitchWatch};
 use experiment::{Clock, Direction, Flag, StopReason, Telemetry, WatchRule};
-use esp_idf_svc::hal::gpio::{Input, PinDriver};
+use esp_idf_svc::hal::gpio::{Input, PinDriver, Pull};
 use screen::{BootHeld, Refusal};
 use terminal::Command;
 
 use crate::boot_button::{Hold, Showing};
-use crate::cache_guard;
 use crate::cell::{self, Cell};
 use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::display::{self, BootHeldShown, CodesShown, IdleShown, Shown, SwitchesShown};
 use crate::files;
+use crate::health::Health;
 use crate::journal;
 use crate::drivers::card::{self, Card};
+use crate::drivers::Devices;
 use crate::drivers::dshot::{self, LINE};
 use crate::drivers::esc_telemetry;
-use crate::drivers::microphone::{self, Microphone};
+use crate::drivers::microphone::{self, Verdict};
+use crate::drivers::{aht20, hx711, ina226, qmi8658};
 use crate::lines::{self, Fixed, Maybe};
-use crate::motor::{Control, Heartbeat, Inputs, Motor, RunControl, State};
+use crate::memory;
+use crate::motor::{self, Control, Heartbeat, Inputs, Motor, RunControl, State};
 use crate::parameters::{self, Parameters};
-use crate::readings::{self, CellSample, EscPacket, Ina226Result};
+use crate::pinmap;
+use crate::readings::{self, Aht20Reading, BusParts, CellSample, EscPacket, Ina226Result, PartHealth, Room, TemperatureOffsets};
 use crate::recorder::{self, Recorder};
 use crate::report;
+use crate::sensor_lines::{self, ProbeAnswer, Snapshot, State as PartState};
 use crate::sensors::{self as bus_owner, Request, BUS_PARTS};
 use crate::sequencer::{self, Sequencer};
-use crate::tower::{self, LineSums};
+use crate::tower::{self, LineSums, LineValues};
 use crate::web::{self, ClientId, Recipients};
 use crate::wifi::{self, Wifi};
 
@@ -338,6 +357,16 @@ impl Said {
             Said::Nothing => false,
         }
     }
+
+    /// Whether the room sensor's temperature offset `name`, one of config.rs's
+    /// three, says why it falls back to 0 °C.
+    fn temperature_offset(&self, name: &str) -> bool {
+        match self {
+            Said::All => true,
+            Said::Member(member) => member == name,
+            Said::Nothing => false,
+        }
+    }
 }
 
 /// One status interval's means and flags, as its line prints them.
@@ -351,16 +380,44 @@ struct StatusValues {
     flags: Flags,
 }
 
+/// **Which command a probe answers**: `probe [part]`, or `sensor
+/// command=probe [name=<part>]`, whose lines are the same but for the reply's
+/// first words, `ok sensor command=probe`, which a page matches its command by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ProbeAsked {
+    Probe,
+    Sensor,
+}
+
+impl ProbeAsked {
+    /// The command word its `ok` and its errors name.
+    fn word(self) -> &'static str {
+        match self {
+            ProbeAsked::Probe => "probe",
+            ProbeAsked::Sensor => "sensor",
+        }
+    }
+
+    /// Its `ok` line, with the count of problems.
+    fn ok(self, problems: u32) {
+        match self {
+            ProbeAsked::Probe => lines::ok("probe", &format!("problems={problems}")),
+            ProbeAsked::Sensor => lines::ok("sensor", &format!("command=probe problems={problems}")),
+        }
+    }
+}
+
 /// A `probe` waiting for the bus's thread, and for the card's when the card
 /// was asked.
 struct ProbeWaiting {
-    /// Who asked: the answer goes to that client.
+    /// Who asked: the answer goes to that client, as the command it sent.
     asker: Asker,
-    answers: Receiver<Vec<(&'static str, Option<String>)>>,
+    asked: ProbeAsked,
+    answers: Receiver<Vec<ProbeAnswer>>,
     /// The bus's answers, kept once they are in.
-    bus_answers: Option<Vec<(&'static str, Option<String>)>>,
+    bus_answers: Option<Vec<ProbeAnswer>>,
     /// The ESC's parts, answered here when the probe was asked.
-    esc_answers: Vec<(&'static str, Option<String>)>,
+    esc_answers: Vec<ProbeAnswer>,
     /// The channel the card's answer comes on, when the card was asked, and
     /// the answer once it is in.
     card: Option<Receiver<Option<String>>>,
@@ -379,6 +436,16 @@ struct ListenWaiting {
     asker: Asker,
     /// When it is answered, µs since boot.
     due_us: i64,
+}
+
+/// **`sensor command=get`s waiting for one AHT20 read** (sensors.rs,
+/// `Request::ReadAht20`): every client that asked while it measures, with the
+/// part it named, answered together once the read is published, or once 2 s
+/// have passed without it.
+struct SensorWaiting {
+    askers: Vec<(Asker, Option<String>)>,
+    answer: Receiver<Option<String>>,
+    asked_us: i64,
 }
 
 /// A `scan` waiting for the bus's thread.
@@ -406,6 +473,12 @@ pub struct Stand {
     /// (sequencer.rs, Start).
     last_listen: Option<(i64, [Option<f32>; 3])>,
     scan_waiting: Option<ScanWaiting>,
+    /// `sensor command=get`s waiting for the AHT20's read.
+    sensor_waiting: Option<SensorWaiting>,
+    /// **The last telemetry line's tower values, and when it was built**:
+    /// `sensor`'s wake pressure, each axis's acceleration and the vibration,
+    /// kept as the line computed them, a copy of a few numbers a line.
+    last_line: Option<(i64, LineValues)>,
     /// The microphones' handles, `record`'s recordings and their files.
     recorder: Recorder,
     /// Whether a recording holds the card against downloads (web.rs, "the
@@ -430,7 +503,7 @@ pub struct Stand {
     /// Whether a client has made contact since boot: a line on the USB
     /// console, or a page's `hello`. Until then the screen shows the codes.
     contacted: bool,
-    /// The Wi-Fi's thread (wifi.rs), once main has started it.
+    /// The Wi-Fi's thread (wifi.rs), once [`Stand::new`] has started it.
     wifi: Option<Wifi>,
     /// An experiment's clients, judged for its heartbeat ([`Stand::heartbeat`]).
     clients: Clients,
@@ -474,12 +547,16 @@ pub struct Stand {
     next_second_us: i64,
     telemetry_silent_warned: bool,
     bad_replies_warned: bool,
+    /// The DShot line's count of frames its lapsed lease turned to zero throttle, as the last
+    /// second found it, for `lease_lapsed`.
+    lapsed_seen: u32,
     restart_at_us: Option<i64>,
     /// When the next picture is due, and until when the test bars stay.
     next_screen_us: i64,
     screen_test_until_us: Option<i64>,
-    /// **The BOOT button**, GPIO35 as an input with its own pull-up on,
-    /// once main has made it; `None` when it could not be had.
+    /// **The BOOT button**, pinmap.rs's `BOOT_BUTTON` as an input with its
+    /// own pull-up on, once [`Stand::start_boot_button`] has made it; `None`
+    /// when it could not be had.
     boot_button: Option<PinDriver<'static, Input>>,
     /// Its hold, as the looks at it have found it (boot_button.rs); what the
     /// screen last showed of it, which draws again at once when that
@@ -525,6 +602,13 @@ pub struct Stand {
     config_writes: Vec<Receiver<Written>>,
     /// `restart` answered, waiting for the recorder and the card's jobs.
     restart_pending: bool,
+    /// **The board's health** (health.rs): read once a second in [`Stand::pass`],
+    /// its last record the status line's end.
+    health: Health,
+    /// **When the heap's low-water marks were last reset**, µs since boot: 0
+    /// until a `memory command=reset` (memory.rs), which the health's least free and
+    /// `memory`'s count from.
+    memory_least_since_us: i64,
     /// The experiment: its draft and the `experiment` commands (sequencer.rs).
     /// The experiment's setup and run, on the heap: about 7.4 KB, which built on the main
     /// task's stack with the rest of the Stand overflowed its 16 KB at boot. `Box` puts the value
@@ -533,17 +617,25 @@ pub struct Stand {
 }
 
 impl Stand {
-    /// The Stand, with the internal bus's owner, the card's thread, the
-    /// microphones and the vibration sensor's handle, each as main started
-    /// it: `None` for one that did not start; and the boot line, with the
-    /// moment it was printed, for an interrupted experiment's events.csv.
-    pub fn new(
-        probes: Sender<Request>,
-        card_jobs: Option<card::Jobs>,
-        microphones: [Option<Microphone>; 3],
-        vibration: Option<tower::Vibration>,
-        boot_line: (i64, String),
-    ) -> Stand {
+    /// **The Stand, with every device** as drivers::setup started it -- the
+    /// internal bus's owner, the card's thread, the microphones, the vibration
+    /// sensor's handle, `None` for one that did not start, and the modem --
+    /// and the boot line, with the moment it was printed, for an interrupted
+    /// experiment's events.csv.
+    ///
+    /// **Then the two devices that come after it**, in this order: the BOOT
+    /// button, which the Stand reads on every pass, and the Wi-Fi, after the
+    /// card's boot job below, so that the C6's start is the card thread's next
+    /// job and cannot fall inside a card transfer (wifi.rs). main.rs hands
+    /// `devices` over whole and names none of its fields, so a device added or
+    /// dropped changes drivers/mod.rs and this function, never main.rs.
+    pub fn new(devices: Devices, boot_line: (i64, String)) -> Stand {
+        // `let Devices { ... } = devices;` takes the struct apart, each field
+        // moved into a variable of its own name.
+        let Devices { probes, card_jobs, microphones, vibration, modem } = devices;
+        // A second way into the card's thread, for the Wi-Fi: `Jobs` is a
+        // channel's sender, and a clone is a second sender to the same thread.
+        let wifi_card_jobs = card_jobs.clone();
         // The boot job: the card's thread runs it as soon as its mount has
         // ended, and the answer is taken in a pass (Stand::take_config). It
         // reads config.json, then recovers the one experiment a reset
@@ -568,7 +660,7 @@ impl Stand {
             }
             None => None,
         };
-        Stand {
+        let mut stand = Stand {
             parameters: Parameters::new(),
             recorder: Recorder::new(microphones, vibration),
             recording_holds_card: false,
@@ -583,6 +675,8 @@ impl Stand {
             listen_waiting: None,
             last_listen: None,
             scan_waiting: None,
+            sensor_waiting: None,
+            last_line: None,
             asker: Asker::Usb,
             usb_show: Show::default(),
             browsers: Vec::new(),
@@ -620,6 +714,7 @@ impl Stand {
             next_second_us: 0,
             telemetry_silent_warned: false,
             bad_replies_warned: false,
+            lapsed_seen: 0,
             restart_at_us: None,
             next_screen_us: 0,
             screen_test_until_us: None,
@@ -641,20 +736,43 @@ impl Stand {
             set_since_boot: Vec::new(),
             config_writes: Vec::new(),
             restart_pending: false,
+            // The chip's temperature sensor installed now, at boot, and read once, so that its
+            // settling never falls in a run (health.rs).
+            health: Health::start(),
+            memory_least_since_us: 0,
             sequencer: Box::new(Sequencer::new()),
+        };
+        stand.start_boot_button();
+        // The Wi-Fi's thread: `wifi on` and `wifi off` go to it; `None` when
+        // it did not start, which wifi.rs has said: USB only then.
+        stand.wifi = wifi::spawn(modem, wifi_card_jobs);
+        stand
+    }
+
+    /// **The BOOT button** (pinmap.md): pinmap.rs's `BOOT_BUTTON`, looked at
+    /// from the next pass on for its 5 s hold, which is `wifi defaults`. An
+    /// input with its own pull-up on and nothing else, as the board's R24 is
+    /// not fitted: no output and no pull-down, which could set its strapping,
+    /// read at a reset, to the download mode. With no pin, or a pin refused,
+    /// a `boot` warning says so, and `wifi defaults` over USB alone brings the
+    /// defaults back.
+    fn start_boot_button(&mut self) {
+        // SAFETY: BOOT_BUTTON is the console's alone, made once, here, which
+        // only Stand::new calls (pinmap.rs, "Pins made from their numbers").
+        let pin = match unsafe { pinmap::take(pinmap::BOOT_BUTTON, "BOOT_BUTTON") } {
+            Ok(pin) => pin,
+            Err(unwired) => {
+                lines::warning("boot", &format!("{unwired}: wifi defaults over USB alone brings the defaults back"));
+                return;
+            }
+        };
+        match PinDriver::input(pin, Pull::Up) {
+            Ok(button) => self.boot_button = Some(button),
+            Err(error) => {
+                let button = pinmap::gpio_words(pinmap::BOOT_BUTTON);
+                lines::warning("boot", &format!("{button}, the BOOT button, not read ({error}): wifi defaults over USB alone brings the defaults back"));
+            }
         }
-    }
-
-    /// The Wi-Fi's thread, once main has started it, after this Stand's boot
-    /// job (wifi.rs): `wifi on` and `wifi off` go to it.
-    pub fn attach_wifi(&mut self, wifi: Wifi) {
-        self.wifi = Some(wifi);
-    }
-
-    /// The BOOT button, once main has made GPIO35 an input with its own
-    /// pull-up on: looked at from the next pass on.
-    pub fn attach_boot_button(&mut self, button: PinDriver<'static, Input>) {
-        self.boot_button = Some(button);
     }
 
     /// A line from the USB console.
@@ -709,6 +827,9 @@ impl Stand {
         self.asker = asker;
         lines::to(asker.recipients(), || self.run_line(word, line));
         self.asker = Asker::Usb;
+        // A window or a Start this command began holds the AHT20 from now, and a Start has the
+        // bus's owner measure it for the run.
+        publish_aht20_hold(self);
     }
 
     /// Run one line through garden's table, with `help` and an unknown word
@@ -758,6 +879,12 @@ impl Stand {
             let shared = readings::lock();
             (shared.cell, shared.cell_count, shared.vibration.lost)
         };
+        // The ceiling's newest 0.5 s, for the motor's vibration ceiling. Reading it takes over
+        // every vibration block the tower's thread has closed since the last pass and works out
+        // their levels here, so it comes before the shared readings are locked: the tower's
+        // thread takes that lock for every sample, and must never wait for this arithmetic
+        // (tower::ceiling_window).
+        let vibration = tower::ceiling_window();
         let (inputs, supply_second, room_i2c_error, esc, esc_count, esc_bad) = {
             let mut shared = readings::lock();
             let inputs = Inputs {
@@ -768,6 +895,7 @@ impl Stand {
                 heartbeat,
                 thrust: cell_thrust(&self.cell, cell_sample, cell_count, &self.parameters),
                 propeller_g: propeller_g(&self.cell, &self.parameters),
+                vibration,
             };
             let i2c_error = core::mem::take(&mut shared.i2c_error);
             // The supply's last second, its mean and its lowest: the switches' watch and an
@@ -799,6 +927,13 @@ impl Stand {
             self.esc_bad_last_second = esc_bad.wrapping_sub(self.esc_bad_seen);
             self.esc_bad_seen = esc_bad;
             self.second_warnings(now);
+            // The board's health over the second: counters and a register read, a few
+            // microseconds, kept for the status line and given to the experiment's health.csv,
+            // which writes it with its other rows, never inside a window (journal.rs). Timed by
+            // its own read of the clock, not `now`: the load's second runs from one read of the
+            // idle task's counter to the next (health.rs).
+            let health = self.health.read();
+            self.sequencer.health(&health);
         }
 
         // The flags of this pass, into both lines' intervals.
@@ -923,7 +1058,11 @@ impl Stand {
         // conditions taken once read there, the run's step, its rows to the
         // card. It is lent what it drives and reads, each a field of its own,
         // so that the borrows do not overlap.
-        let room = readings::lock().room;
+        // The room's air and the AHT20's last reading under one lock, let go at the block's end.
+        let (room, aht20, aht20_reads) = {
+            let shared = readings::lock();
+            (shared.room, shared.aht20, shared.aht20_reads)
+        };
         let rest_mv = self.motor.rest_mv;
         let mut live = sequencer::Live {
             recorder: &mut self.recorder,
@@ -936,6 +1075,8 @@ impl Stand {
             supply_mv: inputs.supply_mv,
             supply_second,
             room,
+            aht20,
+            aht20_reads,
             rest_mv,
         };
         self.sequencer.pass(now, &mut live);
@@ -970,6 +1111,10 @@ impl Stand {
         self.answer_probe(now);
         self.answer_listen(now);
         self.answer_scan(now);
+        self.answer_sensor(now);
+        // The windows this pass began or ended, the boot's zero among them, and a run's start or
+        // end: the AHT20's hold as they leave it.
+        publish_aht20_hold(self);
         self.watch_browsers(now);
         // What the tower's thread had to say, which it never prints itself.
         tower::take_warnings();
@@ -1127,7 +1272,8 @@ impl Stand {
             ("INA226", shared.ina226_answering),
             ("SDP810", sdp810_running),
             ("BMP280", shared.room.pressure_pa.is_some()),
-            ("SHT45", shared.room.temperature_c.is_some()),
+            // The SHT45 by its own reading: the room's temperature may be the BMP280's.
+            ("SHT45", shared.room.sht45_temperature_c.is_some()),
             ("QMI8658C", qmi8658c_running),
             ("Wi-Fi", wifi_running),
         ];
@@ -1167,7 +1313,7 @@ impl Stand {
         }));
     }
 
-    /// **The BOOT button, at every pass** (boot_button.rs): GPIO35 read, low
+    /// **The BOOT button, at every pass** (boot_button.rs): its pin read, low
     /// while BOOT is pressed; its hold's 5 s are `wifi defaults`
     /// ([`Stand::boot_defaults`]); and the screen drawn at once whenever what
     /// it shows of the hold changes: the press, each second, the outcome, the
@@ -1241,7 +1387,9 @@ impl Stand {
     /// `heartbeat_usb_ms` without a line; in an experiment the last live
     /// client's, judged here every [`CLIENTS_EVERY_US`] while its run goes on
     /// -- not while it waits after a stop, nor once it is over, when nothing
-    /// turns that a stop could stop.
+    /// turns that a stop could stop; but still after a card that failed has
+    /// ended a run, while its motor comes down to the start (the sequencer's
+    /// `heartbeat_judged`).
     ///
     /// **A client is live** while it shows a sign of life within its
     /// liveness timeout (the Liveness row): the USB console a line within
@@ -1455,9 +1603,11 @@ impl Stand {
             Some(since) if sending => now - self.esc_last_packet_us.unwrap_or(since).max(since) > 1_000_000,
             _ => false,
         };
-        if silent && !self.telemetry_silent_warned {
+        // Never for a pad with no pin in pinmap.rs, which the boot's warning said is not read.
+        if silent && !self.telemetry_silent_warned && pinmap::ESC_TELEMETRY.is_some() {
             self.telemetry_silent_warned = true;
-            lines::warning("esc_telemetry_silent", "no telemetry packet for 1 s: the lead on row 34, or its return");
+            let row = pinmap::row_words(pinmap::ESC_TELEMETRY);
+            lines::warning("esc_telemetry_silent", &format!("no telemetry packet for 1 s: the lead on {row}, or its return"));
         }
         if !sending {
             self.telemetry_silent_warned = false;
@@ -1470,6 +1620,20 @@ impl Stand {
             lines::warning("bad_replies", &format!("{bad} of {} replies failed in the last second", good + bad));
         }
         self.bad_replies_warned = failing;
+        // Frames the DShot line sent at zero throttle since the last second because its lease
+        // lapsed (drivers/dshot.rs): this loop renews it by 250 ms on every pass, so a lapse
+        // means two of its passes came more than 250 ms apart, the loop held between them. Said
+        // here, at the second after, once the loop runs again. `wrapping_sub`: the count is a u32
+        // since boot, which may wrap.
+        let lapsed = LINE.lapsed.load(Ordering::Relaxed);
+        let lapsed_since = lapsed.wrapping_sub(self.lapsed_seen);
+        self.lapsed_seen = lapsed;
+        if lapsed_since > 0 {
+            lines::warning(
+                "lease_lapsed",
+                &format!("{lapsed_since} DShot frames at zero throttle since the last second: the main loop was held for over 250 ms"),
+            );
+        }
         // Frames lost on a microphone's bus since the last second.
         if self.recorder.overruns() {
             self.telemetry_flags.audio_overrun = true;
@@ -1513,6 +1677,8 @@ impl Stand {
         };
         let printed_cell: Option<CellSample> = self.cell.telemetry(cell_sample, cell_count);
         let tower_values = self.tower_line.take(wake, vibration);
+        // Kept for `sensor`: a copy of a few numbers, the line's own values.
+        self.last_line = Some((now, tower_values));
         let speed = self.motor.control == Control::Speed && self.motor.state == State::Run;
         let electrical_rpm = match count {
             0 => None,
@@ -1648,11 +1814,16 @@ impl Stand {
                 None,
             ),
         };
+        // **The board's health last**, after `flags` (protocol.md, "The board's
+        // health"): the last second's record, the experiment crate's print of it,
+        // the same values health.csv holds. A reader of the line before them takes
+        // fields by name, and reads it as before.
+        let health_fields = self.health.last().status_fields();
         lines::say!(
             "status sequence={} time_us={now} clock={} supply_mv={} supply_setting_v={} supply_top_rpm={} \
              state={} {experiment_fields} target_rpm={} rpm={} throttle={} thrust_g={} current_ma={} power_mw={} \
              esc_temperature_c={} sound_top_dba={} sound_plane_dba={} sound_bottom_dba={} watch_rule={} \
-             watch_percent={} clients={} flags={}",
+             watch_percent={} clients={} flags={} {health_fields}",
             self.status_sequence,
             self.clock_text(now),
             Maybe(inputs.supply_mv.map(|millivolts| millivolts.round() as i64)),
@@ -1846,8 +2017,12 @@ impl Stand {
     /// copy: each position's I2S bus, `microphone_buses`, and its offset,
     /// `calibration.microphone_offsets_db`, for the recordings and the levels
     /// (recorder.rs); the vibration sensor's axes, `stand.vibration_axes`, for
-    /// its files (tower.rs). One the board cannot take falls back -- the fixed
-    /// buses, 0 dB, the axes as stand.md mounts the sensor ([`Config::taken`],
+    /// its files (tower.rs); the room's temperature less each room sensor's
+    /// own, `calibration.room_temperature_offset_c` the SHT45's,
+    /// `calibration.bmp280_temperature_offset_c` and
+    /// `calibration.aht20_temperature_offset_c`, for the room's air and each
+    /// part's reading made the room's (readings.rs). One the board cannot take falls back -- the fixed
+    /// buses, 0 dB, the axes as stand.md mounts the sensor, 0 °C ([`Config::taken`],
     /// the rule an experiment's config.json records them by too) -- with a
     /// `config` warning naming why when `said` asks for it. They change only
     /// between recordings and experiments: config.json is never written in an
@@ -1888,6 +2063,32 @@ impl Stand {
             }
         }
         tower::use_axes(taken.axes);
+        // The room sensors' temperature offsets: the room's air and each part's reading made the
+        // room's worked again at once from the parts' last readings (readings.rs), so that `get
+        // room_temperature_c` or `sensor` right after `config set` already has them. They change
+        // only between experiments, as the others do. A refused one is said with its part's.
+        for (name, refusal) in taken.temperature_offset_refusals() {
+            let Some(why) = refusal else {
+                continue;
+            };
+            if said.temperature_offset(name) {
+                // A `match` on a `&str` against the constants' texts: a `const` may stand as a
+                // pattern, compared by value as a literal is.
+                let in_use = match name {
+                    config::BMP280_TEMPERATURE_OFFSET => {
+                        "the BMP280's own temperature for its column made the room's, and the room's while the SHT45 is silent"
+                    }
+                    config::AHT20_TEMPERATURE_OFFSET => "the AHT20's own temperature for its columns made the room's",
+                    _ => "the SHT45's own temperature for the room's",
+                };
+                lines::warning("config", &format!("{why}: 0 C in use, {in_use}"));
+            }
+        }
+        readings::lock().use_temperature_offsets(TemperatureOffsets {
+            sht45_c: taken.room_temperature_offset_c,
+            bmp280_c: taken.bmp280_temperature_offset_c,
+            aht20_c: taken.aht20_temperature_offset_c,
+        });
     }
 
     /// Print a probe's answer once every part asked has answered: the bus's
@@ -1904,8 +2105,11 @@ impl Stand {
                 Err(TryRecvError::Empty) if !late => {}
                 // No answer in 2 s, or the thread has gone: say so for its parts.
                 Err(_) => {
-                    let silent = BUS_PARTS.iter().map(|&name| (name, Some("the bus's thread did not answer".to_string())));
-                    waiting.bus_answers = Some(silent.collect());
+                    let mut silent = Vec::new();
+                    for name in BUS_PARTS {
+                        silent.push(ProbeAnswer::plain(name, Some("the bus's thread did not answer".to_string())));
+                    }
+                    waiting.bus_answers = Some(silent);
                 }
             }
         }
@@ -1932,21 +2136,26 @@ impl Stand {
         let mut answers = waiting.bus_answers.unwrap_or_default();
         answers.extend(waiting.esc_answers);
         if let Some(answer) = waiting.card_answer {
-            answers.push((CARD_PART, answer));
+            answers.push(ProbeAnswer::plain(CARD_PART, answer));
         }
         for part in waiting.microphones {
-            answers.push((part, recorder::probe(part)));
+            answers.push(ProbeAnswer::plain(part, recorder::probe(part)));
         }
-        // To the client that asked.
+        // To the client that asked, as the command it sent: an `item probe`
+        // line for each part with a problem, and for each well part whose
+        // self-test took a reading (sensor_lines.rs, `probe_item`).
+        let asked = waiting.asked;
         lines::to(waiting.asker.recipients(), || {
             let mut problems = 0;
-            for (name, problem) in answers {
-                if let Some(text) = problem {
+            for answer in &answers {
+                if answer.problem.is_some() {
                     problems += 1;
-                    lines::say!("item probe part={name} text={text}");
+                }
+                if let Some(line) = sensor_lines::probe_item(answer) {
+                    lines::say!("{line}");
                 }
             }
-            lines::ok("probe", &format!("problems={problems}"));
+            asked.ok(problems);
         });
     }
 
@@ -1992,6 +2201,30 @@ impl Stand {
             )
         });
     }
+
+    /// **`sensor command=get`s answered once the AHT20's read is in** ([`get_sensors`]), or once
+    /// [`SENSOR_LATE_US`] has passed without it: each client that asked gets every part it asked
+    /// for, the AHT20's from the reading just published, or its last with why none came.
+    fn answer_sensor(&mut self, now: i64) {
+        let Some(waiting) = self.sensor_waiting.as_ref() else {
+            return;
+        };
+        let note = match waiting.answer.try_recv() {
+            Ok(None) => None,
+            Ok(Some(problem)) => Some(format!("not read: {problem}; its last reading shown")),
+            Err(TryRecvError::Empty) if now - waiting.asked_us < SENSOR_LATE_US => return,
+            // Nothing in 2 s, or the thread has gone.
+            Err(_) => Some("not read: the bus's thread did not answer in 2 s; its last reading shown".to_string()),
+        };
+        // `take` moves the waiting gets out, leaving `None`: each is answered once.
+        let Some(waiting) = self.sensor_waiting.take() else {
+            return;
+        };
+        for (asker, only) in waiting.askers {
+            // The closure borrows the Stand to read it; nothing here changes it.
+            lines::to(asker.recipients(), || answer_get(self, only.as_deref(), note.as_deref()));
+        }
+    }
 }
 
 // --- the commands -------------------------------------------------------------
@@ -2013,7 +2246,7 @@ const LISTEN_US: i64 = 2_500_000;
 
 /// The table garden's `terminal::dispatch` runs; `help` lists it. The count
 /// in its type is the compiler's check that a row added is a row counted.
-static COMMANDS: [Command<Stand>; 31] = [
+static COMMANDS: [Command<Stand>; 32] = [
     command("arm", "[direction=normal|reversed]", "zero throttle for arm_ms, then the spin direction, armed if the ESC answers (USB)", arm),
     command("disarm", "", "no more frames: the ESC disarms (USB)", disarm),
     command("speed", "rpm=<target>", "the speed loop's target, through the ramps, from rest after a spin-up (USB)", speed),
@@ -2033,7 +2266,13 @@ static COMMANDS: [Command<Stand>; 31] = [
         trip,
     ),
     command("stop", "", "stop the motor: zero throttle, it coasts", stop),
-    command("probe", "[part]", "each part's self-test: only the problems are listed", probe),
+    command("probe", "[part]", "each part's self-test: the problems, and the readings it took", probe),
+    command(
+        "sensor",
+        sensor_lines::USAGE,
+        "the parts: list each with its bus, state, age and rate; get their readings, with units and age; probe their self-test",
+        sensor,
+    ),
     command(
         "listen",
         "",
@@ -2083,16 +2322,16 @@ static COMMANDS: [Command<Stand>; 31] = [
     ),
     command("clients", "", "the live clients", clients),
     command(
+        "memory",
+        "[command=get|reset|tasks]",
+        "the heap: internal, DMA and PSRAM, then each region, its free, largest block and least; or every region's least reset to its free now; or every task, its core, priority and least stack free (not while armed)",
+        memory_command,
+    ),
+    command(
         "wifi",
         "set name=<name> passphrase=<text> channel=<n> power_dbm=<n> address=<address> | status | defaults | on | off",
         "the Wi-Fi: its settings for the next restart; those in use; the defaults (USB); on or off now, and kept (USB)",
         wifi_command,
-    ),
-    command(
-        "cache",
-        "status | guard on|off | exclusive on|off",
-        "the data cache's canaries and operations; invalidations write back first, or not; the other core stalled through each, or not; until the next restart",
-        cache_command,
     ),
     command("restart", "", "restart the board", restart),
 ];
@@ -2413,6 +2652,16 @@ fn stop(stand: &mut Stand, _rest: &str) {
 
 fn probe(stand: &mut Stand, rest: &str) {
     let only = rest.split_whitespace().next().filter(|word| *word != "all").map(str::to_string);
+    start_probe(stand, only, ProbeAsked::Probe);
+}
+
+/// **A probe begun**, of every part or the one named, for `probe [part]` or
+/// `sensor command=probe [name=<part>]`: the parts answered here at once, the
+/// bus's and the card's asked of their threads, the microphones' buses run
+/// first when they must be; [`Stand::answer_probe`] prints it all. Its errors
+/// name the command that asked.
+fn start_probe(stand: &mut Stand, only: Option<String>, asked: ProbeAsked) {
+    let word = asked.word();
     if let Some(name) = only.as_deref() {
         // The parts answered here, from what their threads have seen.
         let known_here = name == CARD_PART || name == cell::PART || tower::PARTS.contains(&name);
@@ -2427,22 +2676,22 @@ fn probe(stand: &mut Stand, rest: &str) {
             ]
             .concat()
             .join(", ");
-            lines::error("probe", "bad_argument", &format!("no part {name}: {known}"));
+            lines::error(word, "bad_argument", &format!("no part {name}: {known}"));
             return;
         }
     }
     if stand.probe_waiting.is_some() {
-        lines::error("probe", "busy", "a probe is running");
+        lines::error(word, "busy", "a probe is running");
         return;
     }
     if stand.listen_waiting.is_some() {
-        lines::error("probe", "busy", "a listen is running");
+        lines::error(word, "busy", "a listen is running");
         return;
     }
     // The ESC's two, from what the line and the pad have seen.
     let mut esc_answers = Vec::new();
     if only.as_deref().is_none_or(|name| name == "esc") {
-        esc_answers.push(("esc", dshot::probe()));
+        esc_answers.push(ProbeAnswer::plain("esc", dshot::probe()));
     }
     if only.as_deref().is_none_or(|name| name == "esc_telemetry") {
         // Packets are asked for once the frames have gone for a second; their
@@ -2456,10 +2705,10 @@ fn probe(stand: &mut Stand, rest: &str) {
             }
             _ => (false, None),
         };
-        esc_answers.push(("esc_telemetry", esc_telemetry::probe(asking, age_ms, stand.esc_bad_last_second)));
+        esc_answers.push(ProbeAnswer::plain("esc_telemetry", esc_telemetry::probe(asking, age_ms, stand.esc_bad_last_second)));
     }
     if only.as_deref().is_none_or(|name| name == "display") {
-        esc_answers.push(("display", display::probe()));
+        esc_answers.push(ProbeAnswer::plain("display", display::probe()));
     }
     // The microphones' three: at once when their buses are running and
     // judged; else the buses run first, for a judged second of samples.
@@ -2468,7 +2717,7 @@ fn probe(stand: &mut Stand, rest: &str) {
     for part in recorder::PARTS {
         if only.as_deref().is_none_or(|name| name == part) {
             match recorder::judged(part) {
-                true => esc_answers.push((part, recorder::probe(part))),
+                true => esc_answers.push(ProbeAnswer::plain(part, recorder::probe(part))),
                 false => microphones.push(part),
             }
         }
@@ -2482,11 +2731,11 @@ fn probe(stand: &mut Stand, rest: &str) {
     // nothing but reads while it streams.
     for part in tower::PARTS {
         if only.as_deref().is_none_or(|name| name == part) {
-            esc_answers.push((part, tower::probe(part)));
+            esc_answers.push(ProbeAnswer::plain(part, tower::probe(part)));
         }
     }
     if only.as_deref().is_none_or(|name| name == cell::PART) {
-        esc_answers.push((cell::PART, cell::probe()));
+        esc_answers.push(ProbeAnswer::plain(cell::PART, cell::probe()));
     }
     // The bus's, on its own thread.
     let (reply, answers) = channels::channel();
@@ -2495,7 +2744,7 @@ fn probe(stand: &mut Stand, rest: &str) {
         true => {
             let request = Request::Probe { only: only.clone(), reply };
             if stand.probes.send(request).is_err() {
-                lines::error("probe", "busy", "the bus's thread has gone");
+                lines::error(word, "busy", "the bus's thread has gone");
                 return;
             }
         }
@@ -2517,7 +2766,7 @@ fn probe(stand: &mut Stand, rest: &str) {
             (_, true) => "not checked while a zero or an average runs",
             (_, false) => "not checked while a recording runs",
         };
-        esc_answers.push((CARD_PART, Some(why.to_string())));
+        esc_answers.push(ProbeAnswer::plain(CARD_PART, Some(why.to_string())));
     }
     if !card_held && only.as_deref().is_none_or(|name| name == CARD_PART) {
         let (reply, answer) = channels::channel();
@@ -2529,11 +2778,12 @@ fn probe(stand: &mut Stand, rest: &str) {
         };
         match sent {
             true => card_answers = Some(answer),
-            false => esc_answers.push((CARD_PART, Some("the card's thread is not running".to_string()))),
+            false => esc_answers.push(ProbeAnswer::plain(CARD_PART, Some("the card's thread is not running".to_string()))),
         }
     }
     stand.probe_waiting = Some(ProbeWaiting {
         asker: stand.asker,
+        asked,
         answers,
         bus_answers: None,
         esc_answers,
@@ -2619,6 +2869,665 @@ fn scan(stand: &mut Stand, _rest: &str) {
     stand.scan_waiting = Some(ScanWaiting { asker: stand.asker, addresses, asked_us: lines::now_us() });
 }
 
+// --- sensor ---------------------------------------------------------------------------------------
+
+/// **How long a `sensor command=get` waits for the AHT20's read**: its 80 ms measurement, behind a
+/// probe's at most, with room to spare. Past it the rest is answered and the AHT20 said not read.
+const SENSOR_LATE_US: i64 = 2_000_000;
+
+/// **An AHT20 reading this recent is the one `get` gives**, rather than a new measurement: no more
+/// than one every 2 s, as its datasheet advises against its own warming, whatever the pages ask
+/// (drivers/aht20_frame.rs, `LEAST_INTERVAL_US`).
+const AHT20_FRESH_US: i64 = aht20::LEAST_INTERVAL_US;
+
+/// **`sensor command=list|get|probe [name=<part>]`** (protocol.md, "Commands"; sensor_lines.rs):
+/// the parts with their bus, state, age and rate; their readings side by side; or `probe`'s
+/// self-test, answered as `sensor`.
+fn sensor(stand: &mut Stand, rest: &str) {
+    let asked = match sensor_lines::parse(rest) {
+        Ok(asked) => asked,
+        Err((code, why)) => {
+            lines::error("sensor", code, &why);
+            return;
+        }
+    };
+    // `sensor_lines::Command` named in full: this file's `Command` is garden's table entry.
+    match asked.command {
+        sensor_lines::Command::Probe => start_probe(stand, asked.name, ProbeAsked::Sensor),
+        sensor_lines::Command::Get => get_sensors(stand, asked.name),
+        sensor_lines::Command::List => {
+            let snapshots = sensor_snapshots(stand, asked.name.as_deref(), None);
+            for snapshot in &snapshots {
+                let what = match sensor_lines::part(snapshot.name) {
+                    Some(part) => part.what,
+                    None => "",
+                };
+                lines::say!("{}", sensor_lines::list_line(snapshot, what));
+            }
+            lines::ok("sensor", &format!("command={} count={}", asked.command.word(), snapshots.len()));
+        }
+    }
+}
+
+/// **`sensor command=get [name=<part>]`**: answered at once from what the threads published, but
+/// for the AHT20, which nothing reads continuously outside an experiment. For it, one measurement
+/// on the bus's thread ([`Request::ReadAht20`]), answered from a pass 80 ms on
+/// ([`Stand::answer_sensor`]), unless one was read in the last 2 s, or an experiment runs, which
+/// measures it every 2 s itself: then its last reading is the answer; or the rule that keeps
+/// windows clean forbids it now ([`aht20_refused`]): then `name=aht20` is refused `busy` with the
+/// words, and a `get` of every part answers with the AHT20's last reading and why it was not read
+/// again. A get asked while a read is under way joins it.
+fn get_sensors(stand: &mut Stand, only: Option<String>) {
+    let aht20_wanted = match only.as_deref() {
+        None => true,
+        Some(name) => name == "aht20",
+    };
+    if !aht20_wanted {
+        answer_get(stand, only.as_deref(), None);
+        return;
+    }
+    let now = lines::now_us();
+    let fresh = match readings::lock().aht20 {
+        Some(reading) => now - reading.time_us < AHT20_FRESH_US,
+        None => false,
+    };
+    // In an experiment the run's own measurement, at most 2 s old, is the answer.
+    if fresh || stand.sequencer.running() {
+        answer_get(stand, only.as_deref(), None);
+        return;
+    }
+    if let Some(why) = aht20_refused(stand) {
+        match only.as_deref() {
+            Some(_) => lines::error("sensor", "busy", &format!("the AHT20 is not read now: {why}")),
+            None => answer_get(stand, None, Some(&format!("not read now: {why}; its last reading shown"))),
+        }
+        return;
+    }
+    // A read under way: this client's get waits for it too.
+    if let Some(waiting) = stand.sensor_waiting.as_mut() {
+        waiting.askers.push((stand.asker, only));
+        return;
+    }
+    let (reply, answer) = channels::channel();
+    if stand.probes.send(Request::ReadAht20 { reply }).is_err() {
+        answer_get(stand, only.as_deref(), Some("not read: the bus's thread has gone"));
+        return;
+    }
+    stand.sensor_waiting = Some(SensorWaiting { askers: vec![(stand.asker, only)], answer, asked_us: now });
+}
+
+/// **The AHT20's hold, told to the bus's owner** ([`bus_owner::hold_aht20`]): a read asked
+/// before a window or an experiment began is then left unbegun, or its result unread, so that
+/// no transfer of `sensor`'s to the AHT20 lands inside one. **And whether a run measures it**
+/// ([`bus_owner::aht20_for_run`]): every 2 s from Start to the run's last file, windows
+/// included, for points.csv's own columns. Set after every command and every pass, the moments
+/// at which a window or a run begins or ends.
+fn publish_aht20_hold(stand: &Stand) {
+    bus_owner::hold_aht20(aht20_refused(stand).is_some());
+    bus_owner::aht20_for_run(stand.sequencer.running());
+}
+
+/// **Why the AHT20 may not be measured now, if it may not**: the rule that keeps a window clean --
+/// nothing that could disturb a recording, a zero, an average or a listen happens beside one
+/// (protocol.md, "Audio") -- and, in an experiment, the run's ownership of the internal bus, which
+/// `probe` and `scan` are refused for ([`refused_in_an_experiment`]). So no read ever adds a
+/// transfer an experiment's timing could feel.
+fn aht20_refused(stand: &Stand) -> Option<&'static str> {
+    if stand.sequencer.running() {
+        return Some("an experiment runs, and owns the internal bus until its end");
+    }
+    if stand.recorder.holds_card() {
+        return Some("a recording runs");
+    }
+    if stand.cell.averaging() {
+        return Some("a zero or an average runs");
+    }
+    if stand.listen_waiting.is_some() {
+        return Some("a listen runs");
+    }
+    None
+}
+
+/// **`get`'s answer**: an `item sensor` line for each part asked, its readings with units and
+/// age, then `ok sensor command=get count=<n>`. `aht20_note` is why the AHT20 was not read for
+/// it, if it was not.
+fn answer_get(stand: &Stand, only: Option<&str>, aht20_note: Option<&str>) {
+    let snapshots = sensor_snapshots(stand, only, aht20_note);
+    for snapshot in &snapshots {
+        lines::say!("{}", sensor_lines::get_line(snapshot));
+    }
+    lines::ok("sensor", &format!("command={} count={}", sensor_lines::Command::Get.word(), snapshots.len()));
+}
+
+/// **What the shared readings held at one look**, copied out under one lock, which is let go
+/// before any line is built.
+struct Looked {
+    now: i64,
+    room: Room,
+    aht20: Option<Aht20Reading>,
+    bus_parts: BusParts,
+    ina226: Option<Ina226Result>,
+    ina226_answering: bool,
+    supply_second: Option<supply::Second>,
+    esc: Option<EscPacket>,
+    esc_count: u32,
+    cell: Option<CellSample>,
+}
+
+/// **Every part's snapshot, or the one named** (sensor_lines.rs's [`PARTS`]), from what the
+/// threads published: the shared readings, the tower's and the cell's status, the microphones'
+/// buses, the DShot line, the board's health -- each a lock held for a copy, never a bus asked.
+///
+/// [`PARTS`]: sensor_lines::PARTS
+fn sensor_snapshots(stand: &Stand, only: Option<&str>, aht20_note: Option<&str>) -> Vec<Snapshot> {
+    let now = lines::now_us();
+    let looked = {
+        let shared = readings::lock();
+        Looked {
+            now,
+            room: shared.room,
+            aht20: shared.aht20,
+            bus_parts: shared.bus_parts.clone(),
+            ina226: shared.ina226,
+            ina226_answering: shared.ina226_answering,
+            supply_second: shared.supply_second(now),
+            esc: shared.esc,
+            esc_count: shared.esc_count,
+            cell: shared.cell,
+        }
+    };
+    let mut snapshots = Vec::new();
+    for part in sensor_lines::PARTS.iter() {
+        if let Some(wanted) = only {
+            if wanted != part.name {
+                continue;
+            }
+        }
+        let snapshot = match part.name {
+            "ina226" => ina226_snapshot(stand, &looked),
+            "bmp280" => bmp280_snapshot(&looked),
+            "sht45" => sht45_snapshot(&looked),
+            "aht20" => aht20_snapshot(&looked, aht20_note, stand.sequencer.running()),
+            "hx711" => hx711_snapshot(stand, &looked),
+            "sdp810" => sdp810_snapshot(stand, &looked),
+            "qmi8658c" => qmi8658c_snapshot(stand, &looked),
+            "esc" => esc_snapshot(stand, &looked),
+            "chip" => chip_snapshot(stand, &looked),
+            "supply" => supply_snapshot(stand, &looked),
+            // The three microphones, by their position.
+            _ => microphone_snapshot(part.name, &looked),
+        };
+        snapshots.push(snapshot);
+    }
+    snapshots
+}
+
+/// A snapshot with nothing read yet, for each part's own function to fill.
+fn blank(name: &'static str, bus: &str, address: &str) -> Snapshot {
+    Snapshot {
+        name,
+        bus: bus.to_string(),
+        address: address.to_string(),
+        found: None,
+        state: PartState::Absent,
+        age_ms: None,
+        rate_hz: None,
+        fields: Vec::new(),
+        note: None,
+    }
+}
+
+/// **An internal bus part's state**: running while it gives readings; else failed when it was
+/// found once, absent when never.
+fn bus_state(health: &PartHealth, running: bool) -> PartState {
+    match (running, health.found) {
+        (true, _) => PartState::Running,
+        (false, true) => PartState::Failed,
+        (false, false) => PartState::Absent,
+    }
+}
+
+/// A number to `decimals` places, or `-`.
+fn shown(value: Option<f32>, decimals: usize) -> String {
+    sensor_lines::fixed(value, decimals)
+}
+
+/// The INA226's newest result: the bus voltage and the shunt's current as the result gives them.
+fn ina226_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.ina226;
+    let mut snapshot = blank("ina226", "internal", "0x40");
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, looked.ina226_answering);
+    snapshot.rate_hz = Some(1_000_000.0 / ina226::RESULT_PERIOD_US);
+    let (bus_mv, current_ma, time_us) = match looked.ina226 {
+        Some(result) => (Some(result.bus_mv()), Some(result.current_ma(stand.parameters.shunt_milliohm)), Some(result.time_us)),
+        None => (None, None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    snapshot.fields = vec![("bus_mv", shown(bus_mv, 2)), ("current_ma", shown(current_ma, 2))];
+    snapshot.note = health.problem.clone();
+    snapshot
+}
+
+/// **The BMP280's pressure as read, its offset the analyzer's, and its own temperature beside it
+/// made the room's**: its die's temperature, the offset in use, and the two summed, with `room`
+/// saying whether that is the room's temperature now, as it is while the SHT45 does not answer.
+fn bmp280_snapshot(looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.bmp280;
+    let address = match looked.bus_parts.bmp280_address {
+        Some(address) => format!("0x{address:02X}"),
+        None => "-".to_string(),
+    };
+    let mut snapshot = blank("bmp280", "internal", &address);
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, looked.room.pressure_pa.is_some());
+    snapshot.rate_hz = Some(1.0);
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, looked.room.bmp280_us);
+    let room = &looked.room;
+    snapshot.fields = vec![
+        ("pressure_pa", shown(room.pressure_pa, 1)),
+        ("temperature_c", shown(room.bmp280_temperature_c, 2)),
+        ("offset_c", shown(Some(room.offsets.bmp280_c), 2)),
+        ("room_temperature_c", shown(room.bmp280_room_temperature_c, 2)),
+        ("room", the_rooms(room, RoomSensor::Bmp280)),
+    ];
+    snapshot.note = health.problem.clone();
+    snapshot
+}
+
+/// **The SHT45's own reading beside it made the room's**: what it measured among the electronics,
+/// the offset in use, and the two made the room's, which are the room's temperature and humidity the
+/// experiments take while it answers, as `room` says, so that a recalibration can be checked against
+/// a reference.
+fn sht45_snapshot(looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.sht45;
+    let room = &looked.room;
+    let mut snapshot = blank("sht45", "internal", "0x44");
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, room.sht45_temperature_c.is_some());
+    snapshot.rate_hz = Some(1.0);
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, room.sht45_us);
+    snapshot.fields = vec![
+        ("temperature_c", shown(room.sht45_temperature_c, 2)),
+        ("humidity_percent", shown(room.sht45_humidity_percent, 2)),
+        ("offset_c", shown(Some(room.offsets.sht45_c), 2)),
+        ("room_temperature_c", shown(room.sht45_room_temperature_c, 2)),
+        ("room_humidity_percent", shown(room.sht45_room_humidity_percent, 2)),
+        ("room", the_rooms(room, RoomSensor::Sht45)),
+    ];
+    snapshot.note = health.problem.clone();
+    snapshot
+}
+
+/// **`room`, whether the room's temperature is `part`'s now**: `yes` or `no`, for the SHT45's line
+/// and the BMP280's, the two that may give it (readings.rs).
+fn the_rooms(room: &Room, part: RoomSensor) -> String {
+    match room.temperature_from == Some(part) {
+        true => "yes".to_string(),
+        false => "no".to_string(),
+    }
+}
+
+/// The AHT20's last reading, its probe's, a `get`'s or a run's: idle between reads outside an
+/// experiment, as nothing reads it continuously then, and running in one, `run` true, which
+/// measures it every 2 s. Its own temperature and humidity, the offset in use, and the two made
+/// the room's with it, which are never the room's.
+fn aht20_snapshot(looked: &Looked, note: Option<&str>, run: bool) -> Snapshot {
+    let health = &looked.bus_parts.aht20;
+    let mut snapshot = blank("aht20", "internal", "0x38");
+    snapshot.found = Some(health.found);
+    snapshot.state = match (health.found, &health.problem) {
+        (_, None) if health.found && run => PartState::Running,
+        (_, None) if health.found => PartState::Idle,
+        (true, Some(_)) => PartState::Failed,
+        _ => PartState::Absent,
+    };
+    if snapshot.state == PartState::Running {
+        snapshot.rate_hz = Some(1_000_000.0 / aht20::LEAST_INTERVAL_US as f32);
+    }
+    let (temperature_c, humidity_percent, room_temperature_c, room_humidity_percent, time_us) = match looked.aht20 {
+        Some(reading) => (
+            Some(reading.temperature_c),
+            Some(reading.humidity_percent),
+            Some(reading.room_temperature_c),
+            Some(reading.room_humidity_percent),
+            Some(reading.time_us),
+        ),
+        None => (None, None, None, None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    snapshot.fields = vec![
+        ("temperature_c", shown(temperature_c, 2)),
+        ("humidity_percent", shown(humidity_percent, 2)),
+        ("offset_c", shown(Some(looked.room.offsets.aht20_c), 2)),
+        ("room_temperature_c", shown(room_temperature_c, 2)),
+        ("room_humidity_percent", shown(room_humidity_percent, 2)),
+    ];
+    // Why it was not read now, before its own problem, when there are both; the problem once,
+    // when the note already gives its words (a read that failed for that very problem).
+    snapshot.note = match (note, &health.problem) {
+        (Some(note), Some(problem)) if note.contains(problem.as_str()) => Some(note.to_string()),
+        (Some(note), Some(problem)) => Some(format!("{note}; {problem}")),
+        (Some(note), None) => Some(note.to_string()),
+        (None, Some(problem)) => Some(problem.clone()),
+        (None, None) => None,
+    };
+    snapshot
+}
+
+/// **The cell's newest count**, and in grams once calibrated: its load from its empty reading,
+/// `(raw - empty_counts) / counts_per_gram`, and the thrust from the zero, as telemetry's.
+fn hx711_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = cell::health_now();
+    let mut snapshot = blank(cell::PART, "gpio", "-");
+    snapshot.found = Some(health.last_ready_us.is_some());
+    let problem = hx711::probe(&health, looked.now);
+    snapshot.state = match (&problem, health.last_ready_us.is_some()) {
+        (None, _) => PartState::Running,
+        (Some(_), true) => PartState::Failed,
+        (Some(_), false) => PartState::Absent,
+    };
+    snapshot.rate_hz = match health.interval_us {
+        Some(interval) if interval > 0 => Some(1.0e6 / interval as f32),
+        _ => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, health.last_ready_us);
+    let raw = match looked.cell {
+        Some(sample) => Some(sample.raw),
+        None => None,
+    };
+    let load_g = match (raw, stand.parameters.empty_counts, stand.parameters.counts_per_gram) {
+        (Some(raw), Some(empty), Some(per_gram)) if per_gram != 0.0 => Some((raw as f32 - empty) / per_gram),
+        _ => None,
+    };
+    let thrust_g = match raw {
+        Some(raw) => stand.cell.thrust_of(raw, &stand.parameters),
+        None => None,
+    };
+    let raw_text = match raw {
+        Some(raw) => raw.to_string(),
+        None => "-".to_string(),
+    };
+    snapshot.fields = vec![("raw_counts", raw_text), ("load_g", shown(load_g, 2)), ("thrust_g", shown(thrust_g, 2))];
+    snapshot.note = problem;
+    snapshot
+}
+
+/// **The tower's part as its probe sees it**, from its thread's status: running while its probe
+/// finds nothing, failed once found, absent before.
+fn tower_state(part: &str, found: bool) -> (PartState, Option<String>) {
+    let problem = tower::probe(part);
+    let state = match (&problem, found) {
+        (None, _) => PartState::Running,
+        (Some(_), true) => PartState::Failed,
+        (Some(_), false) => PartState::Absent,
+    };
+    (state, problem)
+}
+
+/// **The wake's pressure**, the last telemetry line's mean of the SDP810's reads, before its zero
+/// line, and its own temperature, read at its stream's start, with that reading's own age.
+fn sdp810_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = tower::status().sdp;
+    let mut snapshot = blank("sdp810", "tower", "0x25");
+    let found = health.product.is_some() || health.streaming;
+    snapshot.found = Some(found);
+    let (state, problem) = tower_state("sdp810", found);
+    snapshot.state = state;
+    let period_us = stand.parameters.telemetry_period_ms as i64 * 1000;
+    if period_us > 0 {
+        snapshot.rate_hz = Some(tower::reads_per_line(period_us) as f32 * 1.0e6 / period_us as f32);
+    }
+    let (pressure_pa, line_us) = match stand.last_line {
+        Some((time_us, values)) if values.wake_pa.is_some() => (values.wake_pa, Some(time_us)),
+        _ => (None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, line_us);
+    let temperature_age = sensor_lines::whole_or_dash(sensor_lines::age_ms(looked.now, health.temperature_us));
+    snapshot.fields = vec![
+        ("pressure_pa", shown(pressure_pa, 3)),
+        ("temperature_c", shown(health.temperature_c, 1)),
+        ("temperature_age_ms", temperature_age),
+    ];
+    snapshot.note = problem;
+    snapshot
+}
+
+/// **Each axis's acceleration in the stand's axes**, x along the cell, z up, in g: the last
+/// telemetry line's mean of each of the sensor's axes, put in the stand's by
+/// `stand.vibration_axes` as its files are; and the vibration's RMS less the mean, as telemetry's.
+/// Then its bus's times over the last 10 s, as the tower's thread published them: a poll's and a
+/// burst's mean, call to return, and the mean gap between a transfer's return and the next one's
+/// call; and what a critical section cost on the thread's core, and the interrupt mask alone, as
+/// it measured them when it started (drivers/tower_bus.rs, "How to read it on the board").
+fn qmi8658c_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let status = tower::status();
+    let health = status.qmi;
+    // Each cost as a whole number of ns, or `-` before the thread has measured it.
+    let (critical_section_ns, interrupt_mask_ns) = match status.critical_sections {
+        Some(costs) => (Some(i64::from(costs.critical_section_ns)), Some(i64::from(costs.interrupt_mask_ns))),
+        None => (None, None),
+    };
+    let address = match health.address {
+        Some(address) => format!("0x{address:02X}"),
+        None => "-".to_string(),
+    };
+    let mut snapshot = blank("qmi8658c", "tower", &address);
+    let found = health.address.is_some();
+    snapshot.found = Some(found);
+    let (state, problem) = tower_state("qmi8658c", found);
+    snapshot.state = state;
+    snapshot.rate_hz = health.rate_hz;
+    let (means, vibration_mg, line_us) = match stand.last_line {
+        Some((time_us, values)) if values.axes_mean_counts.is_some() => (values.axes_mean_counts, values.vibration_mg, Some(time_us)),
+        _ => (None, None, None),
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, line_us);
+    // Each mean rounded to a whole count, half a milli-g, and turned into the stand's axes by the
+    // same rule as every sample of the files ([`experiment::axes::Axes::stand`]).
+    let stand_g: [Option<f32>; 3] = match means {
+        Some(means) => {
+            let mut counts = [0i16; 3];
+            for (axis, mean) in means.iter().enumerate() {
+                counts[axis] = mean.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+            }
+            let turned = tower::vibration_axes().stand(counts);
+            [
+                Some(turned[0] as f32 / qmi8658::COUNTS_PER_G),
+                Some(turned[1] as f32 / qmi8658::COUNTS_PER_G),
+                Some(turned[2] as f32 / qmi8658::COUNTS_PER_G),
+            ]
+        }
+        None => [None; 3],
+    };
+    snapshot.fields = vec![
+        ("x_g", shown(stand_g[0], 3)),
+        ("y_g", shown(stand_g[1], 3)),
+        ("z_g", shown(stand_g[2], 3)),
+        ("vibration_mg", shown(vibration_mg, 1)),
+        ("poll_us", sensor_lines::whole_or_dash(health.mean_poll_us)),
+        ("burst_us", sensor_lines::whole_or_dash(health.mean_burst_us)),
+        ("gap_us", sensor_lines::whole_or_dash(health.mean_gap_us)),
+        ("critical_section_ns", sensor_lines::whole_or_dash(critical_section_ns)),
+        ("interrupt_mask_ns", sensor_lines::whole_or_dash(interrupt_mask_ns)),
+    ];
+    snapshot.note = problem;
+    snapshot
+}
+
+/// **A microphone's level while its bus runs**: the A-weighted level over the last 0.5 s less its
+/// offset, as the status line's, while its samples say it hears; never a bus started for it.
+fn microphone_snapshot(name: &'static str, looked: &Looked) -> Snapshot {
+    let position = match name.strip_prefix("microphone_") {
+        Some(position) => position,
+        None => name,
+    };
+    let Some(bus) = recorder::bus_of(position) else {
+        let mut snapshot = blank(name, "i2s", "-");
+        snapshot.note = Some(format!("no bus for {position}"));
+        return snapshot;
+    };
+    let status = microphone::status(bus as u8);
+    let mut snapshot = blank(name, &format!("i2s{bus}"), "-");
+    snapshot.found = match status.verdict {
+        Some(Verdict::Live) => Some(true),
+        Some(_) => Some(false),
+        None => None,
+    };
+    let problem = microphone::probe(bus as u8);
+    snapshot.state = match (status.start_error, status.started_us, &problem, status.verdict) {
+        (Some(_), _, _, _) => PartState::Failed,
+        (None, None, _, _) => PartState::Idle,
+        (None, Some(_), None, _) => PartState::Running,
+        // Judged and found wanting: failed; not judged yet, just started: running.
+        (None, Some(_), Some(_), Some(_)) => PartState::Failed,
+        (None, Some(_), Some(_), None) => PartState::Running,
+    };
+    snapshot.note = match snapshot.state {
+        PartState::Idle => Some(
+            "its bus is stopped: the buses run while an experiment, record, a probe or a listen needs them, never for sensor".to_string(),
+        ),
+        _ => problem,
+    };
+    // Live, its level less its offset; otherwise none, as the status line gives none.
+    let level = match (status.verdict, status.level_db, status.started_us) {
+        (Some(Verdict::Live), Some(level), Some(_)) => Some(level - recorder::offset_db(position)),
+        _ => None,
+    };
+    snapshot.rate_hz = match status.started_us {
+        Some(_) => status.rate_hz,
+        None => None,
+    };
+    let last = match status.started_us {
+        Some(_) => status.last_buffer_us,
+        None => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, last);
+    snapshot.fields = vec![("level_dba", shown(level, 1))];
+    snapshot
+}
+
+/// **The ESC**: the electrical speed of its latest good reply, the motor's speed from it with the
+/// pole pairs known, and the temperature of its latest telemetry packet with that packet's age.
+/// Its packets' voltage and current are left out: meaningless on this ESC (protocol.md, "The
+/// ESC's speed and packet").
+fn esc_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let mut snapshot = blank("esc", "dshot", "-");
+    let good_replies = LINE.good_replies.load(Ordering::Relaxed);
+    snapshot.found = Some(good_replies > 0 || looked.esc_count > 0);
+    let sending = LINE.sending.load(Ordering::Relaxed);
+    let problem = dshot::probe();
+    snapshot.state = match (sending, &problem) {
+        (false, _) => PartState::Idle,
+        (true, None) => PartState::Running,
+        (true, Some(_)) => PartState::Failed,
+    };
+    snapshot.rate_hz = match sending {
+        true => Some(LINE.frames_per_s.load(Ordering::Relaxed) as f32),
+        false => None,
+    };
+    // **Both speeds from one look at the line, by the motor's own rule** (motor.rs, `Motor::rpm`):
+    // while good replies keep coming, the latest's electrical speed and, with the pole pairs
+    // known, the motor's; past `FRESH_REPLY_MS` neither, so that a disarmed ESC's last spin is
+    // never shown as its speed now. The reply's age either way. Its stamp is in milliseconds since
+    // boot, as the line keeps it, read before the clock, so that `motor::age_ms` is never negative
+    // across their wrap after 49 days.
+    let (electrical_rpm, rpm, reply_age_ms) = match good_replies {
+        0 => (None, None, None),
+        _ => {
+            let last_good = LINE.last_good_ms.load(Ordering::Acquire);
+            let age = motor::age_ms(machine::uptime_ms(), last_good);
+            let electrical = LINE.electrical_rpm.load(Ordering::Relaxed);
+            match age <= motor::FRESH_REPLY_MS {
+                true => {
+                    let rpm = match stand.parameters.pole_pairs {
+                        Some(pairs) if pairs > 0 => Some((electrical as f32 / pairs as f32).round() as i64),
+                        _ => None,
+                    };
+                    (Some(electrical as i64), rpm, Some(age as i64))
+                }
+                false => (None, None, Some(age as i64)),
+            }
+        }
+    };
+    snapshot.age_ms = reply_age_ms;
+    // The packet's temperature is a whole number of degrees, as the ESC sends it.
+    let (temperature_c, packet_us) = match looked.esc {
+        Some(packet) => (Some(packet.temperature_c as i64), Some(packet.time_us)),
+        None => (None, None),
+    };
+    snapshot.fields = vec![
+        ("electrical_rpm", sensor_lines::whole_or_dash(electrical_rpm)),
+        ("rpm", sensor_lines::whole_or_dash(rpm)),
+        ("temperature_c", sensor_lines::whole_or_dash(temperature_c)),
+        ("temperature_age_ms", sensor_lines::whole_or_dash(sensor_lines::age_ms(looked.now, packet_us))),
+    ];
+    let left_out = "its telemetry's voltage and current are meaningless on this ESC, not shown";
+    snapshot.note = match (sending, problem) {
+        (false, _) => Some(format!("no frames go to it, so it does not answer: it answers while armed; {left_out}")),
+        (true, Some(problem)) => Some(format!("{problem}; {left_out}")),
+        (true, None) => Some(left_out.to_string()),
+    };
+    snapshot
+}
+
+/// **The chip's own temperature**, the board's health's last second (health.rs).
+fn chip_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let row = stand.health.last();
+    let mut snapshot = blank("chip", "-", "-");
+    let started = stand.health.has_sensor();
+    snapshot.found = Some(started);
+    // A sensor whose driver never started was never found: absent, as protocol.md words it.
+    snapshot.state = match started {
+        true => PartState::Running,
+        false => PartState::Absent,
+    };
+    snapshot.rate_hz = Some(1.0);
+    let time_us = match row.chip_c {
+        Some(_) => Some(row.time_us),
+        None => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    snapshot.fields = vec![("temperature_c", shown(row.chip_c, 1))];
+    if !started {
+        snapshot.note = Some("its sensor did not start at boot, as warning chip_temperature said".to_string());
+    }
+    snapshot
+}
+
+/// **The supply as the board judges it**: the mean of the INA226's results of the last second and
+/// the lowest of them, the PD setting it matches at rest, and the voltage held at rest.
+fn supply_snapshot(stand: &Stand, looked: &Looked) -> Snapshot {
+    let health = &looked.bus_parts.ina226;
+    let mut snapshot = blank("supply", "-", "-");
+    snapshot.found = Some(health.found);
+    snapshot.state = bus_state(health, looked.supply_second.is_some());
+    snapshot.rate_hz = Some(1_000_000.0 / ina226::RESULT_PERIOD_US);
+    let time_us = match looked.ina226 {
+        Some(result) => Some(result.time_us),
+        None => None,
+    };
+    snapshot.age_ms = sensor_lines::age_ms(looked.now, time_us);
+    let (mean_mv, lowest_mv) = match looked.supply_second {
+        Some(second) => (Some(second.mean_mv), Some(second.lowest_mv)),
+        None => (None, None),
+    };
+    let setting_v = match stand.motor.supply_setting_v {
+        Some(volts) => volts.to_string(),
+        None => "-".to_string(),
+    };
+    snapshot.fields = vec![
+        ("supply_mv", shown(mean_mv, 0)),
+        ("lowest_mv", shown(lowest_mv, 0)),
+        ("setting_v", setting_v),
+        ("rest_mv", shown(stand.motor.rest_mv, 0)),
+    ];
+    if looked.supply_second.is_none() {
+        snapshot.note = Some("no INA226 result in the last second".to_string());
+    }
+    snapshot
+}
+
 fn screen_command(stand: &mut Stand, rest: &str) {
     if rest.trim() != "test" {
         lines::error("screen", "syntax", "screen test");
@@ -2636,7 +3545,7 @@ fn hello(stand: &mut Stand, _rest: &str) {
     if stand.card.attempts > 0 {
         card_line(&stand.card);
     }
-    let firmware = env!("FIRMWARE_VERSION");
+    let firmware = crate::FIRMWARE_VERSION;
     lines::ok("hello", &format!("protocol={PROTOCOL} firmware={firmware} time_us={}", lines::now_us()));
 }
 
@@ -2752,10 +3661,15 @@ fn reading(stand: &Stand, name: &str) -> Option<String> {
         "weighed_mass_g" => Fixed(stand.cell.weighed_mass_g(&stand.parameters), 2).to_string(),
         "room_pressure_pa" => Fixed(room.pressure_pa, 0).to_string(),
         "room_temperature_c" => Fixed(room.temperature_c, 2).to_string(),
+        // The part the room's temperature is from now, as `sensor` names it, `-` for none.
+        "room_temperature_from" => match room.temperature_from {
+            Some(part) => part.word().to_string(),
+            None => "-".to_string(),
+        },
         "room_humidity_percent" => Fixed(room.humidity_percent, 1).to_string(),
         "esc_voltage_mv" => Maybe(esc_voltage_mv).to_string(),
         "esc_current_ma" => Maybe(esc_current_ma).to_string(),
-        "firmware" => env!("FIRMWARE_VERSION").to_string(),
+        "firmware" => crate::FIRMWARE_VERSION.to_string(),
         "uptime_s" => (lines::now_us() / 1_000_000).to_string(),
         "reset_reason" => restart::reset_reason_name().to_string(),
         "clock" => stand.clock_text(lines::now_us()),
@@ -2982,31 +3896,6 @@ fn set_member(stand: &mut Stand, arguments: &str) {
 }
 
 /// `card status`, `card test size_mb=<n>`, `card eject` and `card mount`
-/// The cache guard (cache_guard.rs): its counters, or the guard switched.
-fn cache_command(_stand: &mut Stand, rest: &str) {
-    let words: Vec<&str> = rest.split_whitespace().collect();
-    match words.as_slice() {
-        [] | ["status"] => lines::ok("cache", &format!("status {}", cache_guard::status_fields())),
-        ["guard", "on"] => {
-            cache_guard::set(true);
-            lines::ok("cache", "guard=on");
-        }
-        ["guard", "off"] => {
-            cache_guard::set(false);
-            lines::ok("cache", "guard=off");
-        }
-        ["exclusive", "on"] => {
-            cache_guard::set_exclusive(true);
-            lines::ok("cache", "exclusive=on");
-        }
-        ["exclusive", "off"] => {
-            cache_guard::set_exclusive(false);
-            lines::ok("cache", "exclusive=off");
-        }
-        _ => lines::error("cache", "syntax", "cache status | cache guard on|off | cache exclusive on|off"),
-    }
-}
-
 /// (protocol.md, "Commands"). `status` answers at once from what the card's
 /// thread last published; the others run there, and their reply comes when
 /// the work is done.
@@ -3045,8 +3934,11 @@ fn card_status(stand: &mut Stand) {
     lines::ok("card", &format!("status mounted={mounted} total_mb={total_mb} free_mb={free_mb}"));
 }
 
-/// `card test size_mb=<n>`: n MB written and read back in 32 KB pieces; not
-/// while armed, and stopped if the ESC is armed while it runs.
+/// `card test size_mb=<n>`: n MB written and read back in 32 KB pieces, or
+/// the longest the heap gives down to 4 KB, which the reply names; not while
+/// armed, and stopped if the ESC is armed while it runs; `busy` when the RAM
+/// the DMA reaches has no 4 KB in one piece for its buffer (drivers/card.rs,
+/// `Card::test`).
 fn card_test(stand: &mut Stand, arguments: &str) {
     let size_mb = match field(arguments, "size_mb") {
         Some(text) => match text.parse::<u32>() {
@@ -3076,12 +3968,23 @@ fn card_test(stand: &mut Stand, arguments: &str) {
         match card.test(size_mb, &stop_when) {
             Ok(result) => {
                 let fields = format!(
-                    "test size_mb={size_mb} write_mb_per_s={:.2} longest_write_ms={} read_mb_per_s={:.2}",
-                    result.write_mb_per_s, result.longest_write_ms, result.read_mb_per_s
+                    "test size_mb={size_mb} piece_kb={} write_mb_per_s={:.2} longest_write_ms={} read_mb_per_s={:.2}",
+                    result.piece_bytes / 1024,
+                    result.write_mb_per_s,
+                    result.longest_write_ms,
+                    result.read_mb_per_s
                 );
                 lines::ok("card", &fields);
             }
-            Err(problem) => lines::error("card", "card_error", &problem),
+            // No buffer for the test: what the heap holds now, in the words of
+            // the report's event and the Wi-Fi's start event, so that the
+            // refusal says what was short. A pattern can match a tuple's
+            // first member by its value, `"busy"`, and bind the second.
+            Err(("busy", why)) => {
+                let memory = report::memory_words(journal::memory_now());
+                lines::error("card", "busy", &format!("{why}: {memory}; try again later"));
+            }
+            Err((code, problem)) => lines::error("card", code, &problem),
         }
     });
 }
@@ -3281,8 +4184,9 @@ fn trip(stand: &mut Stand, rest: &str) {
 /// ([`refused_in_an_experiment`]). Refused in this order: anything but `id=`,
 /// `base=` among it, `syntax`; an id that is not an experiment's,
 /// `bad_argument`; the card busy, a download from it, or less internal RAM
-/// free than a report may take, `busy`; no card mounted, `no_card`. Then the
-/// job is sent, and answers when it has written the file, or why not.
+/// free than a report may take, or too little of it that the DMA reaches for
+/// the report's buffers, `busy`; no card mounted, `no_card`. Then the job is
+/// sent, and answers when it has written the file, or why not.
 fn report_command(stand: &mut Stand, rest: &str) {
     // Exactly `id=`: a slice pattern names the one list it takes, `[("id",
     // id)]`, one pair whose key is `id`; any other field, `base=` an earlier
@@ -3314,15 +4218,10 @@ fn report_command(stand: &mut Stand, rest: &str) {
         lines::error("report", "busy", "not while a download from the card runs");
         return;
     }
-    // The report's RAM is internal RAM, which the Wi-Fi shares (report.rs,
-    // `LEAST_FREE_HEAP_BYTES`).
-    let free_bytes = journal::internal_free_bytes();
-    if free_bytes < report::LEAST_FREE_HEAP_BYTES {
-        lines::error(
-            "report",
-            "busy",
-            &format!("{} KB of internal RAM free, and a report needs {} KB: try again later", free_bytes / 1024, report::LEAST_FREE_HEAP_BYTES / 1024),
-        );
+    // The report's buffers are internal RAM that the DMA reaches, which the
+    // Wi-Fi shares (report.rs, `LEAST_FREE_HEAP_BYTES`).
+    if let Some(short) = report::short_of_memory(journal::memory_now()) {
+        lines::error("report", "busy", &report::busy_text(short));
         return;
     }
     if !stand.card.mounted {
@@ -3363,7 +4262,8 @@ impl Drop for Reporting {
 /// while results.json is written, and given back on every path; then the
 /// reply, `ok report id=<id> duration_ms=<n>` or the refusal's code and words,
 /// and the same `event kind=report` the run's end says, the card thread's
-/// stack kept in its words, to every client. The
+/// stack kept and the heap the report began with in its words, to every
+/// client. The
 /// event reaches no events.csv: `report` runs outside an experiment, so no
 /// folder is open, and a rebuilt report's times belong to no run of the
 /// experiment's.
@@ -3380,26 +4280,29 @@ fn report_on_card(card: &mut Card, id: &str, made: Option<String>) {
         lines::error("report", "busy", "a download from the card runs: report once it has ended");
         return;
     }
+    // The heap the report begins with, for its event, as the run's end says
+    // it.
+    let memory = journal::memory_now();
     let started = Instant::now();
-    let outcome = report::write(id, made, env!("FIRMWARE_VERSION"));
+    let outcome = report::write(id, made, crate::FIRMWARE_VERSION);
     let duration_ms = started.elapsed().as_millis();
     web::release_card();
     // The least the card's thread has had free of its stack, the report's
     // deepest path now among what it has run (bringup.md, "The first
     // baseline"): said in the event, as the run's end says it.
     let stack_kept = journal::stack_kept_bytes();
-    match outcome {
+    let words = match outcome {
         Ok(written) => {
             lines::ok("report", &format!("id={id} duration_ms={duration_ms}"));
-            let words = report::written_text(id, &written, duration_ms);
-            lines::say!("event time_us={} kind=report text={}", lines::now_us(), report::with_stack_kept(&words, stack_kept));
+            report::written_text(id, &written, duration_ms)
         }
         Err(refused) => {
             lines::error("report", refused.code, &refused.text);
-            let words = report::not_written_text(id, &refused);
-            lines::say!("event time_us={} kind=report text={}", lines::now_us(), report::with_stack_kept(&words, stack_kept));
+            report::not_written_text(id, &refused)
         }
-    }
+    };
+    let text = report::with_memory(&report::with_stack_kept(&words, stack_kept), memory);
+    lines::say!("event time_us={} kind=report text={text}", lines::now_us());
 }
 
 /// **Whether a command waits for the experiment's end** (protocol.md,
@@ -3427,6 +4330,14 @@ fn refused_in_an_experiment(word: &str, line: &str) -> bool {
         "report" => true,
         "card" | "wifi" => second != "status",
         "config" => second == "set",
+        // The heap's low-water marks are health.csv's `internal_min_kb`: a reset
+        // in a run would move them under the run's own rows. The tasks' list
+        // holds both cores' scheduling for a millisecond or so (memory.rs).
+        "memory" => second == "command=reset" || second == "command=tasks",
+        // `sensor command=probe` is `probe`, which talks on the internal bus;
+        // `list` and `get` read what the threads published, and in an
+        // experiment never read the AHT20.
+        "sensor" => line.split_whitespace().any(|word| word == "command=probe"),
         _ => false,
     }
 }
@@ -3543,6 +4454,52 @@ fn clients(stand: &mut Stand, _rest: &str) {
         );
     }
     lines::ok("clients", "");
+}
+
+/// **`memory [command=get]`; `memory command=reset`** (protocol.md, "Commands"; memory.rs): the
+/// heap by capability and region by region, every number read before the
+/// first line goes out; or every region's low-water mark set to its free
+/// bytes now, the moment kept for `memory`'s `least_since_us`; `tasks`, every
+/// FreeRTOS task with its core (memory.rs, "The tasks"). The command is
+/// a field, `command=`, as `sensor`'s is; a bare `memory` is `command=get`.
+/// `reset` and `tasks` are refused in an experiment
+/// ([`refused_in_an_experiment`]), and `tasks` while the ESC is armed. The
+/// words are matched as one trimmed `&str`, which allocates nothing before the
+/// reading.
+fn memory_command(stand: &mut Stand, rest: &str) {
+    match rest.trim() {
+        "" | "command=get" => {
+            let reading = memory::read();
+            memory::say(&reading, stand.memory_least_since_us);
+        }
+        "command=reset" => match memory::reset() {
+            Ok(()) => {
+                stand.memory_least_since_us = lines::now_us();
+                lines::ok("memory", &format!("command=reset least_since_us={}", stand.memory_least_since_us));
+            }
+            Err(why) => lines::error("memory", "failed", &format!("ESP-IDF did not reset the low-water marks: {why}")),
+        },
+        "command=tasks" => {
+            // Guard clauses: the list holds both cores' scheduling, this core's
+            // interrupts off, for a millisecond or so, which the DShot line and
+            // the tower's stream on this core would lose: never while armed, nor
+            // while a recording runs, whose stream that moment would be.
+            if stand.motor.armed() {
+                lines::error("memory", "armed", "disarm first: listing the tasks holds both cores' scheduling for a millisecond or so");
+                return;
+            }
+            if !stand.recorder.idle() {
+                lines::error(
+                    "memory",
+                    "busy",
+                    "not while a recording runs or its files are written: listing the tasks holds both cores' scheduling for a millisecond or so",
+                );
+                return;
+            }
+            memory::say_tasks(memory::tasks());
+        }
+        _ => lines::error("memory", "syntax", "memory [command=get] | memory command=reset | memory command=tasks"),
+    }
 }
 
 /// An `event` line of kind `client`: a browser came, went or was lost.
@@ -3705,18 +4662,18 @@ fn wifi_set(stand: &mut Stand, arguments: &str) {
 }
 
 /// **Why a setting may not be written to NVS now**, if it may not: a flash
-/// write stalls the core's cache for milliseconds, which the DShot line
-/// must never see, and a recording's microphones and a zero's or an
-/// average's cell should not.
+/// write stalls both cores, their caches off, for milliseconds, which the
+/// DShot line must never see, and a recording's microphones and a zero's or
+/// an average's cell should not.
 fn flash_write_refused(stand: &Stand) -> Option<(&'static str, &'static str)> {
     if stand.motor.armed() {
-        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls the core"));
+        return Some(("armed", "disarm first: keeping a setting writes the flash, which stalls both cores"));
     }
     if !stand.recorder.idle() {
-        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls the core"));
+        return Some(("busy", "not while a recording runs or its files are written: a flash write stalls both cores"));
     }
     if stand.cell.averaging() {
-        return Some(("busy", "not while a zero or an average runs: a flash write stalls the core"));
+        return Some(("busy", "not while a zero or an average runs: a flash write stalls both cores"));
     }
     None
 }
@@ -3788,6 +4745,10 @@ fn restart(stand: &mut Stand, _rest: &str) {
 
 /// The inputs as they are now, for a command that acts outside a pass.
 fn current_inputs(stand: &Stand) -> Inputs {
+    // The vibration ceiling's newest window first, before the shared readings are locked: it
+    // may work out the levels of blocks the tower's thread has handed over, which that thread
+    // must never wait for (tower::ceiling_window).
+    let vibration = tower::ceiling_window();
     let shared = readings::lock();
     let now = lines::now_us();
     // A command's arming reads no heartbeat; the pass's rules take theirs
@@ -3800,6 +4761,7 @@ fn current_inputs(stand: &Stand) -> Inputs {
         heartbeat: Heartbeat::Console { last_line_us: stand.console_line_us },
         thrust: cell_thrust(&stand.cell, shared.cell, shared.cell_count, &stand.parameters),
         propeller_g: propeller_g(&stand.cell, &stand.parameters),
+        vibration,
     }
 }
 

@@ -9,18 +9,31 @@
     tools/fake_experiment.py out --vibration --sweeps 2  # the QMI8658C's files too, two sweeps
     tools/fake_experiment.py out --with-base --pack out/pack.zip   # a baseline as its base, both packed
     tools/fake_experiment.py out --zero-rule line        # points.csv from protocol.md's zero line
+    tools/fake_experiment.py out --no-turn-zero          # straight on from the top: no zero at the turn
     tools/fake_experiment.py out --reset-after 4 --retry-at 30   # a reset, then Retry by id in boot 2
     tools/fake_experiment.py out --room-change 4         # the silence after 4 dB louder: room_changed
     tools/fake_experiment.py out --no-closing-silence    # as a firmware before the silence after wrote
     tools/fake_experiment.py out --tones --with-base     # the propeller's tones in each dwell, for the spectra
+    tools/fake_experiment.py out --wake-scale 0          # the probe lifted out: the wake reads zero throughout
+    tools/fake_experiment.py out --wake-from-thrust 1.2 --wake-height 102   # the ring 1.2 × the average, stand.md's mouth
+    tools/fake_experiment.py out --room-sensors SHT45    # no BMP280: the pressure column empty
+    tools/fake_experiment.py out --room-temperature-offset -3   # the room's 3 °C below the SHT45's own
+    tools/fake_experiment.py out --no-aht20              # the AHT20 silent: its two columns empty
+    tools/fake_experiment.py out --no-sensor-columns     # no room sensor's own columns, as a firmware before 0.4
+    tools/fake_experiment.py out --no-corrected-columns  # no part made the room's, as firmware 0.4
+    tools/fake_experiment.py out --bmp280-temperature-offset -3 --sht45-silent 4,5   # the BMP280 the room's in two windows
+    tools/fake_experiment.py out --no-health             # no health.csv, as a firmware before 0.2 wrote
+    tools/fake_experiment.py out --stopped-by watch_vibration   # the watch's vibration rule stopped it once
+    tools/fake_experiment.py out --stopped-by vibration_high    # the vibration ceiling stopped it once
+    tools/fake_experiment.py out --no-vibration-limits   # no vibration watch and ceiling, as an earlier firmware
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
 stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays it out, the formats
 the experiment engine's crate prints: README.txt, config.json, index.csv, telemetry.csv,
-points.csv, events.csv, audio/ and, with --vibration, vibration/. --pack writes a ZIP as the
-board's `GET /pack` does: every file stored, its CRC-32 in a data descriptor after its bytes, a
-README.txt and an index.json beside the folders. Its text files are UTF-8 with LF line ends on
-every system.
+points.csv, events.csv, health.csv unless --no-health, audio/ and, with --vibration, vibration/.
+--pack writes a ZIP as the board's `GET /pack` does: every file stored, its CRC-32 in a data
+descriptor after its bytes, a README.txt and an index.json beside the folders. Its text files are
+UTF-8 with LF line ends on every system.
 
 **How every number is known.** The telemetry runs on exact grids -- a line every 50 ms, an HX711
 sample every 100 ms, an INA226 result every 67.712 ms, an ESC packet 9 ms before each line -- and
@@ -59,6 +72,16 @@ by default: every shape without them is as it was, to the byte.
 fake's own A-weighted level counts. Each is off by default, and every shape without them is as it
 was, to the byte.
 
+**Runs set against one base** (doc/analysis.md, "Every run against one base"): `Setup.supply_v`,
+another supply's voltage, the INA226's bus about it, sagging under the current as at 9 V, and
+config.json's `supply` 14 mV below it; `mass_g`, the propeller's declared mass; `notes`, the
+operator's notes, typed as a client writes them, each space `%20` and each `%` `%25`;
+`check_warnings`, the setup check's warnings at Start, replies before its `ok`; and `vibration_rail`,
+dwells whose y axis is driven past ±16 g and cut at 16-bit PCM's ends as the chip cuts it, the
+board's RMS of the samples as written a lower bound; and `speed_offset_rpm`, each dwell's measured
+speed a few RPM off its target, as one target measured by two runs lands. Each is off by default,
+and every file without them is as it was, to the byte.
+
 **The room** (protocol.md, Steps): after the last sweep's zero after the board disarms, waits 3 s
 idle and records the silence after, which it compares with the silence before the sweeps. The
 fake's silence after is the silence's own sound, its every sine scaled by --room-change's dB, so
@@ -80,11 +103,65 @@ stay a settled dwell's, as the analyzer checks none of the four against them, wh
 unsettled or aborted dwell out of the settled points and lists the other two among results.json's
 flagged rows.
 
+**No zero at the top's turn** (`Setup.top_turn_zero` False, --no-turn-zero; config.json's
+`sweep.top_turn_zero` "no"): each sweep runs from its up leg straight into its down leg, so its
+zeros are its zero before and its zero after alone; with --zero-rule last the down leg is reckoned
+from the zero before, and with line from the zero line between the two. `zero_drift_counts`' first,
+the turn's, then moves nothing. On by default, as on the board.
+
+**The board's health** (protocol.md, "The board's health"): health.csv, a row a second from Start
+to the run's end, as every run on firmware 0.2 or later has one; `Setup.health` False, or
+--no-health, leaves it out, as a folder of an earlier firmware is. Its values are plausible, not
+measured: the load higher inside a recording and in the save after it, the internal RAM falling a
+KB a minute and dipping in each save, the PSRAM level, the chip warming towards 47 °C. They come
+from the time alone, never from the generator, so that every other file is the same bytes with
+health.csv or without it.
+
+**Each room sensor's own reading** (protocol.md, "The CSV files"): points.csv's last five columns, as
+firmware 0.4 appends them after the watch's -- the SHT45's own temperature and humidity, the BMP280's
+own temperature, the AHT20's temperature and humidity -- plain numbers, as the room's are: the
+SHT45's own the room's less config.json's `calibration.room_temperature_offset_c`, 0 by default, its
+humidity the room's moved back to that temperature by Magnus, as the board moves it the other way;
+the BMP280's 0.05 °C above it, the AHT20's 0.3 °C below it and its humidity 1.5 % above, as three
+parts among the electronics read a little apart. A part that did not answer has its columns empty;
+--no-sensor-columns leaves all five out, as an earlier firmware's folder, every other file the same
+bytes either way.
+
+**Each room sensor's reading made the room's** (protocol.md, "The CSV files"): points.csv's five
+columns after the parts' own, as firmware 0.5 appends them -- the SHT45's temperature and humidity,
+the BMP280's temperature, the AHT20's temperature and humidity, each its own plus its offset from
+config.json, the humidities moved to those temperatures by Magnus, as the board moves them -- and
+config.json's `calibration.bmp280_temperature_offset_c` and `calibration.aht20_temperature_offset_c`,
+0 by default, and `room_temperature_from`, the part the room's temperature at Start came from. The
+SHT45's made the room's is the room's itself. --sht45-silent names windows, by their number from 0,
+in which the SHT45 gave nothing: its columns are empty there, the room's humidity too, and the room's
+temperature is the BMP280's made the room's, as the board takes it then; with the SHT45 silent in
+window 0, or not among --room-sensors, config.json names the BMP280 as the part at Start and its
+`room_temperature_c` is the BMP280's made the room's in that window. --no-corrected-columns
+leaves the five columns and the three members out, as firmware 0.4's folder, and the watch's
+vibration column with them, which no firmware wrote before them; with the default setup every other
+file is the same bytes either way: only points.csv's last columns and config.json's three members
+differ.
+
+**The vibration's watch and ceiling** (protocol.md, "The watch" and "Limits"), as firmware 0.6
+writes them: config.json's kept parameters `watch_thrust_floor_g`, `watch_vibration_percent`,
+`watch_vibration_floor_g` and `vibration_limit_g` at their defaults, its `vibration` member, the
+experiment's own, at the same, and points.csv's `watch_vibration` column, appended after each room
+sensor's reading made the room's; `Setup.vibration_limits` False, or --no-vibration-limits, leaves
+all of it out, as an earlier firmware's folder, every other file the same bytes either way.
+
+**A stop** (`Setup.stopped_by`, --stopped-by): one stop of the vibration's, `watch_vibration` or
+`vibration_high`, in the first sweep's last up dwell, at its middle: config.json's `stops` holds
+it, confirmed inspected, events.csv the `stop` line and `event kind=stopped` with the board's
+banner, and the dwell's row is flagged `aborted`, its watch's vibration share past 1 for the watch.
+The run then goes on as written, as though Retry had run the rest at once: the fake writes no second
+attempt, which no check of the analyzer's needs.
+
 **What it leaves out**: the room's air is not in telemetry.csv, so its columns hold plain numbers;
-the watch's columns too; no stop. A dry run is marked as the engine's design marks one: the id's
-`_dry_`, config.json's `"dry_run": "yes"`, README.txt's first line and every points.csv row's
-`dry_run` flag; its telemetry stays real, the motor armed at zero throttle and the ESC reporting
-zero speed, while points.csv's speeds are a simulated motor's.
+the watch's columns too; no stop but `Setup.stopped_by`'s. A dry run is marked as the engine's
+design marks one: the id's `_dry_`, config.json's `"dry_run": "yes"`, README.txt's first line and
+every points.csv row's `dry_run` flag; its telemetry stays real, the motor armed at zero throttle
+and the ESC reporting zero speed, while points.csv's speeds are a simulated motor's.
 
 Importable: `make_experiment(folder, Setup(...))` returns a `Made` with the id, the folder and
 every expected value; `make_reset_experiment(folder, Setup(...), completed, retry_us)` the same for
@@ -120,6 +197,8 @@ ESC_LEAD_US = 9_000
 CELL_PHASE_US = 13_000
 INA226_PHASE_US = 31_000
 
+#: **Where the SDP810-500Pa's output rails**, in Pa, past its ±500 Pa (protocol.md, `wake_full_scale`).
+WAKE_RAIL_PA = 546.0
 #: A zero averages 5 s (protocol.md, "Steps").
 ZERO_US = 5_000_000
 #: Between two windows: arming, a ramp and a settle, or a coast and the 3 s still.
@@ -270,6 +349,9 @@ class Setup:
     utc_offset_min: int = 60
     #: Counts the zeros move by, at the turn and after: past 0.1 g the zero after is flagged.
     zero_drift_counts: tuple = (4, 9)
+    #: **A zero at the top's turn** (config.json's `sweep.top_turn_zero`): False, each sweep runs
+    #: from its up leg straight into its down leg, its zeros the zero before and the zero after.
+    top_turn_zero: bool = True
     #: Which zero points.csv's thrust, idle draw and wake are reckoned from: "last", the last zero
     #: (the engine design's decision D2), or "line", protocol.md's zero line between the zeros
     #: either side of each dwell.
@@ -313,6 +395,80 @@ class Setup:
     power_scale: float = 1.0
     sound_db: float = 0.0
     ultrasound_db: float = None
+    #: **The wake's loading part × this** (doc/analysis.md, "Local loading"), 1 by default, which
+    #: changes no number: 0 is a probe lifted out of the wake, which reads its zero throughout; a
+    #: large one drives the top dwells past the SDP810's ±500 Pa, where a line rails at
+    #: [`WAKE_RAIL_PA`].
+    wake_scale: float = 1.0
+    #: **The wake from the thrust** (doc/analysis.md, "Local loading"), off by default: k, a dwell's
+    #: wake as read, before the analyzer's × 966 ÷ p, k × T ÷ A for its thrust over the disc's
+    #: area, so that the analyzer's local loading's ratio is k × 966 ÷ p whatever the speed.
+    wake_from_thrust: float = None
+    #: **The propeller's diameter**, config.json's `propeller.diameter_mm`, in mm, and **the wake
+    #: probe's mouth's height** above the base, `stand.wake_height_mm`: 58 mm by default, as the fake
+    #: has always written it; stand.md's place, 102 mm, as an option.
+    diameter_mm: float = 100
+    wake_height_mm: float = 58
+    #: **The room's sensors that answered** (protocol.md, `room_sensors`): without the BMP280 the
+    #: pressure column is empty, without the SHT45 the temperature and humidity are, and
+    #: config.json's `room_sensors` lists only those that did.
+    room_sensors: tuple = ("BMP280", "SHT45")
+    #: **health.csv**, the board's health a second (`health_rows`), as every run on firmware 0.2
+    #: or later writes it; False leaves it out, as an earlier firmware's folder.
+    health: bool = True
+    #: **points.csv's room sensors' own columns** ([`ROOM_SENSOR_COLUMNS`]), as firmware 0.4 or
+    #: later appends them; False leaves them out, as an earlier firmware's folder, every other file
+    #: the same bytes either way.
+    sensor_columns: bool = True
+    #: **Whether the AHT20 answered**: without it, its two columns are empty.
+    aht20: bool = True
+    #: **points.csv's columns of each part made the room's** ([`ROOM_CORRECTED_COLUMNS`]) and
+    #: config.json's three members beside them, as firmware 0.5 or later writes them; False leaves
+    #: them out, as firmware 0.4's folder, the room's temperature then the SHT45's alone. Written only
+    #: with `sensor_columns`, as no firmware had them before the parts' own.
+    corrected_columns: bool = True
+    #: **config.json's `calibration.bmp280_temperature_offset_c` and
+    #: `calibration.aht20_temperature_offset_c`**, in °C: each part's made the room's is its own plus it.
+    bmp280_temperature_offset_c: float = 0.0
+    aht20_temperature_offset_c: float = 0.0
+    #: **The windows in which the SHT45 gave nothing**, by their number from 0: its columns empty, the
+    #: room's humidity too, and, from firmware 0.5 on, the room's temperature the BMP280's made the
+    #: room's ([`corrected_columns`]); before it, empty as well.
+    sht45_silent_windows: tuple = ()
+    #: **config.json's `calibration.room_temperature_offset_c`**, in °C: the room's temperature less
+    #: the SHT45's own, which the board added. points.csv's room columns stay as they are; the
+    #: SHT45's own and the parts' beside it move by it the other way. 0, as the fake has always
+    #: written it, makes the SHT45's own the room's.
+    room_temperature_offset_c: float = 0.0
+    #: **The vibration's watch and ceiling as a firmware with them writes them** (the module's notes):
+    #: False leaves out config.json's four kept parameters, its `vibration` member and points.csv's
+    #: `watch_vibration` column, as an earlier firmware's folder.
+    vibration_limits: bool = True
+    #: **A stop of the vibration's** in the first sweep's last up dwell: None, `watch_vibration` or
+    #: `vibration_high` (the module's notes).
+    stopped_by: str = None
+    #: **The supply's voltage**, in V, for a run at another voltage than its base's (doc/analysis.md,
+    #: "Every run against one base"): the INA226's bus about it, sagging under the current as at 9 V,
+    #: and config.json's `supply` 14 mV below it at Start. None, the default, is the fake's 9 V as
+    #: it has always written it, to the byte.
+    supply_v: float = None
+    #: **The propeller's declared mass**, config.json's `propeller.mass_g`, in g; None, as the fake
+    #: has always written it.
+    mass_g: float = None
+    #: **The operator's notes** beside the fake's own, each `experiment note text=<it>` as given --
+    #: a client writes each space `%20` and each `%` `%25` -- in events.csv after the run's start.
+    notes: tuple = ()
+    #: **The setup check's warnings at Start**, (code, text) each, as `check level=warning code=<code>
+    #: text=<text>` replies to the command that started the run, before its `ok`.
+    check_warnings: tuple = ()
+    #: **Dwells whose vibration reaches the sensor's rail**, (sweep, leg, index) each: their y axis
+    #: shaking far past ±16 g, cut at 16-bit PCM's ends as the chip cuts it, so that the board's RMS
+    #: of the samples as written is a lower bound. Empty, the default, changes no file.
+    vibration_rail: tuple = ()
+    #: **How far each dwell's measured speed sits from its target**, in RPM, whole: one target
+    #: measured by two runs lands a few RPM apart, as on the stand, so that a run's end point lies
+    #: just past its base's. 0, the default, is the target itself, as the fake has always written it.
+    speed_offset_rpm: int = 0
 
 
 @dataclasses.dataclass
@@ -433,8 +589,9 @@ def aligned_start(earliest_us, alignment, duration_us, start_us=START_US):
 
 def plan_windows(setup):
     """**Every window in order**, its start set on its edge: the silence, the zero before, the up
-    leg, the zero at the turn, the down leg and the zero after, then each further sweep from the
-    zero after the last, then the silence after (protocol.md, "Steps"). A run resumed by a retry
+    leg, the zero at the turn -- none with `top_turn_zero` False -- the down leg and the zero after,
+    then each further sweep from the zero after the last, then the silence after (protocol.md,
+    "Steps"). A run resumed by a retry
     has no silence: it arms, waits the still, and runs its first sweep from a zero before of its own
     as `first_attempt`; one resumed with every sweep run (`first_sweep` past the last) records the
     silence after alone, the ESC never armed."""
@@ -445,7 +602,8 @@ def plan_windows(setup):
     for sweep in range(setup.first_sweep, setup.sweeps + 1):
         for index, target in enumerate(up, start=1):
             kinds.append(("dwell", sweep, "up", index, target))
-        kinds.append(("zero_turn", sweep, None, None, None))
+        if setup.top_turn_zero:
+            kinds.append(("zero_turn", sweep, None, None, None))
         for index, target in enumerate(down, start=1):
             kinds.append(("dwell", sweep, "down", index, target))
         kinds.append(("zero_after", sweep, None, None, None))
@@ -510,15 +668,27 @@ def choose_values(setup, windows):
             window.cell = zero - round(thrust_g * counts_per_gram)
             load_a = (0.004 * thousands ** 3 if propeller else 0.0012 * thousands ** 2) * later * setup.power_scale
             amperes = 0.050 + load_a
-        volts = 9.0 - 0.12 * amperes
+        # 9 V unless the setup gives another supply, each sagging alike under the current.
+        volts = (9.0 if setup.supply_v is None else setup.supply_v) - 0.12 * amperes
         window.bus = round(volts / BUS_VOLTS_PER_STEP)
         window.shunt = round(amperes * 0.010 / SHUNT_VOLTS_PER_STEP)
-        window.electrical_rpm = (window.target_rpm or 0) * POLE_PAIRS if window.kind == "dwell" else 0
+        # The measured speed the target, or a few RPM off it with `speed_offset_rpm`.
+        window.electrical_rpm = ((window.target_rpm or 0) + setup.speed_offset_rpm) * POLE_PAIRS \
+            if window.kind == "dwell" else 0
         window.esc_temperature_c = 24 + (round(amperes * 6) if window.kind == "dwell" else 0)
         base_wake = 0.120 + 0.004 * (windows.index(window) % 3)
-        # The wake's pressure rises with the loading, the square of the speed; a baseline has none.
-        loading = 0.35 * (window.target_rpm / 1000.0) ** 2 if window.kind == "dwell" and propeller else 0.0
-        window.wake_pa = round(base_wake + loading, 3)
+        # The wake's pressure rises with the loading, the square of the speed, or follows the thrust
+        # over the disc's area with `wake_from_thrust`; a baseline has none. × 1.0, the scale's
+        # default, changes no number: every shape without it keeps its bytes.
+        if window.kind == "dwell" and propeller and setup.wake_from_thrust is not None:
+            # thrust_g is the dwell's own, set above; 9.80665 mN a gram, the area in m².
+            area_m2 = math.pi * (setup.diameter_mm / 2000.0) ** 2
+            loading = setup.wake_from_thrust * thrust_g * 9.806_65e-3 / area_m2
+        elif window.kind == "dwell" and propeller:
+            loading = 0.35 * (window.target_rpm / 1000.0) ** 2
+        else:
+            loading = 0.0
+        window.wake_pa = round(base_wake + loading * setup.wake_scale, 3)
     return counts_per_gram, weighed_counts
 
 
@@ -690,7 +860,9 @@ def build_streams(setup, windows):
                 electrical_values[number] = 0
         if inside:
             for number, offset in zip(members, pattern(len(members), 500, 50)):
-                wake_values[number] = window.wake_pa + offset / 1000.0
+                # Past the SDP810's range its output rails: min and max hand back the value itself
+                # inside it, so that a shape within the range keeps its bytes.
+                wake_values[number] = max(-WAKE_RAIL_PA, min(WAKE_RAIL_PA, window.wake_pa + offset / 1000.0))
         else:
             for number in members:
                 wake_values[number] = window.wake_pa + 2.0
@@ -977,12 +1149,18 @@ def vibration_recording(setup, window, generator, counter_start):
     times = numpy.arange(frames) / VIBRATION_RATE_HZ
     shaft_hz = (window.target_rpm or 0) / 60.0
     size = 40.0 + (0.002 * (window.target_rpm or 0) ** 1.5 if window.kind == "dwell" else 0.0)
+    railed = window.kind == "dwell" and (window.sweep, window.leg, window.index) in setup.vibration_rail
     axes = []
     for axis, phase in enumerate((0.0, 1.0, 2.0)):
         noise = generator.normal(0.0, 6.0, frames)
         value = size * (1.0 - 0.3 * axis) * numpy.sin(2 * math.pi * shaft_hz * times + phase) + noise
         if axis == 2:
             value = value + VIBRATION_COUNTS_PER_G
+        if railed and axis == 1:
+            # 20 g of shaking on y, cut at 16-bit PCM's ends as the chip cuts it at ±16 g: the
+            # samples as written, and the board's RMS of them, a lower bound.
+            value = numpy.clip(value + 20.0 * VIBRATION_COUNTS_PER_G * numpy.sin(2 * math.pi * shaft_hz * times),
+                               -32_768, 32_767)
         axes.append(numpy.round(value).astype(numpy.int64))
     steps = numpy.ones(frames, dtype=numpy.int64)
     lost = 0
@@ -1099,6 +1277,59 @@ def room_noise_member(setup, room, after_levels):
             "silence_dba": silence, "silence_after_dba": silence_after, "floor_dba": floor}
 
 
+#: **The vibration's watch and ceiling at their defaults**, as a firmware with them keeps them: the kept
+#: parameters, the thrust rule's floor among them, and the experiment's own `vibration` member.
+VIBRATION_LIMITS = {"watch_vibration_percent": 100, "watch_vibration_floor_g": 1, "vibration_limit_g": 11}
+VIBRATION_PARAMETERS = {"watch_thrust_floor_g": 0.1, **VIBRATION_LIMITS}
+#: **The stops a fake run may have** (`Setup.stopped_by`): each one's value, as the board's `stop`
+#: line has it, and its banner's cause, the board's banner.rs's words.
+STOPS = {
+    "watch_vibration": ("+140.0", "Stopped by the watch: vibration y rose 140 % in 0.5 s at {rpm} RPM"),
+    "vibration_high": ("y:11.42:11:{speed}",
+                       "Stopped by the vibration ceiling: the y axis at 11.42 g RMS over 0.5 s, above its 11 g, "
+                       "at {rpm} RPM"),
+}
+
+
+def stopped_window(setup, windows):
+    """**The dwell a stop of `Setup.stopped_by` came in**: the first sweep's last up dwell, its first
+    attempt's; None without a stop."""
+    if setup.stopped_by is None:
+        return None
+    found = None
+    for window in windows:
+        if window.kind == "dwell" and window.sweep == 1 and window.leg == "up" and (window.attempt or 1) == 1:
+            found = window
+    return found
+
+
+def stop_moment(window):
+    """When the stop came: the dwell's middle."""
+    return (window.start_us + window.end_us) // 2
+
+
+def stop_value_and_banner(setup, window):
+    """**The stop's value and its banner**, as the board's `stop` line and `event kind=stopped` give
+    them: the speed the dwell's target, the motor at it."""
+    value, cause = STOPS[setup.stopped_by]
+    rpm = f"{window.target_rpm:,}"
+    banner = (cause.format(rpm=rpm) + f", sweep {window.sweep}, up leg, point {window.index}. Unplug the charger to "
+              "inspect the propeller.")
+    return value.format(speed=window.target_rpm), banner
+
+
+def stop_records(setup, windows):
+    """**config.json's `stops`**: none, or the one `Setup.stopped_by` asks for, its inspection
+    confirmed a minute later, as Retry's would be."""
+    window = stopped_window(setup, windows)
+    if window is None:
+        return []
+    value, _ = stop_value_and_banner(setup, window)
+    time_us = stop_moment(window)
+    return [{"time_us": time_us, "reason": setup.stopped_by, "value": value, "sweep": window.sweep, "attempt": 1,
+             "leg": window.leg, "point": window.index, "inspected_us": time_us + 60_000_000}]
+
+
 def config_json(setup, identifier, windows, parameters, up, down, room_noise=None):
     """**The experiment's config.json**: the device's keys with the values it ran with, then the
     experiment's own (protocol.md, "config.json"; the crate's json.rs). With the silence after,
@@ -1109,7 +1340,8 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
     unix_ms = int((epoch - datetime.datetime(1970, 1, 1)).total_seconds() * 1000)
     propeller = None
     if setup.kind == "propeller":
-        propeller = {"id": setup.name, "diameter_mm": 100, "blades": BLADES, "mass_g": None, "material": "PLA",
+        propeller = {"id": setup.name, "diameter_mm": setup.diameter_mm, "blades": BLADES, "mass_g": setup.mass_g,
+                     "material": "PLA",
                      "layer_strength_mpa": None, "density_g_cm3": None, "weighed_mass_g": 3.021,
                      "strength_limit_rpm": 14853.07}
     progress = {"silence_kept": "yes"}
@@ -1128,13 +1360,17 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
             "heartbeat_usb_ms": 1000, "heartbeat_wifi_ms": 3000,
             "telemetry_period_ms": parameters["telemetry_period_ms"], "status_period_ms": 500,
             "kv": 2900, "kv_source": "nominal", "dwell_s": setup.dwell_s, "microphones": ",".join(setup.microphones),
-            "watch_thrust_percent": 15, "watch_power_percent": 12, "watch_sound_db": 10, "watch_sound_ms": 200,
+            "watch_thrust_percent": 15, "watch_power_percent": 12, "watch_power_floor_w": 1, "watch_sound_db": 10, "watch_sound_ms": 200,
             "watch_speed_percent": 5, "watch_speed_ms": 50,
+            **(VIBRATION_PARAMETERS if setup.vibration_limits else {}),
         },
         "microphone_buses": {"top": 1, "plane": 0, "bottom": 2},
         "charger_current_ma": {"5": 3000, "9": 3000, "12": 3000, "15": 3000, "20": 3000},
         "calibration": {
             "date": "2026-12-01", "known_mass_g": 50, "room_pressure_offset_pa": 0,
+            # Written 0, a whole number, as the fake always has, unless one is set.
+            "room_temperature_offset_c": setup.room_temperature_offset_c if setup.room_temperature_offset_c else 0,
+            **corrected_offsets(setup),
             # protocol.md gives the offsets a home in `calibration` but no member's name: this
             # one is the fake's, and the analyzer looks for it among others.
             "microphone_offsets_db": dict(setup.offsets_db),
@@ -1142,7 +1378,7 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "motor": {"lowest_steady_rpm": 1800, "runs_at_5_v": "yes", "resistance_ohm": 0.21},
         "esc": {"firmware": "AM32 2.18", "settings": {"motor_poles": 14}},
         "stand": {"modes_hz": [42.5, 118, 260], "modes_date": "2026-12-02", "wake_radius_mm": 15,
-                  "wake_height_mm": 58, "vibration_axes": "-x,y,-z"},
+                  "wake_height_mm": setup.wake_height_mm, "vibration_axes": "-x,y,-z"},
         "kind": setup.kind,
         "id": identifier,
         "name": setup.name,
@@ -1150,24 +1386,28 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
         "dry_run": "yes" if setup.dry_run else "no",
         "firmware": FIRMWARE,
         "description": "a synthetic experiment, \"fake\", made by tools/fake_experiment.py",
-        "room_temperature_c": 21.5,
+        "room_temperature_c": start_room_temperature_c(setup),
+        **room_temperature_from(setup),
         "started": iso_time(setup, 0),
         "finished": iso_time(setup, duration_s),
         "clock": {"set_time_us": START_US, "unix_ms": unix_ms, "utc_offset_min": setup.utc_offset_min, "by": "browser1"},
-        "supply": {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": 8979},
+        "supply": supply_member(setup),
         "propeller": propeller,
         "sweep": {"start_rpm": setup.start_rpm, "top_rpm": setup.top_rpm, "step_up_rpm": setup.step_up_rpm,
                   "step_down_rpm": setup.step_down_rpm, "down_offset_rpm": setup.down_offset_rpm,
-                  "dwell_s": setup.dwell_s, "sweeps": setup.sweeps, "speed_cap_rpm": round(setup.top_rpm * 1.03, 2),
+                  "dwell_s": setup.dwell_s, "sweeps": setup.sweeps,
+                  "top_turn_zero": "yes" if setup.top_turn_zero else "no",
+                  "speed_cap_rpm": round(setup.top_rpm * 1.03, 2),
                   "points_from": None, "up_points": len(up), "down_points": len(down)},
+        **({"vibration": dict(VIBRATION_LIMITS)} if setup.vibration_limits else {}),
         "base": setup.base,
         "progress": progress,
-        "stops": [],
+        "stops": stop_records(setup, windows),
         "wake_sensor": "SDP810-500Pa" if setup.wake else None,
         "wake_scale": 60 if setup.wake else None,
         "vibration_sensor": {"who_am_i": "0x05", "revision_id": "0x7c"} if setup.vibration else None,
         "vibration_scale": VIBRATION_COUNTS_PER_G if setup.vibration else None,
-        "room_sensors": ["BMP280", "SHT45"],
+        "room_sensors": list(setup.room_sensors),
         "microphones": list(setup.microphones),
     }
     if room_noise is not None:
@@ -1176,8 +1416,64 @@ def config_json(setup, identifier, windows, parameters, up, down, room_noise=Non
     return config
 
 
-def readme_text(identifier, dry_run):
-    """README.txt: a dry run's first line, then the layout, after the crate's files.rs."""
+def writes_corrected(setup):
+    """**Whether the folder is firmware 0.5's**, with each part made the room's: only with the parts'
+    own too, as no firmware wrote the first without the second."""
+    return setup.sensor_columns and setup.corrected_columns
+
+
+def corrected_offsets(setup):
+    """**config.json's BMP280's and AHT20's temperature offsets**, as firmware 0.5's template writes
+    them after the SHT45's, each a whole 0 unless one is set; none before firmware 0.5. A dict that
+    `**` spreads into `calibration` in its place, so that the keys keep the board's order."""
+    if not writes_corrected(setup):
+        return {}
+    return {"bmp280_temperature_offset_c": setup.bmp280_temperature_offset_c or 0,
+            "aht20_temperature_offset_c": setup.aht20_temperature_offset_c or 0}
+
+
+def start_part(setup):
+    """**The part the room's temperature at Start came from**, as firmware 0.5 takes it: the SHT45
+    while it answered then, in the first window too ([`sht45_answers`]), else the BMP280, else the
+    temperature typed at setup, "typed"."""
+    if sht45_answers(setup, 0):
+        return "SHT45"
+    if "BMP280" in setup.room_sensors:
+        return "BMP280"
+    return "typed"
+
+
+def room_temperature_from(setup):
+    """**config.json's `room_temperature_from`**, after `room_temperature_c`, as firmware 0.5 writes
+    it ([`start_part`]); none before firmware 0.5."""
+    if not writes_corrected(setup):
+        return {}
+    return {"room_temperature_from": start_part(setup)}
+
+
+def start_room_temperature_c(setup):
+    """**config.json's `room_temperature_c`**: 21.5 °C, the SHT45's made the room's at Start, as the
+    fake has always written it, or the typed one; from firmware 0.5 on, with the SHT45 silent at
+    Start and the BMP280 answering, the BMP280's made the room's in the first window, to 0.01, as
+    the board takes it then."""
+    if writes_corrected(setup) and start_part(setup) == "BMP280":
+        return round(bmp280_room_c(setup, 0), 2)
+    return 21.5
+
+
+def supply_member(setup):
+    """**config.json's `supply`**: the fake's 9 V as it has always written it, or, with
+    `Setup.supply_v`, that voltage 14 mV low at Start and 21 mV low at the end, its setting the
+    nearest whole volt."""
+    if setup.supply_v is None:
+        return {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": 8979}
+    kept_mv = round(setup.supply_v * 1000) - 14
+    return {"voltage_mv": kept_mv, "setting_v": round(setup.supply_v), "start_mv": kept_mv, "end_mv": kept_mv - 7}
+
+
+def readme_text(identifier, dry_run, health=False):
+    """README.txt: a dry run's first line, then the layout, after the crate's files.rs; health.csv
+    listed when the folder has it."""
     lines = []
     if dry_run:
         lines.append("DRY RUN: the motor was never driven; speeds are simulated, every other reading is real")
@@ -1194,11 +1490,53 @@ def readme_text(identifier, dry_run):
                                          "levels"),
                           ("index.csv", "one row per recorded file, added once the file is whole"),
                           ("events.csv", "commands with their clients, replies, stops, warnings, events and notes"),
+                          ("health.csv", "the board's health once a second: its load, its free memory and the chip's "
+                                         "temperature"),
                           ("audio/", "one WAV file per dwell and microphone, and each silence's"),
                           ("vibration/", "one WAV file per dwell, and each silence's; none without the vibration "
                                          "sensor")):
+        if name == "health.csv" and not health:
+            continue
         lines.append(f"  {name:<14}{meaning}")
     return "\n".join(lines) + "\n"
+
+
+#: **health.csv's columns** (the crate's record.rs, `HealthRow::COLUMNS`), as a firmware before 0.7,
+#: which ran one core, wrote them: without each core's load, the last two from 0.7 on, which
+#: tools/test_health.py appends for a two-core file.
+HEALTH_COLUMNS = ("time_us", "cpu_percent", "internal_free_kb", "internal_min_kb", "psram_free_kb", "chip_c")
+#: The board reads its health on its own second, this far after Start's microsecond.
+HEALTH_PHASE_US = 400_000
+#: The fake board's PSRAM free, in KB: its buffers are taken at boot, so it stays level.
+HEALTH_PSRAM_FREE_KB = 18_214
+
+
+def health_rows(setup, windows):
+    """**health.csv's rows**: one a second from Start, on the board's own second, to the run's
+    `done`, each the board's health as plausible values from the time alone: the load about 21 %,
+    14 more inside a recording and 6 more in the 1.5 s after it, the save, with a ripple; the
+    internal RAM from 55 KB, a KB less a minute, 6 KB less in a save, its low-water mark since boot
+    50 KB until it falls under that, so that a run dips under the report's 48 KB; the PSRAM level; the chip from 41 °C towards 47, 0.8 more in a
+    recording. Printed as the crate prints them: the load and the temperature to 0.1, the KB
+    whole."""
+    recording = [(window.start_us, window.end_us) for window in windows if window.records()]
+    end_us = windows[-1].end_us + 100_000
+    rows = []
+    least_kb = 50
+    second = 0
+    time_us = setup.start_us + HEALTH_PHASE_US
+    while time_us <= end_us:
+        inside = any(start <= time_us < end for start, end in recording)
+        saving = any(end <= time_us < end + 1_500_000 for _, end in recording)
+        cpu = 21.0 + 1.5 * math.sin(0.7 * second) + (14.0 if inside else 0.0) + (6.0 if saving else 0.0)
+        free_kb = 55 - second // 60 - (6 if saving else 0)
+        least_kb = min(least_kb, free_kb - 2)
+        chip = 41.0 + 6.0 * (1.0 - math.exp(-second / 200.0)) + (0.8 if inside else 0.0)
+        rows.append([str(time_us), f"{cpu:.1f}", str(free_kb), str(least_kb), str(HEALTH_PSRAM_FREE_KB),
+                     f"{chip:.1f}"])
+        second += 1
+        time_us += 1_000_000
+    return rows
 
 
 TELEMETRY_KEYS = ("sequence", "time_us", "state", "target_rpm", "set_point_rpm", "throttle", "good_replies",
@@ -1212,6 +1550,14 @@ POINTS_COLUMNS = ("sweep", "leg", "index", "kind", "target_rpm", "start_us", "en
                   "wake_deviation_pa", "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_rate_hz",
                   "vibration_lost", "room_pressure_pa", "room_temperature_c", "room_humidity_percent",
                   "esc_temperature_c", "watch_thrust", "watch_power", "watch_sound", "watch_speed")
+
+#: **Each room sensor's own reading**, appended after the watch's by firmware 0.4 (the crate's
+#: record.rs): the SHT45's temperature and humidity, the BMP280's own temperature, the AHT20's.
+ROOM_SENSOR_COLUMNS = ("sht45_temperature_c", "sht45_humidity_percent", "bmp280_temperature_c",
+                       "aht20_temperature_c", "aht20_humidity_percent")
+#: **Each room sensor's reading made the room's**, appended after the parts' own by firmware 0.5.
+ROOM_CORRECTED_COLUMNS = ("sht45_room_temperature_c", "sht45_room_humidity_percent", "bmp280_room_temperature_c",
+                          "aht20_room_temperature_c", "aht20_room_humidity_percent")
 
 INDEX_COLUMNS = ("file", "sweep", "leg", "point", "microphone", "target_rpm", "rpm", "start_us", "end_us")
 
@@ -1324,9 +1670,17 @@ def events_rows(setup, windows, identifier, changes=()):
     start_us = setup.start_us
     rows = [[start_us - 400_000, "browser1", "command", f"experiment set name={setup.name} dwell_s={setup.dwell_s}"],
             [start_us - 390_000, "browser1", "reply", f"ok experiment set name={setup.name} dwell_s={setup.dwell_s}"],
-            [start_us - 200_000, "browser1", "command", "experiment start"],
-            [start_us, "", "event", f"event time_us={start_us} kind=start text={identifier}"],
-            [start_us + 10, "browser1", "reply", f"ok experiment start id={identifier}"]]
+            [start_us - 200_000, "browser1", "command", "experiment start"]]
+    # The setup check's warnings, replies to the command, before its `ok`.
+    for number, (code, text) in enumerate(setup.check_warnings):
+        rows.append([start_us - 199_000 + number, "browser1", "reply",
+                     f"check level=warning code={code} text={text}"])
+    rows += [[start_us, "", "event", f"event time_us={start_us} kind=start text={identifier}"],
+             [start_us + 10, "browser1", "reply", f"ok experiment start id={identifier}"]]
+    # The operator's notes as typed, after the start; each reply after its note.
+    for number, text in enumerate(setup.notes):
+        rows.append([start_us + 100 + 20 * number, "browser1", "note", f"experiment note text={text}"])
+        rows.append([start_us + 110 + 20 * number, "browser1", "reply", "ok experiment note"])
     if setup.silence:
         rows.append([windows[0].start_us, "", "event",
                      f"event time_us={windows[0].start_us} kind=silence text=the silence, {setup.dwell_s} s"])
@@ -1351,6 +1705,12 @@ def events_rows(setup, windows, identifier, changes=()):
         warning_us = windows[3].end_us + 200_000
         rows.append([warning_us, "", "warning",
                      f"warning time_us={warning_us} code=card_slow text=a write took 612 ms"])
+    stopped = stopped_window(setup, windows)
+    if stopped is not None:
+        value, banner = stop_value_and_banner(setup, stopped)
+        stop_us = stop_moment(stopped)
+        rows.append([stop_us, "", "stop", f"stop time_us={stop_us} reason={setup.stopped_by} value={value}"])
+        rows.append([stop_us + 1_000, "", "event", f"event time_us={stop_us + 1_000} kind=stopped text={banner}"])
     done_us = windows[-1].end_us + 100_000
     rows.append([done_us, "", "event", f"event time_us={done_us} kind=done text={identifier}"])
     # The tap appends rows as the lines go out: in time order.
@@ -1381,7 +1741,9 @@ def make_experiment(parent, setup=None, room=None):
     mark_flags(windows, streams)
     up, down = leg_points(setup)
 
-    points = [with_attempt(POINTS_COLUMNS, setup)]
+    points = [with_attempt(POINTS_COLUMNS, setup) + (list(ROOM_SENSOR_COLUMNS) if setup.sensor_columns else [])
+              + (list(ROOM_CORRECTED_COLUMNS) if writes_corrected(setup) else [])
+              + ([WATCH_VIBRATION_COLUMN] if watch_vibration_column(setup) else [])]
     index = [with_attempt(INDEX_COLUMNS, setup)]
     expected_means = {}
     expected_levels = {}
@@ -1392,6 +1754,8 @@ def make_experiment(parent, setup=None, room=None):
     # The silence after's levels, and the room's comparison, once it is recorded.
     after_levels = {}
     changes = []
+    # The dwell a stop of `Setup.stopped_by` came in, if any: its row is flagged `aborted`.
+    stopped = stopped_window(setup, windows)
     for window_number, window in enumerate(windows):
         means = board_means(setup, window, streams, last_zero, parameters)
         flags = []
@@ -1440,6 +1804,8 @@ def make_experiment(parent, setup=None, room=None):
                 flags.append("room_changed")
         if window.kind == "dwell":
             flags += extra_flags(setup, window)
+            if window is stopped and "aborted" not in flags:
+                flags.append("aborted")
         if setup.dry_run:
             flags.append("dry_run")
         # The flags in the crate's order: unsettled first, room_changed before dry_run. The key is
@@ -1454,7 +1820,8 @@ def make_experiment(parent, setup=None, room=None):
     if setup.zero_rule == "line":
         reckon_from_the_zero_line(windows, expected_means, parameters)
     for window_number, window in written_order(setup, windows):
-        points.append(points_row(setup, window, expected_means[window.label()], window_number))
+        points.append(points_row(setup, window, expected_means[window.label()], window_number,
+                                 stopped_here=window is stopped))
 
     # Every text file in UTF-8, of which the board's plain ASCII is a part, with LF line ends:
     # `newline=""` hands csv_text's ends on untouched, `newline="\n"` keeps Windows from turning
@@ -1467,12 +1834,16 @@ def make_experiment(parent, setup=None, room=None):
         file.write(csv_text([list(TELEMETRY_KEYS)] + telemetry_rows(setup, windows, streams)))
     with open(os.path.join(folder, "events.csv"), "w", newline="", encoding="utf-8") as file:
         file.write(csv_text([["time_us", "client", "kind", "text"]] + events_rows(setup, windows, identifier, changes)))
+    if setup.health:
+        with open(os.path.join(folder, "health.csv"), "w", newline="", encoding="utf-8") as file:
+            file.write(csv_text([list(HEALTH_COLUMNS)] + health_rows(setup, windows)))
+        files.append("health.csv")
     room_noise = room_noise_member(setup, room, after_levels) if setup.closing_silence else None
     with open(os.path.join(folder, "config.json"), "w", newline="\n", encoding="utf-8") as file:
         json.dump(config_json(setup, identifier, windows, parameters, up, down, room_noise), file, indent=2)
         file.write("\n")
     with open(os.path.join(folder, "README.txt"), "w", newline="\n", encoding="utf-8") as file:
-        file.write(readme_text(identifier, setup.dry_run))
+        file.write(readme_text(identifier, setup.dry_run, setup.health))
     files += ["README.txt", "config.json", "events.csv", "index.csv", "points.csv", "telemetry.csv"]
     return Made(id=identifier, folder=folder, setup=setup, windows=windows, means=expected_means,
                 levels=expected_levels, files=sorted(files), boots=[0] * len(windows), room=room)
@@ -1555,6 +1926,13 @@ def make_reset_experiment(parent, setup, completed, retry_us, lose_closing_lines
         if name.endswith(".wav"):
             os.makedirs(os.path.dirname(on_disk(folder, name)), exist_ok=True)
             shutil.copy(on_disk(second.folder, name), on_disk(folder, name))
+    # health.csv: boot 1's rows to the last flush, then boot 2's from the retry, as the journal
+    # appended them; none for a setup without it.
+    if setup.health:
+        rows = read_rows(os.path.join(first.folder, "health.csv"))
+        kept_rows = [row for row in rows[1:] if int(row[0]) <= flushed_us]
+        with open(os.path.join(folder, "health.csv"), "w", newline="", encoding="utf-8") as file:
+            file.write(csv_text([rows[0]] + kept_rows + read_rows(os.path.join(second.folder, "health.csv"))[1:]))
     # events.csv: boot 1's to the flush; the recovery's rows at boot 2; the retry; boot 2's run.
     events = read_rows(os.path.join(first.folder, "events.csv"))
     boot_1 = [row for row in events[1:] if int(row[0]) <= flushed_us]
@@ -1667,15 +2045,35 @@ def index_row(setup, window, name, source, rpm):
     return row
 
 
-def points_row(setup, window, means, window_number):
-    """One points.csv row, printed as the board prints it (the crate's record.rs)."""
+#: **points.csv's column of the watch's vibration rule**, appended last by firmware 0.6.
+WATCH_VIBRATION_COLUMN = "watch_vibration"
+
+
+def watch_vibration_column(setup):
+    """Whether points.csv has the watch's vibration column: a folder of firmware 0.6 or later, which
+    has each part made the room's before it, and the parts' own before those, as no firmware wrote it
+    without them ([`writes_corrected`])."""
+    return setup.vibration_limits and writes_corrected(setup)
+
+
+def points_row(setup, window, means, window_number, stopped_here=False):
+    """One points.csv row, printed as the board prints it (the crate's record.rs); a dwell the
+    vibration rule stopped has its share past 1."""
     levels = means["levels"]
     vibration = means["vibration"] or {}
     dwell = window.kind == "dwell"
     row = [window.sweep if window.sweep is not None else ""]
     if setup.attempt_column:
         row.append(window.attempt if window.attempt is not None else "")
-    room_pressure = 101_325.0 + 0.7 * window_number
+    # The room's air, each column empty without its sensor ([`Setup`]'s `room_sensors`); from
+    # firmware 0.5 on, the room's temperature the BMP280's made the room's where the SHT45 gave
+    # nothing, as the board takes it then.
+    sht45 = sht45_answers(setup, window_number)
+    room_pressure = decimals(101_325.0 + 0.7 * window_number, 1) if "BMP280" in setup.room_sensors else ""
+    room_temperature = decimals(21.5 + 0.01 * window_number, 2) if sht45 else ""
+    if not sht45 and writes_corrected(setup) and "BMP280" in setup.room_sensors:
+        room_temperature = decimals(bmp280_room_c(setup, window_number), 2)
+    room_humidity = decimals(45.0, 2) if sht45 else ""
     row += [window.leg or "", window.index if window.index is not None else "", window.kind,
             target_text(window.target_rpm), window.start_us, window.end_us, means["samples"],
             ";".join(means["flags"]),
@@ -1689,14 +2087,79 @@ def points_row(setup, window, means, window_number):
     row += [decimals(means["wake_pa"], 3), decimals(means["wake_deviation_pa"], 3),
             decimals(vibration.get("x"), 3), decimals(vibration.get("y"), 3), decimals(vibration.get("z"), 3),
             decimals(vibration.get("rate_hz"), 3), vibration.get("lost", ""),
-            decimals(room_pressure, 1), decimals(21.5 + 0.01 * window_number, 2), decimals(45.0, 2),
+            room_pressure, room_temperature, room_humidity,
             decimals(means["esc_temperature_c"], 1)]
     if dwell:
         row += [decimals(0.123, 3) if setup.kind == "propeller" else "", decimals(0.25, 3),
                 decimals(0.4, 3), decimals(0.0625, 3)]
     else:
         row += ["", "", "", ""]
+    if setup.sensor_columns:
+        row += room_sensor_cells(setup, window_number)
+    if writes_corrected(setup):
+        row += room_corrected_cells(setup, window_number)
+    if watch_vibration_column(setup):
+        # The vibration rule judges a dwell only with the sensor's blocks: without it, no share.
+        share = 1.4 if stopped_here and setup.stopped_by == "watch_vibration" else 0.2
+        row.append(decimals(share, 3) if dwell and setup.vibration else "")
     return row
+
+
+def saturation_hpa(temperature_c):
+    """**The saturation vapour pressure over water**, in hPa, by the Magnus formula the board uses
+    (crates/experiment's air.rs; WMO-No. 8, Annex 4.B): 6.112 × exp(17.62 t ÷ (243.12 + t))."""
+    return 6.112 * math.exp(17.62 * temperature_c / (243.12 + temperature_c))
+
+
+def room_sensor_cells(setup, window_number):
+    """**Each room sensor's own reading over a window**, points.csv's five cells after the watch's,
+    each empty without its part: the SHT45's own the room's temperature, 21.5 + 0.01 n °C, less the offset, its
+    humidity the room's 45 % moved back to that temperature (the vapour pressure kept, as the board
+    keeps it); the BMP280's own 0.05 °C above the SHT45's; the AHT20's 0.3 °C below it and its humidity
+    1.5 % above, three parts among the electronics reading a little apart."""
+    own_c, own_percent = sht45_own(setup, window_number)
+    sht45 = sht45_answers(setup, window_number)
+    bmp280 = "BMP280" in setup.room_sensors
+    return [decimals(own_c, 2) if sht45 else "", decimals(own_percent, 2) if sht45 else "",
+            decimals(own_c + 0.05, 2) if bmp280 else "",
+            decimals(own_c - 0.3, 2) if setup.aht20 else "", decimals(own_percent + 1.5, 2) if setup.aht20 else ""]
+
+
+def sht45_answers(setup, window_number):
+    """**Whether the SHT45 gave readings in a window**: one of the room's sensors that answered, and
+    not silent in that window ([`Setup`]'s `sht45_silent_windows`)."""
+    return "SHT45" in setup.room_sensors and window_number not in setup.sht45_silent_windows
+
+
+def sht45_own(setup, window_number):
+    """**The SHT45's own temperature and humidity in a window**, as it would read them: the room's,
+    21.5 + 0.01 n °C, less its offset, and the room's 45 % moved back to that temperature."""
+    room_c = 21.5 + 0.01 * window_number
+    own_c = room_c - setup.room_temperature_offset_c
+    return own_c, 45.0 * saturation_hpa(room_c) / saturation_hpa(own_c)
+
+
+def bmp280_room_c(setup, window_number):
+    """**The BMP280's temperature made the room's in a window**: its own, 0.05 °C above the SHT45's,
+    plus its offset."""
+    own_c, _ = sht45_own(setup, window_number)
+    return own_c + 0.05 + setup.bmp280_temperature_offset_c
+
+
+def room_corrected_cells(setup, window_number):
+    """**Each room sensor's reading made the room's over a window**, points.csv's five cells after
+    the parts' own, as firmware 0.5 writes them, each empty without its part: the SHT45's the room's own, 21.5 + 0.01 n
+    °C and 45 %; the BMP280's its own plus its offset; the AHT20's its own plus its offset, its
+    humidity moved to that temperature, the vapour pressure kept, held to 100 %."""
+    own_c, own_percent = sht45_own(setup, window_number)
+    sht45 = sht45_answers(setup, window_number)
+    bmp280 = "BMP280" in setup.room_sensors
+    aht20_c = own_c - 0.3
+    aht20_room = aht20_c + setup.aht20_temperature_offset_c
+    aht20_percent = min((own_percent + 1.5) * saturation_hpa(aht20_c) / saturation_hpa(aht20_room), 100.0)
+    return [decimals(21.5 + 0.01 * window_number, 2) if sht45 else "", decimals(45.0, 2) if sht45 else "",
+            decimals(bmp280_room_c(setup, window_number), 2) if bmp280 else "",
+            decimals(aht20_room, 2) if setup.aht20 else "", decimals(aht20_percent, 2) if setup.aht20 else ""]
 
 
 # --- the pack ------------------------------------------------------------------------------------------
@@ -1795,6 +2258,14 @@ def print_in_utf8():
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+def whole_if_whole(value):
+    """**A number from the command line as config.json writes it**: 100.0 as 100, so that the
+    defaults keep the bytes the fake has always written; any other as it is."""
+    if float(value).is_integer():
+        return int(value)
+    return value
+
+
 def main(arguments=None):
     # Before anything prints: argparse's own help and errors too.
     print_in_utf8()
@@ -1813,6 +2284,8 @@ def main(arguments=None):
     parser.add_argument("--attempt-column", action="store_true", help="the crate's attempt column")
     parser.add_argument("--zero-rule", choices=("last", "line"), default="last",
                         help="points.csv against the last zero (decision D2) or protocol.md's zero line")
+    parser.add_argument("--no-turn-zero", action="store_true",
+                        help="no zero at the top's turn: each sweep straight on from its up leg into its down leg")
     parser.add_argument("--with-base", action="store_true", help="a baseline too, named as the base")
     parser.add_argument("--pack", help="also write a ZIP of the experiment(s), as the board packs")
     parser.add_argument("--reset-after", type=int,
@@ -1828,6 +2301,41 @@ def main(arguments=None):
     levels = ", ".join(f"{name} {level:g}" for name, level in TONES_DB.items())
     parser.add_argument("--tones", action="store_true",
                         help=f"the propeller's tones in every dwell's recordings, dB SPL: {levels}")
+    parser.add_argument("--wake-scale", type=float, default=1.0, metavar="TIMES",
+                        help="the wake's loading part × this: 0 lifts the probe out of the wake, which then reads "
+                             "its zero throughout; 40 drives the top dwells past the SDP810's ±500 Pa")
+    parser.add_argument("--wake-from-thrust", type=float, default=None, metavar="K",
+                        help="each dwell's wake as read K × its thrust over the disc's area, so that the analyzer's "
+                             "local loading's ratio is K × 966 ÷ p")
+    parser.add_argument("--diameter", type=float, default=100, metavar="MM", help="the propeller's diameter")
+    parser.add_argument("--wake-height", type=float, default=58, metavar="MM",
+                        help="the wake probe's mouth's height above the base: 102 is stand.md's place")
+    parser.add_argument("--room-sensors", default="BMP280,SHT45",
+                        help="the room's sensors that answered, separated by commas: a column missing is empty")
+    parser.add_argument("--no-health", action="store_true",
+                        help="no health.csv: the folder as a firmware before 0.2 wrote it")
+    parser.add_argument("--no-sensor-columns", action="store_true",
+                        help="no room sensor's own columns in points.csv: the folder as a firmware before 0.4 wrote it")
+    parser.add_argument("--no-aht20", action="store_true", help="the AHT20 silent: its two columns empty")
+    parser.add_argument("--room-temperature-offset", type=float, default=0.0, metavar="C",
+                        help="config.json's calibration.room_temperature_offset_c: the room's temperature less the "
+                             "SHT45's own, which the board added")
+    parser.add_argument("--no-corrected-columns", action="store_true",
+                        help="no room sensor made the room's in points.csv, nor its offsets in config.json: the "
+                             "folder as firmware 0.4 wrote it")
+    parser.add_argument("--bmp280-temperature-offset", type=float, default=0.0, metavar="C",
+                        help="config.json's calibration.bmp280_temperature_offset_c: the room's temperature less the "
+                             "BMP280's own")
+    parser.add_argument("--aht20-temperature-offset", type=float, default=0.0, metavar="C",
+                        help="config.json's calibration.aht20_temperature_offset_c: the room's temperature less the "
+                             "AHT20's own")
+    parser.add_argument("--sht45-silent", default="", metavar="WINDOWS",
+                        help="windows, by their number from 0, separated by commas, in which the SHT45 gave nothing: "
+                             "the room's temperature the BMP280's made the room's there")
+    parser.add_argument("--no-vibration-limits", action="store_true",
+                        help="no vibration watch and ceiling in config.json and points.csv, as an earlier firmware")
+    parser.add_argument("--stopped-by", choices=tuple(STOPS), default=None,
+                        help="one stop of the vibration's in the first sweep's last up dwell")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args(arguments)
     # The same change at every position; a missing position would be 0 dB.
@@ -1837,8 +2345,19 @@ def main(arguments=None):
                   cell=not options.no_cell, wake=not options.no_wake, esc_telemetry=not options.no_esc_telemetry,
                   vibration=options.vibration, sweeps=options.sweeps, dwell_s=options.dwell,
                   attempt_column=options.attempt_column, zero_rule=options.zero_rule, seed=options.seed,
+                  top_turn_zero=not options.no_turn_zero,
                   closing_silence=not options.no_closing_silence, room_change_db=room_change_db,
-                  tones_db=dict(TONES_DB) if options.tones else {})
+                  tones_db=dict(TONES_DB) if options.tones else {}, wake_scale=options.wake_scale,
+                  wake_from_thrust=options.wake_from_thrust, diameter_mm=whole_if_whole(options.diameter),
+                  wake_height_mm=whole_if_whole(options.wake_height),
+                  room_sensors=tuple(word for word in options.room_sensors.split(",") if word),
+                  health=not options.no_health, sensor_columns=not options.no_sensor_columns,
+                  aht20=not options.no_aht20, room_temperature_offset_c=options.room_temperature_offset,
+                  corrected_columns=not options.no_corrected_columns,
+                  bmp280_temperature_offset_c=options.bmp280_temperature_offset,
+                  aht20_temperature_offset_c=options.aht20_temperature_offset,
+                  sht45_silent_windows=tuple(int(word) for word in options.sht45_silent.split(",") if word.strip()),
+                  vibration_limits=not options.no_vibration_limits, stopped_by=options.stopped_by)
     # Every experiment's folder new, looked for before anything is written: run again into the
     # same folder, the fake would otherwise stop half-way with Python's own error, the baseline
     # perhaps written and the experiment not. An id is the start's moment and the name alone, as

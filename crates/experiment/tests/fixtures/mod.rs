@@ -12,7 +12,7 @@
 // them leaves unused.
 #![allow(dead_code)]
 
-use experiment::{Direction, Kind, PointNumbers, Propeller, RunParameters, Setup};
+use experiment::{Direction, Kind, PointNumbers, Propeller, RunParameters, Setup, VibrationLimits};
 
 /// The example's name, and its propeller's id.
 pub const NAME: &str = "p08a";
@@ -44,9 +44,11 @@ pub fn the_100_mm_example() -> Setup {
         },
         dwell_s: 10,
         sweeps: 1,
+        top_turn_zero: true,
         base: None,
         points_from: None,
         dry_run: false,
+        vibration: VibrationLimits::default(),
     }
 }
 
@@ -73,3 +75,22 @@ pub fn calibrated() -> RunParameters {
         ..RunParameters::default()
     }
 }
+
+/// **A dwell of a dry run's thrust, as the stand read it**: the load cell's samples, in 0.1 mg from
+/// the last zero, of the noisiest dwell of the stand's dry runs, every sample of the settle's last
+/// 2 s and of the 10 s dwell, about 91 ms apart -- the noise the motor never driven leaves,
+/// drifting by 0.009 g within the dwell. Its median is near 0 g, where 15 % is nothing.
+pub const DRY_SEED: [i32; 22] = [
+    -31, 10, -9, -23, 12, 18, 3, -9, 3, 2, -18, 7, 7, -8, -29, 0, 8, -8, 15, -8, -11, -2,
+];
+pub const DRY_DWELL: [i32; 110] = [
+    -19, -7, 20, 8, 10, -6, 14, 46, 20, 5, -26, 6, 9, 2, 20, 11, 20, 8, 13, 23, 0, 1, -18, -7, -11,
+    -34, -57, -27, -62, -88, -48, -22, -49, -26, 8, 7, -8, -17, -46, -77, -55, -18, -8, -34, -31,
+    -57, -41, 1, -26, -30, -18, -30, -34, -58, -66, -36, -26, -35, -46, -81, -69, -89, -44, -40,
+    -64, -58, -36, -10, -25, -35, -8, -19, -66, -31, -15, -53, -77, -52, -51, -58, -77, -83, -55,
+    -77, -93, -73, -71, -87, -79, -83, -64, -54, -83, -52, -42, -24, -41, -64, -88, -66, -53, -59,
+    -57, -66, -50, -67, -35, -31, -57, -51,
+];
+
+/// The dry run's cell period: 10.95 samples a second.
+pub const DRY_PERIOD_US: i64 = 91_320;

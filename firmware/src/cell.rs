@@ -11,9 +11,11 @@
 //! The HX711 pulls DT low when a result is ready, at the end of its conversion
 //! of about 100 ms: that moment is the telemetry line's `cell_time_us`. A
 //! falling-edge interrupt on DT stamps it to the microsecond and wakes the
-//! thread, `cell`, at priority 7, which clocks the result out
-//! ([`Hx711::read`]). The thread runs under the tower's and above the main
-//! loop's 6, for the 50-75 µs of a read ten times a second.
+//! thread, `cell`, on core 1, the measurement's (crate::cores), at priority
+//! 7, which clocks the result out ([`Hx711::read`]). The thread runs under
+//! the tower's and above the main loop's 6, for the 50-75 µs of a read ten
+//! times a second, and installs the GPIO interrupt service itself, so that
+//! DT's interrupt is core 1's too.
 //!
 //! - ESP-IDF's GPIO driver turns the pin's interrupt off each time it fires
 //!   (esp-idf-hal does, against an interrupt storm), which suits the bits that
@@ -62,15 +64,16 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::gpio::{InputPin, InterruptType, OutputPin};
+use esp_idf_svc::hal::gpio::{AnyIOPin, InterruptType};
 use esp_idf_svc::hal::task::notification::{Notification, Notifier};
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::{self, EspError};
 
+use crate::cores;
 use crate::drivers::hx711::{self, Hx711};
 use crate::lines;
 use crate::parameters::Parameters;
+use crate::pinmap;
 use crate::readings::{self, CellSample};
 use crate::web::Recipients;
 
@@ -79,7 +82,8 @@ pub const PART: &str = "hx711";
 
 /// **The thread's FreeRTOS priority: 7**: above the main loop (6) for the
 /// moments of a read, and under the tower's (19), which a read never
-/// preempts; only its interrupts-off windows can delay the tower's.
+/// preempts; only its interrupts-off windows can delay the tower's, as the
+/// two share core 1.
 const PRIORITY: u8 = 7;
 
 const STACK_BYTES: usize = 6 * 1024;
@@ -142,16 +146,41 @@ fn health() -> MutexGuard<'static, hx711::Health> {
     }
 }
 
-/// **Start the cell's thread**: SCK on GPIO21 and DT on GPIO20, as pinmap.md
-/// has them.
-pub fn spawn(clock: impl OutputPin + 'static, data: impl InputPin + 'static) -> Result<(), EspError> {
+/// **Start the cell's thread**: SCK and DT on pinmap.rs's `HX711_CLOCK` and
+/// `HX711_DATA` (pinmap.md, "The HX711 and the load cell"). Started whether
+/// the HX711 is wired or not: a missing one is said once (`hx711_late`). A
+/// thread that did not start is said at once by the same warning, and a pin
+/// None in pinmap.rs by the cell's probe too.
+pub fn spawn() {
+    // SAFETY: HX711_CLOCK and HX711_DATA are the cell's alone, made once,
+    // here at its start (pinmap.rs, "Pins made from their numbers").
+    let pins = unsafe { (pinmap::take(pinmap::HX711_CLOCK, "HX711_CLOCK"), pinmap::take(pinmap::HX711_DATA, "HX711_DATA")) };
+    // Both pins made, the thread; either None, no thread. `|` matches either
+    // pattern, each binding `unwired` to the first None found.
+    let problem = match pins {
+        (Ok(clock), Ok(data)) => match spawn_thread(clock, data) {
+            Ok(()) => return,
+            Err(error) => error.to_string(),
+        },
+        (Err(unwired), _) | (_, Err(unwired)) => {
+            health().problem = Some(unwired.to_string());
+            unwired.to_string()
+        }
+    };
+    lines::warning("hx711_late", &format!("the load cell's thread did not start: {problem}"));
+}
+
+/// The thread itself, for [`spawn`], on the cell's two pins.
+fn spawn_thread(clock: AnyIOPin<'static>, data: AnyIOPin<'static>) -> Result<(), EspError> {
     let hx711 = Hx711::new(clock, data)?;
     drop(health());
+    // Core 1, the measurement's: the thread installs DT's interrupt there
+    // (`run`, the first `enable_interrupt`).
     let configuration = ThreadSpawnConfiguration {
         name: Some(c"cell"),
         stack_size: STACK_BYTES,
         priority: PRIORITY,
-        pin_to_core: Some(Core::Core0),
+        pin_to_core: Some(cores::MEASUREMENT),
         ..Default::default()
     };
     configuration.set()?;
@@ -189,7 +218,7 @@ fn run(mut hx711: Hx711) {
         }
     };
     if let Err(error) = hx711.reset() {
-        health().problem = Some(format!("SCK on GPIO21 refused: {error}"));
+        health().problem = Some(format!("SCK on {} refused: {error}", pinmap::gpio_words(pinmap::HX711_CLOCK)));
         return;
     }
     let started = lines::now_us();
@@ -307,6 +336,12 @@ fn set_up_interrupt(hx711: &mut Hx711, notifier: Arc<Notifier>) -> Result<(), Es
     };
     // SAFETY: the handler above calls nothing an interrupt may not.
     unsafe { data.subscribe(on_edge) }
+}
+
+/// **The cell as its thread last saw it**, copied out for `sensor`: its last
+/// result and when, its mean interval, why it does not run.
+pub fn health_now() -> hx711::Health {
+    health().clone()
 }
 
 /// **The probe of the HX711**, from what its thread has seen.
@@ -620,11 +655,13 @@ impl Cell {
             (true, false) => {
                 self.late_said = true;
                 self.results_since_us = None;
+                // The pins' rows from pinmap.rs, `row 20` and `row 21`.
+                let rows = format!("DT on {}, SCK on {}", pinmap::row_words(pinmap::HX711_DATA), pinmap::row_words(pinmap::HX711_CLOCK));
                 let text = match seen_since_boot {
-                    true => "no cell sample for 300 ms: the HX711's DT on row 20, SCK on row 21, or its 3V3",
-                    false => "no cell sample since boot: the HX711's DT on row 20, SCK on row 21, or its 3V3; the lines go on without the cell",
+                    true => format!("no cell sample for 300 ms: the HX711's {rows}, or its 3V3"),
+                    false => format!("no cell sample since boot: the HX711's {rows}, or its 3V3; the lines go on without the cell"),
                 };
-                lines::warning("hx711_late", text);
+                lines::warning("hx711_late", &text);
             }
             (false, true) => self.late_said = false,
             _ => {}

@@ -4,8 +4,14 @@ const timers = [];
 let timerCount = 0;
 function setTimeout(action, ms) { timerCount += 1; timers.push({ id: timerCount, action, ms }); return timerCount; }
 function clearTimeout(id) { const index = timers.findIndex((timer) => timer.id === id); if (index >= 0) { timers.splice(index, 1); } }
-function setInterval() { return 0; }
-function clearInterval() {}
+// Intervals kept apart from the timeouts, each with its period: none ever runs by itself, nor in
+// runTimers, so that a view's periodic work happens only where a step asks for it
+// (runIntervalsOf), and a step can see which a view has set and cleared.
+const intervals = [];
+function setInterval(action, ms) { timerCount += 1; intervals.push({ id: timerCount, action, ms }); return timerCount; }
+function clearInterval(id) { const index = intervals.findIndex((interval) => interval.id === id); if (index >= 0) { intervals.splice(index, 1); } }
+// One tick of every interval of one period, in the order they were set; each stays set.
+function runIntervalsOf(ms) { for (const interval of intervals.filter((one) => one.ms === ms)) { interval.action(); } }
 function runTimers() { while (timers.length > 0) { const timer = timers.shift(); timer.action(); } }
 const performance = { now: () => Date.now() };
 // The timers of one delay alone, in the order they were set, others left: a step that keeps a

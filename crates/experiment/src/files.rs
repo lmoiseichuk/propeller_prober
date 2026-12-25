@@ -8,7 +8,7 @@
 //! experiments/running.txt        the running experiment's id, removed at its end
 //! experiments/<id>/              <id> = <YYYY-MM-DD>_<HHMM>_<name>, or _dry_<name>
 //!   README.txt                   the layout, units and format version; a dry run says so first
-//!   index.csv  config.json  telemetry.csv  points.csv  events.csv
+//!   index.csv  config.json  telemetry.csv  points.csv  events.csv  health.csv
 //!   audio/sweep2_down_07_plane.wav       a dwell's, per microphone
 //!   audio/sweep2_retry1_down_07_plane.wav  its first retry's
 //!   audio/silence_bottom.wav             the silence's
@@ -32,7 +32,7 @@
 use crate::draft::is_name;
 use crate::plan::{AUDIO_BYTES_PER_SECOND, WAV_HEADER_BYTES};
 use crate::types::{
-    Clock, EventsRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
+    Clock, EventsRow, HealthRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
 };
 
 /// The experiments' folder, at the card's root.
@@ -50,6 +50,12 @@ pub const CONFIG_JSON: &str = "config.json";
 pub const TELEMETRY_CSV: &str = "telemetry.csv";
 pub const POINTS_CSV: &str = "points.csv";
 pub const EVENTS_CSV: &str = "events.csv";
+
+/// **The board's health once a second** (protocol.md, "The board's health"): its load, its free
+/// memory and the chip's temperature, a row a second from Start to the run's last rows. A folder
+/// begun before the firmware that writes it has none, and Retry by id of one begins it with its
+/// header at its first row.
+pub const HEALTH_CSV: &str = "health.csv";
 
 /// **The board's report** (protocol.md, "The report"): the run's summary and its dwells, made from
 /// points.csv, config.json and events.csv by results.rs, which the results page draws.
@@ -451,8 +457,8 @@ pub fn readme(id: &str, dry_run: bool) -> String {
         (
             CONFIG_JSON,
             "the device's keys with the values the experiment ran with, then its own: its id, \
-             kind, state, clock, resumptions, supply, propeller, sweep, progress, stops and the \
-             sensors found at its start",
+             kind, state, clock, resumptions, supply, propeller, sweep, vibration, progress, stops \
+             and the sensors found at its start",
         ),
         (TELEMETRY_CSV, "every telemetry line"),
         (
@@ -466,6 +472,11 @@ pub fn readme(id: &str, dry_run: bool) -> String {
         (
             EVENTS_CSV,
             "commands with their clients, replies, stops, warnings, events and notes",
+        ),
+        (
+            HEALTH_CSV,
+            "the board's health once a second: its load, its free memory and the chip's \
+             temperature",
         ),
         (
             audio.as_str(),
@@ -519,6 +530,13 @@ pub fn readme(id: &str, dry_run: bool) -> String {
          lines, whose content the other files hold, and the heartbeat command.",
         &EventsRow::COLUMNS,
         events_column,
+    );
+    columns(
+        &mut out,
+        "health.csv: one row a second from Start to the run's last rows, the board's health; the \
+         status line ends with the same values, under the same names.",
+        &HealthRow::COLUMNS,
+        health_column,
     );
     out
 }
@@ -756,8 +774,14 @@ fn points_column(name: &str) -> Option<&'static str> {
         "vibration_rate_hz" => "the vibration sensor's measured rate, in Hz, to 0.001",
         "vibration_lost" => "the vibration samples lost in the window, 0 expected",
         "room_pressure_pa" => "the room's pressure, the mean of once-a-second reads, in Pa, to 0.1",
-        "room_temperature_c" => "the room's temperature, in degrees Celsius, to 0.01",
-        "room_humidity_percent" => "the room's relative humidity, in percent, to 0.01",
+        "room_temperature_c" => {
+            "the room's temperature, the SHT45's plus config.json's \
+             calibration.room_temperature_offset_c, or while the SHT45 gave nothing the BMP280's \
+             plus calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01"
+        }
+        "room_humidity_percent" => {
+            "the room's relative humidity, the SHT45's at the room's temperature, in percent, to 0.01"
+        }
         "esc_temperature_c" => {
             "the ESC's temperature, the mean of its packets, in degrees Celsius, to 0.1"
         }
@@ -768,6 +792,49 @@ fn points_column(name: &str) -> Option<&'static str> {
         "watch_power" => "the power rule's",
         "watch_sound" => "the sound rule's",
         "watch_speed" => "the speed rule's",
+        "watch_vibration" => "the vibration rule's, read as watch_thrust's: its highest axis",
+        // Each room sensor's own reading, before any offset: the three sit among the electronics
+        // and read their warmth, which the offset takes out of the room's columns alone.
+        "sht45_temperature_c" => {
+            "the SHT45's own temperature, before the offset, the mean of once-a-second reads, in \
+             degrees Celsius, to 0.01; empty without the SHT45"
+        }
+        "sht45_humidity_percent" => {
+            "the SHT45's own relative humidity, at its own temperature, in percent, to 0.01"
+        }
+        "bmp280_temperature_c" => {
+            "the BMP280's own temperature, its die's, the mean of once-a-second reads, in degrees \
+             Celsius, to 0.01; empty without the BMP280"
+        }
+        "aht20_temperature_c" => {
+            "the AHT20's temperature, the mean of its measurements, one every 2 s, in degrees \
+             Celsius, to 0.01; empty without a reading in the window that its self-test passed; \
+             never the room's"
+        }
+        "aht20_humidity_percent" => "the AHT20's relative humidity, in percent, to 0.01",
+        // Each room sensor's reading made the room's with its own offset, as the board makes it,
+        // so that the three can be set against the room's and against a reference thermometer
+        // with nothing added after.
+        "sht45_room_temperature_c" => {
+            "the SHT45's temperature made the room's, its own plus config.json's \
+             calibration.room_temperature_offset_c, the mean of once-a-second reads, in degrees \
+             Celsius, to 0.01; empty without the SHT45"
+        }
+        "sht45_room_humidity_percent" => {
+            "the SHT45's relative humidity moved to that temperature, in percent, to 0.01"
+        }
+        "bmp280_room_temperature_c" => {
+            "the BMP280's temperature made the room's, its own plus \
+             calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01; empty without \
+             the BMP280"
+        }
+        "aht20_room_temperature_c" => {
+            "the AHT20's temperature made the room's, its own plus \
+             calibration.aht20_temperature_offset_c, in degrees Celsius, to 0.01; never the room's"
+        }
+        "aht20_room_humidity_percent" => {
+            "the AHT20's relative humidity moved to that temperature, in percent, to 0.01"
+        }
         _ => return None,
     };
     Some(meaning)
@@ -803,6 +870,39 @@ fn events_column(name: &str) -> Option<&'static str> {
         }
         "kind" => "command, reply, boot, stop, warning, event, note, clock, client or card",
         "text" => "the line as it was, any passphrase hidden",
+        _ => return None,
+    };
+    Some(meaning)
+}
+
+/// **health.csv's columns** (protocol.md, "The board's health").
+fn health_column(name: &str) -> Option<&'static str> {
+    let meaning = match name {
+        "time_us" => {
+            "when the values were read: the moment the main loop's core's idle task's counter \
+             was read"
+        }
+        "cpu_percent" => {
+            "the busier core's load, the greater of cpu0_percent and cpu1_percent, in percent, \
+             to 0.1; empty when either is"
+        }
+        "internal_free_kb" => "the internal RAM free, in KB of 1,024 bytes",
+        "internal_min_kb" => {
+            "the least internal RAM free since boot, or since the last memory command=reset \
+             before the run, each internal heap's own low-water mark summed, which can be less \
+             than was ever free at one moment, in KB"
+        }
+        "psram_free_kb" => "the PSRAM free, in KB; empty without PSRAM",
+        "chip_c" => {
+            "the chip's own temperature sensor, in degrees Celsius, in the driver's whole-degree \
+             steps less its calibration's tenths, printed to 0.1; empty without the sensor"
+        }
+        "cpu0_percent" | "cpu1_percent" => {
+            "the share of the time since the reading before, a second, that core 0, the \
+             system's, or core 1, the measurement's, did not spend in its FreeRTOS idle task, in \
+             percent, to 0.1; empty in the first second after boot, and for a second whose two \
+             readings disagree"
+        }
         _ => return None,
     };
     Some(meaning)

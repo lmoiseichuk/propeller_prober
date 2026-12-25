@@ -13,7 +13,10 @@
 //! path through something that is not an object and a file past its bound, and reads the file
 //! again before each whole write, which replaces the file rather than writing into it, so that a
 //! second write keeps the first and a power cut leaves one of the two whole. `esc.settings` is
-//! read by `config set`'s rule, as the check reads a base's.
+//! read by `config set`'s rule, as the check reads a base's. The three room sensors' temperature
+//! offsets, the SHT45's, the BMP280's and the AHT20's, are read by `config set`'s rule too, one rule
+//! for the three: 0 °C where none is set, written out as 0 beside the pressure's offset, and null in
+//! the copy where the board refused the file's, which leaves the other two as they were.
 
 // **The crates' own style, as crates/experiment's src/lib.rs explains it**: an `Option`'s two
 // outcomes spelled out in a `match`, rather than folded into `?`. A test file is a crate of its
@@ -25,7 +28,7 @@ use std::fs;
 use experiment::axes::FIXED_AXES;
 use experiment::json::{self, Json};
 use experiment::members::{self, InUse, Value, FIXED_BUSES};
-use experiment::Position;
+use experiment::{Position, VibrationLimits};
 use firmware_host::config::{self, Config, Taken};
 use firmware_host::drivers::card::TestCard;
 use firmware_host::parameters::Parameters;
@@ -245,6 +248,9 @@ fn valid_members_are_copied_as_they_are() {
             buses: [2, 0, 1],
             offsets_db: [2.5, -1.25, 0.0],
             axes: "y,-x,z".to_string(),
+            room_temperature_offset_c: 0.0,
+            bmp280_temperature_offset_c: 0.0,
+            aht20_temperature_offset_c: 0.0,
         }
     );
     assert_eq!(
@@ -473,6 +479,179 @@ fn the_copy_holds_the_parameters_in_use_and_the_defaults() {
 }
 
 // --- the kept parameters ----------------------------------------------------------------------
+
+/// **The watch on power's floor is a kept parameter**: 1 W by default, `get` to the hundredth,
+/// `set` from 0 to 10 W while armed too -- no higher, a quarter of the 40 W hard limit, as a
+/// floor near a point's whole power leaves it unwatched -- read from a config.json and written
+/// into an experiment's copy; a value out of its range is said and the default kept.
+#[test]
+fn the_power_watch_s_floor_is_kept() {
+    let mut parameters = Parameters::new();
+    assert_eq!(parameters.get("watch_power_floor_w"), Some("1".to_string()));
+    assert_eq!(parameters.set("watch_power_floor_w", "0.75", true), Ok(()));
+    assert_eq!(
+        parameters.get("watch_power_floor_w"),
+        Some("0.75".to_string())
+    );
+    assert_eq!(parameters.set("watch_power_floor_w", "10", false), Ok(()));
+    assert_eq!(parameters.set("watch_power_floor_w", "0", false), Ok(()));
+    assert!(parameters
+        .set("watch_power_floor_w", "10.5", false)
+        .is_err());
+    assert!(parameters.set("watch_power_floor_w", "-1", false).is_err());
+    assert_eq!(parameters.get("watch_power_floor_w"), Some("0".to_string()));
+    assert!(config::KEPT.contains(&"watch_power_floor_w"));
+
+    let file = device(r#"{"parameters": {"watch_power_floor_w": 1.5}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        file.apply(&mut parameters, false, &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(parameters.watch_power_floor_w, 1.5);
+    let top = members_of(&file.experiment_base(&parameters, &file.kv_source()));
+    assert_eq!(
+        at(&top, "parameters.watch_power_floor_w"),
+        Some(&number("1.5"))
+    );
+
+    let wrong = device(r#"{"parameters": {"watch_power_floor_w": 50}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
+    assert_eq!(parameters.watch_power_floor_w, 1.0);
+}
+
+/// **The watch on thrust's floor is a kept parameter**: 0.1 g by default, `get` to the
+/// thousandth, `set` from 0 to 10 g while armed too, read from a config.json and written into an
+/// experiment's copy; a value out of its range is said and the default kept.
+#[test]
+fn the_thrust_watch_s_floor_is_kept() {
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        parameters.get("watch_thrust_floor_g"),
+        Some("0.1".to_string())
+    );
+    assert_eq!(parameters.set("watch_thrust_floor_g", "0.05", true), Ok(()));
+    assert_eq!(
+        parameters.get("watch_thrust_floor_g"),
+        Some("0.05".to_string())
+    );
+    assert_eq!(parameters.set("watch_thrust_floor_g", "10", false), Ok(()));
+    assert_eq!(parameters.set("watch_thrust_floor_g", "0", false), Ok(()));
+    assert!(parameters
+        .set("watch_thrust_floor_g", "10.5", false)
+        .is_err());
+    assert!(parameters
+        .set("watch_thrust_floor_g", "-0.1", false)
+        .is_err());
+    assert_eq!(
+        parameters.get("watch_thrust_floor_g"),
+        Some("0".to_string())
+    );
+    assert!(config::KEPT.contains(&"watch_thrust_floor_g"));
+
+    let file = device(r#"{"parameters": {"watch_thrust_floor_g": 0.25}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        file.apply(&mut parameters, false, &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(parameters.watch_thrust_floor_g, 0.25);
+    let top = members_of(&file.experiment_base(&parameters, &file.kv_source()));
+    assert_eq!(
+        at(&top, "parameters.watch_thrust_floor_g"),
+        Some(&number("0.25"))
+    );
+
+    let wrong = device(r#"{"parameters": {"watch_thrust_floor_g": 50}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
+    assert_eq!(parameters.watch_thrust_floor_g, 0.1);
+}
+
+/// **The vibration's watch and ceiling are kept parameters**, the defaults a new experiment's
+/// draft starts from: 100 %, 1 g and 11 g, the experiment crate's own defaults, `set` within the
+/// draft's ranges while armed too -- 0 to 1,000 %, 0 to 16 g, 0 to 16 g -- read from a config.json,
+/// written into an experiment's copy, and handed to a draft whole; a value out of its range is said
+/// and the default kept.
+#[test]
+fn the_vibration_s_watch_and_ceiling_are_kept() {
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        parameters.get("watch_vibration_percent"),
+        Some("100".to_string())
+    );
+    assert_eq!(
+        parameters.get("watch_vibration_floor_g"),
+        Some("1".to_string())
+    );
+    assert_eq!(parameters.get("vibration_limit_g"), Some("11".to_string()));
+    assert_eq!(parameters.vibration_limits(), VibrationLimits::default());
+    for name in [
+        "watch_vibration_percent",
+        "watch_vibration_floor_g",
+        "vibration_limit_g",
+    ] {
+        assert!(config::KEPT.contains(&name), "{name}");
+        assert_eq!(parameters.set(name, "0", true), Ok(()), "{name}");
+        assert!(parameters.set(name, "-1", false).is_err(), "{name}");
+    }
+    assert_eq!(
+        parameters.set("watch_vibration_percent", "1000", false),
+        Ok(())
+    );
+    assert!(parameters
+        .set("watch_vibration_percent", "1000.5", false)
+        .is_err());
+    assert_eq!(
+        parameters.set("watch_vibration_floor_g", "16", false),
+        Ok(())
+    );
+    assert!(parameters
+        .set("watch_vibration_floor_g", "16.5", false)
+        .is_err());
+    assert_eq!(parameters.set("vibration_limit_g", "15.5", false), Ok(()));
+    assert!(parameters.set("vibration_limit_g", "17", false).is_err());
+    assert_eq!(
+        parameters.vibration_limits(),
+        VibrationLimits {
+            watch_percent: 1000.0,
+            watch_floor_g: 16.0,
+            limit_g: 15.5,
+        }
+    );
+
+    let file = device(
+        r#"{"parameters": {"watch_vibration_percent": 150, "watch_vibration_floor_g": 0.5, "vibration_limit_g": 14}}"#,
+    );
+    let mut parameters = Parameters::new();
+    assert_eq!(
+        file.apply(&mut parameters, false, &[]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        parameters.vibration_limits(),
+        VibrationLimits {
+            watch_percent: 150.0,
+            watch_floor_g: 0.5,
+            limit_g: 14.0,
+        }
+    );
+    let top = members_of(&file.experiment_base(&parameters, &file.kv_source()));
+    assert_eq!(
+        at(&top, "parameters.vibration_limit_g"),
+        Some(&number("14"))
+    );
+    assert_eq!(
+        at(&top, "parameters.watch_vibration_floor_g"),
+        Some(&number("0.5"))
+    );
+
+    let wrong = device(r#"{"parameters": {"vibration_limit_g": 40}}"#);
+    let mut parameters = Parameters::new();
+    assert_eq!(wrong.apply(&mut parameters, false, &[]).len(), 1);
+    assert_eq!(parameters.vibration_limit_g, 11.0);
+}
 
 /// **`kv_source` set to null** is none set, as `config set` with `-` leaves it: `nominal`, with
 /// nothing to say, the kept parameters beside it taken; one that is not one word is said.
@@ -817,4 +996,229 @@ fn a_first_save_writes_the_fallbacks_as_the_defaults() {
     assert_eq!(taken.buses_refusal, None);
     assert_eq!(taken.axes, FIXED_AXES);
     assert_eq!(taken.axes_refusal, None);
+    assert_eq!(taken.room_temperature_offset_c, 0.0);
+    assert_eq!(taken.room_temperature_offset_refusal, None);
+    assert_eq!(taken.bmp280_temperature_offset_c, 0.0);
+    assert_eq!(taken.bmp280_temperature_offset_refusal, None);
+    assert_eq!(taken.aht20_temperature_offset_c, 0.0);
+    assert_eq!(taken.aht20_temperature_offset_refusal, None);
+    // Each written out as 0, a whole number, as the room's always has been.
+    let saved = members_of(&read(&card, config::NAME));
+    for name in [
+        config::ROOM_TEMPERATURE_OFFSET,
+        config::BMP280_TEMPERATURE_OFFSET,
+        config::AHT20_TEMPERATURE_OFFSET,
+    ] {
+        assert_eq!(at(&saved, name), Some(&number("0")), "{name}");
+    }
+}
+
+/// **The room's temperature offset, by `config set`'s rule** (crates/experiment's members.rs and
+/// air.rs): none set is 0 °C, the SHT45's own temperature, and the copy writes it out as 0 beside
+/// the pressure's offset, as a `save` adds both; one set is taken and copied as the file has it,
+/// a text a hand wrote too; a null is none set, with nothing to say; one the rule refuses -- out
+/// of its -10 to 10 °C, a word, a boolean -- is 0 °C with why, and null in the copy, as the 0 °C
+/// the board added, which Retry by id then reads back with nothing to refuse.
+#[test]
+fn the_rooms_temperature_offset_is_read_by_config_sets_rule() {
+    let offset_member = config::ROOM_TEMPERATURE_OFFSET;
+    assert_eq!(offset_member, "calibration.room_temperature_offset_c");
+    let copied = the_copy_resumes("{}");
+    assert_eq!(copied.device.room_temperature_offset_c, 0.0);
+    assert_eq!(copied.device.room_temperature_offset_refusal, None);
+    assert_eq!(at(&copied.members, offset_member), Some(&number("0")));
+    assert_eq!(
+        at(&copied.members, "calibration.room_pressure_offset_pa"),
+        Some(&number("0"))
+    );
+
+    let copied = the_copy_resumes(r#"{"calibration": {"room_temperature_offset_c": -3}}"#);
+    assert_eq!(copied.device.room_temperature_offset_c, -3.0);
+    assert_eq!(copied.device.room_temperature_offset_refusal, None);
+    assert_eq!(copied.device.in_use().room_temperature_offset_c, -3.0);
+    assert_eq!(at(&copied.members, offset_member), Some(&number("-3")));
+
+    let copied = the_copy_resumes(r#"{"calibration": {"room_temperature_offset_c": " -2.5 "}}"#);
+    assert_eq!(copied.device.room_temperature_offset_c, -2.5);
+    assert_eq!(at(&copied.members, offset_member), Some(&text(" -2.5 ")));
+
+    let copied = the_copy_resumes(r#"{"calibration": {"room_temperature_offset_c": null}}"#);
+    assert_eq!(copied.device.room_temperature_offset_c, 0.0);
+    assert_eq!(copied.device.room_temperature_offset_refusal, None);
+    assert_eq!(at(&copied.members, offset_member), Some(&Json::Null));
+
+    for (file, typed) in [
+        (
+            r#"{"calibration": {"room_temperature_offset_c": 12}}"#,
+            "12",
+        ),
+        (
+            r#"{"calibration": {"room_temperature_offset_c": -10.5}}"#,
+            "-10.5",
+        ),
+        (
+            r#"{"calibration": {"room_temperature_offset_c": "warm"}}"#,
+            "warm",
+        ),
+        (
+            r#"{"calibration": {"room_temperature_offset_c": true}}"#,
+            "true",
+        ),
+    ] {
+        let copied = the_copy_resumes(file);
+        assert_eq!(copied.device.room_temperature_offset_c, 0.0, "{file}");
+        assert_eq!(
+            copied.device.room_temperature_offset_refusal,
+            Some(format!(
+                "calibration.room_temperature_offset_c takes a number from -10 to 10, or - to clear it, not {typed}"
+            )),
+            "{file}"
+        );
+        assert_eq!(
+            at(&copied.members, offset_member),
+            Some(&Json::Null),
+            "{file}"
+        );
+        assert_eq!(copied.copy.room_temperature_offset_refusal, None, "{file}");
+    }
+}
+
+/// **A room sensor's offset as a test looks at it**: its value and its refusal in a [`Taken`].
+type OffsetOf = fn(&Taken) -> (f32, Option<String>);
+
+/// The BMP280's, from a `Taken`.
+fn bmp280_offset(taken: &Taken) -> (f32, Option<String>) {
+    (
+        taken.bmp280_temperature_offset_c,
+        taken.bmp280_temperature_offset_refusal.clone(),
+    )
+}
+
+/// The AHT20's, from a `Taken`.
+fn aht20_offset(taken: &Taken) -> (f32, Option<String>) {
+    (
+        taken.aht20_temperature_offset_c,
+        taken.aht20_temperature_offset_refusal.clone(),
+    )
+}
+
+/// **The BMP280's and the AHT20's temperature offsets, by the room's rule**, each case of
+/// [`the_rooms_temperature_offset_is_read_by_config_sets_rule`] again for each: none set is 0 °C,
+/// the part's own temperature, written out as 0 in the copy; the bench's -3 taken, in `in_use` too,
+/// and copied as the file has it, a text a hand wrote too; a null none set, with nothing to say;
+/// one the rule refuses -- out of its -10 to 10 °C, a word, a boolean -- 0 °C with why, null in the
+/// copy, and read back with nothing to refuse. Neither touches the other two.
+#[test]
+fn the_bmp280s_and_the_aht20s_offsets_are_read_by_config_sets_rule() {
+    let parts: [(&str, &str, OffsetOf); 2] = [
+        (
+            config::BMP280_TEMPERATURE_OFFSET,
+            "bmp280_temperature_offset_c",
+            bmp280_offset,
+        ),
+        (
+            config::AHT20_TEMPERATURE_OFFSET,
+            "aht20_temperature_offset_c",
+            aht20_offset,
+        ),
+    ];
+    assert_eq!(parts[0].0, "calibration.bmp280_temperature_offset_c");
+    assert_eq!(parts[1].0, "calibration.aht20_temperature_offset_c");
+    for (member, key, offset_of) in parts {
+        let copied = the_copy_resumes("{}");
+        assert_eq!(offset_of(&copied.device), (0.0, None), "{member}");
+        assert_eq!(at(&copied.members, member), Some(&number("0")), "{member}");
+
+        let file = format!(r#"{{"calibration": {{"{key}": -3}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (-3.0, None), "{member}");
+        assert_eq!(at(&copied.members, member), Some(&number("-3")), "{member}");
+        // The SHT45's untouched beside it.
+        assert_eq!(copied.device.room_temperature_offset_c, 0.0, "{member}");
+        let in_use = copied.device.in_use();
+        let in_use_offset = match key {
+            "bmp280_temperature_offset_c" => in_use.bmp280_temperature_offset_c,
+            _ => in_use.aht20_temperature_offset_c,
+        };
+        assert_eq!(in_use_offset, -3.0, "{member}");
+
+        // A hundredth, as a later calibration may set: kept as typed, read as an `f32`.
+        let file = format!(r#"{{"calibration": {{"{key}": -2.65}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (-2.65, None), "{member}");
+
+        let file = format!(r#"{{"calibration": {{"{key}": " -2.5 "}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (-2.5, None), "{member}");
+        assert_eq!(
+            at(&copied.members, member),
+            Some(&text(" -2.5 ")),
+            "{member}"
+        );
+
+        let file = format!(r#"{{"calibration": {{"{key}": null}}}}"#);
+        let copied = the_copy_resumes(&file);
+        assert_eq!(offset_of(&copied.device), (0.0, None), "{member}");
+        assert_eq!(at(&copied.members, member), Some(&Json::Null), "{member}");
+
+        for (value, typed) in [
+            ("12", "12"),
+            ("-10.5", "-10.5"),
+            (r#""warm""#, "warm"),
+            ("true", "true"),
+        ] {
+            // The SHT45's set beside it, -3, stays as the file has it whatever this one is.
+            let file = format!(
+                r#"{{"calibration": {{"room_temperature_offset_c": -3, "{key}": {value}}}}}"#
+            );
+            let copied = the_copy_resumes(&file);
+            assert_eq!(
+                offset_of(&copied.device),
+                (
+                    0.0,
+                    Some(format!(
+                        "{member} takes a number from -10 to 10, or - to clear it, not {typed}"
+                    ))
+                ),
+                "{file}"
+            );
+            assert_eq!(at(&copied.members, member), Some(&Json::Null), "{file}");
+            assert_eq!(offset_of(&copied.copy), (0.0, None), "{file}");
+            assert_eq!(copied.device.room_temperature_offset_c, -3.0, "{file}");
+            assert_eq!(
+                at(&copied.members, config::ROOM_TEMPERATURE_OFFSET),
+                Some(&number("-3")),
+                "{file}"
+            );
+        }
+    }
+}
+
+/// **Each refused offset named with its member**, in the members' order, for the `config` warning
+/// and the copy's nulls: the SHT45's, the BMP280's, the AHT20's.
+#[test]
+fn each_offsets_refusal_is_named_with_its_member() {
+    let file = r#"{"calibration": {"room_temperature_offset_c": 11,
+        "bmp280_temperature_offset_c": -3, "aht20_temperature_offset_c": "cold"}}"#;
+    let taken = device(file).taken();
+    let refusals = taken.temperature_offset_refusals();
+    assert_eq!(refusals[0].0, config::ROOM_TEMPERATURE_OFFSET);
+    assert_eq!(refusals[1].0, config::BMP280_TEMPERATURE_OFFSET);
+    assert_eq!(refusals[2].0, config::AHT20_TEMPERATURE_OFFSET);
+    assert_eq!(
+        refusals[0].1,
+        &Some(
+            "calibration.room_temperature_offset_c takes a number from -10 to 10, or - to clear it, not 11"
+                .to_string()
+        )
+    );
+    assert_eq!(refusals[1].1, &None);
+    assert_eq!(
+        refusals[2].1,
+        &Some(
+            "calibration.aht20_temperature_offset_c takes a number from -10 to 10, or - to clear it, not cold"
+                .to_string()
+        )
+    );
+    assert_eq!(taken.bmp280_temperature_offset_c, -3.0);
 }

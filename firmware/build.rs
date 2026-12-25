@@ -1,7 +1,8 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! The firmware's version from garden's buildstamp; **the pages, gzip-compressed into the image**;
-//! then the ESP-IDF link arguments that esp-idf-sys computed, handed on to this binary.
+//! a check of the sdkconfig's options that must be off ([`options_left_off`]); then the ESP-IDF
+//! link arguments that esp-idf-sys computed, handed on to this binary.
 //!
 //! ## The pages
 //!
@@ -27,7 +28,33 @@ const DOC_PICTURES: [&str; 1] = ["usb_pd.png"];
 fn main() {
     buildstamp::stamp();
     pages();
+    options_left_off();
     embuild::espidf::sysenv::output();
+}
+
+/// **The sdkconfig's options that must be off, checked**: an option that is on reaches the
+/// firmware as a constant of `esp_idf_svc::sys`, which a `const` assert can test (src/health.rs
+/// tests one so), but an option that is off leaves no constant at all. esp-idf-sys hands this
+/// script the options that are on instead, each as a name, `esp_idf_` and the option's own in
+/// lower case, which `embuild` reads (`cfg_args`): a name found there that must not be stops the
+/// build, with the reason. The likely cause is an sdkconfig made before sdkconfig.defaults changed
+/// (that file's first lines say how to have it made again).
+fn options_left_off() {
+    // `None`: esp-idf-sys handed over no options, and the firmware cannot build without them
+    // anyway; nothing to check here.
+    let options = match embuild::espidf::sysenv::cfg_args() {
+        Some(options) => options,
+        None => return,
+    };
+    // `get` answers `Some` for an option that is on.
+    if options.get("esp_idf_esp_ipc_uses_callers_priority").is_some() {
+        panic!(
+            "CONFIG_ESP_IPC_USES_CALLERS_PRIORITY is on in this build's sdkconfig, which sdkconfig.defaults turns \
+             off: the board's health waits for a read on core 0 once a second (src/health.rs), which must run \
+             there at the highest priority. Remove target/riscv32imafc-esp-espidf/release/build/esp-idf-sys and \
+             build again."
+        );
+    }
 }
 
 /// Compress every file of `pages/` and write the table that lists them.

@@ -42,10 +42,11 @@ use experiment::sequence::{
     SPEED_CAP_SHARE, WINDOW_DELAY_US,
 };
 use experiment::{
-    ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen, MotorState, Observed,
-    Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack, Refusal, RoomNoiseRecord,
-    RoomRead, RunParameters, Save, Setup, SoundBlock, SoundLevel, Source, SpeedSample, Stop,
-    StopReason, StopRecord, Telemetry, VibrationSummary, WaitReason, WatchRule, Window, WindowKind,
+    Aht20Read, ConfigState, Direction, EventKind, ExperimentState, Flag, Leg, MotorSeen,
+    MotorState, Observed, Order, Page, Phase, PointsRow, Position, Progress, RecordingsBack,
+    Refusal, RoomNoiseRecord, RoomRead, RunParameters, Save, Setup, SoundBlock, SoundLevel, Source,
+    SpeedSample, Stop, StopReason, StopRecord, Telemetry, VibrationBlock, VibrationSummary,
+    WaitReason, WatchRule, Window, WindowKind,
 };
 
 /// One second, in µs.
@@ -170,8 +171,17 @@ struct Bench {
     /// The thrust as the speed squared, and an offset added to it.
     thrust_per_rpm_squared: f64,
     thrust_offset_g: f64,
+    /// **A load the cell takes on whatever the motor does**, in g: a mount that settled, the
+    /// cell's own drift. It moves every reading from then on, still or turning.
+    cell_shift_g: f64,
     /// A microphone that reads only zeros.
     silent: Vec<Position>,
+    /// **Each axis's vibration level times this**, x, y, z: 1 as the motor alone shakes the stand,
+    /// more for a propeller that loosens or cracks.
+    vibration_gain: [f64; 3],
+    /// **An AHT20 that never answers**: no measurement reaches the run, as on a board without
+    /// one, or one whose part stopped answering.
+    aht20_silent: bool,
     /// How much louder each position hears the room in the silence after than in the silence,
     /// in dB, in `Position::ALL`'s order.
     room_change_db: [f32; 3],
@@ -273,7 +283,10 @@ impl Bench {
             telemetry_sequence: 0,
             thrust_per_rpm_squared: THRUST_PER_RPM_SQUARED,
             thrust_offset_g: 0.0,
+            cell_shift_g: 0.0,
             silent: Vec::new(),
+            vibration_gain: [1.0; 3],
+            aht20_silent: false,
             room_change_db: [0.0; 3],
             card_bytes_per_second: CARD_BYTES_PER_SECOND,
             card_fails_at_us: None,
@@ -444,14 +457,49 @@ impl Bench {
                 });
             }
         }
+        // The vibration sensor's 50 ms blocks, one a line, each axis's level rising with the speed
+        // as the motor alone's did on the bench: y about 5 g at 20,000 RPM, x a quarter of it, z
+        // a fifth, over the still stand's 30 mg.
+        let mut vibration_blocks = Vec::new();
+        if line {
+            let y_mg = 30.0 + 5_000.0 * self.plant.speed_rpm() as f64 / 20_000.0;
+            let gain = self.vibration_gain;
+            vibration_blocks.push(VibrationBlock {
+                time_us: now_us,
+                levels_mg: [
+                    (gain[0] * y_mg / 4.0) as f32,
+                    (gain[1] * y_mg) as f32,
+                    (gain[2] * y_mg / 5.0) as f32,
+                ],
+            });
+        }
         let room = match self.crossed(SECOND_US) {
             true => Some(RoomRead {
                 time_us: now_us,
                 pressure_pa: Some(101_325.0),
                 temperature_c: Some(21.5),
                 humidity_percent: Some(45.0),
+                sht45_temperature_c: Some(24.5),
+                sht45_humidity_percent: Some(37.75),
+                bmp280_temperature_c: Some(24.75),
+                // Each made the room's: the SHT45's the room's own, the BMP280's with -3 °C.
+                sht45_room_temperature_c: Some(21.5),
+                sht45_room_humidity_percent: Some(45.0),
+                bmp280_room_temperature_c: Some(21.75),
             }),
             false => None,
+        };
+        // The AHT20, measured every 2 s as the firmware does in a run, unless it is silent.
+        let aht20 = match (self.crossed(2 * SECOND_US), self.aht20_silent) {
+            (true, false) => Some(Aht20Read {
+                time_us: now_us,
+                temperature_c: 24.25,
+                humidity_percent: 39.5,
+                // No offset set for the AHT20: its own made the room's is itself.
+                room_temperature_c: 24.25,
+                room_humidity_percent: 39.5,
+            }),
+            _ => None,
         };
         let recordings = self.recordings_back();
         let card_failed = match self.card_fails_at_us {
@@ -482,7 +530,9 @@ impl Bench {
             card_failed,
             screen_drawn,
             sound_blocks,
+            vibration_blocks,
             room,
+            aht20,
             // The supply the records read, 9 V, steady: the guard on the run's 9 V stays quiet
             // through every run here, resets and Retry by id among them.
             supply: Some(experiment::supply::Second::steady(
@@ -510,7 +560,8 @@ impl Bench {
             (now_us - CELL_PHASE_US) / CELL_PERIOD_US * CELL_PERIOD_US + CELL_PHASE_US;
         let (cell_time_us, cell_raw) = match cell_ready_us > now_us - TELEMETRY_PERIOD_US {
             true => {
-                let load_g = fixtures::MOVING_MASS_G as f64 + PROPELLER_MASS_G - thrust_g;
+                let load_g = fixtures::MOVING_MASS_G as f64 + PROPELLER_MASS_G - thrust_g
+                    + self.cell_shift_g;
                 let counts = fixtures::EMPTY_COUNTS as f64
                     + fixtures::COUNTS_PER_GRAM as f64 * load_g
                     + jitter(now_us, 3) as f64;
@@ -808,6 +859,21 @@ impl Bench {
         let open = self.open_window();
         let mut card_orders = 0;
         let mut config_written = false;
+        // **Every stop the run plans comes down to its start first**: the sequence gives zero
+        // throttle only once the loop's set point is at the run's start or below it, never from
+        // speed, as a braking stop from there would send the motor's energy into the charger.
+        // Here the supply never moves, so no end of the supply's gives a zero; a client's stop,
+        // a limit and the watch are stops, not speed orders.
+        let start_rpm = self.sequence.setup().points.start_rpm;
+        for order in orders {
+            if *order == Order::Speed(0.0) {
+                assert!(
+                    observed.motor.set_point_rpm <= start_rpm + 0.5,
+                    "zero throttle from a set point of {} RPM, above the start, at {now_us}",
+                    observed.motor.set_point_rpm
+                );
+            }
+        }
         for order in orders {
             if is_card_order(order) {
                 card_orders += 1;
@@ -1459,6 +1525,364 @@ fn the_range_rule_in_a_dwell_finishes_the_dwell() {
     assert_eq!(bench.window_words(), expected);
 }
 
+// --- no zero at the turn ------------------------------------------------------------------------
+
+/// **The mount's shift the first baseline's zero at the turn caught**, in g: a load the cell took
+/// on in the up leg and kept.
+const MOUNT_SHIFT_G: f64 = 1.68;
+
+/// **`setup` with no zero at the turn** (`top_turn_zero=no`). *Struct update syntax*, `..setup`,
+/// takes every other field from the setup handed over.
+fn without_a_turn_zero(setup: Setup) -> Setup {
+    Setup {
+        top_turn_zero: false,
+        ..setup
+    }
+}
+
+/// **The windows a sweep with no zero at the turn should open**: [`sweep_words`]' but that zero.
+fn sweep_words_running_on(sweep: u32, attempt: u32, up: &[f32], down: &[f32]) -> Vec<String> {
+    let turn = format!("zero_turn {sweep}/{attempt}");
+    let mut words = Vec::new();
+    for word in sweep_words(sweep, attempt, up, down) {
+        if word != turn {
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// **Every speed ordered through the run**, in order.
+fn speeds_ordered(bench: &Bench) -> Vec<f32> {
+    let mut speeds = Vec::new();
+    for (_, order) in &bench.orders {
+        if let Order::Speed(target_rpm) = order {
+            speeds.push(*target_rpm);
+        }
+    }
+    speeds
+}
+
+/// **How many times the run entered `phase`**, as the status line would show it change.
+fn times_in(bench: &Bench, phase: Phase) -> usize {
+    let mut times = 0;
+    for seen in &bench.phases {
+        if *seen == Some(phase) {
+            times += 1;
+        }
+    }
+    times
+}
+
+/// **protocol.md's example with no zero at the turn**: the silence, the arming, the zero before,
+/// the 12 dwells up, then straight on into the 11 down, the zero after, the silence after -- 27
+/// rows, the zero at the turn's alone missing; the same events, `event kind=turn` saying the motor
+/// runs on; the speeds the points' and the zero after's slow-down to the start, so the motor is
+/// cut once; the phase `turn` once and `zero` twice; the duration near the plan's, which is shorter
+/// than with a zero at the turn by the turn's slow-down, coast and zero and the down leg's climb
+/// from rest.
+#[test]
+fn without_a_zero_at_the_turn_the_example_runs_on_into_its_down_leg() {
+    let setup = without_a_turn_zero(fixtures::the_100_mm_example());
+    let mut bench = Bench::new(setup.clone(), fixtures::calibrated());
+    bench.run_to_the_end();
+    bench.assert_no_card_job_in_a_window();
+
+    let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
+    expected.extend(sweep_words_running_on(
+        1,
+        1,
+        &example_up(),
+        &down_from(14_000.0),
+    ));
+    expected.push("silence_after".to_string());
+    assert_eq!(bench.window_words(), expected);
+
+    let mut kinds = vec![EventKind::Start, EventKind::Silence, EventKind::Sweep];
+    kinds.extend([EventKind::Point; 12]);
+    kinds.push(EventKind::Turn);
+    kinds.extend([EventKind::Point; 11]);
+    kinds.push(EventKind::Silence);
+    kinds.push(EventKind::Done);
+    assert_eq!(bench.event_kinds(), kinds);
+    assert_eq!(
+        bench.event_text(EventKind::Turn),
+        Some(
+            "sweep 1 of 1: the up leg ends at 14000 RPM; no zero at the turn: the motor runs on \
+             into the down leg without stopping"
+                .to_string()
+        )
+    );
+
+    let rows = bench.rows();
+    assert_eq!(rows.len(), 27);
+    for row in &rows {
+        assert!(row.flags.is_empty(), "{:?}", row.flags);
+        match row.window.kind {
+            WindowKind::ZeroTurn { .. } => panic!("a zero at the turn's row"),
+            WindowKind::Dwell(point) => {
+                let thrust_g = row.means.thrust_g.expect("a dwell's thrust");
+                let expected_g = THRUST_PER_RPM_SQUARED * (point.target_rpm as f64).powi(2);
+                assert!(
+                    (thrust_g - expected_g).abs() < 0.05 + expected_g * 0.01,
+                    "{thrust_g}"
+                );
+            }
+            _ => {}
+        }
+    }
+
+    let mut speeds = example_up();
+    speeds.extend(down_from(14_000.0));
+    speeds.extend([3000.0, 0.0]);
+    assert_eq!(speeds_ordered(&bench), speeds);
+    assert_eq!(times_in(&bench, Phase::Turn), 1);
+    assert_eq!(times_in(&bench, Phase::Zero), 2);
+    assert_eq!(bench.count(is_arm), 1);
+    assert_eq!(bench.count(|order| *order == Order::Disarm), 1);
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+
+    let planned = plan::plan(&setup, &fixtures::calibrated(), true).expect("the plan");
+    let with_the_zero = plan::plan(
+        &fixtures::the_100_mm_example(),
+        &fixtures::calibrated(),
+        true,
+    )
+    .expect("the example's plan");
+    assert!(planned.duration_s < with_the_zero.duration_s);
+    let done_us = bench
+        .first_after(0, |order| match order {
+            Order::Event {
+                kind: EventKind::Done,
+                ..
+            } => true,
+            _ => false,
+        })
+        .expect("done");
+    let minutes = done_us as f32 / 60e6;
+    assert!(
+        (minutes - planned.minutes()).abs() < planned.minutes() * 0.15,
+        "{minutes} minutes run, {} planned",
+        planned.minutes()
+    );
+}
+
+/// **Without a zero at the turn the down leg is held against the zero before** (protocol.md,
+/// points.csv: each row against the last zero before its window): a mount that takes on 1.68 g as
+/// the up leg ends shows in every down point's thrust, 1.68 g low, where the zero at the turn
+/// takes it out; the zero after, 1.68 g from the zero before, flags `zero_drift` either way.
+#[test]
+fn without_a_zero_at_the_turn_the_down_leg_is_held_against_the_zero_before() {
+    for top_turn_zero in [true, false] {
+        let setup = Setup {
+            top_turn_zero,
+            ..short_setup()
+        };
+        let mut bench = Bench::new(setup, fixtures::calibrated());
+        let turned = bench.run_until(10 * 60 * SECOND_US, |bench| {
+            bench.event_kinds().contains(&EventKind::Turn)
+        });
+        assert!(turned);
+        bench.cell_shift_g = MOUNT_SHIFT_G;
+        bench.run_to_the_end();
+        let mut zero_afters = 0;
+        for row in bench.rows() {
+            match row.window.kind {
+                WindowKind::Dwell(point) => {
+                    let thrust_g = row.means.thrust_g.expect("a dwell's thrust");
+                    let lifted_g = THRUST_PER_RPM_SQUARED * (point.target_rpm as f64).powi(2);
+                    let expected_g = match (point.leg, top_turn_zero) {
+                        (Leg::Down, false) => lifted_g - MOUNT_SHIFT_G,
+                        (Leg::Down, true) | (Leg::Up, _) => lifted_g,
+                    };
+                    assert!(
+                        (thrust_g - expected_g).abs() < 0.05 + lifted_g * 0.01,
+                        "{top_turn_zero}: {:?} {thrust_g} g, {expected_g} g expected",
+                        point
+                    );
+                }
+                WindowKind::ZeroAfter { .. } => {
+                    zero_afters += 1;
+                    assert!(row.flags.contains(Flag::ZeroDrift), "{top_turn_zero}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(zero_afters, 1);
+    }
+}
+
+/// **Each rule that turns the up leg turns it straight into the down leg** with no zero at the
+/// turn (protocol.md, "The range rule"): the range rule on the ramp to 11,000 RPM and in point 8's
+/// dwell each make the last point dwelled, 10,000 RPM, the top, and the down leg runs on from
+/// 9,500 with no zero between -- the first zero after the turn, which carries `in_range` for a
+/// turn outside a dwell, being the zero after; and a range turn before the first dwell, with no
+/// down leg, still comes down to the zero after, its turn saying nothing of running on.
+#[test]
+fn without_a_zero_at_the_turn_each_rule_turns_the_leg_straight_into_the_down_leg() {
+    // On the ramp to 11,000 RPM.
+    let mut bench = Bench::new(
+        without_a_turn_zero(fixtures::the_100_mm_example()),
+        fixtures::calibrated(),
+    );
+    bench.thrust_per_rpm_squared = STRONG_THRUST_PER_RPM_SQUARED;
+    bench.run_to_the_end();
+    bench.assert_no_card_job_in_a_window();
+    let up = &example_up()[..8];
+    let down = down_from(10_000.0);
+    let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
+    expected.extend(sweep_words_running_on(1, 1, up, &down));
+    expected.push("silence_after".to_string());
+    assert_eq!(bench.window_words(), expected);
+    let kinds = bench.event_kinds();
+    match (
+        place_of(&kinds, EventKind::Range),
+        place_of(&kinds, EventKind::Turn),
+    ) {
+        (Some(range), Some(turn)) => assert!(range < turn, "{kinds:?}"),
+        _ => panic!("no range event or no turn: {kinds:?}"),
+    }
+    let turn = bench.event_text(EventKind::Turn).expect("a turn");
+    assert!(
+        turn.contains("ends at 10000 RPM; no zero at the turn"),
+        "{turn}"
+    );
+    for row in bench.rows() {
+        let in_range = row.flags.contains(Flag::InRange);
+        match row.window.kind {
+            WindowKind::ZeroAfter { .. } => assert!(in_range),
+            _ => assert!(!in_range, "{:?}", row.window.kind),
+        }
+    }
+    // The ramp to point 9 was ordered, then the down leg's first point, nothing between.
+    let mut speeds = example_up()[..9].to_vec();
+    speeds.extend(down.iter().copied());
+    speeds.extend([3000.0, 0.0]);
+    assert_eq!(speeds_ordered(&bench), speeds);
+
+    // In point 8's dwell: the dwell finishes, its row `in_range`, and the leg runs on from it.
+    let mut parameters = fixtures::calibrated();
+    parameters.watch_thrust_percent = 0.0;
+    let mut bench = Bench::new(
+        without_a_turn_zero(fixtures::the_100_mm_example()),
+        parameters,
+    );
+    bench.run_into_dwell(Leg::Up, 8);
+    bench.run_for(2 * SECOND_US);
+    bench.thrust_offset_g = 100.0;
+    let turned = bench.run_until(30 * SECOND_US, |bench| {
+        bench.event_kinds().contains(&EventKind::Turn)
+    });
+    assert!(turned);
+    bench.thrust_offset_g = 0.0;
+    bench.run_to_the_end();
+    let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
+    expected.extend(sweep_words_running_on(1, 1, up, &down));
+    expected.push("silence_after".to_string());
+    assert_eq!(bench.window_words(), expected);
+    for row in bench.rows() {
+        match row.window.kind {
+            WindowKind::Dwell(point) if point.leg == Leg::Up && point.index == 8 => {
+                assert!(row.flags.contains(Flag::InRange));
+            }
+            _ => assert!(!row.flags.contains(Flag::InRange), "{:?}", row.window.kind),
+        }
+    }
+    let mut speeds = up.to_vec();
+    speeds.extend(down.iter().copied());
+    speeds.extend([3000.0, 0.0]);
+    assert_eq!(speeds_ordered(&bench), speeds);
+
+    // Before the first dwell: no down leg, so down to the zero after, which carries `in_range`.
+    let mut bench = Bench::new(
+        without_a_turn_zero(fixtures::the_100_mm_example()),
+        fixtures::calibrated(),
+    );
+    bench.thrust_offset_g = 200.0;
+    bench.run_to_the_end();
+    assert_eq!(
+        bench.window_words(),
+        [
+            "silence",
+            "zero_before 1/1",
+            "zero_after 1/1",
+            "silence_after"
+        ]
+    );
+    let turn = bench.event_text(EventKind::Turn).expect("a turn");
+    assert_eq!(turn, "sweep 1 of 1: the up leg ends before its first dwell");
+    for row in bench.rows() {
+        let in_range = row.flags.contains(Flag::InRange);
+        match row.window.kind {
+            WindowKind::ZeroAfter { .. } => assert!(in_range),
+            _ => assert!(!in_range, "{:?}", row.window.kind),
+        }
+    }
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+}
+
+/// **A stop in the down leg, then Retry**, with no zero at the turn: the watch stops the run in
+/// the down leg's first dwell, whose recording is kept, flagged `aborted`, the stop kept in the
+/// down leg; Retry runs the sweep again as attempt 2 from its arming and its zero before, as after
+/// any stop, and that attempt runs on from its top with no zero at the turn.
+#[test]
+fn without_a_zero_at_the_turn_a_stop_in_the_down_leg_retries_the_sweep_from_its_zero_before() {
+    let mut bench = Bench::new(without_a_turn_zero(short_setup()), fixtures::calibrated());
+    bench.run_into_dwell(Leg::Down, 1);
+    bench.run_for(3 * SECOND_US);
+    bench.thrust_offset_g = -0.48 * THRUST_PER_RPM_SQUARED * 4500.0 * 4500.0;
+    let stopped = bench.run_until(2 * SECOND_US, |bench| {
+        bench.sequence.state() == ExperimentState::Waiting
+    });
+    assert!(stopped, "the watch did not fire");
+    let stops = bench.sequence.stops();
+    assert_eq!(
+        (
+            stops[0].sweep,
+            stops[0].attempt,
+            stops[0].leg,
+            stops[0].point
+        ),
+        (Some(1), Some(1), Some(Leg::Down), Some(1))
+    );
+    bench.thrust_offset_g = 0.0;
+    bench.run_for(12 * SECOND_US);
+    let orders = match bench.sequence.retry(true, bench.now_us) {
+        Ok(orders) => orders,
+        Err(refusal) => panic!("{refusal:?}"),
+    };
+    for order in orders {
+        bench.carry_out(order);
+    }
+    bench.run_to_the_end();
+    bench.assert_no_card_job_in_a_window();
+
+    let up = [3000.0, 4000.0, 5000.0];
+    let down = [4500.0, 3500.0];
+    let mut expected = vec!["silence".to_string(), "zero_before 1/1".to_string()];
+    for (place, target) in up.iter().enumerate() {
+        expected.push(format!("dwell 1/1 up {} {target:.0}", place + 1));
+    }
+    expected.push("dwell 1/1 down 1 4500".to_string());
+    expected.push("zero_before 1/2".to_string());
+    expected.extend(sweep_words_running_on(1, 2, &up, &down));
+    expected.push("silence_after".to_string());
+    assert_eq!(bench.window_words(), expected);
+    let mut aborted = Vec::new();
+    for row in bench.rows() {
+        if row.flags.contains(Flag::Aborted) {
+            aborted.push(row.window.kind);
+        }
+    }
+    assert_eq!(aborted.len(), 1);
+    match aborted[0] {
+        WindowKind::Dwell(point) => assert_eq!((point.leg, point.index), (Leg::Down, 1)),
+        kind => panic!("{kind:?}"),
+    }
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+    assert_eq!(bench.sequence.progress().attempt, 2);
+}
+
 /// **A bench stopped by the watch in point 6's dwell**: the thrust falls 48 % three seconds into
 /// it, as a lost blade's would (protocol.md, "The watch").
 fn stopped_in_a_dwell() -> (Bench, Window) {
@@ -1537,6 +1961,168 @@ fn a_stop_in_a_dwell_keeps_its_recording() {
             assert_eq!(stop.reason, StopReason::Watch(WatchRule::Thrust))
         }
         other => panic!("not a stop: {other:?}"),
+    }
+}
+
+/// **A propeller that shakes the stand twice as hard is stopped by the watch's vibration rule**,
+/// as any rule stops it (protocol.md, "The watch"): the motor alone's levels through point 6's
+/// settle, then y three times its level from 3 s into its dwell -- 2.03 g to 6.09 g at 8,000
+/// RPM, +200 % -- and 0.5 s later the stop `watch_vibration`, the banner naming the axis, the dwell
+/// kept and flagged `aborted` with its excursion past its band, and Retry asking for the
+/// inspection.
+#[test]
+fn the_vibration_rule_stops_a_run_as_the_watch_does() {
+    let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
+    let dwell = bench.run_into_dwell(Leg::Up, 6);
+    bench.run_for(3 * SECOND_US);
+    let rose_us = bench.now_us;
+    bench.vibration_gain = [1.0, 3.0, 1.0];
+    let stopped = bench.run_until(2 * SECOND_US, |bench| {
+        bench.sequence.state() == ExperimentState::Waiting
+    });
+    assert!(stopped, "the vibration rule did not fire");
+    // Ten blocks of 50 ms, the first in the pass after the rise.
+    assert!(
+        bench.now_us - rose_us >= 450_000,
+        "{}",
+        bench.now_us - rose_us
+    );
+    assert!(
+        bench.now_us - rose_us <= 560_000,
+        "{}",
+        bench.now_us - rose_us
+    );
+    let stops = bench.count(|order| match order {
+        Order::Stop {
+            reason: StopReason::Watch(WatchRule::Vibration),
+            value,
+        } => match value.parse::<f32>() {
+            Ok(excursion) => (excursion - 200.0).abs() < 2.0,
+            Err(_) => false,
+        },
+        _ => false,
+    });
+    assert_eq!(stops, 1);
+    let banner = bench.sequence.banner().expect("a banner while waiting");
+    assert!(
+        banner.starts_with("Stopped by the watch: vibration y rose 200 % in 0.5 s at 8,000 RPM"),
+        "{banner}"
+    );
+    assert!(banner.contains("sweep 1, up leg, point 6"), "{banner}");
+    assert!(banner.ends_with("Unplug the charger to inspect the propeller."));
+    bench.vibration_gain = [1.0; 3];
+    bench.run_for(12 * SECOND_US);
+    let mut aborted = Vec::new();
+    for row in bench.rows() {
+        if row.flags.contains(Flag::Aborted) {
+            aborted.push(row);
+        }
+    }
+    assert_eq!(aborted.len(), 1);
+    assert_eq!(aborted[0].window, dwell);
+    match aborted[0].watch.vibration {
+        Some(share) => assert!(share >= 1.0, "{share}"),
+        None => panic!("the vibration rule's excursion"),
+    }
+    match bench.sequence.retry(false, bench.now_us) {
+        Err(refusal) => assert_eq!(refusal.code, "inspection_needed"),
+        Ok(_) => panic!("a retry without the inspection"),
+    }
+}
+
+/// **The vibration's thresholds are the experiment's own**, its setup's, not the parameters the
+/// firmware copied: the same rise in a run whose setup turned the rule off (0 %) stops nothing,
+/// though the parameters handed over keep 100 %; and every row has no vibration excursion.
+#[test]
+fn the_vibration_rule_runs_with_the_setup_s_values() {
+    let mut setup = short_setup();
+    setup.vibration.watch_percent = 0.0;
+    let parameters = fixtures::calibrated();
+    assert_eq!(parameters.watch_vibration_percent, 100.0);
+    let mut bench = Bench::new(setup, parameters);
+    bench.run_into_dwell(Leg::Up, 2);
+    bench.vibration_gain = [3.0; 3];
+    bench.run_to_the_end();
+    assert_eq!(bench.sequence.state(), ExperimentState::Done);
+    assert!(bench.sequence.stops().is_empty());
+    for row in bench.rows() {
+        assert_eq!(row.watch.vibration, None, "{:?}", row.window);
+    }
+}
+
+/// **The vibration rule's floor is the experiment's own too**: the setup's 5 g, not the 1 g of the
+/// parameters the firmware copied. The rise that stops a run at the defaults -- y three times its
+/// level from 3 s into point 6's dwell, 2.03 g to 6.09 g at 8,000 RPM, 4.06 g above its median --
+/// stays under the setup's floor: no stop, and the dwell's excursion 4.06 g of a 5 g band, where
+/// the parameters' floor would have made its band the median's 2.03 g and fired.
+#[test]
+fn the_vibration_rule_takes_the_setup_s_floor() {
+    let mut setup = fixtures::the_100_mm_example();
+    setup.vibration.watch_floor_g = 5.0;
+    let parameters = fixtures::calibrated();
+    assert_eq!(parameters.watch_vibration_floor_g, 1.0);
+    let mut bench = Bench::new(setup, parameters);
+    let dwell = bench.run_into_dwell(Leg::Up, 6);
+    bench.run_for(3 * SECOND_US);
+    bench.vibration_gain = [1.0, 3.0, 1.0];
+    let stopped = bench.run_until(2 * SECOND_US, |bench| {
+        bench.sequence.state() == ExperimentState::Waiting
+    });
+    assert!(!stopped, "the vibration rule fired under the setup's floor");
+    bench.vibration_gain = [1.0; 3];
+    bench.run_for(12 * SECOND_US);
+    assert!(bench.sequence.stops().is_empty());
+    let mut found = None;
+    for row in bench.rows() {
+        if row.window == dwell {
+            found = Some(row);
+        }
+    }
+    let row = found.expect("point 6's row");
+    match row.watch.vibration {
+        // 4.06 g of 5 g, about 0.81: inside the band, where of the median's 2.03 g it is 2.
+        Some(share) => assert!(share > 0.7 && share < 0.9, "{share}"),
+        None => panic!("the vibration rule's excursion"),
+    }
+}
+
+/// **The vibration ceiling stops the run where the motor turns, a ramp too** (protocol.md,
+/// "Limits"): motor.rs's stop `vibration_high` on the way up to point 3 -- no dwell, the watch not
+/// armed -- reaches the run through the stops the motor counts, as the power limit's does: the
+/// run waits, its banner from the stop's value, the motor's speed in it and not the point's
+/// target, the stop kept in config.json's stops where it came, and Retry asks for the
+/// inspection.
+#[test]
+fn the_vibration_ceiling_stops_a_ramp_through_the_motor_s_stops() {
+    let mut bench = Bench::new(short_setup(), fixtures::calibrated());
+    let ramping = bench.run_until(20 * 60 * SECOND_US, |bench| {
+        bench.sequence.phase() == Some(Phase::Ramp)
+            && bench.sequence.status(bench.now_us).point == Some(3)
+    });
+    assert!(ramping);
+    bench.motor_stop(StopReason::VibrationHigh, "y:11.42:11:4610");
+    bench.pass();
+    assert_eq!(bench.sequence.state(), ExperimentState::Waiting);
+    let banner = bench.sequence.banner().expect("a banner");
+    assert_eq!(
+        banner,
+        "Stopped by the vibration ceiling: the y axis at 11.42 g RMS over 0.5 s, above its 11 g, \
+         at 4,610 RPM, sweep 1, up leg, point 3. Unplug the charger to inspect the propeller."
+    );
+    let stops = bench.sequence.stops();
+    assert_eq!(stops.len(), 1);
+    assert_eq!((stops[0].leg, stops[0].point), (Some(Leg::Up), Some(3)));
+    match &stops[0].why {
+        WaitReason::Stopped(stop) => {
+            assert_eq!(stop.reason, StopReason::VibrationHigh);
+            assert_eq!(stop.value, "y:11.42:11:4610");
+        }
+        other => panic!("not a stop: {other:?}"),
+    }
+    bench.run_for(2 * SECOND_US);
+    match bench.sequence.retry(false, bench.now_us) {
+        Err(refusal) => assert_eq!(refusal.code, "inspection_needed"),
+        Ok(_) => panic!("a retry without the inspection"),
     }
 }
 
@@ -1913,8 +2499,10 @@ fn a_silent_microphone_is_left_out_for_the_run() {
 }
 
 /// **A card that fails ends the run after the dwell in progress** (protocol.md, `warning card`):
-/// the dwell runs its 10 s, its row flagged `card_error`; then zero throttle, ended, and the
-/// motor disarmed once it has coasted to 0 and read it for 3 s, never in the zero's pass.
+/// the dwell runs its 10 s, its row flagged `card_error`; then ended, the motor brought down from
+/// the point's 6,000 RPM to the start's 3,000 at 1,000 RPM/s, a stop the run plans, then zero
+/// throttle, and the motor disarmed once it has coasted to 0 and read it for 3 s, never in the
+/// zero's pass.
 #[test]
 fn a_card_failure_ends_the_run_after_the_dwell_in_progress() {
     let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
@@ -1927,13 +2515,22 @@ fn a_card_failure_ends_the_run_after_the_dwell_in_progress() {
     let last = bench.rows().pop().expect("the dwell's row");
     assert_eq!(last.window, dwell);
     assert!(last.flags.contains(Flag::CardError));
-    // Zero throttle, then the coast, then the disarming.
+    // Down to the start, then zero throttle, then the coast, then the disarming.
+    let slowing_us = bench
+        .first_after(dwell.end_us, |order| *order == Order::Speed(3000.0))
+        .expect("the start as the target");
     let disarmed_us = bench
         .first_after(dwell.end_us, |order| *order == Order::Disarm)
         .expect("disarmed");
     let coasted_us = bench
         .first_after(dwell.end_us, |order| *order == Order::Speed(0.0))
         .expect("zero throttle");
+    // 3,000 RPM at 1,000 RPM/s: 3 s, give or take a pass.
+    let came_down_us = coasted_us - slowing_us;
+    assert!(
+        (came_down_us - 3 * SECOND_US).abs() <= 2 * PASS_US,
+        "{came_down_us}"
+    );
     assert!(disarmed_us - coasted_us > AFTER_COAST_US, "{disarmed_us}");
     let words = bench.event_text(EventKind::Ended).expect("ended");
     assert!(words.contains("card"), "{words}");
@@ -2078,6 +2675,40 @@ fn retry_by_id_resumes_the_interrupted_sweep_without_a_silence() {
     assert_eq!(bench.sequence.state(), ExperimentState::Done);
 }
 
+/// **A run whose AHT20 never answers**: its two columns empty in every row, while the SHT45's own
+/// and the BMP280's own, read once a second with the room's, are filled in every row as ever --
+/// each part's own reading stands alone, and a silent part takes nothing with it.
+#[test]
+fn a_silent_aht20_leaves_its_two_cells_empty_and_the_others_filled() {
+    let mut bench = Bench::new(fixtures::the_100_mm_example(), fixtures::calibrated());
+    bench.aht20_silent = true;
+    bench.run_to_the_end();
+    let place = |column: &str| match PointsRow::COLUMNS.iter().position(|name| *name == column) {
+        Some(place) => place,
+        None => panic!("no column {column}"),
+    };
+    let mut rows = 0;
+    for (_, order) in &bench.orders {
+        let Order::PointsRow(row) = order else {
+            continue;
+        };
+        let cells = csv_cells(&row.csv_row());
+        for (column, value) in [
+            ("sht45_temperature_c", "24.50"),
+            ("sht45_humidity_percent", "37.75"),
+            ("bmp280_temperature_c", "24.75"),
+            ("aht20_temperature_c", ""),
+            ("aht20_humidity_percent", ""),
+        ] {
+            assert_eq!(cells[place(column)], value, "{column} in {}", row.csv_row());
+        }
+        rows += 1;
+    }
+    // The silence, the zeros, the 23 dwells and the silence after: every window has its row.
+    assert_eq!(rows, bench.windows.len());
+    assert!(rows > 20, "{rows}");
+}
+
 /// **One CSV row's cells** (RFC 4180): a comma outside quotes ends a cell, and a doubled quote
 /// inside them is one quote.
 fn csv_cells(row: &str) -> Vec<String> {
@@ -2150,6 +2781,21 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
                 assert_eq!(cells.len(), PointsRow::COLUMNS.len());
                 assert_eq!(cells[4], row.window.kind.word());
                 assert_eq!(cells[9], row.flags.words(";"));
+                // Each room sensor's own reading reaches every row, the AHT20's from its
+                // measurements every 2 s, as every window here is longer than that.
+                for (column, value) in [
+                    ("sht45_temperature_c", "24.50"),
+                    ("sht45_humidity_percent", "37.75"),
+                    ("bmp280_temperature_c", "24.75"),
+                    ("aht20_temperature_c", "24.25"),
+                    ("aht20_humidity_percent", "39.50"),
+                ] {
+                    let place = match PointsRow::COLUMNS.iter().position(|name| *name == column) {
+                        Some(place) => place,
+                        None => panic!("no column {column}"),
+                    };
+                    assert_eq!(cells[place], value, "{column} in {}", row.csv_row());
+                }
                 rows += 1;
             }
             Order::DwellLine(line) => {
@@ -2255,15 +2901,15 @@ fn the_runs_rows_and_lines_print_as_the_files_hold_them() {
         Ok(Json::Object(top)) => top,
         other => panic!("{other:?}\n{text}"),
     };
-    // The board's report keeps 31 of its values, the stops' records read through: ten texts, the
-    // propeller's and the sweep's nine members each with their objects, and the base. The bound it
-    // keeps them under is four times that and more, so that only a hand can reach it.
+    // The board's report keeps 32 of its values, the stops' records read through: ten texts, the
+    // propeller's nine members and the sweep's ten each with their objects, and the base. The
+    // bound it keeps them under is four times that, so that only a hand can reach it.
     let kept = |most: usize| json::parse_members(&text, &experiment::results::FACT_MEMBERS, most);
-    assert!(kept(31).is_ok(), "{:?}", kept(31));
-    assert!(kept(30).is_err());
+    assert!(kept(32).is_ok(), "{:?}", kept(32));
+    assert!(kept(31).is_err());
     // Checked as the test is compiled: a `const` item is worked out then, and a failed `assert!`
     // in it stops the build.
-    const _: () = assert!(4 * 31 <= experiment::results::FACTS_MOST_VALUES);
+    const _: () = assert!(4 * 32 <= experiment::results::FACTS_MOST_VALUES);
     let read = match json::read_experiment(&top) {
         Ok(read) => read,
         Err(why) => panic!("{why}\n{text}"),

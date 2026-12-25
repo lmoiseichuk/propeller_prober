@@ -10,12 +10,24 @@
 //!
 //! ## One thread owns the bus
 //!
-//! Its thread, `tower`, runs at priority 19, under the DShot line's (20) and
-//! above esp_hosted's (18) and the microphones' (10), and makes the bus itself
-//! ([`bus::spawn_owner`]), as the internal bus's owner does
-//! ([`crate::sensors`]). It shares the one core with everything else: the
-//! cell's reads, which turn the interrupts off for a few microseconds a bit,
-//! can delay its interrupt by as much (a thing to watch on the bench).
+//! Its thread, `tower`, runs on core 1, the measurement's (crate::cores), at
+//! priority 19, under the DShot line's (20) and above the microphones' (10),
+//! and makes the bus itself ([`bus::spawn_owner`]), so that the bus's
+//! interrupt is core 1's too, as the internal bus's owner does
+//! ([`crate::sensors`]). The Wi-Fi, the card and the web server are on core
+//! 0 and never preempt it. On core 1 the cell's reads, which turn the
+//! interrupts off for a few microseconds a bit, can delay its interrupt by as
+//! much (a thing to watch on the bench).
+//! **Its transfers are its own**, not ESP-IDF's master driver's: one
+//! interrupt and one task notification each, written into the controller at
+//! once ([`TowerBus`]; drivers/tower_bus.rs says why: firmware 0.7.0, on the
+//! master driver, lost 13 % of the vibration samples on two cores, most
+//! likely to the driver's critical sections, each a spinlock there, which
+//! the board has still to confirm). Each poll's and burst's time, call to
+//! return, and each gap between two are summed for their means over ten
+//! seconds, the status's and `sensor`'s, beside the longest of each; and the
+//! thread measures what a critical section costs on its core once, as it
+//! starts ([`tower_bus::critical_section_costs`]).
 //! **It never prints**: a console line can block, and every microsecond counts
 //! here. What it has to say goes to [`take_warnings`], which the main loop
 //! prints, and into [`Status`], which the probes read.
@@ -71,6 +83,29 @@
 //! line, so that every line's `wake_pa` is the mean of the same number of
 //! reads, covering its period evenly.
 //!
+//! ## The blocks: sums here, the watch's levels and the ceiling's on the main loop
+//!
+//! Every sample kept also goes, in the stand's axes, into the sums of its
+//! 50 ms block, the experiment crate's vibration.rs [`Accumulator`]: a few
+//! integer additions, nothing else. A block closed, after the burst of the
+//! sample that closed it, goes to the main loop in a few stores, through a
+//! [`Handover`] that takes no lock and allocates nothing. **The arithmetic
+//! runs on the main loop**: each block's level on each axis, for the watch's
+//! vibration rule, and the ceiling's level over the last 0.5 s, its loudest
+//! block left out on each axis, for motor.rs's `vibration_limit_g`
+//! (protocol.md, "The watch" and "Limits"), worked out by the crate's
+//! [`Levels`] as the main loop reads them ([`take_blocks`],
+//! [`ceiling_window`]). Firmware 0.6.0 worked them out here, straight after
+//! the burst that closed a block, and its dry runs lost about one sample a
+//! block more than 0.5.0's: 242 a 10 s dwell, the median, against 29
+//! (vibration.rs, "Two halves, and why"); why that work cost samples is
+//! inferred, not measured ([`levelled`]). **Only kept samples go in**: a
+//! sample lost, overtaken or unread adds nothing, and the lost-sample
+//! counter's jumps of 256 when a poll's byte is misread are counts, never
+//! values; one wild sample, a corrupt byte of a burst, lands in one block,
+//! which the ceiling leaves out and the watch's 0.5 s outlasts (vibration.rs
+//! says why).
+//!
 //! ## The recording
 //!
 //! A [`Vibration`] handle, kept by the recorder as each microphone's is,
@@ -79,24 +114,27 @@
 //! its WAV header written (protocol.md, "Vibration").
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
-use esp_idf_svc::hal::gpio::{InputPin, OutputPin};
 use esp_idf_svc::hal::i2c::I2c;
-use esp_idf_svc::sys::EspError;
 
 // The sensor's axes in the stand's, the rule config.json's text is read by, and stand.md's set:
 // crates/experiment's axes.rs, where `cargo test` runs them on the desktop.
 use experiment::axes::{Axes, FIXED_AXES};
+// The 50 ms blocks and the ceiling's 0.5 s, crates/experiment's vibration.rs, tested there: the
+// sums kept here, the hand-over to the main loop, and the levels worked out there.
+use experiment::vibration::{Accumulator, Handover, Levels, Published, WindowLevel, BLOCK_US, HANDOVER_BLOCKS};
+use experiment::VibrationBlock;
 
 use crate::channels::{self, Receiver, SyncSender, TrySendError};
+use crate::cores;
 use crate::drivers::bus::{self, Owner};
 use crate::drivers::qmi8658::{self, Found};
 use crate::drivers::sdp810::{self, Reading};
 use crate::drivers::tower_bus::{self, TowerBus};
 use crate::lines;
+use crate::placement::{self, Stack};
 use crate::psram::Block;
 use crate::readings::{self, VibrationSums, WakeSums};
 use crate::wav;
@@ -107,8 +145,8 @@ use crate::wav;
 pub const PARTS: [&str; 2] = ["sdp810", "qmi8658c"];
 
 /// **The thread's FreeRTOS priority: 19**, under the DShot line's 20 on the
-/// same core, above the microphones' 10. A microphone thread runs while this
-/// one waits on the bus, which is most of the time.
+/// same core, core 1, above the microphones' 10. A microphone thread runs
+/// while this one waits on the bus, which is most of the time.
 const PRIORITY: u8 = 19;
 
 const STACK_BYTES: usize = 10 * 1024;
@@ -184,7 +222,7 @@ const WAKE_SILENT_US: i64 = 1_000_000;
 
 /// **What a transaction may take, for [`room_after_burst`]**, in µs at
 /// 384 kHz, 2.6 µs a bit, rounded up: a poll (4 bytes, 40 bit-times), a
-/// burst (9 bytes, 85 bit-times), and the gap the driver and the thread
+/// burst (9 bytes, 85 bit-times), and the gap the bus's code and the thread
 /// leave between two transactions, generously.
 const POLL_BUS_US: i64 = 104;
 const BURST_BUS_US: i64 = 221;
@@ -620,9 +658,29 @@ pub struct LineSums {
 }
 
 /// What a line takes from the tower.
+#[derive(Clone, Copy)]
 pub struct LineValues {
     pub wake_pa: Option<f32>,
     pub vibration_mg: Option<f32>,
+    /// **Each axis's mean over the line's period**, in counts, in the
+    /// sensor's own axes: the acceleration the stand holds it at, gravity
+    /// among it, which `sensor` shows in the stand's axes; `None` with no
+    /// sample. The line itself does not print it.
+    pub axes_mean_counts: Option<[f64; 3]>,
+}
+
+/// **Each axis's mean** over the samples between two looks at the sums, in
+/// counts, the sensor's own axes; `None` with no sample.
+pub fn axes_mean_counts(before: &VibrationSums, now: &VibrationSums) -> Option<[f64; 3]> {
+    let samples = now.samples.wrapping_sub(before.samples);
+    if samples == 0 {
+        return None;
+    }
+    let mut means = [0.0f64; 3];
+    for (axis, mean) in means.iter_mut().enumerate() {
+        *mean = now.sum[axis].wrapping_sub(before.sum[axis]) as f64 / samples as f64;
+    }
+    Some(means)
 }
 
 impl LineSums {
@@ -632,10 +690,123 @@ impl LineSums {
 
     /// This line's values, and the sums kept for the next.
     pub fn take(&mut self, wake: WakeSums, vibration: VibrationSums) -> LineValues {
-        let values = LineValues { wake_pa: wake_pa(&self.wake, &wake), vibration_mg: vibration_mg(&self.vibration, &vibration) };
+        let values = LineValues {
+            wake_pa: wake_pa(&self.wake, &wake),
+            vibration_mg: vibration_mg(&self.vibration, &vibration),
+            axes_mean_counts: axes_mean_counts(&self.vibration, &vibration),
+        };
         self.wake = wake;
         self.vibration = vibration;
         values
+    }
+}
+
+// --- the vibration's blocks, for the watch and the ceiling ------------------------------
+
+/// **The closed blocks' sums on their way to the main loop**, the experiment crate's
+/// [`Handover`]: the thread pushes each block it closes, a few stores and no lock
+/// ([`Tower::take_sample`]), and the readers below take them out ([`levelled`]). Made once, by
+/// [`spawn`], in PSRAM: its 8 KB are more than the internal RAM has to spare (crate::placement),
+/// and nothing reaches it but plain loads and stores, a block's few every 50 ms. A `OnceLock` is
+/// set once and read with one atomic load: `None` before `spawn`, with nothing to take.
+static HANDOVER: OnceLock<&'static Handover> = OnceLock::new();
+
+// **The hand-over never refuses a block on a running board**: the main loop takes every block
+// waiting each time it reads `ceiling_window`, which console.rs's pass does every time, and the
+// task watchdog restarts the board when the main loop goes main.rs's `WATCHDOG`, 3 s, without a
+// pass. The bound is between two feeds, not two reads: a read early in one pass and the next late
+// in the pass after can be two watchdog periods apart, 6 s, in which 120 blocks close, and one
+// more at each end. Checked when the firmware compiles: `const _` names no value, and a failed
+// `assert!` in it stops the build.
+//
+// Were a block refused all the same -- the main loop away longer, which happens only on a board
+// the watchdog is restarting -- the blocks would part from 0.6.0's: the first look after it
+// levels the oldest blocks waiting and publishes the window of the last of them, seconds old,
+// which the ceiling judges once; the next block begins the window again, and the ceiling waits
+// ten blocks for it.
+const _: () = assert!(
+    (HANDOVER_BLOCKS as u128) >= 2 * crate::WATCHDOG.as_micros() / BLOCK_US as u128 + 2,
+    "the hand-over must hold every block that can close between two of the main loop's reads"
+);
+
+/// **The main loop's side of the blocks**: the crate's [`Levels`], the last ten blocks' sums for
+/// the ceiling's window, and its [`Published`], the newest blocks' levels for the watch and the
+/// ceiling's newest level. Fixed arrays, written in place.
+struct Levelled {
+    levels: Levels,
+    published: Published,
+}
+
+/// **The blocks levelled**, behind a lock that only the main loop takes: the tower's thread never
+/// does, so it never waits for it, nor lends it its priority. Made by [`spawn`] in PSRAM, as the
+/// hand-over is, about 1.2 KB; `None` before, when every reader answers as if no block had closed.
+static LEVELLED: Mutex<Option<Box<Levelled>>> = Mutex::new(None);
+
+/// **Every block the thread has handed over since the last look, levelled**, then `read` on
+/// them: each block taken out of the hand-over, oldest first, its levels and the ceiling's window
+/// worked out by the crate's [`Levels::close`] and published. `None` before [`spawn`] made them.
+///
+/// **This is the vibration's arithmetic**, on the main loop's thread: 128-bit products, square
+/// roots and divisions in software doubles, some 7,000 instructions a block through some 6 KB of
+/// code, about 20 µs at the core's 360 MHz and up to a few hundred microseconds when that code
+/// comes from the flash. Here a slow block costs no sample, as the tower's thread preempts the main
+/// loop whenever its bus has finished. **So no caller may hold a lock the tower's thread takes** --
+/// readings.rs's, which it takes for every sample, among them: it would wait for the arithmetic to
+/// finish, with its priority lent to it, and lose samples as 0.6.0 did.
+// ASSUMPTION: why the same work cost 0.6.0 about a sample a block is inferred, not measured. Its
+// 20 µs alone would cost none: a simulation of the overtaken rule loses nothing to a pause after
+// a burst of up to 150 to 300 µs, by the sensor's rate and the bus's gaps. But its code runs
+// once every 50 ms, so the other threads have likely pushed it out of the caches in between, and
+// each block fetches it from the flash again: some 96 lines of 64 bytes, each some 3.5 µs in the
+// flash's DIO mode at 80 MHz, up to some 330 µs. The status's pause was taken for the same
+// (`PUBLISH_CPU_US`). A logic analyser settles it, or 0.6.1's dry runs: their losses back near
+// 0.5.0's, and `probe qmi8658c`'s longest gap between transactions back to the bus's own.
+fn levelled<T>(read: impl FnOnce(&Levelled) -> T) -> Option<T> {
+    let mut guard = locked(&LEVELLED);
+    // `as_deref_mut` reaches through the `Option` and the `Box` to the value itself.
+    let side = match guard.as_deref_mut() {
+        Some(side) => side,
+        None => return None,
+    };
+    if let Some(handover) = HANDOVER.get() {
+        // `while let` takes the blocks one at a time until the hand-over has none waiting.
+        while let Some(sums) = handover.take() {
+            let closed = side.levels.close(sums);
+            side.published.publish(closed);
+        }
+    }
+    Some(read(side))
+}
+
+/// **The blocks closed since `seen`**, oldest first, at most the newest the crate keeps, and
+/// `seen` moved on to the newest: an experiment's watch takes them each pass (crate::sequencer).
+/// `Published` is `Copy`, a few hundred bytes: the closure copies it out, the lock is let go as
+/// `levelled` returns, and the `Vec` is made from the copy. Never with a lock the tower's thread
+/// takes held ([`levelled`]).
+pub fn take_blocks(seen: &mut u64) -> Vec<VibrationBlock> {
+    match levelled(|side| side.published) {
+        Some(published) => published.take(seen),
+        None => Vec::new(),
+    }
+}
+
+/// The blocks closed since boot, for a run to take only those after its start. Never with a lock
+/// the tower's thread takes held ([`levelled`]).
+pub fn blocks_count() -> u64 {
+    match levelled(|side| side.published.count()) {
+        Some(count) => count,
+        None => 0,
+    }
+}
+
+/// **The ceiling's newest level and its count**, for motor.rs's `vibration_high`; `None` before
+/// ten blocks have run. The main loop's pass reads it every time, which takes over every block
+/// the thread has closed since the last pass; never with a lock the tower's thread takes held
+/// ([`levelled`]).
+pub fn ceiling_window() -> Option<(u32, WindowLevel)> {
+    match levelled(|side| side.published.window()) {
+        Some(window) => window,
+        None => None,
     }
 }
 
@@ -649,13 +820,17 @@ pub struct Status {
     pub bus_problem: Option<String>,
     pub sdp: sdp810::Health,
     pub qmi: qmi8658::Health,
+    /// What a critical section cost on the thread's core, measured once as
+    /// it started, for `sensor` (drivers/tower_bus.rs, "How to read it on the
+    /// board").
+    pub critical_sections: Option<tower_bus::CriticalSectionCosts>,
 }
 
 impl Status {
     /// Nothing published yet. A `const fn`, so that the shared copy below is
     /// built at compile time.
     const fn new() -> Status {
-        Status { bus_problem: None, sdp: sdp810::Health::new(), qmi: qmi8658::Health::new() }
+        Status { bus_problem: None, sdp: sdp810::Health::new(), qmi: qmi8658::Health::new(), critical_sections: None }
     }
 }
 
@@ -935,25 +1110,40 @@ impl Recording {
 
 // --- the thread -------------------------------------------------------------------
 
-/// **The tower's thread**: under the DShot line's thread, as [`PRIORITY`]
-/// says; the bus is made on it ([`bus::spawn_owner`]).
-const OWNER: Owner = Owner { name: c"tower", core: Core::Core0, priority: PRIORITY, stack_bytes: STACK_BYTES };
+/// **The tower's thread**: on core 1, the measurement's, under the DShot
+/// line's thread, as [`PRIORITY`] says; the bus is made on it
+/// ([`bus::spawn_owner`]). Its stack in internal RAM: it is on the real-time
+/// path (crate::placement, "Threads on PSRAM stacks").
+const OWNER: Owner = Owner { name: c"tower", core: cores::MEASUREMENT, priority: PRIORITY, stack_bytes: STACK_BYTES, stack: Stack::Internal };
 
-/// **Start the tower's thread** on I2C1 and its two pins, and answer the
-/// vibration sensor's handle for the recorder.
+/// **Start the tower's thread** on I2C1 and its two pins, pinmap.rs's
+/// `TOWER_I2C_DATA` and `TOWER_I2C_CLOCK` (pinmap.md, "The QMI8658C"), at
+/// 384 kHz (drivers/tower_bus.rs says why not 400), and answer the vibration
+/// sensor's handle for the recorder: the SDP810 and the QMI8658C, owned by
+/// the thread.
 ///
-/// The controller and the pins are taken as the proof that nothing else
-/// owns them ([`bus::Wiring::claim`]); the thread then makes the bus itself
-/// ([`bus::spawn_owner`]), and this waits for it to say whether the bus
-/// started. A bus that did not start is an error here, and the probes of
-/// both parts say so. Parts that are not plugged in are no error: the thread
-/// says so once each, and looks for them every second.
-pub fn spawn<Controller: I2c>(
-    controller: Controller,
-    sda: impl InputPin + OutputPin,
-    scl: impl InputPin + OutputPin,
-) -> Result<Vibration, EspError> {
-    if let Err(error) = tower_bus::WIRING.claim(controller, sda, scl) {
+/// Started whether they are plugged in or not: a missing part is no error,
+/// said once (`wake_silent`, `vibration_silent`) and looked for every second.
+/// A bus that did not start is `None`, with the `i2c` warning saying why, and
+/// the probes of both parts say so too.
+pub fn spawn<Controller: I2c>(controller: Controller) -> Option<Vibration> {
+    match start(controller) {
+        Ok(vibration) => Some(vibration),
+        Err(error) => {
+            lines::warning("i2c", &format!("the tower's bus did not start: {error}"));
+            None
+        }
+    }
+}
+
+/// The thread itself, for [`spawn`]: why it did not start, in words.
+///
+/// The controller is taken as the proof that nothing else owns it, and the
+/// pins are checked ([`bus::Wiring::claim`]); the thread then makes the bus
+/// itself ([`bus::spawn_owner`]), and this waits for it to say whether the
+/// bus started.
+fn start<Controller: I2c>(controller: Controller) -> Result<Vibration, String> {
+    if let Err(error) = tower_bus::WIRING.claim(controller) {
         return Err(failed(error));
     }
 
@@ -964,6 +1154,19 @@ pub fn spawn<Controller: I2c>(
     drop(locked(&GRID));
     drop(locked(&AXES));
 
+    // The blocks' hand-over and the main loop's side of them, made once,
+    // in PSRAM (crate::placement, `in_psram`), the levelled blocks' lock
+    // taken here first as the others are. `Box::leak` gives the box up for
+    // good, which a `'static` reference needs: the hand-over lasts as long
+    // as the firmware runs, shared by the thread and the main loop's
+    // readers. `get_or_init` makes it on the first call only.
+    // `Handover::new` allocates its 8 KB of slots itself, inside `in_psram`
+    // here, so that they land in PSRAM without passing through this stack.
+    let handover: &'static Handover = HANDOVER.get_or_init(|| placement::in_psram(|| Box::leak(Box::new(Handover::new()))));
+    let levelled_blocks =
+        placement::in_psram(|| Box::new(Levelled { levels: Levels::new(qmi8658::COUNTS_PER_G), published: Published::new() }));
+    *locked(&LEVELLED) = Some(levelled_blocks);
+
     let buffer = Block::allocate(file_bytes(CAPACITY_FRAMES));
     // Channels of one: one recording at a time goes out, and one comes back.
     let (requests, requested) = channels::sync_channel(1);
@@ -972,21 +1175,25 @@ pub fn spawn<Controller: I2c>(
     // `move` hands the channels' ends to the closure, which the new thread
     // calls with the bus once it has made it; `run` never returns.
     let started = bus::spawn_owner(&tower_bus::WIRING, &OWNER, move |bus| {
-        let mut tower = Tower::new(bus, requested, finished);
+        // Measured here, on core 1 at the thread's own priority, before the
+        // stream starts: a fraction of a millisecond, once.
+        let costs = tower_bus::critical_section_costs();
+        locked(&STATUS).critical_sections = Some(costs);
+        let mut tower = Tower::new(bus, requested, finished, handover);
         tower.run();
     });
     if let Err(error) = started {
-        return Err(failed(error));
+        return Err(failed(error.to_string()));
     }
     let memory = buffer.is_some();
     Ok(Vibration { requests, recorded, buffer, memory })
 }
 
 /// **The bus did not start**: kept in the status, where both parts' probes
-/// read it, and handed back for main's `i2c` warning.
-fn failed(error: EspError) -> EspError {
-    locked(&STATUS).bus_problem = Some(error.to_string());
-    error
+/// read it, and handed back for [`spawn`]'s `i2c` warning.
+fn failed(problem: String) -> String {
+    locked(&STATUS).bus_problem = Some(problem.clone());
+    problem
 }
 
 /// What a poll of a streaming sensor came to.
@@ -1088,6 +1295,69 @@ impl TenSecondsLongest {
     }
 }
 
+/// **A second's times, summed**: each transfer's microseconds added, and
+/// how many, a few additions a transfer, for [`TenSecondsMean`].
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    total_us: u64,
+    count: u64,
+}
+
+impl Sum {
+    /// One time more. The board's clock never runs back, so a time below 0
+    /// is no time at all, and is left out.
+    fn add(&mut self, us: i64) {
+        if let Ok(us) = u64::try_from(us) {
+            self.total_us += us;
+            self.count += 1;
+        }
+    }
+}
+
+/// **The mean of a time over the last ten seconds**, a second at a time:
+/// each second's sum and count kept, the mean their totals' quotient. In
+/// `u32`s, half the room of `u64`s on the thread's stack: a second's
+/// microseconds summed fit one many times over, as a second holds a million
+/// of them however many transfers share it; a count is far smaller still.
+struct TenSecondsMean {
+    sums_us: [u32; 10],
+    counts: [u32; 10],
+    next: usize,
+}
+
+impl TenSecondsMean {
+    fn new() -> TenSecondsMean {
+        TenSecondsMean { sums_us: [0; 10], counts: [0; 10], next: 0 }
+    }
+
+    /// Close a second with its sum; answer the last ten's mean in µs, `None`
+    /// with nothing counted in them.
+    fn close(&mut self, second: Sum) -> Option<i64> {
+        // `try_from` refuses what a `u32` cannot hold; the most it can is kept then.
+        self.sums_us[self.next] = match u32::try_from(second.total_us) {
+            Ok(sum) => sum,
+            Err(_) => u32::MAX,
+        };
+        self.counts[self.next] = match u32::try_from(second.count) {
+            Ok(count) => count,
+            Err(_) => u32::MAX,
+        };
+        self.next = (self.next + 1) % self.sums_us.len();
+        let mut total_us: u64 = 0;
+        let mut count: u64 = 0;
+        // `zip` walks the two arrays side by side, a second's sum with its count.
+        for (sum_us, second_count) in self.sums_us.iter().zip(self.counts.iter()) {
+            total_us += u64::from(*sum_us);
+            count += u64::from(*second_count);
+        }
+        match count {
+            0 => None,
+            // At most a u32's worth of microseconds a transfer, which an i64 holds.
+            count => Some((total_us / count) as i64),
+        }
+    }
+}
+
 /// **Everything the thread keeps.**
 struct Tower {
     bus: TowerBus,
@@ -1110,6 +1380,11 @@ struct Tower {
     second_longest_poll_us: i64,
     second_longest_burst_us: i64,
     second_longest_gap_us: i64,
+    /// And every poll's, burst's and gap's time summed, for their means over
+    /// ten seconds (tower_bus.rs, "How to read it on the board").
+    second_poll: Sum,
+    second_burst: Sum,
+    second_gap: Sum,
     ten_lost: TenSeconds,
     ten_overtaken: TenSeconds,
     ten_bad_checksums: TenSeconds,
@@ -1118,6 +1393,9 @@ struct Tower {
     ten_poll: TenSecondsLongest,
     ten_burst: TenSecondsLongest,
     ten_gap: TenSecondsLongest,
+    ten_mean_poll: TenSecondsMean,
+    ten_mean_burst: TenSecondsMean,
+    ten_mean_gap: TenSecondsMean,
     /// The parts' health, published once a second.
     sdp_health: sdp810::Health,
     qmi_health: qmi8658::Health,
@@ -1133,10 +1411,14 @@ struct Tower {
     /// When the last transaction returned, for the gap before the next.
     last_return_us: i64,
     next_publish_us: i64,
+    /// **The 50 ms block under way**, the samples kept summed in the stand's axes: integers only.
+    /// Each block closed goes through `handover` ([`HANDOVER`]) to the main loop, which levels it.
+    blocks: Accumulator,
+    handover: &'static Handover,
 }
 
 impl Tower {
-    fn new(bus: TowerBus, requested: Receiver<Request>, finished: SyncSender<Recorded>) -> Tower {
+    fn new(bus: TowerBus, requested: Receiver<Request>, finished: SyncSender<Recorded>, handover: &'static Handover) -> Tower {
         let now = now_us();
         Tower {
             bus,
@@ -1156,6 +1438,9 @@ impl Tower {
             second_longest_poll_us: 0,
             second_longest_burst_us: 0,
             second_longest_gap_us: 0,
+            second_poll: Sum::default(),
+            second_burst: Sum::default(),
+            second_gap: Sum::default(),
             ten_lost: TenSeconds::new(),
             ten_overtaken: TenSeconds::new(),
             ten_bad_checksums: TenSeconds::new(),
@@ -1164,6 +1449,9 @@ impl Tower {
             ten_poll: TenSecondsLongest::new(),
             ten_burst: TenSecondsLongest::new(),
             ten_gap: TenSecondsLongest::new(),
+            ten_mean_poll: TenSecondsMean::new(),
+            ten_mean_burst: TenSecondsMean::new(),
+            ten_mean_gap: TenSecondsMean::new(),
             sdp_health: sdp810::Health::default(),
             qmi_health: qmi8658::Health::default(),
             wake_silent_said: false,
@@ -1174,6 +1462,8 @@ impl Tower {
             vibration_full_scale_us: i64::MIN / 2,
             last_return_us: now,
             next_publish_us: now + PUBLISH_US,
+            blocks: Accumulator::new(),
+            handover,
         }
     }
 
@@ -1301,6 +1591,8 @@ impl Tower {
         self.last_return_us = returned;
         self.second_longest_gap_us = self.second_longest_gap_us.max(gap);
         self.second_longest_poll_us = self.second_longest_poll_us.max(returned - call);
+        self.second_gap.add(gap);
+        self.second_poll.add(returned - call);
         let byte = match byte {
             Ok(byte) => byte,
             Err(_) => {
@@ -1319,6 +1611,8 @@ impl Tower {
         let burst_return = now_us();
         self.second_longest_gap_us = self.second_longest_gap_us.max(burst_call - returned);
         self.second_longest_burst_us = self.second_longest_burst_us.max(burst_return - burst_call);
+        self.second_gap.add(burst_call - returned);
+        self.second_burst.add(burst_return - burst_call);
         self.last_return_us = burst_return;
         let judged = stream.counter.judge(burst_return);
         let axes = match axes {
@@ -1397,6 +1691,17 @@ impl Tower {
             warn("vibration_full_scale", "a sample at ±16 g: this window's vibration RMS is a bound".to_string());
         }
         let stand = self.axes.stand(axes);
+        // The sample into its block's sums, in the stand's axes, at its own moment: a few integer
+        // additions. A block it closed goes to the main loop in a few stores, with no lock, for
+        // its levels and the ceiling's window to be worked out there ([`levelled`]). A block the
+        // hand-over refuses -- the main loop away longer than the watchdog lets it be -- leaves a
+        // hole, so the window begins again after it, as after a block with no sample.
+        if let Some(closed) = self.blocks.add(stand, sample_us) {
+            let handed_over = self.handover.push(closed);
+            if !handed_over {
+                self.blocks.begin_window_again();
+            }
+        }
         let lost_so_far = self.lost;
         let done = match self.recording.as_mut() {
             Some(recording) => recording.add(count, stand, sample_us, lost_so_far),
@@ -1601,6 +1906,8 @@ impl Tower {
             }
         };
         self.last_return_us = now_us();
+        // A stream begun again starts its blocks afresh: no window runs across the gap.
+        self.blocks.forget();
         self.qmi_health.address = Some(address);
         self.qmi_health.revision = Some(revision);
         self.qmi_health.problem = None;
@@ -1649,6 +1956,7 @@ impl Tower {
                         self.sdp_health.scale = Some(full.scale);
                         self.sdp_health.temperature_c = Some(full.temperature_c);
                         let header = now_us();
+                        self.sdp_health.temperature_us = Some(header);
                         let due = next_read_due(grid_in_use(self.started_us), header);
                         self.sdp = Sdp::Streaming { due_us: due, last_header_us: header };
                         self.sdp_health.streaming = true;
@@ -1809,6 +2117,10 @@ impl Tower {
         let longest_poll = self.ten_poll.close(core::mem::take(&mut self.second_longest_poll_us));
         let longest_burst = self.ten_burst.close(core::mem::take(&mut self.second_longest_burst_us));
         let longest_gap = self.ten_gap.close(core::mem::take(&mut self.second_longest_gap_us));
+        // `mem::take` hands over the second's sum and leaves a zeroed one, its `Default`.
+        let mean_poll = self.ten_mean_poll.close(core::mem::take(&mut self.second_poll));
+        let mean_burst = self.ten_mean_burst.close(core::mem::take(&mut self.second_burst));
+        let mean_gap = self.ten_mean_gap.close(core::mem::take(&mut self.second_gap));
         match &self.qmi {
             Qmi::Streaming(stream) => {
                 let keeping = stream.phase == Phase::Keeping;
@@ -1832,6 +2144,9 @@ impl Tower {
         self.qmi_health.longest_poll_us = longest_poll;
         self.qmi_health.longest_burst_us = longest_burst;
         self.qmi_health.longest_gap_us = longest_gap;
+        self.qmi_health.mean_poll_us = mean_poll;
+        self.qmi_health.mean_burst_us = mean_burst;
+        self.qmi_health.mean_gap_us = mean_gap;
         self.sdp_health.bad_checksums = bad_checksums as u32;
         self.sdp_health.failed_reads = failed_reads as u32;
         self.sdp_health.late_reads = late_reads as u32;

@@ -43,18 +43,41 @@
 //! throttle climbs from 1 with the set point's ramp, and a throttle that keeps
 //! moving through AM32's open-loop start loses the motor. So `speed` from the
 //! open loop with the motor at rest, or below config.json's
-//! `motor.lowest_steady_rpm`, starts a spin-up first: one throttle,
-//! `feed_forward` × the lower of that speed and the target, held until the ESC
-//! reports a speed held, then the loop takes over from that speed with no
-//! bump; not held in 2 s, a `no_rotation` stop. The spin-up and the loop --
-//! its ramps, its PI, when its integral may grow -- are crates/experiment's
+//! `motor.lowest_steady_rpm`, starts a spin-up first: a ladder of three
+//! attempts at most, each from zero throttle -- after `throttle` the first too,
+//! the throttle zero for 0.3 s before it -- the first at `feed_forward` × the
+//! lower of that speed and the target, 136 on the bench, the next two a step
+//! higher, 204 and 252, never past 252. An attempt holds its throttle until the
+//! ESC reports a speed held, then the loop takes over from that speed with no
+//! bump, its throttle at 252 or below for the next 1,000 zero crosses. An
+//! attempt has failed once AM32 has given it up -- every reply zero for 0.25 s
+//! after its first 0.25 s and since its last sign of turning -- or once it has
+//! held no speed in 2 s and holds none then: then zero throttle for 0.3 s, the
+//! ESC armed, and the next attempt, each failure said in a `no_rotation`
+//! warning; after the third, a `no_rotation` stop. **Each from zero, because
+//! AM32 gives a failed start up and tries again only after zero throttle**:
+//! measured on a 6 g printed propeller, whose start at 136 AM32 gave up after
+//! about 0.3 s, which the throttle stepped to 204 and 252 with no zero between
+//! did not revive, and which started at 200 from rest. The spin-up and the loop
+//! -- its ramps, its PI, when its integral may grow -- are crates/experiment's
 //! speed_loop.rs, a [`SpeedLoop`] kept here, tested on the desktop with the
-//! bench's starts. What stays here has no host test, only the build:
-//! `speed` entering it from the open loop with the speed of the latest reply,
-//! each pass handing it that speed and sending the throttle it answers or
-//! stopping the motor, and every stop, arming, `throttle` and `speed rpm=0`
-//! setting it off. Every stop acts through the spin-up as through the loop:
-//! the limits are judged first in each pass.
+//! bench's starts, the heavy propeller's among them. What stays here has no
+//! host test, only the build: `speed` entering it from the open loop with the
+//! speed of the latest reply and the throttle the open loop left, each pass
+//! handing it that speed and sending the throttle it answers -- zero for a
+//! failed attempt, with its warning, and through the pause after -- or stopping
+//! the motor, the zero-reply rule's ms handed to it, and every stop, arming,
+//! `throttle` and `speed rpm=0` setting it off. Every stop acts through the
+//! spin-up as through the loop, in an attempt and in a pause alike: the limits
+//! are judged first in each pass. A pause is zero throttle in `run`, the
+//! control still the loop's: the rules that need the throttle above zero --
+//! `esc_silent`, the zero-reply rule, the lower supply stop -- wait in it as
+//! they do armed, and the next attempt's rise starts the zero-reply rule's
+//! count afresh. **The zero-reply rule waits for the whole ladder**: its 0.5 s
+//! becomes the ladder's 6.6 s while a spin-up is under way, as the loop decides
+//! (`SpeedLoop::still_too_long`), so that the attempts, which fail on those
+//! zeros and end first, judge them; with its own 0.5 s it would race an attempt
+//! that fails at 0.5 s of zeros, on two clocks.
 
 use core::sync::atomic::Ordering;
 
@@ -63,8 +86,11 @@ use core::sync::atomic::Ordering;
 // watch (console.rs) and an experiment's guard, and tested on the desktop. `self` in the braces
 // brings in the module's own name too, so that its items read `supply::floor_mv` here.
 use experiment::supply::{self, matching_setting};
-// The speed loop and its spin-up from rest, crates/experiment's speed_loop.rs.
-use experiment::speed_loop::{LoopParameters, SpeedLoop, Step};
+// The speed loop and its spin-up from rest, crates/experiment's speed_loop.rs;
+// `self` brings in the module's name too, for the words of its warnings.
+use experiment::speed_loop::{self, LoopParameters, SpeedLoop, Step};
+// The vibration ceiling's judgement and its stop's value, crates/experiment's vibration.rs.
+use experiment::vibration::{self, Ceiling, WindowLevel};
 use experiment::{Direction, MotorState, Stop, StopReason};
 
 use crate::cell;
@@ -90,21 +116,56 @@ const STEADY_REPLIES: u32 = 200;
 /// How much longer than `arm_ms` arming may wait for them.
 const ARMING_GRACE_US: i64 = 3_000_000;
 
-/// No reply at all this long into arming's frames, and the line is held low
-/// for [`ARMING_PAUSE_US`] before the frames start again: AM32 answers within
-/// about 0.11 s, and an ESC that does not may sit in AM32's bootloader, which
-/// it enters when it starts with its signal line high and leaves when the
-/// line stays low for 20 ms (its bootloader's checkForSignal and
-/// serialreadChar).
-const ARMING_DEAF_US: i64 = 500_000;
-const ARMING_PAUSE_US: i64 = 100_000;
-const ARMING_TRIES: u32 = 3;
+/// **No reply at all this long into arming's frames**, and the line is held
+/// low for [`ARMING_PAUSE_US`] before the frames start again, up to
+/// [`ARMING_TRIES`] times.
+///
+/// **When AM32 answers.** It answers a bidirectional frame only once it has
+/// told the inverted signal from plain DShot, which it does only while
+/// unarmed, from 101 frames that find its pin high after their last edge
+/// (AM32's dshot.c, `high_pin_count`); and it arms itself a second after it
+/// first hears frames at zero throttle, whether any passed its checksum or
+/// not (its main.c, `armed_timeout_count`). Measured on the stand, frames at
+/// 1,000 a second from the line going high: the first reply came after 416
+/// to 434 frames in ten armings out of ten, about 0.42 s. An ESC with no
+/// reply by its own arming, a second in, has armed without telling the
+/// signals apart; from then on it checks every bidirectional frame against
+/// the plain checksum, never passes one and answers nothing, while each
+/// frame still clears its signal timeout, so it stays so as long as frames
+/// come. Hence 1 s: more than twice the usual first reply, and the moment
+/// after which no first reply comes.
+///
+/// **Why it happens is not known.** Firmware 0.7.1 met it in four armings of
+/// fourteen, and 0.7.2 in three of its first; earlier images never did, in
+/// two weeks of runs. A traced image showed the board's side whole in the
+/// failures as in the passes -- frames at 1,000 a second, the pacing exact,
+/// the line released and the receiver armed after every frame -- and the ESC
+/// deaf even through 2 s of frames with no pause in them. So the board ends
+/// the state rather than avoiding it.
+///
+/// **The pause, 3 s, ends it.** Only 0.5 s without a frame restarts an armed
+/// AM32, followed by its 0.6 s start-up tune (its main.c, `signaltimeout`;
+/// the tune is heard in the status lines' sound during the pause); a Retry
+/// 2.8 s after such a stop armed at once. 3 s is past that (1.1 s), past an
+/// unarmed AM32's restart, 2 s without a frame and the tune (2.6 s;
+/// doc/bringup.md, "The ESC's settings"), and past the 20 ms of a low line
+/// that AM32's bootloader needs to let go, the other state frames alone
+/// never end, which it enters when it starts with its signal line high (its
+/// bootloader's checkForSignal and serialreadChar).
+const ARMING_DEAF_US: i64 = 1_000_000;
+const ARMING_PAUSE_US: i64 = 3_000_000;
+/// Five tries: on firmware 0.7.2's stand, eighteen armings out of eighteen
+/// armed, three of them after a deaf first try, one of those deaf on its
+/// second try too and arming on its third; a try costs 4 s only when the ESC
+/// is deaf, so two more leave room at no cost to an ESC that answers.
+const ARMING_TRIES: u32 = 5;
 
 /// The main loop renews the line's lease by this much on each pass.
 const LEASE_MS: u32 = 250;
 
-/// A reply's speed counts for this long; older, the speed is unknown.
-const FRESH_REPLY_MS: u32 = 100;
+/// A reply's speed counts for this long; older, the speed is unknown. `sensor`
+/// shows the ESC's speed by the same rule (console.rs).
+pub const FRESH_REPLY_MS: u32 = 100;
 
 /// An INA226 result this old no longer says the supply is there.
 const FRESH_RESULT_US: i64 = 300_000;
@@ -217,6 +278,10 @@ pub struct Inputs {
     /// it has or below zero: the force stop counts it when a propeller
     /// pushes (the experiment crate's `turning::net_load_g`).
     pub propeller_g: f32,
+    /// **The vibration ceiling's newest level and its count** (tower.rs's
+    /// `ceiling_window`): the highest axis's RMS less its mean over the last
+    /// 0.5 s; `None` without the sensor, or before ten blocks have run.
+    pub vibration: Option<(u32, WindowLevel)>,
 }
 
 /// The motor's state and the timers its rules keep.
@@ -305,6 +370,11 @@ pub struct Motor {
     /// were over its load.
     last_cell_count: u32,
     force_over: u32,
+    /// **The vibration ceiling's side here**: the experiment's own ceiling,
+    /// its setup's `vibration_limit_g`, from its arming to the next
+    /// disarming, and the window last judged (the crate's
+    /// `vibration::Ceiling`, where its decisions are tested).
+    ceiling: Ceiling,
     /// **The spin direction this arming sends**, and whether its command is
     /// out: arming ends only once it is (`pass`).
     direction: Direction,
@@ -350,6 +420,7 @@ impl Motor {
             last_pass_us: 0,
             last_cell_count: 0,
             force_over: 0,
+            ceiling: Ceiling::new(),
             direction: Direction::Normal,
             direction_sent: false,
         }
@@ -493,6 +564,8 @@ impl Motor {
         self.speed_loop = SpeedLoop::off();
         self.arming_pause_until_us = None;
         self.state = State::Idle;
+        // An experiment's ceiling ends with its arming: the parameter's again.
+        self.ceiling.experiment_limit_g = None;
         // Idle, no frames: nobody's arming any more. Last, after the throttle
         // above was set under the old mark.
         self.armed_by = ArmedBy::Nobody;
@@ -572,10 +645,12 @@ impl Motor {
         if self.control != Control::Speed {
             // From the open loop -- after arming, `speed rpm=0` or `throttle`:
             // the loop at the motor's speed, or a spin-up first, as the crate's
-            // rule decides from the latest fresh reply. Under speed control
-            // already, a new target changes the target alone, a spin-up
-            // under way included.
-            self.speed_loop = SpeedLoop::from_open_loop(Motor::rpm(parameters), target, lowest_steady_rpm, pole_pairs, parameters.speed_cap_rpm);
+            // rule decides from the latest fresh reply. The throttle the open
+            // loop left goes with it: above zero, after `throttle`, the
+            // spin-up begins at zero throttle, so that its first attempt rises
+            // from zero as the others do. Under speed control already, a new
+            // target changes the target alone, a spin-up under way included.
+            self.speed_loop = SpeedLoop::from_open_loop(Motor::rpm(parameters), self.throttle, target, lowest_steady_rpm, pole_pairs, parameters.speed_cap_rpm);
         }
         self.control = Control::Speed;
         self.target_rpm = target;
@@ -682,8 +757,9 @@ impl Motor {
         // Arming ends after arm_ms of zero throttle, once the ESC answers
         // steadily: AM32 arms about a second into the frames and is silent
         // while it plays its tune, so a steady run after arm_ms means it has.
-        // An ESC deaf to the first half second of frames: the line low a moment,
-        // then the frames again, arm_ms counted afresh.
+        // An ESC deaf to the first second of frames (ARMING_DEAF_US): the line
+        // low 3 s, long enough for AM32 to restart, then the frames again,
+        // arm_ms counted afresh.
         if let State::Arming { since_us } = self.state {
             match self.arming_pause_until_us {
                 Some(until) if now >= until => {
@@ -699,7 +775,12 @@ impl Motor {
                         self.arming_pause_until_us = Some(now + ARMING_PAUSE_US);
                         lines::warning(
                             "esc_silent",
-                            &format!("no reply half a second into arming: the line held low 0.1 s, then try {} of {ARMING_TRIES}", self.arming_tries),
+                            &format!(
+                                "no reply {} s into arming: the line held low {} s, then try {} of {ARMING_TRIES}",
+                                ARMING_DEAF_US / 1_000_000,
+                                ARMING_PAUSE_US / 1_000_000,
+                                self.arming_tries
+                            ),
                         );
                     }
                 }
@@ -731,7 +812,12 @@ impl Motor {
                         arm_reply(|| lines::ok("arm", &format!("direction={direction}")));
                     }
                 }
-            } else if waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
+            } else if self.arming_pause_until_us.is_none() && waited >= parameters.arm_ms as i64 * 1000 + ARMING_GRACE_US {
+                // Never while the line is held low between tries: `since_us`
+                // is still the last try's start then, and the pause, 3 s,
+                // outlasts the grace, so the arming would be given up
+                // before the try that the pause is there for. Each try's
+                // own count starts when its frames do.
                 self.state = State::Idle;
                 self.armed_by = ArmedBy::Nobody;
                 let text = match LINE.good_replies.load(Ordering::Relaxed) {
@@ -996,6 +1082,20 @@ impl Motor {
                 }
             }
         }
+        // **The vibration ceiling** (protocol.md, "Limits"): any axis's RMS
+        // less its mean over the last 0.5 s, its loudest 50 ms left out, above
+        // `vibration_limit_g` -- the experiment's own while it holds the motor
+        // -- in any phase the throttle turns the motor, a ramp's included,
+        // where the watch is not armed: judged once a window, as the tower's
+        // thread closes one every 50 ms. At zero throttle a stop could do no
+        // more, and a dry run's never rises. The crate's `Ceiling::judge`
+        // decides; its value says the axis, the level, the ceiling and the
+        // motor's speed (`vibration::stop_value`).
+        if let Some((window, limit_g)) = self.ceiling.judge(inputs.vibration, running, parameters.vibration_limit_g) {
+            let value = vibration::stop_value(&window, limit_g, Motor::rpm(parameters));
+            self.stop(StopReason::VibrationHigh, &value, now);
+            return;
+        }
         if running {
             // No good reply for 100 ms. The stamp is the DShot thread's, so the
             // age is taken signed: one newer than this pass's clock is fresh.
@@ -1006,14 +1106,20 @@ impl Motor {
             }
             // Every good reply at zero speed for 500 ms since the throttle rose:
             // no turning reply since the rise counts from the rise, one counts
-            // from the last.
+            // from the last. During a spin-up, 6.6 s, its three attempts' 2 s
+            // and the two pauses between: its attempts fail on these zeros and
+            // end first, each then pausing at zero throttle, where this rule is
+            // not judged, and each next attempt's rise counts afresh (the
+            // module's comment).
+            // The loop decides, so that the rule is host-tested whole: this
+            // hands it the ms and acts on the answer.
             if let Some(rose_ms) = self.throttle_rose_ms {
                 let turned_since_rise = LINE.turning_replies.load(Ordering::Acquire) != self.turning_at_rise;
                 let still_ms = match turned_since_rise {
                     true => age_ms(now_ms, LINE.last_turning_ms.load(Ordering::Acquire)),
                     false => age_ms(now_ms, rose_ms),
                 };
-                if still_ms > 500 {
+                if self.speed_loop.still_too_long(still_ms) {
                     self.stop(StopReason::NoRotation, &still_ms.to_string(), now);
                     return;
                 }
@@ -1032,10 +1138,19 @@ impl Motor {
 
     /// **The speed loop's pass** (crates/experiment's speed_loop.rs): the
     /// spin-up's while there is one, then the ramps and the PI. It answers a
-    /// throttle, sent here with its `throttle_limited` flag; nothing, with no
-    /// fresh reply, the throttle staying where it was; or, from a spin-up that
-    /// held no speed in 2 s, a `no_rotation` stop, its value the ms waited --
-    /// a motor that did not start.
+    /// throttle, sent here with its `throttle_limited` flag -- a spin-up's
+    /// attempts, the zero of its pauses, and the hold at 252 after its
+    /// hand-over, included; nothing, with no fresh reply, the throttle staying
+    /// where it was; a start attempt that failed: zero throttle, then its
+    /// `no_rotation` warning, the pause's passes answering zero after it; or,
+    /// once the last attempt has failed, a `no_rotation` stop, its value the
+    /// ms since the first attempt began -- a motor that did not start -- then
+    /// the warning that names every attempt.
+    ///
+    /// **The throttle goes to zero before a warning is printed**, as a stop's
+    /// does before its line, so that a console slow to take the line cannot
+    /// hold the throttle up; the words are built only in that pass, as every
+    /// warning's are.
     fn speed_loop_pass(&mut self, parameters: &Parameters, now: i64, elapsed_s: f32) {
         let loop_parameters = LoopParameters {
             feed_forward: parameters.feed_forward,
@@ -1052,7 +1167,20 @@ impl Motor {
                 self.set_throttle(throttle);
             }
             Step::Keep => {}
-            Step::GiveUp { waited_ms } => self.stop(StopReason::NoRotation, &waited_ms.to_string(), now),
+            // The pause: zero throttle, the ESC armed, the state `run` and the
+            // control the loop's, which answers zero in the passes after this
+            // until the next attempt.
+            Step::AttemptFailed { failed, next_throttle } => {
+                self.throttle_limited = false;
+                self.set_throttle(0);
+                lines::warning("no_rotation", &speed_loop::attempt_failed_words(failed, next_throttle));
+            }
+            // The stop first, its zero throttle before any line; then the words
+            // that name the attempts, after the `stop` line they explain.
+            Step::GiveUp { waited_ms, failed, throttles } => {
+                self.stop(StopReason::NoRotation, &waited_ms.to_string(), now);
+                lines::warning("no_rotation", &speed_loop::gave_up_words(failed, throttles));
+            }
         }
     }
 
@@ -1097,25 +1225,27 @@ impl<'a> RunControl<'a> {
     /// (protocol.md, "Steps", step 1), the frames real, and the ESC held at zero throttle until
     /// it is disarmed, whatever is asked of it after (the module's comment). Refused as `arm` is
     /// refused: `inspection_needed`, `armed`, `supply`.
-    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
-        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma, direction)
+    pub fn arm_zero_only(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction, vibration_limit_g: f32) -> Result<(), Refused> {
+        self.arm(ArmedBy::DryRun, speed_cap_rpm, charger_current_ma, direction, vibration_limit_g)
     }
 
     /// **An arming that may turn the motor**, for a run that is not a dry run: refused, here,
     /// below the sequencer, while its `REAL_RUNS` switch is off -- the first runs with the motor
     /// and the cell (milestones M7 and M8) turn it on.
-    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
+    pub fn arm_turning(&mut self, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction, vibration_limit_g: f32) -> Result<(), Refused> {
         if !sequencer::REAL_RUNS {
             return Err(("refused", "real runs are off in this firmware: only a dry run arms the ESC, at zero throttle".to_string()));
         }
-        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma, direction)
+        self.arm(ArmedBy::Experiment, speed_cap_rpm, charger_current_ma, direction, vibration_limit_g)
     }
 
     /// **An experiment's arming**: the charger's current at the voltage at rest, as `arm` takes it
     /// from config.json; the speed cap the experiment's, the one before it kept for its disarming
-    /// (only the first arming's: a Retry arms again over the experiment's own); then the arming,
-    /// which answers no command. An arming refused at once puts the cap back at once.
-    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction) -> Result<(), Refused> {
+    /// (only the first arming's: a Retry arms again over the experiment's own); its own vibration
+    /// ceiling, `vibration_limit_g` from its setup, in force until the disarming; then the arming,
+    /// which answers no command. An arming refused at once puts the cap back at once, and the
+    /// ceiling.
+    fn arm(&mut self, by: ArmedBy, speed_cap_rpm: f32, charger_current_ma: Option<u32>, direction: Direction, vibration_limit_g: f32) -> Result<(), Refused> {
         if let Some(current_ma) = charger_current_ma {
             if let Err((_, why)) = self.parameters.set("charger_current_ma", &current_ma.to_string(), false) {
                 lines::warning("config", &format!("charger_current_ma: {why}"));
@@ -1128,9 +1258,14 @@ impl<'a> RunControl<'a> {
         // A cap below the top would refuse the top's own target: rounded up, never down
         // (crates/experiment's supply.rs, the rule the report's head shares).
         self.parameters.speed_cap_rpm = supply::rounded_speed_cap_rpm(speed_cap_rpm);
+        let ceiling_before = self.motor.ceiling.experiment_limit_g;
+        self.motor.ceiling.experiment_limit_g = Some(vibration_limit_g);
         let armed = self.motor.arm_as(self.parameters, self.inputs, by, false, direction);
-        if armed.is_err() && first {
-            self.put_back_speed_cap();
+        if armed.is_err() {
+            self.motor.ceiling.experiment_limit_g = ceiling_before;
+            if first {
+                self.put_back_speed_cap();
+            }
         }
         armed
     }

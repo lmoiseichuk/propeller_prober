@@ -5,7 +5,13 @@
 //! six robust standard deviations; a 48 % thrust drop over two samples fires with its signed
 //! excursion and one sample does not; sound 10 dB up for 200 ms at two of three microphones fires,
 //! at one of three does not, at the only one kept does; speed 5 % and at least 150 RPM off its set
-//! point for 50 ms, and at an unsettled point off the settle's median instead; the seed from the
+//! point for 50 ms, and at an unsettled point off the settle's median instead; power 12 % and at
+//! least its floor, 1 W, so that the motor alone's scatter stops nothing, the band the larger of
+//! the two either side of 8.3 W; thrust 15 % and at least its floor, 0.1 g, so that a dry run's
+//! load cell noise -- replayed from the stand's own -- stops nothing; vibration twice an axis's
+//! median and at least 1 g above it for 0.5 s fires, naming the axis, the first when two hold
+//! together, and one wild block, two raised blocks across a gap, a block timed before the arming,
+//! a rise under the floor or a fall does not, nor is a fall ever the nearest rule; the seed from the
 //! settle's last 2 s; thrust off in a baseline and a threshold of 0 off; each rule's largest
 //! excursion as a share of its band, and the nearest rule.
 //!
@@ -16,7 +22,8 @@ mod fixtures;
 
 use experiment::watch::{self, Watch};
 use experiment::{
-    Fired, Kind, Microphone, Position, RunParameters, SoundBlock, SpeedSample, WatchRule,
+    Axis, Fired, Kind, Microphone, Position, RunParameters, SoundBlock, SpeedSample,
+    VibrationBlock, WatchRule,
 };
 
 /// When the settle begins, and when the dwell does.
@@ -104,6 +111,24 @@ fn speed_steady(watch: &mut Watch, first_us: i64, last_us: i64, period_us: i64, 
     }
 }
 
+/// A vibration block ending at `time_us`, each axis's level in mg.
+fn vibration_block(time_us: i64, levels_mg: [f32; 3]) -> VibrationBlock {
+    VibrationBlock { time_us, levels_mg }
+}
+
+/// **A vibration block every 50 ms**, each at `levels_mg`: nothing fires.
+fn vibration_steady(watch: &mut Watch, first_us: i64, last_us: i64, levels_mg: [f32; 3]) {
+    let mut time_us = first_us;
+    while time_us <= last_us {
+        let answer = watch.vibration(&vibration_block(time_us, levels_mg));
+        assert_eq!(answer, None, "vibration at {time_us}");
+        time_us += LINE_PERIOD_US;
+    }
+}
+
+/// The motor alone at 18,700 RPM on the stand: x 1.4 g, y 5.3 g, z 1.0 g RMS.
+const MOTOR_ALONE_MG: [f32; 3] = [1_400.0, 5_300.0, 1_000.0];
+
 /// The protocol's numbers are the module's.
 #[test]
 fn the_numbers_are_protocol_md_s() {
@@ -115,6 +140,8 @@ fn the_numbers_are_protocol_md_s() {
     assert_eq!(watch::POWER_RESULTS, 2);
     assert_eq!(watch::SOUND_MICROPHONES, 2);
     assert_eq!(watch::SOUND_BLOCK_US, 50_000);
+    assert_eq!(watch::VIBRATION_HOLD_US, 500_000);
+    assert_eq!(experiment::vibration::BLOCK_US, 50_000);
 }
 
 /// **The median and the median absolute deviation**: the middle value, or the mean of the middle
@@ -162,6 +189,7 @@ fn a_48_percent_thrust_drop_over_two_samples_fires() {
             excursion: -48.0,
             over_us: 200_000,
             time_us: DWELL_US + 200_000,
+            axis: None,
         })
     );
     // `if let` takes the value out of the `Some` that the assertion above has just checked.
@@ -301,6 +329,563 @@ fn power_twelve_percent_off_for_two_results_fires() {
     assert_eq!(fired.over_us, 136_000);
 }
 
+/// **Power's floor, 1 W: the motor alone's scatter stops nothing**. At 2 W, a baseline's level,
+/// two results 0.6 W up -- +30 %, as the bench's +27 % at 2.28 W, which stopped a baseline on
+/// 12 % alone -- are inside: 0.6 W of a 1 W band, +0.6 as points.csv and the status line give
+/// it. Two results 1.1 W up, past both the floor and 12 %, fire with their +55 %.
+#[test]
+fn power_s_floor_lets_the_motor_alone_s_scatter_pass() {
+    assert_eq!(fixtures::calibrated().watch_power_floor_w, 1.0);
+    let mut watch = settling(&fixtures::calibrated(), Kind::Baseline);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 2.0);
+    watch.arm(DWELL_US, 12_700.0, true);
+    assert_eq!(watch.power(DWELL_US + 68_000, 2.6), None);
+    assert_eq!(watch.power(DWELL_US + 136_000, 2.6), None);
+    assert!(about(watch.excursions().power, 0.6));
+    let nearest = watch.nearest().expect("armed, with a power share");
+    assert_eq!(nearest.rule, WatchRule::Power);
+    assert!(about(Some(nearest.percent), 60.0));
+    // On the floor's edge: inside, as on the percentage's.
+    assert_eq!(watch.power(DWELL_US + 204_000, 3.0), None);
+    assert_eq!(watch.power(DWELL_US + 272_000, 3.1), None);
+    let fired = watch
+        .power(DWELL_US + 340_000, 3.1)
+        .expect("two results past 1 W and 12 %");
+    assert_eq!(fired.rule, WatchRule::Power);
+    assert!((fired.excursion - 55.0).abs() < 1e-3, "{}", fired.excursion);
+}
+
+/// **Both the floor and the percentage must be passed**: at 4 W, 0.9 W is 22.5 %, past 12 % but
+/// not past 1 W, and fires nothing; 1.05 W, past both, fires. At 10 W, 12 % is 1.2 W and the
+/// floor no longer counts: 1.1 W, past the floor but 11 %, fires nothing, as it did before.
+#[test]
+fn power_needs_both_its_floor_and_its_percentage_passed() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 4.0);
+    watch.arm(DWELL_US, 6_000.0, true);
+    assert_eq!(watch.power(DWELL_US + 68_000, 4.9), None);
+    assert_eq!(watch.power(DWELL_US + 136_000, 4.9), None);
+    assert_eq!(watch.power(DWELL_US + 204_000, 5.05), None);
+    let fired = watch
+        .power(DWELL_US + 272_000, 5.05)
+        .expect("two results past 1 W and 12 %");
+    assert!(
+        (fired.excursion - 26.25).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
+
+    let mut above_the_floor = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(
+        &mut above_the_floor,
+        SETTLE_US + INA226_PERIOD_US,
+        DWELL_US,
+        10.0,
+    );
+    above_the_floor.arm(DWELL_US, 13_000.0, true);
+    power_steady(
+        &mut above_the_floor,
+        DWELL_US + 68_000,
+        DWELL_US + 680_000,
+        11.1,
+    );
+    assert!(about(above_the_floor.excursions().power, 1.1 / 1.2));
+}
+
+/// **The band is the larger of the floor and the percentage, right up to where they cross**, at
+/// 8.3 W: at 6 W, 12 % is 0.72 W, under the 1 W floor, so two results 0.9 W up (+15 %) fire
+/// nothing; at 9 W, 12 % is 1.08 W, over it, so two results 1.05 W up (+11.7 %) fire nothing
+/// either, and two 1.2 W up (+13.3 %) fire.
+#[test]
+fn power_s_band_is_the_larger_of_its_floor_and_its_percentage() {
+    let mut below = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut below, SETTLE_US + INA226_PERIOD_US, DWELL_US, 6.0);
+    below.arm(DWELL_US, 9_000.0, true);
+    assert_eq!(below.power(DWELL_US + 68_000, 6.9), None);
+    assert_eq!(below.power(DWELL_US + 136_000, 6.9), None);
+    assert!(about(below.excursions().power, 0.9));
+
+    let mut above = settling(&fixtures::calibrated(), Kind::Propeller);
+    power_steady(&mut above, SETTLE_US + INA226_PERIOD_US, DWELL_US, 9.0);
+    above.arm(DWELL_US, 12_000.0, true);
+    assert_eq!(above.power(DWELL_US + 68_000, 10.05), None);
+    assert_eq!(above.power(DWELL_US + 136_000, 10.05), None);
+    assert_eq!(above.power(DWELL_US + 204_000, 10.2), None);
+    let fired = above
+        .power(DWELL_US + 272_000, 10.2)
+        .expect("two results past 12 % of 9 W");
+    assert_eq!(fired.rule, WatchRule::Power);
+}
+
+/// **A floor of 0 leaves the percentage alone**: the baseline's stop comes back, 0.6 W at 2 W
+/// firing at +30 %, as the 12 % band alone judged it.
+#[test]
+fn a_power_floor_of_0_leaves_the_percentage_alone() {
+    let parameters = RunParameters {
+        watch_power_floor_w: 0.0,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Baseline);
+    power_steady(&mut watch, SETTLE_US + INA226_PERIOD_US, DWELL_US, 2.0);
+    watch.arm(DWELL_US, 12_700.0, true);
+    assert_eq!(watch.power(DWELL_US + 68_000, 2.6), None);
+    let fired = watch
+        .power(DWELL_US + 136_000, 2.6)
+        .expect("two results past 12 %");
+    assert!((fired.excursion - 30.0).abs() < 1e-3, "{}", fired.excursion);
+}
+
+/// **Power's floor is power's alone**: thrust keeps its 15 %, whatever `watch_power_floor_w`
+/// says -- at 4 g, 1 g down is 25 %, past 0.6 g and past thrust's own 0.1 g floor, and fires on
+/// the second sample.
+#[test]
+fn thrust_takes_power_s_floor_not() {
+    let parameters = RunParameters {
+        watch_power_floor_w: 5.0,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 4.0);
+    watch.arm(DWELL_US, 3_000.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 3.0), None);
+    let fired = watch
+        .thrust(DWELL_US + 200_000, 3.0)
+        .expect("two samples past 15 %");
+    assert_eq!(fired.rule, WatchRule::Thrust);
+    assert!(
+        (fired.excursion - -25.0).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
+}
+
+/// **The dry dwell through a propeller's watch** with `floor_g`: whether the thrust rule fired,
+/// and its largest share of the band.
+fn replay_the_dry_dwell(floor_g: f32) -> (Option<Fired>, f32) {
+    let parameters = RunParameters {
+        watch_thrust_floor_g: floor_g,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Propeller);
+    let mut time_us = DWELL_US - fixtures::DRY_PERIOD_US * fixtures::DRY_SEED.len() as i64;
+    for tenths_of_mg in fixtures::DRY_SEED {
+        assert_eq!(watch.thrust(time_us, tenths_of_mg as f64 / 10_000.0), None);
+        time_us += fixtures::DRY_PERIOD_US;
+    }
+    watch.arm(DWELL_US, 12_700.0, true);
+    let mut fired = None;
+    for tenths_of_mg in fixtures::DRY_DWELL {
+        time_us += fixtures::DRY_PERIOD_US;
+        if let Some(found) = watch.thrust(time_us, tenths_of_mg as f64 / 10_000.0) {
+            fired = Some(found);
+            break;
+        }
+    }
+    let largest = match watch.excursions().thrust {
+        Some(share) => share.abs(),
+        None => panic!("the thrust rule judged nothing"),
+    };
+    (fired, largest)
+}
+
+/// **A dry run's noise stops nothing at thrust's floor**: the stand's noisiest dry dwell, replayed,
+/// reaches past its band with no floor -- a sample over six robust deviations of the samples
+/// before it, one sample from a stop on noise, as a propeller's dry run was stopped at "thrust
+/// fell 8,757 %" with the motor never driven -- and at the default 0.1 g floor stays under a
+/// tenth of the band.
+#[test]
+fn thrust_s_floor_lets_a_dry_run_s_noise_pass() {
+    assert_eq!(RunParameters::default().watch_thrust_floor_g, 0.1);
+    let (_, largest) = replay_the_dry_dwell(0.0);
+    assert!(largest > 1.0, "{largest}");
+    let (fired, largest) = replay_the_dry_dwell(0.1);
+    assert_eq!(fired, None);
+    assert!(largest < 0.1, "{largest}");
+}
+
+/// **Thrust needs both its floor and its percentage passed**: at 0.5 g, 15 % is 0.075 g and the
+/// floor 0.1 g, so 0.09 g down twice (18 %) fires nothing, and 0.15 g down twice (30 %) fires; with
+/// the floor at 0 the 18 % fires, as before the floor.
+#[test]
+fn thrust_needs_both_its_floor_and_its_percentage_passed() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 0.5);
+    watch.arm(DWELL_US, 2_200.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 0.41), None);
+    assert_eq!(watch.thrust(DWELL_US + 200_000, 0.41), None);
+    assert!(about(watch.excursions().thrust, -0.9));
+    assert_eq!(watch.thrust(DWELL_US + 300_000, 0.35), None);
+    let fired = watch
+        .thrust(DWELL_US + 400_000, 0.35)
+        .expect("two samples past the floor");
+    assert!(
+        (fired.excursion - -30.0).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
+
+    let parameters = RunParameters {
+        watch_thrust_floor_g: 0.0,
+        ..fixtures::calibrated()
+    };
+    let mut no_floor = settling(&parameters, Kind::Propeller);
+    thrust_steady(&mut no_floor, SETTLE_US + CELL_PERIOD_US, DWELL_US, 0.5);
+    no_floor.arm(DWELL_US, 2_200.0, true);
+    assert_eq!(no_floor.thrust(DWELL_US + 100_000, 0.41), None);
+    assert!(no_floor.thrust(DWELL_US + 200_000, 0.41).is_some());
+}
+
+/// **A doubling of vibration held 0.5 s fires**, on its axis: the motor alone's 5.3 g on y through
+/// the settle, then 12.72 g, +140 %, past its 5.3 g band, for ten blocks. The ninth, 0.45 s, is not
+/// enough; the tenth fires, `+140.0`, 0.5 s after the seed's last block, naming y.
+#[test]
+fn a_doubling_of_vibration_held_half_a_second_fires() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    let rising = [1_400.0, 12_720.0, 1_000.0];
+    for block in 1..10 {
+        let time_us = DWELL_US + block * LINE_PERIOD_US;
+        assert_eq!(
+            watch.vibration(&vibration_block(time_us, rising)),
+            None,
+            "block {block}"
+        );
+    }
+    let time_us = DWELL_US + 500_000;
+    let fired = watch
+        .vibration(&vibration_block(time_us, rising))
+        .expect("0.5 s past the band");
+    assert_eq!(fired.rule, WatchRule::Vibration);
+    assert_eq!(fired.axis, Some(Axis::Y));
+    assert_eq!(fired.over_us, 500_000);
+    assert_eq!(fired.time_us, time_us);
+    assert!(
+        (fired.excursion - 140.0).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
+    assert_eq!(watch::stop_value(&fired), "+140.0");
+    // A rule fires once: the watch is no longer armed.
+    assert!(!watch.armed());
+    assert_eq!(
+        watch.vibration(&vibration_block(time_us + LINE_PERIOD_US, rising)),
+        None
+    );
+    assert!(about(watch.excursions().vibration, 7_420.0 / 5_300.0));
+}
+
+/// **0.45 s, a block back inside, then 0.45 s again fires nothing**: the run outside the band
+/// starts again from the block that falls back, as a speed's or a sound's does.
+#[test]
+fn a_rise_broken_before_half_a_second_does_not_fire() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    let rising = [1_400.0, 12_720.0, 1_000.0];
+    let mut time_us = DWELL_US;
+    for _ in 0..2 {
+        for _ in 0..9 {
+            time_us += LINE_PERIOD_US;
+            assert_eq!(watch.vibration(&vibration_block(time_us, rising)), None);
+        }
+        time_us += LINE_PERIOD_US;
+        assert_eq!(
+            watch.vibration(&vibration_block(time_us, MOTOR_ALONE_MG)),
+            None
+        );
+    }
+    assert!(watch.armed());
+}
+
+/// **One wild sample never fires the vibration rule**: it raises the one 50 ms block it is in --
+/// a sample of -16 g among 94 adds about 1.7 g RMS to a still axis -- and the rule needs ten
+/// blocks running. Here the block reads 16 g on x, far past its band, and the next falls back.
+#[test]
+fn one_wild_block_does_not_fire() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    vibration_steady(
+        &mut watch,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 2_000_000,
+        MOTOR_ALONE_MG,
+    );
+    let wild = [16_000.0, 5_300.0, 1_000.0];
+    let time_us = DWELL_US + 2_050_000;
+    assert_eq!(watch.vibration(&vibration_block(time_us, wild)), None);
+    vibration_steady(
+        &mut watch,
+        time_us + LINE_PERIOD_US,
+        time_us + 3_000_000,
+        MOTOR_ALONE_MG,
+    );
+    assert!(watch.armed());
+    // Its excursion is kept, as a share of x's band: 14.6 g over a 1.4 g median, past it.
+    match watch.excursions().vibration {
+        Some(share) => assert!(share > 1.0, "{share}"),
+        None => panic!("no vibration excursion"),
+    }
+}
+
+/// **A gap breaks the hold**: two raised blocks with none between them for 0.45 s -- the stream
+/// begun again, or the main loop away longer than the blocks kept -- are two blocks, not 0.55 s
+/// running, and fire nothing: one wild sample on each side of a gap never stops a run. The run
+/// begins again at the block after the gap, and fires once ten blocks have run from it.
+#[test]
+fn two_raised_blocks_across_a_gap_do_not_fire() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    let wild = [16_000.0, 5_300.0, 1_000.0];
+    let first_us = DWELL_US + LINE_PERIOD_US;
+    assert_eq!(watch.vibration(&vibration_block(first_us, wild)), None);
+    let second_us = first_us + 10 * LINE_PERIOD_US;
+    assert_eq!(watch.vibration(&vibration_block(second_us, wild)), None);
+    assert!(watch.armed());
+    // Eight more blocks after the second, 0.45 s from its start, still hold nothing; the ninth,
+    // the run's tenth, fires 0.5 s from the second's start.
+    let mut time_us = second_us;
+    for _ in 0..8 {
+        time_us += LINE_PERIOD_US;
+        assert_eq!(watch.vibration(&vibration_block(time_us, wild)), None);
+    }
+    time_us += LINE_PERIOD_US;
+    let fired = watch
+        .vibration(&vibration_block(time_us, wild))
+        .expect("ten blocks running after the gap");
+    assert_eq!(fired.axis, Some(Axis::X));
+    assert_eq!(fired.over_us, time_us - DWELL_US);
+}
+
+/// **A block timed before the arming is not judged**, though it comes after it: the main loop
+/// takes the tower's blocks a pass at a time, so one that closed in the settle may come in the
+/// pass that arms. Ten raised blocks timed in the settle's last 0.5 s, handed over after the
+/// arming, fire nothing and leave no excursion; the dwell's own blocks are judged as ever.
+#[test]
+fn blocks_timed_before_the_arming_are_not_judged() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US - 550_000,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    let rising = [1_400.0, 12_720.0, 1_000.0];
+    for block in 0..10 {
+        let time_us = DWELL_US - 500_000 + block * LINE_PERIOD_US;
+        assert_eq!(watch.vibration(&vibration_block(time_us, rising)), None);
+    }
+    assert!(watch.armed());
+    assert_eq!(watch.excursions().vibration, None);
+    let first_us = DWELL_US + LINE_PERIOD_US;
+    assert_eq!(
+        watch.vibration(&vibration_block(first_us, MOTOR_ALONE_MG)),
+        None
+    );
+    assert!(about(watch.excursions().vibration, 0.0));
+}
+
+/// **Two axes holding in the same block: the first, in x, y, z order, is named**, with its own
+/// excursion: x from 1.4 g to 3.5 g, +150 %, 2.1 g over its 1.4 g band, and y from 5.3 g to
+/// 12.72 g, +140 %, both for 0.5 s.
+#[test]
+fn two_axes_holding_together_name_the_first() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    let rising = [3_500.0, 12_720.0, 1_000.0];
+    let mut time_us = DWELL_US;
+    for _ in 0..9 {
+        time_us += LINE_PERIOD_US;
+        assert_eq!(watch.vibration(&vibration_block(time_us, rising)), None);
+    }
+    time_us += LINE_PERIOD_US;
+    let fired = watch
+        .vibration(&vibration_block(time_us, rising))
+        .expect("both axes 0.5 s past their bands");
+    assert_eq!(fired.axis, Some(Axis::X));
+    assert!(
+        (fired.excursion - 150.0).abs() < 1e-3,
+        "{}",
+        fired.excursion
+    );
+}
+
+/// **A fall of vibration is never the nearest rule**: every axis at a tenth of its median, 0.9 of
+/// its band below it, is no nearer to firing than a level on its median, as the rule watches
+/// upwards only; thrust at +0.5 of its band stays the nearest.
+#[test]
+fn a_fall_of_vibration_is_never_the_nearest_rule() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 53.75), None);
+    let fallen = vibration_block(DWELL_US + 150_000, [140.0, 530.0, 100.0]);
+    assert_eq!(watch.vibration(&fallen), None);
+    assert!(about(watch.excursions().vibration, -0.9));
+    let nearest = watch.nearest().expect("armed");
+    assert_eq!(nearest.rule, WatchRule::Thrust);
+    assert!(about(Some(nearest.percent), 50.0));
+}
+
+/// **The floor keeps a doubling of nothing from firing**: the motor alone at 2,200 RPM, 0.1 g on
+/// y, rising to 0.9 g -- nine times its median, but 0.8 g above it, under the 1 g floor -- fires
+/// nothing in a whole second; 1.2 g, 1.1 g above it, fires after 0.5 s. With the floor at 0 the
+/// 0.9 g fires too.
+#[test]
+fn a_rise_under_the_floor_does_not_fire() {
+    let low = [30.0, 100.0, 50.0];
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    vibration_steady(&mut watch, SETTLE_US + LINE_PERIOD_US, DWELL_US, low);
+    watch.arm(DWELL_US, 2_200.0, true);
+    vibration_steady(
+        &mut watch,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 1_000_000,
+        [30.0, 900.0, 50.0],
+    );
+    assert!(watch.armed());
+    let mut fired = None;
+    let mut time_us = DWELL_US + 1_000_000;
+    while fired.is_none() && time_us < DWELL_US + 3_000_000 {
+        time_us += LINE_PERIOD_US;
+        fired = watch.vibration(&vibration_block(time_us, [30.0, 1_200.0, 50.0]));
+    }
+    match fired {
+        Some(found) => {
+            assert_eq!(found.axis, Some(Axis::Y));
+            assert_eq!(found.over_us, 500_000);
+        }
+        None => panic!("1.1 g above the median for 2 s did not fire"),
+    }
+
+    let parameters = RunParameters {
+        watch_vibration_floor_g: 0.0,
+        ..fixtures::calibrated()
+    };
+    let mut no_floor = settling(&parameters, Kind::Propeller);
+    vibration_steady(&mut no_floor, SETTLE_US + LINE_PERIOD_US, DWELL_US, low);
+    no_floor.arm(DWELL_US, 2_200.0, true);
+    let mut fired = None;
+    let mut time_us = DWELL_US;
+    while fired.is_none() && time_us < DWELL_US + 1_000_000 {
+        time_us += LINE_PERIOD_US;
+        fired = no_floor.vibration(&vibration_block(time_us, [30.0, 900.0, 50.0]));
+    }
+    assert!(fired.is_some(), "no floor: a ninefold rise did not fire");
+}
+
+/// **Vibration is watched upwards only**: every axis falling to a tenth of its level for 2 s -- a
+/// propeller that stopped shaking the stand -- fires nothing, its excursion below zero. With the
+/// band at 100 % a fall could never pass it, a level being no less than 0; at 50 % and a 0.5 g
+/// floor, the fall is past the band on every axis, which a rule watched both ways would fire on.
+#[test]
+fn a_fall_of_vibration_does_not_fire() {
+    let parameters = RunParameters {
+        watch_vibration_percent: 50.0,
+        watch_vibration_floor_g: 0.5,
+        ..fixtures::calibrated()
+    };
+    let mut watch = settling(&parameters, Kind::Propeller);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    vibration_steady(
+        &mut watch,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 2_000_000,
+        [140.0, 530.0, 100.0],
+    );
+    assert!(watch.armed());
+    match watch.excursions().vibration {
+        Some(share) => assert!(share < -1.0, "{share}"),
+        None => panic!("no vibration excursion"),
+    }
+}
+
+/// **The vibration rule's share, its nearest, and 0 turning it off**: y at 9.275 g over a 5.3 g
+/// median is 3.975 g of a 5.3 g band, +0.75, the highest axis's, and the nearest rule with thrust
+/// steady; with `watch_vibration_percent` 0 nothing is judged and no excursion is kept.
+#[test]
+fn vibration_s_share_its_nearest_and_0_off() {
+    let mut watch = settling(&fixtures::calibrated(), Kind::Propeller);
+    thrust_steady(&mut watch, SETTLE_US + CELL_PERIOD_US, DWELL_US, 50.0);
+    vibration_steady(
+        &mut watch,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    watch.arm(DWELL_US, 18_700.0, true);
+    assert_eq!(watch.thrust(DWELL_US + 100_000, 50.0), None);
+    let block = vibration_block(DWELL_US + 50_000, [1_400.0, 9_275.0, 1_000.0]);
+    assert_eq!(watch.vibration(&block), None);
+    assert!(about(watch.excursions().vibration, 0.75));
+    let nearest = watch.nearest().expect("armed");
+    assert_eq!(nearest.rule, WatchRule::Vibration);
+    assert!(about(Some(nearest.percent), 75.0));
+    assert!(about(watch.disarm().vibration, 0.75));
+
+    let parameters = RunParameters {
+        watch_vibration_percent: 0.0,
+        ..fixtures::calibrated()
+    };
+    let mut off = settling(&parameters, Kind::Propeller);
+    vibration_steady(
+        &mut off,
+        SETTLE_US + LINE_PERIOD_US,
+        DWELL_US,
+        MOTOR_ALONE_MG,
+    );
+    off.arm(DWELL_US, 18_700.0, true);
+    vibration_steady(
+        &mut off,
+        DWELL_US + LINE_PERIOD_US,
+        DWELL_US + 2_000_000,
+        [16_000.0, 16_000.0, 16_000.0],
+    );
+    assert!(off.armed());
+    assert_eq!(off.excursions().vibration, None);
+}
+
 /// **Sound 10 dB up for 200 ms at two of three microphones fires.** The top and the plane both
 /// rise 11 dB over their medians, the bottom stays. At the top's fourth block its run has lasted
 /// 200 ms but the plane's only 150; the plane's fourth fires, `+11.0` dB.
@@ -330,6 +915,7 @@ fn sound_at_two_of_three_microphones_fires() {
             excursion: 11.0,
             over_us: 200_000,
             time_us,
+            axis: None,
         })
     );
     if let Some(fired) = fired {
@@ -492,6 +1078,7 @@ fn speed_five_percent_off_its_set_point_for_50_ms_fires() {
             excursion: 6.0,
             over_us: 50_000,
             time_us: DWELL_US + 100_000,
+            axis: None,
         })
     );
 }
@@ -668,6 +1255,7 @@ fn the_stop_line_s_value() {
         excursion,
         over_us: 300_000,
         time_us: 1,
+        axis: None,
     };
     assert_eq!(watch::stop_value(&fired(WatchRule::Thrust, -48.0)), "-48.0");
     assert_eq!(watch::stop_value(&fired(WatchRule::Sound, 10.44)), "+10.4");
@@ -675,14 +1263,16 @@ fn the_stop_line_s_value() {
     assert_eq!(watch::stop_value(&fired(WatchRule::Power, -15.04)), "-15.0");
 }
 
-/// **watch.rs's interface, held still** (tests/types.rs says how): the four rules.
+/// **watch.rs's interface, held still** (tests/types.rs says how): the five rules.
 #[test]
 fn watch_keeps_its_signatures() {
     use experiment::watch::{self, Nearest, Watch};
     use experiment::{
-        Excursions, Fired, Kind, Position, RunParameters, SoundBlock, SpeedSample, WatchRule,
+        Excursions, Fired, Kind, Position, RunParameters, SoundBlock, SpeedSample, VibrationBlock,
+        WatchRule,
     };
     let _: i64 = watch::SEED_US;
+    let _: i64 = watch::VIBRATION_HOLD_US;
     let _: [f64; 2] = [watch::ROBUST_FACTOR, watch::BAND_DEVIATIONS];
     let _: f32 = watch::SPEED_FLOOR_RPM;
     let _: [u32; 2] = [watch::THRUST_SAMPLES, watch::POWER_RESULTS];
@@ -698,6 +1288,7 @@ fn watch_keeps_its_signatures() {
     let _: fn(&mut Watch, i64, f64) -> Option<Fired> = Watch::power;
     let _: fn(&mut Watch, &SoundBlock) -> Option<Fired> = Watch::sound;
     let _: fn(&mut Watch, &SpeedSample) -> Option<Fired> = Watch::speed;
+    let _: fn(&mut Watch, &VibrationBlock) -> Option<Fired> = Watch::vibration;
     let _: fn(&Watch) -> Excursions = Watch::excursions;
     let _: fn(&Watch) -> Option<Nearest> = Watch::nearest;
     let _: fn(&Fired) -> String = watch::stop_value;

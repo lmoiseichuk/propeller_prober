@@ -8,7 +8,7 @@
 
 use experiment::files::{self, LocalTime};
 use experiment::{
-    Clock, EventsRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
+    Clock, EventsRow, HealthRow, IndexRow, Leg, Point, PointsRow, Position, Telemetry, WindowKind,
 };
 
 /// A dwell's window kind: `sweep`, `attempt`, `leg`, the point's place `index`.
@@ -369,11 +369,12 @@ fn listed_columns(readme: &str, heading: &str) -> Vec<String> {
 #[test]
 fn readme_lists_every_column_of_every_file_in_its_order() {
     let readme = files::readme("2026-12-06_1510_p08a", false);
-    let tables: [(&str, Vec<&str>); 4] = [
+    let tables: [(&str, Vec<&str>); 5] = [
         ("telemetry.csv:", Telemetry::KEYS.to_vec()),
         ("points.csv:", PointsRow::COLUMNS.to_vec()),
         ("index.csv:", IndexRow::COLUMNS.to_vec()),
         ("events.csv:", EventsRow::COLUMNS.to_vec()),
+        ("health.csv:", HealthRow::COLUMNS.to_vec()),
     ];
     for (heading, columns) in tables {
         assert_eq!(listed_columns(&readme, heading), columns, "{heading}");
@@ -382,6 +383,53 @@ fn readme_lists_every_column_of_every_file_in_its_order() {
         !readme.contains("(not described)"),
         "a column without its meaning:\n{readme}"
     );
+}
+
+/// **points.csv's last five columns as README.txt explains them**: each room sensor's own reading,
+/// before the offset the room's columns take; the BMP280's its die's; the AHT20's from its
+/// measurements every 2 s, empty without one its self-test passed, never the room's.
+#[test]
+fn readme_says_each_room_sensors_own_reading() {
+    let readme = files::readme("2026-12-06_1510_p08a", false);
+    // The text as one line, its wrapping undone: the words, one space between each two.
+    let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "sht45_temperature_c the SHT45's own temperature, before the offset, the mean of \
+         once-a-second reads, in degrees Celsius, to 0.01; empty without the SHT45",
+        "sht45_humidity_percent the SHT45's own relative humidity, at its own temperature,",
+        "bmp280_temperature_c the BMP280's own temperature, its die's,",
+        "aht20_temperature_c the AHT20's temperature, the mean of its measurements, one every 2 s, \
+         in degrees Celsius, to 0.01; empty without a reading in the window that its self-test \
+         passed; never the room's",
+        "aht20_humidity_percent the AHT20's relative humidity, in percent, to 0.01",
+    ] {
+        assert!(flat.contains(expected), "{expected} not in:\n{readme}");
+    }
+}
+
+/// **README.txt says each room sensor's reading made the room's**, the offset each adds named, and
+/// the room's temperature the BMP280's while the SHT45 gave nothing.
+#[test]
+fn readme_says_each_room_sensors_reading_made_the_rooms() {
+    let readme = files::readme("2026-12-06_1510_p08a", false);
+    // The text as one line, its wrapping undone: the words, one space between each two.
+    let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "room_temperature_c the room's temperature, the SHT45's plus config.json's \
+         calibration.room_temperature_offset_c, or while the SHT45 gave nothing the BMP280's plus \
+         calibration.bmp280_temperature_offset_c,",
+        "sht45_room_temperature_c the SHT45's temperature made the room's, its own plus \
+         config.json's calibration.room_temperature_offset_c,",
+        "sht45_room_humidity_percent the SHT45's relative humidity moved to that temperature,",
+        "bmp280_room_temperature_c the BMP280's temperature made the room's, its own plus \
+         calibration.bmp280_temperature_offset_c, in degrees Celsius, to 0.01; empty without the \
+         BMP280",
+        "aht20_room_temperature_c the AHT20's temperature made the room's, its own plus \
+         calibration.aht20_temperature_offset_c, in degrees Celsius, to 0.01; never the room's",
+        "aht20_room_humidity_percent the AHT20's relative humidity moved to that temperature,",
+    ] {
+        assert!(flat.contains(expected), "{expected} not in:\n{readme}");
+    }
 }
 
 #[test]
@@ -400,6 +448,7 @@ fn readme_says_the_id_the_format_version_and_the_layout() {
         files::POINTS_CSV,
         files::INDEX_CSV,
         files::EVENTS_CSV,
+        files::HEALTH_CSV,
         audio.as_str(),
         vibration.as_str(),
         files::RESULTS_JSON,
@@ -588,7 +637,7 @@ fn an_experiment_id_is_a_date_a_time_and_a_name() {
 fn files_keep_their_signatures() {
     use experiment::files::{self, LocalTime};
     use experiment::{Clock, Position, WindowKind};
-    let _: [&str; 14] = [
+    let _: [&str; 15] = [
         files::FOLDER,
         files::RUNNING_MARKER,
         files::README_TXT,
@@ -597,6 +646,7 @@ fn files_keep_their_signatures() {
         files::TELEMETRY_CSV,
         files::POINTS_CSV,
         files::EVENTS_CSV,
+        files::HEALTH_CSV,
         files::RESULTS_JSON,
         files::AUDIO_FOLDER,
         files::VIBRATION_FOLDER,

@@ -12,7 +12,10 @@
 //! WAV files are nearly all of a pack and do not shrink. The reply says the pack's exact length
 //! before its first byte, so a browser shows the progress and knows a pack cut short. It runs on
 //! the download thread (web.rs), the card claimed for it as for any download: one at a time, and
-//! never while a recording or an experiment holds the card.
+//! never while a recording or an experiment holds the card. **Its memory is PSRAM's**, but for the
+//! chunk the card is read into (web.rs, `crate::placement::in_psram` around [`stream`]): the list
+//! of files, which grows with every experiment packed, never comes from the internal RAM the
+//! Wi-Fi needs.
 
 use std::ffi::CStr;
 use std::fs::{self, File};
@@ -282,7 +285,7 @@ fn readme(ids: &[String]) -> String {
         text.push_str(id);
         text.push('\n');
     }
-    text.push_str(&format!("\nMade by firmware {}.\n", env!("FIRMWARE_VERSION")));
+    text.push_str(&format!("\nMade by firmware {}.\n", crate::FIRMWARE_VERSION));
     text
 }
 
@@ -290,5 +293,5 @@ fn readme(ids: &[String]) -> String {
 /// kind, name, propeller and base.
 fn index(ids: &[String]) -> String {
     let listed: Vec<String> = ids.iter().map(|id| format!("    {{\"id\": \"{id}\", \"config\": \"{id}/config.json\"}}")).collect();
-    format!("{{\n  \"pack\": 1,\n  \"firmware\": \"{}\",\n  \"experiments\": [\n{}\n  ]\n}}\n", env!("FIRMWARE_VERSION"), listed.join(",\n"))
+    format!("{{\n  \"pack\": 1,\n  \"firmware\": \"{}\",\n  \"experiments\": [\n{}\n  ]\n}}\n", crate::FIRMWARE_VERSION, listed.join(",\n"))
 }

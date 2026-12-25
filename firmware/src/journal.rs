@@ -20,6 +20,10 @@
 //!   30 s window and its lead make about 70 KB, which internal RAM cannot spare beside the Wi-Fi;
 //!   protocol.md budgets 256 KB.
 //! - **points.csv and events.csv**: small strings in internal RAM, a few KB between two writes.
+//! - **health.csv**, the board's health once a second (health.rs), about 40 bytes a row: a small
+//!   string in internal RAM too, some 1.2 KB through a 30 s window. It is appended with the rest,
+//!   and begun with its header where the folder has none: an experiment begun on a firmware before
+//!   it, and resumed by Retry by id on this one.
 //! - **index.csv**: written by the save that wrote the files, after them, so that a row is there
 //!   only for a file that is whole.
 //!
@@ -68,11 +72,13 @@ use experiment::json::{self, ExperimentMembers, Json};
 use experiment::members::InUse;
 use experiment::sequence;
 use experiment::supply;
-use experiment::{files, ConfigState, EventsRow, EventsRowKind, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
+use experiment::{files, record, ConfigState, EventsRow, EventsRowKind, HealthRow, IndexRow, Kind, PointsRow, Save, Source, Telemetry};
 
 use crate::channels::{self, Receiver, Sender, TryRecvError};
 use crate::config::{self, Config};
 use crate::drivers::card::{self, Card};
+use crate::drivers::fatfs_scratch;
+use crate::folder_texts;
 use crate::lines;
 use crate::parameters::Parameters;
 use crate::psram::Block;
@@ -112,14 +118,22 @@ pub const GATE_WAITING: u8 = 0;
 pub const GATE_MAKING: u8 = 1;
 pub const GATE_GIVEN_UP: u8 = 2;
 
-/// The CSV files an experiment's folder holds, each begun with its header at Start.
-const CSV_FILES: [&str; 4] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::INDEX_CSV, files::EVENTS_CSV];
+/// The CSV files an experiment's folder holds, each begun with its header at Start, and each cut
+/// back to its last whole line by the boot's recovery.
+const CSV_FILES: [&str; 5] = [files::TELEMETRY_CSV, files::POINTS_CSV, files::INDEX_CSV, files::EVENTS_CSV, files::HEALTH_CSV];
 
 /// **The device's part of an experiment's config.json**, copied at Start: the board's copy of the
 /// device's config.json, as read at boot or at a mount, and as `config set` and `save` last wrote
 /// it; the parameters in use; and `kv_source`. It runs with the values it started with
 /// (protocol.md, "Parameters"), so later changes do not reach it.
-#[derive(Clone)]
+///
+/// **Made once, and shared, never copied again**: the run's journal, Start's job and each
+/// config.json write of the run hold it in an `Arc`, a count of its holders beside one value,
+/// which `Arc::clone` raises without copying anything and the last holder's drop frees. The
+/// board's copy of config.json is a tree of several KB of internal RAM (10 KB on a 64-bit desktop
+/// for the base run kept in the repository: crates/firmware_host's tests/start_memory.rs); copied
+/// whole, it was made twice at Start, and once more for every config.json written, before each
+/// save among them.
 pub struct Device {
     pub config: Config,
     pub parameters: Parameters,
@@ -132,8 +146,14 @@ pub type Refused = (&'static str, String);
 /// **What Start's job is given**: the folder's files, made on the card's thread.
 pub struct Folder {
     pub id: String,
-    pub readme: String,
-    pub device: Device,
+    /// **README.txt's text, as a function of the id and whether the run is a dry run**
+    /// (sequencer.rs, `readme`), called by the job once the folder is made, in PSRAM
+    /// (crate::folder_texts, `readme`), its text written and let go before config.json's is made. Made at Start on the main loop, its 22 KB
+    /// of internal RAM were held until the job's end, through the folder's making and
+    /// config.json's. `fn` is a plain function's type, a pointer to code that captures nothing,
+    /// so the job holds no memory for it.
+    pub readme: fn(&str, bool) -> String,
+    pub device: Arc<Device>,
     pub members: ExperimentMembers,
 }
 
@@ -177,14 +197,16 @@ struct Rows {
 struct Open {
     /// `experiments/<id>`, relative to the card's root.
     folder: String,
-    device: Device,
+    device: Arc<Device>,
     /// The tap's end: every line and command, as events.csv rows (lines.rs).
     tap: Receiver<EventsRow>,
     events: String,
     points: String,
+    /// health.csv's rows waiting, one a second (health.rs).
+    health: String,
     /// Whether the folder is on the card: rows are written only once it is.
     made: bool,
-    /// Whether telemetry rows are still taken: not after the end's last write.
+    /// Whether telemetry rows, and the health's, are still taken: not after the end's last write.
     telemetry: bool,
     last_write_us: i64,
 }
@@ -235,7 +257,7 @@ impl Journal {
     /// **A folder is open from now on**, `experiments/<id>`, not yet on the card: the tap opens, so
     /// that the command that started it and every line after it are its events.csv rows, and
     /// telemetry rows are taken.
-    pub fn open(&mut self, id: &str, device: Device, now_us: i64) {
+    pub fn open(&mut self, id: &str, device: Arc<Device>, now_us: i64) {
         if let Some(rows) = self.filling.as_mut() {
             rows.used = 0;
         }
@@ -250,6 +272,7 @@ impl Journal {
             tap: lines::open_tap(),
             events: String::new(),
             points: String::new(),
+            health: String::new(),
             made: false,
             telemetry: true,
             last_write_us: now_us,
@@ -270,7 +293,8 @@ impl Journal {
         self.open = None;
     }
 
-    /// **No more telemetry rows**: the end's last write has taken them.
+    /// **No more telemetry rows, nor health rows**: the end's last write has taken them, so that
+    /// a row a second cannot keep the run's close writing.
     pub fn stop_telemetry(&mut self) {
         if let Some(open) = self.open.as_mut() {
             open.telemetry = false;
@@ -293,14 +317,14 @@ impl Journal {
         fail(&self.failed, problem);
     }
 
-    /// **Rows wait to be written**: points.csv's, events.csv's or telemetry's.
+    /// **Rows wait to be written**: points.csv's, events.csv's, health.csv's or telemetry's.
     pub fn rows_wait(&self) -> bool {
         let telemetry = match &self.filling {
             Some(rows) => rows.used > 0,
             None => false,
         };
         match &self.open {
-            Some(open) => telemetry || !open.points.is_empty() || !open.events.is_empty(),
+            Some(open) => telemetry || !open.points.is_empty() || !open.events.is_empty() || !open.health.is_empty(),
             None => false,
         }
     }
@@ -351,6 +375,19 @@ impl Journal {
         bytes[rows.used..end - 1].copy_from_slice(row.as_bytes());
         bytes[end - 1] = b'\n';
         rows.used = end;
+    }
+
+    /// **A health.csv row**, once a second while the folder is open and its telemetry rows are
+    /// taken: from Start, before its folder is on the card too, to the end's last write. It waits
+    /// in internal RAM with the other rows, and is written with them, never inside a window.
+    pub fn health(&mut self, row: &HealthRow) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if !open.telemetry {
+            return;
+        }
+        push_line(&mut open.health, &row.csv_row());
     }
 
     /// **A points.csv row**, the sequence's.
@@ -425,9 +462,9 @@ impl Journal {
         }
     }
 
-    /// **The rows waiting, written now**: one job appends telemetry's block, points.csv's rows and
-    /// events.csv's. The telemetry block goes only when the other is home to take its place; else
-    /// its rows wait for the next write. Answers whether a job was sent.
+    /// **The rows waiting, written now**: one job appends telemetry's block, points.csv's rows,
+    /// events.csv's and health.csv's. The telemetry block goes only when the other is home to take
+    /// its place; else its rows wait for the next write. Answers whether a job was sent.
     pub fn write_rows(&mut self, now_us: i64, jobs: Option<&card::Jobs>) -> bool {
         self.take_home();
         self.drain();
@@ -439,6 +476,7 @@ impl Journal {
         }
         let points = core::mem::take(&mut open.points);
         let events = core::mem::take(&mut open.events);
+        let health = core::mem::take(&mut open.health);
         open.last_write_us = now_us;
         let folder = open.folder.clone();
         // The swap: the filling block out, the spare one in its place, when it is home.
@@ -450,7 +488,7 @@ impl Journal {
             }
             _ => None,
         };
-        if telemetry.is_none() && points.is_empty() && events.is_empty() {
+        if telemetry.is_none() && points.is_empty() && events.is_empty() && health.is_empty() {
             return false;
         }
         let (home, coming) = channels::channel::<Rows>();
@@ -458,7 +496,10 @@ impl Journal {
             self.away = Some(coming);
         }
         let failed = self.failed.clone();
-        self.send(jobs, move |card: &mut Card| write_rows(card, &folder, telemetry, &points, &events, &home, &failed))
+        self.send(jobs, move |card: &mut Card| {
+            let rows = Waiting { telemetry, points: &points, events: &events, health: &health };
+            write_rows(card, &folder, rows, &home, &failed)
+        })
     }
 
     /// **config.json written again**, from `members`: atomically, as `<name>.new` then renamed.
@@ -467,7 +508,8 @@ impl Journal {
             return false;
         };
         let path = card::path(&format!("{}/{}", open.folder, files::CONFIG_JSON));
-        let device = open.device.clone();
+        // A second holder of the one copy, for the card's thread: nothing copied.
+        let device = Arc::clone(&open.device);
         let failed = self.failed.clone();
         self.send(jobs, move |card: &mut Card| {
             if !card.mounted() {
@@ -538,8 +580,10 @@ impl Journal {
 
     /// **The report, the run's last file** (protocol.md, "The report"; crate::report): results.json
     /// written on the card's thread, the run's summary and every dwell, dated `made`, then `event
-    /// kind=report` said there, with the words of what came of it and the least of its stack the
-    /// card's thread has had free ([`stack_kept_bytes`]). Sent through
+    /// kind=report` said there, with the words of what came of it, the least of its stack the
+    /// card's thread has had free ([`stack_kept_bytes`]) and the heap as it began ([`memory_now`]);
+    /// a report refused `busy`, its buffers no longer to be had, says `report id=<id>` writes it
+    /// later, as the run's end says a shortage it saw first (sequencer.rs). Sent through
     /// [`Journal::send`], counted, so that [`Journal::card_idle`] waits for it: the folder stays
     /// open meanwhile, and the event, said into the tap's channel, becomes events.csv's last row
     /// (sequencer.rs, `Run::close`). Never said through `to_waiting`: a slow browser must not hold
@@ -548,19 +592,21 @@ impl Journal {
     pub fn report(&mut self, id: &str, made: Option<String>, jobs: Option<&card::Jobs>) -> bool {
         let id = id.to_string();
         self.send(jobs, move |card: &mut Card| {
+            // The heap the report begins with, for its event (bringup.md, "The first baseline").
+            let memory = memory_now();
             let words = match card.mounted() {
                 false => report::not_written_text(&id, &ReportRefused { code: "no_card", text: "no card mounted".to_string() }),
                 true => {
                     let started = Instant::now();
-                    match report::write(&id, made, env!("FIRMWARE_VERSION")) {
+                    match report::write(&id, made, crate::FIRMWARE_VERSION) {
                         Ok(written) => report::written_text(&id, &written, started.elapsed().as_millis()),
-                        Err(refused) => report::not_written_text(&id, &refused),
+                        Err(refused) => report::not_written_at_the_end_text(&id, &refused),
                     }
                 }
             };
             // The least the card's thread has had free of its stack, the report's deepest path
             // now among what it has run (bringup.md, "The first baseline").
-            let text = report::with_stack_kept(&words, stack_kept_bytes());
+            let text = report::with_memory(&report::with_stack_kept(&words, stack_kept_bytes()), memory);
             lines::say!("event time_us={} kind=report text={text}", lines::now_us());
         })
     }
@@ -618,13 +664,26 @@ impl Journal {
     }
 }
 
-/// **The internal RAM free now**, in bytes, as wifi.rs's start event reads it: what a report may
-/// take (crate::report, `LEAST_FREE_HEAP_BYTES`), as the report allocates internal RAM alone, which
-/// the Wi-Fi's buffers, lwIP's and the server's come from too. Asked on the main loop, before the
-/// report's job is sent: at a run's end (sequencer.rs) and for `report` (console.rs).
-pub fn internal_free_bytes() -> usize {
-    // SAFETY: a plain query of ESP-IDF's heap.
-    unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) }
+/// **The heap now**, in bytes, as a report would begin (crate::report, `Memory`): the internal RAM
+/// free, as wifi.rs's start event reads it, the LP RAM and the TCM in it; of it, the RAM the DMA
+/// reaches, the L2 memory alone, which the report's buffers, the SD driver's and esp_hosted's come
+/// from; and the largest free piece of that, as the report's buffers each need one
+/// (`BUFFER_PIECE_BYTES`) and free RAM may lie in pieces between blocks still in use. Asked on the
+/// main loop, before the report's job is sent -- at a run's end (sequencer.rs) and for `report`
+/// (console.rs) -- on the card's thread as the job begins, for its event, and by wifi.rs's start
+/// event.
+pub fn memory_now() -> report::Memory {
+    // `MALLOC_CAP_DMA` with `MALLOC_CAP_INTERNAL`: what the report's `placement::DmaBlock`s ask
+    // for, which the P4's L2 memory alone answers.
+    let dma = sys::MALLOC_CAP_DMA | sys::MALLOC_CAP_INTERNAL;
+    // SAFETY: three plain queries of ESP-IDF's heap.
+    unsafe {
+        report::Memory {
+            free_bytes: sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
+            dma_free_bytes: sys::heap_caps_get_free_size(dma),
+            dma_largest_bytes: sys::heap_caps_get_largest_free_block(dma),
+        }
+    }
 }
 
 /// **The least of its stack the calling thread has had free since it started**, in bytes:
@@ -644,10 +703,16 @@ fn push_line(text: &mut String, row: &str) {
 }
 
 /// **A write of the experiment's failed**: said as `warning card`, and kept for the sequence, which
-/// ends the run after its window (protocol.md, `warning card`).
+/// ends the run after its window (protocol.md, `warning card`). When a transfer to the card failed
+/// in the job, its words follow the problem's: the command, its buffer's address and the memory
+/// it lay in, and ESP-IDF's error (drivers/card.rs, `take_failed_transfer`), the facts that name a
+/// buffer the card could not be given.
 fn fail(failed: &AtomicBool, problem: &str) {
     failed.store(true, Ordering::Release);
-    lines::warning("card", problem);
+    match card::take_failed_transfer() {
+        Some(transfer) => lines::warning("card", &format!("{problem}; {transfer}")),
+        None => lines::warning("card", problem),
+    }
 }
 
 /// **A write that took over 500 ms**: `warning card_slow`.
@@ -676,17 +741,21 @@ fn write_whole(path: &str, bytes: &[u8]) -> io::Result<()> {
 
 // --- on the card's thread ---------------------------------------------------------------------
 
-/// **The rows written**: telemetry's block, points.csv's rows, events.csv's, each appended; the
-/// block sent home, written or not.
-fn write_rows(
-    card: &mut Card,
-    folder: &str,
+/// **The rows one write takes to the card**: telemetry's block, if it goes, and the other files'
+/// rows, each an empty string when none wait. A struct with a lifetime, `'a`, as it borrows the
+/// strings of the job that owns them: it cannot outlive them.
+struct Waiting<'a> {
     telemetry: Option<Rows>,
-    points: &str,
-    events: &str,
-    home: &Sender<Rows>,
-    failed: &AtomicBool,
-) {
+    points: &'a str,
+    events: &'a str,
+    health: &'a str,
+}
+
+/// **The rows written**: telemetry's block, points.csv's rows, events.csv's and health.csv's, each
+/// appended, health.csv begun with its header where the folder has none; the block sent home,
+/// written or not.
+fn write_rows(card: &mut Card, folder: &str, rows: Waiting<'_>, home: &Sender<Rows>, failed: &AtomicBool) {
+    let Waiting { telemetry, points, events, health } = rows;
     if !card.mounted() {
         fail(failed, &format!("{folder}: rows not written: no card mounted"));
     }
@@ -708,6 +777,13 @@ fn write_rows(
             Err(error) => fail(failed, &format!("{path}: rows not written: {error}")),
         }
     }
+    if !health.is_empty() && card.mounted() {
+        let path = card::path(&format!("{folder}/{}", files::HEALTH_CSV));
+        match append_or_begin(&path, &HealthRow::csv_header(), health) {
+            Ok(()) => {}
+            Err(error) => fail(failed, &format!("{path}: rows not written: {error}")),
+        }
+    }
     if let Some(rows) = telemetry {
         // The main loop may be gone, which drops the block with the message: nothing to do then.
         let _ = home.send(rows);
@@ -715,29 +791,14 @@ fn write_rows(
 }
 
 /// **An experiment's config.json**: the device's keys with the values it ran with, then its own
-/// members after them, each put in with `upsert`, so that a member of the device's file under one
-/// of their names is replaced in its place, never doubled (the crate's `experiment_members`).
+/// members after them, made in PSRAM (crate::folder_texts, `config_json`, which says why, and
+/// which crates/firmware_host counts on the desktop). Run on the card's thread alone: at Start,
+/// before each save and at the run's end.
 fn config_text(device: &Device, members: &ExperimentMembers) -> String {
-    let base = device.config.experiment_base(&device.parameters, &device.kv_source);
-    let mut top = match json::parse(&base) {
-        Ok(Json::Object(top)) => top,
-        // The device's text is the firmware's own writing: never anything else. Should it be,
-        // the experiment's members stand alone.
-        _ => Vec::new(),
-    };
-    // Each member after the one before it: the first after the device's last.
-    let mut previous: Option<String> = match top.last() {
-        Some((key, _)) => Some(key.clone()),
-        None => None,
-    };
-    for (key, value) in json::experiment_members(members) {
-        json::upsert(&mut top, &key, value, previous.as_deref());
-        previous = Some(key);
-    }
-    json::render(&top)
+    folder_texts::config_json(&device.config, &device.parameters, &device.kv_source, members)
 }
 
-/// **Start's job**: the marker first, then the folder, README.txt, config.json and the four CSV
+/// **Start's job**: the marker first, then the folder, README.txt, config.json and the five CSV
 /// files with their headers, in that order, so that a reset at any moment leaves a marker the boot
 /// finds before anything it would have to recover.
 ///
@@ -777,7 +838,9 @@ fn make_folder(card: &mut Card, folder: &Folder) -> Result<(), Refused> {
             ),
         ));
     }
-    if let Err(error) = fs::create_dir_all(card::path(files::FOLDER)) {
+    // Each folder made with FatFs's 32 KB for its cluster in PSRAM, never internal RAM
+    // (drivers/fatfs_scratch.rs): experiments/ only on a card that has none yet.
+    if let Err(error) = fatfs_scratch::create_dir_all(card::path(files::FOLDER)) {
         return Err(("card_error", format!("{}/ not made: {error}", files::FOLDER)));
     }
     if let Err(error) = write_whole(&marker, format!("{}\n", folder.id).as_bytes()) {
@@ -797,24 +860,39 @@ fn make_folder(card: &mut Card, folder: &Folder) -> Result<(), Refused> {
 /// **The folder's files**, after the marker: the folder, README.txt and config.json written
 /// atomically, then each CSV file with its header row.
 fn make_files(path: &str, folder: &Folder) -> Result<(), String> {
-    if let Err(error) = fs::create_dir(path) {
+    // The one folder every Start makes, its new cluster cleared from PSRAM
+    // (drivers/fatfs_scratch.rs).
+    if let Err(error) = fatfs_scratch::create_dir(path) {
         return Err(format!("{} not made: {error}", files::folder(&folder.id)));
     }
-    let readme = format!("{path}/{}", files::README_TXT);
-    if let Err(error) = config::write_atomically(&readme, &folder.readme) {
-        return Err(format!("{}: not written: {error}", files::README_TXT));
+    // README.txt made now, after the folder, in PSRAM (crate::folder_texts, `readme`): some 14 KB
+    // of text, grown a push at a time to 22 KB of room and 36 KB at its peak, only ever written
+    // to the card. Written, then let go at the block's end, before config.json's text is made.
+    {
+        let readme = format!("{path}/{}", files::README_TXT);
+        let text = folder_texts::readme(folder.readme, &folder.id, folder.members.setup.dry_run);
+        if let Err(error) = config::write_atomically(&readme, &text) {
+            return Err(format!("{}: not written: {error}", files::README_TXT));
+        }
     }
     let config_json = format!("{path}/{}", files::CONFIG_JSON);
     if let Err(error) = config::write_atomically(&config_json, &config_text(&folder.device, &folder.members)) {
         return Err(format!("{}: not written: {error}", files::CONFIG_JSON));
     }
     for name in CSV_FILES {
-        let header = csv_header(name);
-        if let Err(error) = write_whole(&format!("{path}/{name}"), format!("{header}\n").as_bytes()) {
+        if let Err(error) = write_whole(&format!("{path}/{name}"), header_line(name).as_bytes()) {
             return Err(format!("{name}: not written: {error}"));
         }
     }
     Ok(())
+}
+
+/// **A CSV file's header row with its line end**, in one block of its exact length (the crate's
+/// `record::header_line`, which crates/firmware_host counts at Start): `format!` would grow its
+/// copy to twice the header's length as the line end goes on, some 2 KB of internal RAM for
+/// points.csv's 47 columns at its peak.
+fn header_line(name: &str) -> String {
+    record::header_line(&csv_header(name))
 }
 
 /// A CSV file's header row, from the crate's column tables.
@@ -823,6 +901,7 @@ fn csv_header(name: &str) -> String {
         files::TELEMETRY_CSV => Telemetry::csv_header(),
         files::POINTS_CSV => PointsRow::csv_header(),
         files::INDEX_CSV => IndexRow::csv_header(),
+        files::HEALTH_CSV => HealthRow::csv_header(),
         _ => EventsRow::csv_header(),
     }
 }
@@ -895,18 +974,28 @@ fn save_files(card: &mut Card, folder: &str, save: &Save, recordings: Recordings
 /// **One recording's file**: `<path>.new` made in the recording's folder, written in one write
 /// from its PSRAM buffer, synced and closed; then renamed to `<path>`, a file of that name removed
 /// first, as FatFs renames onto no name that exists.
+///
+/// **FatFs's own blocks in PSRAM throughout** (drivers/fatfs_scratch.rs, `writing`): `audio/` and
+/// `vibration/`, made at a run's first save, each have their new cluster cleared from a 32 KB
+/// buffer of FatFs's, and so does a folder that a new name fills, which a run's many saves may
+/// do; every path's long name takes 512 bytes. All of it only ever written to the card, never
+/// read into. The closure returns the `io::Result`, so that `?` inside it ends the closure, and
+/// `writing` hands its answer back as it is.
 fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = Path::new(path).parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let new_path = format!("{path}{}", files::NEW_SUFFIX);
-    write_whole(&new_path, bytes)?;
-    match fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    fs::rename(&new_path, path)
+    fatfs_scratch::writing(|| {
+        // Nothing made at the saves after the first: the folder is there.
+        if let Some(parent) = Path::new(path).parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let new_path = format!("{path}{}", files::NEW_SUFFIX);
+        write_whole(&new_path, bytes)?;
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        fs::rename(&new_path, path)
+    })
 }
 
 // --- Retry by id, and a note after the end ----------------------------------------------------
@@ -915,8 +1004,8 @@ fn write_renamed(path: &str, bytes: &[u8]) -> io::Result<()> {
 /// checked -- an experiment of this id, `interrupted`, its inspection confirmed where one of its
 /// stops needs it (protocol.md, "After a stop or a reset": "even after a restart"), the supply
 /// within 10 % of the voltage it ran at (`supply_now_mv`, the one it held steadily when the
-/// command came), the buses, offsets and axes it ran with those the board records with
-/// (`in_use`), no other experiment's marker on the card -- then the running marker written, as
+/// command came), the buses, offsets, axes and room sensors' temperature offsets it ran with
+/// those the board records with (`in_use`), no other experiment's marker on the card -- then the running marker written, as
 /// Start writes it first, so that a reset from now on finds it again.
 fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Option<f32>, in_use: &InUse) -> Result<Resumed, Refused> {
     if !card.mounted() {
@@ -995,14 +1084,16 @@ fn resume_folder(card: &mut Card, id: &str, inspected: bool, supply_now_mv: Opti
         Ok(device) => device,
         Err(why) => return Err(("refused", format!("{relative}/{}: {why}", files::CONFIG_JSON))),
     };
-    // **The buses, offsets and axes it ran with, those the board records with now** (the crate's
-    // `members::resume_refusal`): read from its own config.json by the board's rule, fallbacks and
-    // all (crate::config, `Config::taken`), as its copy records the values used. Resumed with
-    // others, its later recordings would come from other sockets or in other axes than its earlier
-    // ones and than its config.json says, and the board's own levels, the status line's and
-    // `listen`'s, would take other offsets off than its points.csv, which keeps the experiment's
-    // own; refused, it stays interrupted until the device's config.json is set back, or a new
-    // experiment is begun.
+    // **The buses, offsets, axes and room sensors' temperature offsets it ran with, those the
+    // board records with now** (the crate's `members::resume_refusal`): read from its own
+    // config.json by the board's rule, fallbacks and all (crate::config, `Config::taken`), as its
+    // copy records the values used -- a folder from a firmware before the BMP280's and the AHT20's
+    // offsets has neither, read as 0, as none was added then. Resumed with others, its later
+    // recordings would come from other sockets or in other axes than its earlier ones and than its
+    // config.json says, the board's own levels, the status line's and `listen`'s, would take other
+    // offsets off than its points.csv, which keeps the experiment's own, and its later rows' room,
+    // and each part's reading made the room's, would be a part's plus another offset; refused, it
+    // stays interrupted until the device's config.json is set back, or a new experiment is begun.
     if let Some(why) = experiment::members::resume_refusal(&device.taken().in_use(), in_use) {
         return Err(("refused", format!("{id}: {why}")));
     }
@@ -1126,7 +1217,7 @@ pub fn recover(card: &mut Card, boot: &(i64, String)) -> Option<Recovered> {
         push_line(&mut rows, &row.csv_row());
     }
     let events_path = format!("{path}/{}", files::EVENTS_CSV);
-    if let Err(error) = append_or_begin(&events_path, &rows) {
+    if let Err(error) = append_or_begin(&events_path, &EventsRow::csv_header(), &rows) {
         done.push(format!("{} not appended: {error}", files::EVENTS_CSV));
     }
     let _ = fs::remove_file(&recovering);
@@ -1255,11 +1346,14 @@ fn remove_new_files(directory: &str) -> u32 {
     removed
 }
 
-/// **Rows appended to events.csv**, its header first when the reset came before it was written.
-fn append_or_begin(path: &str, rows: &str) -> io::Result<()> {
+/// **Rows appended to a CSV file, `header` first when the file is empty or not there**: events.csv
+/// when the reset came before its header was written, health.csv in a folder begun on a firmware
+/// before it. Synced, closed when the function ends.
+fn append_or_begin(path: &str, header: &str, rows: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     if file.metadata()?.len() == 0 {
-        file.write_all(format!("{}\n", EventsRow::csv_header()).as_bytes())?;
+        // The header and its line end in one block of their length, as Start writes them.
+        file.write_all(record::header_line(header).as_bytes())?;
     }
     file.write_all(rows.as_bytes())?;
     file.sync_all()

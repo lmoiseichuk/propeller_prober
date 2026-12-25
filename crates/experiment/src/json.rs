@@ -24,14 +24,15 @@
 //!
 //! **An experiment's config.json** holds the device's keys with the values it ran with, then the
 //! members protocol.md's table adds -- `kind`, `id`, `name`, `state`, `firmware`, `description`,
-//! `room_temperature_c`, `started`, `finished`, `clock`, `supply`, `propeller`, `sweep`, `base`,
-//! `stops`, the sensors found at Start, and `room_noise`, the room's noise for information -- the
-//! last `listen` answered before Start, each silence's levels and their floor -- which Retry by id
-//! reads back whole, the silence after being compared with the silence -- and four proposed
-//! beside them: `dry_run` (`"yes"` or `"no"`), which marks a rehearsal in which the motor never
-//! turned; `resumptions`, each Retry by id's boot and its clock ([`Resumption`]); `progress`,
-//! which Retry by id reads back; and `microphones`, the positions recorded, less any that read
-//! only zeros through the silence.
+//! `room_temperature_c` and the part it came from, `room_temperature_from`, `started`, `finished`,
+//! `clock`, `supply`, `propeller`, `sweep`, `vibration`, the experiment's own watch on vibration
+//! and its ceiling, `base`, `stops`, the sensors found at Start, and `room_noise`, the room's
+//! noise for information -- the last `listen` answered before Start, each silence's levels and
+//! their floor -- which Retry by id reads back whole, the silence after being compared with the
+//! silence -- and four proposed beside them: `dry_run` (`"yes"` or `"no"`), which marks a
+//! rehearsal in which the motor never turned; `resumptions`, each Retry by id's boot and its clock
+//! ([`Resumption`]); `progress`, which Retry by id reads back; and `microphones`, the positions
+//! recorded, less any that read only zeros through the silence.
 //! [`experiment_members`] writes them; [`read_experiment`] reads them back, for Retry by id,
 //! `copy_points` and `experiment list`.
 //!
@@ -39,7 +40,7 @@
 //! "kind": "propeller", "direction": "normal", "id": "2026-12-06_1510_p08a", "name": "p08a",
 //! "state": "running",
 //! "dry_run": "no", "firmware": "...", "description": "", "room_temperature_c": 21.5,
-//! "started": "2026-12-06T15:10:00+01:00", "finished": null,
+//! "room_temperature_from": "SHT45", "started": "2026-12-06T15:10:00+01:00", "finished": null,
 //! "clock": {"set_time_us": ..., "unix_ms": ..., "utc_offset_min": 60, "by": "browser1"},
 //! "resumptions": [{"time_us": 5000, "sweep": 2, "attempt": 2, "stops": 1, "clock": {...}}],
 //! "supply": {"voltage_mv": 8986, "setting_v": 9, "start_mv": 8986, "end_mv": null},
@@ -47,8 +48,10 @@
 //!               "material": "PLA", "layer_strength_mpa": null, "density_g_cm3": null,
 //!               "weighed_mass_g": 3.021, "strength_limit_rpm": 14853.07},
 //! "sweep": {"start_rpm": 3000, "top_rpm": 14000, "step_up_rpm": 1000, "step_down_rpm": 1000,
-//!           "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 1, "speed_cap_rpm": 14420,
-//!           "points_from": null},
+//!           "down_offset_rpm": 500, "dwell_s": 10, "sweeps": 1, "top_turn_zero": "yes",
+//!           "speed_cap_rpm": 14420, "points_from": null},
+//! "vibration": {"watch_vibration_percent": 100, "watch_vibration_floor_g": 1,
+//!               "vibration_limit_g": 11},
 //! "base": null,
 //! "progress": {"silence_kept": "yes", "silence_after_kept": "no", "sweeps_done": 0, "sweep": 1,
 //!              "attempt": 1, "recordings": 1},
@@ -73,10 +76,10 @@
 // its name, which `std::io::Write` would clash with in a file that used both.
 use std::fmt::Write as _;
 
-use crate::draft::{DWELL_S, SWEEPS};
+use crate::draft::{DWELL_S, SWEEPS, VIBRATION_FLOOR_G, VIBRATION_LIMIT_G, VIBRATION_PERCENT};
 use crate::types::{
     Clock, ConfigState, Direction, Kind, Leg, Listened, PointNumbers, Position, Progress,
-    Propeller, RoomNoiseRecord, Setup, Stop, StopReason, StopRecord, WaitReason,
+    Propeller, RoomNoiseRecord, Setup, Stop, StopReason, StopRecord, VibrationLimits, WaitReason,
 };
 
 /// The most values a file may hold, a bound on what a parse allocates whatever the bytes are.
@@ -979,7 +982,10 @@ pub struct Supply {
 
 /// **The sensors found at Start**, each empty without one: the SDP810 by its product id,
 /// `SDP810-500Pa`, and the counts per pascal it streams, 60; the vibration sensor's WHO_AM_I and
-/// REVISION_ID, raw, and its counts per g, 2,048; the room's, `BMP280` and `SHT45`.
+/// REVISION_ID, raw, and its counts per g, 2,048; the room's, `BMP280` and `SHT45`; and **the part
+/// the room's temperature at Start came from**, `SHT45` or, while the SHT45 did not answer,
+/// `BMP280` (the crate's air.rs, `RoomSensor::name`), `None` with neither -- the member
+/// `room_temperature_from`, which says [`TYPED`] where the setup's typed temperature stood in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sensors {
     pub wake_sensor: Option<String>,
@@ -987,7 +993,12 @@ pub struct Sensors {
     pub vibration_sensor: Option<String>,
     pub vibration_scale: Option<u32>,
     pub room_sensors: Vec<String>,
+    pub room_temperature_from: Option<String>,
 }
+
+/// **`room_temperature_from` for a temperature typed at setup**, which stands in only while
+/// neither the SHT45 nor the BMP280 gave one at Start.
+pub const TYPED: &str = "typed";
 
 /// **A resumption after a reset**: one of config.json's `resumptions`, one for each Retry by id,
 /// proposed beside protocol.md's `clock`, which dates one boot only. Retry by id continues the
@@ -1033,7 +1044,8 @@ pub struct ExperimentMembers {
     pub setup: Setup,
     pub state: ConfigState,
     pub firmware: String,
-    /// Measured at Start; typed only without an SHT45.
+    /// Measured at Start, the SHT45's or else the BMP280's, each made the room's with its offset;
+    /// typed only without either (`sensors.room_temperature_from` names which).
     pub room_temperature_c: Option<f32>,
     /// The wall times of its start and end, in ISO 8601.
     pub started: String,
@@ -1202,14 +1214,24 @@ fn room_noise(record: &RoomNoiseRecord) -> Json {
 /// The firmware sets each into the device's tree with [`upsert`], so that a member a person put
 /// in the device's file under one of these names is replaced, never doubled. The room's
 /// temperature is the measured one, or the one typed at setup when none was measured, as
-/// protocol.md's table has it: one member.
+/// protocol.md's table has it: one member, and beside it the part it came from,
+/// `room_temperature_from`: the sensor's name as Start found it, [`TYPED`] for a typed one, `null`
+/// with neither.
 pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
     let setup = &members.setup;
     let propeller = &setup.propeller;
     let points = &setup.points;
-    let room_temperature_c = match members.room_temperature_c {
-        Some(measured) => Some(measured),
-        None => setup.room_temperature_c,
+    // A measured temperature names its part as Start found it; a typed one is said typed. Read back
+    // for Retry by id, a typed one is the file's one member and its part the word read back, so
+    // the two are written again as they were. `found_from`, a short name for the part Start found,
+    // keeps each arm on one line.
+    let found_from = &members.sensors.room_temperature_from;
+    let (room_temperature_c, room_from) = match members.room_temperature_c {
+        Some(measured) => (Some(measured), found_from.clone()),
+        None => match setup.room_temperature_c {
+            Some(typed) => (Some(typed), Some(TYPED.to_string())),
+            None => (None, None),
+        },
     };
     let mut resumptions = Vec::new();
     for resumption in &members.resumptions {
@@ -1243,6 +1265,7 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
         entry("firmware", text(&members.firmware)),
         entry("description", text(&setup.description)),
         entry("room_temperature_c", decimal(room_temperature_c)),
+        entry("room_temperature_from", optional_text(&room_from)),
         entry("started", text(&members.started)),
         entry("finished", optional_text(&members.finished)),
         entry("clock", clock(&members.clock)),
@@ -1280,8 +1303,25 @@ pub fn experiment_members(members: &ExperimentMembers) -> Vec<(String, Json)> {
                 entry("down_offset_rpm", decimal(points.down_offset_rpm)),
                 entry("dwell_s", integer(setup.dwell_s)),
                 entry("sweeps", integer(setup.sweeps)),
+                entry("top_turn_zero", yes_or_no(setup.top_turn_zero)),
                 entry("speed_cap_rpm", decimal(Some(members.speed_cap_rpm))),
                 entry("points_from", optional_text(&setup.points_from)),
+            ]),
+        ),
+        // The experiment's own, the draft's: the device's keys hold the kept parameters of the
+        // same names, which a new draft starts from, as `parameters.dwell_s` beside `sweep.dwell_s`.
+        entry(
+            "vibration",
+            object(vec![
+                entry(
+                    "watch_vibration_percent",
+                    decimal(Some(setup.vibration.watch_percent)),
+                ),
+                entry(
+                    "watch_vibration_floor_g",
+                    decimal(Some(setup.vibration.watch_floor_g)),
+                ),
+                entry("vibration_limit_g", decimal(Some(setup.vibration.limit_g))),
             ]),
         ),
         entry("base", optional_text(&setup.base)),
@@ -1526,17 +1566,37 @@ fn read_in_range(
     }
 }
 
+/// **A number that must lie in a range**, as the draft's vibration fields are (draft.rs).
+fn read_f32_in_range(
+    members: &[(String, Json)],
+    place: &str,
+    key: &str,
+    range: std::ops::RangeInclusive<f32>,
+) -> Result<f32, String> {
+    let value = read_f32(members, place, key)?;
+    match range.contains(&value) {
+        true => Ok(value),
+        false => Err(format!(
+            "config.json's {} is {value}, not {} to {}",
+            path(place, key),
+            range.start(),
+            range.end()
+        )),
+    }
+}
+
 /// **An experiment's members read back** from its config.json's top-level object; why not, as a
 /// sentence naming the member.
 ///
-/// Every member [`experiment_members`] writes must be there with its type, but three a file
+/// Every member [`experiment_members`] writes must be there with its type, but those a file
 /// written before them lacks; the device's keys and any member another tool added are passed
 /// over. Each read answers a `Result`, and `?` after it hands an `Err` straight back to the
 /// caller, so the first member that is wrong is the one the sentence names.
 pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, String> {
     let kind = read_word(top, "", "kind", Kind::from_word, "propeller or baseline")?;
     // **The members that may be missing**, each read as a file written before it was: `direction`
-    // here, `progress.silence_after_kept` and `room_noise` below. One there must hold what
+    // here, `supply.voltage_mv`, `sweep.top_turn_zero`, `vibration`, `progress.silence_after_kept`
+    // and `room_noise` below. One there must hold what
     // `experiment_members` writes. A file written before the spin direction was a setting turned
     // the ESC's own way, so it reads as `normal`.
     let direction = match member(top, "direction") {
@@ -1625,8 +1685,47 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
     };
     let dwell_s = read_in_range(sweep_members, place, "dwell_s", DWELL_S)?;
     let sweeps = read_in_range(sweep_members, place, "sweeps", SWEEPS)?;
+    // A file written before the zero at the turn was a choice zeroed at every turn, so it reads
+    // as yes; one there must be yes or no.
+    let top_turn_zero = match member(sweep_members, "top_turn_zero") {
+        None => true,
+        Some(_) => read_yes_or_no(sweep_members, place, "top_turn_zero")?,
+    };
     let speed_cap_rpm = read_f32(sweep_members, place, "speed_cap_rpm")?;
     let points_from = read_optional_text(sweep_members, place, "points_from")?;
+    // A file written before the vibration's watch and ceiling ran with neither: it reads as both
+    // off, so that Retry by id runs it as it ran; one there must hold the draft's ranges.
+    let vibration = match member(top, "vibration") {
+        None => VibrationLimits {
+            watch_percent: 0.0,
+            watch_floor_g: VibrationLimits::default().watch_floor_g,
+            limit_g: 0.0,
+        },
+        Some(_) => {
+            let vibration_members = read_object(top, "", "vibration")?;
+            let place = "vibration";
+            VibrationLimits {
+                watch_percent: read_f32_in_range(
+                    vibration_members,
+                    place,
+                    "watch_vibration_percent",
+                    VIBRATION_PERCENT,
+                )?,
+                watch_floor_g: read_f32_in_range(
+                    vibration_members,
+                    place,
+                    "watch_vibration_floor_g",
+                    VIBRATION_FLOOR_G,
+                )?,
+                limit_g: read_f32_in_range(
+                    vibration_members,
+                    place,
+                    "vibration_limit_g",
+                    VIBRATION_LIMIT_G,
+                )?,
+            }
+        }
+    };
     let base = read_optional_text(top, "", "base")?;
 
     let progress_members = read_object(top, "", "progress")?;
@@ -1661,12 +1760,18 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
             }
         }
     }
+    // A file from a firmware before the BMP280 could stand in for the SHT45 names no part: none.
+    let room_temperature_from = match member(top, "room_temperature_from") {
+        None => None,
+        Some(_) => read_optional_text(top, "", "room_temperature_from")?,
+    };
     let sensors = Sensors {
         wake_sensor: read_optional_text(top, "", "wake_sensor")?,
         wake_scale: read_optional_number(top, "", "wake_scale", WHOLE)?,
         vibration_sensor: read_optional_text(top, "", "vibration_sensor")?,
         vibration_scale: read_optional_number(top, "", "vibration_scale", WHOLE)?,
         room_sensors,
+        room_temperature_from,
     };
 
     let mut microphones = Vec::new();
@@ -1705,9 +1810,11 @@ pub fn read_experiment(top: &[(String, Json)]) -> Result<ExperimentMembers, Stri
             points,
             dwell_s,
             sweeps,
+            top_turn_zero,
             base,
             points_from,
             dry_run,
+            vibration,
         },
         state,
         firmware,

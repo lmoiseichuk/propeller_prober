@@ -4,6 +4,49 @@ Probes small propellers for static thrust, electrical power and sound by frequen
 of speeds held in turn, up and then down. It is built for iterations of 3D-printed propellers 50 to
 100 mm across, to tell whether the next print is better than the last.
 
+## From the command line
+
+The stand's first experiments were run this way, from a Linux computer on the board's USB, `<port>`
+being the board's `/dev/serial/by-id/` path ([the tools](#the-firmware-and-the-tools)) and
+`<folder>` a folder of yours outside the repository; the analyzer runs on any computer
+([below](#the-analyzer-on-any-computer)). The stand is made ready first, as [Using it](#using-it)'s
+steps 1 to 3 say, with [the safety rules](doc/readme.md#safety): the cage closed, nothing on the
+shaft for the base, and the propeller mounted, the charger out, before its own run. [The
+operator's guide](doc/operator.md) gives the student's way, and
+[protocol.md](doc/protocol.md#commands) every command and field.
+
+```
+tools/flash.sh <port>                       # only for new firmware: build, then write the bootloader, the table and the app
+tools/console.py <port>                     # the console, typed: help, probe, experiment list ...; Ctrl-C stops the motor
+mkdir -p <folder>                           # for the logs, then the experiments fetched
+tools/console.py --seconds 540 --log <folder>/base.log <port> "sleep 15" "show telemetry=off status=on" \
+    "experiment new kind=baseline" \
+    "experiment set name=base start_rpm=2200 top_rpm=20000 step_up_rpm=1500 step_down_rpm=1500 down_offset_rpm=750" \
+    "experiment check" "experiment start"   # the base, the motor alone: 25 points in about 8 minutes, a status line every 0.5 s
+uv run --locked --python 3.13 tools/propeller_check.py propellers/standard_3fins_100mm.stl   # before printing: what to change (here the bore, so exit 1) and the fields to type at setup
+tools/console.py --seconds 420 --log <folder>/std3f100.log <port> "sleep 15" "show telemetry=off status=on" \
+    "experiment new kind=propeller" "experiment set name=std3f100 base=<base id> copy_points=yes" \
+    "experiment set top_rpm=14200 propeller=standard_3fins_100mm diameter_mm=102.9 blades=3 material=PLA vibration_limit_g=0 watch_vibration_percent=0" \
+    "experiment check" "experiment start"   # a propeller on its base's points, the top below its strength limit, the vibration's ceiling and watch off: its resonance passes both (doc/operator.md); <base id> from base.log's `ok experiment start id=`
+tools/fetch.py <port> --list                # the card's experiments, a row each, their ids; the report column says whether results.json is there
+tools/console.py <port> "sleep 15" "report id=<id>" "report id=<base id>"   # results.json, where the run's end could not write it
+tools/fetch.py <port> <id> <folder>         # its folder into <folder>/<id>/; run again, it fetches only what is not yet whole
+tools/fetch.py <port> <base id> <folder>    # and its base's, which the analysis reads beside it
+uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<base id> --open   # against its base, among the inputs: <id>_and_1_more_analysis/
+uv run --locked --python 3.13 tools/analyze.py <folder>/<id> <folder>/<other id> <folder>/<base id> --base <base id> --out compare_analysis --open   # two or more, each fetched as above, every one against one base: who is who, their charts and tables against it
+uv run --locked --python 3.13 tools/analyze.py <folder>/<other id> <folder>/<id> --base <id> --out other_against_id_analysis   # <other id> against <id>: <id> as the base, at equal speed and at equal thrust
+uv run --locked --python 3.13 tools/analyze.py propellers/standard_3fins_100mm_data propellers/base_data --base 2026-12-22_2038_base080 --out std3f100_analysis --open   # the worked example, from the repository's own data, against the base kept there
+xdg-open propellers/standard_3fins_100mm_report/report.html   # its report as committed; report.md is the same in Markdown
+```
+
+Each attach restarts the board, which forgets a draft: an experiment is set up, checked and started
+in one command, after `sleep 15` for the boot's card and weighing; a refusal in the check refuses
+the start too, and Ctrl-C then leaves without waiting. `--seconds` holds the console through the
+run, well past the check's `minutes=`: the console sends `stop` as it leaves, which would halt a run
+still going ([after a stop](doc/protocol.md#after-a-stop-or-a-reset)), and once the run's last
+line, `event ... kind=report`, has come, Ctrl-C leaves at once. The Run page follows the run in a
+browser on the stand's Wi-Fi.
+
 ## How it works
 
 The motor stands on the free end of a single bar load cell, axis vertical, with the propeller on top
@@ -38,7 +81,11 @@ analyzer compares the experiment with its base, any saved experiment
   times a second over I2C at 384 kHz, on a bus it shares with the SDP810.
 - **The room's air:** the BMP280 of an AHT20 and BMP280 module under the screen, and an SHT45 in a
   slot of its own beside the electronics, for the air's density; the module's AHT20, in the
-  electronics' warm air there, is only probed.
+  electronics' warm air there, is read when `probe` or `sensor` asks and every 2 s in a run, never
+  for the room. Each part has a temperature offset of its own in config.json, found against one
+  reference thermometer; the room's temperature is the SHT45's plus its offset, or while the SHT45
+  does not answer the BMP280's plus its own, and each part's own reading and its reading made the
+  room's go into points.csv beside the room's.
 - **Board:** an ESP32-P4 board with a Wi-Fi co-processor and a microSD slot, here a DFRobot
   FireBeetle 2 ESP32-P4 on its IO board, with firmware in Rust on ESP-IDF.
 - **Screen:** a 2.8-inch ILI9341 display, 320 by 240 pixels, on a printed stand over the perfboard.
@@ -47,8 +94,9 @@ analyzer compares the experiment with its base, any saved experiment
   delivers; a Mini360 step-down converter and a diode feed the board.
 - **Storage:** a 64 GB microSD card: [config.json](doc/protocol.md#configjson) and the experiments.
 - **Clients:** a browser on the stand's own Wi-Fi access point is the working interface: setup,
-  runs, results and STOP. A computer on the board's USB, with the Python tool, is for debugging the
-  firmware, testing and deep analysis.
+  runs, results and STOP. A computer on the board's USB, with the Python tools, is for bring-up,
+  scripted experiments and copying them off the card ([above](#from-the-command-line)), debugging
+  the firmware and testing.
 
 ## Using it
 
@@ -70,18 +118,35 @@ off, and the board too unless a computer on its USB keeps it up.
 ## What it produces
 
 Each experiment is one folder on the card: its config.json with the setup, the telemetry, a row per
-dwell, the events, and a WAV file per dwell and microphone and one of the vibration
-([data files](doc/protocol.md#data-files)). The experiments page packs any set into one ZIP, and
-the host's analyzer turns it into report.html, for any browser, and report.md, for any Markdown
-viewer, both offline, their charts in files beside them ([the operator's
+dwell, the events, the board's own health once a second, and a WAV file per dwell and microphone and
+one of the vibration ([data files](doc/protocol.md#data-files)). The experiments page packs any set
+into one ZIP, and the host's analyzer turns it into report.html, for any browser, and report.md, for
+any Markdown viewer, both offline, their charts in files beside them ([the operator's
 guide](doc/operator.md)): thrust, power and each microphone's level against measured RPM beside the base, with
 the differences; which propeller is louder at equal speed, equal thrust and equal electrical
 power, the headlines at equal thrust and at equal power joining loudness and efficiency; each
 settled point's A-weighted one-third-octave bands (both weightings in point_bands.csv), its level
 above 18 kHz and its spectrum; the loudest point's spectra and tones against the base's at equal
-speed; the noise across the run, every recorded window's spectrum in the order measured; and,
-with two experiments or more that turned, all of them drawn together. The rest of the detailed
-analysis is design ([analysis.md](doc/analysis.md)).
+speed; the noise across the run, every recorded window's spectrum in the order measured; the
+wake's pressure at the probe, corrected for the room's pressure, against speed and thrust, and for
+a propeller its local loading's ratio to the average ([analysis.md](doc/analysis.md#thrust-and-efficiency));
+the room's pressure, temperature and humidity and the air's density per window; the board's own
+health over the run, its CPU's load, its free memory and its chip's temperature, with what to look
+at flagged; each run's vibration, the stand's safety view, with what reached the sensor's rail,
+beside the run's own ceiling and watch, and its stops in words; a table of who is who first; with
+two experiments or more that turned, all of them drawn together, and with several runs against one
+base, each one against it on one chart and in tables common to them all ([every run against one
+base](doc/analysis.md#every-run-against-one-base)); and, of bring-up's loose
+recordings, each check [bring-up](doc/bringup.md) reads from the analyzer -- the pole count, the
+swap test, the tap test, the vibration files, the beacons' comb, the display's lines -- with what to
+set on the stand. The rest of the detailed analysis is design ([analysis.md](doc/analysis.md)).
+
+An experiment's folder, copied over USB by tools/fetch.py ([above](#from-the-command-line)) or off
+the card, goes to the analyzer as a pack does. [propellers/](propellers) keeps each propeller's STL
+file and, once it has run, its experiment's folder as the board wrote it, `<the STL file's
+name>_data/`, and the analyzer's output for it, `<the STL file's name>_report/`, made with the
+base's folder, `base_data/`, among the inputs and the base named with `--base`; the base's own
+analysis is `base_report/`.
 
 ## Safety
 
@@ -93,32 +158,51 @@ following a run. Read [the rules](doc/readme.md#safety) before the first run.
 
 ## Status
 
-Being built, as of 2026-12-21. The electronics' own parts are wired and run on the firmware: the
-supply and the INA226, the room's air (the SHT45), the ESC (bidirectional DShot and its telemetry
-pad), the display, the card with its files and recordings, and the bottom microphone. The AHT20
-and BMP280 module, new under the screen for the room's pressure, is wired and in the firmware, not
-yet run on the board; its BMP280 takes a pressure offset of its own at its bring-up
-([bringup.md](doc/bringup.md#the-rooms-air)), the one before it, another chip's, set to 0 until
-then. The tower's parts (the SDP810, the QMI8658C) and the load cell's HX711 are in the firmware,
-each warning once until it is wired. The Wi-Fi runs: the access point, the pages' server, the
-WebSocket console, the telnet console, downloads and ZIP packs, and a scan for a quieter channel.
+Built, and running whole experiments, as of 2026-12-21, when the first base and the first
+propeller ran. The propeller is kept in [propellers/](propellers) with its analysis, against the
+base kept there, run again on 2026-12-22 once the empty cell's reading, moved by about 7 g, had
+been set again. The base is the motor alone, nothing on its shaft, from 2,200 to 20,000 RPM at
+9 V, 13 points up and 12 down, every one settled. The propeller, the standard three-blade 100 mm
+print in PLA, ran on the first base's points, the same targets, until the soft power limit,
+20.55 W, turned the up leg at its 11,200 RPM point, where the motor held about 10,790 RPM and 38 g
+of thrust; at equal speed it was 8 dB(A) louder than the motor alone on the microphones' mean, on
+average, from 4 dB quieter to 17 dB louder, in one sweep.
 
-The experiments: their setup (`experiment new`, `set`, `draft`, `check`, `list`) and their start,
-which today makes the experiment's folder and journal, records and saves its silence, and ends
-(the sweeps come next); the pages' Set up, Run and Experiments views; and the host's analyzer.
+**Working on the board:** the load cell's HX711, calibrated; the INA226; the three microphones;
+the vibration sensor, the QMI8658C, which a propeller drives to its ±16 g full scale; the ESC on
+bidirectional DShot, with 6 pole pairs; the speed loop, from 1,800 RPM; a planned stop's ramp
+down; the watch; the card; the screen; and the Wi-Fi, ESP-Hosted 3.1.0 on the P4 and the C6
+alike, with the pages, the telnet console and the card's
+[downloads](doc/protocol.md#download).
 
-**The P4 runs on one core, for now.** On two, sustained Wi-Fi traffic brought the first board
-down within minutes, the CPU reading wrong bytes for memory that was right
-(firmware/components/cache_guard says how that was found). It was that board's silicon: a second
-board of the same revision ran the same two-core load clean, bare and with the first board's
-card, shield and supply, while the first failed with the second's card, with none, and at lower
-radio power. The second board is the stand's now. One core hid the fault (21 minutes of the
-heaviest load clean on the bad board: 78 card downloads at 546 KB/s beside a WebSocket client,
-then 750 MB from RAM at 1.2 MB/s) and stays until two cores have been soaked on the new board.
-The Wi-Fi runs ESP-Hosted 3.1.0, on the P4 and on the C6 alike. Downloads from the card run at
-about 940 KB/s, close to what the radio carries. The microphones' buses run only while an experiment, a
-`record`, a probe or a listen needs them. The other two microphones and the motor's first runs follow. The figures come from datasheets,
-sellers' listings, a few measurements and computation; what is still to measure is in
+**Wired and answering, but not yet brought up:** the SDP810, its probe's place and its answer to
+a breath not yet checked ([bring-up](doc/bringup.md#the-wake-probe)); the AHT20 and BMP280
+module, the BMP280's pressure offset not yet set from a weather station's; and the SHT45, its
+temperature not yet held to a thermometer's ([bring-up](doc/bringup.md#the-rooms-air)). Their
+readings are in every experiment's files, but not yet to be trusted. Bring-up's microphone swap
+test and tap test are still to do too, and kv is still the nominal 2,900 RPM/V where the base
+measured 3,209, to be set from it ([bring-up](doc/bringup.md#the-first-baseline)).
+
+**Open:**
+
+- **results.json at a run's end** is refused for want of internal RAM, as the run's last event
+  says; `report id=<id>` writes it after a restart ([above](#from-the-command-line)). A fix is
+  being built.
+- **The ESC's own voltage and current**, in its telemetry packets, mean nothing: the INA226
+  measures the power ([protocol.md](doc/protocol.md#the-escs-speed-and-packet)).
+- **An idle ESC chirps** every 2.6 s ([its settings](doc/bringup.md#the-escs-settings)).
+- **The analysis** beyond [what the analyzer does](#what-it-produces): the rest of
+  [analysis.md](doc/analysis.md).
+
+**Two cores.** From firmware 0.7 the P4 runs both of its cores: the Wi-Fi, the card, the web
+server and the display on core 0, the DShot line, the sensors and the main loop on core 1. 0.7.0's
+dry run lost 13 % of the vibration samples, most likely as each of the many critical sections of
+ESP-IDF's I2C master driver costs more on two; from 0.7.1 the tower's bus makes its own transfers,
+and their dry run, beside one of an image left on the master driver, is to confirm the cause
+([two cores](doc/readme.md#open-questions)).
+
+The documents' figures come from datasheets, sellers' listings, measurements and computation, each
+marked where it is used; what is still to measure is in
 [open questions](doc/readme.md#open-questions).
 
 ## The documents
@@ -136,20 +220,24 @@ sellers' listings, a few measurements and computation; what is still to measure 
 
 ### Where to look, for a review
 
-Nothing is built yet, so a review helps most on the choices and the estimates:
+The stand is built and has run its first base and its first propeller, so a review helps most on
+what they show, the choices behind them and the estimates still standing:
 
+- **The data:** [the base's report](propellers/base_report/report.md) and [the first
+  propeller's](propellers/standard_3fins_100mm_report/report.md), each beside the folder it was
+  made from.
 - **By interest:** propellers, [readme.md](doc/readme.md) and [analysis.md](doc/analysis.md);
   mechanics, [stand.md](doc/stand.md) with its drawings, then [assembly.md](doc/assembly.md);
   electronics, [pinmap.md](doc/pinmap.md); use and firmware, [protocol.md](doc/protocol.md), its
   seven steps first; safety, [the rules](doc/readme.md#safety) and
   [the limits](doc/protocol.md#limits-the-watch-and-stops).
-- **Open choices:** the motor's seat on the cell, settled once the cell is in hand
+- **Open choices:** the motor's seat on the cell, still a first idea
   ([stand.md](doc/stand.md#the-motor-on-the-cell)); the wake probe's optional sleeve
   ([stand.md](doc/stand.md#the-holder-the-cell-and-the-support)); microphone leads unplugged before
   the cage lifts off ([stand.md](doc/stand.md#the-microphones-places)); an optical blade counter,
   not built ([readme.md](doc/readme.md#what-each-sensor-resolves)).
-- **Estimates waiting for the bench:** the cell's bend, the motor's screws, the propeller adapter's
-  thread, length and mass, the ESC's idle draw, the cage's drop test, the two I2C buses' rise times
+- **Estimates still waiting for a measurement:** the cell's bend, the motor's screws, the
+  propeller adapter's thread, length and mass, the cage's drop test, the two I2C buses' rise times
   and the I2C driver's gap between transactions on the tower's bus
   ([protocol.md](doc/protocol.md#analysis)), and the display's current; each is marked where it is
   used, and [open questions](doc/readme.md#open-questions) lists what is left to measure.
@@ -166,7 +254,10 @@ python3 tools/wiring.py    # the wiring drawings that doc/pinmap.md shows
 ## The firmware and the tools
 
 The firmware is Rust on ESP-IDF, in firmware/: each part's driver in firmware/src/drivers/, each
-with a self-test that the console's `probe` lists. What every screen shows is crates/screen, which
+with a self-test that the console's `probe` lists, every device started in one ordered list,
+`setup` in firmware/src/drivers/mod.rs, and every GPIO it uses named once, in
+firmware/src/pinmap.rs, where each driver takes its pins and which crates/firmware_host holds to
+[pinmap.md's table](doc/pinmap.md#the-p4s-pins). What every screen shows is crates/screen, which
 draws the same on the board and in a desktop preview. Eight of the firmware's files that need no
 ESP-IDF are tested on the desktop too: crates/firmware_host compiles firmware/src/config.rs,
 parameters.rs, captive.rs, boot_button.rs, report.rs, drivers/crc8.rs, drivers/aht20_frame.rs and
@@ -176,16 +267,17 @@ and axes an experiment's config.json records, read back as Retry by id reads the
 button's 5 s hold, the board's report, results.json, written into a folder standing in for the
 card, the AHT20's measurement and its self-test's verdict, with the CRC-8 it shares with the
 SHT45, and which of its two addresses the BMP280 answers at. The shared pieces come from the
-`garden` submodule: clone with `--recurse-submodules`, or run `git submodule update --init`.
+`garden` submodule: clone with `--recurse-submodules`, or run `git submodule update --init`. The
+bench's flash.sh, console.py and fetch.py are [at the top](#from-the-command-line); fetch.py
+takes the current folder when `<folder>` is left out.
 
 ```
-tools/flash.sh <port>                    # build, then write the bootloader, the table and the app
-tools/console.py <port>                  # the USB console: type commands; Ctrl-C stops the motor
-telnet 192.168.71.1                      # the same console over the stand's Wi-Fi
+telnet 192.168.71.1                      # the USB console's lines over the stand's Wi-Fi
 cd crates/screen && cargo run --example preview   # every screen to PNG, each label measured
 cd crates/pack && cargo test             # the ZIP packs' format, checked by Python's zipfile
 cd crates/experiment && cargo test       # the experiment's rules, a whole run on a simulated motor
-cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors
+cd crates/firmware_host && cargo test    # the firmware's rules on the desktop: config.json, DNS, BOOT, the report, the air sensors, the pins
+cd crates/firmware_host && MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test --test channels   # the channels' memory orderings, under Miri
 ```
 
 The pages are the files under firmware/pages/, compressed into the image when it is built; the
@@ -206,8 +298,9 @@ the repository's root is opened (garden's `devices.list.example` gives the forma
 tools/fake_experiment.py, and the setup, tools/setup_host.py, with their tests, are host tools on
 Windows, macOS and Linux alike ([below](#the-analyzer-on-any-computer)); so is tools/privacy.py, wherever git is, on Windows in
 Python's UTF-8 mode (`uv run python -X utf8 tools/privacy.py`), as garden's checker reads each file
-in the system's own encoding. Everything else is used and checked on Linux only: the bench's
-flash.sh, board.sh, power.sh, console.py and portlock.py, which reach the board by its
+in the system's own encoding. The propeller check, tools/propeller_check.py, with its tests, runs
+through uv as the analyzer does. Everything else is used and checked on Linux only: the bench's
+flash.sh, board.sh, power.sh, console.py, fetch.py and portlock.py, which reach the board by its
 `/dev/serial/by-id/` path; stand.py and wiring.py, the drawings; pages.py, pages_selftest.py and
 check_pages.py; pages_js, the pages' runner in WebKitGTK's JavaScriptCore; and the crates' own
 `cargo test` and preview. tools/test_results.py builds two of their examples with cargo wherever
@@ -245,7 +338,7 @@ no .python-version file. The developer's commands, the fake and the tests, may k
 
 ```
 uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
-uv run python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py   # the tests
+uv run python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py   # the tests
 ```
 
 The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
@@ -267,7 +360,7 @@ python3 -m venv --system-site-packages .venv                                   #
 python3 -m venv .venv                                                          # elsewhere; on Windows, py -m venv .venv
 .venv/bin/pip install numpy scipy matplotlib mosqito "pyuff<2.5.4"             # on Windows, .venv\Scripts\pip
 .venv/bin/python tools/analyze.py pack.zip --open                              # the analyzer; .venv\Scripts\python on Windows
-.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_results.py tools/test_setup_host.py
+.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py
 ```
 
 ## License

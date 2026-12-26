@@ -4,6 +4,17 @@ Probes small propellers for static thrust, electrical power and sound by frequen
 of speeds held in turn, up and then down. It is built for iterations of 3D-printed propellers 50 to
 100 mm across, to tell whether the next print is better than the last.
 
+<p>
+  <img src="doc/actions/running.jpg" width="32%" alt="The caged stand lit green, its control box with the screen in front">
+  <a href="doc/actions/running_2K.mp4"><img src="doc/actions/running_climb.webp" width="32%" alt="The screen while the speed climbs from 2,000 to 3,500 RPM"></a>
+  <img src="doc/actions/running_panel_2.jpg" width="32%" alt="The screen at 5,640 RPM: 17.0 g of thrust, 17.4 W">
+</p>
+
+*The stand at work on the four-blade toroidal propeller: in its cage; climbing from 2,000 to 3,500
+RPM ([the video, with sound](doc/actions/running_2K.mp4)); and at its throttle's ceiling, 5,640
+RPM of the 6,500 asked for. [This run's
+results](propellers/consolidated_7_report/report.md#2026-12-26_1030_toroidal_4fins_110mm).*
+
 ## From the command line
 
 The stand's first experiments were run this way, from a Linux computer on the board's USB, `<port>`

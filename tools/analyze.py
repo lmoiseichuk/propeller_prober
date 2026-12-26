@@ -283,7 +283,7 @@ from setup_host import is_wsl, open_command  # noqa: E402
 import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -728,8 +728,8 @@ TABLE_ROWS_SHOWN_MOST = 40
 #: **The report's headings that are not an experiment's**, the same words in every report: the
 #: title, the summary's parts and the loose recordings' (`##`), an experiment's parts (`###`). An
 #: experiment's own heading is told apart from each of them ([`experiment_headings`]).
-REPORT_HEADINGS = ("Propeller analysis", "Inputs", "The runs", "Experiments", "The experiments together",
-                   "Every run against the base", "Loose recordings",
+REPORT_HEADINGS = ("Propeller analysis", "Inputs", "In short", "The runs", "Experiments",
+                   "The experiments together", "Every run against the base", "Loose recordings",
                    "The board's numbers", "The board's report", "Files", health.HEADING, "Against speed", "Against the base",
                    "The wake's loading", "The wake", "Which is louder", "Loudness against thrust and power", "Sound per frequency",
                    "Spectra per point", "The loudest point", "The noise across the run", "The dwells and the silences",
@@ -6601,6 +6601,10 @@ def settled_table(experiment, quantity):
 #: tables at the base's speeds that is a run's own point measured again ([`near_points`]).
 NEAR_SHARE = 0.01
 
+#: **How far apart a run's two legs are named for it** in the report's first section, dB: twice the
+#: sound's power, at one thrust, from one propeller within minutes ([`observations`]).
+LEGS_APART_DB = 3.0
+
 
 def interpolated(points, speed):
     """**The base's value at a speed**: linear between its two nearest settled points either side, or
@@ -11605,12 +11609,15 @@ def run_label(experiment, with_supply=False):
     """**A run's name in a legend and a table** (doc/analysis.md, "Every run against one base"): the
     propeller and its diameter, config.json's `propeller.id` and `propeller.diameter_mm`, or "the
     motor alone" for a baseline; with `with_supply`, its supply to a tenth of a volt; and the run's
-    own name in parentheses where the propeller's id is not already it. Plain text from the inputs:
-    a table takes it [`literal`], a chart's legend [`legend_text`]."""
+    own name in parentheses where the label does not begin with it already: a propeller without an id
+    is called by the run's name, once. Plain text from the inputs: a table takes it [`literal`], a
+    chart's legend [`legend_text`]."""
+    called = None
     if experiment.kind == "baseline":
         words = "the motor alone"
     else:
-        words = str(experiment.propeller or experiment.name or experiment.id)
+        called = str(experiment.propeller or experiment.name or experiment.id)
+        words = called
         diameter = propeller_diameter(experiment)
         if diameter is not None:
             words += f", {diameter:g} mm"
@@ -11619,7 +11626,7 @@ def run_label(experiment, with_supply=False):
         if volts is not None:
             words += f", {volts:.1f} V"
     name = str(experiment.name or "")
-    if name and name != str(experiment.propeller or ""):
+    if name and name != called:
         words += f" ({name})"
     return words
 
@@ -11929,11 +11936,24 @@ def mass_cell(experiment):
     return shown(mass, None) if mass is not None else shown(None)
 
 
+def mass_apart(experiment):
+    """**How far the stand's weighing of a propeller is from the declared mass**, in g, over it or
+    under it, where they differ by more than 1 g and 20 % of it, as a lead caught or a stale
+    calibration would make them; None where they agree or either is missing, and for a baseline."""
+    propeller = member_object(experiment.config, "propeller")
+    weighed = json_number(propeller.get("weighed_mass_g"))
+    declared = json_number(propeller.get("mass_g"))
+    if experiment.kind == "baseline" or weighed is None or declared is None:
+        return None
+    apart = weighed - declared
+    return apart if abs(apart) > max(1.0, 0.2 * abs(declared)) else None
+
+
 def weighed_cell(experiment):
     """**The stand's weighing**, config.json's `propeller.weighed_mass_g`, for the table of the
     runs: for a baseline "nothing mounted: the cell read <x> g", as nothing was on the shaft; for a
-    propeller its value, and how far it is from the declared mass where they differ by more than 1 g
-    and 20 % of it, as a lead caught or a stale calibration would make them."""
+    propeller its value, and how far it is from the declared mass where that is too far
+    ([`mass_apart`])."""
     propeller = member_object(experiment.config, "propeller")
     weighed = json_number(propeller.get("weighed_mass_g"))
     if weighed is None:
@@ -11941,9 +11961,9 @@ def weighed_cell(experiment):
     if experiment.kind == "baseline":
         return f"nothing mounted: the cell read {weighed:g} g"
     words = f"{weighed:g}"
-    declared = json_number(propeller.get("mass_g"))
-    if declared is not None and abs(weighed - declared) > max(1.0, 0.2 * abs(declared)):
-        words += f", {abs(weighed - declared):.1f} g {'over' if weighed > declared else 'under'} the declared"
+    apart = mass_apart(experiment)
+    if apart is not None:
+        words += f", {abs(apart):.1f} g {'over' if apart > 0 else 'under'} the declared"
     return words
 
 
@@ -13030,26 +13050,229 @@ def thrust_ladder(low, high, most=8):
     return []
 
 
-def equal_thrust_markdown(runs, labels, shared_positions):
-    """**Each run at equal thrust**, against the motor alone (doc/analysis.md, "Every run against one
-    base"): the motor alone makes no thrust, so nothing is set against it at a thrust; instead each
-    propeller's own electrical power, power less idle, g/W less idle -- the thrust over the power less
-    idle there -- and the microphones' mean A-weighted level, at round thrusts every propeller reaches
-    ([`thrust_ladder`]), along its own points walked by target, never extrapolated, its leg's mark
-    after it, with the range its zeros allow, its points moved to each end of theirs
-    ([`along_thrust_range`]). Its own values side by side, no run set against another. Markdown;
-    nothing with fewer than two propellers that reach a common thrust."""
-    propellers = [run for run in runs if run.kind != "baseline"
-                  and len(settled_along(run, "thrust_g", load_of(run, "power_w"))) >= 2]
+def propellers_with_thrust(runs):
+    """**The runs that can be read at a thrust**: a propeller's, which turned and has two settled
+    points or more with a thrust and a power."""
+    return [run for run in runs if run.kind != "baseline" and not run.dry_run
+            and len(settled_along(run, "thrust_g", load_of(run, "power_w"))) >= 2]
+
+
+def shared_thrusts(propellers):
+    """**The round thrusts to set these propellers side by side at**, each with how many of them reach
+    it: from the least to the greatest that two of them reach ([`thrust_ladder`]), so that one run
+    that stopped early does not hide the thrusts where the others still compare. [(thrust, how many
+    runs have a value there)], those with fewer than two left out."""
     if len(propellers) < 2:
-        return ""
+        return []
     lows = []
     highs = []
     for run in propellers:
         thrusts = [x for _, x, _, _, _ in settled_along(run, "thrust_g", load_of(run, "power_w"))]
         lows.append(min(thrusts))
         highs.append(max(thrusts))
-    ladder = thrust_ladder(max(lows), min(highs))
+    # The second least of the lows and the second greatest of the highs: two runs reach from there on.
+    found = []
+    for thrust in thrust_ladder(sorted(lows)[1], sorted(highs)[-2]):
+        reached = sum(1 for run in propellers
+                      if run_at(run, "thrust_g", load_of(run, "power_w"), thrust)[0] is not None)
+        if reached >= 2:
+            found.append((thrust, reached))
+    return found
+
+
+def legs_apart(experiment, value_of):
+    """**How far a run's down leg is from its own up leg at the same thrust**, where it is the
+    furthest: each settled point of the down leg against the up leg's own two around that thrust
+    ([`interpolation`]). What the same propeller did twice within minutes: a difference between two
+    runs that is no greater says little. (the down leg's value less the up leg's, the thrust), or
+    None where no point of the down leg lies within the up leg's thrusts."""
+    up = settled_along(experiment, "thrust_g", value_of, "up")
+    found = []
+    for _, thrust, value, _, _ in settled_along(experiment, "thrust_g", value_of, "down"):
+        there = interpolation(up, thrust)[0]
+        if there is not None:
+            found.append((value - there, thrust))
+    return max(found, key=lambda pair: abs(pair[0])) if found else None
+
+
+def observations(propellers, labels, chosen, mean_level):
+    """**What stands out**, under the table of [`in_short_markdown`]: what its reader would otherwise
+    put together from the tables below, each said only where the data shows it. The least and the most
+    power at the least and the greatest of the `chosen` thrusts; the range of the levels at each,
+    beside how far those runs' own legs are apart ([`legs_apart`]); the runs whose legs are
+    [`LEGS_APART_DB`] or more apart; the runs that stopped before the greatest thrust; those the
+    throttle's ceiling held, which the stand sets from `top_rpm`; and those whose weighing is far from
+    the declared mass ([`mass_apart`]). `mean_level` None where the runs share no microphone. Each run
+    by the word its label begins with, its propeller's, where no other's does, so that a sentence
+    that names several stays short. A list of sentences, Markdown."""
+    called = {run.id: str(run.propeller or run.name or run.id) for run in propellers}
+    names = {}
+    for run in propellers:
+        alone = list(called.values()).count(called[run.id]) == 1
+        names[run.id] = literal(called[run.id] if alone else labels[run.id])
+
+    def named(runs):
+        return joined_words([names[run.id] for run in runs])
+
+    def at_thrust(value_of, thrust):
+        """[(the value there, as the table rounds it, its run)], the runs without one left out."""
+        found = []
+        for run in propellers:
+            value = run_at(run, "thrust_g", value_of(run), thrust)[0]
+            if value is not None:
+                found.append((round(value, 1), run))
+        return found
+
+    found = []
+    for thrust in sorted({chosen[0], chosen[-1]}):
+        there = at_thrust(lambda run: load_of(run, "power_w"), thrust)
+        least = min(value for value, _ in there)
+        most = max(value for value, _ in there)
+        if least < most:
+            found.append(f"At {thrust:g} g the least power is {least:.1f} W, "
+                         f"{named([run for value, run in there if value == least])}, and the most {most:.1f} W, "
+                         f"{named([run for value, run in there if value == most])}.")
+    if mean_level is not None:
+        apart = {run.id: legs_apart(run, mean_level) for run in propellers}
+        ranges = []
+        alike = []
+        for thrust in chosen:
+            there = at_thrust(lambda run: mean_level, thrust)
+            if len(there) < 2:
+                continue
+            least = min(value for value, _ in there)
+            most = max(value for value, _ in there)
+            words = f"at {thrust:g} g from {least:.1f} to {most:.1f} dB(A)"
+            legs = [abs(apart[run.id][0]) for _, run in there if apart[run.id] is not None]
+            if legs:
+                words += f", those runs' own legs up to {max(legs):.1f} dB apart"
+                if most - least <= max(legs):
+                    alike.append(f"{thrust:g} g")
+            ranges.append(words)
+        if ranges:
+            words = "The levels: " + "; ".join(ranges) + "."
+            if alike:
+                words += f" At {joined_words(alike)} no propeller is shown to be quieter than another."
+            found.append(words)
+        uneven = []
+        for run in propellers:
+            if apart[run.id] is not None and abs(apart[run.id][0]) >= LEGS_APART_DB:
+                difference, thrust = apart[run.id]
+                uneven.append(f"{names[run.id]} {abs(difference):.1f} dB "
+                              f"{'louder' if difference > 0 else 'quieter'} at {thrust:.1f} g")
+        if uneven:
+            found.append(f"The down leg's level is {LEGS_APART_DB:g} dB or more from the up leg's at the same thrust: "
+                         + joined_words(uneven) + ". Such a run's level at a thrust depends on the leg it is from.")
+    short_runs = []
+    for run in propellers:
+        top = max(x for _, x, _, _, _ in settled_along(run, "thrust_g", load_of(run, "power_w")))
+        if top < chosen[-1]:
+            short_runs.append(f"{names[run.id]} {top:.1f} g")
+    if short_runs:
+        found.append(f"Compared only as far as they settled: {joined_words(short_runs)}.")
+    held = []
+    for run in propellers:
+        summary = run_summary(run)
+        ceiling = summary["throttle_ceiling"]
+        volts = [entry["motor_v"] for entry in summary["not_settled"]
+                 if "throttle_limited" in entry["flags"] and entry["motor_v"] is not None]
+        # A ceiling at the full scale is the supply's own limit, not the setting's.
+        if volts and ceiling is not None and ceiling < THROTTLE_FULL_SCALE:
+            held.append(f"{names[run.id]} {max(volts):.1f} V")
+    if held:
+        found.append("The throttle's ceiling held these at their top, with this much of the supply's voltage on the "
+                     f"motor: {joined_words(held)}. The stand sets it from the sweep's `top_rpm`: a higher one gives "
+                     "the motor more, where its current and the propeller's strength allow it.")
+    weighed = [(abs(mass_apart(run)), run) for run in propellers if mass_apart(run) is not None]
+    if weighed:
+        found.append(f"The stand's weighing is far from the declared mass in {len(weighed)} of {len(propellers)} runs, "
+                     f"by up to {max(difference for difference, _ in weighed):.1f} g: "
+                     f"{named([run for _, run in weighed])}. "
+                     "The thrust is counted from each run's own zeros, so the shift itself is not in it; a scale that "
+                     "has changed would be: check the cell with a known mass.")
+    return found
+
+
+def in_short_markdown(analysis, labels):
+    """**In short**, the report's first section (doc/analysis.md, "Every run against one base"): the
+    power each propeller takes and its level at the same thrust, one row a run, before any table that
+    needs more reading. Up to three of the thrusts of [`shared_thrusts`]: the greatest
+    every run reaches, the greatest more than half of them reach, and the one midway. The least
+    power of each column in bold, as its cells show it; the levels not ranked, as a run's own two legs
+    are often further apart than two runs are ([`legs_apart`], a column of its own). The rows in the
+    order of the power at the first thrust, a run without one last. Markdown; nothing with fewer
+    than two propellers that reach a common thrust."""
+    propellers = propellers_with_thrust([experiment for experiment, _ in analysis.experiments])
+    thrusts = shared_thrusts(propellers)
+    if not thrusts:
+        return ""
+    ladder = [thrust for thrust, _ in thrusts]
+    by_all = [thrust for thrust, reached in thrusts if reached == len(propellers)]
+    by_most = [thrust for thrust, reached in thrusts if reached * 2 > len(propellers)]
+    first = by_all[-1] if by_all else ladder[0]
+    last = by_most[-1] if by_most else ladder[-1]
+    middle = min(ladder, key=lambda thrust: abs(thrust - (first + last) / 2.0))
+    chosen = sorted({first, middle, last})
+    positions = [position for position in positions_with_levels(propellers[0])
+                 if all(position in positions_with_levels(run) for run in propellers)]
+    quantities = [("W", lambda run: load_of(run, "power_w"))]
+    if positions:
+        mean_level = level_of("a_weighted_db", MEAN_POSITION, positions)
+        quantities.append(("dB(A)", lambda run: mean_level))
+    else:
+        mean_level = None
+    header = ["Run", "Thrust, settled (g)"]
+    # Each column: its values, rounded as its cells show them, so that two cells that read alike are
+    # both the least; and whether its least is marked.
+    columns = []
+    for unit, quantity_of in quantities:
+        for thrust in chosen:
+            header.append(f"{unit} at {thrust:g} g")
+            values = [run_at(run, "thrust_g", quantity_of(run), thrust)[0] for run in propellers]
+            columns.append(([None if value is None else round(value, 1) for value in values], unit == "W"))
+        header.append(f"Legs apart, at most ({unit})")
+        apart = [legs_apart(run, quantity_of(run)) for run in propellers]
+        columns.append(([None if pair is None else round(abs(pair[0]), 1) for pair in apart], False))
+    rows = []
+    for index, run in enumerate(propellers):
+        reached = [x for _, x, _, _, _ in settled_along(run, "thrust_g", load_of(run, "power_w"))]
+        cells = [literal(labels[run.id], in_table=True), f"{min(reached):.1f} to {max(reached):.1f}"]
+        for column, ranked in columns:
+            value = column[index]
+            known = [other for other in column if other is not None]
+            text = shown(None) if value is None else f"{value:.1f}"
+            least = ranked and value is not None and len(known) >= 2 and value == min(known)
+            cells.append(f"**{text}**" if least else text)
+        power = columns[0][0][index]
+        rows.append((power is None, power or 0.0, index, cells))
+    rows = [cells for _, _, _, cells in sorted(rows)]
+    words = (f"The {len(propellers)} runs with a propeller at the same thrust, the least power at {chosen[0]:g} g "
+             "first: the electrical power each needs, V × I at the ESC"
+             + (", and its A-weighted level, the microphones' energy mean" if positions else "")
+             + ". A dash: the run has no settled points either side of that thrust, so a short run is compared "
+             "as far as it went and the others go on. *Legs apart* is the most a run's down leg differs from its own "
+             "up leg at the same thrust: a smaller difference between two runs says little. The least power of each "
+             "column is in bold"
+             + ("; the levels are not ranked, for that reason." if positions else "."))
+    parts = ["## In short", words, table_markdown("In short", header, rows, numeric=tuple(range(1, len(header))))]
+    noted = observations(propellers, labels, chosen, mean_level)
+    if noted:
+        parts.append("**What stands out:**")
+        parts.append("\n".join(f"- {sentence}" for sentence in noted))
+    return "\n\n".join(parts)
+
+
+def equal_thrust_markdown(runs, labels, shared_positions):
+    """**Each run at equal thrust**, against the motor alone (doc/analysis.md, "Every run against one
+    base"): the motor alone makes no thrust, so nothing is set against it at a thrust; instead each
+    propeller's own electrical power, power less idle, g/W less idle -- the thrust over the power less
+    idle there -- and the microphones' mean A-weighted level, at round thrusts two propellers or more
+    reach ([`shared_thrusts`]), a dash for one that does not, along its own points walked by target, never
+    extrapolated, its leg's mark after it, with the range its zeros allow, its points moved to each end of theirs
+    ([`along_thrust_range`]). Its own values side by side, no run set against another. Markdown;
+    nothing with fewer than two propellers that reach a common thrust."""
+    propellers = propellers_with_thrust(runs)
+    ladder = [thrust for thrust, _ in shared_thrusts(propellers)]
     if not ladder:
         return ""
     specifications = [("Electrical power at equal thrust (W)", lambda run: load_of(run, "power_w"), None),
@@ -13059,9 +13282,10 @@ def equal_thrust_markdown(runs, labels, shared_positions):
         mean_level = level_of("a_weighted_db", MEAN_POSITION, shared_positions)
         specifications.append(("A-weighted level at equal thrust (dB)", lambda run: mean_level, None))
     parts = [f"**Each run at equal thrust.** Against the motor alone nothing is at equal thrust, as it makes none: so "
-             f"each propeller's own values at round thrusts every one reaches, {ladder[0]:g} to {ladder[-1]:g} g, along "
-             "its own settled points walked in the order of their targets, never extrapolated, its leg's mark after "
-             "each; g/W less idle is the thrust over the power less idle there. Each run's own, side by side: to set "
+             f"each propeller's own values at round thrusts two or more reach, {ladder[0]:g} to {ladder[-1]:g} g, a "
+             "dash where a run does not, along its own settled points walked in the order of their targets, never "
+             "extrapolated, its leg's mark after each; g/W less idle is the thrust over the power less idle there. "
+             "Each run's own, side by side: to set "
              "one against another, make that one the base. Where a run's zero moved, each value has in brackets the "
              "range its points give when each is moved to either end of what its zeros allow."]
     for title, quantity_of, how in specifications:
@@ -15250,7 +15474,10 @@ def report_markdown(analysis, summaries, charts):
     # runs' differ ([`run_labels`]).
     labels = run_labels([experiment for experiment, _ in analysis.experiments])
     if summaries:
-        # Who is who, before any check: the table of the runs.
+        # The answer most readers come for, then who is who, before any check: the table of the runs.
+        in_short = in_short_markdown(analysis, labels)
+        if in_short:
+            parts.append(in_short)
         parts.append(runs_markdown(analysis, labels, headings))
         # The column "At equal thrust" only where some run has a headline there, which only a run set
         # against a propeller, which makes thrust, can: against the motor alone there is no thrust to

@@ -447,10 +447,24 @@ names a propeller keeps its own base, or none, as it makes no thrust to compare 
 the propeller's would read -100 %; its section says so, it is left out of the section of every run
 against that base, which names it, and it is drawn with the rest in the experiments together.
 
-**The table of the runs**, the report's first, before any check: each run's name, as every legend
+**In short**, the report's first section where two propellers or more reach a common thrust: one row
+a run, its electrical power and its mean A-weighted level at up to three round thrusts -- the
+greatest every run reaches, the greatest more than half of them reach, and the one midway -- the
+least power first and in bold, a dash where a run has no settled points either side of the thrust.
+Beside each quantity, *Legs apart*: the most a settled point of the run's down leg differs from its
+own up leg at the same thrust. It is what one propeller did twice within minutes, so a smaller
+difference between two runs says little; the levels are not ranked for that reason. Under the table,
+*What stands out*, sentences the analyzer writes from the same data, each only where the data shows
+it: the least and the most power; the levels' range at each thrust beside those runs' own legs, and
+the thrusts where it is no wider than they are; the runs whose legs are 3 dB or more apart; the runs
+that settled only below the greatest thrust; those the throttle's ceiling, set from `top_rpm`, held
+at their top; and those the stand weighed far from their declared mass.
+
+**The table of the runs**, next, before any check: each run's name, as every legend
 and table gives it -- the propeller's id and diameter from config.json, or "the motor alone" for a
 baseline, its supply to a tenth of a volt where the runs' supplies differ, its own name in
-parentheses where the propeller's id is not already it, and its id after it where two would read
+parentheses where the propeller's id is not already it, a propeller without an id called by the
+run's name once, and its id after it where two would read
 alike -- its id linked to its section, the propeller, its diameter, the mass it was declared with
 (`propeller.mass_g`) and the stand's weighing of it (`propeller.weighed_mass_g`), the two set apart
 where they differ by more than 1 g and 20 %, for a baseline what the cell read with nothing mounted,
@@ -545,9 +559,10 @@ one stretch of its points that holds the thrust. After each value, the leg it is
 else ↑ or ↓ where both points it lies between are on that leg, and ↕ where one is on each or a point
 holds both, as a leg's offset may then sit in the value. **Each run at equal thrust**, last against
 the motor alone, which makes none: each propeller's own electrical power, power less idle, g/W less
-idle -- the thrust over the power less idle there -- and mean level, at round thrusts every
-propeller reaches, the multiples of 0.5, 1, 2, 2.5 or 5 g times a power of ten that give at most
-eight of them, each run along its own settled points walked by target, never extrapolated, its leg's
+idle -- the thrust over the power less idle there -- and mean level, at round thrusts two propellers
+or more reach, the multiples of 0.5, 1, 2, 2.5 or 5 g times a power of ten that give at most
+eight of them, a dash for a run that does not reach one, so that a run that stopped early is compared
+as far as it went and the others go on; each run along its own settled points walked by target, never extrapolated, its leg's
 mark after each: its own values side by side, none set against another. analysis.json gives each
 run's name (`labels`), each base with its runs (`against_base`), and for each experiment its line
 (`run`), its notes as typed, each point's thrust range by its zeros (`zero_ranges_g`) and the
@@ -703,7 +718,8 @@ frequency, the region above 18 kHz shaded, and its A-weighted bands, the base's 
 speed within 5 % dotted, a point whose files hold only zeros a line in its chart's place; and, with
 two experiments or more with levels, a dry run left out, *The experiments together* after the
 experiments table, whose column *At equal thrust*, shown where a run is set against a propeller,
-gives each headline in short; before the experiments table, *The runs*, who is who, and after the
+gives each headline in short; before the experiments table, *In short*, the runs at the same thrust,
+and *The runs*, who is who, and after the
 experiments together, with two runs or more set against one base, *Every run against the base*
 ([every run against one base](#every-run-against-one-base)). They come in
 bands.csv, a row per experiment, recorded window and microphone, its levels and its 31 bands

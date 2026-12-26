@@ -7089,7 +7089,7 @@ class ComparisonShapes(Temporary):
         run_main([*inputs, "--out", out])
         report = report_of(out)
         headings = [text for level, text in heading_texts(report) if level == 2]
-        self.assertEqual(headings[:4], ["The runs", "Experiments", "The experiments together",
+        self.assertEqual(headings[:5], ["In short", "The runs", "Experiments", "The experiments together",
                                         "Every run against the base"])
         section = section_of(report, "## The experiments together")
         # Named in each chart's caption, the wake's three too.
@@ -12053,8 +12053,8 @@ class EveryRunAgainstOneBase(Temporary):
         # diameter, both masses, the supply, the firmware, the dwells settled, the top, what ended
         # the climb and the notes as typed.
         headings = [text for level, text in heading_texts(self.report) if level == 2]
-        self.assertEqual(headings[:4], ["The runs", "Experiments", "The experiments together",
-                                        "Every run against the base"])
+        self.assertEqual(headings[:5], ["In short", "The runs", "Experiments",
+                                        "The experiments together", "Every run against the base"])
         header, _, rows = table_after(self.report, "## The runs")
         self.assertEqual(header, ["Run", "Experiment", "Propeller", "Diameter (mm)", "Mass (g)", "Weighed (g)",
                                   "Blades", "Material", "Supply (V)", "Firmware", "Settled", "Top reached",
@@ -12091,6 +12091,11 @@ class EveryRunAgainstOneBase(Temporary):
         again.id = "again"
         twice = analyze.run_labels([self.experiment(self.first), again])
         self.assertEqual(twice, {self.first.id: f"p08a, 100 mm, {self.first.id}", "again": "p08a, 100 mm, again"})
+        # A propeller without an id is called by the run's name, said once.
+        unnamed = copy.copy(self.experiment(self.first))
+        unnamed.propeller = None
+        unnamed.name = "q_tip"
+        self.assertEqual(analyze.run_label(unnamed), "q_tip, 100 mm")
         # The experiments table keeps the id, and names the run beside it.
         header, _, rows = table_after(self.report, "## Experiments")
         self.assertEqual(header[:2], ["Experiment", "Run"])
@@ -12744,6 +12749,153 @@ class EveryRunAgainstOneBase(Temporary):
         self.assertEqual(analyze.thrust_ladder(7.45, 14.49), [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0])
         self.assertEqual(analyze.thrust_ladder(2.0, 30.0), [5.0, 10.0, 15.0, 20.0, 25.0, 30.0])
         self.assertEqual(analyze.thrust_ladder(5.0, 4.0), [])
+
+    def a_run_that_stopped_early(self):
+        """The first run again, as if it had reached only the lower half of its thrusts; and the most
+        thrust it kept."""
+        first = self.experiment(self.first)
+        points = analyze.settled_along(first, "thrust_g", analyze.load_of(first, "power_w"))
+        kept = points[:len(points) // 2]
+        short_run = copy.copy(first)
+        short_run.id = "stopped_early"
+        short_run.rows = [row for row in first.rows if row.target_rpm in {point[0] for point in kept}]
+        return short_run, kept[-1][1]
+
+    def test_a_short_run_does_not_shorten_the_others(self):
+        # A run that stopped early has its values as far as it went, a dash above; the other two are
+        # set side by side to their own top, as without it.
+        first, second = self.experiment(self.first), self.experiment(self.second)
+        short_run, its_top = self.a_run_that_stopped_early()
+        without = [thrust for thrust, _ in analyze.shared_thrusts([first, second])]
+        with_it = analyze.shared_thrusts([first, second, short_run])
+        self.assertEqual(with_it[-1], (without[-1], 2))
+        self.assertGreater(without[-1], its_top)
+        self.assertEqual({reached for thrust, reached in with_it if thrust > its_top}, {2})
+        self.assertIn(3, {reached for thrust, reached in with_it if thrust <= its_top})
+        labels = analyze.run_labels([first, second, short_run])
+        _, _, rows = table_after(analyze.equal_thrust_markdown([first, second, short_run], labels, ["bottom"]),
+                                 "**Electrical power at equal thrust (W).**")
+        # Each run a value inside its own settled thrusts and a dash outside them, whichever run is
+        # the shorter.
+        dashes = 0
+        for column, run in enumerate((first, second, short_run), start=1):
+            thrusts = [x for _, x, _, _, _ in analyze.settled_along(run, "thrust_g", analyze.load_of(run, "power_w"))]
+            for row in rows:
+                outside = not min(thrusts) <= float(row[0]) <= max(thrusts)
+                self.assertEqual(row[column] == "–", outside, (column, row))
+                dashes += outside
+        self.assertGreater(dashes, 0)
+        # One run alone has nothing beside it, and no first table.
+        self.assertEqual(analyze.shared_thrusts([first]), [])
+        self.assertEqual(analyze.in_short_markdown(SimpleNamespace(experiments=[(first, {})]), labels), "")
+
+    def test_in_short(self):
+        # The first table: each propeller's power and level at the same thrust, the values those of
+        # the tables at equal thrust below it, the motor alone not in it, the least power first and
+        # in bold, the levels never.
+        header, _, rows = table_after(self.report, "## In short")
+        thrusts = [name.split(" ")[2] for name in header if name.startswith("W at ")]
+        self.assertGreaterEqual(len(thrusts), 1)
+        self.assertEqual(header, ["Run", "Thrust, settled (g)"] + [f"W at {each} g" for each in thrusts]
+                         + ["Legs apart, at most (W)"] + [f"dB(A) at {each} g" for each in thrusts]
+                         + ["Legs apart, at most (dB(A))"])
+        cells = {held_text(row[0], in_table=True): row for row in rows}
+        self.assertEqual(set(cells), {self.names[self.first.id], self.names[self.second.id]})
+        section = section_of(self.report, "## Every run against the base")
+        compared = 0
+        for title, unit in (("Electrical power at equal thrust (W)", "W"),
+                            ("A-weighted level at equal thrust (dB)", "dB(A)")):
+            below_header, _, below = table_after(section, f"**{title}.**")
+            for row in below:
+                if row[0] not in thrusts:
+                    continue
+                column = header.index(f"{unit} at {row[0]} g")
+                for run, cell in zip(below_header[1:], row[1:]):
+                    shown_here = cells[held_text(run, in_table=True)][column]
+                    self.assertAlmostEqual(float(shown_here.strip("*")), float(cell.split(" ")[0]), delta=0.0501)
+                    compared += 1
+        self.assertEqual(compared, 2 * 2 * len(thrusts))
+        first_power = [float(row[2].strip("*")) for row in rows]
+        self.assertEqual(first_power, sorted(first_power))
+        for column, name in enumerate(header):
+            marked = [float(row[column].strip("*")) for row in rows if row[column].startswith("**")]
+            if name.startswith("W at "):
+                self.assertEqual(set(marked), {min(float(row[column].strip("*")) for row in rows)})
+            else:
+                self.assertEqual(marked, [])
+
+    def observed(self, propellers, chosen, mean_level):
+        """The sentences under the first table, joined, for these runs at these thrusts; and the name
+        each run has in them: its propeller where no other run has the same, else its whole label."""
+        labels = analyze.run_labels(propellers)
+        words = "\n".join(analyze.observations(propellers, labels, chosen, mean_level))
+        propeller_ids = [run.propeller for run in propellers]
+        names = {}
+        for run in propellers:
+            names[run.id] = run.propeller if propeller_ids.count(run.propeller) == 1 else labels[run.id]
+        return words, names
+
+    def test_what_stands_out(self):
+        # Each sentence only where the data shows it, its numbers those of the runs.
+        first, second = self.experiment(self.first), self.experiment(self.second)
+        short_run, its_top = self.a_run_that_stopped_early()
+        thrusts = [thrust for thrust, _ in analyze.shared_thrusts([first, second, short_run])]
+        chosen = [thrusts[0], thrusts[-1]]
+
+        def level_by_leg(down_db):
+            return lambda row: 80.0 + (down_db if row.leg == "down" else 0.0)
+
+        words, labels = self.observed([first, second, short_run], chosen, level_by_leg(-4.0))
+        named = analyze.literal(labels[short_run.id])
+        self.assertIn(f"Compared only as far as they settled: {named} {its_top:.1f} g.", words)
+        self.assertIn(f"{analyze.literal(labels[first.id])} 4.0 dB quieter at ", words)
+        self.assertIn(f"At {chosen[-1]:g} g the least power is ", words)
+        # The levels no further apart than the legs: no propeller quieter, and said so.
+        self.assertIn("no propeller is shown to be quieter than another", words)
+        # Legs alike, runs apart: nothing of the kind said.
+        apart, _ = self.observed([first, second], [thrusts[-1]], level_by_leg(0.0))
+        self.assertNotIn("quieter at ", apart)
+        self.assertNotIn("Compared only", apart)
+        # Without a shared microphone nothing on levels at all.
+        silent, _ = self.observed([first, second], chosen, None)
+        self.assertNotIn("dB", silent)
+
+    def test_the_weighing_and_the_ceiling_stand_out(self):
+        # The second run weighed 3 g under its declared 6 g, the first as declared; the ceiling named
+        # only for a run it held, and never one at the throttle's full scale, the supply's own limit.
+        first, second = self.experiment(self.first), self.experiment(self.second)
+        thrusts = [thrust for thrust, _ in analyze.shared_thrusts([first, second])]
+        words, labels = self.observed([first, second], thrusts[-1:], None)
+        self.assertIn(f"in 1 of 2 runs, by up to 3.0 g: {analyze.literal(labels[second.id])}.", words)
+        self.assertIsNone(analyze.mass_apart(first))
+        self.assertAlmostEqual(analyze.mass_apart(second), 3.021 - 6.0)
+        real = analyze.run_summary
+
+        def held_at(ceiling):
+            def summary(run):
+                found = dict(real(run), throttle_ceiling=ceiling)
+                found["not_settled"] = [{"flags": {"throttle_limited"}, "motor_v": 4.26}] if run is first else []
+                return found
+            return summary
+
+        for ceiling, said in ((570, True), (analyze.THROTTLE_FULL_SCALE, False), (None, False)):
+            with mock.patch.object(analyze, "run_summary", held_at(ceiling)):
+                words, labels = self.observed([first, second], thrusts[-1:], None)
+            self.assertEqual("The throttle's ceiling held" in words, said, ceiling)
+            self.assertEqual(f"on the motor: {analyze.literal(labels[first.id])} 4.3 V." in words, said, ceiling)
+
+    def test_how_far_a_run_s_legs_are_apart(self):
+        # The down leg made 0.7 above the up leg, or below it: that much, with its sign, at a thrust
+        # of the down leg; a run with no down leg none.
+        first = self.experiment(self.first)
+        louder, thrust = analyze.legs_apart(first, lambda row: 5.7 if row.leg == "down" else 5.0)
+        self.assertAlmostEqual(louder, 0.7)
+        self.assertIn(thrust, [x for _, x, _, _, _ in analyze.settled_along(
+            first, "thrust_g", analyze.load_of(first, "power_w"), "down")])
+        self.assertAlmostEqual(analyze.legs_apart(first, lambda row: 4.3 if row.leg == "down" else 5.0)[0], -0.7)
+        climb = copy.copy(first)
+        climb.rows = [row for row in first.rows if row.leg == "up"]
+        self.assertIsNone(analyze.legs_apart(climb, lambda row: 5.0))
 
     def test_the_run_line_s_throttle(self):
         # The throttle over a dwell that did not settle, from telemetry.csv by hand: a copy whose

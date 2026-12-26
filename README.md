@@ -133,7 +133,8 @@ a propeller its local loading's ratio to the average ([analysis.md](doc/analysis
 the room's pressure, temperature and humidity and the air's density per window; the board's own
 health over the run, its CPU's load, its free memory and its chip's temperature, with what to look
 at flagged; each run's vibration, the stand's safety view, with what reached the sensor's rail,
-beside the run's own ceiling and watch, and its stops in words; a table of who is who first; with
+beside the run's own ceiling and watch, and its stops in words; first of all, the propellers' power
+and level at the same thrust, in one table, and who is who; with
 two experiments or more that turned, all of them drawn together, and with several runs against one
 base, each one against it on one chart and in tables common to them all ([every run against one
 base](doc/analysis.md#every-run-against-one-base)); and, of bring-up's loose

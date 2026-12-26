@@ -147,7 +147,9 @@ the card, goes to the analyzer as a pack does. [propellers/](propellers) keeps e
 file and, once it has run, its experiment's folder as the board wrote it, `<the STL file's
 name>_data/`, and the analyzer's output for it, `<the STL file's name>_report/`, made with the
 base's folder, `base_data/`, among the inputs and the base named with `--base`; the base's own
-analysis is `base_report/`.
+analysis is `base_report/`. `consolidated_<number>_report/` is that many runs against the base in
+one report, its first section the propellers at the same thrust ([the seven
+runs](propellers/consolidated_7_report/report.md)).
 
 ## Safety
 

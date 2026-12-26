@@ -1,0 +1,43 @@
+time_us,client,kind,text
+2382362148,browser1,command,experiment start
+2382362148,browser1,reply,"check level=warning code=base_supply text=the supply is at 14880 mV today and was 8964 mV at the base, over 10 % apart"
+2382362148,browser1,reply,"check level=warning code=weighed_mass text=the weighed mass, -9.92 g, is under -0.5 g: a lead caught, or a stale calibration"
+2382757079,browser1,reply,ok experiment start id=2026-12-26_1127_serrated_3fins_100mm
+2382755869,,event,"event time_us=2382755869 kind=start text=propeller serrated_3fins_100mm: 1 sweep of 7 points up and 5 down, dwell 10 s"
+2382842572,browser1,command,experiment state
+2382846687,browser1,reply,ok experiment state id=2026-12-26_1127_serrated_3fins_100mm state=running phase=silence kind=propeller name=serrated_3fins_100mm dry_run=no stop_reason=- stop_value=- text=-
+2382890526,browser1,command,experiment points from=0
+2382893302,browser1,reply,ok experiment points count=0
+2382916068,browser1,command,experiment state
+2382919851,browser1,reply,ok experiment state id=2026-12-26_1127_serrated_3fins_100mm state=running phase=silence kind=propeller name=serrated_3fins_100mm dry_run=no stop_reason=- stop_value=- text=-
+2383035606,,event,"event time_us=2383035606 kind=silence text=the silence, 10 s"
+2393475926,,event,event time_us=2393475926 kind=sweep text=sweep 1 of 1
+2394184222,,warning,warning time_us=2394184222 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/silence_plane.wav took 616 ms to write
+2394743354,,warning,warning time_us=2394743354 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/silence_top.wav took 556 ms to write
+2395374873,,warning,warning time_us=2395374873 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/silence_bottom.wav took 628 ms to write
+2403222172,,event,"event time_us=2403222172 kind=point text=sweep 1 of 1, up leg, point 1 of 7: 2200 RPM"
+2417795946,,event,"event time_us=2417795946 kind=point text=sweep 1 of 1, up leg, point 2 of 7: 3700 RPM"
+2432096443,,event,"event time_us=2432096443 kind=point text=sweep 1 of 1, up leg, point 3 of 7: 5200 RPM"
+2446297267,,event,"event time_us=2446297267 kind=point text=sweep 1 of 1, up leg, point 4 of 7: 6700 RPM"
+2460295977,,event,"event time_us=2460295977 kind=point text=sweep 1 of 1, up leg, point 5 of 7: 8200 RPM"
+2474295916,,event,"event time_us=2474295916 kind=point text=sweep 1 of 1, up leg, point 6 of 7: 9700 RPM"
+2500726299,,event,"event time_us=2500726299 kind=point text=sweep 1 of 1, up leg, point 7 of 7: 10000 RPM"
+2526558603,,event,event time_us=2526558603 kind=turn text=sweep 1 of 1: the up leg ends at 10000 RPM
+2527744219,,warning,warning time_us=2527744219 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/sweep1_up_07_top.wav took 666 ms to write
+2528327632,,warning,warning time_us=2528327632 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/sweep1_up_07_bottom.wav took 579 ms to write
+2542869108,,event,"event time_us=2542869108 kind=point text=sweep 1 of 1, down leg, point 1 of 5: 9250 RPM"
+2562555933,,event,"event time_us=2562555933 kind=point text=sweep 1 of 1, down leg, point 2 of 5: 7750 RPM"
+2563309387,,warning,warning time_us=2563309387 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/sweep1_down_01_plane.wav took 585 ms to write
+2563970448,,warning,warning time_us=2563970448 code=card_slow text=experiments/2026-12-26_1127_serrated_3fins_100mm/audio/sweep1_down_01_top.wav took 654 ms to write
+2577295951,,event,"event time_us=2577295951 kind=point text=sweep 1 of 1, down leg, point 3 of 5: 6250 RPM"
+2592046053,,event,"event time_us=2592046053 kind=point text=sweep 1 of 1, down leg, point 4 of 5: 4750 RPM"
+2606800084,,event,"event time_us=2606800084 kind=point text=sweep 1 of 1, down leg, point 5 of 5: 3250 RPM"
+2608450292,,warning,warning time_us=2608450292 code=bad_replies text=108 of 1000 replies failed in the last second
+2631418764,,event,event time_us=2631418764 kind=zero_drift text=sweep 1 of 1: the zeros are more than 0.1 g apart
+2634668058,,event,"event time_us=2634668058 kind=silence text=the silence after the sweeps, 10 s"
+2645126064,,event,"event time_us=2645126064 kind=done text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 62.3, plane 62.5, bottom 66.3 dB(A), the two within 3 dB of each other"
+2645183504,browser1,command,experiment state
+2645187896,browser1,reply,"ok experiment state id=2026-12-26_1127_serrated_3fins_100mm state=done phase=- kind=propeller name=serrated_3fins_100mm dry_run=no stop_reason=- stop_value=- text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 62.3, plane 62.5, bottom 66.3 dB(A), the two within 3 dB of each other"
+2645688024,browser1,command,experiment state
+2645691218,browser1,reply,"ok experiment state id=2026-12-26_1127_serrated_3fins_100mm state=done phase=- kind=propeller name=serrated_3fins_100mm dry_run=no stop_reason=- stop_value=- text=done: 1 sweep; the room's floor, the energy mean of the two silences: top 62.3, plane 62.5, bottom 66.3 dB(A), the two within 3 dB of each other"
+2646472067,,event,"event time_us=2646472067 kind=report text=2026-12-26_1127_serrated_3fins_100mm: results.json written, 12 dwells, in 182 ms; the card's thread kept 8780 bytes of its stack; begun with 152 KB of internal RAM free, 114 KB of it DMA-capable, 62 KB in one piece"

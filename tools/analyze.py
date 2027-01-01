@@ -181,6 +181,13 @@ tap test, record 33's levels and records overlaid; each a row of bringup.csv wit
 expects and its verdict, and what bring-up leaves in config.json as the command that sets it, in
 the board's own sign. None of it changes the exit status.
 
+**Recordings read one bit late.** Up to firmware 0.8 the board read every microphone one clock late:
+its files, and its own levels in points.csv, stand 6.02 dB too high, more where the sound was loud. A
+file says so itself, none of its samples being odd, and is put right as it is read, never on the disk
+(tools/analyzer/late_bit.py; doc/analysis.md, "Recordings read one bit late"): every level, band and
+tone here is the microphone's own, whichever firmware recorded it, so that a run and its base compare
+across the two. points.csv's levels alone are held to the file as the board read it.
+
 **The filter's history.** The board's A-weighting runs from boot, so its state when a window opens
 comes from sound no file holds. The analyzer gives the filter the file's first half second turned
 about the start, an odd extension pivoted on a quadratic fitted to the first millisecond. Against
@@ -274,7 +281,7 @@ from matplotlib.ticker import FuncFormatter, MaxNLocator, NullFormatter  # noqa:
 
 # The analyzer's own modules, in tools/analyzer/ beside this file: Python puts a program's own
 # folder first on its path, so that they load wherever the analyzer is run from.
-from analyzer import air, bringup, health, report_html, vibration  # noqa: E402
+from analyzer import air, bringup, health, late_bit, report_html, vibration  # noqa: E402
 # The setup's rule for the command that opens a file with the system's own program, which the last
 # lines give when no browser starts from here: one rule, the setup's, for both.
 from setup_host import is_wsl, open_command  # noqa: E402
@@ -283,7 +290,7 @@ from setup_host import is_wsl, open_command  # noqa: E402
 import stand  # noqa: E402
 
 #: The analyzer's version, in analysis.json and on the report.
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 
 # --- the board's rules (doc/protocol.md, "Analysis") -----------------------------------------------
 
@@ -1414,6 +1421,9 @@ class PointsRow:
                                     for name in air.ROOM_SENSOR_COLUMNS + air.ROOM_CORRECTED_COLUMNS
                                     if name in header}
         self.recomputed = {}
+        #: **The levels of recordings read one bit late, as they were read** ([`late_bit`]), by quantity:
+        #: what points.csv's are held to, as the board worked them out from the same samples.
+        self.as_read = {}
         self.derived = {}
         #: **The window's acoustics at each microphone** ([`window_acoustics`]): its levels, its
         #: bands, its spectrum and its tones, by position; kept apart from `derived`, which
@@ -1591,6 +1601,9 @@ class Experiment:
         self.sound_readings = {}
         #: The spectra's frequencies, one array for every file at a rate ([`sound_reading`]).
         self.sound_frequencies = {}
+        #: **The microphones' files read one bit late** ([`late_bit`]), by name, each with how many of
+        #: its samples were turned back; empty from firmware 0.9 on.
+        self.late_recordings = {}
 
     def check_headers(self):
         """**Each CSV file's header against protocol.md's columns**: a column missing, unknown or
@@ -1938,13 +1951,14 @@ def allowed_difference(quantity, recomputed):
     return allowed
 
 
-def compare(experiment, row, quantity, board, recomputed):
+def compare(experiment, row, quantity, board, recomputed, reason=""):
     """**One comparison**: agrees, disagrees, both empty, or not checked, with the numbers behind
-    it. "Both empty" -- a part that was missing, empty in points.csv and in the files alike -- is
-    consistent, but no number was compared, so it is counted apart."""
+    it, and `reason`, what is to be known of them. "Both empty" -- a part that was missing, empty in
+    points.csv and in the files alike -- is consistent, but no number was compared, so it is counted
+    apart."""
     entry = {"experiment": experiment.id, "where": row.label, "row": row.number, "quantity": quantity,
              "points_csv": board, "recomputed": None, "difference": None, "allowed": None,
-             "verdict": "agrees", "reason": "", "by_design": False}
+             "verdict": "agrees", "reason": reason, "by_design": False}
     if isinstance(recomputed, NotChecked):
         entry["verdict"] = "not checked"
         entry["reason"] = recomputed.reason
@@ -2199,11 +2213,12 @@ def indexed_files(experiment):
 
 
 def analyze_recording(experiment, name, row, position):
-    """**One of an experiment's microphone files**: its levels, read as the board read it, and
-    the level the check compares: a number, None for a file of zeros, or a `NotChecked` for a file
-    the board's filter does not apply to. A format other than protocol.md's mono PCM at 48,000 a
-    second is a file problem; a depth other than 24 bits only a note, as any depth reads at the
-    board's scale."""
+    """**One of an experiment's microphone files**: its record and its level less the position's
+    offset: a number, None for a file of zeros, or a `NotChecked` for a file the board's filter does
+    not apply to. The check compares that level, or, for a file read one bit late ([`late_bit`]), the
+    record's `as_read_a_weighted_db`, the level the board read, less the same offset. A format other
+    than protocol.md's mono PCM at 48,000 a second is a file problem; a depth other than 24 bits only
+    a note, as any depth reads at the board's scale."""
     record = {"experiment": experiment.id, "file": name, "position": position, "window": row.label,
               "notes": []}
     try:
@@ -2228,8 +2243,11 @@ def analyze_recording(experiment, name, row, position):
     if wav.rate_hz == SAMPLE_RATE_HZ and wav.frames != expected_frames:
         record["notes"].append(f"{wav.frames} frames, where the window is {expected_frames} long")
     # The levels from the file's one reading, its Welch power worked out with them for the acoustics.
-    levels = sound_reading(experiment, name, wav)["levels"]
+    reading = sound_reading(experiment, name, wav)
+    levels = reading["levels"]
     record.update(levels)
+    record["turned_samples"] = reading["turned"]
+    record["as_read_a_weighted_db"] = reading["as_read_a_weighted_db"]
     offset = experiment.offsets_db.get(position, 0.0)
     record["offset_db"] = offset
     record["a_weighted_less_offset_db"] = levels["a_weighted_db"] - offset if levels["a_weighted_db"] is not None else None
@@ -2750,6 +2768,9 @@ def analyze_experiment(experiment, zero_rule="last"):
             record["points_csv_db"] = row.board.get(quantity)
             result["recordings"].append(record)
             row.recomputed[quantity] = level
+            as_read_db = record.get("as_read_a_weighted_db")
+            if as_read_db is not None and not isinstance(level, NotChecked):
+                row.as_read[quantity] = as_read_db - record["offset_db"]
             row.derived[f"sound_{position}_unweighted_db"] = record.get("unweighted_db")
         name = file_for(experiment, row, None) if row.records() else None
         summary, reason = analyze_vibration(experiment, name) if name else (None, None)
@@ -2790,7 +2811,10 @@ def analyze_experiment(experiment, zero_rule="last"):
                     row.recomputed[quantity] = row.derived.get(derived)
     for row in experiment.rows:
         for quantity in row.columns:
-            if quantity in row.recomputed:
+            if quantity in row.as_read:
+                result["comparisons"].append(compare(experiment, row, quantity, row.board.get(quantity),
+                                                     row.as_read[quantity], "the file as the board read it, one bit late"))
+            elif quantity in row.recomputed:
                 result["comparisons"].append(compare(experiment, row, quantity, row.board.get(quantity),
                                                      row.recomputed[quantity]))
     judge(experiment, result)
@@ -3719,7 +3743,8 @@ def chart_value(row, quantity, experiment):
     one, else points.csv's; thrust and the power less idle from the zero line first, then the
     analyzer's own reckoned from the last zero, then points.csv's; the wake's corrected pressure,
     the loading and the air the analyzer's alone ([`DERIVED_VALUES`]); a dry run's speed is
-    points.csv's, simulated."""
+    points.csv's, simulated. A level only points.csv has, in a run whose recordings were read one bit
+    late, is that bit's 6.02 dB lower."""
     if quantity in DERIVED_VALUES:
         value = row.derived.get(quantity)
         return value if isinstance(value, float) else None
@@ -3733,7 +3758,11 @@ def chart_value(row, quantity, experiment):
     if isinstance(recomputed, (float, int)) and not isinstance(recomputed, bool):
         return float(recomputed)
     board = row.board.get(quantity)
-    return float(board) if board is not None else None
+    if board is None:
+        return None
+    if QUANTITIES[quantity][1] == "level" and experiment.late_recordings:
+        return float(board) - late_bit.TOO_HIGH_DB
+    return float(board)
 
 
 # --- the room (doc/protocol.md, Steps: the silence and the silence after) -------------------------------
@@ -3940,7 +3969,8 @@ def floor_words(room):
 
 def listen_before_start(experiment):
     """**The last `listen` before Start**, as config.json's `room_noise` keeps it: each position's
-    level as the reply gave it, to 0.1 dB, and its age at Start in whole seconds. For the report's
+    level as the reply gave it, to 0.1 dB, less the 6.02 dB a board that read its microphones one bit
+    late heard too much ([`late_bit`]), and its age at Start in whole seconds. For the report's
     facts only: the analyzer's own comparison is points.csv's two silences. None when the file has
     no `room_noise` (a firmware before it), or no listen came in the 15 minutes before Start."""
     room_noise = experiment.config.get("room_noise")
@@ -3953,7 +3983,7 @@ def listen_before_start(experiment):
     for position in POSITIONS:
         level = number(listened.get(position))
         if level is not None:
-            levels[position] = level
+            levels[position] = level - late_bit.TOO_HIGH_DB if experiment.late_recordings else level
     if not levels:
         return None
     return {"levels_dba": levels, "age_s": whole_number(room_noise.get("listen_age_s"))}
@@ -4061,14 +4091,19 @@ def sound_reading(experiment, name, wav=None):
     ([`release_readings`]). The check's levels ([`analyze_recording`]), the loudest point, the noise
     map, the bands and the tones all take this one reading, so that no file is read twice.
 
+    A file read one bit late is put right first ([`late_bit.sound`]), and noted in the experiment's
+    `late_recordings`: everything here is of the sound as the microphone sent it, but for
+    "as_read_a_weighted_db", the A-weighted level of the file as it stands, which the board's own is
+    held to; None for a file read in step, as "turned", the samples turned back, is.
+
     Returns {"levels": the file's own A-weighted and unweighted levels and its peak at the nominal
-    sensitivity ([`sound_levels`]); "spectrum": Welch's method over the whole file
-    ([`DWELL_SPECTRUM_SEGMENT`]) at the file's own rate, its windows as long in time as 16,384
-    samples at 48 kHz, on its first channel, as its levels are -- the bands' frequencies, their
-    powers in counts², the bands' width and the file's rate; "why": None, "unread" for a file the
-    analyzer cannot read, which [`analyze_recording`] names a problem, or "short" for one holding
-    fewer than 16 samples, too few for a spectrum, as a microphone that delivered nothing leaves a
-    header alone}. A file it cannot read has neither; one too short its levels alone."""
+    sensitivity ([`sound_levels`]); "turned" and "as_read_a_weighted_db"; "spectrum": Welch's method
+    over the whole file ([`DWELL_SPECTRUM_SEGMENT`]) at the file's own rate, its windows as long in
+    time as 16,384 samples at 48 kHz, on its first channel, as its levels are -- the bands'
+    frequencies, their powers in counts², the bands' width and the file's rate; "why": None, "unread"
+    for a file the analyzer cannot read, which [`analyze_recording`] names a problem, or "short" for
+    one holding fewer than 16 samples, too few for a spectrum, as a microphone that delivered nothing
+    leaves a header alone}. A file it cannot read has neither; one too short its levels alone."""
     found = experiment.sound_readings.get(name)
     if found is not None:
         return found
@@ -4079,8 +4114,12 @@ def sound_reading(experiment, name, wav=None):
             found = {"levels": None, "spectrum": None, "why": "unread"}
             experiment.sound_readings[name] = found
             return found
-    counts = wav.counts(0)
-    found = {"levels": sound_levels(counts, wav.rate_hz), "spectrum": None, "why": None}
+    counts, turned = late_bit.sound(wav)
+    found = {"levels": sound_levels(counts, wav.rate_hz), "spectrum": None, "why": None, "turned": turned,
+             "as_read_a_weighted_db": None}
+    if turned is not None:
+        experiment.late_recordings[name] = turned
+        found["as_read_a_weighted_db"] = sound_levels(wav.counts(0), wav.rate_hz)["a_weighted_db"]
     frequencies, power = dwell_power(counts, wav.rate_hz)
     if len(frequencies) < 2:
         found["why"] = "short"
@@ -5878,7 +5917,13 @@ def analyze_loose(recording, settings=None):
     if wav.channels == 1:
         if where in POSITIONS:
             record["position"] = where
-        whole = wav.counts(0)
+        whole, turned = late_bit.sound(wav)
+        if turned is not None:
+            record["turned_samples"] = turned
+            words = "read one bit late by a firmware before 0.9, and put right: its levels 6.02 dB below the file's as it stands"
+            if turned:
+                words += f", and lower still by the signs of {turned:,} samples turned back"
+            record["notes"].append(words)
         # The file above 10 Hz, filtered whole and then cut, so that no cut makes an edge of its own
         # for the filter: the offset's slow return after the start lies below it.
         above = bringup.above_slow_return(whole, wav.rate_hz)
@@ -5894,6 +5939,9 @@ def analyze_loose(recording, settings=None):
             counts = whole[left_out:]
             steady = above[left_out:] if above is not None else None
         record.update(sound_levels(counts, wav.rate_hz))
+        if turned is not None:
+            # The board's `listen`, which bring-up holds record 33 to, read its microphones the same way.
+            record["as_read_a_weighted_db"] = sound_levels(wav.counts(0)[left_out:], wav.rate_hz)["a_weighted_db"]
         # Its unweighted level and its peak above 10 Hz, as the offset's slow return after the start
         # lies below it: its A-weighted level and its bands as they were.
         if steady is not None and record["unweighted_db"] is not None:
@@ -9732,7 +9780,7 @@ def write_outputs(analysis, folder, chart_format=SVG):
                         "channels", "a_weighted_db", "unweighted_db", "peak_dbfs", "offset_db", "a_weighted_less_offset_db",
                         "points_csv_db", "vibration_x_mean_g", "vibration_y_mean_g", "vibration_z_mean_g",
                         "vibration_x_mg", "vibration_y_mg", "vibration_z_mg", "vibration_lost", "notes", "record_id",
-                        "start_left_out_s"]
+                        "start_left_out_s", "turned_samples", "as_read_a_weighted_db"]
     recording_rows = []
 
     def recording_row(record, dry_run):
@@ -14697,6 +14745,8 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     microphones = ", ".join(str(position) for position in recorded)
     sensors.append("microphones: " + (literal(microphones) if microphones else "none"))
     facts.append(("Sensors", "; ".join(sensors)))
+    facts.append(("Microphones' recordings", late_bit.words(
+        len(outcome.get("recordings", [])), list(experiment.late_recordings.values()))))
     # The head's numbers, the supply and the limits at the experiment's voltage, from config.json alone.
     head = head_numbers(experiment)
     facts.append(("Supply", supply_words(head)))
@@ -14752,10 +14802,12 @@ def experiment_markdown(experiment, outcome, summary, base_experiment, charts, h
     unchecked = outcome.get("unchecked", 0)
     windows = (f"the telemetry means of {outcome.get('windows_worked_out', 0)} of {outcome.get('windows', 0)} "
                "windows worked out")
+    # A board that read its microphones one bit late worked its levels out from the same samples.
+    as_read = " of the files as it read them, one bit late" if experiment.late_recordings else ""
     parts.append("### The board's numbers")
     if verdict == "passed":
         parts.append(f"✓ **Trusted.** All {compared} numbers of points.csv the files can give agree with them: means "
-                     f"within 0.01 % or 0.001 of their unit, levels within 0.01 dB; {windows}.")
+                     f"within 0.01 % or 0.001 of their unit, levels within 0.01 dB{as_read}; {windows}.")
     elif verdict == "failed":
         parts.append(f"✗ **{len(disagreements)} of {compared} numbers disagree** with what the files give:")
         parts.append(list_markdown([describe(entry) for entry in disagreements]))

@@ -4182,7 +4182,7 @@ class LoudestDwell(unittest.TestCase):
     @staticmethod
     def experiment(rows):
         from types import SimpleNamespace
-        return SimpleNamespace(rows=rows)
+        return SimpleNamespace(rows=rows, late_recordings={})
 
     def loudest(self, rows):
         """(index, position, level) of the loudest dwell, or None."""
@@ -11221,7 +11221,8 @@ class BringUp(Temporary):
         with open(os.path.join(out, "recordings.csv"), newline="", encoding="utf-8") as file:
             reader = csv.DictReader(file)
             recordings = list(reader)
-        self.assertEqual(reader.fieldnames[-2:], ["record_id", "start_left_out_s"])
+        self.assertEqual(reader.fieldnames[-4:], ["record_id", "start_left_out_s", "turned_samples",
+                                                  "as_read_a_weighted_db"])
         self.assertEqual({row["record_id"] for row in recordings}, {str(record) for record in
                                                                      (21, 22, 23, 33, 34, 35, 36, 37, 38, 39, 40, 41,
                                                                       42, 43, 51, 52)})

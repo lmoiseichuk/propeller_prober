@@ -565,6 +565,10 @@ samples start on a sector: 144,000 bytes/s, 1,440,512 bytes for 10 s. Three micr
 4.32 MB a 10 s dwell and 12.96 MB at 30 s, written in 2.2-6.5 s at 6-2 MB/s; telemetry.csv adds
 about 2 kB/s, and a 64 GB card, about 63 GB usable, holds about 560 experiments like
 [the 100 mm example](#points), [vibration](#vibration) included.
+In the files of every firmware before 0.9 each sample is one bit late: twice what the microphone
+sent, its sign turned where the sound was loud, as the levels in points.csv, `listen`'s and the
+status line's were worked out from it. The analyzer puts such a file right as it reads it
+([analysis.md](analysis.md#recordings-read-one-bit-late)); another program shows it 6 dB too loud.
 The I2S buses clock only while something needs them: an experiment from its start to its end,
 `record` from its command to its files, a probe for 2.3 s or a listen for 2.5 s. An INMP441 sends
 zeros for about 85 ms after its clock starts, so a recording never begins in a bus's first 110 ms,

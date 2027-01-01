@@ -352,7 +352,7 @@ no .python-version file. The developer's commands, the fake and the tests, may k
 
 ```
 uv run tools/fake_experiment.py fake --with-base --pack fake/pack.zip      # a synthetic pack to try it on
-uv run python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py   # the tests
+uv run python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_late_bit.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py   # the tests
 ```
 
 The tests skip what needs a tool that is missing: cargo, for the crates' examples and the
@@ -374,7 +374,7 @@ python3 -m venv --system-site-packages .venv                                   #
 python3 -m venv .venv                                                          # elsewhere; on Windows, py -m venv .venv
 .venv/bin/pip install numpy scipy matplotlib mosqito "pyuff<2.5.4"             # on Windows, .venv\Scripts\pip
 .venv/bin/python tools/analyze.py pack.zip --open                              # the analyzer; .venv\Scripts\python on Windows
-.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py
+.venv/bin/python -B -m unittest tools/test_analyze.py tools/test_health.py tools/test_late_bit.py tools/test_room_sensors.py tools/test_results.py tools/test_setup_host.py
 ```
 
 ## License

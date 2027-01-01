@@ -26,6 +26,7 @@
     tools/fake_experiment.py out --stopped-by watch_vibration   # the watch's vibration rule stopped it once
     tools/fake_experiment.py out --stopped-by vibration_high    # the vibration ceiling stopped it once
     tools/fake_experiment.py out --no-vibration-limits   # no vibration watch and ceiling, as an earlier firmware
+    tools/fake_experiment.py out --late-bit              # the microphones read one bit late, as before 0.9
 
 For the host analyzer's tests (tools/test_analyze.py) and for trying tools/analyze.py without a
 stand. It writes one experiment's folder as doc/protocol.md's "Data files" lays it out, the formats
@@ -56,6 +57,12 @@ has settled into it, and its mean square is exactly the sum of each sine's A² �
 filter's gain there squared: the gain is worked out from the A-weighting's coefficients
 (firmware/src/weighting.rs) in the frequency domain, never by filtering. That level less the
 position's offset, to 0.001 dB, is what points.csv gets.
+
+**Microphones read one bit late** (`Setup.late_bit`, --late-bit; doc/analysis.md, "Recordings read
+one bit late"), as every firmware before 0.9 read them: the same sounds, each sample doubled and cut
+to 24 bits, and the board's levels those of what it read. What it read repeats with the window's
+length as the sound does, so its level too comes from its spectrum and the filter's gains, never
+from filtering it. Off by default.
 
 **The propeller's tones**, when `Setup.tones_db` asks for them (--tones): sines at the shaft's
 frequency, the blade-passing frequency, its second harmonic and the motor's electrical frequency,
@@ -409,6 +416,8 @@ class Setup:
     #: has always written it; stand.md's place, 102 mm, as an option.
     diameter_mm: float = 100
     wake_height_mm: float = 58
+    #: **The microphones read one bit late** (the module's notes): False reads them in step.
+    late_bit: bool = False
     #: **The room's sensors that answered** (protocol.md, `room_sensors`): without the BMP280 the
     #: pressure column is empty, without the SHT45 the temperature and humidity are, and
     #: config.json's `room_sensors` lists only those that did.
@@ -1007,7 +1016,7 @@ def recording_signal(setup, window, position, generator, room):
     scale = 10.0 ** (change_db / 20.0)
     if window.kind == "silence_after" and position in room:
         kept = room[position]
-        return render(kept["spectrum"] * scale, frames), kept["level"] + change_db
+        return as_read(setup, render(kept["spectrum"] * scale, frames), kept["level"] + change_db)
     spectrum = numpy.zeros(frames // 2 + 1, dtype=complex)
     amplitudes = numpy.zeros(frames // 2 + 1)
     bin_hz = SAMPLE_RATE_HZ / frames
@@ -1040,10 +1049,27 @@ def recording_signal(setup, window, position, generator, room):
     gains = a_weighting_gain(numpy.arange(frames // 2 + 1) * bin_hz)
     mean_square = float(numpy.sum(amplitudes ** 2 / 2.0 * gains ** 2))
     level = 10.0 * math.log10(mean_square) + NOMINAL_DB
-    if window.kind == "silence":
-        room[position] = {"spectrum": spectrum, "level": level}
     # Every amplitude scaled by `scale` scales the mean square by its square: + Δ dB exactly.
-    return render(spectrum * scale, frames), level + change_db
+    samples, level = as_read(setup, render(spectrum * scale, frames), level + change_db)
+    if window.kind == "silence":
+        # A silence is never scaled: its level is the one the board compares the silence after's with.
+        room[position] = {"spectrum": spectrum, "level": level}
+    return samples, level
+
+
+def as_read(setup, samples, level):
+    """**A recording as the board read it, and its level before the offset**: both as they are, or,
+    one bit late (`Setup.late_bit`), each sample doubled and cut to 24 bits, the level then that of
+    what was read: the mean square of its spectrum through the filter's gains, by Parseval's theorem."""
+    if not setup.late_bit:
+        return samples, level
+    late = (2 * samples + 2 ** 23) % 2 ** 24 - 2 ** 23
+    frames = len(late)
+    gains = a_weighting_gain(numpy.arange(frames // 2 + 1) * SAMPLE_RATE_HZ / frames)
+    power = numpy.abs(numpy.fft.rfft(late) * gains) ** 2
+    # Every bin but the first and the last stands for two, its negative frequency's too.
+    power[1:-1] *= 2.0
+    return late, 10.0 * math.log10(float(numpy.sum(power)) / frames ** 2) + NOMINAL_DB
 
 
 def add_tones(setup, window, spectrum, amplitudes, frames):
@@ -2334,6 +2360,8 @@ def main(arguments=None):
                              "the room's temperature the BMP280's made the room's there")
     parser.add_argument("--no-vibration-limits", action="store_true",
                         help="no vibration watch and ceiling in config.json and points.csv, as an earlier firmware")
+    parser.add_argument("--late-bit", action="store_true",
+                        help="the microphones read one bit late, as every firmware before 0.9 read them")
     parser.add_argument("--stopped-by", choices=tuple(STOPS), default=None,
                         help="one stop of the vibration's in the first sweep's last up dwell")
     parser.add_argument("--seed", type=int, default=1)
@@ -2357,7 +2385,8 @@ def main(arguments=None):
                   bmp280_temperature_offset_c=options.bmp280_temperature_offset,
                   aht20_temperature_offset_c=options.aht20_temperature_offset,
                   sht45_silent_windows=tuple(int(word) for word in options.sht45_silent.split(",") if word.strip()),
-                  vibration_limits=not options.no_vibration_limits, stopped_by=options.stopped_by)
+                  vibration_limits=not options.no_vibration_limits, stopped_by=options.stopped_by,
+                  late_bit=options.late_bit)
     # Every experiment's folder new, looked for before anything is written: run again into the
     # same folder, the fake would otherwise stop half-way with Python's own error, the baseline
     # perhaps written and the experiment not. An id is the start's moment and the name alone, as

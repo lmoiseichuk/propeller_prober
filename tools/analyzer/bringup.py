@@ -1828,7 +1828,9 @@ def room_rows(groups, settings):
         listened = settings.listen.get(position)
         if listened is None:
             continue
-        difference = level - listened if level is not None else None
+        # A file read one bit late is held to `listen` as it stands: the board heard the room so.
+        heard = record.get("as_read_a_weighted_db", level)
+        difference = heard - listened if heard is not None else None
         passed = difference is not None and abs(difference) <= ROOM_REACH_DB
         note = (f"listen's {listened:.1f} dB(A)" + (f", the file {signed_words(difference)} dB from it"
                                                        if difference is not None else ""))

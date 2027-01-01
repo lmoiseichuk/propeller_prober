@@ -95,7 +95,8 @@ every experiment's drawn together.
 
 **Built now, in [the analyzer](#the-analyzer): the loudest point, the noise across the run, and
 each settled point's one-third-octave bands, level above 18 kHz, spectrum and tones.** Each
-microphone's file is read once, its levels and its Welch power shared by all of them.
+microphone's file is read once, its levels and its Welch power shared by all of them, a file read
+one bit late put right first ([below](#recordings-read-one-bit-late)).
 **The loudest point** is the settled dwell, one not flagged `unsettled` or `aborted`, with the
 greatest A-weighted level at any microphone, each level the analyzer's own from the WAV file less
 the position's offset, else points.csv's; the first in points.csv's order wins a tie. The report
@@ -229,6 +230,37 @@ formula thrust's term adds to torque's on the wake side, so they peak up to 17°
 2-11 dB louder at the bottom microphone than the top (computed); thickness noise peaks in the plane;
 thrust fluctuating as each blade passes the cell radiates along the axis. Below 285-376 Hz the
 microphones are in the hub's near field; the base and lid reflect; the holder shades the bottom one.
+
+### Recordings read one bit late
+
+**Built, in [the analyzer](#the-analyzer).** Every firmware before 0.9 read each microphone one
+clock late: of a sample's 24 bits the first, its sign, was lost, and a 0 came in behind the last. A
+value v arrived as 2 v cut to 24 bits. **Every level is 6.02 dB too high** for it, in points.csv as in
+the files, which changes no comparison between two of them. **And a value beyond half of the
+microphone's full scale**, 114 dB SPL for a tone that just reaches it, **has its sign turned**, which
+crackles and adds noise of its own, up to another 6.5 dB in a window's A-weighted level. Of the first
+eight experiments' 363 recordings, all read so, 61 hold such samples: 57 of the bottom microphone's,
+in the propeller's air stream, and four of the plane's, at the higher speeds. So a loud window's
+level, set against a quiet one's, was too high by more than either's 6.02 dB.
+**Found by the file itself**: none of its samples is odd, where a microphone's own lowest bit is as
+often 1 as 0. The firmware's version is not asked.
+**Put right as it is read, never on the disk** (tools/analyzer/late_bit.py): a card's files, and
+those kept in [propellers/](../propellers), stay as the board wrote them. A recording that never came
+near half of full scale is halved, which is exact. In a louder one each sample has two readings, one
+full scale apart, and the sound around it decides: a linear predictor of order 32, learnt from the
+recording, says what each sample should be from those before it, and runs of samples are turned to
+their other reading wherever that lowers the squared misses' sum, until no run does.
+**How well**, on sounds whose every sample is known: the 24 loudest recordings, put right, made 7 %
+quicker, softer or louder, and read one bit late again. About one sample in 10,000 comes back wrong,
+nearly all in the few loudest, where the air drives the microphone to its limit for milliseconds; the
+A-weighted level is then within 0.05 dB and each one-third-octave band within 0.2 dB.
+**What follows it**: every level, band, spectrum and tone, so that a run read in step and a base read
+late compare as they are; a level only the board has, `listen`'s before Start or one whose file is
+missing, is taken 6.02 dB lower. points.csv's levels alone are held to the file as the board read it,
+within the same 0.01 dB, as they were worked out from those samples. The report says so among each
+experiment's facts, *Microphones' recordings*, and recordings.csv gives each such file's
+`turned_samples`, 0 for one only halved, and its `as_read_a_weighted_db`, both empty for a file read
+in step.
 
 ### The cepstrum
 
@@ -623,7 +655,7 @@ each file's own charts keeping the numbers they had before these. Each file is g
 id of its name, `<id>_<position>.wav` or `<id>_vibration.wav`, and of two files of one name, as a
 folder and its ZIP give them, only the first is read by the checks. **A microphone's start.** The
 board starts a microphone's bus for each recording, and the microphone's output falls from a large
-offset, about a quarter of full scale on the stand's first six files, then returns slowly over about
+offset, about an eighth of full scale on the stand's first six files, then returns slowly over about
 2 s: all below 10 Hz, where it would be a loose file's unweighted level and peak, 20 to 30 dB above
 the sound's, and nothing of its A-weighted level or its bands (1 dB at most, the scatter of two
 stretches of noise). So a loose microphone file's unweighted level and peak are taken above 10 Hz,
@@ -687,8 +719,8 @@ separated by `;`), `position_or_axis`, `measured` (a number, or the modes' text 
 for a number bring-up gives no range for), `note` and `to_set`; loose_peaks.csv has a row a peak:
 `record_id`, `file`, `position`, `rank`, `frequency_hz`, `level_db` and `above_floor_db`; each loose
 microphone file is a row of bands.csv of kind `loose`, its experiment empty and `record_id` and
-`file` in the last two columns; recordings.csv's last two columns are `record_id` and
-`start_left_out_s`. analysis.json's `loose_recordings` gain `record_id`, `position`,
+`file` in the last two columns; recordings.csv has `record_id` and `start_left_out_s` too, before
+the two of [a file read one bit late](#recordings-read-one-bit-late). analysis.json's `loose_recordings` gain `record_id`, `position`,
 `start_left_out_s`, `z_bands_db`, `a_bands_db`, `above_18khz_db`, `fine` (the peaks, the comb and
 the display's lines), `tap` (the taps' times and each channel's modes, each [Hz, dB of the
 channel's units squared], and damping) and a vibration file's `vibration_full_scale`; its `bringup`,

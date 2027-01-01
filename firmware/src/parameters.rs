@@ -311,7 +311,7 @@ pub const RULES: &[Rule] = &[
         name: "vibration_limit_g",
         takes: Takes::Real(*VIBRATION_LIMIT_G.start(), *VIBRATION_LIMIT_G.end()),
         disarmed: false,
-        about: "The vibration ceiling in g RMS: any axis above it over 0.5 s stops the motor wherever it turns, ramps included. The motor alone reached 5.6 g, the standard propeller 12 g at a resonance and 14.5 g over a dwell. 0 turns it off, as 16 does, which no reading can pass. A new experiment starts from it.",
+        about: "The vibration ceiling in g RMS: any axis above it over 0.5 s stops the motor wherever it turns, ramps included. The motor alone reached 5.6 g in the base of 2026-12-21, the standard propeller 12 g at a resonance and 14.5 g over a dwell. 0 turns it off, as 16 does, which no reading can pass. A new experiment starts from it.",
     },
 ];
 

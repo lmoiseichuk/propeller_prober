@@ -40,9 +40,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,the silence,current_a,0.0232883,0.023288333333333334,-3.333333333313537e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence,power_w,0.208755,0.2087548145833333,1.8541666668703272e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence,power_less_idle_w,,,,,both empty,empty in points.csv and in the files alike,last
-2026-12-22_2038_base080,no,measured,the silence,sound_top_dba,61.143,61.14321020245263,-0.00021020245262803883,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,the silence,sound_plane_dba,61.254,61.254014116072305,-1.4116072307501781e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,the silence,sound_bottom_dba,63.858,63.858682877362774,-0.0006828773627773899,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,the silence,sound_top_dba,61.143,61.14321020245263,-0.00021020245262803883,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,the silence,sound_plane_dba,61.254,61.254014116072305,-1.4116072307501781e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,the silence,sound_bottom_dba,63.858,63.858682877362774,-0.0006828773627773899,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,the silence,wake_pa,-0.043,-0.04300505050505049,5.050505050493981e-06,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence,wake_deviation_pa,0.005,0.004965026650876498,3.497334912350245e-05,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence,vibration_x_mg,8.346,8.345503879898153,0.000496120101846742,0.0015,agrees,,last
@@ -80,9 +80,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",current_a,0.0579717,0.057971666666666664,3.333333333660482e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",power_w,0.519246,0.5192459854166668,1.4583333207696114e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",power_less_idle_w,0.308072,0.30807213975000003,-1.397500000166474e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",sound_top_dba,71.194,71.1942629898699,-0.00026298986989559126,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",sound_plane_dba,80.878,80.87782816266034,0.00017183733966419368,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",sound_bottom_dba,72.334,72.33403073729855,-3.073729854463636e-05,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",sound_top_dba,71.194,71.1942629898699,-0.00026298986989559126,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",sound_plane_dba,80.878,80.87782816266034,0.00017183733966419368,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",sound_bottom_dba,72.334,72.33403073729855,-3.073729854463636e-05,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",wake_pa,0.0,0.00030267499111720497,-0.00030267499111720497,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",wake_deviation_pa,0.005,0.005051998497722398,-5.199849772239817e-05,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 1 (2200 RPM)",vibration_x_mg,281.501,281.5013048209947,-0.0003048209946996394,0.02865013048209947,agrees,,last
@@ -100,9 +100,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",current_a,0.0800397,0.08003973509933775,-3.5099337741817394e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",power_w,0.716574,0.7165736568708609,3.431291391020608e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",power_less_idle_w,0.505498,0.5054980837472406,-8.374724058679561e-08,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",sound_top_dba,80.166,80.16600744079088,-7.440790881219073e-06,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",sound_plane_dba,84.568,84.5680102982433,-1.029824329634721e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",sound_bottom_dba,81.319,81.3186324655351,0.000367534464899677,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",sound_top_dba,80.166,80.16600744079088,-7.440790881219073e-06,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",sound_plane_dba,84.568,84.5680102982433,-1.029824329634721e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",sound_bottom_dba,81.319,81.3186324655351,0.000367534464899677,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",wake_pa,-0.004,-0.003843053652098881,-0.0001569463479011192,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",wake_deviation_pa,0.006,0.005890060338197427,0.00010993966180257355,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 2 (3700 RPM)",vibration_x_mg,205.424,205.42364835336338,0.00035164663663067586,0.02104236483533634,agrees,,last
@@ -120,9 +120,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",current_a,0.104453,0.10445333333333333,-3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",power_w,0.934707,0.9347070958333333,-9.583333338003541e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",power_less_idle_w,0.72373,0.7237297223888889,2.7761111109914083e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",sound_top_dba,84.274,84.27412349946346,-0.00012349946345580065,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",sound_plane_dba,88.218,88.2175654367872,0.00043456321280643806,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",sound_bottom_dba,82.64,82.64011622971141,-0.00011622971140923255,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",sound_top_dba,84.274,84.27412349946346,-0.00012349946345580065,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",sound_plane_dba,88.218,88.2175654367872,0.00043456321280643806,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",sound_bottom_dba,82.64,82.64011622971141,-0.00011622971140923255,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",wake_pa,0.005,0.0047549362976498505,0.0002450637023501496,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",wake_deviation_pa,0.017,0.016727440856090334,0.0002725591439096675,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 3 (5200 RPM)",vibration_x_mg,93.84,93.83979699539218,0.00020300460782607388,0.00988397969953922,agrees,,last
@@ -140,9 +140,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",current_a,0.133503,0.13350333333333333,-3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",power_w,1.19402,1.1940177229166669,2.2770833332241835e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",power_less_idle_w,0.983154,0.983154106888889,-1.0688888907317562e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",sound_top_dba,87.617,87.61739427746387,-0.00039427746386877516,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",sound_plane_dba,90.166,90.16653204772444,-0.0005320477244481481,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",sound_bottom_dba,88.473,88.47303362933512,-3.362933512107702e-05,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",sound_top_dba,87.617,87.61739427746387,-0.00039427746386877516,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",sound_plane_dba,90.166,90.16653204772444,-0.0005320477244481481,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",sound_bottom_dba,88.473,88.47303362933512,-3.362933512107702e-05,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",wake_pa,0.024,0.024166996599157393,-0.00016699659915739296,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",wake_deviation_pa,0.017,0.017390598562460335,-0.0003905985624603342,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 4 (6700 RPM)",vibration_x_mg,93.529,93.52932642283838,-0.0003264228383841328,0.009852932642283839,agrees,,last
@@ -160,9 +160,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",current_a,0.161886,0.16188590604026845,9.395973155079673e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",power_w,1.44712,1.4471243057885907,-4.305788590786008e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",power_less_idle_w,1.23637,1.236368487080537,1.5129194630425502e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",sound_top_dba,82.604,82.60456034499913,-0.0005603449991298248,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",sound_plane_dba,86.346,86.34619351716553,-0.00019351716552762355,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",sound_bottom_dba,86.135,86.1355316033304,-0.0005316033304012535,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",sound_top_dba,82.604,82.60456034499913,-0.0005603449991298248,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",sound_plane_dba,86.346,86.34619351716553,-0.00019351716552762355,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",sound_bottom_dba,86.135,86.1355316033304,-0.0005316033304012535,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",wake_pa,0.035,0.03493081569463478,6.918430536522607e-05,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",wake_deviation_pa,0.022,0.022203027267421956,-0.00020302726742195756,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 5 (8200 RPM)",vibration_x_mg,124.433,124.4331436134445,-0.00014361344449298485,0.012943314361344452,agrees,,last
@@ -180,9 +180,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",current_a,0.188568,0.18856833333333334,-3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",power_w,1.68452,1.6845228166666668,-2.816666666793921e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",power_less_idle_w,1.47391,1.4739071485833335,2.8514166665605245e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",sound_top_dba,81.574,81.57387444006639,0.00012555993360763296,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",sound_plane_dba,87.884,87.88408455385135,-8.455385135164306e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",sound_bottom_dba,88.315,88.31474792581868,0.0002520741813185623,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",sound_top_dba,81.574,81.57387444006639,0.00012555993360763296,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",sound_plane_dba,87.884,87.88408455385135,-8.455385135164306e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",sound_bottom_dba,88.315,88.31474792581868,0.0002520741813185623,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",wake_pa,0.024,0.02368458453885588,0.00031541546114411886,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",wake_deviation_pa,0.029,0.029205845123174482,-0.00020584512317448067,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 6 (9700 RPM)",vibration_x_mg,375.699,375.6989536986748,4.630132519878316e-05,0.03806989536986748,agrees,,last
@@ -200,9 +200,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",current_a,0.22124,0.22124000000000002,-2.7755575615628914e-17,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",power_w,1.97527,1.975265141666667,4.858333333190856e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",power_less_idle_w,1.76477,1.7647689286944446,1.0713055553779327e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",sound_top_dba,84.633,84.6332563296698,-0.00025632966980992933,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",sound_plane_dba,85.93,85.92987748850042,0.00012251149958331098,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",sound_bottom_dba,87.896,87.89617148234774,-0.00017148234773856075,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",sound_top_dba,84.633,84.6332563296698,-0.00025632966980992933,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",sound_plane_dba,85.93,85.92987748850042,0.00012251149958331098,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",sound_bottom_dba,87.896,87.89617148234774,-0.00017148234773856075,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",wake_pa,0.012,0.012016242830313169,-1.624283031316856e-05,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",wake_deviation_pa,0.036,0.03550452646793263,0.0004954735320673656,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 7 (11200 RPM)",vibration_x_mg,572.524,572.5242784661685,-0.00027846616853821615,0.057752427846616855,agrees,,last
@@ -220,9 +220,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",current_a,0.248253,0.24825331125827815,-3.112582781517048e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",power_w,2.21509,2.2150882719370864,1.7280629136529058e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",power_less_idle_w,2.00472,2.004720779497793,-7.794977929798108e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",sound_top_dba,86.926,86.92593640610919,6.35938908146727e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",sound_plane_dba,88.726,88.72655578536207,-0.0005557853620672404,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",sound_bottom_dba,87.412,87.41178044780659,0.00021955219341407428,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",sound_top_dba,86.926,86.92593640610919,6.35938908146727e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",sound_plane_dba,88.726,88.72655578536207,-0.0005557853620672404,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",sound_bottom_dba,87.412,87.41178044780659,0.00021955219341407428,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",wake_pa,-0.001,-0.0014209430993350688,0.00042094309933506883,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",wake_deviation_pa,0.039,0.03868901103360246,0.00031098896639753654,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 8 (12700 RPM)",vibration_x_mg,611.951,611.9507960118985,0.00020398810147526092,0.061695079601189855,agrees,,last
@@ -240,9 +240,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",current_a,0.273283,0.2732833333333334,-3.33333333379926e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",power_w,2.43758,2.4375792166666668,7.833333333095993e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",power_less_idle_w,2.22728,2.2272845841944444,-4.584194444490208e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",sound_top_dba,83.575,83.57470358991202,0.0002964100879836451,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",sound_plane_dba,84.717,84.71757285382165,-0.0005728538216516199,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",sound_bottom_dba,84.151,84.15104190279636,-4.190279636873129e-05,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",sound_top_dba,83.575,83.57470358991202,0.0002964100879836451,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",sound_plane_dba,84.717,84.71757285382165,-0.0005728538216516199,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",sound_bottom_dba,84.151,84.15104190279636,-4.190279636873129e-05,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",wake_pa,-0.01,-0.010536520988782314,0.0005365209887823134,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",wake_deviation_pa,0.042,0.042276154037136734,-0.00027615403713673187,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 9 (14200 RPM)",vibration_x_mg,514.44,514.4395831860701,0.000416813929973614,0.051943958318607014,agrees,,last
@@ -260,9 +260,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",current_a,0.29603,0.29602999999999996,5.551115123125783e-17,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",power_w,2.63924,2.639238391666667,1.608333333180667e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",power_less_idle_w,2.42904,2.4290417988333335,-1.7988333333995854e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",sound_top_dba,77.847,77.84687009014189,0.00012990985810290567,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",sound_plane_dba,83.868,83.86784975309675,0.00015024690324594303,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",sound_bottom_dba,81.839,81.83920927813163,-0.00020927813163496012,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",sound_top_dba,77.847,77.84687009014189,0.00012990985810290567,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",sound_plane_dba,83.868,83.86784975309675,0.00015024690324594303,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",sound_bottom_dba,81.839,81.83920927813163,-0.00020927813163496012,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",wake_pa,-0.003,-0.003164661692299897,0.00016466169229989707,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",wake_deviation_pa,0.05,0.05033523987048107,-0.00033523987048107023,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 10 (15700 RPM)",vibration_x_mg,543.647,543.6471679904721,-0.00016799047205040551,0.05486471679904721,agrees,,last
@@ -280,9 +280,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",current_a,0.315657,0.3156566666666667,3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",power_w,2.81302,2.8130225416666668,-2.5416666669109134e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",power_less_idle_w,2.60292,2.6029151472222223,4.852777777841766e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",sound_top_dba,88.383,88.38325579087041,-0.0002557908704119427,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",sound_plane_dba,90.531,90.53105201702911,-5.201702910540007e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",sound_bottom_dba,88.922,88.92178661696677,0.00021338303322693264,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",sound_top_dba,88.383,88.38325579087041,-0.0002557908704119427,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",sound_plane_dba,90.531,90.53105201702911,-5.201702910540007e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",sound_bottom_dba,88.922,88.92178661696677,0.00021338303322693264,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",wake_pa,0.071,0.07123232323232322,-0.00023232323232322272,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",wake_deviation_pa,0.054,0.05437751900247308,-0.000377519002473084,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 11 (17200 RPM)",vibration_x_mg,691.649,691.6485426755668,0.00045732443322776817,0.06966485426755668,agrees,,last
@@ -300,9 +300,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",current_a,0.334187,0.33418708609271525,-8.609271523463136e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",power_w,2.97752,2.977521057533113,-1.057533112636122e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",power_less_idle_w,2.76746,2.7674584223234,1.5776766000286102e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",sound_top_dba,79.651,79.65140429650548,-0.00040429650547935125,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",sound_plane_dba,80.787,80.78663607217294,0.00036392782706684557,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",sound_bottom_dba,82.259,82.25855992634968,0.0004400736503242797,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",sound_top_dba,79.651,79.65140429650548,-0.00040429650547935125,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",sound_plane_dba,80.787,80.78663607217294,0.00036392782706684557,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",sound_bottom_dba,82.259,82.25855992634968,0.0004400736503242797,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",wake_pa,0.076,0.07568960966448401,0.0003103903355159837,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",wake_deviation_pa,0.063,0.0634438535037904,-0.0004438535037904062,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 12 (18700 RPM)",vibration_x_mg,666.734,666.7343291748538,-0.0003291748537321837,0.06717343291748538,agrees,,last
@@ -320,9 +320,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",current_a,0.34739,0.34739,0.0,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",power_w,3.09431,3.094307591666667,2.4083333332036716e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",power_less_idle_w,2.8843,2.884302166305556,-2.1663055558285294e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",sound_top_dba,75.731,75.73127922811469,-0.00027922811469238695,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",sound_plane_dba,76.436,76.43599381077117,6.189228841435579e-06,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",sound_bottom_dba,78.764,78.76371038467249,0.00028961532750315655,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",sound_top_dba,75.731,75.73127922811469,-0.00027922811469238695,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",sound_plane_dba,76.436,76.43599381077117,6.189228841435579e-06,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",sound_bottom_dba,78.764,78.76371038467249,0.00028961532750315655,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",wake_pa,0.111,0.11122227298106692,-0.00022227298106691773,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",wake_deviation_pa,0.064,0.06421321189918422,-0.000213211899184218,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, up leg, point 13 (20000 RPM)",vibration_x_mg,553.338,553.3379606308058,3.936919415536977e-05,0.05583379606308059,agrees,,last
@@ -360,9 +360,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",current_a,0.329128,0.32912833333333336,-3.33333333379926e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",power_w,2.93203,2.9320310520833335,-1.0520833333416135e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",power_less_idle_w,2.72425,2.7242463088400903,3.691159909724462e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",sound_top_dba,74.764,74.76454193065732,-0.000541930657320222,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",sound_plane_dba,77.954,77.95411304199223,-0.00011304199223616251,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",sound_bottom_dba,79.158,79.15830759621332,-0.0003075962133181065,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",sound_top_dba,74.764,74.76454193065732,-0.000541930657320222,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",sound_plane_dba,77.954,77.95411304199223,-0.00011304199223616251,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",sound_bottom_dba,79.158,79.15830759621332,-0.0003075962133181065,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",wake_pa,0.097,0.09652530328409722,0.0004746967159027782,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",wake_deviation_pa,0.069,0.06884867901790155,0.00015132098209845457,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 1 (19250 RPM)",vibration_x_mg,526.903,526.9025361126904,0.000463887309592792,0.05319025361126905,agrees,,last
@@ -380,9 +380,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",current_a,0.305035,0.30503500000000006,-5.551115123125783e-17,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",power_w,2.71882,2.71881714375,2.856250000071725e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",power_less_idle_w,2.51092,2.5109243311373874,-4.3311373874033166e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",sound_top_dba,81.488,81.48797789023591,2.2109764088895645e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",sound_plane_dba,89.138,89.1380328585404,-3.285854039347669e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",sound_bottom_dba,87.42,87.41991336498928,8.6635010717373e-05,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",sound_top_dba,81.488,81.48797789023591,2.2109764088895645e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",sound_plane_dba,89.138,89.1380328585404,-3.285854039347669e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",sound_bottom_dba,87.42,87.41991336498928,8.6635010717373e-05,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",wake_pa,0.075,0.07534439876148416,-0.00034439876148416315,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",wake_deviation_pa,0.057,0.0566552983643785,0.0003447016356215027,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 2 (17750 RPM)",vibration_x_mg,548.101,548.1012401296495,-0.0002401296494554117,0.05531012401296495,agrees,,last
@@ -400,9 +400,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",current_a,0.282528,0.2825283333333333,-3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",power_w,2.51945,2.5194456416666666,4.358333333343012e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",power_less_idle_w,2.31145,2.3114509795045044,-9.795045046168127e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",sound_top_dba,74.933,74.93268419703872,0.0003158029612819746,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",sound_plane_dba,86.887,86.8874982256335,-0.000498225633492666,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",sound_bottom_dba,82.219,82.2194198232865,-0.00041982328650647105,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",sound_top_dba,74.933,74.93268419703872,0.0003158029612819746,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",sound_plane_dba,86.887,86.8874982256335,-0.000498225633492666,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",sound_bottom_dba,82.219,82.2194198232865,-0.00041982328650647105,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",wake_pa,-0.011,-0.01111791279630478,0.00011791279630478033,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",wake_deviation_pa,0.054,0.05373464840379828,0.00026535159620171694,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 3 (16250 RPM)",vibration_x_mg,502.218,502.21812745731387,-0.00012745731385166437,0.05072181274573139,agrees,,last
@@ -420,9 +420,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",current_a,0.25767,0.25767,0.0,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",power_w,2.29878,2.2987788375,1.1624999998183227e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",power_less_idle_w,2.09069,2.0906930161036037,-3.016103603759035e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",sound_top_dba,84.46,84.46030372113427,-0.00030372113427290515,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",sound_plane_dba,86.103,86.10278978201636,0.00021021798363562993,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",sound_bottom_dba,83.706,83.70578257562809,0.0002174243719110791,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",sound_top_dba,84.46,84.46030372113427,-0.00030372113427290515,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",sound_plane_dba,86.103,86.10278978201636,0.00021021798363562993,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",sound_bottom_dba,83.706,83.70578257562809,0.0002174243719110791,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",wake_pa,-0.008,-0.008479721841530924,0.00047972184153092373,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",wake_deviation_pa,0.045,0.04478294692789971,0.00021705307210028585,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 4 (14750 RPM)",vibration_x_mg,466.724,466.7241825233073,-0.00018252330733048439,0.04717241825233073,agrees,,last
@@ -440,9 +440,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",current_a,0.232412,0.23241166666666666,3.333333333521704e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",power_w,2.07461,2.0746145708333334,-4.5708333336058615e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",power_less_idle_w,1.86641,1.8664107672297299,-7.672297299698982e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",sound_top_dba,86.599,86.59916450957101,-0.0001645095710074429,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",sound_plane_dba,88.191,88.19079524930412,0.00020475069588599126,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",sound_bottom_dba,90.802,90.8023027263944,-0.000302726394394881,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",sound_top_dba,86.599,86.59916450957101,-0.0001645095710074429,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",sound_plane_dba,88.191,88.19079524930412,0.00020475069588599126,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",sound_bottom_dba,90.802,90.8023027263944,-0.000302726394394881,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",wake_pa,-0.01,-0.009992284655601272,-7.715344398728438e-06,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",wake_deviation_pa,0.041,0.04115393323918169,-0.00015393323918169027,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 5 (13250 RPM)",vibration_x_mg,533.658,533.657884583766,0.00011541623405264545,0.0538657884583766,agrees,,last
@@ -460,9 +460,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",current_a,0.208513,0.20851333333333333,-3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",power_w,1.86201,1.8620118479166667,-1.847916666797289e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",power_less_idle_w,1.65373,1.653726992286036,3.0077139638873263e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",sound_top_dba,90.294,90.29375333840089,0.0002466615991068011,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",sound_plane_dba,91.494,91.49417123037425,-0.00017123037424937593,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",sound_bottom_dba,90.535,90.53471551011165,0.0002844898883438418,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",sound_top_dba,90.294,90.29375333840089,0.0002466615991068011,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",sound_plane_dba,91.494,91.49417123037425,-0.00017123037424937593,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",sound_bottom_dba,90.535,90.53471551011165,0.0002844898883438418,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",wake_pa,0.006,0.005736358560479139,0.0002636414395208609,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",wake_deviation_pa,0.038,0.0378493416363681,0.00015065836363190033,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 6 (11750 RPM)",vibration_x_mg,549.286,549.2857731893353,0.0002268106646852175,0.05542857731893353,agrees,,last
@@ -480,9 +480,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",current_a,0.182402,0.18240166666666668,3.3333333332441484e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",power_w,1.62972,1.6297237229166668,-3.722916666726306e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",power_less_idle_w,1.42133,1.4213255499436939,4.450056306115613e-06,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",sound_top_dba,85.67,85.66978284242089,0.0002171575791152236,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",sound_plane_dba,90.566,90.56631368421273,-0.00031368421272759406,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",sound_bottom_dba,91.919,91.91897596938514,2.403061485267699e-05,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",sound_top_dba,85.67,85.66978284242089,0.0002171575791152236,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",sound_plane_dba,90.566,90.56631368421273,-0.00031368421272759406,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",sound_bottom_dba,91.919,91.91897596938514,2.403061485267699e-05,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",wake_pa,0.022,0.021836861073041954,0.00016313892695804522,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",wake_deviation_pa,0.032,0.03245343858698628,-0.0004534385869862795,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 7 (10250 RPM)",vibration_x_mg,538.914,538.9138197637038,0.00018023629615981918,0.05439138197637038,agrees,,last
@@ -500,9 +500,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",current_a,0.157635,0.157635,0.0,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",power_w,1.40914,1.4091422645833334,-2.264583333300152e-06,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",power_less_idle_w,1.20064,1.2006397152590091,2.847409907857923e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",sound_top_dba,77.063,77.06313150792431,-0.00013150792430849378,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",sound_plane_dba,87.046,87.0461926696127,-0.00019266961268726845,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",sound_bottom_dba,83.465,83.46486492101084,0.0001350789891603199,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",sound_top_dba,77.063,77.06313150792431,-0.00013150792430849378,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",sound_plane_dba,87.046,87.0461926696127,-0.00019266961268726845,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",sound_bottom_dba,83.465,83.46486492101084,0.0001350789891603199,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",wake_pa,0.033,0.032404700269021855,0.0005952997309781466,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",wake_deviation_pa,0.025,0.024886940634519693,0.0001130593654803079,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 8 (8750 RPM)",vibration_x_mg,211.553,211.5526824695031,0.0003175304968863202,0.021655268246950313,agrees,,last
@@ -520,9 +520,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",current_a,0.134295,0.134295,0.0,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",power_w,1.20102,1.20102023125,-2.3125000003787477e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",power_less_idle_w,0.992427,0.9924274945382883,-4.945382883203564e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",sound_top_dba,86.571,86.57073794759125,0.0002620524087433296,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",sound_plane_dba,90.129,90.12899950744603,4.925539798250611e-07,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",sound_bottom_dba,89.922,89.92237718188,-0.000377181879997579,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",sound_top_dba,86.571,86.57073794759125,0.0002620524087433296,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",sound_plane_dba,90.129,90.12899950744603,4.925539798250611e-07,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",sound_bottom_dba,89.922,89.92237718188,-0.000377181879997579,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",wake_pa,0.027,0.02681676057052939,0.0001832394294706101,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",wake_deviation_pa,0.018,0.017916085976398956,8.391402360104216e-05,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 9 (7250 RPM)",vibration_x_mg,101.546,101.54618285298666,-0.00018285298665432492,0.010654618285298668,agrees,,last
@@ -540,9 +540,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",current_a,0.10944,0.10944,0.0,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",power_w,0.979262,0.9792617979166668,2.0208333317839333e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",power_less_idle_w,0.770557,0.7705572988175677,-2.9881756768990186e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",sound_top_dba,80.583,80.5825297526051,0.00047024739490098,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",sound_plane_dba,83.888,83.88796904375532,3.095624468585356e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",sound_bottom_dba,82.762,82.76196973064654,3.026935345928905e-05,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",sound_top_dba,80.583,80.5825297526051,0.00047024739490098,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",sound_plane_dba,83.888,83.88796904375532,3.095624468585356e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",sound_bottom_dba,82.762,82.76196973064654,3.026935345928905e-05,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",wake_pa,0.015,0.015248921374549487,-0.0002489213745494878,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",wake_deviation_pa,0.017,0.016602456887693143,0.00039754311230685846,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 10 (5750 RPM)",vibration_x_mg,96.011,96.01087652340395,0.00012347659604472483,0.010101087652340395,agrees,,last
@@ -560,9 +560,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",current_a,0.0838567,0.08385666666666668,3.3333333329665926e-08,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",power_w,0.750773,0.7507734958333333,-4.958333332805154e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",power_less_idle_w,0.541949,0.5419494595720721,-4.595720720645957e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",sound_top_dba,78.105,78.10483870475443,0.00016129524557584318,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",sound_plane_dba,81.082,81.08195898636674,4.101363325048624e-05,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",sound_bottom_dba,80.446,80.44634158777191,-0.00034158777191350964,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",sound_top_dba,78.105,78.10483870475443,0.00016129524557584318,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",sound_plane_dba,81.082,81.08195898636674,4.101363325048624e-05,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",sound_bottom_dba,80.446,80.44634158777191,-0.00034158777191350964,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",wake_pa,-0.006,-0.006459621339018347,0.0004596213390183467,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",wake_deviation_pa,0.01,0.010574216051314216,-0.0005742160513142157,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 11 (4250 RPM)",vibration_x_mg,139.366,139.36645282153648,-0.0004528215364700827,0.014436645282153649,agrees,,last
@@ -580,9 +580,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",current_a,0.061715,0.061715000000000006,-6.938893903907228e-18,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",power_w,0.552711,0.5527106916666666,3.0833333330981816e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",power_less_idle_w,0.343821,0.3438213472972973,-3.472972973095345e-07,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",sound_top_dba,70.054,70.05451150190211,-0.0005115019021104672,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",sound_plane_dba,73.616,73.6158718846456,0.00012811535439993804,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",sound_bottom_dba,73.325,73.32526952009412,-0.0002695200941218445,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",sound_top_dba,70.054,70.05451150190211,-0.0005115019021104672,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",sound_plane_dba,73.616,73.6158718846456,0.00012811535439993804,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",sound_bottom_dba,73.325,73.32526952009412,-0.0002695200941218445,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",wake_pa,0.0,0.00041977564590629096,-0.00041977564590629096,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",wake_deviation_pa,0.006,0.005700366605746787,0.0002996333942532131,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,"sweep 1, down leg, point 12 (2750 RPM)",vibration_x_mg,381.307,381.3065478573701,0.0004521426299106679,0.03863065478573701,agrees,,last
@@ -620,9 +620,9 @@ experiment,dry_run,speeds,where,quantity,points_csv,recomputed,difference,allowe
 2026-12-22_2038_base080,no,measured,the silence after,current_a,0.022905,0.022905000000000002,-3.469446951953614e-18,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence after,power_w,0.205299,0.2052987375,2.6250000001448726e-07,0.001,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence after,power_less_idle_w,-0.00398867,-0.003988674583333379,4.583333379493126e-09,0.001,agrees,,last
-2026-12-22_2038_base080,no,measured,the silence after,sound_top_dba,62.679,62.67884809085927,0.00015190914073315298,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,the silence after,sound_plane_dba,62.322,62.32141024046853,0.0005897595314721116,0.01,agrees,,last
-2026-12-22_2038_base080,no,measured,the silence after,sound_bottom_dba,64.716,64.71545468491556,0.0005453150844374477,0.01,agrees,,last
+2026-12-22_2038_base080,no,measured,the silence after,sound_top_dba,62.679,62.67884809085927,0.00015190914073315298,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,the silence after,sound_plane_dba,62.322,62.32141024046853,0.0005897595314721116,0.01,agrees,"the file as the board read it, one bit late",last
+2026-12-22_2038_base080,no,measured,the silence after,sound_bottom_dba,64.716,64.71545468491556,0.0005453150844374477,0.01,agrees,"the file as the board read it, one bit late",last
 2026-12-22_2038_base080,no,measured,the silence after,wake_pa,-0.04,-0.04023999999999999,0.00023999999999999022,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence after,wake_deviation_pa,0.006,0.005817422109491454,0.00018257789050854598,0.0015,agrees,,last
 2026-12-22_2038_base080,no,measured,the silence after,vibration_x_mg,7.539,7.538643928115633,0.0003560718843669264,0.0015,agrees,,last

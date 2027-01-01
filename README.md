@@ -179,8 +179,8 @@ been set again. The base is the motor alone, nothing on its shaft, from 2,200 to
 9 V, 13 points up and 12 down, every one settled. The propeller, the standard three-blade 100 mm
 print in PLA, ran on the first base's points, the same targets, until the soft power limit,
 20.55 W, turned the up leg at its 11,200 RPM point, where the motor held about 10,790 RPM and 38 g
-of thrust; at equal speed it was 8 dB(A) louder than the motor alone on the microphones' mean, on
-average, from 4 dB quieter to 17 dB louder, in one sweep.
+of thrust; at equal speed it was 6 dB(A) louder than the motor alone on the microphones' mean, on
+average, from 4 dB quieter to 12 dB louder, in one sweep.
 
 **Working on the board:** the load cell's HX711, calibrated; the INA226; the three microphones;
 the vibration sensor, the QMI8658C, which a propeller drives to its ±16 g full scale; the ESC on

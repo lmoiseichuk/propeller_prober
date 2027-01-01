@@ -52,47 +52,47 @@
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
      <g id="line2d_4">
-      <path d="M 37.4 211.8 L 155.6 211.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 203.3 L 155.6 203.3 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_5"/>
      <g id="text_5">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="215.6">70</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="207.1">65</text>
      </g>
     </g>
     <g id="ytick_2">
      <g id="line2d_6">
-      <path d="M 37.4 170.3 L 155.6 170.3 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 161.8 L 155.6 161.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_7"/>
      <g id="text_6">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="174.1">75</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="165.6">70</text>
      </g>
     </g>
     <g id="ytick_3">
      <g id="line2d_8">
-      <path d="M 37.4 128.8 L 155.6 128.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 120.3 L 155.6 120.3 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_9"/>
      <g id="text_7">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="132.6">80</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="124.1">75</text>
      </g>
     </g>
     <g id="ytick_4">
      <g id="line2d_10">
-      <path d="M 37.4 87.3 L 155.6 87.3 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 78.8 L 155.6 78.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_11"/>
      <g id="text_8">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="91.1">85</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="82.6">80</text>
      </g>
     </g>
     <g id="ytick_5">
      <g id="line2d_12">
-      <path d="M 37.4 45.8 L 155.6 45.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 37.3 L 155.6 37.3 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_13"/>
      <g id="text_9">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="49.6">90</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="41.1">85</text>
      </g>
     </g>
     <g id="text_10">
@@ -172,31 +172,31 @@
    <g id="matplotlib.axis_4">
     <g id="ytick_6">
      <g id="line2d_18">
-      <path d="M 179.2 211.8 L 297.4 211.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 203.3 L 297.4 203.3 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_19"/>
     </g>
     <g id="ytick_7">
      <g id="line2d_20">
-      <path d="M 179.2 170.3 L 297.4 170.3 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 161.8 L 297.4 161.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_21"/>
     </g>
     <g id="ytick_8">
      <g id="line2d_22">
-      <path d="M 179.2 128.8 L 297.4 128.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 120.3 L 297.4 120.3 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_23"/>
     </g>
     <g id="ytick_9">
      <g id="line2d_24">
-      <path d="M 179.2 87.3 L 297.4 87.3 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 78.8 L 297.4 78.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_25"/>
     </g>
     <g id="ytick_10">
      <g id="line2d_26">
-      <path d="M 179.2 45.8 L 297.4 45.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 37.3 L 297.4 37.3 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_27"/>
     </g>
@@ -271,31 +271,31 @@
    <g id="matplotlib.axis_6">
     <g id="ytick_11">
      <g id="line2d_32">
-      <path d="M 321 211.8 L 439.2 211.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 203.3 L 439.2 203.3 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_33"/>
     </g>
     <g id="ytick_12">
      <g id="line2d_34">
-      <path d="M 321 170.3 L 439.2 170.3 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 161.8 L 439.2 161.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_35"/>
     </g>
     <g id="ytick_13">
      <g id="line2d_36">
-      <path d="M 321 128.8 L 439.2 128.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 120.3 L 439.2 120.3 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_37"/>
     </g>
     <g id="ytick_14">
      <g id="line2d_38">
-      <path d="M 321 87.3 L 439.2 87.3 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 78.8 L 439.2 78.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_39"/>
     </g>
     <g id="ytick_15">
      <g id="line2d_40">
-      <path d="M 321 45.8 L 439.2 45.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 37.3 L 439.2 37.3 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_41"/>
     </g>

@@ -46,54 +46,63 @@
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
      <g id="line2d_3">
-      <path d="M 37.4 192.4 L 155.6 192.4 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 206.3 L 155.6 206.3 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_4"/>
      <g id="text_4">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="196.2">40</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="210.1">30</text>
      </g>
     </g>
     <g id="ytick_2">
      <g id="line2d_5">
-      <path d="M 37.4 157.5 L 155.6 157.5 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 171.4 L 155.6 171.4 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_6"/>
      <g id="text_5">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="161.3">50</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="175.2">40</text>
      </g>
     </g>
     <g id="ytick_3">
      <g id="line2d_7">
-      <path d="M 37.4 122.6 L 155.6 122.6 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 136.5 L 155.6 136.5 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_8"/>
      <g id="text_6">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="126.4">60</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="140.3">50</text>
      </g>
     </g>
     <g id="ytick_4">
      <g id="line2d_9">
-      <path d="M 37.4 87.8 L 155.6 87.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 101.6 L 155.6 101.6 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_10"/>
      <g id="text_7">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="91.6">70</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="105.4">60</text>
      </g>
     </g>
     <g id="ytick_5">
      <g id="line2d_11">
-      <path d="M 37.4 52.9 L 155.6 52.9 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 37.4 66.8 L 155.6 66.8 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_12"/>
      <g id="text_8">
-      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="56.7">80</text>
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="70.6">70</text>
      </g>
     </g>
-    <g id="text_9">
+    <g id="ytick_6">
+     <g id="line2d_13">
+      <path d="M 37.4 31.9 L 155.6 31.9 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_14"/>
+     <g id="text_9">
+      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: end; fill: #52514e" x="33.9" y="35.7">80</text>
+     </g>
+    </g>
+    <g id="text_10">
      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="14.8" y="120.6" transform="rotate(-90 14.8 120.6)">BPF level (dB)</text>
     </g>
    </g>
-   <g id="line2d_13">
+   <g id="line2d_15">
     <path d="M 42.8 184.8 L 46.1 163.6 L 51.8 201.7 L 55.2 181 L 60.9 160.6 L 64.2 178 L 69.9 171.7 L 73.3 190 L 79 201.3 L 82.3 182.7 L 88.1 159.4 L 91.4 157.7 L 97.1 194.5 L 100.4 137.6 L 106.2 149.1 L 109.5 157.3 L 115.2 149.6 L 118.5 172.4 L 124.3 167.6 L 127.6 183.2 L 133.3 205.8 L 136.6 209.9 L 142.4 197 L 145.7 194.4 L 150.2 194.4 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #898781; stroke-width: 1.2; stroke-linecap: square"/>
    </g>
    <g id="patch_3">
@@ -102,7 +111,7 @@
    <g id="patch_4">
     <path d="M 37.4 220.4 L 155.6 220.4 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
-   <g id="line2d_14">
+   <g id="line2d_16">
     <path d="M 51.8 124 L 56.4 118.2 L 60.9 116.5 " clip-path="url(#p7b83c13184)" style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: square"/>
     <defs>
      <path id="mbc46cc4b22" d="M 0 2.5 C 0.7 2.5 1.3 2.2 1.8 1.8 C 2.2 1.3 2.5 0.7 2.5 0 C 2.5 -0.7 2.2 -1.3 1.8 -1.8 C 1.3 -2.2 0.7 -2.5 0 -2.5 C -0.7 -2.5 -1.3 -2.2 -1.8 -1.8 C -2.2 -1.3 -2.5 -0.7 -2.5 0 C -2.5 0.7 -2.2 1.3 -1.8 1.8 C -1.3 2.2 -0.7 2.5 0 2.5 z" style="stroke: #2a78d6"/>
@@ -113,7 +122,7 @@
      <use xlink:href="#mbc46cc4b22" x="60.9" y="116.5" style="fill: #2a78d6; stroke: #2a78d6"/>
     </g>
    </g>
-   <g id="text_10">
+   <g id="text_11">
     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="96.5" y="14.8">top</text>
    </g>
   </g>
@@ -123,54 +132,60 @@
    </g>
    <g id="matplotlib.axis_3">
     <g id="xtick_3">
-     <g id="line2d_15"/>
-     <g id="text_11">
+     <g id="line2d_17"/>
+     <g id="text_12">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="231.7" y="231.5">10000</text>
      </g>
     </g>
     <g id="xtick_4">
-     <g id="line2d_16"/>
-     <g id="text_12">
+     <g id="line2d_18"/>
+     <g id="text_13">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="292" y="231.5">20000</text>
      </g>
     </g>
-    <g id="text_13">
+    <g id="text_14">
      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="238.3" y="245.5">Speed (RPM)</text>
     </g>
    </g>
    <g id="matplotlib.axis_4">
-    <g id="ytick_6">
-     <g id="line2d_17">
-      <path d="M 179.2 192.4 L 297.4 192.4 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
-     </g>
-     <g id="line2d_18"/>
-    </g>
     <g id="ytick_7">
      <g id="line2d_19">
-      <path d="M 179.2 157.5 L 297.4 157.5 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 206.3 L 297.4 206.3 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_20"/>
     </g>
     <g id="ytick_8">
      <g id="line2d_21">
-      <path d="M 179.2 122.6 L 297.4 122.6 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 171.4 L 297.4 171.4 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_22"/>
     </g>
     <g id="ytick_9">
      <g id="line2d_23">
-      <path d="M 179.2 87.8 L 297.4 87.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 136.5 L 297.4 136.5 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_24"/>
     </g>
     <g id="ytick_10">
      <g id="line2d_25">
-      <path d="M 179.2 52.9 L 297.4 52.9 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 179.2 101.6 L 297.4 101.6 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_26"/>
     </g>
+    <g id="ytick_11">
+     <g id="line2d_27">
+      <path d="M 179.2 66.8 L 297.4 66.8 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_28"/>
+    </g>
+    <g id="ytick_12">
+     <g id="line2d_29">
+      <path d="M 179.2 31.9 L 297.4 31.9 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_30"/>
+    </g>
    </g>
-   <g id="line2d_27">
+   <g id="line2d_31">
     <path d="M 184.6 169.3 L 187.9 160.7 L 193.6 183.7 L 197 172.1 L 202.7 164.5 L 206 170.4 L 211.7 169.8 L 215.1 182.5 L 220.8 190 L 224.1 167.8 L 229.8 145.3 L 233.2 126.8 L 238.9 127.7 L 242.2 119.3 L 248 146 L 251.3 135.5 L 257 107.6 L 260.3 115.9 L 266.1 154.7 L 269.4 152.1 L 275.1 196 L 278.4 211.3 L 284.2 191.8 L 287.5 190.8 L 292 181.2 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #898781; stroke-width: 1.2; stroke-linecap: square"/>
    </g>
    <g id="patch_6">
@@ -179,7 +194,7 @@
    <g id="patch_7">
     <path d="M 179.2 220.4 L 297.4 220.4 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
-   <g id="line2d_28">
+   <g id="line2d_32">
     <path d="M 193.6 46.9 L 198.2 36.8 L 202.7 29.9 " clip-path="url(#p9cf04c4639)" style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: square"/>
     <g clip-path="url(#p9cf04c4639)">
      <use xlink:href="#mbc46cc4b22" x="193.6" y="46.9" style="fill: #2a78d6; stroke: #2a78d6"/>
@@ -187,7 +202,7 @@
      <use xlink:href="#mbc46cc4b22" x="202.7" y="29.9" style="fill: #2a78d6; stroke: #2a78d6"/>
     </g>
    </g>
-   <g id="text_14">
+   <g id="text_15">
     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="238.3" y="14.8">plane</text>
    </g>
   </g>
@@ -197,54 +212,60 @@
    </g>
    <g id="matplotlib.axis_5">
     <g id="xtick_5">
-     <g id="line2d_29"/>
-     <g id="text_15">
+     <g id="line2d_33"/>
+     <g id="text_16">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="373.5" y="231.5">10000</text>
      </g>
     </g>
     <g id="xtick_6">
-     <g id="line2d_30"/>
-     <g id="text_16">
+     <g id="line2d_34"/>
+     <g id="text_17">
       <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="433.8" y="231.5">20000</text>
      </g>
     </g>
-    <g id="text_17">
+    <g id="text_18">
      <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="380.1" y="245.5">Speed (RPM)</text>
     </g>
    </g>
    <g id="matplotlib.axis_6">
-    <g id="ytick_11">
-     <g id="line2d_31">
-      <path d="M 321 192.4 L 439.2 192.4 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
-     </g>
-     <g id="line2d_32"/>
-    </g>
-    <g id="ytick_12">
-     <g id="line2d_33">
-      <path d="M 321 157.5 L 439.2 157.5 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
-     </g>
-     <g id="line2d_34"/>
-    </g>
     <g id="ytick_13">
      <g id="line2d_35">
-      <path d="M 321 122.6 L 439.2 122.6 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 206.3 L 439.2 206.3 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_36"/>
     </g>
     <g id="ytick_14">
      <g id="line2d_37">
-      <path d="M 321 87.8 L 439.2 87.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 171.4 L 439.2 171.4 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_38"/>
     </g>
     <g id="ytick_15">
      <g id="line2d_39">
-      <path d="M 321 52.9 L 439.2 52.9 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+      <path d="M 321 136.5 L 439.2 136.5 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
      </g>
      <g id="line2d_40"/>
     </g>
+    <g id="ytick_16">
+     <g id="line2d_41">
+      <path d="M 321 101.6 L 439.2 101.6 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_42"/>
+    </g>
+    <g id="ytick_17">
+     <g id="line2d_43">
+      <path d="M 321 66.8 L 439.2 66.8 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_44"/>
+    </g>
+    <g id="ytick_18">
+     <g id="line2d_45">
+      <path d="M 321 31.9 L 439.2 31.9 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #e1e0d9; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_46"/>
+    </g>
    </g>
-   <g id="line2d_41">
+   <g id="line2d_47">
     <path d="M 326.4 174.3 L 329.7 160.3 L 335.4 183.2 L 338.8 168.6 L 344.5 167.3 L 347.8 145.7 L 353.5 167.8 L 356.9 170.7 L 362.6 174.1 L 365.9 155.1 L 371.6 121.6 L 375 123.6 L 380.7 129.5 L 384 104.2 L 389.8 125.4 L 393.1 159.5 L 398.8 131.4 L 402.1 135.3 L 407.9 149.3 L 411.2 156.7 L 416.9 186.5 L 420.2 192.1 L 426 180.5 L 429.3 177.6 L 433.8 164.9 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #898781; stroke-width: 1.2; stroke-linecap: square"/>
    </g>
    <g id="patch_9">
@@ -253,31 +274,31 @@
    <g id="patch_10">
     <path d="M 321 220.4 L 439.2 220.4 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
-   <g id="line2d_42">
-    <path d="M 335.4 68.6 L 340 64.6 L 344.5 50.2 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: square"/>
+   <g id="line2d_48">
+    <path d="M 335.4 73.7 L 340 66.8 L 344.5 56.9 " clip-path="url(#p5583f04b31)" style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: square"/>
     <g clip-path="url(#p5583f04b31)">
-     <use xlink:href="#mbc46cc4b22" x="335.4" y="68.6" style="fill: #2a78d6; stroke: #2a78d6"/>
-     <use xlink:href="#mbc46cc4b22" x="340" y="64.6" style="fill: #2a78d6; stroke: #2a78d6"/>
-     <use xlink:href="#mbc46cc4b22" x="344.5" y="50.2" style="fill: #2a78d6; stroke: #2a78d6"/>
+     <use xlink:href="#mbc46cc4b22" x="335.4" y="73.7" style="fill: #2a78d6; stroke: #2a78d6"/>
+     <use xlink:href="#mbc46cc4b22" x="340" y="66.8" style="fill: #2a78d6; stroke: #2a78d6"/>
+     <use xlink:href="#mbc46cc4b22" x="344.5" y="56.9" style="fill: #2a78d6; stroke: #2a78d6"/>
     </g>
    </g>
-   <g id="text_18">
+   <g id="text_19">
     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="380.1" y="14.8">bottom</text>
    </g>
    <g id="legend_1">
-    <g id="line2d_43">
+    <g id="line2d_49">
      <path d="M 450.8 32.6 L 462.5 32.6 L 474.2 32.6 " style="fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linecap: square"/>
      <g>
       <use xlink:href="#mbc46cc4b22" x="462.5" y="32.6" style="fill: #2a78d6; stroke: #2a78d6"/>
      </g>
     </g>
-    <g id="text_19">
+    <g id="text_20">
      <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="481.4" y="35.7">2026-12-22_0948_tor3f110</text>
     </g>
-    <g id="line2d_44">
+    <g id="line2d_50">
      <path d="M 450.8 46.1 L 462.5 46.1 L 474.2 46.1 " style="fill: none; stroke: #898781; stroke-width: 1.2; stroke-linecap: square"/>
     </g>
-    <g id="text_20">
+    <g id="text_21">
      <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="481.4" y="49.2">base 2026-12-22_2038_base080</text>
     </g>
    </g>

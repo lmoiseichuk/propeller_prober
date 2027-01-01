@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="476.6pt" height="276.5pt" viewBox="0 0 476.6 276.5" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="483.3pt" height="276.5pt" viewBox="0 0 483.3 276.5" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -20,7 +20,7 @@
  </defs>
  <g id="figure_1">
   <g id="patch_1">
-   <path d="M 0 276.5 L 476.6 276.5 L 476.6 0 L 0 0 z" style="fill: #fcfcfb"/>
+   <path d="M 0 276.5 L 483.3 276.5 L 483.3 0 L 0 0 z" style="fill: #fcfcfb"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -28,7 +28,7 @@
    </g>
    <g clip-path="url(#p4a369e39da)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAABKklEQVR4nHWQT0/CQBTEf12WtgJdSkMljRpiQsBEz3wCb1791N68QeKlMYaISSMtBLblj4daKKBz23nzZuat8Wg87yq+DwBtFwBZ8X3W/StktABg7dWRtF3iWxsF6JYJgFh7dSgR2hVI3TKJHgzq7xJrtkU3BVK7AoBUweLGoDoDoZs5acZ5gdX9EskvUgXVmQHYyFTB5noF2MX8oMzUJq+jMmTW3O0fe2WmNrjOkjIEJxgG4THZcRLCuYcUKqPjJAB0GxG92jRXfibOuWeh/Dcor3dSB0DEyQXdRnSuDOfePnlgTY49B9bkEFSsj3WQk8UVZ5UKP4A78wtZvqZXmzJK/b/PlN8fCqEyXugSOh5vjUtE+ccLCwGwjavH68pZMuyPAHhqvTLWAT+UG19OZp7XFwAAAABJRU5ErkJggg==" id="image592ea5a448" width="5" height="31" transform="matrix(22.333129 0 0 -6.795871 46.966406 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
+iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAABJklEQVR4nGWQwWrCQBCGv6zLokHdKOmGXqQUcsmhxz5B+wZ9mb5ZH6JnL4EiFg+mIEZDDGsxPYRsYp3Tzjf//DM73ov3Vg8iAwDhDAA5iIxLAM6hjySc8fM8J/iqAKjmCnkOfZcAVIFAAuyeasbrAWpfYwMPuX8cAjVWQ7GoUbmHAFC5QOXNoGphkTbwsPoCCFQuIFdIq2G4OFKtJ24t2T4u+reDVl8YAr4+dbCvMNOia28TgIfJrlkpO4wdABC+PmGmhQOxnzXKNmI/IxltrmEbou/lYH+yg9lhTOxnt8q0NK6QqG03KC0NyWjD0kbNj/rtTpmW5trz/zoAYnWc30AJ0C8kaotcfd+5A7dF0b+4Ox1AmY+uPc204DX+JC0N7/cfLG3EHwrcYjj/pCdyAAAAAElFTkSuQmCC" id="image00eb918f1e" width="5" height="31" transform="matrix(22.333129 0 0 -6.795871 46.966406 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -143,7 +143,7 @@ iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAABKklEQVR4nHWQT0/CQBTEf12WtgJdSkMl
    </g>
    <g clip-path="url(#p28021fa052)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAA/ElEQVR4nGWQTUrEQBCFP5toUNIdCDhhVlkoxAt4Am8heCNv5gVmYDZZBWcgi+ngkDQxLtr+09rVq/de1aur57f3dSoFALMCU65krgELGLWQTaXAlKsF1QJANqvQCGUsSFRKXixoytUzAGqpETGzlpqmGBBGLV4G0I0VwkndoCkGxPf5mlpqDzzeHYOnGwBB7lhAYHZjBUCb9xb81BKAw9fmN5m8eD8n9zGbYgjMONG/RXElYCJvisEP2rwnq6WmGyteNrsgj29s896Cceb9tE2Zyfa/aZ5uTqknwG6+tzFjizbvEWd9m/jtp639Uhygzfv0pOQhrw8fngXwA9JpZeFbNGcyAAAAAElFTkSuQmCC" id="image4266de32e3" width="5" height="31" transform="matrix(22.333129 0 0 -6.795871 180.965183 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
+iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAA+ElEQVR4nHWRPU4DMRCFvxgTKYasI5CcgmabpdgjcAkkxD04CGfiCtClYBuaFHERibBskIkWCst/QUw3z++9eeOZ3Nw9/uzqEwCcBgD5tRCxcXr0oFtMYjPqgwfzRuk9ACJIQ5mqRzo9Roapeur5FpGz6vnWy0d9wFR9YSFyKUCjLGJ4n3FcMvdqlKWdrZM8AECa3g0GgHa68eDbxwUAq/1VYgZPgJVbJmajbMqZe8ZBYd9/mcWgnBXBbjDcXr6UOUPGe/1ceoaMf8DoGbYJGa9PzxDHe79+fyLt7ryQxunhoRuM/5D8aI2ytNMNMj9FsdFD/QQQw/8CrzpjFvwQneQAAAAASUVORK5CYII=" id="image64e5cbc48d" width="5" height="31" transform="matrix(22.333129 0 0 -6.795871 180.965183 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
    </g>
    <g id="matplotlib.axis_3">
     <g id="xtick_6">
@@ -225,7 +225,7 @@ iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAA/ElEQVR4nGWQTUrEQBCFP5toUNIdCDhh
    </g>
    <g clip-path="url(#p0701b7a8fd)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAA90lEQVR4nIWQsUoDQRCGP5eYIzG7YiAEQUgTvKvU97DwNSzyLL6NZRrfQKtol+rIBSK4kdNbjlgss3drDE43387/z/x7dDV72FUG3OmO+uILACXAmRoAo0uUAGUcRpeMtUUBEQDoOFP7F2Ay2HhP8ZGpab9AKeOQmvaLZrItTZPcQ5GmSR5PijTrrhvYLmV0GZqsu47lUpfHJwfk7XMClHNE+qfnHnxznx7+9gNQy+2Q27Pnffnj+3XIHXm+fp8HXwXNZyyqkU80GWyYF9n/iTrL7TA0aZJ7z5XVrKyOloXtolhUowPZx9ryYXvxIoD7mycA7vQLAD8mj1asTcta8AAAAABJRU5ErkJggg==" id="imagea848cc9b4f" width="5" height="31" transform="matrix(22.333129 0 0 -6.795871 314.963959 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
+iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAAzUlEQVR4nI2QvQ6CMBRGjw2YCNYmDi4sXXAgPo7vYeKD+Ea+giODLi4MMHTwj0QNOpBiAWO848n5+t3bwWK9ed0V3FVFpZ4EqkR0wWxyQXSBlgaBM1oaAIRrAcRB8TG1NMRBAYDnWskoq+PWtBaA5xYkw7xt2mgLutODcz9E2OafZgPjoCAtow/U0nC4zfrtPfOvPfePaw2TUdbE535Yw7SMvset2cR7ZwLf9+yO130TcrzjedqykmH+5yc3sDiN20VaGlZ6S1pGLNUOgDdy31IO6YeZMQAAAABJRU5ErkJggg==" id="image109d29d155" width="5" height="31" transform="matrix(22.333129 0 0 -6.795871 314.963959 231.470437)" style="image-rendering:crisp-edges;image-rendering:pixelated"/>
    </g>
    <g id="matplotlib.axis_5">
     <g id="xtick_11">
@@ -306,79 +306,78 @@ iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAA90lEQVR4nIWQsUoDQRCGP5eYIzG7YiAE
     <path d="M 434.7 231.5 L 441.7 231.5 L 441.7 20.8 L 434.7 20.8 z" style="fill: #fcfcfb"/>
    </g>
    <g id="QuadMesh_1">
-    <path d="M 434.7 231.5 L 441.7 231.5 L 441.7 219.8 L 434.7 219.8 L 434.7 231.5 " clip-path="url(#p5f1dd94b01)" style="fill: #440154"/>
-    <path d="M 434.7 219.8 L 441.7 219.8 L 441.7 208.1 L 434.7 208.1 L 434.7 219.8 " clip-path="url(#p5f1dd94b01)" style="fill: #481769"/>
-    <path d="M 434.7 208.1 L 441.7 208.1 L 441.7 196.4 L 434.7 196.4 L 434.7 208.1 " clip-path="url(#p5f1dd94b01)" style="fill: #472a7a"/>
-    <path d="M 434.7 196.4 L 441.7 196.4 L 441.7 184.7 L 434.7 184.7 L 434.7 196.4 " clip-path="url(#p5f1dd94b01)" style="fill: #433d84"/>
-    <path d="M 434.7 184.7 L 441.7 184.7 L 441.7 173 L 434.7 173 L 434.7 184.7 " clip-path="url(#p5f1dd94b01)" style="fill: #3d4e8a"/>
-    <path d="M 434.7 173 L 441.7 173 L 441.7 161.2 L 434.7 161.2 L 434.7 173 " clip-path="url(#p5f1dd94b01)" style="fill: #355e8d"/>
-    <path d="M 434.7 161.2 L 441.7 161.2 L 441.7 149.5 L 434.7 149.5 L 434.7 161.2 " clip-path="url(#p5f1dd94b01)" style="fill: #2e6d8e"/>
-    <path d="M 434.7 149.5 L 441.7 149.5 L 441.7 137.8 L 434.7 137.8 L 434.7 149.5 " clip-path="url(#p5f1dd94b01)" style="fill: #297b8e"/>
-    <path d="M 434.7 137.8 L 441.7 137.8 L 441.7 126.1 L 434.7 126.1 L 434.7 137.8 " clip-path="url(#p5f1dd94b01)" style="fill: #23898e"/>
-    <path d="M 434.7 126.1 L 441.7 126.1 L 441.7 114.4 L 434.7 114.4 L 434.7 126.1 " clip-path="url(#p5f1dd94b01)" style="fill: #1f978b"/>
-    <path d="M 434.7 114.4 L 441.7 114.4 L 441.7 102.7 L 434.7 102.7 L 434.7 114.4 " clip-path="url(#p5f1dd94b01)" style="fill: #21a585"/>
-    <path d="M 434.7 102.7 L 441.7 102.7 L 441.7 91 L 434.7 91 L 434.7 102.7 " clip-path="url(#p5f1dd94b01)" style="fill: #2eb37c"/>
-    <path d="M 434.7 91 L 441.7 91 L 441.7 79.3 L 434.7 79.3 L 434.7 91 " clip-path="url(#p5f1dd94b01)" style="fill: #46c06f"/>
-    <path d="M 434.7 79.3 L 441.7 79.3 L 441.7 67.6 L 434.7 67.6 L 434.7 79.3 " clip-path="url(#p5f1dd94b01)" style="fill: #65cb5e"/>
-    <path d="M 434.7 67.6 L 441.7 67.6 L 441.7 55.9 L 434.7 55.9 L 434.7 67.6 " clip-path="url(#p5f1dd94b01)" style="fill: #89d548"/>
-    <path d="M 434.7 55.9 L 441.7 55.9 L 441.7 44.2 L 434.7 44.2 L 434.7 55.9 " clip-path="url(#p5f1dd94b01)" style="fill: #b0dd2f"/>
-    <path d="M 434.7 44.2 L 441.7 44.2 L 441.7 32.5 L 434.7 32.5 L 434.7 44.2 " clip-path="url(#p5f1dd94b01)" style="fill: #d8e219"/>
-    <path d="M 434.7 32.5 L 441.7 32.5 L 441.7 20.8 L 434.7 20.8 L 434.7 32.5 " clip-path="url(#p5f1dd94b01)" style="fill: #fde725"/>
+    <path d="M 434.7 231.5 L 441.7 231.5 L 441.7 219.1 L 434.7 219.1 L 434.7 231.5 " clip-path="url(#p5f1dd94b01)" style="fill: #440154"/>
+    <path d="M 434.7 219.1 L 441.7 219.1 L 441.7 206.7 L 434.7 206.7 L 434.7 219.1 " clip-path="url(#p5f1dd94b01)" style="fill: #48186a"/>
+    <path d="M 434.7 206.7 L 441.7 206.7 L 441.7 194.3 L 434.7 194.3 L 434.7 206.7 " clip-path="url(#p5f1dd94b01)" style="fill: #472d7b"/>
+    <path d="M 434.7 194.3 L 441.7 194.3 L 441.7 181.9 L 434.7 181.9 L 434.7 194.3 " clip-path="url(#p5f1dd94b01)" style="fill: #424086"/>
+    <path d="M 434.7 181.9 L 441.7 181.9 L 441.7 169.5 L 434.7 169.5 L 434.7 181.9 " clip-path="url(#p5f1dd94b01)" style="fill: #3b528b"/>
+    <path d="M 434.7 169.5 L 441.7 169.5 L 441.7 157.1 L 434.7 157.1 L 434.7 169.5 " clip-path="url(#p5f1dd94b01)" style="fill: #33638d"/>
+    <path d="M 434.7 157.1 L 441.7 157.1 L 441.7 144.7 L 434.7 144.7 L 434.7 157.1 " clip-path="url(#p5f1dd94b01)" style="fill: #2c728e"/>
+    <path d="M 434.7 144.7 L 441.7 144.7 L 441.7 132.3 L 434.7 132.3 L 434.7 144.7 " clip-path="url(#p5f1dd94b01)" style="fill: #26828e"/>
+    <path d="M 434.7 132.3 L 441.7 132.3 L 441.7 119.9 L 434.7 119.9 L 434.7 132.3 " clip-path="url(#p5f1dd94b01)" style="fill: #21918c"/>
+    <path d="M 434.7 119.9 L 441.7 119.9 L 441.7 107.5 L 434.7 107.5 L 434.7 119.9 " clip-path="url(#p5f1dd94b01)" style="fill: #1fa088"/>
+    <path d="M 434.7 107.5 L 441.7 107.5 L 441.7 95.2 L 434.7 95.2 L 434.7 107.5 " clip-path="url(#p5f1dd94b01)" style="fill: #28ae80"/>
+    <path d="M 434.7 95.2 L 441.7 95.2 L 441.7 82.8 L 434.7 82.8 L 434.7 95.2 " clip-path="url(#p5f1dd94b01)" style="fill: #3fbc73"/>
+    <path d="M 434.7 82.8 L 441.7 82.8 L 441.7 70.4 L 434.7 70.4 L 434.7 82.8 " clip-path="url(#p5f1dd94b01)" style="fill: #5ec962"/>
+    <path d="M 434.7 70.4 L 441.7 70.4 L 441.7 58 L 434.7 58 L 434.7 70.4 " clip-path="url(#p5f1dd94b01)" style="fill: #84d44b"/>
+    <path d="M 434.7 58 L 441.7 58 L 441.7 45.6 L 434.7 45.6 L 434.7 58 " clip-path="url(#p5f1dd94b01)" style="fill: #addc30"/>
+    <path d="M 434.7 45.6 L 441.7 45.6 L 441.7 33.2 L 434.7 33.2 L 434.7 45.6 " clip-path="url(#p5f1dd94b01)" style="fill: #d8e219"/>
+    <path d="M 434.7 33.2 L 441.7 33.2 L 441.7 20.8 L 434.7 20.8 L 434.7 33.2 " clip-path="url(#p5f1dd94b01)" style="fill: #fde725"/>
    </g>
    <g id="matplotlib.axis_7"/>
    <g id="matplotlib.axis_8">
     <g id="ytick_31">
      <g id="line2d_46"/>
      <g id="text_33">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="222.8">0</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="234.5">−10</text>
      </g>
     </g>
     <g id="ytick_32">
      <g id="line2d_47"/>
      <g id="text_34">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="199.4">10</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="209.7">0</text>
      </g>
     </g>
     <g id="ytick_33">
      <g id="line2d_48"/>
      <g id="text_35">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="176">20</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="184.9">10</text>
      </g>
     </g>
     <g id="ytick_34">
      <g id="line2d_49"/>
      <g id="text_36">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="152.6">30</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="160.2">20</text>
      </g>
     </g>
     <g id="ytick_35">
      <g id="line2d_50"/>
      <g id="text_37">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="129.2">40</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="135.4">30</text>
      </g>
     </g>
     <g id="ytick_36">
      <g id="line2d_51"/>
      <g id="text_38">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="105.8">50</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="110.6">40</text>
      </g>
     </g>
     <g id="ytick_37">
      <g id="line2d_52"/>
      <g id="text_39">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="82.4">60</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="85.8">50</text>
      </g>
     </g>
     <g id="ytick_38">
      <g id="line2d_53"/>
      <g id="text_40">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="58.9">70</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="61">60</text>
      </g>
     </g>
     <g id="ytick_39">
      <g id="line2d_54"/>
      <g id="text_41">
-      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="35.5">80</text>
+      <text style="font-size: 8px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="445.2" y="36.2">70</text>
      </g>
     </g>
     <g id="ytick_40">
@@ -387,75 +386,68 @@ iVBORw0KGgoAAAANSUhEUgAAAAUAAAAfCAYAAAAvIgcYAAAA90lEQVR4nIWQsUoDQRCGP5eYIzG7YiAE
        <path id="m68342a9859" d="M 0 0 L 2 0 " style="stroke: #52514e; stroke-width: 0.6"/>
       </defs>
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="231.5" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="219.1" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_41">
      <g id="line2d_56">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="208.1" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="194.3" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_42">
      <g id="line2d_57">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="184.7" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="169.5" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_43">
      <g id="line2d_58">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="161.2" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="144.7" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_44">
      <g id="line2d_59">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="137.8" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="119.9" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_45">
      <g id="line2d_60">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="114.4" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="95.2" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_46">
      <g id="line2d_61">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="91" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="70.4" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_47">
      <g id="line2d_62">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="67.6" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
+       <use xlink:href="#m68342a9859" x="441.7" y="45.6" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="ytick_48">
      <g id="line2d_63">
       <g>
-       <use xlink:href="#m68342a9859" x="441.7" y="44.2" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
-      </g>
-     </g>
-    </g>
-    <g id="ytick_49">
-     <g id="line2d_64">
-      <g>
        <use xlink:href="#m68342a9859" x="441.7" y="20.8" style="fill: #52514e; stroke: #52514e; stroke-width: 0.6"/>
       </g>
      </g>
     </g>
     <g id="text_42">
-     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="467" y="126.1" transform="rotate(-90 467 126.1)">Band level (dB(A))</text>
+     <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; fill: #52514e" x="473.7" y="126.1" transform="rotate(-90 473.7 126.1)">Band level (dB(A))</text>
     </g>
    </g>
    <g id="LineCollection_1"/>

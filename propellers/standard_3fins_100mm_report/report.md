@@ -1,6 +1,6 @@
 # Propeller analysis
 
-propeller_prober's analyzer 0.19.0, a first cut, made 2026-12-22T21:03:11-05:00: 2 experiment(s) and 0 loose recording(s) from `propellers/standard_3fins_100mm_data`, `propellers/base_data`.
+propeller_prober's analyzer 0.21.0, a first cut, made 2026-12-31T19:11:18-05:00: 2 experiment(s) and 0 loose recording(s) from `propellers/standard_3fins_100mm_data`, `propellers/base_data`.
 
 ## The runs
 
@@ -66,11 +66,12 @@ Every experiment with levels that turned, named as the table of the runs names i
 - **Zero at the top's turn:** yes: each sweep set to stop for a zero between its legs
 - **Where:** `propellers/standard_3fins_100mm_data`
 - **Sensors:** cell: calibrated; wake: `SDP810-500Pa`; vibration: yes; microphones: `top, plane, bottom`
+- **Microphones' recordings:** all 45 read one bit late by this firmware and put right here, so that each level is 6.02 dB below points.csv's; lower still in the 10 loud enough to pass half of the microphone's full scale, where such a file turns the sign: 163,839 samples turned back
 - **Supply:** 9,132 mV, near the 9 V setting; the charger 3,000 mA; the motor's unloaded top 26,483 RPM (kv × V)
 - **Limits at the experiment's voltage:** the throttle ceiling 1325 of 1999 (while armed, the board works it out again at each INA226 result from the loaded voltage, so under load it was higher by the supply's sag); the soft limit 20.55 W; the range rule at 101.67 g lifting, -77.05 g pushing; the force stop at 121.67 g lifting, -97.05 g pushing; the cell rated 100 g; the propeller weighed 1.276 g, declared 1.2 g
 - **Thrust's floor:** none in config.json: the thrust rule's band its percentage alone, as before the floor
 - **Vibration's watch and ceiling:** neither: config.json has no `vibration` member, as an experiment begun on a firmware before the vibration's watch and ceiling
-- **Room's floor:** top 62.9, plane 63.2, bottom 65.5 dB(A), the energy mean of the two silences
+- **Room's floor:** top 56.8, plane 57.2, bottom 59.5 dB(A), the energy mean of the two silences
 - **Air:** ρ 1.1721 to 1.1821 kg/m³ over the run (CIPM-2007), from 1018.45 to 1018.58 hPa, 25.07 to 27.44 °C and 53.7 to 58.0 % over its 18 windows: from the BMP280's pressure as read -- its offset, `calibration.room_pressure_offset_pa`, is 0 Pa, not yet set against a weather station (bring-up, "The room's air") -- and the SHT45's temperature and humidity
 - **Base:** `2026-12-22_2038_base080` (from `--base`; drawn in grey)
 
@@ -78,7 +79,7 @@ Every experiment with levels that turned, named as the table of the runs names i
 
 ### The board's numbers
 
-✓ **Trusted.** All 348 numbers of points.csv the files can give agree with them: means within 0.01 % or 0.001 of their unit, levels within 0.01 dB; the telemetry means of 18 of 18 windows worked out.
+✓ **Trusted.** All 348 numbers of points.csv the files can give agree with them: means within 0.01 % or 0.001 of their unit, levels within 0.01 dB of the files as it read them, one bit late; the telemetry means of 18 of 18 windows worked out.
 
 **The zero:** points.csv's thrust, idle draw and wake agree reckoned against the last zero before each window, as the board writes them; against the zero line, 29 of the 50 would disagree.
 
@@ -134,20 +135,20 @@ The base, `the motor alone, 9.0 V (base080)` (`2026-12-22_2038_base080`), at eac
 | 2950 | 2951 | down | 4.3 (3.2 to 4.4) | 0.56 (0.49 to 0.57) | 3.7 (2.6 to 3.9) | 1.00 | 0.59 | 0.41 | 69.9 | 0.40 | 105.7 | 11 (8 to 11) | 6.34 | 4.65 | 7.42 |
 | 3700 | 3700 | up | 4.0 (3.4 to 4.1) | 0.8 (0.5 to 0.9) | 3.1 (2.5 to 3.6) | 1.41 | 0.72 | 0.69 | 96.4 | 0.68 | 135.1 | 5.8 (5.0 to 6.0) | -1.26 | -2.09 | 0.64 |
 | 4450 | 4450 | down | 7.7 (6.8 to 8.0) | 0.55 (0.49 to 0.57) | 7.1 (6.2 to 7.5) | 2.09 | 0.79 | 1.30 | 164.2 | 1.28 | 221.3 | 6.0 (5.3 to 6.2) | 6.22 | 5.12 | 9.14 |
-| 5200 | 5200 | up | 8.4 (7.9 to 8.6) | 0.8 (0.5 to 0.9) | 7.5 (7.0 to 8.1) | 2.92 | 0.93 | 1.99 | 212.4 | 1.98 | 272.9 | 4.2 (4.0 to 4.3) | 4.23 | 1.87 | 6.88 |
-| 5950 | 5950 | down | 11.8 (11.1 to 12.3) | 0.55 (0.50 to 0.57) | 11.3 (10.5 to 11.8) | 4.42 | 1.02 | 3.40 | 331.8 | 3.39 | 415.2 | 3.5 (3.3 to 3.6) | 8.04 | 6.77 | 10.31 |
-| 6700 | 6696 | up | 14.6 (14.2 to 14.9) | 0.8 (0.5 to 0.9) | 13.8 (13.3 to 14.4) | 5.82 | 1.19 | 4.62 | 387.6 | 4.61 | 469.5 | 3.17 (3.08 to 3.23) | 2.42 | 3.18 | 9.17 |
-| 7450 | 7451 | down | 18.0 (17.4 to 18.6) | 0.55 (0.50 to 0.58) | 17.4 (16.8 to 18.1) | 7.48 | 1.25 | 6.22 | 496.6 | 6.21 | 594.6 | 2.9 (2.8 to 3.0) | 4.36 | 3.48 | 12.03 |
-| 8200 | 8199 | up | 21.9 (21.5 to 22.2) | 0.8 (0.5 to 0.9) | 21.1 (20.7 to 21.7) | 9.86 | 1.45 | 8.41 | 581.2 | 8.40 | 679.0 | 2.60 (2.56 to 2.65) | 9.53 | 7.08 | 17.47 |
-| 8950 | 8950 | down | 26.5 (26.2 to 27.4) | 0.45 (0.40 to 0.48) | 26.1 (25.7 to 27.0) | 12.72 | 1.47 | 11.25 | 766.9 | 11.24 | 892.9 | 2.36 (2.33 to 2.43) | 15.73 | 7.41 | 21.14 |
-| 9700 | 9700 | up | 30.7 (30.4 to 31.1) | 0.5 (0.3 to 0.6) | 30.2 (29.8 to 30.9) | 16.12 | 1.68 | 14.44 | 857.0 | 14.43 | 978.1 | 2.13 (2.11 to 2.16) | 14.13 | 6.33 | 19.59 |
-| 10450 | 10448 | down | 35.8 (35.6 to 36.8) | 0.42 (0.38 to 0.46) | 35.3 (35.1 to 36.4) | 20.33 | 1.70 | 18.63 | 1095.0 | 18.62 | 1247.0 | 1.92 (1.91 to 1.98) | 12.67 | 7.10 | 19.32 |
+| 5200 | 5200 | up | 8.4 (7.9 to 8.6) | 0.8 (0.5 to 0.9) | 7.5 (7.0 to 8.1) | 2.92 | 0.93 | 1.99 | 212.4 | 1.98 | 272.9 | 4.2 (4.0 to 4.3) | 4.23 | 1.87 | 4.84 |
+| 5950 | 5950 | down | 11.8 (11.1 to 12.3) | 0.55 (0.50 to 0.57) | 11.3 (10.5 to 11.8) | 4.42 | 1.02 | 3.40 | 331.8 | 3.39 | 415.2 | 3.5 (3.3 to 3.6) | 8.04 | 6.77 | 8.97 |
+| 6700 | 6696 | up | 14.6 (14.2 to 14.9) | 0.8 (0.5 to 0.9) | 13.8 (13.3 to 14.4) | 5.82 | 1.19 | 4.62 | 387.6 | 4.61 | 469.5 | 3.17 (3.08 to 3.23) | 2.42 | 3.18 | 6.36 |
+| 7450 | 7451 | down | 18.0 (17.4 to 18.6) | 0.55 (0.50 to 0.58) | 17.4 (16.8 to 18.1) | 7.48 | 1.25 | 6.22 | 496.6 | 6.21 | 594.6 | 2.9 (2.8 to 3.0) | 4.36 | 3.48 | 7.49 |
+| 8200 | 8199 | up | 21.9 (21.5 to 22.2) | 0.8 (0.5 to 0.9) | 21.1 (20.7 to 21.7) | 9.86 | 1.45 | 8.41 | 581.2 | 8.40 | 679.0 | 2.60 (2.56 to 2.65) | 9.53 | 7.08 | 11.86 |
+| 8950 | 8950 | down | 26.5 (26.2 to 27.4) | 0.45 (0.40 to 0.48) | 26.1 (25.7 to 27.0) | 12.72 | 1.47 | 11.25 | 766.9 | 11.24 | 892.9 | 2.36 (2.33 to 2.43) | 15.73 | 7.41 | 14.83 |
+| 9700 | 9700 | up | 30.7 (30.4 to 31.1) | 0.5 (0.3 to 0.6) | 30.2 (29.8 to 30.9) | 16.12 | 1.68 | 14.44 | 857.0 | 14.43 | 978.1 | 2.13 (2.11 to 2.16) | 14.13 | 6.33 | 13.24 |
+| 10450 | 10448 | down | 35.8 (35.6 to 36.8) | 0.42 (0.38 to 0.46) | 35.3 (35.1 to 36.4) | 20.33 | 1.70 | 18.63 | 1095.0 | 18.62 | 1247.0 | 1.92 (1.91 to 1.98) | 12.67 | 7.10 | 13.14 |
 
 ### Which is louder
 
 Each settled point against the base, `2026-12-22_2038_base080`, at equal thrust, equal electrical power and equal speed: the base's value at the point's speed interpolated between its two settled points nearest in speed, and at its thrust or power between the two of its settled points, next to each other in the order of their speeds, that hold the point's thrust or power between them; none outside its range, as nothing is extrapolated, nor where the base's thrust or power turns back as its speed rises and two stretches of it hold the point's. A verdict is the same when every delta is exactly 0; no difference when every delta lies within the sweeps' scatter at its point, the larger of this experiment's there and the base's at its two neighbours; else louder or quieter when every delta has that sign, else mixed. Each level is the mean in dB of a point's dwells, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`); the microphones' mean is the energy mean of the levels at the top, plane and bottom microphones, which both have. As the base, `2026-12-22_2038_base080`, is a baseline, the two are compared at equal speed only: a baseline makes no thrust, and its sound at a speed is the drive's, a background. A level within 3 dB of its room's floor, the energy mean of its two silences' levels, is mostly the room's and the microphones' own noise, and only a bound: a delta against a base there is at least what it reads, one of this experiment's there at most, and with both there says nothing; such points are left out of a verdict that has others.
 
-- At equal speed (2,200 to 10,448 RPM, 12 points): mixed on the microphones' mean, from -3.76 to +16.76 dB(A), +8.3 on average, 14.8 g more thrust (from +0.9 to +35.3 g) and 6.0 W more electrical power (from +0.1 to +18.6 W). With one sweep, there is no scatter to judge by. Above 18 kHz: mixed, from -5.13 to +6.26 dB, +2.7 on average.
+- At equal speed (2,200 to 10,448 RPM, 12 points): mixed on the microphones' mean, from -3.76 to +11.93 dB(A), +6.2 on average, 14.8 g more thrust (from +0.9 to +35.3 g) and 6.0 W more electrical power (from +0.1 to +18.6 W). With one sweep, there is no scatter to judge by. Above 18 kHz: mixed, from -5.13 to +4.60 dB, +1.5 on average.
 
 **Notes:**
 
@@ -159,16 +160,16 @@ Every verdict: each level along each axis, at each microphone and at their mean,
 |---|---|---|---:|---|---:|---:|---:|---|
 | equal speed | A-weighted | top | 12 | 2,200 to 10,448 RPM | 6.87 | -1.26 | 15.73 | mixed, from -1.26 to +15.73 dB; one sweep, no scatter to judge by |
 | equal speed | A-weighted | plane | 12 | 2,200 to 10,448 RPM | 3.78 | -5.58 | 7.41 | mixed, from -5.58 to +7.41 dB; one sweep, no scatter to judge by |
-| equal speed | A-weighted | bottom | 12 | 2,200 to 10,448 RPM | 11.10 | 0.07 | 21.14 | louder; one sweep, no scatter to judge by |
-| equal speed | A-weighted | mean | 12 | 2,200 to 10,448 RPM | 8.30 | -3.76 | 16.76 | mixed, from -3.76 to +16.76 dB; one sweep, no scatter to judge by |
+| equal speed | A-weighted | bottom | 12 | 2,200 to 10,448 RPM | 8.17 | 0.07 | 14.83 | louder; one sweep, no scatter to judge by |
+| equal speed | A-weighted | mean | 12 | 2,200 to 10,448 RPM | 6.19 | -3.76 | 11.93 | mixed, from -3.76 to +11.93 dB; one sweep, no scatter to judge by |
 | equal speed | unweighted | top | 7 | 2,951 to 10,448 RPM | 4.53 | 0.70 | 9.56 | louder; one sweep, no scatter to judge by; 5 points within 3 dB of a room's floor left out |
 | equal speed | unweighted | plane | 12 | 2,200 to 10,448 RPM | 6.42 | 3.23 | 9.56 | louder; one sweep, no scatter to judge by |
-| equal speed | unweighted | bottom | 9 | 2,951 to 10,448 RPM | 15.39 | 8.57 | 20.31 | louder; one sweep, no scatter to judge by; 3 points within 3 dB of a room's floor left out |
-| equal speed | unweighted | mean | 11 | 2,951 to 10,448 RPM | 11.60 | 6.07 | 16.03 | louder; one sweep, no scatter to judge by; 1 point within 3 dB of a room's floor left out |
+| equal speed | unweighted | bottom | 9 | 2,951 to 10,448 RPM | 16.03 | 8.57 | 21.17 | louder; one sweep, no scatter to judge by; 3 points within 3 dB of a room's floor left out |
+| equal speed | unweighted | mean | 11 | 2,951 to 10,448 RPM | 12.06 | 6.07 | 17.34 | louder; one sweep, no scatter to judge by; 1 point within 3 dB of a room's floor left out |
 | equal speed | above 18 kHz | top | 12 | 2,200 to 10,448 RPM | 2.46 | -1.90 | 7.34 | mixed, from -1.90 to +7.34 dB; one sweep, no scatter to judge by |
 | equal speed | above 18 kHz | plane | 12 | 2,200 to 10,448 RPM | 1.33 | -6.19 | 5.27 | mixed, from -6.19 to +5.27 dB; one sweep, no scatter to judge by |
-| equal speed | above 18 kHz | bottom | 12 | 2,200 to 10,448 RPM | 3.67 | -3.60 | 8.22 | mixed, from -3.60 to +8.22 dB; one sweep, no scatter to judge by |
-| equal speed | above 18 kHz | mean | 12 | 2,200 to 10,448 RPM | 2.68 | -5.13 | 6.26 | mixed, from -5.13 to +6.26 dB; one sweep, no scatter to judge by |
+| equal speed | above 18 kHz | bottom | 12 | 2,200 to 10,448 RPM | 1.38 | -3.60 | 4.26 | mixed, from -3.60 to +4.26 dB; one sweep, no scatter to judge by |
+| equal speed | above 18 kHz | mean | 12 | 2,200 to 10,448 RPM | 1.50 | -5.13 | 4.60 | mixed, from -5.13 to +4.60 dB; one sweep, no scatter to judge by |
 
 Every point's comparison: its speed, thrust and power, the microphones' mean dB(A), the base's at each axis and the delta, "no base" outside its range, and the loads' deltas, in their own units, as a share of a baseline's thrust, the cell's noise, would say nothing, and in place of a delta of g/W, which would set the thrust against that noise, the propeller's own thrust per watt, its thrust over its power less idle less the motor alone's, which also carries the drive's extra losses under its load. A thrust, and a value made from it, has in brackets the range its zeros allow where the cell's zero moved by more than 0.1 g, as "Against the base" says.
 
@@ -177,18 +178,18 @@ Every point's comparison: its speed, thrust and power, the microphones' mean dB(
 
 | Target (RPM) | Speed (RPM) | Thrust (g) | Power (W) | dB(A), mean | Base at equal speed | Δ (dB) | Δ thrust at equal speed (g) | Δ electrical power at equal speed (W) | Thrust ÷ Δ less idle at equal speed, the propeller's own (g/W) |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2200 | 2200 | 1.8 (1.2 to 1.9) | 0.65 | 73.31 | 77.07 | -3.76 | 0.9 (0.2 to 1.3) | 0.14 | 14 (9 to 14) |
-| 2950 | 2951 | 4.3 (3.2 to 4.4) | 1.00 | 80.80 | 74.68 | 6.12 | 3.7 (2.6 to 3.9) | 0.41 | 11 (8 to 11) |
-| 3700 | 3700 | 4.0 (3.4 to 4.1) | 1.41 | 81.37 | 82.43 | -1.06 | 3.1 (2.5 to 3.6) | 0.69 | 5.8 (5.0 to 6.0) |
-| 4450 | 4450 | 7.7 (6.8 to 8.0) | 2.09 | 88.17 | 81.24 | 6.92 | 7.1 (6.2 to 7.5) | 1.30 | 6.0 (5.3 to 6.2) |
-| 5200 | 5200 | 8.4 (7.9 to 8.6) | 2.92 | 89.42 | 85.70 | 3.72 | 7.5 (7.0 to 8.1) | 1.99 | 4.2 (4.0 to 4.3) |
-| 5950 | 5950 | 11.8 (11.1 to 12.3) | 4.42 | 92.46 | 83.94 | 8.52 | 11.3 (10.5 to 11.8) | 3.40 | 3.5 (3.3 to 3.6) |
-| 6700 | 6696 | 14.6 (14.2 to 14.9) | 5.82 | 94.74 | 88.86 | 5.88 | 13.8 (13.3 to 14.4) | 4.62 | 3.17 (3.08 to 3.23) |
-| 7450 | 7451 | 18.0 (17.4 to 18.6) | 7.48 | 97.26 | 88.34 | 8.92 | 17.4 (16.8 to 18.1) | 6.22 | 2.9 (2.8 to 3.0) |
-| 8200 | 8199 | 21.9 (21.5 to 22.2) | 9.86 | 99.50 | 85.33 | 14.17 | 21.1 (20.7 to 21.7) | 8.41 | 2.60 (2.56 to 2.65) |
-| 8950 | 8950 | 26.5 (26.2 to 27.4) | 12.72 | 101.45 | 84.71 | 16.74 | 26.1 (25.7 to 27.0) | 11.25 | 2.36 (2.33 to 2.43) |
-| 9700 | 9700 | 30.7 (30.4 to 31.1) | 16.12 | 103.56 | 86.80 | 16.76 | 30.2 (29.8 to 30.9) | 14.44 | 2.13 (2.11 to 2.16) |
-| 10450 | 10448 | 35.8 (35.6 to 36.8) | 20.33 | 106.05 | 89.32 | 16.73 | 35.3 (35.1 to 36.4) | 18.63 | 1.92 (1.91 to 1.98) |
+| 2200 | 2200 | 1.8 (1.2 to 1.9) | 0.65 | 67.29 | 71.05 | -3.76 | 0.9 (0.2 to 1.3) | 0.14 | 14 (9 to 14) |
+| 2950 | 2951 | 4.3 (3.2 to 4.4) | 1.00 | 74.78 | 68.66 | 6.12 | 3.7 (2.6 to 3.9) | 0.41 | 11 (8 to 11) |
+| 3700 | 3700 | 4.0 (3.4 to 4.1) | 1.41 | 75.35 | 76.41 | -1.06 | 3.1 (2.5 to 3.6) | 0.69 | 5.8 (5.0 to 6.0) |
+| 4450 | 4450 | 7.7 (6.8 to 8.0) | 2.09 | 82.14 | 75.22 | 6.92 | 7.1 (6.2 to 7.5) | 1.30 | 6.0 (5.3 to 6.2) |
+| 5200 | 5200 | 8.4 (7.9 to 8.6) | 2.92 | 82.80 | 79.68 | 3.12 | 7.5 (7.0 to 8.1) | 1.99 | 4.2 (4.0 to 4.3) |
+| 5950 | 5950 | 11.8 (11.1 to 12.3) | 4.42 | 85.81 | 77.92 | 7.89 | 11.3 (10.5 to 11.8) | 3.40 | 3.5 (3.3 to 3.6) |
+| 6700 | 6696 | 14.6 (14.2 to 14.9) | 5.82 | 87.12 | 82.84 | 4.28 | 13.8 (13.3 to 14.4) | 4.62 | 3.17 (3.08 to 3.23) |
+| 7450 | 7451 | 18.0 (17.4 to 18.6) | 7.48 | 87.97 | 82.32 | 5.65 | 17.4 (16.8 to 18.1) | 6.22 | 2.9 (2.8 to 3.0) |
+| 8200 | 8199 | 21.9 (21.5 to 22.2) | 9.86 | 89.27 | 79.31 | 9.96 | 21.1 (20.7 to 21.7) | 8.41 | 2.60 (2.56 to 2.65) |
+| 8950 | 8950 | 26.5 (26.2 to 27.4) | 12.72 | 90.62 | 78.69 | 11.93 | 26.1 (25.7 to 27.0) | 11.25 | 2.36 (2.33 to 2.43) |
+| 9700 | 9700 | 30.7 (30.4 to 31.1) | 16.12 | 92.36 | 80.78 | 11.58 | 30.2 (29.8 to 30.9) | 14.44 | 2.13 (2.11 to 2.16) |
+| 10450 | 10448 | 35.8 (35.6 to 36.8) | 20.33 | 94.96 | 83.30 | 11.67 | 35.3 (35.1 to 36.4) | 18.63 | 1.92 (1.91 to 1.98) |
 
 </details>
 
@@ -218,11 +219,11 @@ Every point's comparison: its speed, thrust and power, the microphones' mean dB(
 
 Each settled point's one-third-octave bands (IEC 61260-1, base ten), A-weighted, the mean in dB of its dwells: each band's power its bins' density × the bin width, from the same Welch power as the spectra, a bin straddling a band's edge shared in proportion, each bin weighted by the A-weighting its window's dB(A) comes from, so that each window's bands add up, by energy, to its A-weighted level. A point's bands, each the mean in dB of its dwells', come close to its A-weighted level where its dwells' spectra are alike, and fall below it where a tone crosses a band's edge between them, reading low in both bands. The levels are in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`). The 20, 25 and 31.5 Hz bands are narrower than three of the spectrum's 2.93 Hz bands, so read roughly. A band with no power is drawn at the scale's floor, one without a value left blank. The unweighted bands are in point_bands.csv.
 
-**The A-weighted one-third-octave bands.** 12 settled points, in speed order; a colour every 5 dB from 10 to 105 dB(A).
+**The A-weighted one-third-octave bands.** 12 settled points, in speed order; a colour every 5 dB from 5 to 95 dB(A).
 
 ![The A-weighted one-third-octave bands](charts/2026-12-21_1901_std3f100_17_third_octave_map.svg)
 
-**Each band against the base at equal speed.** Each band's delta, its A-weighted level less the base's, `2026-12-22_2038_base080`'s, at the point's speed, interpolated between the base's two settled points nearest in speed: red where this experiment is louder, blue where it is quieter, on a scale symmetric about 0 in steps of 5 dB, each centred on a multiple of it, to ±37.5 dB, which 90 % of the deltas lie within; a delta beyond it takes the end's colour; a cell with no base value, outside its range, hatched. An A-weighted delta equals the unweighted one only where the sound sits at the same frequencies on both sides: where a tone moves within its band, as tones do at equal thrust, the weighting's slope across the band moves the delta too, by up to the 3 to 6 dB it climbs across a band below 100 Hz. comparisons.csv holds both.
+**Each band against the base at equal speed.** Each band's delta, its A-weighted level less the base's, `2026-12-22_2038_base080`'s, at the point's speed, interpolated between the base's two settled points nearest in speed: red where this experiment is louder, blue where it is quieter, on a scale symmetric about 0 in steps of 5 dB, each centred on a multiple of it, to ±32.5 dB, which 90 % of the deltas lie within; a delta beyond it takes the end's colour; a cell with no base value, outside its range, hatched. An A-weighted delta equals the unweighted one only where the sound sits at the same frequencies on both sides: where a tone moves within its band, as tones do at equal thrust, the weighting's slope across the band moves the delta too, by up to the 3 to 6 dB it climbs across a band below 100 Hz. comparisons.csv holds both.
 
 ![Each band against the base at equal speed](charts/2026-12-21_1901_std3f100_18_band_deltas_at_equal_speed.svg)
 
@@ -289,7 +290,7 @@ The settled dwell with the greatest A-weighted level at any microphone, each lev
 
 - **Dwell:** `sweep 1, down leg, point 1 (10450 RPM)`, 10,448 RPM measured
 - **Loads:** thrust 35.8 (35.6 to 36.8) g by the zeros either side; electrical power 20.3 W; 20.1 W less the ESC's idle draw; 1.78 (1.77 to 1.83) g/W less idle
-- **Levels:** top 98.1 dB(A), 104.1 dB unweighted; plane 96.7 dB(A), 106.7 dB unweighted; bottom 110.4 dB(A), 116.8 dB unweighted; the loudest at the bottom microphone
+- **Levels:** top 92.1 dB(A), 98.1 dB unweighted; plane 90.7 dB(A), 100.6 dB unweighted; bottom 98.2 dB(A), 112.9 dB unweighted; the loudest at the bottom microphone
 - **Base:** `2026-12-22_2038_base080`'s `sweep 1, down leg, point 7 (10250 RPM)`, 10,250 RPM measured, -1.9 %
 
 **The loudest point's spectrum.** Welch's method over the whole recording, Hann windows of 16,384 samples at 48 kHz, as long at another rate, overlapping by half: the level in each band of 2.93 Hz, a tone at its own level, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`). The base, `2026-12-22_2038_base080`, at its `sweep 1, down leg, point 7 (10250 RPM)`, as thinner grey lines beneath, each microphone's. The tones from the measured speed, 10,448 RPM, as dashed rules.
@@ -300,23 +301,27 @@ Each tone's level, the greatest band within 2 % of its frequency, and at least a
 
 | Tone | Frequency (Hz) | Base frequency (Hz) | top (dB) | top, base (dB) | top, Δ (dB) | plane (dB) | plane, base (dB) | plane, Δ (dB) | bottom (dB) | bottom, base (dB) | bottom, Δ (dB) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| shaft | 174.1 | 170.8 | 73.4 | 53.9 | 19.5 | 81.6 | 63.1 | 18.5 | 92.5 | 71.8 | 20.8 |
-| BPF | 522.4 | 512.5 | 71.3 | 50.0 | 21.3 | 87.3 | 58.8 | 28.5 | 86.3 | 59.7 | 26.6 |
-| 2×BPF | 1044.8 | 1025.0 | 69.1 | 34.9 | 34.2 | 71.3 | 43.7 | 27.5 | 80.9 | 45.3 | 35.6 |
-| 3×BPF | 1567.2 | 1537.6 | 59.9 | 34.0 | 25.9 | 62.6 | 42.0 | 20.5 | 77.8 | 52.7 | 25.2 |
-| 4×BPF | 2089.5 | 2050.1 | 67.2 | 51.2 | 16.0 | 63.5 | 48.6 | 14.9 | 77.2 | 57.9 | 19.2 |
-| 5×BPF | 2611.9 | 2562.6 | 67.2 | 34.9 | 32.2 | 64.4 | 36.3 | 28.1 | 76.1 | 43.2 | 32.9 |
-| electrical | 1044.8 | 1025.0 | 69.1 | 34.9 | 34.2 | 71.3 | 43.7 | 27.5 | 80.9 | 45.3 | 35.6 |
+| shaft | 174.1 | 170.8 | 67.4 | 47.9 | 19.5 | 75.6 | 57.1 | 18.5 | 86.7 | 65.7 | 20.9 |
+| BPF | 522.4 | 512.5 | 65.3 | 43.9 | 21.3 | 81.3 | 52.8 | 28.5 | 75.2 | 53.7 | 21.5 |
+| 2×BPF | 1044.8 | 1025.0 | 63.1 | 28.9 | 34.2 | 65.3 | 37.7 | 27.5 | 70.7 | 39.2 | 31.4 |
+| 3×BPF | 1567.2 | 1537.6 | 53.9 | 27.9 | 25.9 | 56.6 | 36.0 | 20.5 | 63.8 | 46.6 | 17.2 |
+| 4×BPF | 2089.5 | 2050.1 | 61.1 | 45.1 | 16.0 | 57.5 | 42.6 | 14.9 | 65.0 | 51.9 | 13.1 |
+| 5×BPF | 2611.9 | 2562.6 | 61.2 | 28.9 | 32.2 | 58.4 | 30.3 | 28.1 | 62.7 | 37.2 | 25.5 |
+| electrical | 1044.8 | 1025.0 | 63.1 | 28.9 | 34.2 | 65.3 | 37.7 | 27.5 | 70.7 | 39.2 | 31.4 |
 
 The strongest other peaks of the bottom microphone's spectrum, loudest first: each a band standing 6 dB or more above the floor around it, the median of the bands within a sixth of an octave either side, none within a listed tone's reach, and none within a louder peak's, as a tone spread by a wandering speed is one peak.
 
 | Frequency (Hz) | Level (dB) | Against the shaft |
 |---:|---:|---:|
-| 6246.1 | 86.0 | 35.87 × shaft |
+| 6246.1 | 81.4 | 35.87 × shaft |
+| 6070.3 | 66.9 | 34.86 × shaft |
+| 12486.3 | 66.7 | 71.71 × shaft |
+| 6583.0 | 66.4 | 37.81 × shaft |
+| 5885.7 | 63.5 | 33.80 × shaft |
 
 ### The noise across the run
 
-Every recorded window in the order measured, 15 in all, one column each: the silence, each dwell, an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of each 1/24-octave band is the greatest of the bands of the window's spectrum that fall in it, from the same Hann windows as at the loudest point, 2.93 Hz each, so that the colours read on its spectrum's scale and a tone keeps its level at every frequency; broadband noise reads a dB or two above its level per band. One scale serves all the run's microphones, a colour every 5 dB from 10 dB, at or below its quietest band, to 105 dB, above its loudest, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`); a band of zeros is drawn at the floor. Rules part the sweeps and, finer, the legs. On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured speed, from the bottom up; the shaft's alone without blades.
+Every recorded window in the order measured, 15 in all, one column each: the silence, each dwell, an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of each 1/24-octave band is the greatest of the bands of the window's spectrum that fall in it, from the same Hann windows as at the loudest point, 2.93 Hz each, so that the colours read on its spectrum's scale and a tone keeps its level at every frequency; broadband noise reads a dB or two above its level per band. One scale serves all the run's microphones, a colour every 5 dB from 5 dB, at or below its quietest band, to 105 dB, above its loudest, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`); a band of zeros is drawn at the floor. Rules part the sweeps and, finer, the legs. On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured speed, from the bottom up; the shaft's alone without blades.
 
 **The top microphone's noise across the run.** 15 windows.
 
@@ -438,21 +443,21 @@ The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed i
 
 | Point | Speed (RPM) | Thrust (g) | Power (W) | Less idle (W) | Current (A) | Supply (V) | g/W less idle | top dB(A) | plane dB(A) | bottom dB(A) | Wake (Pa) | ESC (°C) | Flags | Check |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `the silence` | – | – | 0.214 | – | 0.0234 | 9.1314 | – | 64.27 | 64.55 | 66.82 | – | – |  | ✓ |
-| `sweep 1, up leg, point 1 (2200 RPM)` | 2199.9 | 1.8 (1.2 to 1.9) | 0.655 | 0.438 | 0.0718 | 9.1259 | 4.1 (2.6 to 4.2) | 71.16 | 75.30 | 72.40 | 1.685 | 33.7 |  | ✓ |
-| `sweep 1, up leg, point 2 (3700 RPM)` | 3700.2 | 4.0 (3.4 to 4.1) | 1.408 | 1.189 | 0.1544 | 9.1164 | 3.3 (2.9 to 3.5) | 78.90 | 82.47 | 81.95 | 5.134 | 33.7 |  | ✓ |
-| `sweep 1, up leg, point 3 (5200 RPM)` | 5199.6 | 8.4 (7.9 to 8.6) | 2.920 | 2.701 | 0.3210 | 9.0970 | 3.1 (2.9 to 3.2) | 88.50 | 90.09 | 89.52 | 10.916 | 33.9 |  | ✓ |
-| `sweep 1, up leg, point 4 (6700 RPM)` | 6695.7 | 14.6 (14.2 to 14.9) | 5.818 | 5.597 | 0.6423 | 9.0576 | 2.61 (2.54 to 2.66) | 90.01 | 93.32 | 97.62 | 18.519 | 33.9 |  | ✓ |
-| `sweep 1, up leg, point 5 (8200 RPM)` | 8198.9 | 21.9 (21.5 to 22.2) | 9.858 | 9.636 | 1.0953 | 9.0004 | 2.27 (2.24 to 2.31) | 92.14 | 93.43 | 103.60 | 33.011 | 34.0 |  | ✓ |
-| `sweep 1, up leg, point 6 (9700 RPM)` | 9699.7 | 30.7 (30.4 to 31.1) | 16.121 | 15.900 | 1.8088 | 8.9123 | 1.93 (1.91 to 1.96) | 95.70 | 94.21 | 107.91 | 46.940 | 34.2 |  | ✓ |
-| `sweep 1, up leg, point 7 (11200 RPM)` | 10787.4 | 38.4 (38.3 to 39.0) | 22.580 | 22.358 | 2.5596 | 8.8219 | 1.72 (1.71 to 1.74) | 99.03 | 97.51 | 110.19 | 56.602 | 35.4 | `unsettled, throttle_limited, near_power` | ✓ |
-| `sweep 1, down leg, point 1 (10450 RPM)` | 10447.7 | 35.8 (35.6 to 36.8) | 20.333 | 20.109 | 2.2968 | 8.8526 | 1.78 (1.77 to 1.83) | 98.13 | 96.70 | 110.40 | 52.874 | 35.0 |  | ✓ |
-| `sweep 1, down leg, point 2 (8950 RPM)` | 8950.4 | 26.5 (26.2 to 27.4) | 12.721 | 12.496 | 1.4200 | 8.9583 | 2.12 (2.09 to 2.19) | 93.75 | 94.64 | 105.64 | 39.358 | 35.1 |  | ✓ |
-| `sweep 1, down leg, point 3 (7450 RPM)` | 7451.0 | 18.0 (17.4 to 18.6) | 7.477 | 7.253 | 0.8281 | 9.0292 | 2.48 (2.40 to 2.56) | 90.09 | 92.81 | 101.15 | 26.727 | 34.4 |  | ✓ |
-| `sweep 1, down leg, point 4 (5950 RPM)` | 5950.3 | 11.8 (11.1 to 12.3) | 4.424 | 4.201 | 0.4877 | 9.0724 | 2.8 (2.6 to 2.9) | 90.11 | 91.98 | 94.28 | 16.361 | 34.1 |  | ✓ |
-| `sweep 1, down leg, point 5 (4450 RPM)` | 4449.9 | 7.7 (6.8 to 8.0) | 2.086 | 1.864 | 0.2291 | 9.1063 | 4.1 (3.6 to 4.3) | 85.63 | 87.71 | 90.05 | 8.413 | 33.3 |  | ✓ |
-| `sweep 1, down leg, point 6 (2950 RPM)` | 2950.6 | 4.3 (3.2 to 4.4) | 0.998 | 0.777 | 0.1094 | 9.1205 | 5.5 (4.1 to 5.7) | 78.53 | 80.58 | 82.44 | 3.603 | 33.1 |  | ✓ |
-| `the silence after` | – | 0.089 | 0.213 | – | 0.0233 | 9.1308 | – | 60.76 | 61.29 | 63.71 | – | – | `room_changed` | ✓ |
+| `the silence` | – | – | 0.214 | – | 0.0234 | 9.1314 | – | 58.25 | 58.53 | 60.80 | – | – |  | ✓ |
+| `sweep 1, up leg, point 1 (2200 RPM)` | 2199.9 | 1.8 (1.2 to 1.9) | 0.655 | 0.438 | 0.0718 | 9.1259 | 4.1 (2.6 to 4.2) | 65.14 | 69.28 | 66.38 | 1.685 | 33.7 |  | ✓ |
+| `sweep 1, up leg, point 2 (3700 RPM)` | 3700.2 | 4.0 (3.4 to 4.1) | 1.408 | 1.189 | 0.1544 | 9.1164 | 3.3 (2.9 to 3.5) | 72.88 | 76.45 | 75.93 | 5.134 | 33.7 |  | ✓ |
+| `sweep 1, up leg, point 3 (5200 RPM)` | 5199.6 | 8.4 (7.9 to 8.6) | 2.920 | 2.701 | 0.3210 | 9.0970 | 3.1 (2.9 to 3.2) | 82.48 | 84.07 | 81.46 | 10.916 | 33.9 |  | ✓ |
+| `sweep 1, up leg, point 4 (6700 RPM)` | 6695.7 | 14.6 (14.2 to 14.9) | 5.818 | 5.597 | 0.6423 | 9.0576 | 2.61 (2.54 to 2.66) | 83.99 | 87.30 | 88.79 | 18.519 | 33.9 |  | ✓ |
+| `sweep 1, up leg, point 5 (8200 RPM)` | 8198.9 | 21.9 (21.5 to 22.2) | 9.858 | 9.636 | 1.0953 | 9.0004 | 2.27 (2.24 to 2.31) | 86.11 | 87.41 | 91.97 | 33.011 | 34.0 |  | ✓ |
+| `sweep 1, up leg, point 6 (9700 RPM)` | 9699.7 | 30.7 (30.4 to 31.1) | 16.121 | 15.900 | 1.8088 | 8.9123 | 1.93 (1.91 to 1.96) | 89.68 | 88.19 | 95.54 | 46.940 | 34.2 |  | ✓ |
+| `sweep 1, up leg, point 7 (11200 RPM)` | 10787.4 | 38.4 (38.3 to 39.0) | 22.580 | 22.358 | 2.5596 | 8.8219 | 1.72 (1.71 to 1.74) | 93.01 | 91.47 | 98.08 | 56.602 | 35.4 | `unsettled, throttle_limited, near_power` | ✓ |
+| `sweep 1, down leg, point 1 (10450 RPM)` | 10447.7 | 35.8 (35.6 to 36.8) | 20.333 | 20.109 | 2.2968 | 8.8526 | 1.78 (1.77 to 1.83) | 92.11 | 90.68 | 98.20 | 52.874 | 35.0 |  | ✓ |
+| `sweep 1, down leg, point 2 (8950 RPM)` | 8950.4 | 26.5 (26.2 to 27.4) | 12.721 | 12.496 | 1.4200 | 8.9583 | 2.12 (2.09 to 2.19) | 87.73 | 88.62 | 93.30 | 39.358 | 35.1 |  | ✓ |
+| `sweep 1, down leg, point 3 (7450 RPM)` | 7451.0 | 18.0 (17.4 to 18.6) | 7.477 | 7.253 | 0.8281 | 9.0292 | 2.48 (2.40 to 2.56) | 84.07 | 86.79 | 90.59 | 26.727 | 34.4 |  | ✓ |
+| `sweep 1, down leg, point 4 (5950 RPM)` | 5950.3 | 11.8 (11.1 to 12.3) | 4.424 | 4.201 | 0.4877 | 9.0724 | 2.8 (2.6 to 2.9) | 84.09 | 85.96 | 86.91 | 16.361 | 34.1 |  | ✓ |
+| `sweep 1, down leg, point 5 (4450 RPM)` | 4449.9 | 7.7 (6.8 to 8.0) | 2.086 | 1.864 | 0.2291 | 9.1063 | 4.1 (3.6 to 4.3) | 79.61 | 81.69 | 84.03 | 8.413 | 33.3 |  | ✓ |
+| `sweep 1, down leg, point 6 (2950 RPM)` | 2950.6 | 4.3 (3.2 to 4.4) | 0.998 | 0.777 | 0.1094 | 9.1205 | 5.5 (4.1 to 5.7) | 72.51 | 74.56 | 76.42 | 3.603 | 33.1 |  | ✓ |
+| `the silence after` | – | 0.089 | 0.213 | – | 0.0233 | 9.1308 | – | 54.74 | 55.27 | 57.69 | – | – | `room_changed` | ✓ |
 
 ### The room
 
@@ -460,9 +465,9 @@ Each microphone's A-weighted level in the silence before the sweeps and in the s
 
 | Microphone | The silence dB(A) | The silence after dB(A) | Change (dB) | Floor dB(A) | Changed |
 |---|---:|---:|---:|---:|---|
-| top | 64.27 | 60.76 | -3.51 | 62.86 | **yes** |
-| plane | 64.55 | 61.29 | -3.25 | 63.22 | **yes** |
-| bottom | 66.82 | 63.71 | -3.11 | 65.53 | **yes** |
+| top | 58.25 | 54.74 | -3.51 | 56.84 | **yes** |
+| plane | 58.53 | 55.27 | -3.25 | 57.20 | **yes** |
+| bottom | 60.80 | 57.69 | -3.11 | 59.51 | **yes** |
 
 ### The room's air
 
@@ -602,12 +607,13 @@ Each zero's cell mean, its drift since the zero before, the armed ESC's idle cur
 - **Zero at the top's turn:** yes: each sweep set to stop for a zero between its legs
 - **Where:** `propellers/base_data`
 - **Sensors:** cell: calibrated; wake: `SDP810-500Pa`; vibration: yes; microphones: `top, plane, bottom`
+- **Microphones' recordings:** all 81 read one bit late by this firmware and put right here, so that each level is 6.02 dB below points.csv's
 - **Supply:** 8,964 mV, near the 9 V setting; the charger 3,000 mA; the motor's unloaded top 25,996 RPM (kv × V)
 - **Limits at the experiment's voltage:** the throttle ceiling 1901 of 1999 (while armed, the board works it out again at each INA226 result from the loaded voltage, so under load it was higher by the supply's sag); the soft limit 20.17 W; the range rule at 101.67 g lifting, -78.33 g pushing; the force stop at 121.67 g lifting, -98.33 g pushing; the cell rated 100 g; nothing mounted: the cell read -1.312 g
 - **Thrust's floor:** none: the thrust rule is off in a baseline
 - **Vibration's watch and ceiling:** the watch stops a dwell when an axis's 50 ms level runs over 100 % above its median, and at least 1 g above it, for 0.5 s; the ceiling stops the motor wherever it turns at 11 g RMS over 0.5 s on any axis (the experiment's own, config.json's `vibration`)
 - **Room's temperature:** the SHT45's plus -3 °C (`calibration.room_temperature_offset_c` in config.json): points.csv's room temperature and humidity are the room's, as the board corrected them
-- **Room's floor:** top 62.0, plane 61.8, bottom 64.3 dB(A), the energy mean of the two silences
+- **Room's floor:** top 56.0, plane 55.8, bottom 58.3 dB(A), the energy mean of the two silences
 - **Air:** ρ 1.1744 to 1.1770 kg/m³ over the run (CIPM-2007), from 1015.36 to 1015.40 hPa, 25.40 to 26.00 °C and 55.9 to 58.2 % over its 30 windows: from the BMP280's pressure as read -- its offset, `calibration.room_pressure_offset_pa`, is 0 Pa, not yet set against a weather station (bring-up, "The room's air") -- and the room's temperature and humidity, the SHT45's plus -3 °C
 - **kv measured:** `3,209 RPM/V, over the upper 13 of its 25 settled points; it ran with 2,900 (nominal), +10.7 %`
 
@@ -615,7 +621,7 @@ Each zero's cell mean, its drift since the zero before, the armed ESC's idle cur
 
 ### The board's numbers
 
-✓ **Trusted.** All 600 numbers of points.csv the files can give agree with them: means within 0.01 % or 0.001 of their unit, levels within 0.01 dB; the telemetry means of 30 of 30 windows worked out.
+✓ **Trusted.** All 600 numbers of points.csv the files can give agree with them: means within 0.01 % or 0.001 of their unit, levels within 0.01 dB of the files as it read them, one bit late; the telemetry means of 30 of 30 windows worked out.
 
 **The zero:** points.csv's thrust, idle draw and wake agree reckoned against the last zero before each window, as the board writes them; against the zero line, 32 of the 86 would disagree.
 
@@ -695,7 +701,7 @@ Not drawn against thrust: a baseline makes no thrust, so its cell reads only its
 
 Each settled point's one-third-octave bands (IEC 61260-1, base ten), A-weighted, the mean in dB of its dwells: each band's power its bins' density × the bin width, from the same Welch power as the spectra, a bin straddling a band's edge shared in proportion, each bin weighted by the A-weighting its window's dB(A) comes from, so that each window's bands add up, by energy, to its A-weighted level. A point's bands, each the mean in dB of its dwells', come close to its A-weighted level where its dwells' spectra are alike, and fall below it where a tone crosses a band's edge between them, reading low in both bands. The levels are in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`). The 20, 25 and 31.5 Hz bands are narrower than three of the spectrum's 2.93 Hz bands, so read roughly. A band with no power is drawn at the scale's floor, one without a value left blank. The unweighted bands are in point_bands.csv.
 
-**The A-weighted one-third-octave bands.** 25 settled points, in speed order; a colour every 5 dB from 5 to 95 dB(A).
+**The A-weighted one-third-octave bands.** 25 settled points, in speed order; a colour every 5 dB from 0 to 90 dB(A).
 
 ![The A-weighted one-third-octave bands](charts/2026-12-22_2038_base080_48_third_octave_map.svg)
 
@@ -814,7 +820,7 @@ The settled dwell with the greatest A-weighted level at any microphone, each lev
 
 - **Dwell:** `sweep 1, down leg, point 7 (10250 RPM)`, 10,250 RPM measured
 - **Loads:** thrust 0.4 g; electrical power 1.6 W; 1.4 W less the ESC's idle draw; 0.28 g/W less idle
-- **Levels:** top 85.7 dB(A), 94.8 dB unweighted; plane 90.6 dB(A), 99.8 dB unweighted; bottom 91.9 dB(A), 101.0 dB unweighted; the loudest at the bottom microphone
+- **Levels:** top 79.6 dB(A), 88.8 dB unweighted; plane 84.5 dB(A), 93.7 dB unweighted; bottom 85.9 dB(A), 95.0 dB unweighted; the loudest at the bottom microphone
 
 **Notes:**
 
@@ -828,26 +834,26 @@ Each tone's level, the greatest band within 2 % of its frequency, and at least a
 
 | Tone | Frequency (Hz) | top (dB) | plane (dB) | bottom (dB) |
 |---|---:|---:|---:|---:|
-| shaft | 170.8 | 53.9 | 63.1 | 71.8 |
-| 2×shaft | 341.7 | 45.9 | 48.0 | 52.6 |
-| 3×shaft | 512.5 | 50.0 | 58.8 | 59.7 |
-| 4×shaft | 683.4 | 44.1 | 52.3 | 50.2 |
-| 5×shaft | 854.2 | 37.1 | 41.7 | 41.2 |
-| electrical | 1025.0 | 34.9 | 43.7 | 45.3 |
+| shaft | 170.8 | 47.9 | 57.1 | 65.7 |
+| 2×shaft | 341.7 | 39.9 | 42.0 | 46.6 |
+| 3×shaft | 512.5 | 43.9 | 52.8 | 53.7 |
+| 4×shaft | 683.4 | 38.1 | 46.3 | 44.2 |
+| 5×shaft | 854.2 | 31.1 | 35.7 | 35.1 |
+| electrical | 1025.0 | 28.9 | 37.7 | 39.2 |
 
 The strongest other peaks of the bottom microphone's spectrum, loudest first: each a band standing 6 dB or more above the floor around it, the median of the bands within a sixth of an octave either side, none within a listed tone's reach, and none within a louder peak's, as a tone spread by a wandering speed is one peak.
 
 | Frequency (Hz) | Level (dB) | Against the shaft |
 |---:|---:|---:|
-| 120.1 | 73.0 | 0.70 × shaft |
-| 6087.9 | 69.0 | 35.63 × shaft |
-| 6257.8 | 65.4 | 36.63 × shaft |
-| 5953.1 | 59.9 | 34.85 × shaft |
-| 2042.0 | 57.9 | 11.95 × shaft |
+| 120.1 | 66.9 | 0.70 × shaft |
+| 6087.9 | 63.0 | 35.63 × shaft |
+| 6257.8 | 59.3 | 36.63 × shaft |
+| 5953.1 | 53.9 | 34.85 × shaft |
+| 2042.0 | 51.9 | 11.95 × shaft |
 
 ### The noise across the run
 
-Every recorded window in the order measured, 27 in all, one column each: the silence, each dwell, an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of each 1/24-octave band is the greatest of the bands of the window's spectrum that fall in it, from the same Hann windows as at the loudest point, 2.93 Hz each, so that the colours read on its spectrum's scale and a tone keeps its level at every frequency; broadband noise reads a dB or two above its level per band. One scale serves all the run's microphones, a colour every 5 dB from 10 dB, at or below its quietest band, to 85 dB, above its loudest, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`); a band of zeros is drawn at the floor. Rules part the sweeps and, finer, the legs. On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured speed, from the bottom up; the shaft's alone without blades.
+Every recorded window in the order measured, 27 in all, one column each: the silence, each dwell, an unsettled or aborted one too, marked ×, and the silence after; a zero records nothing. The colour of each 1/24-octave band is the greatest of the bands of the window's spectrum that fall in it, from the same Hann windows as at the loudest point, 2.93 Hz each, so that the colours read on its spectrum's scale and a tone keeps its level at every frequency; broadband noise reads a dB or two above its level per band. One scale serves all the run's microphones, a colour every 5 dB from 5 dB, at or below its quietest band, to 80 dB, above its loudest, in dB SPL less the position's offset (`none in config.json's calibration: 0 dB assumed`); a band of zeros is drawn at the floor. Rules part the sweeps and, finer, the legs. On each dwell's column, short white marks at its shaft, BPF and 2×BPF from its measured speed, from the bottom up; the shaft's alone without blades.
 
 **The top microphone's noise across the run.** 27 windows.
 
@@ -957,33 +963,33 @@ The analyzer's values, from telemetry.csv and the WAV files; a dry run's speed i
 
 | Point | Speed (RPM) | Thrust (g) | Power (W) | Less idle (W) | Current (A) | Supply (V) | g/W less idle | top dB(A) | plane dB(A) | bottom dB(A) | Wake (Pa) | ESC (°C) | Flags | Check |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `the silence` | – | – | 0.209 | – | 0.0233 | 8.9639 | – | 61.14 | 61.25 | 63.86 | – | – |  | ✓ |
-| `sweep 1, up leg, point 1 (2200 RPM)` | 2200.4 | 0.9 (0.5 to 0.9) | 0.519 | 0.308 | 0.0580 | 8.9569 | 2.913 | 71.19 | 80.88 | 72.33 | 0.000 | 34.1 |  | ✓ |
-| `sweep 1, up leg, point 2 (3700 RPM)` | 3699.1 | 0.8 (0.5 to 0.9) | 0.717 | 0.506 | 0.0800 | 8.9527 | 1.665 | 80.17 | 84.57 | 81.32 | -0.004 | 34.1 |  | ✓ |
-| `sweep 1, up leg, point 3 (5200 RPM)` | 5199.4 | 0.8 (0.5 to 0.9) | 0.935 | 0.724 | 0.1045 | 8.9486 | 1.117 | 84.27 | 88.22 | 82.64 | 0.005 | 34.3 |  | ✓ |
-| `sweep 1, up leg, point 4 (6700 RPM)` | 6699.5 | 0.8 (0.5 to 0.9) | 1.194 | 0.984 | 0.1335 | 8.9437 | 0.792 | 87.62 | 90.17 | 88.47 | 0.023 | 34.4 |  | ✓ |
-| `sweep 1, up leg, point 5 (8200 RPM)` | 8198.5 | 0.8 (0.5 to 0.9) | 1.447 | 1.237 | 0.1619 | 8.9392 | 0.619 | 82.60 | 86.35 | 86.14 | 0.033 | 34.8 |  | ✓ |
-| `sweep 1, up leg, point 6 (9700 RPM)` | 9699.2 | 0.5 (0.3 to 0.6) | 1.685 | 1.475 | 0.1886 | 8.9332 | 0.341 | 81.57 | 87.88 | 88.31 | 0.023 | 35.0 |  | ✓ |
-| `sweep 1, up leg, point 7 (11200 RPM)` | 11199.1 | 0.5 (0.3 to 0.7) | 1.975 | 1.766 | 0.2212 | 8.9282 | 0.279 | 84.63 | 85.93 | 87.90 | 0.012 | 35.3 |  | ✓ |
-| `sweep 1, up leg, point 8 (12700 RPM)` | 12699.3 | 0.5 (0.4 to 0.7) | 2.215 | 2.006 | 0.2483 | 8.9227 | 0.269 | 86.93 | 88.73 | 87.41 | -0.001 | 35.4 |  | ✓ |
-| `sweep 1, up leg, point 9 (14200 RPM)` | 14201.1 | 0.7 (0.5 to 0.9) | 2.438 | 2.229 | 0.2733 | 8.9196 | 0.301 | 83.57 | 84.72 | 84.15 | -0.010 | 35.7 |  | ✓ |
-| `sweep 1, up leg, point 10 (15700 RPM)` | 15701.2 | 0.6 (0.5 to 0.8) | 2.639 | 2.431 | 0.2960 | 8.9154 | 0.246 | 77.85 | 83.87 | 81.84 | -0.003 | 36.1 |  | ✓ |
-| `sweep 1, up leg, point 11 (17200 RPM)` | 17199.4 | 0.6 (0.5 to 0.8) | 2.813 | 2.605 | 0.3157 | 8.9117 | 0.212 | 88.38 | 90.53 | 88.92 | 0.068 | 36.1 |  | ✓ |
-| `sweep 1, up leg, point 12 (18700 RPM)` | 18700.6 | 0.5 (0.4 to 0.8) | 2.978 | 2.769 | 0.3342 | 8.9098 | 0.189 | 79.65 | 80.79 | 82.26 | 0.072 | 36.4 |  | ✓ |
-| `sweep 1, up leg, point 13 (20000 RPM)` | 20000.9 | 0.5 (0.5 to 0.8) | 3.094 | 2.886 | 0.3474 | 8.9073 | 0.181 | 75.73 | 76.44 | 78.76 | 0.106 | 36.4 |  | ✓ |
-| `sweep 1, down leg, point 1 (19250 RPM)` | 19248.9 | 0.487 | 2.932 | 2.724 | 0.3291 | 8.9085 | 0.179 | 74.76 | 77.95 | 79.16 | 0.092 | 36.5 |  | ✓ |
-| `sweep 1, down leg, point 2 (17750 RPM)` | 17749.7 | 0.492 | 2.719 | 2.511 | 0.3050 | 8.9131 | 0.196 | 81.49 | 89.14 | 87.42 | 0.072 | 36.6 |  | ✓ |
-| `sweep 1, down leg, point 3 (16250 RPM)` | 16250.4 | 0.518 | 2.519 | 2.311 | 0.2825 | 8.9175 | 0.224 | 74.93 | 86.89 | 82.22 | -0.010 | 36.5 |  | ✓ |
-| `sweep 1, down leg, point 4 (14750 RPM)` | 14748.8 | 0.535 | 2.299 | 2.091 | 0.2577 | 8.9214 | 0.256 | 84.46 | 86.10 | 83.71 | -0.008 | 36.5 |  | ✓ |
-| `sweep 1, down leg, point 5 (13250 RPM)` | 13249.5 | 0.532 | 2.075 | 1.866 | 0.2324 | 8.9265 | 0.285 | 86.60 | 88.19 | 90.80 | -0.009 | 36.7 |  | ✓ |
-| `sweep 1, down leg, point 6 (11750 RPM)` | 11749.9 | 0.460 | 1.862 | 1.654 | 0.2085 | 8.9299 | 0.278 | 90.29 | 91.49 | 90.53 | 0.006 | 36.6 |  | ✓ |
-| `sweep 1, down leg, point 7 (10250 RPM)` | 10250.5 | 0.402 | 1.630 | 1.421 | 0.1824 | 8.9348 | 0.283 | 85.67 | 90.57 | 91.92 | 0.021 | 36.8 |  | ✓ |
-| `sweep 1, down leg, point 8 (8750 RPM)` | 8749.5 | 0.435 | 1.409 | 1.200 | 0.1576 | 8.9393 | 0.362 | 77.06 | 87.05 | 83.46 | 0.031 | 36.7 |  | ✓ |
-| `sweep 1, down leg, point 9 (7250 RPM)` | 7249.8 | 0.498 | 1.201 | 0.992 | 0.1343 | 8.9431 | 0.502 | 86.57 | 90.13 | 89.92 | 0.026 | 36.4 |  | ✓ |
-| `sweep 1, down leg, point 10 (5750 RPM)` | 5750.0 | 0.494 | 0.979 | 0.770 | 0.1094 | 8.9479 | 0.641 | 80.58 | 83.89 | 82.76 | 0.015 | 36.4 |  | ✓ |
-| `sweep 1, down leg, point 11 (4250 RPM)` | 4250.3 | 0.483 | 0.751 | 0.542 | 0.0839 | 8.9531 | 0.891 | 78.10 | 81.08 | 80.45 | -0.005 | 36.2 |  | ✓ |
-| `sweep 1, down leg, point 12 (2750 RPM)` | 2749.8 | 0.484 | 0.553 | 0.344 | 0.0617 | 8.9559 | 1.408 | 70.05 | 73.62 | 73.33 | 0.001 | 36.1 |  | ✓ |
-| `the silence after` | – | 0.028 | 0.205 | – | 0.0229 | 8.9631 | – | 62.68 | 62.32 | 64.72 | – | – |  | ✓ |
+| `the silence` | – | – | 0.209 | – | 0.0233 | 8.9639 | – | 55.12 | 55.23 | 57.84 | – | – |  | ✓ |
+| `sweep 1, up leg, point 1 (2200 RPM)` | 2200.4 | 0.9 (0.5 to 0.9) | 0.519 | 0.308 | 0.0580 | 8.9569 | 2.913 | 65.17 | 74.86 | 66.31 | 0.000 | 34.1 |  | ✓ |
+| `sweep 1, up leg, point 2 (3700 RPM)` | 3699.1 | 0.8 (0.5 to 0.9) | 0.717 | 0.506 | 0.0800 | 8.9527 | 1.665 | 74.15 | 78.55 | 75.30 | -0.004 | 34.1 |  | ✓ |
+| `sweep 1, up leg, point 3 (5200 RPM)` | 5199.4 | 0.8 (0.5 to 0.9) | 0.935 | 0.724 | 0.1045 | 8.9486 | 1.117 | 78.25 | 82.20 | 76.62 | 0.005 | 34.3 |  | ✓ |
+| `sweep 1, up leg, point 4 (6700 RPM)` | 6699.5 | 0.8 (0.5 to 0.9) | 1.194 | 0.984 | 0.1335 | 8.9437 | 0.792 | 81.60 | 84.15 | 82.45 | 0.023 | 34.4 |  | ✓ |
+| `sweep 1, up leg, point 5 (8200 RPM)` | 8198.5 | 0.8 (0.5 to 0.9) | 1.447 | 1.237 | 0.1619 | 8.9392 | 0.619 | 76.58 | 80.33 | 80.11 | 0.033 | 34.8 |  | ✓ |
+| `sweep 1, up leg, point 6 (9700 RPM)` | 9699.2 | 0.5 (0.3 to 0.6) | 1.685 | 1.475 | 0.1886 | 8.9332 | 0.341 | 75.55 | 81.86 | 82.29 | 0.023 | 35.0 |  | ✓ |
+| `sweep 1, up leg, point 7 (11200 RPM)` | 11199.1 | 0.5 (0.3 to 0.7) | 1.975 | 1.766 | 0.2212 | 8.9282 | 0.279 | 78.61 | 79.91 | 81.88 | 0.012 | 35.3 |  | ✓ |
+| `sweep 1, up leg, point 8 (12700 RPM)` | 12699.3 | 0.5 (0.4 to 0.7) | 2.215 | 2.006 | 0.2483 | 8.9227 | 0.269 | 80.91 | 82.71 | 81.39 | -0.001 | 35.4 |  | ✓ |
+| `sweep 1, up leg, point 9 (14200 RPM)` | 14201.1 | 0.7 (0.5 to 0.9) | 2.438 | 2.229 | 0.2733 | 8.9196 | 0.301 | 77.55 | 78.70 | 78.13 | -0.010 | 35.7 |  | ✓ |
+| `sweep 1, up leg, point 10 (15700 RPM)` | 15701.2 | 0.6 (0.5 to 0.8) | 2.639 | 2.431 | 0.2960 | 8.9154 | 0.246 | 71.83 | 77.85 | 75.82 | -0.003 | 36.1 |  | ✓ |
+| `sweep 1, up leg, point 11 (17200 RPM)` | 17199.4 | 0.6 (0.5 to 0.8) | 2.813 | 2.605 | 0.3157 | 8.9117 | 0.212 | 82.36 | 84.51 | 82.90 | 0.068 | 36.1 |  | ✓ |
+| `sweep 1, up leg, point 12 (18700 RPM)` | 18700.6 | 0.5 (0.4 to 0.8) | 2.978 | 2.769 | 0.3342 | 8.9098 | 0.189 | 73.63 | 74.77 | 76.24 | 0.072 | 36.4 |  | ✓ |
+| `sweep 1, up leg, point 13 (20000 RPM)` | 20000.9 | 0.5 (0.5 to 0.8) | 3.094 | 2.886 | 0.3474 | 8.9073 | 0.181 | 69.71 | 70.42 | 72.74 | 0.106 | 36.4 |  | ✓ |
+| `sweep 1, down leg, point 1 (19250 RPM)` | 19248.9 | 0.487 | 2.932 | 2.724 | 0.3291 | 8.9085 | 0.179 | 68.74 | 71.93 | 73.14 | 0.092 | 36.5 |  | ✓ |
+| `sweep 1, down leg, point 2 (17750 RPM)` | 17749.7 | 0.492 | 2.719 | 2.511 | 0.3050 | 8.9131 | 0.196 | 75.47 | 83.12 | 81.40 | 0.072 | 36.6 |  | ✓ |
+| `sweep 1, down leg, point 3 (16250 RPM)` | 16250.4 | 0.518 | 2.519 | 2.311 | 0.2825 | 8.9175 | 0.224 | 68.91 | 80.87 | 76.20 | -0.010 | 36.5 |  | ✓ |
+| `sweep 1, down leg, point 4 (14750 RPM)` | 14748.8 | 0.535 | 2.299 | 2.091 | 0.2577 | 8.9214 | 0.256 | 78.44 | 80.08 | 77.69 | -0.008 | 36.5 |  | ✓ |
+| `sweep 1, down leg, point 5 (13250 RPM)` | 13249.5 | 0.532 | 2.075 | 1.866 | 0.2324 | 8.9265 | 0.285 | 80.58 | 82.17 | 84.78 | -0.009 | 36.7 |  | ✓ |
+| `sweep 1, down leg, point 6 (11750 RPM)` | 11749.9 | 0.460 | 1.862 | 1.654 | 0.2085 | 8.9299 | 0.278 | 84.27 | 85.47 | 84.51 | 0.006 | 36.6 |  | ✓ |
+| `sweep 1, down leg, point 7 (10250 RPM)` | 10250.5 | 0.402 | 1.630 | 1.421 | 0.1824 | 8.9348 | 0.283 | 79.65 | 84.55 | 85.90 | 0.021 | 36.8 |  | ✓ |
+| `sweep 1, down leg, point 8 (8750 RPM)` | 8749.5 | 0.435 | 1.409 | 1.200 | 0.1576 | 8.9393 | 0.362 | 71.04 | 81.03 | 77.44 | 0.031 | 36.7 |  | ✓ |
+| `sweep 1, down leg, point 9 (7250 RPM)` | 7249.8 | 0.498 | 1.201 | 0.992 | 0.1343 | 8.9431 | 0.502 | 80.55 | 84.11 | 83.90 | 0.026 | 36.4 |  | ✓ |
+| `sweep 1, down leg, point 10 (5750 RPM)` | 5750.0 | 0.494 | 0.979 | 0.770 | 0.1094 | 8.9479 | 0.641 | 74.56 | 77.87 | 76.74 | 0.015 | 36.4 |  | ✓ |
+| `sweep 1, down leg, point 11 (4250 RPM)` | 4250.3 | 0.483 | 0.751 | 0.542 | 0.0839 | 8.9531 | 0.891 | 72.08 | 75.06 | 74.43 | -0.005 | 36.2 |  | ✓ |
+| `sweep 1, down leg, point 12 (2750 RPM)` | 2749.8 | 0.484 | 0.553 | 0.344 | 0.0617 | 8.9559 | 1.408 | 64.03 | 67.60 | 67.30 | 0.001 | 36.1 |  | ✓ |
+| `the silence after` | – | 0.028 | 0.205 | – | 0.0229 | 8.9631 | – | 56.66 | 56.30 | 58.69 | – | – |  | ✓ |
 
 ### The room
 
@@ -991,9 +997,9 @@ Each microphone's A-weighted level in the silence before the sweeps and in the s
 
 | Microphone | The silence dB(A) | The silence after dB(A) | Change (dB) | Floor dB(A) | Changed |
 |---|---:|---:|---:|---:|---|
-| top | 61.14 | 62.68 | +1.54 | 61.98 | no |
-| plane | 61.25 | 62.32 | +1.07 | 61.82 | no |
-| bottom | 63.86 | 64.72 | +0.86 | 64.31 | no |
+| top | 55.12 | 56.66 | +1.54 | 55.96 | no |
+| plane | 55.23 | 56.30 | +1.07 | 55.80 | no |
+| bottom | 57.84 | 58.69 | +0.86 | 58.29 | no |
 
 ### The room's air
 

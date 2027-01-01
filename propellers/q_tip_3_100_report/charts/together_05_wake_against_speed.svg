@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="763.6pt" height="241.5pt" viewBox="0 0 763.6 241.5" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="694pt" height="241.5pt" viewBox="0 0 694 241.5" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -20,7 +20,7 @@
  </defs>
  <g id="figure_1">
   <g id="patch_1">
-   <path d="M 0 241.5 L 763.6 241.5 L 763.6 0 L 0 0 z" style="fill: #fcfcfb"/>
+   <path d="M 0 241.5 L 694 241.5 L 694 0 L 0 0 z" style="fill: #fcfcfb"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -206,7 +206,7 @@
      </g>
     </g>
     <g id="text_16">
-     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="489.9" y="22.1">q_tip_3fins_100mm, 100 mm, 14.9 V (q_tip_3fins_100mm)</text>
+     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: start; fill: #52514e" x="489.9" y="22.1">q_tip_3fins_100mm, 100 mm, 14.9 V</text>
     </g>
     <g id="line2d_25">
      <path d="M 459.3 32.5 L 471 32.5 L 482.7 32.5 " style="fill: none; stroke: #898781; stroke-width: 1.8; stroke-linecap: square"/>

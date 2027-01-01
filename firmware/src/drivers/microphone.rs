@@ -15,9 +15,11 @@
 //! the master: it drives SCK at 3.072 MHz and WS at 48 kHz, and reads SD.
 //! [`start_all`] starts the three, as [`super::setup`] asks once at boot.
 //!
-//! - **Philips format, 32-bit slots**: WS low is the left slot, and the
-//!   microphone's first bit comes one SCK after WS falls. The INMP441 wants
-//!   exactly 64 SCK a frame, so the slots are 32 bits, not 24.
+//! - **32-bit slots, read with the driver's `bit_shift` off**: WS low is the
+//!   left slot. The INMP441 wants exactly 64 SCK a frame, so the slots are 32
+//!   bits, not 24. Its datasheet has its first bit one SCK after WS falls, the
+//!   Philips format, for which ESP-IDF turns `bit_shift` on; with it on, the
+//!   controller reads this microphone one SCK late ("One sample").
 //! - **The left slot only, mono**: each module's L/R pad is tied to GND, which
 //!   puts it in the left slot; the right slot is never read.
 //! - **The 40 MHz crystal as the clock**: below chip revision 3 the P4's I2S
@@ -51,22 +53,20 @@
 //! by 8, keeping the sign. In the WAV file a sample is three bytes, low first:
 //! those are the word's bytes 1, 2 and 3, copied as they are.
 //!
-//! **Every sample's lowest bit is 0, read as the INMP441's own last bit**,
-//! not as the bus read one SCK late. In six recordings of three modules,
-//! 576,000 samples, bit 0 was never set and bit 1 was set in half of them.
-//! Read one SCK late, bit 0 would be SD in the first SCK after the microphone
-//! lets go of it (its datasheet: "SD immediately tri-states after the LSB is
-//! output"), within a period of the release, while the lead's tens of
-//! picofarads against the pull-down's tens of kΩ hold the last bit's level
-//! for the order of a microsecond, three periods: bit 0 would copy bit 1, and
-//! be set in half the samples too. Read as it is, bit 0 is the microphone's
-//! last bit, which it then always sends as 0. That is an inference from the
-//! bits, not a measurement of the line: a build with `bit_shift` false is the
-//! board's own test of it. Read late would also put every level 6 dB high; a
-//! sound level meter in the same room, 54 to 57 dB(A) against those
-//! recordings' 58 to 60, cannot tell, as the INMP441's sensitivity alone is
-//! ±3 dB. Read one SCK early, the samples would never be negative
-//! ([`microphone_verdict`] says what the probe makes of that).
+//! **The lowest bit tells whether the slot is read in step.** The microphone's
+//! last bit is as often 1 as 0. Up to firmware 0.8 the bus ran with
+//! `bit_shift` on, and in 363 recordings, 174,240,000 samples, bit 0 was never
+//! set: every slot was read one SCK late. The microphone's first bit, its
+//! sign, was lost, and bit 0 was SD after the microphone's last bit. So every
+//! value came out doubled, 6 dB too loud, and one beyond half of the
+//! microphone's full scale, 114 dB SPL at its nominal sensitivity, came out
+//! with its sign turned: 61 of those recordings, of propellers turning fast,
+//! jump from one end of the range to the other, and none ever stops at its
+//! end. On an ESP32-S3 with the same driver an MS3625 and an ICS-43434 did the
+//! same; with `bit_shift` off all their 24 bits were alive, and a blow at the
+//! microphone stopped exactly at the end of the range. The probe finds a slot
+//! read late or early by the samples ([`microphone_verdict`]), and
+//! tools/analyze.py puts the recordings from before right.
 //!
 //! ## The thread
 //!
@@ -1024,8 +1024,9 @@ fn standard_config(bit_clock: i32, word_select: i32, data: i32) -> sys::i2s_std_
             // WS low for 32 SCK, then high for 32: low is the left slot.
             ws_width: 32,
             ws_pol: false,
-            // Philips: the first bit one SCK after WS changes.
-            bit_shift: true,
+            // Off, although the INMP441 is a Philips part: with it on, each
+            // slot is read one SCK late and the sign is lost ("One sample").
+            bit_shift: false,
             // No effect with data and slot both 32 bits; ESP-IDF's default.
             left_align: true,
             big_endian: false,
@@ -1582,8 +1583,8 @@ mod tests {
     }
 
     /// **The verdicts**: zeros, zeros with a few ones, stuck, an early read,
-    /// live of one sign or both. crates/firmware_host holds them to the
-    /// board's own recordings too (tests/microphone_verdict.rs).
+    /// a late one, live of one sign or both. crates/firmware_host holds them
+    /// to the board's own recordings too (tests/microphone_verdict.rs).
     #[test]
     fn verdicts() {
         let judge = |samples: &[i32]| {
@@ -1602,6 +1603,7 @@ mod tests {
         assert_eq!(judge(&[5, 7, 0, 3]), Verdict::Live);
         assert_eq!(judge(&[-5, -7, 0, -3]), Verdict::Live);
         assert_eq!(judge(&[5, 7_000_000, 0, 3]), Verdict::EarlyRead);
+        assert_eq!(judge(&[10, -14, 0, 6]), Verdict::LateRead);
         assert_eq!(judge(&[5, -7, 0, 3]), Verdict::Live);
         assert_eq!(judge(&[]), Verdict::Zeros { others: 0 });
     }
@@ -1637,7 +1639,7 @@ mod tests {
     /// **A microphone still settling is live**: after its start an INMP441's
     /// samples sit on an offset far larger than the room's sound, below zero
     /// for whole seconds (microphone_verdict.rs); the probe passes it, and
-    /// not the same sound read one SCK early.
+    /// not the same sound read one SCK early or late.
     #[test]
     fn a_settling_microphone_is_live() {
         let settling = |index: u64| -150_000 + tone(440.0, 3_000.0)(index) + ((index * 7919) % 601) as i32 - 300;
@@ -1652,6 +1654,11 @@ mod tests {
         let mut stream = started_stream();
         feed(&mut stream, 0, 120, None, &early);
         assert_eq!(stream.status().verdict, Some(Verdict::EarlyRead));
+        // Read one SCK late: one place higher, the sign lost, a 0 below.
+        let late = |index: u64| settling(index) * 2;
+        let mut stream = started_stream();
+        feed(&mut stream, 0, 120, None, &late);
+        assert_eq!(stream.status().verdict, Some(Verdict::LateRead));
     }
 
     /// **A lost buffer is counted, once, within the frame clock's window**,
@@ -1835,6 +1842,9 @@ mod tests {
         let mut early = status;
         early.verdict = Some(Verdict::EarlyRead);
         assert!(probe_text(&early, 1_505_000).expect("read early").starts_with("no sample negative for 1 s"));
+        let mut late = status;
+        late.verdict = Some(Verdict::LateRead);
+        assert!(probe_text(&late, 1_505_000).expect("read late").starts_with("no sample odd for 1 s"));
     }
 
     /// **`blocks_after`**: a reader that looked at block 30 gets 31 onwards,

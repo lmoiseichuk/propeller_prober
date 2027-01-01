@@ -1,17 +1,19 @@
 //! propeller_prober project, Copyright (c) 2026 Leonid Moiseichuk under MIT License
 //!
 //! **The firmware's drivers/microphone_verdict.rs on the desktop**: what a second of an INMP441's
-//! samples says about it -- an empty socket's zeros, a held line, a slot read one SCK early, and a
-//! live microphone, of both signs or, in the seconds after its clock starts, of one sign only --
-//! and the self-test's sentence for each.
+//! samples says about it -- an empty socket's zeros, a held line, a slot read one SCK early or one
+//! late, and a live microphone, of both signs or, in the seconds after its clock starts, of one
+//! sign only -- and the self-test's sentence for each.
 //!
 //! **Against the board's own recordings**: the plane's microphone, recorded at bring-up for 2 s
 //! from 110 ms after its bus started, is kept below as the least and the greatest sample of each of
 //! its 200 buffers of 10 ms. Those two decide the verdict over any whole buffers exactly as all 480
 //! samples do -- whether one is below 0, whether one is in the top quarter -- since no sample of the
-//! recording is 0 and no buffer holds one value. `MICROPHONE_RECORDINGS=<folder> cargo test --test
-//! microphone_verdict -- --nocapture` runs the same checks on every sample of every microphone
-//! file in a folder, such as a `manual/` fetched from the card.
+//! recording is 0 and no buffer holds one value. It was read one SCK late, as every recording before
+//! firmware 0.9: none of its samples is odd, and the microphone's own values are half of them.
+//! `MICROPHONE_RECORDINGS=<folder> cargo test --test microphone_verdict -- --nocapture` runs the
+//! same checks on every sample of every microphone file in a folder, such as a `manual/` fetched
+//! from the card.
 
 use std::fs;
 use std::path::Path;
@@ -42,6 +44,14 @@ fn verdict_of(samples: impl IntoIterator<Item = i32>) -> Verdict {
 /// value; `>> 1` on the unsigned pattern brings in that 0 at the top. Never negative.
 fn read_early(sample: i32) -> i32 {
     ((sample as u32 & 0x00FF_FFFF) >> 1) as i32
+}
+
+/// **A sample as a slot read one SCK late delivers it**: the microphone's 24 bits one place
+/// higher, its first, the sign, lost, and a 0 below them. `<< 9` moves the pattern one place past
+/// the top of the `i32`'s upper 24 bits, and `>> 8` on the signed value brings it back down with
+/// its new top bit as the sign, as the driver's `sample_from_word` does with a slot.
+fn read_late(sample: i32) -> i32 {
+    ((sample as u32) << 9) as i32 >> 8
 }
 
 // --- the rule ------------------------------------------------------------------------------------
@@ -119,6 +129,43 @@ fn an_early_read_is_found_once_the_microphone_goes_below_zero() {
 }
 
 #[test]
+fn a_late_read_is_found_by_its_lowest_bit() {
+    // Twice the microphone's value, up to half of its full scale; from there on the sign turns.
+    assert_eq!(read_late(1), 2);
+    assert_eq!(read_late(-1), -2);
+    assert_eq!(read_late((1 << 22) - 1), (1 << 23) - 2);
+    assert_eq!(read_late(1 << 22), -(1 << 23));
+    assert_eq!(read_late(-(1 << 22) - 1), (1 << 23) - 2);
+    // A microphone at the ends of its own scale reads as nothing at all.
+    assert_eq!(read_late(8_388_607), -2);
+    assert_eq!(read_late(-8_388_608), 0);
+    // A room, and a sound loud enough to turn signs: found in both.
+    for loudness in [10_000, 6_000_000] {
+        let sound = (0..RATE as i64)
+            .map(|index| ((index * 7_919_317) % (2 * loudness as i64 + 1)) as i32 - loudness);
+        assert_eq!(verdict_of(sound.clone()), Verdict::Live, "{loudness}");
+        assert_eq!(
+            verdict_of(sound.map(read_late)),
+            Verdict::LateRead,
+            "{loudness}"
+        );
+    }
+    // One odd sample in the whole second: the lowest bit is alive, and the slot read in step.
+    let mut once: Vec<i32> = (0..RATE as i32)
+        .map(|index| (index * 7_919) % 20_001 / 2 * 2 - 10_000)
+        .collect();
+    assert_eq!(verdict_of(once.iter().copied()), Verdict::LateRead);
+    once[30_000] += 1;
+    assert_eq!(verdict_of(once), Verdict::Live);
+    // Read late, an empty socket's zeros stay zeros, and a line held high is one value still.
+    assert_eq!(
+        verdict_of(vec![read_late(0); RATE]),
+        Verdict::Zeros { others: 0 }
+    );
+    assert_eq!(verdict_of(vec![read_late(-1); RATE]), Verdict::Stuck(-2));
+}
+
+#[test]
 fn a_live_microphone_near_its_overload_is_live() {
     // A 1 kHz tone at −1 dBFS: up in the top quarter, and below zero too.
     let peak = 8_388_607.0 * 10f64.powf(-1.0 / 20.0);
@@ -160,13 +207,18 @@ fn the_sentences() {
         early.ends_with("the data read a bit early, the slot's format"),
         "{early}"
     );
+    assert_eq!(
+        problem(Some(Verdict::LateRead)).as_deref(),
+        Some("no sample odd for 1 s: the data read a bit late, the slot's format, and every level 6 dB too high")
+    );
 }
 
 // --- the plane's recording ------------------------------------------------------------------------
 
 /// **The plane microphone's first 2 s after its start-up**, from 110 ms after its bus started:
-/// the least and the greatest sample of each 10 ms buffer, in order. It begins near −1.7 million
-/// counts, the INMP441 settling, and stays below zero for up to 1.2 s at a time after it.
+/// the least and the greatest sample of each 10 ms buffer, in order, as the bus read them, one SCK
+/// late. It begins near −1.7 million counts, the INMP441 settling, and stays below zero for up to
+/// 1.2 s at a time after it.
 const PLANE: [(i32, i32); 200] = [
     (-1684842, -1613482),
     (-1732826, -1647050),
@@ -370,11 +422,18 @@ const PLANE: [(i32, i32); 200] = [
     (-70114, -20306),
 ];
 
-/// The samples that stand for buffers `from` to `from + count`: each one's least and greatest.
-fn plane_buffers(from: usize, count: usize) -> impl Iterator<Item = i32> {
+/// The samples that stand for buffers `from` to `from + count`, as they were read: each one's least
+/// and greatest.
+fn plane_as_read(from: usize, count: usize) -> impl Iterator<Item = i32> {
     PLANE[from..from + count]
         .iter()
         .flat_map(|&(least, greatest)| [least, greatest])
+}
+
+/// The same as the microphone sent them: half of each, none of them near half of full scale, where
+/// a late read turns the sign.
+fn plane_buffers(from: usize, count: usize) -> impl Iterator<Item = i32> {
+    plane_as_read(from, count).map(|sample| sample / 2)
 }
 
 #[test]
@@ -398,6 +457,23 @@ fn the_planes_every_second_is_live() {
         PLANE.len() - SECOND_BUFFERS + 1
     );
     assert_eq!(one_signed, 22);
+}
+
+#[test]
+fn the_plane_as_it_was_read_is_late_in_every_second() {
+    for from in 0..=PLANE.len() - SECOND_BUFFERS {
+        assert_eq!(
+            verdict_of(plane_as_read(from, SECOND_BUFFERS)),
+            Verdict::LateRead,
+            "buffers {from} on"
+        );
+        assert!(
+            plane_buffers(from, SECOND_BUFFERS)
+                .map(read_late)
+                .eq(plane_as_read(from, SECOND_BUFFERS)),
+            "buffers {from} on"
+        );
+    }
 }
 
 #[test]
@@ -479,6 +555,24 @@ fn every_recording_in_a_folder() {
             println!("{}: under a second, not judged", path.display());
             continue;
         }
+        // A recording from before firmware 0.9, read one SCK late: every second of it is found, and
+        // the checks go on with half of each sample.
+        let late = samples.iter().all(|&sample| sample & 1 == 0);
+        if late {
+            for from in 0..=buffers - SECOND_BUFFERS {
+                let second = &samples[from * BUFFER..(from + SECOND_BUFFERS) * BUFFER];
+                assert_eq!(
+                    verdict_of(second.iter().copied()),
+                    Verdict::LateRead,
+                    "{}: buffers {from} on",
+                    path.display()
+                );
+            }
+        }
+        let samples: Vec<i32> = match late {
+            true => samples.iter().map(|&sample| sample / 2).collect(),
+            false => samples,
+        };
         let mut one_signed = 0;
         let mut seconds = 0;
         for from in 0..=buffers - SECOND_BUFFERS {
@@ -503,9 +597,13 @@ fn every_recording_in_a_folder() {
         let lowest_bit_set = samples.iter().filter(|&&sample| sample & 1 != 0).count();
         let second_bit_set = samples.iter().filter(|&&sample| sample & 2 != 0).count();
         println!(
-            "{}: {} samples; {seconds} seconds live, {one_signed} of them of one sign; read early, every one found; bit 0 set in {lowest_bit_set}, bit 1 in {second_bit_set}",
+            "{}: {} samples, {}; {seconds} seconds live, {one_signed} of them of one sign; read early, every one found; bit 0 set in {lowest_bit_set}, bit 1 in {second_bit_set}",
             path.display(),
-            samples.len()
+            samples.len(),
+            match late {
+                true => "read one SCK late and halved",
+                false => "read in step",
+            }
         );
         files += 1;
     }

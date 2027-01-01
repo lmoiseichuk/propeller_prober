@@ -27,39 +27,44 @@
 //! A-weighting hears none of it -- it is 125 dB down at 2 Hz, and the first
 //! step is below 16 dB(A) in its output 50 ms later -- so the levels were
 //! right all along. Only the test of the samples' sign failed, and with it
-//! the probe, and `listen`, which hears only a live microphone.
+//! the probe, and `listen`, which hears only a live microphone. (Those
+//! recordings, from before firmware 0.9, were read one SCK late, below: the
+//! microphone's own counts are half of these, and its levels 6 dB lower.)
 //!
 //! ## A slot read one SCK early
 //!
-//! The test of the sign was there for this fault, which
-//! [`Verdict::EarlyRead`] now finds by its own mark. The INMP441's first bit
-//! comes one SCK after WS changes (its datasheet, "Data-Word Format"), the
-//! Philips format the bus is set to (microphone.rs, `bit_shift`). Read one
-//! SCK early, as a left-justified slot would, the sample's top bit is the SCK
-//! before the microphone's first, when nothing drives SD and the pull-down
-//! holds it at 0, and the microphone's 24 bits arrive one place lower, its
-//! last bit lost. A microphone's value m then reads as m ÷ 2 when it is 0 or
-//! above, and as 2²³ + m ÷ 2 when it is below 0: **never negative, and every
-//! negative value in the top quarter of the range**, as 2²³ + m ÷ 2 is 3 ×
-//! 2²¹ = 6,291,456 or more for any m from −2²² (−6 dBFS) to −1: every
+//! The test of the sign was there for this fault, which [`Verdict::EarlyRead`]
+//! now finds by its own mark. The INMP441's first bit comes one SCK after WS
+//! changes (its datasheet, "Data-Word Format"); how the bus is set to read it
+//! there, microphone.rs says ("One sample"). Read one SCK early, the sample's
+//! top bit is the SCK before the microphone's first, when nothing drives SD and
+//! the pull-down holds it at 0, and the microphone's 24 bits arrive one place
+//! lower, its last bit lost. A microphone's value m then reads as m ÷ 2 when it
+//! is 0 or above, and as 2²³ + m ÷ 2 when it is below 0: **never negative, and
+//! every negative value in the top quarter of the range**, as 2²³ + m ÷ 2 is 3
+//! × 2²¹ = 6,291,456 or more for any m from −2²² (−6 dBFS) to −1: every
 //! negative value short of an overload.
 //!
-//! So a second is read early when **no sample is negative and one at least
-//! is in the top quarter**: the microphone went below zero at least once in
-//! it, which in its first seconds it does nearly all the time. A microphone
-//! read as it should be reaches the top quarter only at −2.5 dBFS, about
-//! 117.5 dB SPL at its nominal sensitivity, near its 120 dB SPL maximum
-//! (its datasheet), and then not in a second with no negative sample; the
-//! largest positive sample of six recordings, quiet and with the motor
-//! turning, 2.38 million, is 8.5 dB below it. A second of one sign below the
+//! So a second is read early when **no sample is negative and one at least is
+//! in the top quarter**: the microphone went below zero at least once in it,
+//! which in its first seconds it does nearly all the time. A microphone read as
+//! it should be reaches the top quarter only at −2.5 dBFS, about 117.5 dB SPL
+//! at its nominal sensitivity, near its 120 dB SPL maximum (its datasheet), and
+//! then not in a second with no negative sample. A second of one sign below the
 //! top quarter is a microphone settling, and live: an early read whose
 //! microphone stayed above zero for the whole second looks the same, and the
 //! next second, or the one after, finds it.
 //!
-//! A slot read one SCK late takes both signs, and no test of the samples
-//! finds it in a quiet room: it doubles every value, 6 dB on every level,
-//! and loses the sign only above −6 dBFS (microphone.rs, "One sample", says
-//! why the bus is not read late).
+//! ## A slot read one SCK late
+//!
+//! Read one SCK late, the microphone's 24 bits arrive one place higher: its
+//! first, the sign, is lost, and the lowest is SD after the microphone's
+//! last bit, which reads 0. Every value comes out doubled, 6 dB on every
+//! level, and with its sign turned beyond half of the microphone's full
+//! scale. Both signs are there and a quiet room sounds right, so for months
+//! nothing told of it. The lowest bit does: a live microphone's is as often
+//! 1 as 0, so **a second in which no sample is odd is read late**
+//! ([`Verdict::LateRead`]).
 
 /// **The top quarter of the 24-bit range starts here**: 3 × 2²¹, 0.75 of full
 /// scale, −2.5 dBFS. Where a slot read one SCK early puts every negative
@@ -88,6 +93,9 @@ pub enum Verdict {
     /// ([`TOP_QUARTER`]): the slot read one SCK early, the idle bit in front
     /// of the microphone's first ([the module's notes](self)).
     EarlyRead,
+    /// **No sample odd**: the slot read one SCK late, the microphone's sign
+    /// lost and a 0 behind its last bit ([the module's notes](self)).
+    LateRead,
 }
 
 /// **A second's samples, summarised as they come**, for a [`Verdict`]: a
@@ -100,13 +108,14 @@ pub struct Health {
     all_equal: bool,
     negative: bool,
     top_quarter: bool,
+    odd: bool,
 }
 
 impl Health {
     /// Nothing seen yet. A `const fn`, so that a stream's state can be built
     /// without running code.
     pub const fn new() -> Health {
-        Health { samples: 0, zeros: 0, first: 0, all_equal: true, negative: false, top_quarter: false }
+        Health { samples: 0, zeros: 0, first: 0, all_equal: true, negative: false, top_quarter: false, odd: false }
     }
 
     /// One more sample.
@@ -128,6 +137,9 @@ impl Health {
         if sample >= TOP_QUARTER {
             self.top_quarter = true;
         }
+        if sample & 1 != 0 {
+            self.odd = true;
+        }
     }
 
     /// What the samples so far say. With none, zeros: nothing was heard.
@@ -142,9 +154,13 @@ impl Health {
         }
         // Never below zero, yet up in the top quarter: where an early read
         // puts the microphone's negative values. One sign alone says nothing.
-        match !self.negative && self.top_quarter {
-            true => Verdict::EarlyRead,
-            false => Verdict::Live,
+        if !self.negative && self.top_quarter {
+            return Verdict::EarlyRead;
+        }
+        // Not one odd sample: the lowest bit is not the microphone's own.
+        match self.odd {
+            true => Verdict::Live,
+            false => Verdict::LateRead,
         }
     }
 }
@@ -173,6 +189,9 @@ pub fn problem(verdict: Option<Verdict>) -> Option<String> {
         Some(Verdict::EarlyRead) => Some(
             "no sample negative for 1 s and some in the top quarter of the range: the data read a bit early, the slot's format"
                 .to_string(),
+        ),
+        Some(Verdict::LateRead) => Some(
+            "no sample odd for 1 s: the data read a bit late, the slot's format, and every level 6 dB too high".to_string(),
         ),
     }
 }

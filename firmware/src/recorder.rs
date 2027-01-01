@@ -842,7 +842,7 @@ pub fn recordings_back(recordings: &Recordings) -> RecordingsBack {
         };
         let level_db = match recorded.verdict {
             Verdict::Zeros { .. } | Verdict::Stuck(_) => None,
-            Verdict::Live | Verdict::EarlyRead => recorded.level_db,
+            Verdict::Live | Verdict::EarlyRead | Verdict::LateRead => recorded.level_db,
         };
         sound.push(SoundLevel { position, level_db, dropped_frames: recorded.dropped_frames });
     }
@@ -891,7 +891,7 @@ pub fn silent(position: &str) -> bool {
     };
     match microphone::status(bus as u8).verdict {
         Some(Verdict::Zeros { .. }) | Some(Verdict::Stuck(_)) => true,
-        Some(Verdict::Live) | Some(Verdict::EarlyRead) | None => false,
+        Some(Verdict::Live) | Some(Verdict::EarlyRead) | Some(Verdict::LateRead) | None => false,
     }
 }
 
@@ -961,7 +961,7 @@ fn report(id: u32, window: &Window, verdicts: bool) {
                 "microphone_silent",
                 &format!("the {position} microphone read {value} on every sample of recording {id}: its SD line held"),
             ),
-            Verdict::Live | Verdict::EarlyRead => {}
+            Verdict::Live | Verdict::EarlyRead | Verdict::LateRead => {}
         }
     }
 }
